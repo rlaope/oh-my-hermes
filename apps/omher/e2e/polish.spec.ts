@@ -360,7 +360,7 @@ test("text fields take one calm focus: a 1px edge in --muted, the sidebar search
     expect(sideFocus.shadow).not.toBe(before);
     expect(sideFocus.shadow).toBe(`${muted} 0px 0px 0px 1px inset`);
     expect(sideFocus.outline).toBe("none");
-    await page.getByTestId("head-right").locator("button").first().click();
+    await page.getByTestId("model-pill").click();
     const search = page.locator(".mp-search");
     await expect(page.getByTestId("model-search")).toBeFocused();
     const pick = await search.evaluate((e) => ({ edge: getComputedStyle(e).borderTopColor, width: getComputedStyle(e).borderTopWidth, outline: getComputedStyle(e).outlineStyle }));

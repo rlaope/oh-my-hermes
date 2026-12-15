@@ -286,6 +286,23 @@ def cmd_hermes_kanban(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_hermes_kanban_dag_verdict(args: argparse.Namespace) -> int:
+    """Read-only DAG state and goal verdict for one authorized Kanban dispatch (`kanban_dag_verdict`)."""
+    from ..plugin_bundle.omh.kanban_dag_verdict import lookup_kanban_dag_verdict
+
+    paths = _paths(args)
+    payload = lookup_kanban_dag_verdict(
+        hermes_home=paths.hermes_home,
+        omh_home=paths.omh_home,
+        board=args.board or "",
+        task_id=args.task,
+        kanban_run_id=args.kanban_run,
+        dag_run_id=args.dag_run or "",
+    )
+    _print_json(payload)
+    return 0 if payload.get("status") == "ok" else 1
+
+
 def cmd_hermes_cron_proof(args: argparse.Namespace) -> int:
     """Multi-profile Hermes cron execution and delivery proof as JSON (read-only), or text with --text."""
     from ..maintenance.cron_proof import cron_proof_payload
@@ -378,6 +395,16 @@ def _add_hermes_commands(sub) -> None:
     )
     kanban.add_argument("--board", default="", help="Board slug; the current board when omitted.")
     kanban.set_defaults(func=cmd_hermes_kanban)
+
+    kanban_dag_verdict = hermes_sub.add_parser(
+        "kanban-dag-verdict",
+        help="Look up the derived DAG state and goal verdict for an authorized Kanban dispatch as JSON (read-only).",
+    )
+    kanban_dag_verdict.add_argument("--board", default="", help="Board slug; the current board when omitted.")
+    kanban_dag_verdict.add_argument("--task", required=True, help="Kanban task id (e.g. t_12345678).")
+    kanban_dag_verdict.add_argument("--kanban-run", required=True, help="Kanban dispatch run id (positive integer).")
+    kanban_dag_verdict.add_argument("--dag-run", default="", help="Optional DAG run id to disambiguate a bound run.")
+    kanban_dag_verdict.set_defaults(func=cmd_hermes_kanban_dag_verdict)
 
     cron_proof = hermes_sub.add_parser(
         "cron-proof",

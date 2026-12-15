@@ -2278,14 +2278,16 @@ prompt, then stays in scrollback above it. It names the model and effort,
 the new session, the last stored session with its `/resume` id, the first
 keys, and the skills Hermes has: OMH's grouped by capability family with
 the ulw lanes on a row of their own, and Hermes' own by category. It fills
-in as Hermes answers. Hermes names its skills only once it has built the
-session's agent, a second or two after the first frame, so until then the
-card shows the skills the last launch on the same Hermes home and profile
-showed, marked `last-known`, and then replaces them with the session's own; a
-first launch, or one on another Hermes home or profile, says `loading…`. The
-OMH home keeps one such snapshot, so alternating between Hermes profiles that
-share it says `loading…` on each switch. On a
-short terminal it drops rows, the last ones
+in as Hermes answers. Until Hermes reports the session's skills, the card
+can show a `last-known` list from the same Hermes home and profile. The OMH
+home keeps one snapshot. Without a matching snapshot, `loading…` lasts at
+most five seconds. If the session list is missing, the card can show how many
+skill commands Hermes reported or say the list is unavailable. An empty
+report can also mean discovery failed. It does not establish that you have
+no skills installed. A later list updates the live card. After you send
+your first prompt, resizing the terminal preserves the skill information
+that appeared above it.
+On a short terminal it drops rows, the last ones
 first, never reaching the composer. `/theme` alone opens a picker that
 previews each look on the logo, the card and the chrome as you move (arrow keys, `j`/`k`
 or a click; once the launch has scrolled away, a compact preview above the
@@ -7263,9 +7265,12 @@ On other platforms, run your own local LanguageTool server, for example
 Keep it bound to loopback; do not enable public access. OMH does not install or
 start Java or LanguageTool. Launch OMH with
 `OMH_PROOFREAD_URL=http://127.0.0.1:8081/v2/check` (the default) and optionally
-`OMH_PROOFREAD_LANGUAGE=en-US` (default `auto`). Press Alt+P to check the
-draft. Automatic checks are off by default; set `OMH_PROOFREAD=1` and main and
-clarify free-text fields also check after 600 ms quiet and underline issues
+`OMH_PROOFREAD_LANGUAGE=en-US` (default `auto`). Press Alt+P on an eligible draft
+to check it. The first successful Alt+P check saves automatic checking in
+`$OMH_HOME/proofread/config.json` when the file is absent and shows a one-time
+notice once saved. You can keep typing while the setting loads or saves.
+Main and clarify free-text fields then check
+after 600 ms quiet across restarts and underline issues
 without interrupting typing. Move the cursor onto an
 underlined issue and press Alt+P, then pick a replacement with arrows and Enter,
 or Cancel/Esc to close. With an OMH home, a spelling issue on one word of
@@ -7276,5 +7281,11 @@ and choose Remove from dictionary to restore them. Alt+P checks immediately if r
 and never opens an unrelated issue elsewhere in the draft. Corrections use normal Ctrl+_
 undo and never send. Missing servers leave the draft unchanged and show a quiet
 inline status, with bounded retry/backoff (Alt+P retries immediately).
+If the check is refused locally or LanguageTool is unavailable or returns an
+error, the config is not written and automatic checking is not enabled yet.
+To disable automatic checks, stop OMH, set `{"enabled": false}` in that config,
+and restart. Alt+P remains available. Before any preference is saved,
+`OMH_PROOFREAD=1` remains the per-process fallback; passive startup and idle do
+not create the config.
 Masked fields, command lines, code, images and paste-chip contents are
 excluded. See [proofreading boundary](OMH-TUI-BOUNDARY.md#proofreading).

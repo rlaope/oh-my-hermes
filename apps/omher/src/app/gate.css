@@ -302,16 +302,27 @@
   overflow: auto;
 }
 
-/* First run without Hermes: the default bot's face breathing, one greeting, two plain steps, Details closed. No cards:
-   plain text rows and thin lines, left-aligned under the centred face and greeting. */
+/* Keep the language picker visible while the review, SSH form or log scrolls independently. */
+.gate.gate-local {
+  flex-direction: column;
+  justify-content: flex-start;
+  overflow: hidden;
+}
 .gate-first {
-  width: min(460px, calc(100vw - 48px));
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+}
+.gate-first > * {
+  max-width: min(412px, 100%);
+  flex-shrink: 0;
 }
 .gate-face {
   display: block;
   width: 56px;
   height: 56px;
-  animation: gate-breathe 3s ease-in-out infinite;
+  border-radius: 24%;
+  animation: gate-breathe 3s ease-in-out;
   transform-origin: 50% 60%;
 }
 @keyframes gate-breathe {

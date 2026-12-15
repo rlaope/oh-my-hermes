@@ -20,7 +20,8 @@ frame and ask one precise question about it, and before acting on "element
 missing" compare the sampled time with that element's entrance.
 
 For each segment record keep/fix/rebuild, evidence refs, reason, owner and cost;
-identify the weakest scene and spend the declared revision budget there first.
+identify the weakest scene. Prioritize defects that compromise the brief.
+Keep a valid scene even when revision budget remains.
 After edits re-render the affected segment plus both cut boundaries, then review
 the final encoded output. Stop at the time/iteration cap and report residual
 defects; approval of an older draft does not certify the new export.

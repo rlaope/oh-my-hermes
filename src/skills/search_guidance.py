@@ -8,10 +8,9 @@ from __future__ import annotations
 
 SEARCH_SKILLS = ('web-research', 'source-finder', 'research')
 SEARCH_OPENING = (
-    "Discover the current search/read tools and authorized scope, then follow "
-    "`references/search-method.md`: plan -> actual host search/read -> merge -> "
-    "assess -> bounded retry. Use `omh_search` only when available; otherwise "
-    "report the skill-only fallback. Keep direct file lookups direct."
+    "Check tools and authorization. Follow `references/search-method.md` to plan, "
+    "search and read on the host, merge, assess and bound retries. Use `omh_search` "
+    "when available or report the skill-only fallback. Keep direct file lookups direct."
 )
 
 METHOD = """# Search method

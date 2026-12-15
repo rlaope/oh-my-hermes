@@ -4960,11 +4960,25 @@ class MidTurnCommands(unittest.TestCase):
     def test_a_threads_model_pick_reaches_that_thread_alone(self) -> None:
         doc = DOC.read_text(encoding="utf-8")
         self.assertIn(
-            "A thread's model picker is its own, in that thread's header: its `chat.set_model` names the thread as "
+            "A thread's model picker is its own, in that thread's composer: its `chat.set_model` names the thread as "
             "`session`, which the bridge takes only for a chat of rule 3, and changes the model or reasoning level of "
             "that one session through Hermes' own `session.mutate` (`model`, `reasoning`); the bot's main chat, its "
-            "other threads and its `config.yaml` are not touched, so a new thread still starts on the bot's model.",
+            "other threads and its `config.yaml` are not touched.",
             doc)
+        self.assertIn("At creation only, an omher thread takes the model and provider together from the same bot's "
+                      "main `Bot Chat`", doc)
+        src, tree, _ = _bridge_ast()
+        route = self._fn(src, tree, "_thread_start_route")
+        self.assertIn('self._read_call(conn, "session.info", session_id=conn.main_id)', route)
+        self.assertIn("self._ensure_main(conn, existing_only=True)", route)
+        self.assertIn('return {"model": model, "provider": provider}', route)
+        self.assertNotIn("session.mutate", route)
+        entry = self._fn(src, tree, "op_thread_create")
+        self.assertIn("async with conn.thread_create_lock:", entry)
+        create = self._fn(src, tree, "_create_thread")
+        self.assertIn("await self._thread_start_route(conn)", create)
+        self.assertIn('"follow_profile_config": True', create)
+        self.assertNotIn("op_set_model", create)
         ui = ROOT / "apps" / "omher" / "src"
         store = (ui / "state" / "store.ts").read_text(encoding="utf-8")
         # the page's two call sites: the main chat's (no session) and one thread's (that thread as session)

@@ -6,6 +6,35 @@ All notable changes will be documented here.
 
 - **omher: Antigravity-style standalone floating Overview window that FLIP-morphs into the docked Details sidebar.**
   Opening Details now starts as a clean, standalone floating Overview window at the top-right without shrinking the chat column (showing Review, Files, Terminal, Plugins, Needs you when waiting, Pull Requests, Subagents, Background Tasks, Artifacts, tools under a `⋮` menu, and a bottom `Details ›` entry). Clicking `Details ›` or any tool row FLIP-morphs the same panel container smoothly into the full-height docked right sidebar (respecting `prefers-reduced-motion`, preserving docked state across reloads and bot switches, keeping zero nested card boxes or repeated horizontal dividers inside the sidebar, and aligning inline tool cards cleanly inside the drawer). A back chevron (`‹`) on the tab row morphs back to the floating Overview window, and `Escape` closes it.
+
+## 5.0.7 - 2026-12-15
+
+- **OMH Celestials for Hermes Desktop.** Explore the night valley of Elysium, the moonlit
+  harbor of Aegean and the cloud temples of Olympus. Move the pointer through the scene
+  or click the water in Aegean. A regular `omh setup` or `omh update` adds all three
+  without changing your selected theme. Restart Desktop, open **New chat**, press
+  **Cmd+K** or **Ctrl+K** and search for **omh**.
+  For Desktop alone, [download omh-celestials.zip](https://github.com/rlaope/oh-my-hermes/releases/download/v5.0.7/omh-celestials.zip)
+  and extract the enclosed `omh-celestials` folder into `~/.hermes/desktop-plugins/`
+  or the equivalent directory in your Hermes home. Standalone copies and local edits
+  stay under your control. The themes respect reduced motion and need no external assets.
+
+- **omher Backup model handles stale entries matching the bot's current main model.** When a bot's
+  main model is already listed in `fallback_providers` (for example after switching the main model to
+  one previously saved as a backup), Settings › Bots › Model now tags that row as the current main
+  model and drops it automatically when adding or removing backup models instead of letting
+  `fallback.set` reject the whole list.
+
+- **omher: remove the duplicate top-right header model picker in bot chats and threads, keeping the single composer control.** Bot main chats (`Header.tsx`) and threads (`ThreadChat.tsx`) previously showed both a header `ModelPicker` and a second bottom-left composer model chip. The header model control is removed so `head-right` keeps only `PanelButton`, while `ModelPicker.slot.tsx` renders directly in the composer bottom-left bar (`Composer` `modelControl`), opening its portal popover above the trigger (`side="top"`, `align="left"`) with synchronous `initialFocus` on the search input once positioned.
+
+- **TUI proofreading (#3621 by @DanRioDev).** The first successful Alt+P check
+  remembers automatic checking across launches. To turn it off, set
+  `{"enabled": false}` in `$OMH_HOME/proofread/config.json` and restart.
+  Reading and saving that preference leaves the keyboard responsive.
+- **TUI skill discovery.** The launch card stops waiting when Hermes reports
+  an empty list or never sends one. Late results still appear. A broken
+  launch cache no longer holds up startup on a named pipe.
+
 - **omher Rooms file attachments (#3620 by @sugisakiyome).** Drop files onto an existing room or
   paste them into its message box to stage them alongside the draft. They use the same limits as the
   file picker. Switching rooms keeps unfinished uploads out of the next room's draft.

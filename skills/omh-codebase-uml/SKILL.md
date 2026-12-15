@@ -17,6 +17,8 @@ metadata:
 
 Required: repo root or current workspace, view: whole repo at package level, one area by `--focus <path>`, or module level for a subsystem, delivery target (chat attachment, PR, doc) which fixes the format: PNG for chat, SVG only when asked, renderer readiness from the command's render plan (`plantuml` on PATH, or `PLANTUML_JAR` plus `java`). Output: codebase_uml/v1 model (units, interfaces, edges, omissions) via `omh codegraph uml --json`, PlantUML source written by `omh codegraph uml --output <file>.puml`, uml_render_plan/v1 naming the exact render command or the blocker, one rendered PNG (or SVG on request) attached to the reply, with the omissions legend visible, not-evidence boundary.
 
+Trace an actual dependency through the rendered graph at chat size. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 **Do Not Use When:** The user describes a system, cloud, or infrastructure architecture in words and wants it drawn as a styled diagram, with no repository to read the structure from; load Hermes' bundled `architecture-diagram` skill instead of this one.
 
 ## Why This Exists

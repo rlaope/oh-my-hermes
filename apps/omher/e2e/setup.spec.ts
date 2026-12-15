@@ -84,6 +84,8 @@ test("Hermes missing: the setup screen shows what Install runs, streams it, and 
   await page.goto("/");
   const screen = page.getByTestId("setup-screen");
   await expect(screen).toBeVisible();
+  // The default e2e storage belongs to a returning user (omher.onboarded=1).
+  await expect(page.getByTestId("welcome-screen")).toHaveCount(0);
   await expect(screen).toContainText("Hi. Let’s get your first bot ready.");
   // Install has focus on arrival, so Enter starts it; no step sends the person to a terminal
   await expect(page.getByTestId("setup-install")).toBeFocused();
@@ -216,6 +218,7 @@ test("any other bridge failure keeps the plain Retry screen", async ({ page }) =
   });
   await page.goto("/");
   await expect(page.getByTestId("bridge-error")).toContainText("ImportError");
+  await expect(page.getByTestId("welcome-screen")).toHaveCount(0);
   await expect(page.getByTestId("setup-screen")).toHaveCount(0);
   await expect(page.getByTestId("setup-install")).toHaveCount(0);
 });

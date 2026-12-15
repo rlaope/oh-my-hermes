@@ -14,6 +14,8 @@ metadata:
 
 # Visual Qa
 
+Challenge the weakest state and separate missing evidence from a located defect. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
+
 This is an OMH `visual-qa` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists
@@ -70,12 +72,12 @@ Reasoning demand: `standard`
 Quality bar:
 
 - List the exact pages, states, viewports, files, images, or TUI frames being checked.
-- For TUI surfaces, bind every capture to an explicit terminal size (80x24 and 120x40 at minimum); pasted rendered output at a named size is the screenshot-equivalent, and a capture without its size is not evidence.
+- For TUI surfaces, bind captures to the required terminal sizes. Use 80x24 and 120x40 if unspecified. Pasted rendered output at a named size is the screenshot-equivalent. A capture without its size is not evidence.
 - When a product surface is composed into a larger frame (promo, poster, slide, end card), measure it against the frame: a look-alike of a UI that exists, in place of its real renderer's output, is BLOCK, while an unbuilt UI labeled concept or a brief-requested stylised treatment labeled as such is not; with no subtitles a product-led shot is full-bleed, the full frame minus a 46 px edge inset (at least about 988 px tall at 1080p) with platform-UI zones still clear, and with subtitles it fills at least 90% of the width and height of the body safe area with the subtitle band clear; text rows are at least 2% of the frame's shorter side; a logo or identity mark keeps at least one of its own text rows from the frame and window edges, intentional crops excepted; meta text the product does not render (window title, dimension label, invented path) is removed; every count agrees with its noun in each plural category of the content locale. Each miss is one `differences` entry.
 - Combine objective capture/diff evidence, hotspot review, alpha/transparent-background checks, and human-readable visual findings.
 - Capture interaction, click-path, and motion states when the UI has transitions or controls that change state.
 - Compare against the reference at the size and density people will see it: the real viewport, the real icon or toolbar size (a 24 px toolbar slot), the real slide or card dimensions, not only an enlarged render, where detail that reads at large size can vanish. An interactive result is exercised with the actions it supports (click, type, scroll, key) before any verdict.
-- For a 3D or canvas scene, capture the first frame exactly as booted, each camera preset, and every time of day the scene advertises; a claim in its own title or HUD that its first frame does not show, a small animated object that does not read as what it is, and flat light are each one `differences` entry (`omh-frontend/references/rendered-scene-craft.md`).
+- For a 3D or canvas scene, capture the first frame exactly as booted, each camera preset and each advertised time of day. Check a reveal at its promised moment. Record obscured details and unsupported claims in `differences`. Keep intentional crops and unlit styles when they serve the brief (`omh-frontend/references/rendered-scene-craft.md`).
 - A game or interactive scene passes only when captures show it boots (first frame neither blank nor one flat colour), answers its declared input (the frame after a key, click or touch differs from the frame before it where the input should move something), keeps running (frames seconds apart differ while idle, background-only animation not counting) and logs zero console errors across boot and input; a missing capture is BLOCK, reading code never passes it, and a run without a WebGL context is recorded as `environment: no_webgl`, not judged blank (`references/playable-check.md`).
 - Separate design-system consistency, functional integrity, visual fidelity, responsive behavior, accessibility visibility, and CJK/text precision.
 - Score every round through `references/visual-verdict-contract.md`: integer 0-100 score, PASS/REVISE/BLOCK, and a differences list pairing each observed problem with the smallest fix.
@@ -84,7 +86,7 @@ Quality bar:
 - Bind each capture to its screenshot path, URL, the viewport width the page reported, and the target revision; an entry missing any of the four is not evidence.
 - Score a round from the captured image itself, never from another model's text description of it.
 - Set a viewport only through a tool that can, and read the width back before the capture; a width that reads back other than the one requested is not that viewport, and a width nothing could set is a named blocker unless a capture of it is supplied.
-- For animated or simulated output, verify motion continuity through `references/motion-continuity.md`: check entry/spawn position against the declared origin, per-frame displacement against the declared speed, force direction against observed motion (knockback sign), monotonic HP/resource bars, and re-run the full deploy/travel/engage flow in an independent simulation/replay with frames sampled per phase — never infer flow from cost/clear numbers, and record frame indices/timestamps as evidence; a technical pass (build/tests/metrics) is never visual approval.
+- For animated or simulated output, use `references/motion-continuity.md`. Check authored transitions against intended timing. In simulations check spawn, displacement and velocity change against net force or impulse after camera correction. For games replay each relevant phase and reconcile resource bars with declared events. Record frame indices or timestamps. A technical pass is never visual approval.
 - Read the browser console after every navigation and every interaction in scope; a clean console read is console evidence only, never network, accessibility, or visual evidence.
 - For a phone-viewport capture, record in render_capture_manifest/v1 whether touch and mobile user-agent emulation was on; a width-only capture is named as width-only and does not show `(hover: none)`, `(pointer: coarse)` or user-agent branches. Phone-used surfaces also go through `omh-frontend/references/mobile-density-gate.md`.
 

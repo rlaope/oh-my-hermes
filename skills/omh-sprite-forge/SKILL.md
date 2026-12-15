@@ -17,6 +17,8 @@ metadata:
 
 Required: grid sheet from the host image tool on flat #FF00FF, declared rows x cols, cell size and feet baseline, new output directory and execution budget. Output: aligned equal-size frames and sheet, sprite_forge_qc/v1 receipt, character art-direction record.
 
+Prove the key pose, contact and pivot through the loop at game scale. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 **HOLD:** Missing inputs or failed contract gates. Prepared OMH routing is not execution or approval.
 
 ## Why This Exists

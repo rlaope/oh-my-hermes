@@ -212,7 +212,7 @@ test("at 900px the header fits: the name ellipsizes, the model gives way, the pa
   await mock("chat.set_model", { bot: "kami", model: "anthropic/claude-opus-5-5-extended-thinking-preview" });
   await page.setViewportSize({ width: 900, height: 700 });
   await open(page);
-  await mock("bots.rename", { bot: "kami", name: "Kami the very long bot name that never ends" });
+  await mock("bots.rename", { bot: "kami", name: "Kami the very long bot name that never ends across every release" });
   await expect(page.getByTestId("who")).toContainText("very long bot name");
   const timelineBefore = await page.getByTestId("timeline").evaluate((e) => e.getBoundingClientRect().width);
   await page.getByTestId("who").click();
@@ -251,8 +251,10 @@ test("at 900px the header fits: the name ellipsizes, the model gives way, the pa
   expect(m.timeline).toBe(timelineBefore); // the chat keeps its width under the panel
   expect(m.detailsLeft).toBeLessThan(900);
   expect(m.labelTitle).toBe("anthropic/claude-opus-5-5-extended-thinking-preview");
+  await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
   const title = page.locator('[data-testid="who"] .head-title');
-  expect(await title.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true); // ellipsized, not clipped to 9px
+  expect(await title.evaluate((e) => getComputedStyle(e).textOverflow)).toBe("ellipsis");
+  expect(await page.getByTestId("model-label").evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
   // the panel's tabs are reachable: nothing from the header lies over them
   const tab = page.getByRole("tab").first();
   if (await tab.count()) await tab.click({ trial: true });

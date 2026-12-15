@@ -110,6 +110,31 @@ test("empty, then a backup added from the bot's own models, listed, and removed"
   expect((await sets()).at(-1)!.params).toEqual({ bot: "kami", chain: [], base: [{ provider: "openai", model: "gpt-6.1-terra" }] });
 });
 
+test("a provider missing from the backup aliases does not keep rereading the chain or undo an edit", async ({ page }) => {
+  let reads = 0;
+  await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.op === "fallback.get" && msg.bot === "kami") {
+        reads++;
+        // The chat can use a provider from another profile that this config does not name.
+        ws.send(JSON.stringify({ id: msg.id, ok: true, result: { chain: [], editable: true, ids: { other: "other" } } }));
+        return;
+      }
+      server.send(raw);
+    });
+  });
+  await botPage(page, "kami");
+  const section = page.getByTestId("backup-model");
+  await expect(section.getByTestId("backup-empty")).toBeVisible();
+  await section.getByTestId("backup-add").click();
+  await pickTerra(page);
+  await expect(section.getByTestId("backup-entry")).toContainText("gpt-6.1-terra");
+  expect(await sets()).toHaveLength(1);
+  expect(reads).toBe(1);
+});
+
 test("a list changed elsewhere since the page read it is not written over: the page shows it as it is now", async ({ page }) => {
   await botPage(page, "kami");
   const section = page.getByTestId("backup-model");
@@ -169,6 +194,48 @@ test("the mock, as the bridge, takes the bot's own model in any case as no backu
   expect(reply.ok).toBe(false);
   expect(reply.error.code).toBe("bad_request");
   expect(reply.error.message).toContain("own model");
+});
+
+test("a stale backup matching the bot's current main model is tagged and dropped when adding or removing backups", async ({ page }) => {
+  await mock("chat.set_model", { bot: "kami", provider: "openai", model: "gpt-6.1-terra" });
+  await mock("mock.fallback", {
+    bot: "kami",
+    chain: [{ provider: "openai", model: "gpt-6.1-terra" }],
+  });
+  await botPage(page, "kami");
+  const section = page.getByTestId("backup-model");
+  await expect(section.getByTestId("backup-entry")).toHaveCount(1);
+  await expect(section.getByTestId("backup-own")).toHaveText("current main model");
+
+  // Adding another model drops the stale own-model entry while sending the original chain as `base`
+  await section.getByTestId("backup-add").click();
+  const pop = page.getByTestId("backup-pop");
+  await pop.getByTestId("backup-search").fill("grok");
+  await pop.getByTestId("backup-opt").click();
+  await expect(section.getByTestId("backup-error")).toHaveCount(0);
+  await expect(section.getByTestId("backup-entry")).toHaveCount(1);
+  await expect(section.getByTestId("backup-entry")).toContainText("OpenRouter · x-ai/grok-4.7");
+  await expect(section.getByTestId("backup-own")).toHaveCount(0);
+  const last = (await sets()).at(-1)!;
+  expect(last.params.base).toEqual([{ provider: "openai", model: "gpt-6.1-terra" }]);
+  expect(last.params.chain).toEqual([{ provider: "openrouter", model: "x-ai/grok-4.7" }]);
+
+  // Removing a different entry when a stale own-model entry is present also succeeds by dropping the stale entry
+  await mock("mock.fallback", {
+    bot: "kami",
+    chain: [
+      { provider: "openai", model: "gpt-6.1-terra" },
+      { provider: "openrouter", model: "x-ai/grok-4.7" },
+      { provider: "openrouter", model: "qwen/qwen3-coder" },
+    ],
+  });
+  await botPage(page, "kami");
+  await expect(section.getByTestId("backup-entry")).toHaveCount(3);
+  await expect(section.getByTestId("backup-own")).toHaveCount(1);
+  await section.getByTestId("backup-remove").nth(2).click();
+  await expect(section.getByTestId("backup-error")).toHaveCount(0);
+  await expect(section.getByTestId("backup-entry")).toHaveCount(1);
+  await expect(section.getByTestId("backup-entry")).toContainText("OpenRouter · x-ai/grok-4.7");
 });
 
 test("Hermes' refusal shows its words, and the list stays as Hermes keeps it", async ({ page }) => {

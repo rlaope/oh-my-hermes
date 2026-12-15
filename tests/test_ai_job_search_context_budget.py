@@ -230,8 +230,10 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # 555537 -> 559962 and 148315 -> 149232, digests re-derived: heretic adds one row to each producer
             # (+4425 and +917 with separators); dropping only that row reproduces 1680cf56...95cb2 at 555537
             # and b8cefdf3...7fbf4 at 148315.
-            (skill_capabilities, 559962, FULL_ROW_DELTA_CAP,
-             'b64e383badb596038d29d6390048e892e3230c84ef95e3cfebf19631bbe3af0e',
+            # 559962 -> 558710 for the shorter design quality bars. The
+            # standalone rows and the bounded job-search row are unchanged.
+            (skill_capabilities, 558710, FULL_ROW_DELTA_CAP,
+             '663c2a9f87fb88baf2e8cdfb412de06b1ea4985f780f5ca2f6cf6f93e4a7cce9',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 149232, STANDALONE_ROW_DELTA_CAP,
              '99123fd60d5c3e9dd59d1f5bdcc013c725d17b300a92e1cbb53976bc40795c94',
@@ -660,7 +662,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Re-derived for GPT-6.3 Astra placement and GPT-6.2 Astra retirement (2026-12-12):
         # only model-setup moved; the pin before it was de2c456c...11cd.
         # Re-derived for #3609. Only dag-ulw's joined-turn batching guidance moved.
-        self.assertEqual(_digest(legacy_hashes), 'cebdd34582dfc5958182b244fbc775d3f95b8446fca29d763b1097470c6077e4')
+        # Re-derived for the design study pointers and medium-specific quality bars.
+        # Re-derived after editorial and research pointers and the shorter search opening.
+        # Re-derived for the dedicated interaction checks pointer on participating roles.
+        # Re-derived for the plan, ralplan and research evidence rules.
+        self.assertEqual(_digest(legacy_hashes), 'bcf01ca22b77e0c5355d82ca9ea4a21bbf4c9bb053468fc9bb9cdb75a0427290')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
@@ -694,7 +700,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 92996 -> 87572: the family-rail split drops the second skill-common-rail pointer from every
         # Runtime Evidence tail and the three shared operator-surface quality-bar lines; measured.
         # 87572 -> 87913: heretic's Workflow Lane rail adds 341; dropping only that body reproduces 87572.
-        self.assertEqual(legacy['repeated']['bytes'], 87913)
+        # 87913 -> 87866: the shorter shared search opening saves 47 repeated bytes.
+        self.assertEqual(legacy['repeated']['bytes'], 87866)
         delta = current['repeated']['bytes'] - legacy['repeated']['bytes']
         self.assertEqual(delta, len(sections['Workflow Lane']) + len(sections['Runtime Evidence']))
         self.assertLessEqual(delta, REPEATED_DELTA_CAP)

@@ -34,6 +34,12 @@ SHORT_HINT = " · /whats-new lists it"
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "5.0.7": (
+        "Hermes Desktop has three Celestials themes. Search for omh in Cmd/Ctrl+K",
+        "The Desktop Agents panel can show subagents from all chats",
+        "Alt+P remembers automatic proofreading after a successful check",
+        "Paste or drop files into an omher Room to attach them to a draft",
+    ),
     "5.0.6": (
         "Long text histories reopen without repeated image preview scans",
         "Use /kanban to open a board below the composer",

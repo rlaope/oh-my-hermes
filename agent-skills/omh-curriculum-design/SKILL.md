@@ -13,6 +13,8 @@ metadata:
 
 # Curriculum Design
 
+For visual teaching material, verify that learners can trace the example and access the same evidence without the graphic. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `curriculum-design` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

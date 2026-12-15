@@ -5,7 +5,7 @@
 // from are the bot's own `models.options` list, the one the chat's model picker shows, in that picker's list style. A
 // list written in Hermes' config (an endpoint or key of its own, the legacy key) is shown and never rewritten. A bot on
 // another computer and a server (remote-only mode) are set where the bot runs, so nothing is asked there.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import "../chat/model/model.css";
 import type { BackupChain, Bot } from "../lib/protocol";
 import { useStore } from "../state/store";
@@ -14,7 +14,7 @@ import { t } from "../i18n";
 import { ModelIcon, Popover, SearchIcon } from "../ui";
 import { errorLine } from "../pages/kit";
 import { filterRows, modelRows, type ModelRow } from "../chat/model/modelSearch";
-import { BACKUP_MAX, backupOptions, withBackup, withoutBackup, type BackupPair } from "./backupChain";
+import { BACKUP_MAX, backupOptions, isOwnBackup, withBackup, withoutBackup, type BackupPair } from "./backupChain";
 
 export function BackupModel({ bot }: { bot: Bot }) {
   const s = useStore();
@@ -29,24 +29,36 @@ export function BackupModel({ bot }: { bot: Bot }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
 
+  const revision = useRef(0);
+  const writing = useRef<Promise<BackupChain> | null>(null);
+  // Hermes may not know the current provider's alias (for example a provider from another profile).
+  // Refresh on a route change, never on the identity or contents of the reply itself.
   useEffect(() => {
     if (away) return;
-    let live = true;
+    const id = ++revision.current;
     setRead(undefined);
     setErr("");
-    s.fallbackGet(bot.name).then(
-      (r) => live && setRead(r),
-      (e) => {
-        if (!live) return;
+    setBusy(false);
+    setOpen(false);
+    const load = async () => {
+      // The same bot can switch provider while its config write is still in progress.
+      if (writing.current) await writing.current.catch(() => {});
+      if (id !== revision.current) return;
+      try {
+        const next = await s.fallbackGet(bot.name);
+        if (id === revision.current) setRead(next);
+      } catch (e) {
+        if (id !== revision.current) return;
         setErr(errorLine(e, bot.display_name));
         setRead(null);
-      },
-    );
+      }
+    };
+    void load();
     return () => {
-      live = false;
+      revision.current++;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bot.name, away]);
+  }, [bot.name, bot.provider, away]);
   useEffect(() => {
     if (!away && !offline) void s.loadModels(bot.name);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -58,10 +70,18 @@ export function BackupModel({ bot }: { bot: Bot }) {
   }, [open]);
 
   const chain = read?.chain ?? [];
+  const main = useMemo(() => ({ provider: bot.provider, model: bot.model }), [bot.provider, bot.model]);
+  const providerIds = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of opts?.providers ?? []) {
+      if (p.id) map[p.slug] = p.id;
+    }
+    if (read?.ids) Object.assign(map, read.ids);
+    return map;
+  }, [opts, read]);
   const rows = useMemo(
-    () => backupOptions(modelRows(opts?.providers ?? []), chain, { provider: bot.provider, model: bot.model }, read?.ids),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [opts, read, bot.provider, bot.model],
+    () => backupOptions(modelRows(opts?.providers ?? []), chain, main, providerIds),
+    [opts, chain, main, providerIds],
   );
   const shown = useMemo(() => filterRows(rows, query, "all"), [rows, query]);
   const groups: { slug: string; name: string; rows: ModelRow[] }[] = [];
@@ -73,27 +93,36 @@ export function BackupModel({ bot }: { bot: Bot }) {
   const providerLabel = (slug: string) => opts?.providers.find((p) => p.slug === slug)?.name ?? slug;
 
   const save = async (next: BackupPair[]) => {
+    const id = ++revision.current;
     setOpen(false);
     setBusy(true);
     setErr("");
     try {
       // the list this page read goes too: a change made elsewhere since then is refused, never written over
-      const out = await s.fallbackSet(bot.name, next, chain.map(({ provider, model }) => ({ provider, model })));
+      const write = s.fallbackSet(bot.name, next, chain.map(({ provider, model }) => ({ provider, model })));
+      writing.current = write;
+      const out = await write;
+      if (id !== revision.current) return;
       setRead({ chain: out.chain, editable: out.editable, ids: out.ids });
       if (out.outcome !== "ok") setErr(t("page.failed", { error: out.line ?? "" }));
     } catch (e) {
+      if (id !== revision.current) return;
       if ((e as { code?: string } | null)?.code !== "changed") setErr(errorLine(e, bot.display_name));
       else {
         // changed elsewhere: the list as it is now, and one line saying so
         try {
-          setRead(await s.fallbackGet(bot.name));
+          const fresh = await s.fallbackGet(bot.name);
+          if (id !== revision.current) return;
+          setRead(fresh);
           setErr(t("backup.changed"));
         } catch (again) {
-          setErr(errorLine(again, bot.display_name));
+          if (id === revision.current) setErr(errorLine(again, bot.display_name));
         }
       }
+    } finally {
+      writing.current = null;
+      if (id === revision.current) setBusy(false);
     }
-    setBusy(false);
   };
 
   const body = () => {
@@ -112,33 +141,42 @@ export function BackupModel({ bot }: { bot: Bot }) {
         </p>
       );
     }
-    const full = chain.length >= BACKUP_MAX;
+    const ownCount = chain.filter((e) => isOwnBackup(e, main, providerIds)).length;
+    const full = chain.length - ownCount >= BACKUP_MAX;
     return (
       <>
         {chain.length ? (
           <ol className="bk-list" data-testid="backup-list">
-            {chain.map((e, i) => (
-              <li key={`${e.provider}:${e.model}`} className="bk-row" data-testid="backup-entry">
-                <span className="bk-i">{i + 1}</span>
-                <ModelIcon model={e.model} provider={e.provider} size={13} />
-                <span className="bk-t" title={`${e.provider} · ${e.model}`}>
-                  {providerLabel(e.provider)} · {e.model}
-                </span>
-                {e.custom && <span className="st-tag">{t("backup.custom")}</span>}
-                {read.editable && (
-                  <button
-                    type="button"
-                    className="st-btn"
-                    disabled={busy}
-                    aria-label={t("backup.removeOne", { model: e.model })}
-                    onClick={() => void save(withoutBackup(chain, i))}
-                    data-testid="backup-remove"
-                  >
-                    {t("backup.remove")}
-                  </button>
-                )}
-              </li>
-            ))}
+            {chain.map((e, i) => {
+              const own = isOwnBackup(e, main, providerIds);
+              return (
+                <li key={`${e.provider}:${e.model}`} className="bk-row" data-testid="backup-entry">
+                  <span className="bk-i">{i + 1}</span>
+                  <ModelIcon model={e.model} provider={e.provider} size={13} />
+                  <span className="bk-t" title={`${e.provider} · ${e.model}`}>
+                    {providerLabel(e.provider)} · {e.model}
+                  </span>
+                  {e.custom && <span className="st-tag">{t("backup.custom")}</span>}
+                  {own && (
+                    <span className="st-tag" data-testid="backup-own">
+                      {t("backup.sameAsMain")}
+                    </span>
+                  )}
+                  {read.editable && (
+                    <button
+                      type="button"
+                      className="st-btn"
+                      disabled={busy}
+                      aria-label={t("backup.removeOne", { model: e.model })}
+                      onClick={() => void save(withoutBackup(chain, i, main, providerIds))}
+                      data-testid="backup-remove"
+                    >
+                      {t("backup.remove")}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ol>
         ) : (
           <p className="bp-empty" data-testid="backup-empty">
@@ -195,7 +233,7 @@ export function BackupModel({ bot }: { bot: Bot }) {
                               key={r.model}
                               type="button"
                               className="mp-opt"
-                              onClick={() => void save(withBackup(chain, { provider: r.provider.slug, model: r.model }))}
+                              onClick={() => void save(withBackup(chain, { provider: r.provider.slug, model: r.model }, main, providerIds))}
                               data-testid="backup-opt"
                             >
                               <ModelIcon model={r.model} provider={`${r.provider.slug} ${r.provider.name}`} size={13} />

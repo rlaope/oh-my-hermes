@@ -15,6 +15,8 @@ metadata:
 
 # Ultraqa
 
+For visible defects, reproduce the failing state and a neighboring state. Keep visual judgment with the visual QA owner. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
+
 This is a Hermes-native `ultraqa` workflow skill.
 
 ## Why This Exists

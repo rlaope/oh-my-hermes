@@ -3411,7 +3411,7 @@ export interface Actions {
   fallbackSet(bot: string, chain: { provider: string; model: string }[], base: { provider: string; model: string }[]): Promise<BackupSet>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
   setLanguage(lang: Lang): void;
-  loadModels(bot?: string): Promise<void>;
+  loadModels(bot?: string, opts?: { maxAgeMs?: number }): Promise<void>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
   setModel(change: { model?: string; provider?: string; reasoning?: string }, bot?: string): Promise<void>;
   /** Change the model or reasoning level of one thread of `bot` (`chat.set_model` with its `session`): that thread
@@ -3915,6 +3915,48 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
     persistHeldQueues();
   };
+  // The bridge handles frames concurrently. Keep writes ordered within one chat so an older mutation
+  // cannot land last. Paint each pick immediately, but only a confirmed reply becomes the rollback point.
+  type ModelPick = OpMap["chat.set_model"]["result"];
+  type ModelWrites = { bot: string; confirmed: ModelPick; tail?: Promise<void> };
+  const modelWrites = new Map<string, ModelWrites>();
+  const writeModel = async (
+    key: string,
+    bot: string,
+    initial: ModelPick,
+    change: { model?: string; provider?: string; reasoning?: string },
+    request: () => Promise<ModelPick>,
+    apply: (current: ModelPick) => void,
+  ) => {
+    const writes: ModelWrites = modelWrites.get(key) ?? { bot, confirmed: initial };
+    modelWrites.set(key, writes);
+    const prior = writes.tail;
+    const send = async () => {
+      if (prior) await prior.catch(() => {}); // an earlier refusal does not cancel the next explicit pick
+      if (modelWrites.get(key) !== writes) throw new Error(tr("ask.offline", { bot }));
+      const confirmed = await request();
+      if (modelWrites.get(key) !== writes) throw new Error(tr("ask.offline", { bot }));
+      writes.confirmed = confirmed;
+    };
+    const pending = (writes.tail = send());
+    apply({
+      ...initial,
+      model: change.model ?? initial.model,
+      provider: change.provider ?? initial.provider,
+      reasoning: change.reasoning ?? initial.reasoning,
+      reasoning_wire: change.reasoning ?? initial.reasoning_wire,
+    });
+    const latest = () => modelWrites.get(key) === writes && writes.tail === pending;
+    try {
+      await pending;
+    } catch (e) {
+      if (latest()) fail(e);
+    }
+    if (latest()) {
+      modelWrites.delete(key);
+      apply(writes.confirmed);
+    }
+  };
   const sendHeld = async (bot: string, id: string) => {
     const p = held.get(id);
     flushing.add(bot);
@@ -3927,6 +3969,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         let attachment_ids: string[] = [];
         if (p.files?.length) {
           if (remoteOnly()) throw new Error(tr("remote.noFiles"));
+          const beforeAttach = modelWrites.get(bot)?.tail;
+          if (beforeAttach) await beforeAttach;
           const results: AttachResult[] = [];
           for (const f of p.files) results.push(await bridge.request("chat.attach", { ...to, kind: f.attach, name: f.name, data_base64: await f.read() }));
           attachment_ids = results.map((r) => r.attachment_id).filter((aid): aid is string => !!aid);
@@ -3934,6 +3978,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
+        const pick = modelWrites.get(bot)?.tail;
+        if (pick) await pick;
         const r = await bridge.request("chat.send", {
           ...to,
           text: wire,
@@ -3978,6 +4024,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (chip) dispatch({ type: "reply.set", bot: key, chip: null });
       return;
     }
+    // A refused pick must not stage files for a different model. Check again after the upload at send time.
+    const beforeAttach = modelWrites.get(key)?.tail;
+    if (beforeAttach) await beforeAttach;
     const results: AttachResult[] = [];
     for (const f of files) {
       try {
@@ -3993,6 +4042,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "local.user", bot: key, id, text: text.trim(), now: now(), reply, files: shown, sent });
     if (chip) dispatch({ type: "reply.set", bot: key, chip: null });
     try {
+      const pick = modelWrites.get(key)?.tail;
+      if (pick) await pick;
       const r = await bridge.request("chat.send", {
         ...to,
         text: sent,
@@ -4281,16 +4332,34 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
   const modelsSeq: Record<string, number> = {};
-  const loadModels = async (bot?: string) => {
+  const modelsLoadedAt: Record<string, number> = {};
+  const modelsInFlight: Record<string, Promise<void> | undefined> = {};
+  const loadModels = async (bot?: string, loadOpts?: { maxAgeMs?: number }) => {
     const b = botArg(bot);
     if (!b) return;
-    const seq = (modelsSeq[b] = (modelsSeq[b] ?? 0) + 1);
-    try {
-      const options = await bridge.request("models.options", { bot: b });
-      if (modelsSeq[b] === seq) dispatch({ type: "models", bot: b, options });
-    } catch (e) {
-      if (modelsSeq[b] === seq) fail(e);
+    if (loadOpts?.maxAgeMs !== undefined) {
+      const loadedAt = modelsLoadedAt[b];
+      if (state.models[b] && loadedAt !== undefined && now() - loadedAt < loadOpts.maxAgeMs) return;
+      const pending = modelsInFlight[b];
+      if (pending !== undefined) return pending;
     }
+    const seq = (modelsSeq[b] = (modelsSeq[b] ?? 0) + 1);
+    let run!: Promise<void>;
+    run = (async () => {
+      try {
+        const options = await bridge.request("models.options", { bot: b });
+        if (modelsSeq[b] === seq) {
+          modelsLoadedAt[b] = now();
+          dispatch({ type: "models", bot: b, options });
+        }
+      } catch (e) {
+        if (modelsSeq[b] === seq) fail(e);
+      } finally {
+        if (modelsInFlight[b] === run) delete modelsInFlight[b];
+      }
+    })();
+    modelsInFlight[b] = run;
+    return run;
   };
 
   const online = (b: Bot) => b.status !== "offline";
@@ -4389,6 +4458,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
    *  the list again for the prompts that may have arrived meanwhile. */
   const resync = async () => {
+    for (const k of Object.keys(modelsLoadedAt)) delete modelsLoadedAt[k];
     try {
       const r = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots: r.bots });
@@ -4653,6 +4723,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }, 15_000);
       }
       bridge.onStatus((status) => {
+        if (status !== "open") modelWrites.clear();
         dispatch({ type: "conn", status, now: now() });
         if (status === "open") {
           if (opened) void resync().then(() => opts.onSettled?.());
@@ -4792,7 +4863,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // a restarted bot is attached again: its chat re-reads itself, as after a reconnect; a bot outside the list
         // is asked again, because the restart dropped the bridge's link to its Bot Chat
         if (ev.event === "bot.restarted" && ev.ok) {
+          for (const [key, writes] of modelWrites) if (writes.bot === ev.bot) modelWrites.delete(key);
           modelsSeq[ev.bot] = (modelsSeq[ev.bot] ?? 0) + 1;
+          delete modelsLoadedAt[ev.bot];
           if (state.chats[ev.bot]?.loaded) void readChat(ev.bot).catch(() => {});
           else if (selectUnlisted(state).some((b) => b.name === ev.bot)) void peekAsks(ev.bot);
           if (state.selectedBot === ev.bot) void loadModels(ev.bot);
@@ -4913,6 +4986,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) });
       if (chip) dispatch({ type: "reply.set", bot, chip: null });
       try {
+        const pick = modelWrites.get(bot)?.tail;
+        if (pick) await pick;
         const r = await bridge.request("chat.send", {
           bot,
           text: wire,
@@ -5184,20 +5259,37 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async setModel(change, which) {
       const bot = which ?? state.selectedBot;
       if (!bot) return;
-      try {
-        const current = await bridge.request("chat.set_model", { bot, ...change });
-        dispatch({ type: "model.set", bot, current });
-      } catch (e) {
-        fail(e);
-      }
+      const prevChat = state.chats[bot];
+      const prevBot = state.bots.find((b) => b.name === bot);
+      const prevOpts = state.models[bot];
+      const current = {
+        model: prevChat?.model || prevOpts?.current.model || prevBot?.model || "",
+        provider: prevChat?.provider || prevOpts?.current.provider || prevBot?.provider || "",
+        reasoning: prevChat?.reasoning || prevOpts?.current.reasoning || "",
+        reasoning_wire: prevChat?.reasoning ? prevChat.reasoningWire : (prevOpts?.current.reasoning_wire ?? ""),
+        reasoning_levels: prevOpts?.reasoning_levels,
+      };
+      return writeModel(
+        bot, bot, current, change,
+        () => bridge.request("chat.set_model", { bot, ...change }),
+        (current) => dispatch({ type: "model.set", bot, current }),
+      );
     },
     async threadSetModel(bot, thread, change) {
-      try {
-        const current = await bridge.request("chat.set_model", { bot, session: thread, ...change });
-        dispatch({ type: "thread.model", bot, thread, current });
-      } catch (e) {
-        fail(e);
-      }
+      const key = threadKey(bot, thread);
+      const prevChat = state.chats[key];
+      const current = {
+        model: prevChat?.model || "",
+        provider: prevChat?.provider || "",
+        reasoning: prevChat?.reasoning || "",
+        reasoning_wire: prevChat?.reasoningWire ?? "",
+        reasoning_levels: prevChat?.reasoningLevels,
+      };
+      return writeModel(
+        key, bot, current, change,
+        () => bridge.request("chat.set_model", { bot, session: thread, ...change }),
+        (current) => dispatch({ type: "thread.model", bot, thread, current }),
+      );
     },
     botReady: (bot, provider) => bridge.request("bots.ready", provider ? { bot, provider } : { bot }),
     togglePanel: (open) => dispatch({ type: "ui.panel", open }),
@@ -5443,6 +5535,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (row && !row.title && !/^\/(?:new|reset|clear|undo)(?:\s|$)/i.test(t))
         dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(text), last: now() / 1000 } });
       try {
+        const pick = modelWrites.get(key)?.tail;
+        if (pick) await pick;
         const r = await bridge.request("chat.send", { bot, session: thread, text: wire, ...(voice ?? {}) });
         dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
       } catch (e) {

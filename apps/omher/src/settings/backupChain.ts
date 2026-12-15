@@ -18,6 +18,19 @@ export type BackupPair = { provider: string; model: string };
 
 const pair = (e: BackupPair): BackupPair => ({ provider: e.provider, model: e.model });
 
+const backupKey = (provider: string, model: string, id?: string): string =>
+  `${(id || provider).toLowerCase()} ${model.toLowerCase()}`;
+
+/** Whether `entry` names the same route as the bot's main model, comparing providers the same way the bridge does. */
+export function isOwnBackup(
+  entry: BackupPair,
+  main: BackupPair,
+  ids: Readonly<Record<string, string>> = {},
+): boolean {
+  if (!main.provider || !main.model) return false;
+  return backupKey(entry.provider, entry.model, ids[entry.provider]) === backupKey(main.provider, main.model, ids[main.provider]);
+}
+
 /** What the picker offers as a backup: the bot's own model list (`models.options`), without its main model, a model
  *  already in the list, or an id the bridge would refuse. Providers compare as the bridge compares them: through the
  *  ids the bridge gave (`ids` from `fallback.get` for the list's providers and the bot's own, each option's own `id`
@@ -29,19 +42,33 @@ export function backupOptions(
   main: BackupPair,
   ids: Readonly<Record<string, string>> = {},
 ): ModelRow[] {
-  const key = (provider: string, model: string, id = ids[provider]) => `${(id || provider).toLowerCase()} ${model.toLowerCase()}`;
-  const taken = new Set([key(main.provider, main.model), ...chain.map((e) => key(e.provider, e.model))]);
+  const taken = new Set([
+    backupKey(main.provider, main.model, ids[main.provider]),
+    ...chain.map((e) => backupKey(e.provider, e.model, ids[e.provider])),
+  ]);
   return rows.filter(
     (r) =>
       backupId(r.provider.slug) &&
       backupId(r.model) &&
       !isCurrent(r, main.model, main.provider) &&
-      !taken.has(key(r.provider.slug, r.model, r.provider.id)),
+      !taken.has(backupKey(r.provider.slug, r.model, r.provider.id)),
   );
 }
 
-/** The whole list with `add` last, as `fallback.set` takes it (provider and model only). */
-export const withBackup = (chain: readonly BackupPair[], add: BackupPair): BackupPair[] => [...chain.map(pair), pair(add)];
+/** The whole list with `add` last, as `fallback.set` takes it (provider and model only). Any stale entry that now
+ *  matches the bot's own main model is dropped so `fallback.set` does not refuse the edit. */
+export const withBackup = (
+  chain: readonly BackupPair[],
+  add: BackupPair,
+  main?: BackupPair,
+  ids?: Readonly<Record<string, string>>,
+): BackupPair[] => [...(main ? chain.filter((e) => !isOwnBackup(e, main, ids)) : chain).map(pair), pair(add)];
 
-/** The whole list without its `i`th entry. */
-export const withoutBackup = (chain: readonly BackupPair[], i: number): BackupPair[] => chain.filter((_, j) => j !== i).map(pair);
+/** The whole list without its `i`th entry, also dropping any stale entry that now matches the bot's own main model. */
+export const withoutBackup = (
+  chain: readonly BackupPair[],
+  i: number,
+  main?: BackupPair,
+  ids?: Readonly<Record<string, string>>,
+): BackupPair[] =>
+  chain.filter((e, j) => j !== i && (!main || !isOwnBackup(e, main, ids))).map(pair);

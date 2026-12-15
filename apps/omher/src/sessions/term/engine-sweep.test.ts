@@ -1,6 +1,6 @@
 import { Terminal } from "@xterm/xterm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { afterOpen, feed, isParked, onVisible } from "./engine";
+import { afterOpen, bracketedPaste, feed, isParked, live, onVisible, type Remake } from "./engine";
 import { PARK_HIDDEN_MS, PARK_SWEEP_MS } from "./park";
 import { readTermSettings } from "./settings";
 
@@ -90,4 +90,41 @@ it("falls back to separate timer tasks when message channels are unavailable", a
   expect([first, last].map(isParked)).toEqual([true, false]);
   await vi.advanceTimersByTimeAsync(1);
   expect(isParked(last)).toBe(true);
+});
+
+it("restores all rows before the next PTY write and reuses the shown terminal", async () => {
+  const el = Object.assign(new EventTarget(), { isConnected: false }) as unknown as HTMLElement;
+  let current: Terminal;
+  let undo: () => void;
+  const remake: Remake = ({ cols, rows }) => {
+    current = new Terminal({ cols, rows, scrollback: 800, allowProposedApi: true });
+    undo = afterOpen(current, el, { ...readTermSettings(), gpu: "off", images: false }, remake);
+    return current;
+  };
+  const first = remake({ cols: 80, rows: 24 });
+  cleanups.push(() => {
+    const parked = isParked(current);
+    undo();
+    if (!parked) current.dispose();
+  });
+  const lines = Array.from({ length: 510 }, (_, i) => `line ${i} 한글 👩‍💻 ${"x".repeat(30)}`);
+  feed(first, lines.join("\r\n") + "\x1b[?2004h");
+  await sweep();
+  expect(isParked(first)).toBe(true);
+  expect(bracketedPaste(first)).toBe(true);
+  const next = live(first);
+  expect(next).not.toBe(first);
+  expect(bracketedPaste(next)).toBe(true);
+  onVisible(next, true);
+  const credit = vi.fn();
+  feed(first, new TextEncoder().encode("\r\nnext output"), credit);
+  expect(credit).not.toHaveBeenCalled();
+  await vi.dynamicImportSettled();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(credit).toHaveBeenCalledTimes(1);
+  const b = next.buffer.active;
+  expect(Array.from({ length: b.length }, (_, i) => b.getLine(i)?.translateToString(true))).toEqual([...lines, "next output"]);
+  await sweep();
+  expect(live(first)).toBe(next);
+  expect(isParked(next)).toBe(false);
 });

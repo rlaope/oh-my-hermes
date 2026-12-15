@@ -1,13 +1,13 @@
 // A thread's own model (src/threads/ThreadChat.tsx, chat/model/ModelPicker.slot.tsx with `thread`), against the
 // mock bridge:
-// 1. a thread's header carries the model control, on the bot's model until a pick; a pick there goes out as
+// 1. a thread's composer carries the single model control (none in the header), on the bot's model until a pick; a pick there goes out as
 //    chat.set_model with the thread as `session` and changes that thread only: the bot's other thread and its main
 //    chat keep the bot's model, and the thread reads back on its own after a reload;
 // 2. the reasoning level is the thread's own too, and so are the levels offered (its own route's, not the main chat's);
 // 3. a pick in the main chat moves no thread: one that exists and one made afterwards stay on the profile's model;
 // 4. until a thread is read its control shows no model and stays shut (never the main chat's model as a guess);
-// 5. a long title, or a long bot name, gives way before the control does, and nothing leaves the header in a narrow
-//    window;
+// 5. a long title, or a long bot name, gives way before the header's panel button, nothing leaves the header in a
+//    narrow window, and the composer's model label stays whole;
 // 6. a bare /model typed while the thread's turn runs opens that thread's picker and sends nothing.
 // Shots: OMHER_SHOTS=<dir> -> thread-model-{header,picker,narrow}.png
 import { expect, test, type Page } from "@playwright/test";
@@ -70,15 +70,17 @@ test.afterEach(async () => {
   await mock("mock.manual", { bot: "kami", on: false });
 });
 
-test("a thread starts on its bot's model; a pick in its header changes that thread only", async ({ page }) => {
+test("a thread starts on its bot's model; a pick in its composer changes that thread only", async ({ page }) => {
   const { first, second } = await seed(page);
   const head = await openThread(page, first);
-  // one control, in the thread's header, on the bot's model
+  const chat = page.getByTestId("thread-chat");
+  // one control, in the thread's composer (none in the header), on the bot's model
   await expect(page.getByTestId("model-pill")).toHaveCount(1);
-  const pill = head.getByTestId("model-pill");
+  await expect(head.getByTestId("model-pill")).toHaveCount(0);
+  const pill = chat.getByTestId("model-pill");
   await expect(pill).toHaveAttribute("data-chat", `fold:kami:${first}`);
-  await expect(head.getByTestId("model-label")).toHaveText("Opus 5.5");
-  await expect(head.getByTestId("reasoning-label")).toHaveText("high");
+  await expect(chat.getByTestId("model-label")).toHaveText("Opus 5.5");
+  await expect(chat.getByTestId("reasoning-label")).toHaveText("high");
   await shot(page, "header");
 
   await pill.click();
@@ -92,7 +94,7 @@ test("a thread starts on its bot's model; a pick in its header changes that thre
 
   await pop.getByTestId("model-search").fill("terra");
   await page.keyboard.press("Enter");
-  await expect(head.getByTestId("model-label")).toHaveText("GPT-6.1 Terra");
+  await expect(chat.getByTestId("model-label")).toHaveText("GPT-6.1 Terra");
   await expect(pop.locator('[data-testid="model-opt"][aria-pressed="true"]')).toHaveText("GPT-6.1 Terra");
   await expect.poll(() => calls("chat.set_model")).toEqual([{ bot: "kami", session: first, model: "gpt-6.1-terra", provider: "openai" }]);
   await expect(pop.getByTestId("model-note")).toHaveCount(0);
@@ -100,32 +102,34 @@ test("a thread starts on its bot's model; a pick in its header changes that thre
   await expect(pop).toHaveCount(0);
 
   // the bot's other thread and its main chat: still on the bot's model
-  const other = await openThread(page, second);
-  await expect(other.getByTestId("model-label")).toHaveText("Opus 5.5");
+  await openThread(page, second);
+  await expect(page.getByTestId("thread-chat").getByTestId("model-label")).toHaveText("Opus 5.5");
   await page.getByTestId("thread-back").click();
-  await expect(page.getByTestId("header").getByTestId("model-label")).toHaveText("Opus 5.5");
+  await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
+  await expect(page.getByTestId("model-label")).toHaveText("Opus 5.5");
   await expect(page.getByTestId("bot-kami")).toBeVisible();
 
   // read again from the bridge: the thread is still on its own model
   await page.reload();
   await expect(page.getByTestId(`thread-row-${first}`)).toBeVisible();
-  const again = await openThread(page, first);
-  await expect(again.getByTestId("model-label")).toHaveText("GPT-6.1 Terra");
+  await openThread(page, first);
+  await expect(page.getByTestId("thread-chat").getByTestId("model-label")).toHaveText("GPT-6.1 Terra");
   expect(await calls("chat.set_model")).toHaveLength(1);
 });
 
 test("the reasoning level is the thread's own", async ({ page }) => {
   const { first } = await seed(page);
-  const head = await openThread(page, first);
-  await head.getByTestId("model-pill").click();
+  await openThread(page, first);
+  const chat = page.getByTestId("thread-chat");
+  await chat.getByTestId("model-pill").click();
   const levels = page.getByTestId("model-pop").getByTestId("reasoning-seg").getByRole("radio");
   await expect(levels.filter({ hasText: /^high$/ })).toHaveAttribute("aria-checked", "true");
   await levels.filter({ hasText: /^low$/ }).click();
-  await expect(head.getByTestId("reasoning-label")).toHaveText("low");
+  await expect(chat.getByTestId("reasoning-label")).toHaveText("low");
   await expect.poll(() => calls("chat.set_model")).toEqual([{ bot: "kami", session: first, reasoning: "low" }]);
   await page.keyboard.press("Escape");
   await page.getByTestId("thread-back").click();
-  await expect(page.getByTestId("header").getByTestId("reasoning-label")).toHaveText("high");
+  await expect(page.getByTestId("reasoning-label")).toHaveText("high");
 });
 
 const levelsOf = (page: Page) => page.getByTestId("model-pop").getByTestId("reasoning-seg").getByRole("radio");
@@ -136,50 +140,49 @@ test("the levels offered are the thread's own route's, not the main chat's", asy
   // the bot runs gpt-6-sol on the Codex app-server runtime: no minimal, and ultra
   await mock("mock.codex", { bot: "kami", reasoning: "high" });
   const { first } = await seed(page);
-  const head = await openThread(page, first);
-  await expect(head.getByTestId("model-label")).toHaveText("GPT-6 Sol");
-  await head.getByTestId("model-pill").click();
+  await openThread(page, first);
+  const chat = page.getByTestId("thread-chat");
+  await expect(chat.getByTestId("model-label")).toHaveText("GPT-6 Sol");
+  await chat.getByTestId("model-pill").click();
   await expect(levelsOf(page)).toHaveText(CODEX_APP);
   // the thread moves to a Claude route: its levels follow at once, the main chat's stay
   await page.getByTestId("model-pop").getByTestId("model-opt").filter({ hasText: "Sonnet 5.5" }).click();
-  await expect(head.getByTestId("model-label")).toHaveText("Sonnet 5.5");
+  await expect(chat.getByTestId("model-label")).toHaveText("Sonnet 5.5");
   await expect.poll(() => calls("chat.set_model")).toEqual([{ bot: "kami", session: first, model: "Sonnet 5.5", provider: "claude-proxy" }]);
   await expect(levelsOf(page)).toHaveText(COMPAT);
   await page.keyboard.press("Escape");
   await page.getByTestId("thread-back").click();
-  const main = page.getByTestId("header");
-  await expect(main.getByTestId("model-label")).toHaveText("GPT-6 Sol");
-  await main.getByTestId("model-pill").click();
+  await expect(page.getByTestId("model-label")).toHaveText("GPT-6 Sol");
+  await page.getByTestId("model-pill").click();
   await expect(levelsOf(page)).toHaveText(CODEX_APP);
   await page.keyboard.press("Escape");
   // and read again from the bridge, the thread still offers its own
   await page.reload();
   await expect(page.getByTestId(`thread-row-${first}`)).toBeVisible();
-  const again = await openThread(page, first);
-  await expect(again.getByTestId("model-label")).toHaveText("Sonnet 5.5");
-  await again.getByTestId("model-pill").click();
+  await openThread(page, first);
+  await expect(page.getByTestId("thread-chat").getByTestId("model-label")).toHaveText("Sonnet 5.5");
+  await page.getByTestId("thread-chat").getByTestId("model-pill").click();
   await expect(levelsOf(page)).toHaveText(COMPAT);
 });
 
 test("a pick in the main chat moves no thread: an open one and a new one stay on the profile's model", async ({ page }) => {
   const { first } = await seed(page);
-  const main = page.getByTestId("header");
-  await main.getByTestId("model-pill").click();
+  await page.getByTestId("model-pill").click();
   await page.getByTestId("model-pop").getByTestId("model-search").fill("sonnet");
   await page.keyboard.press("Enter");
-  await expect(main.getByTestId("model-label")).toHaveText("Sonnet 5.5");
+  await expect(page.getByTestId("model-label")).toHaveText("Sonnet 5.5");
   await expect.poll(() => calls("chat.set_model")).toEqual([{ bot: "kami", model: "Sonnet 5.5", provider: "claude-proxy" }]);
   await page.keyboard.press("Escape");
 
   // the thread is read slowly: until then its control names no model (not the main chat's) and does not open
   await mock("mock.threadOpen", { delay_ms: 1200 });
   await page.getByTestId(`thread-row-${first}`).click();
-  const head = page.getByTestId("thread-header");
-  const pill = head.getByTestId("model-pill");
+  const chat = page.getByTestId("thread-chat");
+  const pill = chat.getByTestId("model-pill");
   await expect(pill).toBeDisabled();
-  await expect(head.getByTestId("model-label")).toHaveText("…");
-  await expect(head.getByTestId("reasoning-label")).toHaveCount(0);
-  await expect(head.getByTestId("model-label")).toHaveText("Opus 5.5");
+  await expect(chat.getByTestId("model-label")).toHaveText("…");
+  await expect(chat.getByTestId("reasoning-label")).toHaveCount(0);
+  await expect(chat.getByTestId("model-label")).toHaveText("Opus 5.5");
   await expect(pill).toBeEnabled();
   await mock("mock.threadOpen");
 
@@ -187,9 +190,9 @@ test("a pick in the main chat moves no thread: an open one and a new one stay on
   await page.getByTestId("bot-kami").click({ button: "right" });
   await page.getByTestId("row-menu").getByTestId("row-new-thread").click();
   await expect(page.getByTestId("thread-empty")).toBeVisible();
-  await expect(page.getByTestId("thread-header").getByTestId("model-label")).toHaveText("Opus 5.5");
+  await expect(page.getByTestId("thread-chat").getByTestId("model-label")).toHaveText("Opus 5.5");
   await page.getByTestId("thread-back").click();
-  await expect(page.getByTestId("header").getByTestId("model-label")).toHaveText("Sonnet 5.5");
+  await expect(page.getByTestId("model-label")).toHaveText("Sonnet 5.5");
 });
 
 test("a thread's header opens the bot's right panel, as its main chat does", async ({ page }) => {
@@ -198,8 +201,9 @@ test("a thread's header opens the bot's right panel, as its main chat does", asy
   const head = await openThread(page, first);
   const btn = head.getByTestId("panel-button");
   await expect(btn).toBeVisible();
-  // right of the model control, the main chat's order
-  expect((await btn.boundingBox())!.x).toBeGreaterThan((await head.getByTestId("model-pill").boundingBox())!.x);
+  await expect(head.getByTestId("model-pill")).toHaveCount(0);
+  const [h, b] = [(await head.boundingBox())!, (await btn.boundingBox())!];
+  expect(b.x + b.width).toBeLessThanOrEqual(h.x + h.width + 0.5);
   const win = page.getByTestId("window");
   await expect(win).not.toHaveClass(/\bpanel-open\b/);
   await btn.click();
@@ -213,17 +217,18 @@ test("a thread's header opens the bot's right panel, as its main chat does", asy
   await shot(page, "panel-button");
 });
 
-test("a long bot name gives way before the model control in a narrow window", async ({ page }) => {
-  await page.setViewportSize({ width: 760, height: 700 });
+test("a long bot name gives way before the panel button in a narrow window", async ({ page }) => {
+  await page.setViewportSize({ width: 660, height: 700 });
   await mock("bots.rename", { bot: "kami", name: "Kami the nightly release and build watcher of the whole team" });
   const { first } = await seed(page, [LONG, "Short"]);
   const head = await openThread(page, first);
-  await expect(head.getByTestId("model-label")).toHaveText("Opus 5.5");
+  const chat = page.getByTestId("thread-chat");
+  await expect(chat.getByTestId("model-label")).toHaveText("Opus 5.5");
   const box = async (l: ReturnType<Page["getByTestId"]>) => (await l.boundingBox())!;
-  const [h, p, back] = [await box(head), await box(head.getByTestId("model-pill")), await box(head.getByTestId("thread-back"))];
-  expect(p.x + p.width).toBeLessThanOrEqual(h.x + h.width);
-  expect(back.x + back.width).toBeLessThanOrEqual(p.x);
-  expect(await head.getByTestId("model-label").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const [h, b, back] = [await box(head), await box(head.getByTestId("panel-button")), await box(head.getByTestId("thread-back"))];
+  expect(b.x + b.width).toBeLessThanOrEqual(h.x + h.width + 0.5);
+  expect(back.x + back.width).toBeLessThanOrEqual(b.x + 0.5);
+  expect(await chat.getByTestId("model-label").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(await head.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   // the name is cut, with its picture still whole
   expect(await head.locator(".th-head-bot").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
@@ -231,18 +236,18 @@ test("a long bot name gives way before the model control in a narrow window", as
   await shot(page, "long-name");
 });
 
-test("a long title gives way before the model control; nothing leaves the header in a narrow window", async ({ page }) => {
+test("a long title gives way before the panel button; nothing leaves the header in a narrow window", async ({ page }) => {
   await page.setViewportSize({ width: 760, height: 700 });
   const { first } = await seed(page, [LONG, "Short"]);
   const head = await openThread(page, first);
-  const pill = head.getByTestId("model-pill");
-  await expect(head.getByTestId("model-label")).toHaveText("Opus 5.5");
+  const chat = page.getByTestId("thread-chat");
+  await expect(chat.getByTestId("model-label")).toHaveText("Opus 5.5");
   const box = async (l: ReturnType<Page["getByTestId"]>) => (await l.boundingBox())!;
-  const [h, p, t] = [await box(head), await box(pill), await box(head.getByTestId("thread-title"))];
-  // the control is whole and inside the header; the title is cut (it holds more than it shows) and ends before it
-  expect(p.x + p.width).toBeLessThanOrEqual(h.x + h.width);
-  expect(t.x + t.width).toBeLessThanOrEqual(p.x);
-  expect(await head.getByTestId("model-label").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const [h, b, t] = [await box(head), await box(head.getByTestId("panel-button")), await box(head.getByTestId("thread-title"))];
+  // the panel button is whole and inside the header; the title is cut (it holds more than it shows) and ends before it
+  expect(b.x + b.width).toBeLessThanOrEqual(h.x + h.width + 0.5);
+  expect(t.x + t.width).toBeLessThanOrEqual(b.x + 0.5);
+  expect(await chat.getByTestId("model-label").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(await head.getByTestId("thread-title").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   expect(await head.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await shot(page, "narrow");
@@ -251,17 +256,18 @@ test("a long title gives way before the model control; nothing leaves the header
 test("a bare /model typed while the thread's turn runs opens that thread's picker and sends nothing", async ({ page }) => {
   await mock("mock.manual", { bot: "kami" });
   const { first } = await seed(page);
-  const head = await openThread(page, first);
+  await openThread(page, first);
+  const chat = page.getByTestId("thread-chat");
   await mock("mock.emit", { events: [{ event: "turn.start", bot: "kami", session: first }] });
   await expect(page.getByTestId(`thread-row-${first}`)).toHaveAttribute("data-state", "running");
-  const composer = page.getByTestId("thread-chat").getByTestId("composer");
+  const composer = chat.getByTestId("composer");
   await composer.fill("/model");
   await composer.press("Enter");
   const pop = page.getByTestId("model-pop");
   await expect(pop.getByTestId("model-search")).toBeFocused();
   // while a turn runs the picker says a pick waits for the next one
   await expect(pop.locator(".mp-f")).toContainText("this thread's next turn");
-  await expect(head.getByTestId("model-pill")).toHaveAttribute("aria-expanded", "true");
+  await expect(chat.getByTestId("model-pill")).toHaveAttribute("aria-expanded", "true");
   expect(await calls("chat.send")).toEqual([]);
   expect(await calls("chat.set_model")).toEqual([]);
 });

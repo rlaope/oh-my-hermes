@@ -1,7 +1,7 @@
-// Header right: the ONE control. `● <Model> | <Reasoning> ⌄` opens a popover with the providers' models
-// and a reasoning control. Changes go to `chat.set_model` for the bot's main chat; when the bridge refuses
+// Composer bottom-left model control. `● <Model> | <Reasoning> ⌄` opens a popover above the composer with the
+// providers' models and a reasoning control. Changes go to `chat.set_model` for the bot's main chat; when the bridge refuses
 // (e.g. `unsupported`) the old value stays and a one-line note says to change it in Hermes.
-// In a thread's header (`thread`) the same control shows and changes that thread's own model and level
+// In a thread's composer (`thread`) the same control shows and changes that thread's own model and level
 // (`chat.set_model` with its `session`): a thread starts on its bot's model and keeps it until a pick here, which
 // touches no other thread and not the main chat. The model list is the bot's (`models.options`); the current pick
 // and the route's levels are the thread's own.
@@ -77,6 +77,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   // which edge of the chip row has more chips past it ("start", "end", "both"); the row fades there (model.css)
   const [more, setMore] = useState("");
   const measureChips = () => {
@@ -97,6 +98,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
   };
   const pillRef = useRef<HTMLButtonElement>(null);
   const extAnchorRef = useRef<HTMLElement | null>(null);
+  const [hasExtAnchor, setHasExtAnchor] = useState(false);
   const [anchorSide, setAnchorSide] = useState<"top" | "bottom" | null>(null);
   const favs = useModelFavorites();
   const rows = useMemo(() => modelRows(opts?.providers ?? []), [opts]);
@@ -123,6 +125,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
     setOpen(false);
     setNote(null);
     extAnchorRef.current = null;
+    setHasExtAnchor(false);
     setAnchorSide(null);
   }, [key]);
   useEffect(() => {
@@ -134,14 +137,17 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
         if (detail.toggle && open && extAnchorRef.current === detail.anchor) {
           setOpen(false);
           extAnchorRef.current = null;
+          setHasExtAnchor(false);
           setAnchorSide(null);
           return;
         }
         extAnchorRef.current = detail.anchor;
+        setHasExtAnchor(true);
         setAnchorSide(detail.side ?? "top");
         setOpen(true);
       } else {
         extAnchorRef.current = null;
+        setHasExtAnchor(false);
         setAnchorSide(null);
         setOpen(true);
       }
@@ -170,20 +176,23 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
     chipsRef.current?.querySelector<HTMLElement>(".mp-chip.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     measureChips();
   }, [vendor, open, vendors.length]);
+  const applySeqRef = useRef(0);
   useEffect(() => {
-    if (open && !offline) void s.loadModels(bot.name);
-    // stale-while-revalidate on every opening so TUI /model or pool changes sync immediately
+    if (open && !offline) void s.loadModels(bot.name, { maxAgeMs: 60_000 });
+    // revalidate when stale without blocking Hermes' serial lane right before a model pick
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, bot.name, offline]);
 
   const apply = async (change: Change) => {
     const store = getStore();
+    const seq = ++applySeqRef.current;
     setBusy(true);
     setNote(null);
     // The store reports a failed request only through lastError: clear it, then look after the call.
     store.dispatch({ type: "error", message: null });
     if (thread) await s.threadSetModel(bot.name, thread, change);
     else await s.setModel(change);
+    if (applySeqRef.current !== seq) return;
     const after = store.getState();
     const c = after.chats[key];
     const got: Change = { model: c?.model, provider: c?.provider, reasoning: c?.reasoning };
@@ -193,7 +202,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
   };
 
   const pick = (r: ModelRow) => {
-    if (!busy && !isOn(r)) void apply({ model: r.model, provider: r.provider.slug });
+    if (!isOn(r)) void apply({ model: r.model, provider: r.provider.slug });
   };
   const onSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -228,6 +237,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
         className={`mp${open ? " on" : ""}`}
         onClick={() => {
           extAnchorRef.current = null;
+          setHasExtAnchor(false);
           setAnchorSide(null);
           setOpen((v) => !v);
         }}
@@ -261,19 +271,21 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
       <Popover
         open={open}
         onClose={(why) => {
-          const returnEl = anchorSide ? extAnchorRef.current : pillRef.current;
+          const returnEl = hasExtAnchor ? extAnchorRef.current : pillRef.current;
           setOpen(false);
           extAnchorRef.current = null;
+          setHasExtAnchor(false);
           setAnchorSide(null);
           // Esc hands focus back to the trigger button instead of dropping it on the page.
           if (why === "escape") returnEl?.focus();
         }}
         label={t("mp.title")}
         width={320}
-        align={anchorSide ? "left" : "right"}
-        side={anchorSide ?? "bottom"}
-        anchor={anchorSide ? extAnchorRef : undefined}
-        maxHeight={anchorSide ? 540 : undefined}
+        align="left"
+        side={anchorSide ?? "top"}
+        anchor={hasExtAnchor ? extAnchorRef : pillRef}
+        maxHeight={540}
+        initialFocus={empty ? undefined : searchRef}
         className="mp-pop"
       >
         <div data-testid="model-pop" aria-busy={busy} data-empty={empty || undefined}>
@@ -281,6 +293,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
             <label className="mp-search">
               <SearchIcon />
               <input
+                ref={searchRef}
                 type="search"
                 placeholder={t("mp.search")}
                 aria-label={t("mp.search")}
@@ -364,7 +377,6 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
                           className={`mp-opt${on ? " on" : ""}${i === active ? " kb" : ""}`}
                           aria-pressed={on}
                           data-active={i === active}
-                          disabled={busy}
                           onClick={() => pick(r)}
                           data-testid="model-opt"
                         >
@@ -404,7 +416,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
                 options={levelOptions(levels)}
                 onChange={(r) => void apply({ reasoning: r })}
                 repick={sent !== reasoning}
-                disabled={busy || offline}
+                disabled={offline}
                 testId="reasoning-seg"
               />
             </>

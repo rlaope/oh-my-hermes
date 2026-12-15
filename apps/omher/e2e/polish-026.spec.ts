@@ -205,7 +205,7 @@ test("5. a bot's header keeps the model name whole from 900px up, panel open and
           const q = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
           const label = q("model-label")!;
           const places = q("places");
-          const ids = ["who", "places", "model-pill", "panel-button"];
+          const ids = ["who", "places", "panel-button"];
           const rects = ids.map((id) => q(id)?.getBoundingClientRect().toJSON() ?? null);
           return { cw: label.clientWidth, sw: label.scrollWidth, placesLabel: !!places && getComputedStyle(places.querySelector('[data-testid="places-label"]')!).display !== "none", rects };
         });

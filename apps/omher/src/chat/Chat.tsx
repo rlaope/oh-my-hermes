@@ -10,6 +10,9 @@ import { LostTurnBlock } from "./parts/LostTurnBlock";
 import { ComputerLine } from "./computer/ComputerLine";
 import { latestAnswer } from "./computer/needsScreen";
 import { t } from "../i18n";
+import { slots } from "../features";
+import { Pill } from "../ui";
+import { reasoningPill } from "./model/levels";
 import { ThreadChat } from "../threads/ThreadChat";
 import { useServerMode } from "../app/remote";
 
@@ -62,9 +65,27 @@ export function Chat() {
   const asking = selectAsks(s).some((a) => a.bot === bot.name);
   // the bridge is away (it reconnects by itself): the composer says so and waits, like a bot that is offline
   const away = s.conn !== "open";
+  const Picker = slots.modelPicker;
+  const fallbackModel = chat?.model || bot.model;
+  const fallbackReasoning = reasoningPill(chat?.reasoning ?? "", chat?.reasoningWire);
+  const modelControl = Picker ? (
+    <Picker bot={bot} chat={chat} />
+  ) : (
+    <Pill as="span" className="model-pill">
+      <span data-testid="model-label" title={fallbackModel}>
+        {fallbackModel}
+      </span>
+      {fallbackReasoning && (
+        <>
+          <span className="sep" />
+          <span className="eff">{fallbackReasoning}</span>
+        </>
+      )}
+    </Pill>
+  );
   return (
     <>
-      <Header bot={bot} chat={chat} />
+      <Header bot={bot} />
       <div className="pane" data-pane={bot.name}>
         <Timeline
           bot={bot}
@@ -88,6 +109,7 @@ export function Chat() {
           offlineText={away ? t("chat.connecting") : undefined}
           skills
           plugins
+          modelControl={modelControl}
           onSend={(text) => void s.send(text)}
           onVoiceSend={(text, opts) => s.send(text, opts)}
           onSendFiles={remote ? undefined : (text, files) => s.sendWithFiles(text, files)}

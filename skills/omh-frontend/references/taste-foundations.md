@@ -1,18 +1,14 @@
 # Taste Foundations
 
-**Hold the work to what a senior product designer at a top-tier product company — the Linear/Stripe/Supabase class — would sign off on. Technically clean output that reads
-flat does not clear this bar — flatness is a defect to fix, not a baseline
-to accept.** Generic output is not a neutral outcome; it is the specific
-failure this reference exists to prevent.
+**Hold the work to clear hierarchy, legible detail and a distinctive response to the brief.** Name what the audience should
+notice or do. Review the result against that aim and the approved system.
 
-## Name one primary direction
+## Choose a direction from the brief
 
-Taste directions pull in different directions; blending them by accident
-produces mud. Name ONE primary direction in the `DESIGN.md` Overview. An
-element genuinely borrowed from another direction is allowed — named there
-with its reason — so a hybrid brief (a premium marketing shell over an
-operational product) stays expressible without dissolving into no direction
-at all.
+Start from the content before reading examples. Describe the organizing
+idea in the `DESIGN.md` Overview. Keep an established direction for a repair.
+The following examples can be combined, adapted or set aside. A product
+might pair an expressive public face with a quiet operational workspace.
 
 - **Operational** — dense internal tools and dashboards where utility
   leads: information density over drama, native controls, stable
@@ -36,7 +32,8 @@ into the `DESIGN.md` Do's and Don'ts as concrete rules a reviewer can check
 against a screenshot. A style name with no rules is the same unactionable
 negation as "make it modern".
 
-**Neobrutalism**, as a worked example:
+**Neobrutalism**, one interpretation for a playful action surface. Adapt
+the choices to the actual brand and motion limits.
 
 - Thick, solid borders on every element, usually in one dark ink color.
 - Hard shadows: a flat offset with zero blur, in the same ink. The offset
@@ -46,8 +43,8 @@ negation as "make it modern".
 - Square or near-square corners, heavy display type.
 - The active state presses into its shadow: the element translates by the
   shadow offset and the shadow shrinks to nothing.
-- Contrast check every saturated fill against the ink text on it; loud
-  yellows and pinks pass, mid-tone blues and greens often do not.
+- Measure contrast for the actual ink and fill pair. A hue name alone
+  cannot establish readability.
 - A dark-mode border strategy, decided up front: a dark ink border vanishes
   on a dark ground, so the dark theme needs a light ink or a lighter surface
   layer, not the light theme's border inverted by accident.
@@ -74,45 +71,18 @@ large typographic wordmark, a dense link grid, or cards. On mobile the link
 columns collapse - into stacked groups or disclosure sections - instead of
 shrinking to unreadable type.
 
-## The default aesthetic you already carry
+## Test an inherited style
 
-A coding model does not start neutral. Left to its own judgment it converges
-on one house style — cream and off-white grounds, a serif display face over a
-quiet sans, muted terracotta or clay accents, wide margins, an editorial
-rhythm. It is a real aesthetic and often a good one, but it is a prior, not a
-response to the brief, and it arrives whether or not anyone chose it.
+Compare a decision with the audience's task. Cream paper, serif display
+type and terracotta accents can help a reading page feel warm. They can
+also work on a dashboard when status remains distinct and the figures
+line up. Conversely, a neutral sans serif can fail a reading page if its
+measure and line spacing make it hard to track the next line.
 
-Say which case the brief is before using it:
-
-- **It suits** editorial and long-form reading, portfolio and studio sites,
-  hospitality, food, wellness, and print-adjacent marketing — briefs where
-  warmth and unhurried calm are the product.
-- **It is a failure mode** for dashboards, developer tools, admin consoles,
-  fintech, trading, analytics, and anything data-dense. Cream grounds wash out
-  status color, serif display faces fight tabular figures, and editorial
-  margins spend the width a dense table needs. An operational brief rendered
-  in the default prior reads as a blog that grew a table.
-
-## Overriding the default takes tokens, not negations
-
-"Don't make it look AI-generated", "make it minimal", "less generic", "more
-modern" — none of these move the output. They retire one default and leave the
-next-most-likely default in its place, which is usually the same house style
-with the serif swapped out. A negation names what to stop; it never names
-where to go.
-
-An override is actionable only when it carries concrete values:
-
-- a palette as hex — every background layer, every text level, the accent and
-  its budget;
-- a typeface stack — display family, text family, and fallbacks, including the
-  CJK stack when the audience needs one;
-- the geometry that travels with them: radius, border weight, spacing base.
-
-Those land in `DESIGN.md` as `colors:`, `typography:`, `rounded:`, and
-`spacing:` tokens before implementation starts. When the direction arrives as
-negations only, convert it into tokens and state them back — a named palette
-and stack the user can reject is a decision; "less AI-looking" is not.
+When asked for something less generic, identify the visible problem first.
+A repeated card grid may obscure a lead story. Try changing the order and
+scale with the existing palette and typeface. Check the first read again.
+Record the chosen tokens in `DESIGN.md` when the design system changes.
 
 ## Review prompts — not bans
 
@@ -140,27 +110,26 @@ closes it and keeps the pattern.
 - **The uniform grid** — a perfect 3- or 4-column row is right when the items
   are peers of equal weight. When they are not, an asymmetric or bento rhythm
   says which one leads, and the uniform grid says nothing leads.
-- **CJK body under 14px** — Korean, Japanese, and Chinese glyphs carry more
-  strokes inside the same em. Copy that reads cleanly at 13px in Latin is
-  degraded in CJK: hold a 14px floor for Korean body text, and measure
-  captions against that floor instead of shrinking below it.
+- **CJK body size** — can a reader distinguish dense characters, dates and
+  punctuation with the actual font and fallback? Compare the same line at
+  delivery size and zoom. Respect the product's minimum type size.
 
-## Anti-slop checklist — reject on sight
+## Anti-slop checklist — locate an effect before revising
 
-- Template gravity: rows of three equal cards, hero-icon-grid boilerplate,
-  floating decorative shapes with no content role.
-- One-note palette: a single flood color plus gray, no layered backgrounds,
-  no semantic states.
+- Template gravity: equal cards that bury a priority. Retain aligned peers
+  when comparison is the task.
+- One-note palette: a missing state distinction. A monochrome treatment can
+  use weight, labels and shape to communicate every state.
 - Weak hierarchy: adjacent text sizes doing three jobs, everything at
   medium weight, headings that do not organize scanning.
 - Arrhythmic spacing: values off the scale, sections that touch, sibling
   padding that differs for no stated reason.
 - Placeholder gravity: lorem-shaped copy, unrealistic content, empty states
   never designed.
-- Missing states: any interactive primitive without hover, focus-visible,
-  active, disabled, loading, error, and empty treatments.
-- Motion as decoration: animation that communicates neither state nor
-  causality, or that ignores `prefers-reduced-motion`.
+- Missing states: an action whose focus, availability, progress or result
+  cannot be determined. Test the states the control can actually enter.
+- Motion as decoration: movement that competes with reading, obscures a
+  state change or ignores `prefers-reduced-motion`.
 - CJK as an afterthought: Latin-tuned line-height and truncation applied
   unchanged to a Korean, Japanese, or Chinese audience.
 
@@ -218,11 +187,9 @@ Review prompts - a stated reason keeps each one:
   the history, or only the result? The history belongs in a changelog or a case
   study.
 
-Reject on sight:
-
-- 01 / 02 / 03 numbering on content that has no order. Numbers promise a
-  sequence; use them only when the reader must take the items in that order.
-- An outcome number with no source.
+Check whether 01 / 02 / 03 numbering implies a false sequence. Stable
+reference numbers are useful when people need to cite items. An outcome
+number with no source must be removed or substantiated.
 
 The test for any number on the page is: "what is this number trying to prove?"
 

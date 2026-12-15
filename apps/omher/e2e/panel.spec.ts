@@ -66,7 +66,9 @@ test("opening Details starts as a floating Overview window without shrinking cha
     "oh-my-her",
   ]);
   await expect(page.getByTestId("panel-tab-details")).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(2);
+  // the header keeps only the panel button: the model control lives in the composer
+  await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
+  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(1);
   // the selected tab is gray, not the brand gradient
   const bg = await page.getByTestId("panel-tab-details").evaluate((e) => getComputedStyle(e).backgroundImage);
   expect(bg).toBe("none");
@@ -206,7 +208,7 @@ test("the closed panel takes no focus; it comes after the chat in tab order", as
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("attach")).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(page.getByTestId("composer-model")).toBeFocused();
+  await expect(page.getByTestId("model-pill")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("mic")).toBeFocused();
   await page.keyboard.press("Tab");
@@ -244,7 +246,8 @@ test("a bot with no other places opens Details from its name in the header", asy
   await dockPanel(page);
   await page.getByTestId("panel-tab-terminal").click();
   await expect(page.getByTestId("panel-terminal")).toBeVisible();
-  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(2);
+  await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
+  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(1);
 });
 
 

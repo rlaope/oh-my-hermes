@@ -2,7 +2,9 @@
 
 Ask Hermes to make an audience-specific product showcase from approved sources.
 `omh-show-reel` provides the original production method, evidence/rights gates,
-three-concept comparison, per-segment direction and weakest-scene revision.
+brief-led concept exploration, per-segment direction and targeted revision.
+Keep a locked direction for repairs. Compare independent approaches when a
+creative decision is open and the brief and budget allow it.
 The same installed skill also carries **optional executable companion data**:
 upstream's time-pure engine (`REEL` scenes, cues, beats, kinetic type helpers,
 `FX` camera/impact/wipe/floor/dust/rays/flash/letterbox/vignette/grain/HUD/subtitle

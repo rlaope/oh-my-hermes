@@ -13,6 +13,8 @@ metadata:
 
 # Ai Slop Cleaner
 
+For UI review, distinguish a harmful default from an intentional brand constraint. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `ai-slop-cleaner` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

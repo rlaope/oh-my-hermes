@@ -8,6 +8,7 @@ import os
 import threading
 import time
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -448,6 +449,65 @@ class DictionaryTests(unittest.TestCase):
         self.assertEqual([i.original for i in proofread.corrections(issues, frozenset({"teh"}))], ["teh cat", "end"])
         self.assertEqual(len(proofread.spellings(issues)), proofread.MAX_ISSUES)
         self.assertEqual(proofread.spellings(issues)[0].word, "teh")
+
+
+class ConfigTests(unittest.TestCase):
+    def test_linked_config_directory_does_not_redirect_reads_writes_or_locks(self) -> None:
+        with TemporaryDirectory() as home, TemporaryDirectory() as outside:
+            path = Path(home) / proofread.CONFIG_FILE
+            try:
+                path.parent.symlink_to(outside, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"directory symlinks unavailable: {exc}")
+            self.assertEqual(proofread.remember_auto_preference(path), (None, False, False))
+            self.assertEqual(list(Path(outside).iterdir()), [])
+            (Path(outside) / path.name).write_text('{"enabled": true}', encoding="utf-8")
+            self.assertEqual(proofread.auto_preference(path), (None, False))
+
+    def test_symlink_and_oversized_config_are_refused_without_overwrite(self) -> None:
+        with TemporaryDirectory() as home:
+            path = Path(home) / proofread.CONFIG_FILE
+            path.parent.mkdir()
+            target = Path(home) / "target.json"
+            target.write_text('{"enabled": false}\n', encoding="utf-8")
+            try:
+                path.symlink_to(target)
+            except OSError:  # no symlink privilege (Windows): the size case still runs
+                pass
+            else:
+                self.assertEqual(proofread.auto_preference(path), (None, False))
+                self.assertEqual(proofread.remember_auto_preference(path), (None, False, False))
+                self.assertEqual(target.read_text(encoding="utf-8"), '{"enabled": false}\n')
+                path.unlink()
+            oversized = b" " * (proofread.CONFIG_LIMIT + 1)
+            path.write_bytes(oversized)
+            self.assertEqual(proofread.auto_preference(path), (None, False))
+            self.assertEqual(proofread.remember_auto_preference(path), (None, False, False))
+            self.assertEqual(path.read_bytes(), oversized)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs POSIX named pipes")
+    def test_non_regular_config_lock_is_refused_without_waiting(self) -> None:
+        with TemporaryDirectory() as home:
+            path = Path(home) / proofread.CONFIG_FILE
+            path.parent.mkdir()
+            sidecar = path.with_name(f".{path.name}.lock")
+            os.mkfifo(sidecar)
+            started = time.monotonic()
+            self.assertEqual(proofread.remember_auto_preference(path), (None, True, False))
+            self.assertLess(time.monotonic() - started, 1)
+            self.assertFalse(path.exists())
+
+    def test_unenforced_lock_returns_current_preference_without_writing(self) -> None:
+        unenforced = {"locked": False, "enforced": False, "mechanism": "none", "reason": "no_os_file_lock"}
+        with TemporaryDirectory() as home:
+            path = Path(home) / proofread.CONFIG_FILE
+            with patch.object(proofread, "file_lock", return_value=nullcontext(unenforced)):
+                self.assertEqual(proofread.remember_auto_preference(path), (None, True, False))
+                self.assertFalse(path.exists())
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('{"enabled": false}\n', encoding="utf-8")
+                self.assertEqual(proofread.remember_auto_preference(path), (False, False, False))
+                self.assertEqual(path.read_text(encoding="utf-8"), '{"enabled": false}\n')
 
 
 class StaleTests(unittest.TestCase):

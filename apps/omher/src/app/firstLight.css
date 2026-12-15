@@ -1,0 +1,209 @@
+/* The language control stays outside the review's scroll area, including while the installer writes its log. */
+.gate > .gate-languages {
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: flex-end;
+  gap: 1px;
+  margin: clamp(14px, 3.4vh, 36px) clamp(20px, 2.35vw, 42px) 0 0;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-bubble);
+  background: var(--side);
+  color: var(--body);
+}
+.gate-languages svg {
+  margin: 0 8px;
+  color: var(--muted);
+}
+.gate-languages button {
+  min-width: 53px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r);
+  letter-spacing: -0.016em;
+  font-weight: 500;
+}
+.gate-languages button:hover {
+  color: var(--ink);
+  background: var(--raise2);
+}
+.gate-languages button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--seg-on);
+  font-weight: 650;
+}
+.gate-languages button:active {
+  background: var(--line-strong);
+}
+
+.gate.gate-welcome {
+  --welcome-ground: var(--page);
+  display: block;
+  background: var(--welcome-ground);
+}
+/* The same dark artwork in either appearance. The controls and installation review follow the chosen theme. */
+[data-theme="light"] .gate-welcome {
+  --welcome-ground: var(--ink);
+}
+.gate-welcome .gate-languages {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+}
+.welcome-screen {
+  --mark-size: clamp(100px, min(11vw, 17.6vh), 168px);
+  --mark-center: max(144px, 36vh);
+  --brand-size: clamp(52px, min(5.4vw, 8.3vh), 84px);
+  --welcome-cream: linear-gradient(105deg, color-mix(in srgb, var(--w1) 14%, var(--on-accent)), var(--on-accent) 66%, color-mix(in srgb, var(--w4) 15%, var(--on-accent)));
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 100%;
+  padding: calc(var(--mark-center) - var(--mark-size) / 2) 20px 36px;
+  color: var(--on-accent);
+  text-align: center;
+}
+/* Position the two trails' meeting point (47.5% down the artwork) at the mark. No canvas or idle paint. */
+.welcome-screen::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: calc(var(--mark-center) - 43.225vh) -2px auto;
+  height: 91vh;
+  background: url("../assets/first-light.webp") center / 100% 100% no-repeat;
+  mask-image: linear-gradient(transparent, black 12%, black 80%, transparent);
+  transform-origin: 50% 47.5%;
+  pointer-events: none;
+}
+.welcome-mark {
+  display: block;
+  width: var(--mark-size);
+  height: var(--mark-size);
+  border-radius: 24%;
+  box-shadow: 0 0 64px color-mix(in srgb, var(--w2) 14%, transparent);
+}
+.welcome-word {
+  font-family: var(--font-display, var(--font));
+  font-weight: 565;
+  font-size: var(--brand-size);
+  line-height: 1.23;
+  margin: 0.21em 0 0.15em;
+  padding-right: 0.04em;
+  letter-spacing: -0.04em;
+}
+@supports (background-clip: text) and (color: color-mix(in srgb, white, black)) {
+  .welcome-word {
+    background: var(--welcome-cream);
+    background-clip: text;
+    color: transparent;
+  }
+}
+.welcome-promise {
+  color: color-mix(in srgb, var(--on-accent) 83%, var(--welcome-ground));
+  font-size: clamp(15px, 1.43vw, 20px);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.welcome-start {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  margin-top: clamp(24px, 4vh, 40px);
+  min-width: 176px;
+  min-height: 50px;
+  border-radius: var(--r-bubble);
+  background-color: var(--on-accent);
+  background-image: var(--welcome-cream);
+  color: var(--welcome-ground);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.024em;
+}
+.welcome-start:focus-visible {
+  outline: 2px solid var(--on-accent);
+  outline-offset: 4px;
+}
+.welcome-start:hover {
+  background: var(--on-accent);
+}
+.welcome-start:active {
+  background: color-mix(in srgb, var(--on-accent) 85%, var(--w1));
+}
+.welcome-screen .gate-upd:not(:empty) {
+  margin-top: 24px;
+  padding: 6px 12px;
+  background: var(--bg);
+  border-radius: var(--r);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .welcome-screen::before {
+    animation: welcome-light 760ms var(--ease-out-quint);
+  }
+  .welcome-mark {
+    animation: welcome-mark 595ms var(--ease-out-quint);
+  }
+  .welcome-start svg {
+    transition: transform var(--dur-focus) var(--ease-snappy);
+  }
+  .welcome-start:hover svg {
+    transform: translateX(4px);
+  }
+}
+@keyframes welcome-light {
+  from {
+    opacity: 0;
+    transform: scale(0.64, 0.32);
+  }
+}
+@keyframes welcome-mark {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.83);
+  }
+}
+@media (forced-colors: active) {
+  .welcome-word {
+    background: none;
+    color: CanvasText;
+  }
+  .gate-languages button[aria-pressed="true"] {
+    outline: 1px solid Highlight;
+  }
+}
+@media (max-width: 600px) {
+  .gate > .gate-languages {
+    align-self: center;
+    margin-right: 0;
+  }
+  .gate-welcome .gate-languages {
+    right: 50%;
+    transform: translateX(50%);
+  }
+  .gate-languages button {
+    min-width: 44px;
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 395px) {
+  .gate-languages svg {
+    display: none;
+  }
+}
+@media (max-height: 620px) {
+  .welcome-screen {
+    --mark-center: max(130px, 32vh);
+    --mark-size: 82px;
+    --brand-size: 44px;
+  }
+  .welcome-promise {
+    font-size: 15px;
+  }
+}

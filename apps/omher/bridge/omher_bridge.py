@@ -70,7 +70,7 @@ try:
 except ImportError:
     msvcrt = None
 
-VERSION = "1.3.4"
+VERSION = "1.3.5"
 # How this bridge names itself on each gateway connection (`client.capabilities`); Hermes stamps its turns with it.
 OMHER_CLIENT = {"name": "omher", "version": VERSION}
 BOT_CHAT_TITLE = "Bot Chat"
@@ -82,7 +82,7 @@ THREAD_PREFIX = FOLDER_CHAT_PREFIX
 MAX_THREADS = 48
 THREAD_STORED_PAGES = 5  # at most 5 * 200 = 1000 stored sessions scanned per thread.list
 THREAD_TITLE = 40  # chars of the first message a new thread takes as its title
-_THREAD_PLACEHOLDER = re.compile(r"new thread [0-9a-f]{6}")
+_THREAD_PLACEHOLDER = re.compile(r"new thread (?:[0-9a-f]{6}|[0-9a-f]{32})")
 LOCAL_SOURCES = frozenset({"tui", "cli", "local", "desktop", "acp", "api_server", "omher"})
 # Hermes' reasoning ladder in its own order: "none" (thinking off), then `hermes_constants.VALID_REASONING_EFFORTS`.
 # reasoning_levels() reads the installed Hermes' tuple; this copy answers only when that tuple is not importable.
@@ -13932,6 +13932,7 @@ class FolderChat:
         self.subscription_id = subscription_id  # from session.create: what session.detach closes
         self.generation = None
         self.revision = 0  # the session's metadata revision as last seen (session.mutate fences rename/archive on it)
+        self.revision_known = False  # True once Hermes returned an explicit revision for this chat
         self.in_turn = False
         self.turn_seen = -1e9  # bridge clock when this chat's turn last started or ended (what it made: _maker)
         self.last_thinking = -1e9
@@ -13976,7 +13977,13 @@ class Conn:
         self.dropped = asyncio.Event()  # set by _drop so in-flight chat/thread reads wake and answer `lost` at once
         self.main_id: str | None = None        # runtime id of the main chat
         self.main_stored: str | None = None
+        # A committed main-chat pick and the profile target it was made against. Never persisted.
+        self.main_pick: tuple[str, str, str, str, str] | None = None
+        self.thread_create_lock = asyncio.Lock()
+        # Recent thread keys only: cwd, requested name, frozen route (possibly empty), returned thread id.
+        self.thread_creates: dict[str, tuple[str | None, str, dict[str, str], str]] = {}
         self.generation = None
+        self.revision: int | None = None       # last seen main-chat metadata revision (for session.mutate fencing)
         self.in_turn = False
         self.turn_seen = -1e9  # bridge clock when the main chat's turn last started or ended (_maker)
         self.last_thinking = -1e9
@@ -14333,6 +14340,7 @@ class Bridge:
         self._computer_busy = False             # a computer-use command (rule 52) runs now
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
+        self._models_inflight: dict[str, asyncio.Future] = {}  # bot -> in-flight models.options future (coalesces concurrent picker opens)
         self._creating = False                  # a `hermes profile create` (rule 44) runs now
         self._deleting: set[str] = set()        # bots whose `hermes profile delete` (rule 76) runs now
         self._routes_busy = False               # a route change (rule 78: `hermes config get|set`) runs now
@@ -14670,7 +14678,8 @@ class Bridge:
         conn.dropped.set()
         conn.in_turn = False
         conn.bg_waiting = 0
-        conn.main_id = conn.main_stored = conn.generation = None
+        conn.main_id = conn.main_stored = conn.generation = conn.revision = None
+        conn.main_pick = None
         conn.lost_turns = {}
         # whose turn runs and which sends wait for theirs is not known across a reconnect: a turn whose start the
         # bridge then misses is nobody's (`_split_answer`), and no send from before is handed to a later turn
@@ -15110,6 +15119,11 @@ class Bridge:
             await self._chat_emit(conn, chat, event, **fields)
         if params.get("execution_generation") is not None:
             t.generation = params["execution_generation"]
+        rev_ev = params.get("revision") if type(params.get("revision")) is int else (p.get("revision") if type(p.get("revision")) is int else None)
+        if rev_ev is not None:
+            t.revision = rev_ev
+            if chat is not None:
+                chat.revision_known = True
         if typ == "message.start":
             # Hermes sends a turn's start again on a reconnect or a second socket: what it says is said once
             aid = params.get("admission_id")
@@ -15370,6 +15384,13 @@ class Bridge:
                 error=str(p.get("error") or ""),
             )
         elif typ == "session.updated":
+            # A deferred picker change becomes authoritative only when Hermes publishes its commit. The
+            # subsequent thread creation still checks that the main session reports this exact pair.
+            if (chat is None and p.get("operation") == "model" and p.get("session_id") == conn.main_id
+                    and conn.main_id and "status" not in p and type(p.get("revision")) is int
+                    and type(p.get("execution_generation")) is int
+                    and isinstance(p.get("model"), str) and isinstance(p.get("provider"), str)):
+                conn.main_pick = (conn.main_id, p["model"], p["provider"], conn.bot["model"], conn.bot["provider"])
             if p.get("operation") == "reset":
                 sid = str(p.get("session_id") or (chat.runtime_id if chat is not None else conn.main_id) or "")
                 await self._apply_session_reset(conn, sid, chat, p)
@@ -15636,6 +15657,8 @@ class Bridge:
         conn.lost_turns = pending_turns(snap, conn.watch_names, conn.queued_seen)[0]
         if snap.get("execution_generation") is not None:
             conn.generation = snap["execution_generation"]
+        if type(snap.get("revision")) is int:
+            conn.revision = snap["revision"]
         conn.cli_turns = _cli_viewer(snap)
         if "messages" in snap:
             prior_hint = _thread_hint_state(snap.get("messages"))
@@ -15912,9 +15935,16 @@ class Bridge:
 
     async def _mutate_session(self, conn: Conn, main: str, chat: FolderChat | None, operation: str, payload: dict) -> dict:
         """Revision- and generation-fenced canonical ``session.mutate`` call with one ``revision_conflict`` retry."""
-        snap = await self._call_optional_rpc(conn, "session.resume", session_id=main)
+        snap = await self._call_optional_rpc(conn, "session.resume", session_id=main, omit_messages=True)
         revision = snap.get("revision", chat.revision if chat is not None else 0)
         generation = snap.get("execution_generation", 0)
+        t = chat or conn
+        if type(snap.get("revision")) is int:
+            t.revision = snap["revision"]
+            if chat is not None:
+                chat.revision_known = True
+        if type(snap.get("execution_generation")) is int:
+            t.generation = snap["execution_generation"]
         for attempt in range(2):
             try:
                 out = await self._call(
@@ -15927,8 +15957,12 @@ class Bridge:
                     operation=operation,
                     payload=payload,
                 ) or {}
-                if chat is not None and type(out.get("revision")) is int:
-                    chat.revision = out["revision"]
+                if type(out.get("revision")) is int:
+                    t.revision = out["revision"]
+                    if chat is not None:
+                        chat.revision_known = True
+                if type(out.get("execution_generation")) is int:
+                    t.generation = out["execution_generation"]
                 return out if isinstance(out, dict) else {}
             except BridgeError:
                 raise
@@ -15946,7 +15980,7 @@ class Bridge:
                         if has_gen:
                             generation = data["execution_generation"]
                     else:
-                        snap = await self._call_optional_rpc(conn, "session.resume", session_id=main)
+                        snap = await self._call_optional_rpc(conn, "session.resume", session_id=main, omit_messages=True)
                         revision = snap.get("revision", revision)
                         generation = snap.get("execution_generation", generation)
                     continue
@@ -17160,8 +17194,7 @@ class Bridge:
 
     def _thread_model(self, conn: Conn, info: dict) -> dict:
         """A thread's own model, provider and reasoning level, as Hermes' snapshot of that session says them (the
-        bot's where it names none: a thread starts on the bot's model and keeps it until the person picks another
-        for that thread, `chat.set_model` with its `session`). With them go what the route sends for the level and
+        bot's where it names none). A thread keeps its own route after creation. With it go the level it sends and
         the levels that route has, as `chat.set_model` answers them, so the thread's picker shows its own route's
         levels and not the main chat's."""
         model = str(info.get("model") or conn.bot["model"])
@@ -17170,6 +17203,38 @@ class Bridge:
                 "reasoning": str(info.get("reasoning_effort") or conn.bot["reasoning"]),
                 "reasoning_wire": str(info.get("reasoning_effort_wire") or ""),
                 "reasoning_levels": self._route_levels(conn, provider, model)}
+
+    async def _thread_start_route(self, conn: Conn) -> dict[str, str]:
+        """Take the current Bot Chat's model and provider together, only at creation. A fresh snapshot avoids
+        replaying a past pick. Leave an unchanged or unknown route to Hermes' profile defaults."""
+        if conn.main_id:
+            try:
+                info = await self._read_call(conn, "session.info", session_id=conn.main_id)
+            except Exception as e:
+                if _named(e, "GatewayRPCError") and (str(e) == "unknown_method" or getattr(e, "code", None) == -32601):
+                    return {}  # older gateway without a live info read
+                raise
+        else:
+            try:
+                snap = await self._ensure_main(conn, existing_only=True)
+            except BridgeError as e:
+                if e.code == "not_found":  # never create a Bot Chat to open a thread
+                    return {}
+                raise
+            info = snap.get("info")
+        if not isinstance(info, dict):
+            return {}
+        model, provider = info.get("model"), info.get("provider")
+        if not all(isinstance(v, str) and v.strip() and v.strip().casefold() != "auto" for v in (model, provider)):
+            return {}
+        profile = (conn.bot["model"], conn.bot["provider"])
+        if (model, provider) == profile:
+            return {}
+        # Hermes reports next-turn policy for a lazy session. A resident agent can still show its last turn
+        # after the profile moved, or a one-turn route. Only trust a matching committed Bot Chat pick then.
+        if info.get("lazy") is not True and conn.main_pick != (conn.main_id, model, provider, *profile):
+            return {}
+        return {"model": model, "provider": provider}
 
     async def op_thread_create(self, p, announce: bool = True) -> dict:
         """A new thread for the bot: an empty Hermes session in ``cwd`` (an existing folder) or, without one, where
@@ -17189,19 +17254,46 @@ class Bridge:
         if key is not None and (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key)):
             raise BridgeError("bad_request", "key must be 1-64 letters, digits, - or _")
         conn = await self._conn(p.get("bot"))
+        name = _one_line(title, THREAD_TITLE * 2) if title else ""
+        async with conn.thread_create_lock:
+            return await self._create_thread(conn, name, cwd, key, announce)
+
+    async def _create_thread(self, conn: Conn, name: str, cwd: str | None, key: str | None, announce: bool) -> dict:
+        """One at a time per bot. A request_id retry must send the first launch fields even after a new pick."""
+        retry_key = f"omher-thread:{conn.name}:{key}" if key else ""
+        prior = conn.thread_creates.get(retry_key)
+        if prior:
+            first_cwd, first_name, route, stored = prior
+            if (cwd, name) != (first_cwd, first_name):
+                raise BridgeError("bad_request", "thread key already used with different parameters")
+            chat = conn.folders.get(stored)
+            if chat is not None and chat.kind == "thread":
+                # Repeating a titled create can rename an existing thread back to a placeholder.
+                snap = await self._read_call(conn, "session.resume", session_id=chat.runtime_id)
+                return {**self._thread_row(chat), **self._thread_model(conn, snap.get("info") or {})}
         if sum(1 for f in conn.folders.values() if f.kind == "thread") >= MAX_THREADS:
             raise BridgeError("bad_request", f"at most {MAX_THREADS} open threads per bot")
-        name = _one_line(title, THREAD_TITLE * 2) if title else ""
+        if not prior:
+            route = await self._thread_start_route(conn)
+            if retry_key:
+                if len(conn.thread_creates) >= MAX_THREADS:
+                    conn.thread_creates.pop(next(iter(conn.thread_creates)))
+                conn.thread_creates[retry_key] = (cwd, name, route, "")  # before an ambiguous transport failure
         extra = {"cwd": cwd, "cwd_explicit": True} if cwd else {}
-        retry_key = f"omher-thread:{conn.name}:{key}" if key else ""
-        create = {"title": THREAD_PREFIX + f"new thread {uuid.uuid4().hex[:6]}", "follow_profile_config": True, **extra}
+        # Title lookup precedes request_id and title is excluded from the frozen request. Never derive it from key.
+        create = {"title": THREAD_PREFIX + f"new thread {uuid.uuid4().hex}", "follow_profile_config": True,
+                  **extra, **route}
         try:
             snap = await self._call(conn, "session.create", **create, **({"request_id": retry_key} if retry_key else {}))
         except Exception as e:
-            if not (retry_key and _named(e, "GatewayRPCError") and str(e) in ("invalid_params", "request_failed")):
+            # Canonical invalid_params includes conflicting frozen request IDs. Never turn one into a new session.
+            if not (retry_key and _named(e, "GatewayRPCError") and str(e) == "request_failed"
+                    and not getattr(e, "data", None)):
                 raise
             snap = await self._call(conn, "session.create", **create, idempotency_key=retry_key)
         stored = str(snap.get("stored_session_id") or snap["session_id"])
+        if retry_key:
+            conn.thread_creates[retry_key] = (cwd, name, route, stored)
         info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
         chat = conn.folders.get(stored)
         if chat is None:  # a retried key answers the session it already made: kept once, with the name it has
@@ -17213,6 +17305,7 @@ class Bridge:
             chat.cli_turns = _cli_viewer(snap)
             if type(snap.get("revision")) is int:
                 chat.revision = snap["revision"]
+                chat.revision_known = True
             if name and not known:
                 await self._title_thread(conn, chat, name)
                 chat.title = chat.title or name
@@ -17452,6 +17545,7 @@ class Bridge:
             chat.cli_turns = _cli_viewer(snap)
             if type(snap.get("revision")) is int:
                 chat.revision = snap["revision"]
+                chat.revision_known = True
             chat.in_turn = running
             rec = conn.split_threads.get(tid)
             if rec is None:  # a thread this run did not open: omher's record says whether the bot opened it
@@ -17542,6 +17636,7 @@ class Bridge:
             chat.cli_turns = _cli_viewer(snap)
             if type(snap.get("revision")) is int:
                 chat.revision = snap["revision"]
+                chat.revision_known = True
             chat.in_turn = running
             chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
             raw_msgs = chat_messages(snap.get("messages"), running=running) + waiting
@@ -17849,6 +17944,26 @@ class Bridge:
 
     async def op_models_options(self, p) -> dict:
         conn = await self._conn(p.get("bot"))
+        existing = self._models_inflight.get(conn.name)
+        if existing is not None and not existing.done():
+            return await asyncio.shield(existing)
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future = loop.create_future()
+        self._models_inflight[conn.name] = fut
+        try:
+            out = await self._load_models_options(conn)
+            if not fut.done():
+                fut.set_result(out)
+            return out
+        except BaseException as exc:
+            if not fut.done():
+                fut.set_exception(exc)
+            raise
+        finally:
+            if self._models_inflight.get(conn.name) is fut:
+                self._models_inflight.pop(conn.name, None)
+
+    async def _load_models_options(self, conn: Conn) -> dict:
         res = await self._call(conn, "model.options")
         providers = []
         for pr in res.get("providers") or []:
@@ -17884,7 +17999,11 @@ class Bridge:
         sess_model = sess_provider = wire = ""
         if conn.main_id:
             with contextlib.suppress(Exception):
-                snap = await self._call(conn, "session.resume", session_id=conn.main_id)
+                snap = await self._call(conn, "session.resume", session_id=conn.main_id, omit_messages=True)
+                if type(snap.get("revision")) is int:
+                    conn.revision = snap["revision"]
+                if type(snap.get("execution_generation")) is int:
+                    conn.generation = snap["execution_generation"]
                 info = snap.get("info") or {}
                 reasoning = str(info.get("reasoning_effort") or reasoning)
                 # The level the route actually sends (Hermes clamps `ultra` to `max` on most routes): the pick itself
@@ -17918,25 +18037,59 @@ class Bridge:
             raise BridgeError("bad_request", f"unknown reasoning level {reasoning}")
         conn = await self._conn(p.get("bot"))
         main, _chat = await self._target(conn, p)
+        profile = (conn.bot["model"], conn.bot["provider"])
+        target = _chat or conn
 
-        async def mutate(operation: str, payload: dict):
-            snap = await self._call(conn, "session.resume", session_id=main)  # fresh revision + generation
-            return await self._call(conn, "session.mutate", session_id=main, request_id=uuid.uuid4().hex,
-                                    expected_revision=snap.get("revision", 0),
-                                    expected_generation=snap.get("execution_generation", 0),
-                                    operation=operation, payload=payload) or {}
+        def record_fence(obj: dict) -> None:
+            if type(obj.get("revision")) is int:
+                target.revision = obj["revision"]
+                if _chat is not None:
+                    _chat.revision_known = True
+            if type(obj.get("execution_generation")) is int:
+                target.generation = obj["execution_generation"]
+
+        async def refresh_fence() -> tuple[int, int]:
+            snap = await self._call(conn, "session.resume", session_id=main, omit_messages=True)
+            record_fence(snap)
+            return snap.get("revision", 0), snap.get("execution_generation", 0)
+
+        async def current_fence() -> tuple[int, int]:
+            rev = target.revision
+            gen = target.generation
+            rev_ok = (_chat.revision_known if _chat is not None else rev is not None)
+            if rev_ok and isinstance(rev, int) and not isinstance(rev, bool) and isinstance(gen, int) and not isinstance(gen, bool):
+                return rev, gen
+            return await refresh_fence()
+
+        async def mutate(operation: str, payload: dict) -> tuple[dict, int, int]:
+            rev, gen = await current_fence()
+            for attempt in range(2):
+                try:
+                    res = await self._call(conn, "session.mutate", session_id=main, request_id=uuid.uuid4().hex,
+                                           expected_revision=rev, expected_generation=gen,
+                                           operation=operation, payload=payload) or {}
+                    record_fence(res)
+                    return res, rev, gen
+                except Exception as e:
+                    if not _named(e, "GatewayRPCError") or str(e) not in ("revision_conflict", "stale_generation") or attempt > 0:
+                        raise
+                    data = getattr(e, "data", None) or {}
+                    has_rev = type(data.get("revision")) is int
+                    has_gen = type(data.get("execution_generation")) is int
+                    if has_rev and (str(e) != "stale_generation" or has_gen):
+                        rev = data["revision"]
+                        if has_gen:
+                            gen = data["execution_generation"]
+                        record_fence({"revision": rev, **({"execution_generation": gen} if has_gen else {})})
+                    else:
+                        rev, gen = await refresh_fence()
+            return {}, rev, gen
+
         if model is not None:
             payload = {"model": model, **({"provider": provider} if provider else {})}
-            # One snapshot for both attempts: the confirm token is bound to this exact revision, so a
+            # One fence for both attempts: the confirm token is bound to this exact revision, so a
             # second session.resume would bump the revision and stale the token.
-            snap0 = await self._call(conn, "session.resume", session_id=main)
-            rev, gen = snap0.get("revision", 0), snap0.get("execution_generation", 0)
-
-            async def mutate_model(pl: dict):
-                return await self._call(conn, "session.mutate", session_id=main, request_id=uuid.uuid4().hex,
-                                        expected_revision=rev, expected_generation=gen,
-                                        operation="model", payload=pl) or {}
-            res = await mutate_model(payload)
+            res, rev, gen = await mutate("model", payload)
             if res.get("status") == "confirmation_required":
                 # Hermes' selection guard (large-context switch, cost, data policy) refuses with a
                 # ``confirm`` token bound to this exact target. The picker has no dialog for it, so
@@ -17945,13 +18098,23 @@ class Bridge:
                 token = res.get("confirm")
                 if not token:
                     raise BridgeError("confirmation_required", str(res.get("confirm_message") or "this model needs a confirmation"))
-                res = await mutate_model({**payload, "confirm": token})
+                res = await self._call(conn, "session.mutate", session_id=main, request_id=uuid.uuid4().hex,
+                                       expected_revision=rev, expected_generation=gen,
+                                       operation="model", payload={**payload, "confirm": token}) or {}
+                record_fence(res)
                 if res.get("status") == "confirmation_required":
                     raise BridgeError("confirmation_required", str(res.get("confirm_message") or "this model needs a confirmation"))
         if reasoning is not None:
             await mutate("reasoning", {"effort": reasoning})
-        snap = await self._call(conn, "session.resume", session_id=main)
+        snap = await self._call(conn, "session.resume", session_id=main, omit_messages=True)
+        record_fence(snap)
         info = snap.get("info") or {}
+        if model is not None and _chat is None and main == conn.main_id and "status" not in res:
+            # Do not turn a queued pick, stale readback or a thread's own selection into a default for siblings.
+            conn.main_pick = None
+            if (info.get("model") == model and isinstance(info.get("provider"), str)
+                    and (not provider or info["provider"] == provider)):
+                conn.main_pick = (main, model, info["provider"], *profile)
         model, provider = str(info.get("model") or ""), str(info.get("provider") or conn.bot["provider"])
         # the levels the route sends after a switch, so the picker shows the new model's at once
         return {"model": model, "provider": provider,

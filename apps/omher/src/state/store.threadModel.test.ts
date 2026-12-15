@@ -118,10 +118,11 @@ describe("a thread's own model (reducer)", () => {
 
 function fake(setModel: (params: Record<string, unknown>) => unknown) {
   let statusH: ((s: BridgeStatus) => void) | null = null;
+  let eventH: ((ev: BridgeEvent) => void) | null = null;
   const calls: { op: string; params: Record<string, unknown> }[] = [];
   const bridge: BridgeLike = {
     connect: async () => statusH?.("open"),
-    onAny: (_h: (ev: BridgeEvent) => void) => () => {},
+    onAny: (h) => ((eventH = h), () => {}),
     onStatus: (h) => ((statusH = h), () => {}),
     request: (async (op: string, params: Record<string, unknown>) => {
       calls.push({ op, params });
@@ -149,7 +150,12 @@ function fake(setModel: (params: Record<string, unknown>) => unknown) {
       }
     }) as BridgeLike["request"],
   };
-  return { bridge, ops: (op: string) => calls.filter((c) => c.op === op).map((c) => c.params) };
+  return {
+    bridge,
+    ops: (op: string) => calls.filter((c) => c.op === op).map((c) => c.params),
+    status: (s: BridgeStatus) => statusH?.(s),
+    emit: (ev: BridgeEvent) => eventH?.(ev),
+  };
 }
 
 describe("a thread's own model (threadSetModel)", () => {
@@ -185,5 +191,148 @@ describe("a thread's own model (threadSetModel)", () => {
     const s = store.getState();
     expect(s.chats[threadKey("kami", TH)]!.model).toBe("claude-opus-5-5");
     expect(s.lastError).toContain("needs a confirmation");
+  });
+
+  it.each(["main", "thread"])("restores the confirmed intermediate pick when the next %s pick fails", async (route) => {
+    const waiters: Array<{ resolve: (v: unknown) => void; reject: (e: Error) => void }> = [];
+    const f = fake(() => new Promise((resolve, reject) => waiters.push({ resolve, reject })));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    await store.actions.openThread("kami", TH);
+    const isMain = route === "main";
+    const key = isMain ? "kami" : threadKey("kami", TH);
+    const pick = (model: string, provider: string) =>
+      isMain ? store.actions.setModel({ model, provider }, "kami") : store.actions.threadSetModel("kami", TH, { model, provider });
+    const first = pick("gpt-6-sol", "openai-codex");
+    const second = pick("claude-sonnet-5-5", "claude-proxy");
+    expect(store.getState().chats[key]!.model).toBe("claude-sonnet-5-5");
+    const confirmed = { model: "gpt-6-sol", provider: "openai-codex", reasoning: "max", reasoning_wire: "xhigh" };
+    waiters.shift()!.resolve({ ...confirmed, reasoning_levels: CODEX });
+    await first;
+    expect(store.getState().chats[key]!.model).toBe("claude-sonnet-5-5");
+    waiters.shift()!.reject(new Error("second refused"));
+    await second;
+    const s = store.getState();
+    expect(s.chats[key]).toMatchObject({ model: confirmed.model, provider: confirmed.provider, reasoning: "max", reasoningWire: "xhigh" });
+    expect(s.lastError).toContain("second refused");
+    if (isMain) {
+      expect(s.models.kami).toMatchObject({ current: confirmed, reasoning_levels: CODEX });
+      expect(s.bots.find((b) => b.name === "kami")!.model).toBe(confirmed.model);
+      expect(s.chats[threadKey("kami", TH)]!.model).toBe("claude-opus-5-5");
+    } else {
+      expect(s.chats[key]!.reasoningLevels).toEqual(CODEX);
+      expect(s.models.kami).toEqual(OPTIONS);
+      expect(s.chats.kami!.model).toBe("claude-opus-5-5");
+    }
+  });
+
+  it("keeps routes independent and waits for the latest pick before sending a prompt", async () => {
+    const waiters: Array<{ resolve: (v: unknown) => void; reject: (e: Error) => void }> = [];
+    const f = fake(() => new Promise((resolve, reject) => waiters.push({ resolve, reject })));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    await store.actions.openThread("kami", TH);
+    const first = store.actions.setModel({ model: "claude-sonnet-5-5", provider: "claude-proxy" });
+    const second = store.actions.setModel({ model: "gpt-6-sol", provider: "openai-codex" });
+    const thread = store.actions.threadSetModel("kami", TH, { reasoning: "low" });
+    const mainSend = store.actions.send("after both picks");
+    const threadSend = store.actions.threadSend("kami", TH, "only on low");
+    expect(f.ops("chat.set_model").map((op) => op.session)).toEqual([undefined, TH]);
+    expect(f.ops("chat.send")).toEqual([]);
+    const [mainPick, threadPick] = waiters;
+    threadPick.reject(new Error("low unavailable"));
+    await Promise.all([thread, threadSend]);
+    expect(f.ops("chat.send")).toEqual([]);
+    expect(store.getState().chats[threadKey("kami", TH)]!.items).toContainEqual(
+      expect.objectContaining({ kind: "user", text: "only on low", error: "low unavailable" }),
+    );
+    mainPick.resolve({ ...OPTIONS.current, model: "claude-sonnet-5-5" });
+    await first;
+    expect(f.ops("chat.send")).toEqual([]);
+    expect(f.ops("chat.set_model")).toHaveLength(3);
+    waiters[2]!.resolve({ model: "gpt-6-sol", provider: "openai-codex", reasoning: "max", reasoning_levels: CODEX });
+    await Promise.all([second, mainSend]);
+    expect(f.ops("chat.send")).toEqual([{ bot: "kami", text: "after both picks" }]);
+    expect(store.getState().chats.kami!.model).toBe("gpt-6-sol");
+  });
+
+  it("does not attach files on the old model while a switch is pending or refused", async () => {
+    let refuse!: (e: Error) => void;
+    const f = fake(() => new Promise((_resolve, reject) => { refuse = reject; }));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    const pick = store.actions.setModel({ model: "gpt-6-sol", provider: "openai-codex" });
+    const file = { name: "a.txt", size: 3, kind: "file" as const, url: null, attach: "file" as const, read: async () => "QUJD" };
+    const send = store.actions.sendWithFiles("check", [file]);
+    refuse(new Error("route unavailable"));
+    await expect(send).rejects.toThrow("route unavailable");
+    await pick;
+    expect(f.ops("chat.attach")).toEqual([]);
+    expect(f.ops("chat.send")).toEqual([]);
+  });
+
+  it.each(["restart", "disconnect"])("discards queued picks and late replies across a %s", async (boundary) => {
+    const waiting: Array<(v: unknown) => void> = [];
+    const f = fake(() => new Promise((resolve) => waiting.push(resolve)));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    const first = store.actions.setModel({ model: "gpt-6-sol", provider: "openai-codex" });
+    const second = store.actions.setModel({ model: "claude-sonnet-5-5", provider: "claude-proxy" });
+    expect(waiting).toHaveLength(1);
+    if (boundary === "restart") f.emit({ event: "bot.restarted", bot: "kami", ok: true } as BridgeEvent);
+    else {
+      f.status("closed");
+      f.status("open");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const fresh = store.actions.setModel({ reasoning: "low" });
+    expect(waiting).toHaveLength(2);
+    waiting[1]!({ ...OPTIONS.current, reasoning: "low", reasoning_wire: "low" });
+    await fresh;
+    waiting[0]!({ model: "gpt-6-sol", provider: "openai-codex", reasoning: "max" });
+    await Promise.all([first, second]);
+    expect(f.ops("chat.set_model").map((p) => p.model)).toEqual(["gpt-6-sol", undefined]);
+    expect(store.getState().chats.kami).toMatchObject({ model: "claude-opus-5-5", reasoning: "low" });
+    expect(store.getState().lastError).toBeNull();
+  });
+
+  it("applies optimistically before chat.set_model resolves, rolls back on error, and ignores superseded picks", async () => {
+    const waiters: Array<{ resolve: (v: unknown) => void; reject: (e: Error) => void }> = [];
+    const f = fake(
+      () =>
+        new Promise((resolve, reject) => {
+          waiters.push({ resolve, reject });
+        }),
+    );
+    let clock = T0;
+    const store = createStore(f.bridge, { now: () => (clock += 10) });
+    await store.actions.init();
+    await store.actions.openThread("kami", TH);
+    const key = threadKey("kami", TH);
+
+    // Main chat optimistic update + rollback on failure
+    const pFail = store.actions.setModel({ model: "gpt-6-sol", provider: "openai-codex" });
+    expect(store.getState().chats.kami!.model).toBe("gpt-6-sol");
+    expect(store.getState().models.kami!.current.model).toBe("gpt-6-sol");
+    waiters.shift()!.reject(new Error("refused"));
+    await pFail;
+    expect(store.getState().chats.kami!.model).toBe("claude-opus-5-5");
+    expect(store.getState().models.kami!.current.model).toBe("claude-opus-5-5");
+    expect(store.getState().lastError).toContain("refused");
+
+    // Rapid thread picks: first fails after second started, second succeeds — first must not clobber second
+    const t1 = store.actions.threadSetModel("kami", TH, { model: "claude-sonnet-5-5", provider: "claude-proxy" });
+    expect(store.getState().chats[key]!.model).toBe("claude-sonnet-5-5");
+    const t2 = store.actions.threadSetModel("kami", TH, { model: "gpt-6-sol", provider: "openai-codex" });
+    expect(store.getState().chats[key]!.model).toBe("gpt-6-sol");
+    // The second choice is already visible but cannot overtake the first mutation in Hermes.
+    expect(waiters).toHaveLength(1);
+    waiters.shift()!.reject(new Error("stale refusal"));
+    await t1;
+    expect(store.getState().chats[key]!.model).toBe("gpt-6-sol");
+    waiters.shift()!.resolve({ model: "gpt-6-sol", provider: "openai-codex", reasoning: "high", reasoning_wire: "high", reasoning_levels: CODEX });
+    await t2;
+    expect(store.getState().chats[key]!.model).toBe("gpt-6-sol");
+    expect(store.getState().chats[key]!.reasoningLevels).toEqual(CODEX);
   });
 });

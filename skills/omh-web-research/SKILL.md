@@ -17,6 +17,8 @@ metadata:
 
 Required: question, freshness or version constraints, source boundaries when the topic is contested, requested as-of date or interval when the question is point-in-time. Output: cited answer, retrieval date per time-sensitive fact, source-quality notes, named retrieval gaps, web_research_brief/v1, temporal_source_receipt/v1 per historical claim and temporal_evidence_surfaces/v1 when the question is point-in-time.
 
+Design research → `references/design-study.md`
+
 **Do Not Use When:** The request is only citation bookkeeping on a draft that already exists - renumbering, rebuilding the Sources block, or checking cited ids against the ledger - with nothing new to retrieve, and Hermes' bundled `grounded-citations` skill is available; load that skill.
 
 **Do Not Use When:** The answer is an arXiv paper list or one paper's entry - a search by topic, author, category, or paper id - and Hermes' bundled `arxiv` skill is available; load that skill.
@@ -29,7 +31,7 @@ Required: question, freshness or version constraints, source boundaries when the
 
 ## First Steps
 
-- Discover the current search/read tools and authorized scope, then follow `references/search-method.md`: plan -> actual host search/read -> merge -> assess -> bounded retry. Use `omh_search` only when available; otherwise report the skill-only fallback. Keep direct file lookups direct.
+- Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
 
 Contract: `references/full-contract.md` (examples, sibling boundaries, full artifact details).
 

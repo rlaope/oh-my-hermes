@@ -14,14 +14,16 @@ explainer 116, interactive 101. Its renderer tags: canvas 267, SVG 183, three.js
 
 ## What a short brief needs
 
-A short ask rendered well when the brief fixed five things. Fill each one from
-the user's words first and from the defaults second, and label every default:
+The catalog counts describe a sample. They cannot rank techniques or set an
+ideal duration. Use the supplied brief first, then fill gaps with reversible
+assumptions appropriate to the subject and available renderer.
 
 1. a concrete subject: a named mechanism or object, not "something cool";
 2. a duration: 20-30 s when none is given, about 2.5 s per beat;
 3. one style anchor: a palette family, a material or a reference look;
-4. one self-contained HTML file with its time controlled by a seek;
-5. a verification pass: style frames, a draft, a contact sheet, one rebuild.
+4. a seekable, deterministic source such as a self-contained HTML file;
+5. inspect style frames, a moving draft and a contact sheet. Repair confirmed
+   defects within scope and verify the result.
 
 ## Recipes
 
@@ -34,11 +36,12 @@ the user's words first and from the defaults second, and label every default:
 | Logo or title intro | the mark assembled from its own shapes, held at the end | SVG, 5-10 s total | 3-4 |
 | Music visual | shapes driven by beat times measured before authoring | canvas or shader; the audio file the user supplied | one per bar |
 
-A short or vertical cut of any of these is 1080x1920 and keeps the 9:16 safe
-areas in `references/craft-design.md` (Layout and safe areas) clear.
+For a requested vertical short, 1080x1920 is a starting size. Check the
+delivery channel's safe areas against `references/craft-design.md` and keep
+all essential content visible. A short duration alone does not set aspect ratio.
 
-- An explainer shows the mechanism, not a wall of text: at most one line on
-  screen at a time, at least 2% of the frame's shorter side tall.
+- For an explainer, pair each action with the text needed to follow it. Preserve
+  essential labels, captions and units. Check their size and reading time.
 - A data-viz animation shows only numbers the user supplied or a named source
   gave. A number with no source is HOLD.
 - A music visual needs the audio before the beats; with none, ask once or make

@@ -1,12 +1,8 @@
 # Rendered Scene Craft
 
-A 3D or canvas scene (WebGL or WebGPU, a three.js-style engine, a voxel world,
-a generative canvas) fails differently from a page. There is no layout to
-break and the console can be clean, and the scene can still ship flat: neutral
-light, a toy palette, a first frame that contradicts its own title, and small
-animated things that read as debris. Two builds of the same brief are judged on
-the frame a person sees first, so this reference treats that frame as the
-product.
+Judge the first frame and the promised experience separately. A WebGL
+landscape, an unlit diagram and a generative canvas can succeed with very
+different treatments. Name the intended read and when it should happen.
 
 ## The first frame is the product
 
@@ -18,28 +14,27 @@ product.
   README) is a check against that frame: the named landmarks are in view, the
   advertised effects are visible, and a count the HUD prints matches what the
   scene draws.
-- The hero subject is framed whole at the default camera. A cropped finial or
-  a landmark hidden behind the ridge is a framing defect, not a matter of
-  taste.
+- For a complete object view, check the silhouette at the narrowest aspect
+  ratio. Keep an intentional crop for a detail or reveal and inspect the
+  promised view at the relevant time. Verify the transition in playback.
 
 ## Light before geometry
 
-More geometry does not fix a flat frame; light does.
+For a naturalistic scene, try the following tools where they improve depth.
+For unlit graphics or abstract scenes, compare silhouette, overlap, motion
+and value at delivery size. Preserve flat fills when they carry the design.
 
-- One key light with a colour temperature chosen for the time of day: low and
+- One key light with a colour temperature chosen for the time of day, low and
   warm for golden hour, high and neutral at noon, cool and dim at night. An
   ambient term alone produces the flat, shadowless look.
 - A fill from the sky and ground colours (a hemisphere-style light), so faces
   turned from the key keep hue instead of going grey.
-- Tone mapping set explicitly (a filmic curve) with sRGB output. Linear output
-  without tone mapping reads washed out in the shadows or harsh in the
-  highlights, and that is the usual difference between a scene that looks
-  rendered and one that looks unfinished.
+- For high dynamic range light, compare tone mapping on the brightest and
+  darkest materials. Match the output display and avoid converting twice.
 - Shadows from the key light wherever geometry stacks or overlaps; voxel faces
   of similar value merge into one mass without them.
-- Atmosphere: fog or depth haze coloured from the sky gradient, so the
-  foreground separates from the backdrop. Use a sky gradient matched to the
-  key light rather than a flat clear colour.
+- Distance fog or depth haze coloured from the sky gradient can separate
+  planes. Remove it when it hides landmarks or flattens a small screen.
 - Stacked similar layers (roof tiers, terraces, cliff bands) need value
   separation, either from the light or from a step in the palette.
 
@@ -49,8 +44,8 @@ More geometry does not fix a flat frame; light does.
   reads as what it is at the default camera distance: a silhouette (a wing
   pair, a V, an elongated petal), a palette colour, and motion that fits it. A
   single dark cube reads as floating debris, even when the code calls it a bird.
-- Pure black or unlit instances are a defect until the code shows they were
-  intended. A near-black colour comes from the palette, under a name.
+- A black silhouette can be intentional. Check its separation from the
+  background throughout the motion before changing the material.
 - Advertised quantities are visible quantities. If the copy promises thousands
   of petals and the first frame shows a handful, the copy or the emitter is
   wrong.
@@ -65,9 +60,8 @@ revision:
 - every time of day the scene advertises, plus night when it has a cycle;
 - a settled frame and a motion frame for each particle or creature layer.
 
-Each capture is judged on the checks above. A claim that does not match its
-frame, a small object that does not read, flat light with no value range, a
-cropped hero, and stray dark geometry each become one `differences` entry.
+Record a `differences` entry for each broken promise or obscured detail.
+Locate it by camera, time and object. A lighting technique earns no points.
 A frame rate is reported only with the device class and resolution it was
 measured on.
 

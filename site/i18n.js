@@ -72,10 +72,10 @@ window.OMH_I18N = {
       zh: "入门指南"
     },
     "hero.badge": {
-      en: "For Hermes Agent · v5.0.6",
-      ko: "Hermes Agent 전용 · v5.0.6",
-      ja: "Hermes Agent のための · v5.0.6",
-      zh: "为 Hermes Agent 打造 · v5.0.6"
+      en: "For Hermes Agent · v5.0.7",
+      ko: "Hermes Agent 전용 · v5.0.7",
+      ja: "Hermes Agent のための · v5.0.7",
+      zh: "为 Hermes Agent 打造 · v5.0.7"
     },
     "hero.tagline": {
       en: "All-in-one package for Hermes Agent. Install once, then just type <code>dag-ulw</code>.",

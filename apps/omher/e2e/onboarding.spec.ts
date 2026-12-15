@@ -1,4 +1,4 @@
-// First run with no Hermes on this computer: the default bot's face, one greeting, two plain steps (Get ready with
+// With no local Hermes, start opens setup: the default bot's face, one greeting, two plain steps (Get ready with
 // Install; Connect an AI account, next in the chat), and Details (closed) holding the command, the full output and the
 // way to a server over SSH. A person who never used a terminal reaches the bot's chat by pressing buttons, and a
 // failed install is named in one sentence with Try again. `window.__OMHER_GATE__` stands in for the Tauri shell: it
@@ -44,17 +44,17 @@ const OFFLINE: Plan = {
 };
 
 /** Hermes missing until a run exits 0; each Install press plays the next plan (the last one repeats). */
-async function stub(page: Page, plans: Plan[]) {
+async function stub(page: Page, plans: Plan[], ready = false) {
   await page.addInitScript(
-    ({ plans, cmd }) => {
+    ({ plans, cmd, ready }) => {
       const w = window as unknown as Record<string, unknown>;
-      let installed = false;
+      let installed = ready;
       let n = 0;
       const calls: string[] = [];
-      w.__installCalls = calls;
+      w.__setupCalls = calls;
       w.__OMHER_GATE__ = {
         status: async () => (installed ? { state: "ready" } : { state: "failed", error: "Hermes not found: install Hermes Agent first", missing: "hermes" }),
-        retry: async () => {},
+        retry: async () => void calls.push("retry"),
         installCommand: async () => cmd,
         install: async (onEvent: (e: unknown) => void) => {
           const plan = plans[Math.min(n++, plans.length - 1)];
@@ -70,7 +70,7 @@ async function stub(page: Page, plans: Plan[]) {
         },
       };
     },
-    { plans, cmd: CMD },
+    { plans, cmd: CMD, ready },
   );
 }
 
@@ -85,10 +85,124 @@ async function shot(page: Page, name: string) {
   await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
 }
 
+const setupCalls = (page: Page) => page.evaluate(() => (window as unknown as { __setupCalls: string[] }).__setupCalls);
+
+async function openSetup(page: Page) {
+  await page.goto("/");
+  await page.getByTestId("welcome-start").click();
+}
+
+test("welcome and setup switch languages in place, keeping start lowercase and installation separate", async ({ page }) => {
+  await stub(page, [OK]);
+  await page.goto("/");
+  const welcome = page.getByTestId("welcome-screen");
+  const start = page.getByTestId("welcome-start");
+  await expect(welcome).toBeVisible();
+  await expect(start).toBeVisible();
+  await expect(start).toHaveText("start", { useInnerText: true });
+  await expect(start).toBeFocused();
+  await expect(page.getByTestId("setup-screen")).toHaveCount(0);
+  await expect(page.getByTestId("setup-install")).toHaveCount(0);
+  await expect(page.getByTestId("remote-host")).toHaveCount(0);
+  await shot(page, "welcome");
+
+  const languages = [
+    ["en", "en", "Your agents. One terminal.", "Install"],
+    ["ko", "ko", "여러 에이전트를 한 터미널에서.", "설치"],
+    ["ja", "ja", "複数のエージェントを、ひとつのターミナルで。", "インストール"],
+    ["zh", "zh-CN", "一个终端，多个智能体。", "安装"],
+  ] as const;
+  const navigations: string[] = [];
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) navigations.push(frame.url());
+  });
+  const switchTo = async (lang: string, tag: string) => {
+    const button = page.getByTestId("welcome-lang-" + lang);
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("welcome-language").getByRole("button", { pressed: true })).toHaveCount(1);
+    await expect(page.locator("html")).toHaveAttribute("lang", tag);
+    expect(await page.evaluate(() => localStorage.getItem("omher.lang"))).toBe(lang);
+  };
+  for (const [lang, tag, promise] of languages) {
+    await switchTo(lang, tag);
+    await expect(page.getByTestId("welcome-promise")).toHaveText(promise);
+    await expect(start).toBeVisible();
+    await expect(start).toHaveText("start", { useInnerText: true });
+    await expect(start).toHaveAccessibleName("start");
+  }
+  expect(await setupCalls(page)).toEqual([]);
+  await start.click();
+  await expect(welcome).toHaveCount(0);
+  await expect(page.getByTestId("setup-install")).toHaveText("安装");
+  await page.getByTestId("setup-details-toggle").click();
+  for (const [lang, tag, , install] of languages) {
+    await switchTo(lang, tag);
+    await expect(page.getByTestId("setup-install")).toHaveText(install);
+    await expect(page.getByTestId("setup-command")).toHaveText(CMD);
+    await expect(page.getByTestId("gate-choice-remote")).toBeVisible();
+  }
+  expect(navigations).toEqual([]);
+  expect(await setupCalls(page)).toEqual([]);
+
+  // A real reload keeps the chosen language and the pending decision to install.
+  await page.reload();
+  await expect(page.getByTestId("setup-install")).toHaveText("安装");
+  await expect(welcome).toHaveCount(0);
+  expect(await setupCalls(page)).toEqual([]);
+});
+
+test("holding Enter on start cannot also install", async ({ page }) => {
+  await stub(page, [OK]);
+  await page.goto("/");
+  await expect(page.getByTestId("welcome-start")).toBeFocused();
+  await page.keyboard.down("Enter");
+  await expect(page.getByTestId("setup-install")).toBeFocused();
+  await page.keyboard.down("Enter"); // repeat while the same key is held
+  await page.keyboard.up("Enter");
+  expect(await setupCalls(page)).toEqual([]);
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("bot-default")).toHaveAttribute("aria-current", "true");
+  expect(await setupCalls(page)).toEqual(["install"]);
+});
+
+test("the welcome mark animates once and respects reduced motion", async ({ page }) => {
+  await stub(page, [OK]);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const mark = page.getByTestId("welcome-mark");
+  await expect(mark).toHaveCSS("animation-name", "welcome-mark");
+  await expect(mark).toHaveCSS("animation-iteration-count", "1");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(mark).toHaveCSS("animation-name", "none");
+  await expect(page.getByTestId("welcome-start")).toBeEnabled();
+});
+
+test("an existing Hermes goes straight to the app even with empty storage", async ({ page }) => {
+  await stub(page, [OK], true);
+  await page.goto("/");
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await expect(page.getByTestId("welcome-screen")).toHaveCount(0);
+  await expect(page.getByTestId("setup-screen")).toHaveCount(0);
+  expect(await setupCalls(page)).toEqual([]);
+});
+
+test("a saved workspace bypasses welcome when Hermes needs reinstalling", async ({ page }) => {
+  await stub(page, [OK]);
+  await page.addInitScript(() => {
+    localStorage.setItem("omher.resume", JSON.stringify({ v: 1, at: Date.now(), bot: "default", view: "chat", sessions: [], drafts: { default: "unsent" } }));
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("setup-install")).toBeVisible();
+  await expect(page.getByTestId("welcome-screen")).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("omher.resume")!).drafts.default)).toBe("unsent");
+  expect(await setupCalls(page)).toEqual([]);
+});
+
 test("Hermes missing: the face, the greeting and two steps, with no shell text until Details opens", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await stub(page, [OK]);
-  await page.goto("/");
+  await openSetup(page);
   const screen = page.getByTestId("setup-screen");
   await expect(screen).toBeVisible();
   await expect(page.getByTestId("setup-face")).toBeVisible();
@@ -115,7 +229,7 @@ test("install succeeds: a thin progress line and the newest output line, then th
   await page.setViewportSize({ width: 1440, height: 900 });
   await mock("mock.ready", { bot: "default", ok: false });
   await stub(page, [{ ...OK, holdMs: 1200 }]);
-  await page.goto("/");
+  await openSetup(page);
   await page.getByTestId("setup-install").click();
   await expect(page.getByTestId("setup-install")).toHaveText("Installing…");
   await expect(page.getByTestId("setup-progress")).toBeVisible();
@@ -142,7 +256,7 @@ test("while installing, the step line never shows curl or a shell command before
     ],
   };
   await stub(page, [RAW]);
-  await page.goto("/");
+  await openSetup(page);
   await page.getByTestId("setup-install").click();
   await expect(page.getByTestId("setup-install")).toHaveText("Installing…");
   await expect(page.getByTestId("setup-latest")).toHaveText("[hermes] Install Hermes Agent with its official installer (non-interactive)");
@@ -153,7 +267,7 @@ test("while installing, the step line never shows curl or a shell command before
 test("install fails offline: one network sentence and Try again; the second attempt succeeds", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await stub(page, [OFFLINE, OK]);
-  await page.goto("/");
+  await openSetup(page);
   await page.getByTestId("setup-install").click();
   const failed = page.getByTestId("setup-failed");
   await expect(failed).toHaveText("Couldn’t reach the internet. Check your connection and try again.");
@@ -166,10 +280,16 @@ test("install fails offline: one network sentence and Try again; the second atte
   await shot(page, "failed");
   await page.getByTestId("setup-details-toggle").click();
   await expect(page.getByTestId("setup-log")).toContainText("Could not resolve host");
+  // Translation keeps the failed attempt and its output until an explicit retry.
+  await page.getByTestId("welcome-lang-ko").click();
+  await expect(page.getByTestId("setup-install")).toHaveText("다시 시도");
+  await expect(failed).toHaveText("인터넷에 연결할 수 없었어요. 연결을 확인하고 다시 시도하세요.");
+  await expect(page.getByTestId("setup-log")).toContainText("Could not resolve host");
+  expect(await setupCalls(page)).toEqual(["install"]);
   await page.getByTestId("setup-install").click();
   await expect(page.getByTestId("setup-screen")).toHaveCount(0, { timeout: 5000 });
   await expect(page.getByTestId("bot-default")).toHaveAttribute("aria-current", "true");
-  expect(await page.evaluate(() => (window as unknown as { __installCalls: string[] }).__installCalls)).toEqual(["install", "install"]);
+  expect(await setupCalls(page)).toEqual(["install", "install"]);
 });
 
 for (const [name, plan, text] of [
@@ -179,7 +299,7 @@ for (const [name, plan, text] of [
 ] as const) {
   test(`a ${name} failure says so in one sentence`, async ({ page }) => {
     await stub(page, [{ exit: plan.exit, lines: [...plan.lines] }]);
-    await page.goto("/");
+    await openSetup(page);
     await page.getByTestId("setup-install").click();
     await expect(page.getByTestId("setup-failed")).toHaveText(text);
     await expect(page.getByTestId("setup-failed")).toHaveAttribute("data-kind", name);
@@ -189,7 +309,7 @@ for (const [name, plan, text] of [
 
 test("Details holds the SSH choice; its form opens and the way back returns to the steps", async ({ page }) => {
   await stub(page, [OK]);
-  await page.goto("/");
+  await openSetup(page);
   await page.getByTestId("setup-details-toggle").click();
   await page.getByTestId("gate-choices").getByTestId("gate-choice-remote").click();
   await expect(page.getByTestId("setup-head")).toHaveText("Use Hermes on a server");
@@ -202,7 +322,7 @@ test("Details holds the SSH choice; its form opens and the way back returns to t
 
 test("the face breathes slowly, and stands still under reduced motion", async ({ page }) => {
   await stub(page, [{ ...OK, holdMs: 2000 }]);
-  await page.goto("/");
+  await openSetup(page);
   const face = page.getByTestId("setup-face");
   expect(await face.evaluate((el) => getComputedStyle(el).animationName)).toBe("gate-breathe");
   expect(await face.evaluate((el) => getComputedStyle(el).animationDuration)).toBe("3s");
@@ -218,7 +338,7 @@ for (const width of [1024, 1440]) {
   test(`at ${width}px nothing on the first screen overlaps, with Details open after a failure`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await stub(page, [OFFLINE]);
-    await page.goto("/");
+    await openSetup(page);
     await page.getByTestId("setup-install").click();
     await expect(page.getByTestId("setup-failed")).toBeVisible();
     await page.getByTestId("setup-details-toggle").click();

@@ -1,5 +1,52 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { LANGS, lang, setLang, t } from "../i18n";
 import { appendLine, classifyInstallFailure, gateMode, latestStep, lineTone, pollMs, type GateMode } from "./BridgeGate";
+import { FirstLight, firstLocalSetup } from "./FirstLight";
+
+describe("first local setup", () => {
+  const storage = (values: Record<string, string> = {}) => ({ getItem: (key: string) => values[key] ?? null });
+
+  it.each(LANGS)("renders start in %s without entering setup", (language) => {
+    const previous = lang();
+    const onStart = vi.fn();
+    try {
+      setLang(language);
+      const html = renderToStaticMarkup(createElement(FirstLight, { onStart }));
+      expect(html).toContain(t("gate.promise"));
+      expect(html).toMatch(/<button\b[^>]*data-testid="welcome-start"[^>]*>start</);
+      expect(html).not.toContain("setup-install");
+      expect(onStart).not.toHaveBeenCalled();
+    } finally {
+      setLang(previous);
+    }
+  });
+
+  it("still welcomes someone who only chose a language or theme", () => {
+    expect(firstLocalSetup(storage(), false)).toBe(true);
+    expect(firstLocalSetup(storage({ "omher.lang": "ko", "omher.theme": "light" }), false)).toBe(true);
+  });
+
+  it.each([
+    ["omher.welcomeSeen", "1"],
+    ["omher.onboarded", "1"],
+    ["omher.resume", JSON.stringify({ v: 1, at: 123, bot: "default", sessions: [] })],
+    ["omher.update.pending", "9.9.9"],
+  ])("skips the intro when %s records an earlier visit", (key, value) => {
+    expect(firstLocalSetup(storage({ [key]: value }), false)).toBe(false);
+  });
+
+  it("keeps recovery and storage errors clear of the intro", () => {
+    expect(firstLocalSetup(storage(), true)).toBe(false);
+    const blocked = {
+      getItem() {
+        throw new Error("storage unavailable");
+      },
+    };
+    expect(firstLocalSetup(blocked, false)).toBe(false);
+  });
+});
 
 describe("the step line under the progress bar, before Details", () => {
   it("shows the installer's newest step line", () => {

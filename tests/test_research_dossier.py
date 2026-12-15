@@ -199,6 +199,32 @@ class ResearchDossierTests(unittest.TestCase):
 
 
 class ResearchDossierGuidanceTests(unittest.TestCase):
+    def test_both_projections_qualify_transfer_and_choose_the_planning_lane(self):
+        from omh.skills.packaging import builtin_skill_reference_templates, builtin_skill_templates
+        from omh.skills.render import agent_skill_reference_templates, agent_skill_templates
+
+        for bodies, refs, name in (
+            (builtin_skill_templates(), builtin_skill_reference_templates(), "research"),
+            (agent_skill_templates(), agent_skill_reference_templates(), "ulw-research"),
+        ):
+            with self.subTest(skill=name):
+                body = next(t.content for t in bodies if t.name == name)
+                for text in (
+                    "compare source and target model/version, tasks and environment",
+                    "Keep reported gains external until reproduced",
+                    "smallest local check and its accept/reject criteria",
+                    "`omh-plan` for ordinary work",
+                    "`ulw-plan` for risky tradeoffs",
+                ):
+                    self.assertIn(text, body)
+                ref = next(t.content for t in refs if t.skill_name == name
+                           and t.relative_path == "references/evidence-records.md")
+                guidance = " ".join(ref.split())
+                self.assertIn("meaningful differences in `risks`", guidance)
+                self.assertIn("could reverse the choice in `open_questions`", guidance)
+                self.assertIn("its baseline and the results that would accept or reject it", guidance)
+                self.assertIn("leave an inconclusive comparison open", guidance)
+
     def test_both_skill_projections_link_the_real_validation_contract(self):
         from omh.skills.packaging import builtin_skill_templates, builtin_skill_reference_templates
         from omh.skills.render import agent_skill_templates, agent_skill_reference_templates

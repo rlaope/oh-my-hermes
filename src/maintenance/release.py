@@ -1175,7 +1175,9 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65077
 # 558609 -> 563034: one `heretic` capability row plus its separator, and the one line each of
 # model-finetuning, model-compression, inference-serving and model-optimization gains pointing
 # back to it (+4425 in all). Measured from the producer. No headroom.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 563034
+# 563034 -> 561782: scope design guidance to the brief, with shorter quality
+# bars and no blanket styling or concept quotas. Measured with no headroom.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 561782
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three

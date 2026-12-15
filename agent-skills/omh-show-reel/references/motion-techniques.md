@@ -65,8 +65,10 @@ time from delivery-size moving samples, not a character formula.
 The technique catalog is verified code, not a menu: a film assembled only from it
 looks like every other film made with this skill. Start from the segment's art
 direction in `concept.md`; take a technique when the concept needs that exact
-expression and adapt its palette, type and motion, otherwise build new. Adjacent
-segments should differ in at least two of medium, palette, typeface, motion and
-texture. Repeated shuffled seeks must yield identical decoded pixels at the same
+expression and adapt its palette, type and motion, otherwise build new. For a
+portfolio montage, let the subject of each independent piece guide its
+medium, palette, type, motion and texture. Within one continuous action keep the
+identity stable and vary the focus as the state changes.
+Repeated shuffled seeks must yield identical decoded pixels at the same
 times in the pinned environment; report the executed fixture rather than
 extrapolating to every locale or platform.
