@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI proofreading (#3621 by @DanRioDev).** The first successful Alt+P check
+  remembers automatic checking across launches. To turn it off, set
+  `{"enabled": false}` in `$OMH_HOME/proofread/config.json` and restart.
+  Reading and saving that preference leaves the keyboard responsive.
+- **TUI skill discovery.** The launch card stops waiting when Hermes reports
+  an empty list or never sends one. Late results still appear. A broken
+  launch cache no longer holds up startup on a named pipe.
+
 - **omher Rooms file attachments (#3620 by @sugisakiyome).** Drop files onto an existing room or
   paste them into its message box to stage them alongside the draft. They use the same limits as the
   file picker. Switching rooms keeps unfinished uploads out of the next room's draft.

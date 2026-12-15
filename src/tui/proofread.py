@@ -24,8 +24,8 @@ What keeps the read narrow (`docs/OMH-TUI-BOUNDARY.md`, "Proofreading"):
   composer object, its edit generation, its text, its chip and image metadata
   and who owns it (session, question). Text equality alone is not enough, since
   an edit away and back is the same text and a different draft.
-* The dictionary (`DICTIONARY_FILE` under the OMH home) is read and saved only
-  on `DictionaryTask`'s short-lived thread, never on the screen's: a file that
+* The dictionary and automatic-check preference under the OMH home each have
+  a short-lived `FileTask`. The screen never waits on their I/O. A file that
   is not regular (a FIFO, a symlink) is refused without waiting on it, and a
   save rereads under the lock before its atomic replacement.
 """
@@ -103,8 +103,23 @@ _CONTAINER = re.compile(r"^ {0,3}(?:>[ \t]?|[-+*][ \t]|\d+[.)][ \t])")
 _BACKTICKS = re.compile(r"`+")
 
 
+def _config_directory_safe(path: Path) -> bool:
+    """Only create a missing proofread directory or use a real one under the selected OMH home."""
+    try:
+        info = path.parent.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and not (
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
 def auto_preference(path: Path) -> tuple[bool | None, bool]:
     """Return saved automatic-check preference and whether an absent file may be initialized."""
+    if not _config_directory_safe(path):
+        return None, False
     try:
         mode = os.lstat(path).st_mode
     except FileNotFoundError:
@@ -133,6 +148,8 @@ def auto_preference(path: Path) -> tuple[bool | None, bool]:
 
 def remember_auto_preference(path: Path) -> tuple[bool | None, bool, bool]:
     """Save the first opt-in, without replacing an existing or unreadable preference."""
+    if not _config_directory_safe(path):
+        return None, False, False
     sidecar = path.with_name(f".{path.name}.lock")
     try:
         mode = os.lstat(sidecar).st_mode
@@ -469,8 +486,8 @@ def update_dictionary(path: Path, word: str, *, add: bool) -> tuple[frozenset[st
     return words, fingerprint
 
 
-class DictionaryTask:
-    """Dictionary reads and saves on one short-lived daemon thread at a time; the loop takes the result and never
+class FileTask:
+    """Reads and saves on one short-lived daemon thread at a time; the loop takes the result and never
     waits on the file or its lock. The result is (True, value) or (False, None) for an OSError or ValueError."""
 
     def __init__(self) -> None:
@@ -488,7 +505,7 @@ class DictionaryTask:
             if self._started:
                 return False
             self._started = True
-        self._thread = threading.Thread(target=self._run, args=(run, wake), name="omh-proofread-dictionary",
+        self._thread = threading.Thread(target=self._run, args=(run, wake), name="omh-proofread-file",
                                         daemon=True)
         self._thread.start()
         return True

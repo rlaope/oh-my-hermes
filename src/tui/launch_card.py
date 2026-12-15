@@ -16,7 +16,9 @@ two after the first frame, so the card draws the skills the last launch drew
 until then, and the session's own replace them whole. The snapshot holds the
 names as drawn, so the first frame imports no skill catalog, and it names the
 Hermes home and profile it was drawn for. A first launch, another Hermes home
-or profile, or a snapshot this module did not write says loading… instead.
+or profile, or a snapshot this module did not write says loading… briefly. A
+command count can stand in until the session reports its list. Neither that
+count nor an unavailable list is saved as an installed inventory.
 
 Each launch look (`theme.LAUNCH_PRESETS`) has one of four layouts: a box per
 section (spectrum, aurora), one box of stacked sections (violet, sakura), one box
@@ -38,6 +40,7 @@ import json
 from pathlib import Path
 
 from ..system.local_store import atomic_write_json
+from ..system.secure_regular_file import SecureFileError, open_regular_read, read_bounded
 
 from .style import Line, Span
 from .theme import LaunchStyles, Theme
@@ -75,6 +78,7 @@ LAST_KNOWN = "last-known"  # the skills drawn are the last launch's, until this 
 # platform -- takes them a name at a time; the bot's prompts listed 137-139 of 153. Half is far from both.
 VISIBLE_SHARE_FLOOR = 0.5
 SNAPSHOT_SCHEMA = "omh.tui.launch-skills/v1"
+SNAPSHOT_LIMIT = 1024 * 1024  # only grouped names and counts, read before the first frame
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,8 @@ class Facts:
     last_title: str = ""
     last_id: str = ""
     last_count: int = 0
+    skills_pending: bool = True
+    skill_commands: int = 0  # commands.catalog reports commands independently of the session's installed list
 
 
 @dataclass(frozen=True)
@@ -217,8 +223,9 @@ def read_snapshot(omh_home: Path, hermes_home: str, profile: str) -> Skills | No
     """The skills the last launch drew for this Hermes home and profile, marked last-known; None when there are
     none this module wrote for them."""
     try:
-        record = json.loads(snapshot_path(omh_home).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
+        with open_regular_read(snapshot_path(omh_home)) as fd:
+            record = json.loads(read_bounded(fd, SNAPSHOT_LIMIT).decode("utf-8"))
+    except (OSError, SecureFileError, ValueError, RecursionError):
         return None
     if (not isinstance(record, dict) or record.get("schema_version") != SNAPSHOT_SCHEMA
             or record.get("hermes_home") != hermes_home or record.get("profile") != profile):
@@ -317,9 +324,19 @@ def model_spans(f: Facts, p: Paint) -> Line:
     return tuple(spans)
 
 
-def skills_header(s: Skills | None, p: Paint) -> Line:
-    if s is None:
-        return (Span("skills", p.look.label), Span(f"  {LOADING}", p.theme.muted))
+def _skills_label(s: Skills | None, f: Facts) -> str:
+    if s is not None and (s.omh or s.hermes):
+        return f"{s.omh + s.hermes} installed"
+    if f.skill_commands and (s is None or not s.last_known):
+        return f"{f.skill_commands} command" + ("s" if f.skill_commands != 1 else "")
+    if s is not None:
+        return "none reported"
+    return LOADING if f.skills_pending else "unavailable"
+
+
+def skills_header(s: Skills | None, p: Paint, f: Facts) -> Line:
+    if s is None or not (s.omh or s.hermes):
+        return (Span("skills", p.look.label), Span(f"  {_skills_label(s, f)}", p.theme.muted), *known(s, p))
     return (Span("skills", p.look.label), Span(f"  {s.omh + s.hermes} installed", p.theme.text), *known(s, p),
             Span(" · ", p.theme.dim), Span(f"{s.omh} from OMH", p.theme.muted), Span(" · ", p.theme.dim),
             Span(f"{s.hermes} from Hermes", p.theme.muted), Span(" · ", p.theme.dim), *find_hint(p))
@@ -461,10 +478,10 @@ def _tiles(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
         hidden = _omitted_groups(s, drop) if drop >= 7 else 0
         more = (Span(f" · +{hidden} {'group' if hidden == 1 else 'groups'}", p.theme.faint),) if hidden else ()
         title = (Span("skills", p.look.label),
-                 Span(f" {s.omh + s.hermes} installed" if s is not None else f" {LOADING}", p.theme.muted),
+                 Span(f" {_skills_label(s, f)}", p.theme.muted),
                  *known(s, p),
                  *more)
-        right = find_hint(p) if s is not None else ()
+        right = find_hint(p) if s is not None or f.skill_commands else ()
         body = _skills_body(s, width - 6, per_group, drop, p, include_omitted=drop < 7) or [()]
         return [*top, *boxed(title, right, body, width, p)]
     return build
@@ -473,7 +490,7 @@ def _tiles(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
 def _stack(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
     def build(per_group: int, drop: int) -> list[Line]:
         inner = width - 6
-        body = [(), skills_header(s, p), *_skills_body(s, inner, per_group, drop, p)]
+        body = [(), skills_header(s, p, f), *_skills_body(s, inner, per_group, drop, p)]
         if f.last_id and drop < 6:
             body += [(), last_line(f, p, inner)]
         if drop < 7:
@@ -492,8 +509,8 @@ def _split(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
                      (Span("/resume ", p.theme.slash), Span(f.last_id, p.theme.muted)), ()]
         if drop < 7:
             left += key_rows(p)
-        right = [skills_header(s, p)[:2] + known(s, p) + ((Span(" · ", p.theme.dim), *find_hint(p))
-                                                         if s is not None else ()), ()]
+        right = [skills_header(s, p, f)[:2] + known(s, p) + ((Span(" · ", p.theme.dim), *find_hint(p))
+                                                         if s is not None or f.skill_commands else ()), ()]
         right += _skills_body(s, right_w, per_group, drop, p)
         tall = max(len(left), len(right))
         left += [()] * (tall - len(left))
@@ -510,11 +527,11 @@ def _rules(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
         body: list[Line] = [()]
         if f.last_id and drop < 6:
             body += [last_line(f, p, inner, label="last".ljust(GUTTER)), ()]
-        body += _skills_body(s, inner, per_group, drop, p, include_omitted=False) or [skills_header(s, p)]
+        body += _skills_body(s, inner, per_group, drop, p, include_omitted=False) or [skills_header(s, p, f)]
         if drop < 7:
             body += [(), (Span("keys".ljust(GUTTER), p.look.label), *keys_line(p, inner - GUTTER))]
-        foot: Line = (Span(f"skills {LOADING}", p.theme.muted),)
-        if s is not None:
+        foot: Line = (Span(f"skills {_skills_label(s, f)}", p.theme.muted), *known(s, p))
+        if s is not None and (s.omh or s.hermes):
             count = Span(f"{s.omh + s.hermes} skills", p.theme.muted)
             hidden = _omitted_groups(s, drop)
             more = (Span(f" · +{hidden} {'group' if hidden == 1 else 'groups'}", p.theme.faint),) if hidden else ()
@@ -535,8 +552,8 @@ def _compact_card(f: Facts, s: Skills | None, p: Paint, width: int, room: int) -
     rows: list[Line] = []
     if f.last_id:
         rows.append(last_line(f, p, width))
-    if room >= 2 and s is not None:
-        rows.append(truncate_line((*skills_header(s, p)[:2], *known(s, p), Span(" · ", p.theme.dim), *find_hint(p)), width))
+    if room >= 2 and (s is not None or f.skill_commands or not f.skills_pending):
+        rows.append(truncate_line((*skills_header(s, p, f)[:2], *known(s, p), Span(" · ", p.theme.dim), *find_hint(p)), width))
     elif room >= 2:
         rows.append(truncate_line((Span("workflows ", p.look.label), *find_hint(p)), width))
     if room >= 3:
@@ -574,6 +591,6 @@ def preview(preset: str, f: Facts, p: Paint, wordmark: Line, width: int, skills:
     """A look in four rows, for the /theme picker when the launch is no longer on screen: the wordmark in the logo's
     colours, then the card's frame in the look's layout around the model and the skills' count."""
     title = model_spans(f, p)[:3]
-    body = [skills_header(skills, p)]
+    body = [skills_header(skills, p, f)]
     frame = ruled(title, body, (), width, p) if LAYOUTS.get(preset) == "rules" else boxed(title, (), body, width, p)
     return [truncate_line(wordmark, width), *frame]

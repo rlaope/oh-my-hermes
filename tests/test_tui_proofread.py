@@ -452,6 +452,18 @@ class DictionaryTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_linked_config_directory_does_not_redirect_reads_writes_or_locks(self) -> None:
+        with TemporaryDirectory() as home, TemporaryDirectory() as outside:
+            path = Path(home) / proofread.CONFIG_FILE
+            try:
+                path.parent.symlink_to(outside, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"directory symlinks unavailable: {exc}")
+            self.assertEqual(proofread.remember_auto_preference(path), (None, False, False))
+            self.assertEqual(list(Path(outside).iterdir()), [])
+            (Path(outside) / path.name).write_text('{"enabled": true}', encoding="utf-8")
+            self.assertEqual(proofread.auto_preference(path), (None, False))
+
     def test_symlink_and_oversized_config_are_refused_without_overwrite(self) -> None:
         with TemporaryDirectory() as home:
             path = Path(home) / proofread.CONFIG_FILE

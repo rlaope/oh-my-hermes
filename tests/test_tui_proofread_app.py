@@ -28,15 +28,16 @@ def line_text(row):
     return "".join(span.text for span in row)
 
 
-def settle_dictionary(app):
-    """Until the dictionary read or save in flight, and a save queued behind it, has landed."""
-    task = getattr(app, "proofread_dictionary_task", None)  # a TUI reading the dictionary on its own thread
+def settle_files(app):
+    """Wait for dictionary and preference I/O, including a save queued behind a read."""
     for _ in range(4):
-        if task is None or not (task.pending or app.proofread_dictionary_save is not None):
+        tasks = [task for task in (app.proofread_dictionary_task, app.proofread_preference_task) if task.pending]
+        if not tasks and app.proofread_dictionary_save is None:
             return
-        task.wait()
+        for task in tasks:
+            task.wait()
         app._take_proofread()
-    raise AssertionError("the dictionary task did not settle")
+    raise AssertionError("the proofreader file tasks did not settle")
 
 
 class AppTests(unittest.TestCase):
@@ -197,7 +198,7 @@ class AppTests(unittest.TestCase):
         app._on_input(ALT_P)
         app.proofread_worker.wait()
         app._take_proofread()
-        settle_dictionary(app)
+        settle_files(app)
         self.assertIsNotNone(app.proofread_review)
 
     def test_accept_arming_undo_and_no_submit(self):
@@ -254,7 +255,7 @@ class AppTests(unittest.TestCase):
                 app._on_input(Key(DOWN))
             app._on_input(Key(ENTER))
             self.assertIsNone(app.proofread_review)
-            settle_dictionary(app)
+            settle_files(app)
 
         with TemporaryDirectory() as home:
             path = Path(home) / "proofread" / "dictionary.txt"
@@ -278,7 +279,7 @@ class AppTests(unittest.TestCase):
             reopened._on_input(Key(ESCAPE))
             reopened.composer.caret = 9
             reopened._on_input(ALT_P)
-            settle_dictionary(reopened)
+            settle_files(reopened)
             self.assertEqual(reopened._proofread_marks(), ((16, 18),))
             self.assertEqual(reopened.proofread_review.choices(), ["Remove from dictionary", "Cancel"])
             before = proofread.Snapshot.capture(reopened.composer, reopened._proofread_owner())
@@ -291,7 +292,7 @@ class AppTests(unittest.TestCase):
 
             path.write_bytes(b"not a word\n")
             reopened._on_input(ALT_P)
-            settle_dictionary(reopened)
+            settle_files(reopened)
             pick(reopened, "Add to dictionary")
             self.assertEqual(path.read_bytes(), b"not a word\n")
             self.assertEqual(reopened._proofread_marks(), ((0, 7), (8, 15), (16, 18)))
@@ -327,7 +328,7 @@ class AppTests(unittest.TestCase):
                     review.armed_until = 0
                     app._on_input(Key(DOWN))
                     app._on_input(Key(ENTER))
-                    settle_dictionary(app)
+                    settle_files(app)
                     self.assertEqual((Path(home) / "proofread" / "dictionary.txt").read_bytes(), b"")
                     self.assertEqual(app.composer.text, text)
                     self.open(app)
@@ -339,7 +340,7 @@ class AppTests(unittest.TestCase):
                 app._on_input(ALT_P)
                 app.proofread_worker.wait()
                 app._take_proofread()
-                settle_dictionary(app)
+                settle_files(app)
                 self.assertEqual(app.proofread_review.choices()[0], "End")
                 self.assertEqual(client.calls, [])
 
@@ -397,11 +398,11 @@ class AppTests(unittest.TestCase):
                 first._render()
                 self.assertEqual(first.composer.text, "xteh cat")
                 gate.set()
-                settle_dictionary(first)
+                settle_files(first)
             self.assertEqual(path.read_bytes(), b"teh\n")
             self.assertEqual(first.proofread_words, {"teh"})
             second._on_input(ALT_P)
-            settle_dictionary(second)
+            settle_files(second)
             self.assertEqual(second.proofread_review.choices(), ["Remove from dictionary", "Cancel"])
             self.assertEqual(second_client.calls, [])
 
@@ -580,6 +581,7 @@ class AppTests(unittest.TestCase):
     def _checked(self, app):
         with patch.object(app, "clock", return_value=100) as clock:
             app._take_proofread()
+            settle_files(app)
             clock.return_value = 101
             app._take_proofread()
             app.proofread_worker.wait()
@@ -630,6 +632,78 @@ class AppTests(unittest.TestCase):
                 self.assertEqual(sent, ["teh cat"])
                 self.assertEqual(client.calls, [])
 
+    def test_pending_preference_read_defers_automatic_checks_but_allows_alt_p(self):
+        with TemporaryDirectory() as home:
+            config = Path(home) / proofread.CONFIG_FILE
+            config.parent.mkdir()
+            config.write_text('{"enabled": false}', encoding="utf-8")
+            entered, release = threading.Event(), threading.Event()
+            real = proofread.auto_preference
+
+            def held(path):
+                entered.set()
+                release.wait(5)
+                return real(path)
+
+            sent = []
+            with patch.object(proofread, "auto_preference", held):
+                app, _ = make_app(environ={"OMH_HOME": home, "OMH_PROOFREAD": "1"})
+                app.proofread_worker = proofread.Worker(lambda where, text: (sent.append(text), {"matches": []})[1])
+                try:
+                    app._on_input(Key(CHAR, "x"))
+                    self.assertTrue(entered.wait(2))
+                    with patch.object(app, "clock", return_value=app.clock() + 10):
+                        app._take_proofread()
+                        self.assertFalse(app.proofread_worker.pending)
+                        self.assertTrue(app.proofread_preference_task.pending)
+                        app._on_input(ALT_P)
+                        app.proofread_worker.wait()
+                        app._take_proofread()
+                        self.assertEqual(sent, ["x"])
+                finally:
+                    release.set()
+                    settle_files(app)
+            self.assertFalse(app._proofread_auto())
+            self.assertEqual(config.read_text(encoding="utf-8"), '{"enabled": false}')
+            self.assertFalse(config.with_name(".config.json.lock").exists())
+
+    def test_preference_save_keeps_input_live_and_respects_a_concurrent_opt_out(self):
+        with TemporaryDirectory() as home:
+            config = Path(home) / proofread.CONFIG_FILE
+            entered, release = threading.Event(), threading.Event()
+            real = proofread.remember_auto_preference
+
+            def held(path):
+                entered.set()
+                release.wait(5)
+                return real(path)
+
+            app, _ = make_app(environ={"OMH_HOME": home, "OMH_PROOFREAD": "1"})
+            app.composer.replace(0, 0, "draft")
+            app.proofread_worker = proofread.Worker(lambda where, text: {"matches": []})
+            self._checked(app)
+            with patch.object(proofread, "remember_auto_preference", side_effect=held) as save:
+                try:
+                    app._on_input(ALT_P)
+                    self.assertTrue(entered.wait(2))
+                    app._on_input(ALT_P)
+                    app._on_input(Key(CHAR, "x"))
+                    app._render()
+                    self.assertIn("x", app.composer.text)
+                    self.assertFalse(config.exists())
+                    config.parent.mkdir()
+                    config.write_text('{"enabled": false}', encoding="utf-8")
+                    with patch.object(app, "clock", return_value=app.clock() + 10):
+                        app._take_proofread()
+                        self.assertFalse(app.proofread_worker.pending)
+                finally:
+                    release.set()
+                    settle_files(app)
+                save.assert_called_once_with(config)
+            self.assertIsNone(app.proofread_due)
+            self.assertFalse(app._proofread_auto())
+            self.assertFalse([block for block in app.transcript.blocks if isinstance(block, NoticeBlock)])
+
     def test_first_valid_alt_p_persists_and_restart_checks_without_env(self):
         with TemporaryDirectory() as home:
             config = Path(home) / proofread.CONFIG_FILE
@@ -642,6 +716,7 @@ class AppTests(unittest.TestCase):
             self.assertFalse(config.exists())
             app.proofread_worker.wait()
             app._take_proofread()
+            settle_files(app)
             self.assertEqual(config.read_text(encoding="utf-8"), '{\n  "enabled": true\n}\n')
             self.assertEqual(
                 [block.text for block in app.transcript.blocks if isinstance(block, NoticeBlock)],
@@ -654,10 +729,12 @@ class AppTests(unittest.TestCase):
             restarted.proofread_worker = proofread.Worker(lambda where, text: (sent.append(text), payload)[1])
             with patch.object(restarted, "clock", return_value=10) as clock:
                 restarted._take_proofread()
+                settle_files(restarted)
                 clock.return_value = 11
                 restarted._take_proofread()
                 restarted.proofread_worker.wait()
                 restarted._take_proofread()
+                settle_files(restarted)
             self.assertEqual(sent, ["teh cat"])
             self.assertNotIn("Proofread auto", line_text(restarted._info_line(80)))
             self.assertFalse([block for block in restarted.transcript.blocks if isinstance(block, NoticeBlock)])
@@ -694,6 +771,7 @@ class AppTests(unittest.TestCase):
             app._on_input(ALT_P)
             app.proofread_worker.wait()
             app._take_proofread()
+            settle_files(app)
             self.assertFalse(config.exists())
             self.assertFalse(app._proofread_auto())
             self.assertFalse(app.proofread_worker.pending)
@@ -702,6 +780,7 @@ class AppTests(unittest.TestCase):
             app.proofread_worker.wait()
             app._take_proofread()
             self.assertEqual(calls, 2)
+            settle_files(app)
             self.assertEqual(config.read_text(encoding="utf-8"), '{\n  "enabled": true\n}\n')
 
     def test_edit_during_first_alt_p_cancels_persistence(self):
@@ -717,6 +796,7 @@ class AppTests(unittest.TestCase):
             gate.set()
             app.proofread_worker.wait()
             app._take_proofread()
+            settle_files(app)
             self.assertFalse(config.exists())
             self.assertFalse(app._proofread_auto())
 
@@ -731,6 +811,7 @@ class AppTests(unittest.TestCase):
             self.assertFalse(config.exists())
 
             app._on_input(ALT_P)
+            settle_files(app)
             self.assertEqual(config.read_text(encoding="utf-8"), '{\n  "enabled": true\n}\n')
 
     def test_saved_false_overrides_env_but_manual_check_does_not_rewrite_it(self):
@@ -751,6 +832,7 @@ class AppTests(unittest.TestCase):
                 app.proofread_worker.wait()
                 app._take_proofread()
             self.assertEqual(sent, ["teh cat"])
+            settle_files(app)
             self.assertEqual(config.read_text(encoding="utf-8"), '{"enabled": false}\n')
             self.assertEqual(client.calls, [])
 
@@ -765,6 +847,7 @@ class AppTests(unittest.TestCase):
             app._on_input(ALT_P)
             app.proofread_worker.wait()
             app._take_proofread()
+            settle_files(app)
             self.assertEqual(config.read_text(encoding="utf-8"), "not json\n")
 
     def test_auto_opt_out_protected_masked_and_owner(self):

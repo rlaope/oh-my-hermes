@@ -60,13 +60,30 @@ otherwise. A reply that shows the gateway no longer speaks the declared
 contract ends the session the same way. The attach refusal still names Hermes'
 own terminal: the OMH TUI cannot open a session another runtime's gateway owns.
 
+### Launch skills
+
+The launch card reads the skill groups from session creation and
+`session.info`. A lazy placeholder is pending. A completed empty report
+replaces older groups, even though it cannot distinguish an empty profile
+from a failed scan. Missing or malformed data never becomes an installed
+count. Without a matching snapshot, the loading label has a five-second
+limit. A skill command count from `commands.catalog` describes commands
+only. Late session data can still replace a temporary status.
+
+The optional `tui/launch-skills.json` snapshot is scoped to the Hermes
+home and profile. The first frame reads at most 1 MiB of snapshot data from
+a regular file. It skips links, pipes, oversized files and invalid records.
+Only session reports can populate the snapshot.
+
 ### Proofreading
 
 Proofreading is opt-in. The first successful Alt+P check on an eligible draft
-saves `{"enabled": true}` in `<omh_home>/proofread/config.json` and emits a
-one-time notice. On later
-launches, that preference enables checks in the main or clarify free-text composer
-after 600 ms quiet. A valid saved `true` or `false` wins over `OMH_PROOFREAD=1`;
+creates `<omh_home>/proofread/config.json` with `{"enabled": true}` if absent.
+The TUI shows a one-time notice after saving. A background task reads the
+preference on the first eligible draft and saves it after explicit
+success. Automatic checks wait for the preference to settle. Manual checks
+and typing remain available. When enabled, the main or clarify free-text
+composer checks after 600 ms quiet. A valid saved `true` or `false` wins over `OMH_PROOFREAD=1`;
 without a saved preference, the environment variable remains the fallback. Saved
 `false` disables automatic checks but not Alt+P. Missing OMH homes preserve the
 non-persistent behavior. Passive startup and idle never create the file, and a

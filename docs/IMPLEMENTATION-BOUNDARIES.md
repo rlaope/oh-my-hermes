@@ -39,10 +39,11 @@ check-then-use window remains under the per-user temp root.
   removed. On Windows the provider starts suspended, enters a kill-on-close
   Job Object, and resumes only after ownership succeeds; clean evidence
   requires the Job Object to report zero active processes.
-- **Local proofreader** (scoped exception): the main or clarify free-text composer checks unprotected
-  draft text on a local LanguageTool server on Alt+P. After the first successful
-  Alt+P check saves automatic checking in the OMH home, it also checks after 600 ms quiet. A
-  valid saved preference wins over the `OMH_PROOFREAD=1` fallback. Alt+P explicitly checks or
+- **Local proofreader** (scoped exception, automatic checks off by default):
+  the main or clarify free-text composer checks unprotected draft text on a
+  local LanguageTool server on Alt+P. The first successful Alt+P saves automatic
+  checks after 600 ms quiet if the preference file is absent. A valid saved
+  preference wins over the `OMH_PROOFREAD=1` fallback. Alt+P explicitly checks or
   opens only the issue at the cursor. Automatic results only underline; they never take keys or open review.
   `src/tui/proofread.py` uses stdlib `http.client` and `socket`, plain HTTP to
   loopback IP literals only (`localhost` is pinned to `127.0.0.1`), no proxies
@@ -395,8 +396,9 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   may import it; the latter reads `latest` once in an explicit installer-managed
   `omh update` targeting the latest stable release, never to save the preference.
 - Local proofreader (scoped exception, automatic checks opt-in): inline marks in
-  main/clarify free-text fields on Alt+P. After the first successful Alt+P check saves
-  automatic checking in the OMH home and emits a one-time notice, it also checks after 600 ms quiet.
+  main/clarify free-text fields on Alt+P. The first successful Alt+P enables
+  checks after 600 ms quiet when it creates the preference in the OMH home.
+  The TUI reads and saves the preference in the background and announces the save once.
   A refused or failed Alt+P does not write the config or enable automatic checks. A valid saved preference
   wins over the `OMH_PROOFREAD=1` fallback, with explicit
   Alt+P correction only at the cursor, to a loopback-only local LanguageTool
