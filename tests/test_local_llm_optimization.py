@@ -923,6 +923,47 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
                 search_res["args"],  # type: ignore[index]
                 {"target": "files", "pattern": "*", "path": "src"},
             )
+            term_res = local_middleware.local_tool_request_middleware(
+                tool_name="terminal",
+                args={"cmd": "pytest -q"},
+            )
+            self.assertIsNotNone(term_res)
+            self.assertEqual(term_res["args"], {"command": "pytest -q"})  # type: ignore[index]
+
+    def test_wave2_multidialect_leaked_tool_calls_and_profiles(self) -> None:
+        # Gemma 4 native tokenized leak with <|"|> string delimiters and unquoted keys.
+        gemma_leak = '<|thought|>plan<|thought|><|tool_call>call:read_file{path:<|"|>src/a.py<|"|>,limit:20}<tool_call|>'
+        calls, cleaned = local_middleware.extract_leaked_tool_calls(gemma_leak, {"read_file"})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["function"]["name"], "read_file")
+        self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"path": "src/a.py", "limit": 20})
+        self.assertNotIn("<|tool_call>", cleaned)
+
+        # Gemma 4 leak inside <|thought|> must NEVER execute.
+        inside_thought = '<|thought|><|tool_call>call:read_file{path:<|"|>secret<|"|>}<tool_call|><|thought|>Done.'
+        self.assertEqual(local_middleware.extract_leaked_tool_calls(inside_thought, {"read_file"})[0], [])
+
+        # Qwen3/Qwen4 XML leak wrapped inside <tool_call>.
+        qwen_xml = "<tool_call><function=search_files><parameter=path>src</parameter><parameter=pattern>foo</parameter></function></tool_call>"
+        q_calls, q_cleaned = local_middleware.extract_leaked_tool_calls(qwen_xml, {"search_files"})
+        self.assertEqual(len(q_calls), 1)
+        self.assertEqual(q_calls[0]["function"]["name"], "search_files")
+        self.assertEqual(json.loads(q_calls[0]["function"]["arguments"]), {"path": "src", "pattern": "foo"})
+        self.assertEqual(q_cleaned, "")
+
+        # <invoke> XML leak (MiniMax/Hermes/GLM) rejects non-allowlisted tools.
+        invoke_xml = '<invoke name="terminal"><parameter name="command">pytest -q</parameter></invoke>'
+        i_calls, _ = local_middleware.extract_leaked_tool_calls(invoke_xml, {"terminal"})
+        self.assertEqual(len(i_calls), 1)
+        self.assertEqual(json.loads(i_calls[0]["function"]["arguments"]), {"command": "pytest -q"})
+        self.assertEqual(local_middleware.extract_leaked_tool_calls(invoke_xml, {"read_file"})[0], [])
+
+        # Extended open-weight profiles.
+        self.assertFalse(local_model_profiles.local_model_profile("nvidia/nemotron-3-nano-30b-a3b")["supports_reasoning_effort"])
+        self.assertEqual(local_model_profiles.local_model_profile("z-ai/glm-5.3-flash")["allowed_efforts"], ("low", "high", "max"))
+        self.assertEqual(local_model_profiles.local_model_profile("deepseek/deepseek-v4.1-flash")["allowed_efforts"], ("low", "high", "xhigh", "max"))
+        self.assertFalse(local_model_profiles.local_model_profile("xiaomi/mimo-v2.6-flash")["supports_reasoning_effort"])
+        self.assertTrue(local_runtime.is_local_model_id("mimo:v2.6-flash"))
 
 
 if __name__ == "__main__":

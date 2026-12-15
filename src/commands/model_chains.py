@@ -1236,11 +1236,37 @@ def cmd_model_chains_preset(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"omh: refused to write an invalid preset document: {exc}", file=sys.stderr)
         return 2
+    from ..plugin_bundle.omh.local_model_profiles import local_model_profile
+
+    local_profile_info = local_model_profile(str(args.local_model or ""))
+    local_guidance = {
+        "local_model": str(args.local_model or "").strip(),
+        "family": local_profile_info.get("family"),
+        "min_recommended_ctx": local_profile_info.get("min_recommended_ctx"),
+        "tool_parsers": local_profile_info.get("tool_parsers") or {},
+        "reasoning_parsers": local_profile_info.get("reasoning_parsers") or {},
+        "recommend_omh_lsp": True,
+        "notes": local_profile_info.get("notes") or "",
+    }
     if getattr(args, "json", False):
-        payload = {"status": "applied", "preset": preset, "path": path, "category_count": len(categories)}
+        payload = {
+            "status": "applied",
+            "preset": preset,
+            "path": path,
+            "category_count": len(categories),
+            "local_guidance": local_guidance,
+        }
         print(json.dumps(payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True))
     else:
         print(f"Applied '{preset}' preset across {len(categories)} categories in {path}.")
+        vllm_tool = (local_guidance["tool_parsers"] or {}).get("vllm") or "auto"
+        vllm_reason = (local_guidance["reasoning_parsers"] or {}).get("vllm") or "none"
+        print(
+            f"Local serving hint ({local_guidance['local_model']}): "
+            f"min_ctx={local_guidance['min_recommended_ctx']}, "
+            f"vllm_parsers=(tool:{vllm_tool}, reasoning:{vllm_reason}), "
+            f"enable omh-lsp (plugins.entries.omh.settings.lsp_tools: true) for local refactoring."
+        )
         _print_state(_state(paths.omh_home, paths.hermes_home))
     warning = _old_plugin_warning(paths.omh_home, paths.hermes_home, _language(args))
     if warning:

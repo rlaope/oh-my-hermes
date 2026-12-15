@@ -35,6 +35,7 @@ references rather than normal user steps.
 | Use OMH workflows in Claude Code, Codex, Cursor, opencode, OpenClaw, or pi | [Agent Skills projection](AGENT-SKILLS.md) |
 | Publish npm/Bun and Homebrew artifacts | [Package-manager distribution](DISTRIBUTION.md) |
 | Configure editable Hermes/Maestro model routing | [Installation: Guided Model Setup](INSTALLATION.md#guided-model-setup) |
+| Run OMH with local and open-weight models (Ollama, llama.cpp, vLLM, presets, benchmarks) | [Local and Open-Weight Models](LOCAL-MODELS.md) |
 | Install on native Windows, and know what is POSIX-only there | [Installation: Windows](INSTALLATION.md#windows) |
 | Understand what OMH is and is not | [Direction](DIRECTION.md) |
 | Understand modules, artifacts, and ownership | [Architecture](ARCHITECTURE.md) |
