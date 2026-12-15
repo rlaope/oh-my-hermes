@@ -175,6 +175,9 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--muted);
+  /* a section title is one line in the 288px floating card, in every language */
+  white-space: nowrap;
+  flex: none;
 }
 .ov-badge {
   display: inline-flex;
