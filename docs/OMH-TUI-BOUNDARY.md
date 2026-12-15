@@ -60,13 +60,40 @@ otherwise. A reply that shows the gateway no longer speaks the declared
 contract ends the session the same way. The attach refusal still names Hermes'
 own terminal: the OMH TUI cannot open a session another runtime's gateway owns.
 
+### Launch skills
+
+The launch card reads the skill groups from session creation and
+`session.info`. A lazy placeholder is pending. A completed empty report
+replaces older groups, even though it cannot distinguish an empty profile
+from a failed scan. Missing or malformed data never becomes an installed
+count. Without a matching snapshot, the loading label has a five-second
+limit. A skill command count from `commands.catalog` describes commands
+only. Late session data can still replace a temporary status on the live
+card. Once the card enters scrollback, a redraw keeps the skill information
+shown at that point. Later reports still update the preview and snapshot.
+
+The optional `tui/launch-skills.json` snapshot is scoped to the Hermes
+home and profile. The first frame reads at most 1 MiB of snapshot data from
+a regular file. It skips links, pipes, oversized files and invalid records.
+Only session reports can populate the snapshot.
+
 ### Proofreading
 
-Proofreading is opt-in. Alt+P explicitly checks the draft. With
-`OMH_PROOFREAD=1`, the main or clarify free-text composer also checks after
-600 ms quiet; any other value, or none, sends nothing until Alt+P. Only
+Proofreading is opt-in. The first successful Alt+P check on an eligible draft
+creates `<omh_home>/proofread/config.json` with `{"enabled": true}` if absent.
+The TUI shows a one-time notice after saving. A background task reads the
+preference on the first eligible draft and saves it after explicit
+success. Automatic checks wait for the preference to settle. Manual checks
+and typing remain available. When enabled, the main or clarify free-text
+composer checks after 600 ms quiet. A valid saved `true` or `false` wins over
+`OMH_PROOFREAD=1`. The environment variable remains the fallback. Saved
+`false` disables automatic checks but not Alt+P. Missing OMH homes preserve the
+non-persistent behavior. Passive startup and idle never create the file, and a
+malformed, oversized, unreadable or non-regular existing file is left unchanged. Only
 unprotected draft text is sent to a local LanguageTool server for inline
 underlines (portable SGR 4, including NO_COLOR). Cursor motion alone never starts a check.
+If Alt+P is refused locally or LanguageTool is unavailable or returns an error,
+the config is not written and automatic checking is not enabled yet.
 Only plain HTTP to a loopback IP literal is accepted; `localhost` is pinned to
 127.0.0.1. Proxy variables are bypassed and redirects refused. A daemon worker
 allows one pending request with a five-second elapsed deadline, a 512 KiB reply
@@ -747,7 +774,10 @@ on Linux `wl-paste`, `xclip` or `xsel`, each with a one-second timeout (the
 first that runs past it ends the search), never reading more than 4 MiB and
 a byte of it; text past 4 MiB counts as none. The text goes nowhere but the
 composer: a prompt the person sent before Hermes answered goes as they typed
-it, and the text waits in the composer with a notice. Proofreading's dictionary, `<omh_home>/proofread/dictionary.txt`
+it, and the text waits in the composer with a notice. Proofreading's preference,
+`<omh_home>/proofread/config.json`, is written once by the first successful Alt+P check
+under its shared lock and by atomic private replacement. Proofreading's dictionary,
+`<omh_home>/proofread/dictionary.txt`
 (mode 0600, at most 64 KiB) and its `.dictionary.txt.lock` sidecar, is written
 only by an explicit Add or Remove ([Proofreading](#proofreading)). The explicit `/omh-model` save also edits the person's existing
 `routing/identities.json` under the active OMH home: only the chosen identities'

@@ -1,7 +1,7 @@
 """Bounded local proofreading of the draft in the composer.
 
-With OMH_PROOFREAD=1 the App checks after 600 ms quiet, showing inline marks.
-Alt+P opens only the issue at the cursor. Nothing is applied without an explicit
+With a saved preference or OMH_PROOFREAD=1 fallback, the App checks after 600 ms
+quiet, showing inline marks. Alt+P opens only the issue at the cursor. Nothing is applied without an explicit
 Enter on a replacement, and no submit ever follows. App owns scheduling and
 foreground state; this client has no automatic server installation or startup.
 
@@ -24,8 +24,8 @@ What keeps the read narrow (`docs/OMH-TUI-BOUNDARY.md`, "Proofreading"):
   composer object, its edit generation, its text, its chip and image metadata
   and who owns it (session, question). Text equality alone is not enough, since
   an edit away and back is the same text and a different draft.
-* The dictionary (`DICTIONARY_FILE` under the OMH home) is read and saved only
-  on `DictionaryTask`'s short-lived thread, never on the screen's: a file that
+* The dictionary and automatic-check preference under the OMH home each have
+  a short-lived `FileTask`. The screen never waits on their I/O. A file that
   is not regular (a FIFO, a symlink) is refused without waiting on it, and a
   save rereads under the lock before its atomic replacement.
 """
@@ -47,7 +47,12 @@ import time
 import unicodedata
 from urllib.parse import urlencode, urlsplit
 
-from ..system.local_store import atomic_write_text, file_lock
+from ..system.local_store import (
+    FileLockTimeout,
+    atomic_write_json,
+    atomic_write_text,
+    file_lock,
+)
 from .composer import Composer, _is_token
 from .keys import CHAR, DOWN, ENTER, ESCAPE, UP, Key, Paste, list_nav_step
 from .session_picker import picker_row
@@ -77,6 +82,8 @@ DONE_NOTICE = "Proofread: done."
 CANCEL_NOTICE = "Proofread cancelled."
 
 DICTIONARY_FILE = Path("proofread") / "dictionary.txt"
+CONFIG_FILE = Path("proofread") / "config.json"
+CONFIG_LIMIT = 4 * 1024
 DICTIONARY_LIMIT = 64 * 1024
 DICTIONARY_KEY_LIMIT = 100  # code points of the saved (folded) word, so every key that is written reads back
 DICTIONARY_ERROR = "Could not update the local dictionary"
@@ -84,6 +91,7 @@ UNKNOWN: tuple = ()  # the fingerprint of a dictionary not read yet; matches no 
 HINT_CORRECT = "Alt+P corrects at cursor"
 HINT_ADD = "Alt+P adds word to dictionary"
 HINT_REMOVE = "Alt+P removes word from dictionary"
+AUTO_ENABLED_NOTICE = 'Automatic proofreading is now on across sessions; set "enabled": false in {path} and restart to turn it off.'
 ADD_WORD = "Add to dictionary"
 REMOVE_WORD = "Remove from dictionary"
 CANCEL = "Cancel"
@@ -93,6 +101,76 @@ _LANGUAGE = re.compile(r"^(auto|[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*)$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _CONTAINER = re.compile(r"^ {0,3}(?:>[ \t]?|[-+*][ \t]|\d+[.)][ \t])")
 _BACKTICKS = re.compile(r"`+")
+
+
+def _config_directory_safe(path: Path) -> bool:
+    """Only create a missing proofread directory or use a real one under the selected OMH home."""
+    try:
+        info = path.parent.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and not (
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
+def auto_preference(path: Path) -> tuple[bool | None, bool]:
+    """Return saved automatic-check preference and whether an absent file may be initialized."""
+    if not _config_directory_safe(path):
+        return None, False
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return None, True
+    except OSError:
+        return None, False
+    if not stat.S_ISREG(mode):
+        return None, False
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        descriptor = os.open(path, flags)
+        with os.fdopen(descriptor, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None, False
+            data = handle.read(CONFIG_LIMIT + 1)
+        if len(data) > CONFIG_LIMIT:
+            return None, False
+        record = json.loads(data.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
+        return None, False
+    if not isinstance(record, dict):
+        return None, False
+    enabled = record.get("enabled")
+    return (enabled, False) if type(enabled) is bool else (None, False)
+
+
+def remember_auto_preference(path: Path) -> tuple[bool | None, bool, bool]:
+    """Save the first opt-in, without replacing an existing or unreadable preference."""
+    if not _config_directory_safe(path):
+        return None, False, False
+    sidecar = path.with_name(f".{path.name}.lock")
+    try:
+        mode = os.lstat(sidecar).st_mode
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return (*auto_preference(path), False)
+    else:
+        if not stat.S_ISREG(mode):
+            return (*auto_preference(path), False)
+    try:
+        with file_lock(path, private=True, timeout_seconds=0.15) as lock:
+            if not lock["enforced"]:
+                return (*auto_preference(path), False)
+            enabled, initializable = auto_preference(path)
+            if not initializable:
+                return enabled, False, False
+            atomic_write_json(path, {"enabled": True}, private=True)
+            return True, False, True
+    except (OSError, FileLockTimeout):
+        return (*auto_preference(path), False)
 
 
 class ProofreadError(Exception):
@@ -408,8 +486,8 @@ def update_dictionary(path: Path, word: str, *, add: bool) -> tuple[frozenset[st
     return words, fingerprint
 
 
-class DictionaryTask:
-    """Dictionary reads and saves on one short-lived daemon thread at a time; the loop takes the result and never
+class FileTask:
+    """Reads and saves on one short-lived daemon thread at a time; the loop takes the result and never
     waits on the file or its lock. The result is (True, value) or (False, None) for an OSError or ValueError."""
 
     def __init__(self) -> None:
@@ -427,7 +505,7 @@ class DictionaryTask:
             if self._started:
                 return False
             self._started = True
-        self._thread = threading.Thread(target=self._run, args=(run, wake), name="omh-proofread-dictionary",
+        self._thread = threading.Thread(target=self._run, args=(run, wake), name="omh-proofread-file",
                                         daemon=True)
         self._thread.start()
         return True

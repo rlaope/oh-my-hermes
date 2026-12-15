@@ -776,6 +776,7 @@ SUGGESTION_PLACEHOLDER = "{text}  · Tab"
 # first prompt is sent, then kept in scrollback above it, and printed again under the banner by a full redraw.
 CARD_NONE = "none"
 CARD_LIVE = "live"
+SKILLS_WAIT_SECONDS = 5.0  # how long the card says loading when session.info never names skills
 CARD_KEPT = "kept"
 LAUNCH_UNKNOWN_NOTICE = "The launch look {name!r} saved in {path} is not one OMH has; spectrum is used."
 LAUNCH_NO_NAME_NOTICE = "No theme or launch look named {name}. Themes: {themes}. Launch looks: {looks}."
@@ -2634,11 +2635,17 @@ class App(ModesMixin, AgentViewMixin):
         self.proofread_worker = proofread.Worker()
         omh_home = self._omh_home()
         self.proofread_dictionary = omh_home / proofread.DICTIONARY_FILE if omh_home is not None else None
-        # Read on the first check and again as results come in, off the screen's thread (`proofread.DictionaryTask`):
+        self.proofread_config = omh_home / proofread.CONFIG_FILE if omh_home is not None else None
+        self.proofread_preference_task = proofread.FileTask()
+        self.proofread_preference: bool | None = None
+        # None until the first draft's background read settles. A successful Alt+P can arrive before it.
+        self.proofread_preference_initializable: bool | None = False if self.proofread_config is None else None
+        self.proofread_preference_requested = False
+        # Read on the first check and again as results come in, off the screen's thread (`proofread.FileTask`):
         # a bad dictionary never blocks ordinary proofreading or gets overwritten on save.
         self.proofread_words: frozenset[str] = frozenset()
         self.proofread_words_print: tuple | None = proofread.UNKNOWN
-        self.proofread_dictionary_task = proofread.DictionaryTask()
+        self.proofread_dictionary_task = proofread.FileTask()
         self.proofread_dictionary_kind = ""  # "read" or "save": what the pending task does
         self.proofread_dictionary_save: tuple[str, bool] | None = None  # (word, add) waiting for the task
         self.proofread_open_waits = False  # Alt+P's review opens once the dictionary read in flight lands
@@ -2759,6 +2766,8 @@ class App(ModesMixin, AgentViewMixin):
         self._effort_switch_seq = 0
         # What `commands.catalog` last said, bound to the live session: completion and `/help` read it.
         self.catalog: list[tuple[str, str]] = []
+        self.catalog_request: int | None = None  # the current read, pending only while its id is in self.pending
+        self.catalog_received = False
         self.catalog_skills: frozenset[str] = frozenset()  # which catalog names are skills (`catalog_skill_names`)
         # Every name a typed `/name` resolves to (`slash.known_names`): drawn bold in its colour in the composer,
         # and your prompt's row. The TUI's own commands until the catalog arrives.
@@ -2951,6 +2960,7 @@ class App(ModesMixin, AgentViewMixin):
         self.launch_look = DEFAULT_LAUNCH  # the launch look the logo, the banner's title and the card are drawn in
         self.launch_picker: LaunchPicker | None = None  # /theme's picker, while open; its highlight is previewed
         self.card_state = CARD_NONE
+        self.kept_card: tuple[LaunchFacts, Skills | None] | None = None
         self.card_room = 0  # the rows the live card was last fitted to: the form it is kept in once the prompt goes
         self.whats_new = ""  # the version whose What's new goes under the launch card: once, after an update
         self.whats_new_recorded = False  # it was drawn, and recorded as said (`_card_lines`)
@@ -2972,6 +2982,7 @@ class App(ModesMixin, AgentViewMixin):
         # Hermes' skills, regrouped for the card: the last launch's (last-known) from startup, the session's once
         # `session.info` says.
         self.session_skills: Skills | None = None
+        self.skills_due: float | None = None
         # The Hermes profile `session.create` named: the snapshot's key with the Hermes home; "" when it named none.
         self.launch_profile = ""
         self.snapshot_kept: Skills | None = None  # the skills this process last wrote to the snapshot
@@ -3123,6 +3134,8 @@ class App(ModesMixin, AgentViewMixin):
         self.logo_due = True
         self._load_launch_look()
         self.card_state = CARD_NONE if resume else CARD_LIVE
+        if not resume and self.session_skills is None:
+            self.skills_due = self.clock() + SKILLS_WAIT_SECONDS
         if resume:
             proofs: list[tuple[Any, profile_sessions.RenderedRowProof]] = []
             self._draw_history(result.get("messages"), out_proofs=proofs)
@@ -3613,6 +3626,7 @@ class App(ModesMixin, AgentViewMixin):
         Only a failure is a notice: those notes come with every catalog Hermes'
         own bundled skills collide in, so they are kept for `/help` instead.
         """
+        self.catalog_received = True
         self.catalog = catalog_pairs(result)
         self.catalog_skills = catalog_skill_names(result)
         self.known_slash = known_names(self.catalog)
@@ -3627,6 +3641,7 @@ class App(ModesMixin, AgentViewMixin):
         if warning and warning != self.catalog_warning:
             self.transcript.add_notice(f"Hermes' command catalog: {warning}", NOTICE_WARN)
         self.catalog_warning = warning
+        self.dirty = True  # the launch card can show the skill command count before session.info arrives
 
     def _refresh_catalog(self) -> None:
         """Ask for the command catalog of the live session; an answer for a session since left is dropped.
@@ -3635,12 +3650,17 @@ class App(ModesMixin, AgentViewMixin):
         catalog the TUI has and says so: completion and `/help` then list
         only what it already knew, and the session goes on.
         """
-        sid = self.sid
-        self._request(
+        sid, generation = self.sid, self._session_generation
+        self.catalog_received = False
+
+        def current() -> bool:
+            return sid == self.sid and generation == self._session_generation and request == self.catalog_request
+
+        request = self.catalog_request = self._request(
             "commands.catalog",
             self._catalog_params(),
-            lambda result: self._take_catalog(result) if sid == self.sid else None,
-            lambda error: self._on_catalog_refused(sid, error),
+            lambda result: self._take_catalog(result) if current() else None,
+            lambda error: self._on_catalog_refused(sid, error) if current() else True,
         )
 
     def _on_catalog_refused(self, sid: str, error: dict[str, Any]) -> bool:
@@ -3743,7 +3763,7 @@ class App(ModesMixin, AgentViewMixin):
         self.effort_said = False
         self.effort_sent = self.effort_sent_for = ""
         self._take_session_state(info if isinstance(info, dict) else {})
-        self._take_skills(info if isinstance(info, dict) else {})
+        self._take_skills(info if isinstance(info, dict) else {}, opening=True)
         self._take_title(info if isinstance(info, dict) else {})
         if not self.launch_profile and isinstance(info, dict):
             info_profile = as_text(info.get("profile_name")).strip()
@@ -4019,6 +4039,8 @@ class App(ModesMixin, AgentViewMixin):
         """
         now = self.clock()
         due = [now + IDLE_READ_SECONDS]
+        if self.skills_due is not None:
+            due.append(self.skills_due)
         if self.decoder.holding:
             due.append(now + READ_TIMEOUT_SECONDS)
         if self.redraw_at is not None:
@@ -4034,7 +4056,8 @@ class App(ModesMixin, AgentViewMixin):
             due.append(self.ambient_at + WALLPAPER_TICK_SECONDS)
         if self.path_due is not None and self.sid:
             due.append(self.path_due)
-        if self.proofread_due is not None and not self.proofread_worker.pending:
+        if (self.proofread_due is not None and not self.proofread_worker.pending
+                and not self.proofread_preference_task.pending):
             due.append(max(self.proofread_due, self.proofread_retry))
         if self.auto_continue is not None and not self.decoder.holding:  # a held Esc has its own deadline above
             due.append(self.auto_continue[1])
@@ -4280,6 +4303,9 @@ class App(ModesMixin, AgentViewMixin):
         `/compress`), and says so itself.
         """
         now = self.clock()
+        if self.skills_due is not None and now >= self.skills_due:
+            self.skills_due = None
+            self.dirty = True
         for request_id, call in [(rid, call) for rid, call in self.pending.items() if now >= call.expires_at]:
             del self.pending[request_id]
             if call.switch and call.method in ("session.resume", "session.create"):
@@ -5695,19 +5721,25 @@ class App(ModesMixin, AgentViewMixin):
         if title:
             self.session_title = title
 
-    def _take_skills(self, info: Mapping[str, Any]) -> None:
-        """The skills a session's info names replace the shown ones; an info naming none leaves them.
+    def _take_skills(self, info: Mapping[str, Any], *, opening: bool = False) -> None:
+        """A lazy build can report an empty placeholder. A full report supersedes even a populated snapshot.
 
-        Hermes' lazy info (a stdio `session.create`'s, its first `session.info`) names none and the full one after
-        its build does; over a shared gateway the `session.create` answer already names them all and no
-        `session.info` follows, so both are read.
+        Legacy stdio creates may omit the lazy flag. A shared gateway can send its only report in the create
+        answer. A later missing or malformed field says nothing about skills the session already reported.
         """
         skills = info.get("skills")
-        if not isinstance(skills, dict) or not skills:
+        if not isinstance(skills, dict) or not all(
+            isinstance(key, str) and isinstance(names, list) and all(isinstance(n, str) and n.strip() for n in names)
+            for key, names in skills.items()
+        ):
             return
-        rows = skill_rows({key: value for key, value in skills.items() if isinstance(value, list)})
+        if not any(skills.values()) and (info.get("lazy") or (opening and not self.shared_gateway and "lazy" not in info)):
+            return
+        self.skills_due = None
+        # An empty scan also occurs on discovery errors. It cannot establish a stale install path.
+        rows = skill_rows(skills) if any(skills.values()) else Skills((), 0, (), 0)
         omh_home = self._omh_home()
-        if omh_home is not None:  # what the card weighs Hermes' OMH count against (`visibility_warning`)
+        if omh_home is not None and (rows.omh or rows.hermes):
             hermes_home = self.history_file.parent if self.history_file is not None else None  # this profile's
             rows = replace(rows, omh_installed=installed_omh_count(omh_home, hermes_home))
         home = self._snapshot_home()
@@ -6134,6 +6166,7 @@ class App(ModesMixin, AgentViewMixin):
                 and (self.slot is None or (self.slot.method == "clarify" and not self.slot.picking))):
             self._sync_proofread()
             if self.proofread_checked:
+                self._remember_proofread_preference()
                 self._refresh_proofread_dictionary()  # another window may have saved a word since
                 self._open_proofread_issue()
             else:
@@ -6382,8 +6415,10 @@ class App(ModesMixin, AgentViewMixin):
             self.transcript.add_notice(f"Unknown command: :{raw}", NOTICE_WARN)
             return
         if invocation.command is None and invocation.name.lower() not in self.known_slash:
-            if not self.catalog:
-                self.transcript.add_notice("Command catalog still loading…", NOTICE_WARN)
+            if not self.catalog and not self.catalog_received:
+                message = ("Command catalog still loading…" if self.catalog_request in self.pending
+                           else "Command catalog unavailable.")
+                self.transcript.add_notice(message, NOTICE_WARN)
             else:
                 self.transcript.add_notice(f"Unknown command: /{invocation.name}", NOTICE_WARN)
             return
@@ -6461,15 +6496,49 @@ class App(ModesMixin, AgentViewMixin):
         self.proofread_status = ""
         self.proofread_due = None
         if (self._proofread_foreground() and not self.composer.masked and self.composer.text
-                and self._proofread_auto()
+                and self._proofread_auto() is not False
                 and isinstance(proofread.prepare(self.composer, owner, self.environ), proofread.Job)):
+            path = self.proofread_config
+            task = self.proofread_preference_task
+            if path is not None and self.proofread_preference_initializable is None and not task.pending:
+                task.start(lambda: (*proofread.auto_preference(path), False), self._wake_loop)
+            # Keep the debounce anchored to the edit, but never send before a saved opt-out is known.
             self.proofread_due = self.clock() + 0.6
         if had_display:
             self.dirty = True
 
-    def _proofread_auto(self) -> bool:
-        """Automatic checks are opt-in: only `OMH_PROOFREAD=1` sends a draft without Alt+P."""
+    def _proofread_auto(self) -> bool | None:
+        """None while resolving the preference. Only a confirmed True allows an automatic request."""
+        if self.proofread_preference_task.pending or self.proofread_preference_initializable is None:
+            return None
+        if self.proofread_preference is not None:
+            return self.proofread_preference
         return self.environ.get("OMH_PROOFREAD") == "1"
+
+    def _remember_proofread_preference(self) -> None:
+        path = self.proofread_config
+        if self.proofread_preference_initializable is None:
+            self.proofread_preference_requested = True
+        elif path is not None and self.proofread_preference_initializable:
+            self.proofread_preference_task.start(lambda: proofread.remember_auto_preference(path), self._wake_loop)
+
+    def _take_proofread_preference(self) -> None:
+        result = self.proofread_preference_task.take()
+        if result is None:
+            return
+        ok, value = result
+        if ok:
+            self.proofread_preference, self.proofread_preference_initializable, created = value  # type: ignore[misc]
+            if created:
+                self.transcript.add_notice(proofread.AUTO_ENABLED_NOTICE.format(path=self.proofread_config))
+                self.dirty = True
+        else:
+            self.proofread_preference_initializable = False
+        if self.proofread_preference_requested:
+            self.proofread_preference_requested = False
+            self._remember_proofread_preference()
+        if self._proofread_auto() is False:
+            self.proofread_due = None
 
     def _start_proofread(self) -> None:
         if self.proofread_worker.pending:
@@ -6566,6 +6635,7 @@ class App(ModesMixin, AgentViewMixin):
 
     def _take_proofread(self) -> None:
         self._sync_proofread()
+        self._take_proofread_preference()
         self._take_proofread_dictionary()
         review = self.proofread_review
         if review is not None and not review.snapshot.matches(self.composer, self._proofread_owner()):
@@ -6574,7 +6644,7 @@ class App(ModesMixin, AgentViewMixin):
         outcome = self.proofread_worker.take()
         if outcome is None:
             if (self.proofread_due is not None and self.clock() >= max(self.proofread_due, self.proofread_retry)
-                    and self.proofread_review is None):
+                    and self.proofread_review is None and self._proofread_auto()):
                 self._start_proofread()
             return
         valid = self._proofread_foreground() and outcome.job is self.proofread_job and outcome.job.snapshot.matches(
@@ -6590,7 +6660,7 @@ class App(ModesMixin, AgentViewMixin):
             self.proofread_status = "Local proofreader unavailable · Alt+P retries"
             self.proofread_failures = min(self.proofread_failures + 1, 4)
             self.proofread_retry = self.clock() + min(5 * 2 ** (self.proofread_failures - 1), 30)
-            self.proofread_due = self.proofread_retry if self._proofread_auto() else None
+            self.proofread_due = self.proofread_retry if self._proofread_auto() is not False else None
             self.proofread_intent = False
             return
         self.proofread_failures = 0
@@ -6600,6 +6670,7 @@ class App(ModesMixin, AgentViewMixin):
         self.proofread_issues = tuple(outcome.issues)
         self._refresh_proofread_dictionary()
         if self.proofread_intent:
+            self._remember_proofread_preference()
             self._open_proofread_issue()
 
     def _proofread_key(self, event: Key | Paste | Mouse) -> None:
@@ -10750,6 +10821,8 @@ class App(ModesMixin, AgentViewMixin):
         old = self.sid
         self.in_launch_session = False
         self.card_state = CARD_NONE
+        self.kept_card = None
+        self.session_skills = self.skills_due = None
         declined = self._decline_all_requests()
         leaving = bool(old) and old != as_text(result.get("session_id"))
         left = sorted(task for task, sid in self.side_tasks.items() if leaving and sid == old)
@@ -12771,21 +12844,26 @@ class App(ModesMixin, AgentViewMixin):
             look = LaunchStyles(*(replace(style, depth=NO_COLOR) for style in (look.brand, look.label, look.edge)))
         return LaunchPaint(self.theme, look)
 
-    def _card_lines(self, cols: int, room: int) -> list[Line]:
-        """The launch card in the shown look, from what the session has said so far, fitted to `room` rows."""
+    def _launch_facts(self) -> LaunchFacts:
         row = self.last_session_row
-        facts = LaunchFacts(
+        return LaunchFacts(
             model=self.model, effort=self.effort, session=self.stored_id,
             last_title=row.label if row is not None else "", last_id=row.id if row is not None else "",
             last_count=row.message_count if row is not None else 0,
+            skills_pending=self.launch_layout and self.skills_due is not None and self.clock() < self.skills_due,
+            skill_commands=self.skill_count if self.catalog_received and not self.catalog_warning else 0,
         )
+
+    def _card_lines(self, cols: int, room: int) -> list[Line]:
+        """Refit the card to the current width and look, preserving the facts it entered scrollback with."""
+        facts, skills = self.kept_card or (self._launch_facts(), self.session_skills)
         look, paint = self._shown_look(), self._launch_paint()
         # What's new under the card, a blank row between: its longest form the card still fits beside in some form.
         news_forms = whats_new_forms(self.whats_new, self.theme, cols) if self.whats_new else ()
         for compact_fallback in (False, True):
             for news in news_forms:
                 card = launch_card(
-                    look, facts, paint, cols, room - len(news) - 1, self.session_skills,
+                    look, facts, paint, cols, room - len(news) - 1, skills,
                     compact_fallback=compact_fallback,
                 )
                 if card:
@@ -12794,7 +12872,7 @@ class App(ModesMixin, AgentViewMixin):
                         record_shown(home, self.whats_new)
                         self.whats_new_recorded = True
                     return [*card, (), *news]
-        return launch_card(look, facts, paint, cols, room, self.session_skills)
+        return launch_card(look, facts, paint, cols, room, skills)
 
     def _launch_swatches(self) -> dict[str, tuple[Style, ...]]:
         """Each launch look's colours for its row in the /theme picker, each lifted to a glyph's 3:1; while the living
@@ -12883,8 +12961,7 @@ class App(ModesMixin, AgentViewMixin):
         mark = launch_wordmark(BANNER_BRAND, self._skin(), background, palette)
         if self.color_depth == NO_COLOR:
             mark = tuple(Span(span.text, replace(span.style, depth=NO_COLOR)) for span in mark)
-        facts = LaunchFacts(model=self.model, effort=self.effort, session=self.stored_id)
-        return preview(self._shown_look(), facts, self._launch_paint(), mark, cols, self.session_skills)
+        return preview(self._shown_look(), self._launch_facts(), self._launch_paint(), mark, cols, self.session_skills)
 
     def _launch_picker_key(self, event: Key | Paste | Mouse) -> None:
         """A key for the open /theme picker: a move previews the highlighted look, Enter keeps it, Esc puts the one in
@@ -13650,7 +13727,8 @@ class App(ModesMixin, AgentViewMixin):
                 head += [*self._card_lines(cols, self.card_room), ()]
             self.banner_facts = None
         if self.card_state == CARD_LIVE and not self.launch_layout:
-            # The first prompt went: the card, as it was last fitted, stays in scrollback above it.
+            # Keep data, not rendered rows. Late session and catalog answers can still update the theme preview.
+            self.kept_card = self._launch_facts(), self.session_skills
             head += [*self._card_lines(cols, self.card_room), ()]
             self.card_state = CARD_KEPT
         if head:

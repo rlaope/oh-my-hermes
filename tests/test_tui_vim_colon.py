@@ -271,24 +271,38 @@ class ColonResolutionAndRejectionTests(unittest.TestCase):
         app, client = make_app()
         _enter_normal(app, "draft")
 
-        # Catalog not loaded yet
-        app.catalog = ()
-        app.known_slash = app_module.known_names(())
+        app._refresh_catalog()
         app._on_input(Key(CHAR, ":"))
         _press(app, "mystery")
         app._on_input(Key(ENTER))
-        self.assertEqual(client.calls, [])
         self.assertIn("loading", self._notices(app)[-1].lower())
 
-        # Catalog loaded, still unknown
-        app.catalog = (("skills", "List skills"),)
-        app.known_slash = app_module.known_names(app.catalog)
+        # A successful but empty catalog has finished loading too.
+        app._on_response(Response(1, {"pairs": []}, None))
         app._on_input(Key(CHAR, ":"))
         _press(app, "mystery")
         app._on_input(Key(ENTER))
-        self.assertEqual(client.calls, [])
+        self.assertEqual(client.calls, [("commands.catalog", {"session_id": SID})])
         self.assertIn("Unknown command: /mystery", self._notices(app)[-1])
         self.assertEqual(app.composer.text, "draft")
+
+    def test_a_refused_or_expired_catalog_is_no_longer_loading(self) -> None:
+        for refused in (True, False):
+            with self.subTest(refused=refused):
+                app, client = make_app()
+                _enter_normal(app, "draft")
+                app._refresh_catalog()
+                if refused:
+                    app._on_response(Response(1, None, {"code": 5020, "message": "refused"}))
+                else:
+                    due = app.pending[1].expires_at
+                    app.clock = lambda: due
+                    app._expire_calls()
+                    self.assertEqual(client.forgotten, [1])
+                app._on_input(Key(CHAR, ":"))
+                _press(app, "mystery")
+                app._on_input(Key(ENTER))
+                self.assertEqual(self._notices(app)[-1], "Command catalog unavailable.")
 
     def test_static_hermes_and_catalog_commands_resolve(self) -> None:
         app, client = make_app()

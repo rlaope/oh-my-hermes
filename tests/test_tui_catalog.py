@@ -24,6 +24,7 @@ from omh.tui.app import (
     _menu_lines,
     collision_notes,
 )
+from omh.tui.gateway import Response
 from omh.tui.keys import ENTER, Key
 from omh.tui.theme import DEFAULT_THEME
 from omh.tui.transcript import NOTICE_WARN
@@ -174,6 +175,14 @@ class CatalogAnswerTests(unittest.TestCase):
         app._on_input(Key(ENTER))
         answer(app, client, error={"code": contract.PARAM_REJECTED, "message": "extra fields not permitted"})
         self.assertEqual(app.exit_code, 1)
+
+    def test_a_late_catalog_cannot_replace_a_newer_read_for_the_same_session(self) -> None:
+        app, client = make_app()
+        app._refresh_catalog()
+        app._refresh_catalog()
+        answer(app, client, RELOADED)
+        app._on_response(Response(1, CATALOG, None))
+        self.assertEqual(app._launch_facts().skill_commands, 3)
 
     def test_an_answer_for_a_session_since_left_is_dropped(self) -> None:
         for frame in ({"result": RELOADED}, {"error": {"code": 5020, "message": "catalog failed"}}):

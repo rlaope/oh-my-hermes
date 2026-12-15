@@ -39,10 +39,11 @@ check-then-use window remains under the per-user temp root.
   removed. On Windows the provider starts suspended, enters a kill-on-close
   Job Object, and resumes only after ownership succeeds; clean evidence
   requires the Job Object to report zero active processes.
-- **Local proofreader** (scoped exception, owner-approved 2026-11-18 as
-  opt-in for automatic checks): the main or clarify free-text composer checks unprotected
-  draft text on a local LanguageTool server on Alt+P, or after 600 ms quiet only
-  when `OMH_PROOFREAD=1` opts in (off by default). Alt+P explicitly checks or
+- **Local proofreader** (scoped exception, automatic checks off by default):
+  the main or clarify free-text composer checks unprotected draft text on a
+  local LanguageTool server on Alt+P. The first successful Alt+P saves automatic
+  checks after 600 ms quiet if the preference file is absent. A valid saved
+  preference wins over the `OMH_PROOFREAD=1` fallback. Alt+P explicitly checks or
   opens only the issue at the cursor. Automatic results only underline; they never take keys or open review.
   `src/tui/proofread.py` uses stdlib `http.client` and `socket`, plain HTTP to
   loopback IP literals only (`localhost` is pinned to `127.0.0.1`), no proxies
@@ -394,9 +395,12 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   `NETWORK_CLIENT_BRIDGES`. Only `src/tui/app.py` and `src/commands/setup.py`
   may import it; the latter reads `latest` once in an explicit installer-managed
   `omh update` targeting the latest stable release, never to save the preference.
-- Local proofreader (scoped exception, owner-approved 2026-11-18, automatic
-  checks opt-in): inline marks in main/clarify free-text fields, on Alt+P or,
-  only with `OMH_PROOFREAD=1` (off by default), after 600 ms quiet, with explicit
+- Local proofreader (scoped exception, automatic checks opt-in): inline marks in
+  main/clarify free-text fields on Alt+P. The first successful Alt+P enables
+  checks after 600 ms quiet when it creates the preference in the OMH home.
+  The TUI reads and saves the preference in the background and announces the save once.
+  A refused or failed Alt+P does not write the config or enable automatic checks. A valid saved preference
+  wins over the `OMH_PROOFREAD=1` fallback, with explicit
   Alt+P correction only at the cursor, to a loopback-only local LanguageTool
   server using stdlib `http.client` and `socket`. No proxies or redirects;
   five-second elapsed deadline, 512 KiB reply cap, 20,000-character draft cap.
