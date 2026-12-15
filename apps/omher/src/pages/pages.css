@@ -2142,6 +2142,9 @@
   flex-direction: column;
   gap: 12px;
   z-index: 40;
+  /* This popover lives inside .rm-top, the window's drag region; without this, dragging over its inputs and
+     textareas moves the window instead of selecting text. Buttons are already no-drag, text boxes are not. */
+  -webkit-app-region: no-drag;
 }
 .rm-set-sec {
   display: flex;
