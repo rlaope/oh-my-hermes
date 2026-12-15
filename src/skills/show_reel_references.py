@@ -1341,7 +1341,7 @@ that real product actions shown as concepts actually ran.
 
 
 CRAFT_WHEN = {
-    "craft-workflow": "the upstream production method end to end: concept candidates, audio first, style frames, draft critique loops, finish and delivery report",
+    "craft-workflow": "end-to-end production",
     "craft-brief": "the brief and concept stage: what to ask and not ask, concept candidates and the concept.md form, time and credit estimates, research prompts",
     "craft-story": "structure and script: showreel structure, reference structures by use, length benchmarks, copy and pronunciation rules, script.json",
     "craft-audio": "voices and settings, music and SFX, mix targets",
@@ -1365,9 +1365,8 @@ def craft_reference_text(name):
             "inline OMH notes mark where OMH policy overrides an upstream default, and the provider scripts are opt-in with the user's own key.\n\n")
     if name in {"craft-workflow", "craft-story", "craft-qa"}:
         note += (
-            "> OMH note: Apply segment variety checks to independent portfolio pieces. "
-            "For a continuous action use the continuity rules in `references/craft-design.md` "
-            "and the brief's declared motion limits instead.\n\n"
+            "> OMH checks variety across independent pieces. For continuous action, "
+            "follow `references/craft-design.md` and the brief's motion limits.\n\n"
         )
     return note + body
 
