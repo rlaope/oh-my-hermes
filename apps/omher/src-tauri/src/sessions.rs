@@ -4306,29 +4306,41 @@ mod tests {
         s.close(id);
     }
 
-    // Ignore cursor queries and mode changes before this prompt's folder report. On macOS CI,
-    // pwsh can switch to application cursor keys after the prompt without asking for the cursor
-    // a second time. The input check below still waits for echo.
+    // Only a cursor query after this prompt's folder report signals PSReadLine is reading.
+    // On macOS pwsh can enable application cursor keys before that query, or omit the query
+    // altogether. Give it time to ask while the caller keeps answering within the same deadline.
     #[cfg(unix)]
-    fn integrated_prompt_reads(out: &str, n: usize, pwsh: bool) -> bool {
+    fn integrated_prompt_reads(out: &str, n: usize, pwsh: bool, keypad: &std::cell::OnceCell<Instant>, now: Instant) -> bool {
         let Some((at, _)) = out.match_indices("\x1b]7;file://").nth(n - 1) else { return false };
         let after = &out[at..];
         if !pwsh {
             return after.contains(crate::shell_init::MARK_B);
         }
-        after.contains("\x1b[6n") || after.split_once(crate::shell_init::MARK_B)
-            .is_some_and(|(_, tail)| tail.contains("\x1b[?1h"))
+        if after.contains("\x1b[6n") {
+            return true;
+        }
+        after.split_once(crate::shell_init::MARK_B).is_some_and(|(_, tail)| tail.contains("\x1b[?1h"))
+            && now.duration_since(*keypad.get_or_init(|| now)) >= Duration::from_millis(500)
     }
 
     #[cfg(unix)]
     #[test]
     fn pwsh_waits_for_editor_output_at_the_current_prompt() {
         let prompt = format!("\x1b[?1h\x1b=\x1b[6n\x1b]7;file://host/tmp\x07PS /tmp> {}", crate::shell_init::MARK_B);
-        assert!(!integrated_prompt_reads(&prompt, 1, true));
-        assert!(!integrated_prompt_reads(&format!("{prompt}\x1b[?1"), 1, true));
-        assert!(integrated_prompt_reads(&format!("{prompt}\x1b[?1h"), 1, true));
-        assert!(integrated_prompt_reads(&format!("{prompt}\x1b[6n"), 1, true));
-        assert!(!integrated_prompt_reads(&format!("{prompt}\x1b[6n{prompt}"), 2, true));
+        let start = Instant::now();
+        let keypad = std::cell::OnceCell::new();
+        let ready = |out: &str, ms| integrated_prompt_reads(out, 1, true, &keypad, start + Duration::from_millis(ms));
+        assert!(!ready(&prompt, 0));
+        assert!(!ready(&format!("{prompt}\x1b[?1"), 1000));
+        let mode = format!("{prompt}\x1b[?1h");
+        assert!(!ready(&mode, 2000));
+        assert!(ready(&format!("{mode}\x1b[6n"), 2001));
+        assert!(!ready(&mode, 2499));
+        assert!(ready(&mode, 2500));
+        let second = format!("{mode}\x1b[6n{prompt}");
+        let next = std::cell::OnceCell::new();
+        assert!(!integrated_prompt_reads(&second, 2, true, &next, start));
+        assert!(integrated_prompt_reads(&format!("{second}\x1b[6n"), 2, true, &next, start));
     }
 
     /// A zsh and a bash started with omher's shell integration (rule 67: bash as `bash --posix -l` with its script in a
@@ -4389,8 +4401,11 @@ mod tests {
             // A cold pwsh can take over ten seconds to start or run its first line on macOS CI.
             // Give each interactive phase the same bound as shell_init's real-terminal test.
             let phase = Duration::from_secs(if pwsh { 30 } else { 10 });
-            let reads = |n| integrated_prompt_reads(&answer(), n, pwsh);
-            assert!(wait_for_within(phase, || reads(1)), "the line editor never read at the first prompt: {}", transcript());
+            let wait_prompt = |n| {
+                let keypad = std::cell::OnceCell::new();
+                wait_for_within(phase, || integrated_prompt_reads(&answer(), n, pwsh, &keypad, Instant::now()))
+            };
+            assert!(wait_prompt(1), "the line editor never read at the first prompt: {}", transcript());
             if pwsh {
                 // An early Enter can be dropped. A bare tilde can also appear in a path or a
                 // history prediction. Wait for this run's trailing comment in the new output.
@@ -4407,7 +4422,7 @@ mod tests {
             assert!(text().contains("LOADED-YES"), "the shell has no omher function: {}", transcript());
             assert!(wait_for(|| { answer(); s.shell_in_front(id) == Some(at_prompt) }), "{}", transcript());
             if let Some(replace) = replace {
-                assert!(wait_for(|| reads(2)), "the line editor never read at the second prompt: {}", transcript());
+                assert!(wait_prompt(2), "the line editor never read at the second prompt: {}", transcript());
                 s.write(id, format!("{replace}\r").as_bytes()).unwrap();
                 assert!(wait_for(|| s.shell_in_front(id) == Some(false)), "{}", e.path);
             }
