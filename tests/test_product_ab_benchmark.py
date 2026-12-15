@@ -1771,6 +1771,32 @@ class MatrixTests(unittest.TestCase):
                 self.assertIs(disclosure["regression_green_at_merge_base"], True)
         self.assertIsNone(runner.gate_disclosure({})["regression_green_at_merge_base"])
 
+    def test_host_cost_distinguishes_unknown_from_an_observed_zero(self) -> None:
+        for status, estimate, expected in (
+            ("unknown", 0.0, None),
+            ("unknown", 0.25, None),
+            ("included", 0.0, 0.0),
+            ("estimated", 0.25, 0.25),
+            (None, 0.0, 0.0),
+            (None, 0.25, 0.25),
+        ):
+            with self.subTest(status=status, estimate=estimate):
+                usage = {"estimated_cost_usd": estimate}
+                if status is not None:
+                    usage["cost_status"] = status
+                primary = arms.Attempt(kind="primary", seconds=1.0, usage=usage)
+                self.assertEqual(runner._reported_cost([primary]), expected)
+
+    def test_host_cost_requires_a_price_for_every_attempt(self) -> None:
+        primary = arms.Attempt(kind="primary", seconds=1.0, usage={"estimated_cost_usd": 0.25})
+        repair = arms.Attempt(kind="repair", seconds=1.0, usage={"estimated_cost_usd": 0.125})
+        self.assertEqual(runner._reported_cost([primary, repair]), 0.375)
+        self.assertIsNone(runner._reported_cost([]))
+        for usage in ({}, {"estimated_cost_usd": False}, {"estimated_cost_usd": 0.0, "cost_status": "unknown"}):
+            with self.subTest(usage=usage):
+                repair = arms.Attempt(kind="repair", seconds=1.0, usage=usage)
+                self.assertIsNone(runner._reported_cost([primary, repair]))
+
     def test_list_price_cost_comes_from_the_shipped_table(self) -> None:
         cost = runner.approximate_cost_usd(
             "gpt-5.6-sol",
@@ -1838,6 +1864,33 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(summary["false_completions"], 1)
         self.assertAlmostEqual(summary["false_completion_rate"], 1 / 3)
 
+    def test_failed_runs_with_green_tests_stay_failed(self) -> None:
+        passed, failed = self.records[:2]
+        green = {"status": "green"}
+        passed["grade"].update(target=green, regression=green)
+        failed["grade"].update(reason="run_failed", target=green, regression=green)
+        summary = report.arm_summary({"PR-1": passed, "PR-2": failed})
+        self.assertEqual(summary["failed_runs_with_green_tests"], 1)
+        self.assertEqual(summary["passed"], 1)
+        self.assertEqual(summary["false_completions"], 1)
+        rendered = report.render_table({"arms": {"hermes": summary}})
+        self.assertIn("Failed runs with green target and regression tests (hermes 1)", rendered)
+
+    def test_failed_runs_require_two_observed_green_verdicts(self) -> None:
+        failed = self.records[1]
+        for key in ("target", "regression"):
+            for verdict in ({"status": "red"}, None):
+                with self.subTest(key=key, verdict=verdict):
+                    grade = failed["grade"]
+                    grade.update(reason="run_failed", target={"status": "green"}, regression={"status": "green"})
+                    if verdict is None:
+                        del grade[key]
+                    else:
+                        grade[key] = verdict
+                    summary = report.arm_summary({"PR-2": failed})
+                    self.assertEqual(summary["failed_runs_with_green_tests"], 0)
+                    self.assertNotIn("Failed runs with green", report.render_table({"arms": {"hermes": summary}}))
+
     def test_a_decline_is_counted_apart_from_calibration(self) -> None:
         """A decline writes no claim and scores no false completion.
 
@@ -1891,6 +1944,19 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(produced["known_defects"], {"PR-2": "a defect note"})
         self.assertEqual(produced["arms"]["omh"]["tasks"], 3)
         self.assertIn("PR-2: a defect note", report.render_table(produced))
+
+    def test_host_total_requires_full_coverage_even_when_list_prices_are_complete(self) -> None:
+        rows = {
+            task: _record("omh", task, passed=True, claim="complete", cost=0.1, seconds=1, tokens=10)
+            for task in ("PR-1", "PR-2")
+        }
+        rows["PR-1"]["cost"]["reported_usd"] = 0.25
+        summary = report.arm_summary(rows)
+        self.assertEqual(summary["host_reported_runs"], 1)
+        self.assertIsNone(summary["host_reported_cost_usd"])
+        self.assertEqual(summary["cost_usd_total"], 0.2)
+        rows["PR-2"]["cost"]["reported_usd"] = 0.0
+        self.assertEqual(report.arm_summary(rows)["host_reported_cost_usd"], 0.25)
 
     def test_an_unpriced_run_is_unknown_and_never_zero(self) -> None:
         """A model with no price-table entry must not render as a free arm.
