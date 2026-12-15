@@ -3221,6 +3221,7 @@ export const ja: Record<Key, string> = {
   "backup.loading": "予備モデルを読み込んでいます…",
   "backup.readOnly": "この一覧は Hermes の設定に直接書かれたもので、omher は書き換えません。",
   "backup.custom": "Hermes で設定",
+  "backup.sameAsMain": "現在のメインモデル",
   "backup.max": "予備モデルは {n} 個までです。",
   "backup.noOptions": "ほかに選べるモデルはありません。",
   "backup.offPeer": "{bot} の予備モデルは、ボットが動いているコンピュータ {label} で設定します。",
