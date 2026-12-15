@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: remove the duplicate top-right header model picker in bot chats and threads, keeping the single composer control.** Bot main chats (`Header.tsx`) and threads (`ThreadChat.tsx`) previously showed both a header `ModelPicker` and a second bottom-left composer model chip. The header model control is removed so `head-right` keeps only `PanelButton`, while `ModelPicker.slot.tsx` renders directly in the composer bottom-left bar (`Composer` `modelControl`), opening its portal popover above the trigger (`side="top"`, `align="left"`) with synchronous `initialFocus` on the search input once positioned.
+
 - **omher Rooms file attachments (#3620 by @sugisakiyome).** Drop files onto an existing room or
   paste them into its message box to stage them alongside the draft. They use the same limits as the
   file picker. Switching rooms keeps unfinished uploads out of the next room's draft.

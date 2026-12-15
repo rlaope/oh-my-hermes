@@ -130,15 +130,16 @@ test("slash shows the skill hint when the bot has no skill list", async ({ page 
   await expect(page.getByTestId("skill-hint")).toHaveCount(0);
 });
 
-test("header right holds the model pill and the panel button; name toggles the details column", async ({ page }) => {
+test("header right holds the panel button and composer holds the model pill; name toggles the details column", async ({ page }) => {
   await open(page);
   const right = page.getByTestId("head-right");
-  await expect(right.locator(":scope > *")).toHaveCount(2);
-  await expect(right).toContainText("Opus 5.5");
-  await expect(right).toContainText("high");
-  // two controls: the model picker's one button and the panel button
-  expect(await right.locator("button, a, [role=button], input, select").count()).toBeLessThanOrEqual(2);
+  await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
+  await expect(right.locator(":scope > *")).toHaveCount(1);
+  // one control in header right: the panel button; model pill sits in the composer
+  expect(await right.locator("button, a, [role=button], input, select").count()).toBe(1);
   await expect(right.locator(":scope > *").last()).toHaveAttribute("data-testid", "panel-button");
+  await expect(page.getByTestId("model-pill")).toContainText("Opus 5.5");
+  await expect(page.getByTestId("model-pill")).toContainText("high");
   const details = page.getByTestId("details");
   expect((await details.boundingBox())?.width ?? 0).toBeLessThan(2);
   await page.getByTestId("who").click();

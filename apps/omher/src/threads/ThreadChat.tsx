@@ -1,6 +1,6 @@
 // A thread of a bot in the main column: the bot's own header, timeline and composer, fed by the thread's chat
-// (`fold:<bot>:<thread>`). Same Chat parts as the main chat; only where the words go differs. The header's right
-// end holds the thread's own model control (chat/model/ModelPicker.slot.tsx with `thread`).
+// (`fold:<bot>:<thread>`). Same Chat parts as the main chat; only where the words go differs. The composer's bottom
+// bar holds the thread's own model control (chat/model/ModelPicker.slot.tsx with `thread`).
 import { useCallback, useEffect, useMemo } from "react";
 import { selectAsks, useStore, type MessageItem } from "../state/store";
 import type { Bot } from "../lib/protocol";
@@ -71,8 +71,6 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           {title}
         </span>
         <div className="head-right" data-testid="thread-head-right">
-          {/* one control per thread: a request still out for another thread never holds or notes on this one */}
-          {Picker && <Picker key={thread} bot={bot} chat={chat} thread={thread} />}
           {/* the bot's right panel (Details, Plans), as in its main chat: a thread's work runs under the same bot */}
           <PanelButton bot={bot} />
         </div>
@@ -102,6 +100,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           // `$skill` and `/command` menus, as in the bot's main chat: they are the bot's, listed under its own name
           skills
           skillsOf={bot.name}
+          // one control per thread: a request still out for another thread never holds or notes on this one
+          modelControl={Picker ? <Picker key={thread} bot={bot} chat={chat} thread={thread} /> : undefined}
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}
           onSend={(text) => void s.threadSend(bot.name, thread, text)}

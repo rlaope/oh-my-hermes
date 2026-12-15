@@ -41,12 +41,14 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-test("model pill: the model control plus the panel button, popover lists providers and models with the current one checked", async ({ page }) => {
+test("model pill: single composer model control (none in header), popover lists providers and models with the current one checked", async ({ page }) => {
   await open(page);
   const right = page.getByTestId("head-right");
-  await expect(right.locator(":scope > *")).toHaveCount(2);
-  expect(await right.locator("button, a, [role=button], input, select").count()).toBe(2);
+  await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
+  await expect(right.locator(":scope > *")).toHaveCount(1);
+  expect(await right.locator("button, a, [role=button], input, select").count()).toBe(1);
   const pill = page.getByTestId("model-pill");
+  await expect(pill).toHaveCount(1);
   // the model's company mark sits before the name (Opus -> Claude)
   await expect(pill.locator('svg.model-ic[data-mark="claude"]')).toBeVisible();
   await expect(pill).toContainText("Opus 5.5");
