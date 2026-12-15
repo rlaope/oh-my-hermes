@@ -217,6 +217,11 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "data, never imported by core, routing, preparation, or install; companion nonexecution "
         "and built-wheel parity tests guard it."
     ),
+    "src/skills/verification_gate_toolkit/scripts/witness.py": (
+        "Inert verification-gate companion run explicitly by the operator. Local Git argv with fsmonitor "
+        "disabled manage detached worktrees and read test files. Only the trusted caller's --cmd uses "
+        "a shell, with closed stdin and a timeout. See docs/IMPLEMENTATION-BOUNDARIES.md."
+    ),
     "src/skills/pr_watch_toolkit/scripts/pr_watch.py": (
         "the PR watch monitor -- inert package data that only a Hermes cron job runs, as the "
         "`--monitor-script` of a copy the person installed into `<profile>/scripts/`, on Hermes' "
@@ -822,6 +827,19 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             # absolute) is caught here instead, `preflight` included.
             for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
                 self.assertNotIn("show_reel_toolkit", parts, (relative_path, lineno, dotted))
+
+    def test_core_never_imports_the_verification_gate_toolkit(self) -> None:
+        companion = "src/skills/verification_gate_toolkit/"
+        self.assertEqual(
+            {p for p in PROCESS_SPAWN_ALLOWLIST if p.startswith(companion)},
+            {companion + "scripts/witness.py"},
+        )
+        for relative_path, tree in _source_modules():
+            if relative_path.startswith(companion):
+                continue
+            self.assertFalse(_imports_module_named(tree, "witness"), relative_path)
+            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+                self.assertNotIn("verification_gate_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_core_never_imports_the_pr_watch_toolkit(self) -> None:
         """The PR watch scripts are run by the person's Hermes, never by omh."""
@@ -2055,6 +2073,24 @@ FORGE_PROGRAMS = frozenset({"gh", "hub", "glab", "tea"})
 # The complete set of git argv literals in `src/`, keyed by file and by the run
 # of literal words that follow `git`. Every one is local; none names a remote.
 GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "worktree", "remove")): (
+        "Regression witness: remove only the invocation’s disposable local checkout"
+    ),
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "worktree", "add")): (
+        "Regression witness: create a temporary detached checkout at a local SHA"
+    ),
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "show")): (
+        "Regression witness: read local test blob bytes"
+    ),
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "ls-tree")): (
+        "Regression witness: verify regular file modes in the local fix tree"
+    ),
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "diff")): (
+        "Regression witness: list local added and modified files"
+    ),
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "rev-parse")): (
+        "Regression witness: resolve local commits and find the common Git directory"
+    ),
     ("src/skills/pr_watch_toolkit/scripts/verify_landed.py", ("core.fsmonitor=false", "status")): (
         "`git -c core.fsmonitor=false --no-optional-locks status --porcelain` in the checkout the person named, "
         "to report whether the claimed work is all committed; read-only, local, names no remote"

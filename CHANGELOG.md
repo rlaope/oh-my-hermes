@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Verification gate.** Run `toolkit/scripts/witness.py` to check a regression
+  test against a fix and its base in temporary worktrees and save a JSON receipt.
+
 ## 5.0.7 - 2026-12-15
 
 - **OMH Celestials for Hermes Desktop.** Explore the night valley of Elysium, the moonlit
