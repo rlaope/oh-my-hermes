@@ -199,6 +199,39 @@ test("panel shows the 6 latest sessions, running first, and Show all for the res
   await expect(panel.getByTestId("where-more")).toHaveText("Show fewer");
 });
 
+test("details tools buttons and inline cards align with the overview card inset", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("places").click();
+  const panel = page.getByTestId("details-panel");
+  await expect(panel).toBeVisible();
+  const scroll = panel.locator(".ew-scroll");
+  const overview = panel.getByTestId("details-overview");
+  const tools = panel.getByTestId("details-tools");
+  const firstBtn = panel.getByTestId("details-tool-session");
+  const sessionCard = panel.getByTestId("session-tools");
+  await expect(overview).toBeVisible();
+  await expect(firstBtn).toBeVisible();
+  await expect(sessionCard).toBeVisible();
+
+  const [scrollBox, ovBox, toolsBox, btnBox, cardBox] = await Promise.all([
+    scroll.boundingBox(),
+    overview.boundingBox(),
+    tools.boundingBox(),
+    firstBtn.boundingBox(),
+    sessionCard.boundingBox(),
+  ]);
+  expect(scrollBox && ovBox && toolsBox && btnBox && cardBox).toBeTruthy();
+  const inset = ovBox!.x - scrollBox!.x;
+  expect(inset).toBeGreaterThanOrEqual(10);
+  // First tool button and inline session card line up with the Overview card's left inset (never flush left).
+  expect(Math.abs(btnBox!.x - ovBox!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(cardBox!.x - ovBox!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(cardBox!.x + cardBox!.width - (ovBox!.x + ovBox!.width))).toBeLessThanOrEqual(1);
+  // Tool row buttons stay inside the Overview card's horizontal bounds.
+  expect(toolsBox!.x).toBeGreaterThanOrEqual(scrollBox!.x);
+  expect(toolsBox!.x + toolsBox!.width).toBeLessThanOrEqual(scrollBox!.x + scrollBox!.width + 1);
+});
+
 test("screenshots: dark and light with the panel open", async ({ page }) => {
   mkdirSync(SHOTS, { recursive: true });
   await page.addInitScript(() => localStorage.removeItem("omher.theme"));

@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: align the Details panel's Tools buttons and inline tool cards with the panel's 12px inset.**
+  The Tools action row (`.ew-tools`) and direct inline tool cards (`.ew-scroll > .pn-card` for Context & Session Controls and Bot Desktop) previously had zero horizontal inset inside `.ew-scroll`, leaving their left edge flush against the panel border (especially prominent next to Windows' classic scrollbar). They now share the 12px horizontal inset used by the Overview card and Rollback/Subagents tabs.
 - **DAG planning in joined Hermes turns (#3608, #3609 by @brixtonpham).** When Hermes waits for each
   delegation call to return, only tasks in the same call can run together. The DAG skill explains how
   category and identity affect batching. At definition, OMH flags route groups that could split comparable

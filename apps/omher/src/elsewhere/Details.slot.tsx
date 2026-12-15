@@ -176,7 +176,7 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
         <div className="ew-sec" data-testid="details-tools-sec">
           {tr("pn.tools")}
         </div>
-        <div className="pn-actions" style={{ marginBottom: 8 }} data-testid="details-tools">
+        <div className="pn-actions ew-tools" data-testid="details-tools">
           <button
             type="button"
             className={`pn-btn${tool === "session" ? " on" : ""}`}

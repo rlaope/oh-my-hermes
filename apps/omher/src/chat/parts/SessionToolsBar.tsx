@@ -282,7 +282,7 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
 
   if (inline) {
     return (
-      <div className="pn-card" style={{ marginBottom: 10 }} data-testid="session-tools">
+      <div className="pn-card" data-testid="session-tools">
         {panelBody}
       </div>
     );

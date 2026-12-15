@@ -253,6 +253,12 @@
   text-transform: none;
   letter-spacing: 0;
 }
+.ew-tools {
+  padding: 4px 12px 8px;
+}
+.ew-scroll > .pn-card {
+  margin: 0 12px 10px;
+}
 .ew-sess {
   list-style: none;
   margin: 0;
