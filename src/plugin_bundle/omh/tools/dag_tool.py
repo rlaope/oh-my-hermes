@@ -90,6 +90,7 @@ from ..delegation_routing import _config_path, _read_config_snapshot, read_deleg
 from ..hermes_delegation import effective_mixture_category_chains, load_model_provider_routes
 from ..host_observation import host_session_id
 from ..host_process import process_alive
+from ..kanban_dag_evidence import verify_observed_criteria as _verify_observed_criteria
 from ..kanban_dag_guard import worker_binding
 from ..named_owner_choice import turn_owners
 from .. import user_owner_ids
@@ -444,10 +445,23 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                     child = derived[node].get("child") or {}
                     return read_handoff_criteria(record, omh_home, node, str(child.get("subagent_id") or task))
 
+                def check_observed(rec: Mapping[str, Any], vnode: Mapping[str, Any]) -> tuple[str, list[str], dict[str, dict[str, str]]]:
+                    ws = str(rec.get("workspace_root") or "") or _workspace_root(task) or os.getcwd()
+                    return _verify_observed_criteria(
+                        rec,
+                        vnode,
+                        omh_home=omh_home,
+                        workspace=ws,
+                        board=os.environ.get("HERMES_KANBAN_BOARD", "").strip(),
+                        task_id=os.environ.get("HERMES_KANBAN_TASK", "").strip(),
+                        kanban_run_id=os.environ.get("HERMES_KANBAN_RUN_ID", "").strip(),
+                    )
+
                 happened = dag_run.settle(
                     record, derived, node, args.get("outcome"), args.get("reason"), _flag(args.get("provider_error")),
                     read_handoff=read, now=now, handle=args.get("handle"), wake_at=args.get("wake_at"),
                     read_criteria=read_criteria,
+                    verify_observed_criteria=check_observed,
                 )
                 record["updated_at"] = now
                 dag_run.write_run(path, record)
@@ -1490,11 +1504,24 @@ def _batch_settle(args: Mapping[str, object], record: dict[str, Any], path: Path
         child = derived[node_id].get("child") or {}
         return str(child.get("subagent_id") or task)
 
+    def check_observed(rec: Mapping[str, Any], vnode: Mapping[str, Any]) -> tuple[str, list[str], dict[str, dict[str, str]]]:
+        ws = str(rec.get("workspace_root") or "") or _workspace_root(task) or os.getcwd()
+        return _verify_observed_criteria(
+            rec,
+            vnode,
+            omh_home=omh_home,
+            workspace=ws,
+            board=os.environ.get("HERMES_KANBAN_BOARD", "").strip(),
+            task_id=os.environ.get("HERMES_KANBAN_TASK", "").strip(),
+            kanban_run_id=os.environ.get("HERMES_KANBAN_RUN_ID", "").strip(),
+        )
+
     settled = dag_run.settle_many(
         record, args.get("settles"), children=children,
         read_handoff_for=lambda node_id: read_handoff(record, omh_home, node_id, handoff_task(node_id)),
         read_criteria_for=lambda node_id: read_handoff_criteria(record, omh_home, node_id, handoff_task(node_id)),
-        now=now)
+        now=now,
+        verify_observed_criteria=check_observed)
     record["updated_at"] = now
     dag_run.write_run(path, record)
     derived = dag_run.derive(record, children, now)

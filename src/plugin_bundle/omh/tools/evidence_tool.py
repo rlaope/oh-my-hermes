@@ -220,9 +220,32 @@ def omh_evidence_handler(args: dict, **kwargs) -> str:
         parsed.append((command_text, _limit_compileall_symlinks(tokens)))
 
     results = [_rejected_result(item["command"], item["reason"]) for item in rejected]
+    record_from_evidence_probe = _kanban_dag_evidence.record_from_evidence_probe
+    workspace_tree_digest = _kanban_dag_evidence.workspace_tree_digest
+
+    dispatch = _kanban_dag_guard.worker_binding()
+    session_id = str(kwargs.get("session_id") or "").strip()
+    recorded_receipts: list[dict[str, Any]] = []
     try:
         for command_text, tokens in parsed:
-            results.append(_run_command(command_text, tokens, workdir=workdir, timeout=timeout, truncate=truncate))
+            tree_before = workspace_tree_digest(workdir) if dispatch else ""
+            res = _run_command(command_text, tokens, workdir=workdir, timeout=timeout, truncate=truncate)
+            results.append(res)
+            if dispatch and session_id and tree_before:
+                tree_after = workspace_tree_digest(workdir)
+                omh_home, hermes_home = runtime_paths.resolve_homes()
+                recorded_receipts.extend(
+                    record_from_evidence_probe(
+                        omh_home=omh_home,
+                        hermes_home=hermes_home,
+                        session_id=session_id,
+                        dispatch_digest=dispatch,
+                        command_text=command_text,
+                        result=res,
+                        tree_before=tree_before,
+                        tree_after=tree_after,
+                    )
+                )
     except runtime_paths.RuntimeBindingError:
         return _json(_with_observation({"error": "OMH evidence runtime home binding is unavailable"}, observation))
 
@@ -669,3 +692,11 @@ def _rejected_result(command: str, reason: str) -> dict[str, object]:
 
 def _json(payload: dict[str, object]) -> str:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+
+# Bound at module scope, after this module's own definitions: `kanban_dag_evidence`
+# imports `run_verification_command` from here, so the cycle finds every name it
+# needs. Read at call time, so Hermes evicting the bundle from sys.modules (#1979)
+# leaves the handler working.
+from .. import kanban_dag_evidence as _kanban_dag_evidence  # noqa: E402
+from .. import kanban_dag_guard as _kanban_dag_guard  # noqa: E402

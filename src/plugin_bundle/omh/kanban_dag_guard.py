@@ -11,6 +11,7 @@ import time
 
 from . import dag_run
 from .kanban_board_reader import conversation_session_ids
+from .kanban_dag_evidence import verify_observed_criteria
 from .runtime_reader import reading_session_id
 
 
@@ -61,8 +62,16 @@ def completion_directive(*, tool_input: object, session_id: str, omh_home: str, 
                 continue
             # Child activity cannot accept a node. Only a recorded settlement can.
             states = dag_run.derive(record, [], time.time())
+            has_observed = any(item.get("check") for item in dag_run.run_criteria(record))
+            board_slug = os.environ.get("HERMES_KANBAN_BOARD", "").strip()
+            task_id = os.environ.get("HERMES_KANBAN_TASK", "").strip()
+            kanban_run = os.environ.get("HERMES_KANBAN_RUN_ID", "").strip()
+            workspace = str(record.get("workspace_root") or "") or os.getcwd()
             for node in record["nodes"]:
-                if dag_run.is_verification(node) and states[node["id"]]["state"] not in ("accepted", "superseded"):
+                if not dag_run.is_verification(node):
+                    continue
+                node_state = states[node["id"]]["state"]
+                if node_state not in ("accepted", "superseded"):
                     return {
                         "action": "block",
                         "message": (
@@ -71,4 +80,24 @@ def completion_directive(*, tool_input: object, session_id: str, omh_home: str, 
                             "and settle the verifier before retrying. If it cannot run, report the hold with kanban_block."
                         ),
                     }
+                if node_state == "accepted" and has_observed:
+                    ev_reason, ev_ids, _ = verify_observed_criteria(
+                        record,
+                        node,
+                        omh_home=omh_home,
+                        workspace=workspace,
+                        board=board_slug,
+                        task_id=task_id,
+                        kanban_run_id=kanban_run,
+                    )
+                    if ev_reason:
+                        return {
+                            "action": "block",
+                            "message": (
+                                f"OMH blocked kanban_complete. Run {record['run']} verification node {node['id']} "
+                                f"lacks valid observed runner evidence for criteria {', '.join(ev_ids)} ({ev_reason}) "
+                                "on the current workspace tree. Re-run the declared checks through a trusted runner "
+                                "for the current attempt and settle again, or report the hold with kanban_block."
+                            ),
+                        }
     return None

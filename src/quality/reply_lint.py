@@ -195,6 +195,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_jev_ask_record/v1",
     "omh_jev_ask_result/v1",
     "omh_kanban_contract/v1",
+    "omh_kanban_dag_evidence/v1",
     "omh_kanban_dag_verdict/v1",
     "omh_kanban_readback/v1",
     "omh_kanban_receipt_ledger/v1",
