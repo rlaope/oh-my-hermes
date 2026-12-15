@@ -2160,6 +2160,8 @@ export const ja: Record<Key, string> = {
   "gate.noBridge": "ローカルブリッジが起動しませんでした。",
   "gate.retry": "再試行",
   "gate.reviving": "ブリッジを再起動しています…",
+  "gate.promise": "複数のエージェントを、ひとつのターミナルで。",
+  "gate.welcomeStart": "start",
   "gate.hello": "こんにちは。最初のボットを準備しましょう。",
   "gate.step1": "準備する",
   "gate.step1Text": "このコンピューターに Hermes と oh-my-hermes をインストールします。数分かかります。",

@@ -2,18 +2,19 @@
 // Outside Tauri (browser dev, e2e against the mock) there is no shell to ask and the app renders directly,
 // unless the page sets `window.__OMHER_GATE__` (the e2e stand-in for the shell).
 //
-// When Hermes itself is missing, the first-run screen offers to install Hermes and oh-my-hermes: the default bot's
-// face, one greeting and two plain steps (Get ready with Install; Connect an AI account, which happens next in the
+// When Hermes itself is missing, the first-run screen offers to install Hermes and oh-my-hermes: a first-use
+// welcome opens a review with two steps (Get ready with Install; Connect an AI account, which happens next in the
 // chat). The shell runs one fixed command (OMH's one-line installer with `omher`, without the app); the page only
 // presses the button and shows the output. The command, the full output and the way to a server over SSH sit under
 // Details, closed at first, so a person who never used a terminal sees no shell text. A failed install is named in
 // one sentence (classifyInstallFailure) with Try again.
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { OmherMark } from "../ui";
 import "./gate.css";
-import { t } from "../i18n";
+import { lang, t } from "../i18n";
 import { hermesInstalled } from "../onboarding/omhPrompt";
-import { faceSrc } from "../ui/Avatar";
+import mark from "../assets/omher-mark.png";
+import { FirstLight, GateLanguages, firstLocalSetup } from "./FirstLight";
 import type { CheckResult, FailKind } from "../peers/host";
 import { UpdateButton } from "../sidebar/UpdateButton";
 import "../sidebar/sidebar.css";
@@ -284,6 +285,8 @@ export function BridgeGate({ children }: { children: ReactNode }) {
     return () => window.removeEventListener(CHANGE_SERVER_EVENT, open);
   }, []);
   // the first screen's two ways in: install Hermes here, or (under Details) use one on a server
+  const [language, setLanguage] = useState(lang);
+  const [reviewing, setReviewing] = useState(false);
   const [choice, setChoice] = useState<"install" | "remote">("install");
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState("");
@@ -293,6 +296,7 @@ export function BridgeGate({ children }: { children: ReactNode }) {
     try {
       await (await shell()).remoteLeave?.();
       setStatus({ state: "starting" });
+      setReviewing(true);
       setChoice("install");
     } catch (e) {
       setLeaveError(String(e));
@@ -307,15 +311,21 @@ export function BridgeGate({ children }: { children: ReactNode }) {
 
   const needsHermes = status?.state === "failed" && status.missing === "hermes";
 
+  const welcome = useMemo(
+    () => needsHermes && nextMode === "boot" && !remote && !reviewing && install === "idle" && choice === "install" && firstLocalSetup(),
+    [needsHermes, nextMode, remote, reviewing, install, choice],
+  );
+
   useEffect(() => {
-    if (!needsHermes || command) return;
+    if (!needsHermes || welcome || command) return;
     void shell()
       .then((s) => s.installCommand())
       .then(setCommand, () => {});
-  }, [needsHermes, command, shell]);
+  }, [needsHermes, welcome, command, shell]);
 
   const retry = useCallback(async () => {
     setRetrying(true);
+    setReviewing(true);
     setInstall("idle");
     setStatus({ state: "starting" });
     try {
@@ -327,7 +337,7 @@ export function BridgeGate({ children }: { children: ReactNode }) {
     }
   }, [shell]);
 
-  // Focus follows the one action that matters: Install on arrival, Install again after a failure.
+  // On the review screen focus Install, including after a failed attempt.
   const failedInstall = install === "failed";
   useEffect(() => {
     if (failedInstall) installRef.current?.focus();
@@ -447,6 +457,18 @@ export function BridgeGate({ children }: { children: ReactNode }) {
   }
 
   if (needsHermes || install !== "idle") {
+    const languages = <GateLanguages value={language} onChange={setLanguage} />;
+    if (welcome) {
+      return (
+        <div className="gate gate-welcome" data-testid="bridge-gate" data-state="welcome">
+          {languages}
+          <div className="welcome-screen" data-testid="welcome-screen">
+            <FirstLight onStart={() => setReviewing(true)} />
+            <GateUpdate key="update" />
+          </div>
+        </div>
+      );
+    }
     const failure = failedInstall ? classifyInstallFailure(lines, exitCode) : null;
     const failText =
       failure && failure !== "unknown"
@@ -458,9 +480,10 @@ export function BridgeGate({ children }: { children: ReactNode }) {
             : t("gate.fail.unknown", { code: exitCode });
     const latest = latestStep(lines);
     return (
-      <div className="gate" data-testid="bridge-gate" data-state="setup">
+      <div className="gate gate-local" data-testid="bridge-gate" data-state="setup">
+        {languages}
         <div className="gate-box gate-setup gate-first" data-testid="setup-screen">
-          <img className="gate-face" data-testid="setup-face" src={faceSrc("blob")} alt="" width={56} height={56} draggable={false} />
+          <img className="gate-face" data-testid="setup-face" src={mark} alt="" width={56} height={56} draggable={false} />
           <div className="gate-head" data-testid="setup-head">
             {failedInstall ? t("gate.failedHead") : choice === "remote" ? t("remote.head") : t("gate.hello")}
           </div>
@@ -502,6 +525,10 @@ export function BridgeGate({ children }: { children: ReactNode }) {
                         ref={installRef}
                         autoFocus
                         disabled={running}
+                        onKeyDown={(event) => {
+                          // Holding Enter on "start" must not also authorize installation.
+                          if (event.repeat && event.key === "Enter") event.preventDefault();
+                        }}
                         onClick={runInstall}
                       >
                         {running && <span className="gate-spin" aria-hidden="true" />}
@@ -585,7 +612,7 @@ export function BridgeGate({ children }: { children: ReactNode }) {
               )}
             </>
           )}
-          <GateUpdate />
+          <GateUpdate key="update" />
         </div>
       </div>
     );

@@ -17,6 +17,7 @@ import { canRetry, probeWebgl, recordLoss } from "./engine-policy";
 import { hideRows, showRows } from "./engine-hidden";
 import { markRestored, restoredEnd } from "./engine-restored";
 import { cannotPark, carriedOf, dueToPark, extras, innerOf, limits, putCarried, type Carried } from "./park";
+import { parkSnapshot } from "./park-snapshot";
 import { onTermSettings, type TermSettings } from "./settings";
 import { attachLinks } from "./engine-links";
 import { attachFileLinks } from "./engine-file-links";
@@ -534,7 +535,6 @@ export function bracketedPaste(term: Terminal): boolean {
   return restoring.get(term) ?? term.modes.bracketedPasteMode;
 }
 
-const utf8 = new TextEncoder();
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 let serializeLoad: Promise<typeof import("@xterm/addon-serialize").SerializeAddon> | null = null;
 const loadSerialize = () =>
@@ -610,7 +610,7 @@ function park(s: State, Serialize: typeof import("@xterm/addon-serialize").Seria
   const carried = carriedOf(term);
   if (!carried) return;
   s.el.dispatchEvent(new Event(PARKING_EVENT));
-  let snapshot: string;
+  let snapshot: Uint8Array;
   const ser = new Serialize();
   try {
     term.loadAddon(ser);
@@ -618,15 +618,16 @@ function park(s: State, Serialize: typeof import("@xterm/addon-serialize").Seria
     // row is full width (the end is a pending wrap, not a column): a full-width status bar on a vim or htop screen.
     // An absolute move after it puts the cursor where the program had it (a pending wrap is not kept: nothing relies on one).
     const at = term.buffer.active;
-    snapshot = ser.serialize() + `\x1b[${at.cursorY + 1};${Math.min(at.cursorX, term.cols - 1) + 1}H` + extras(inner);
+    let suffix = `\x1b[${at.cursorY + 1};${Math.min(at.cursorX, term.cols - 1) + 1}H` + extras(inner);
+    const title = (term as unknown as { _core?: { _inputHandler?: { _windowTitle?: unknown } } })._core?._inputHandler?._windowTitle;
+    if (typeof title === "string" && title) suffix += `\x1b]2;${title}\x07`;
+    snapshot = parkSnapshot(term, ser, suffix);
   } catch {
     return;
   } finally {
     ser.dispose();
   }
-  const title = (term as unknown as { _core?: { _inputHandler?: { _windowTitle?: unknown } } })._core?._inputHandler?._windowTitle;
-  if (typeof title === "string" && title) snapshot += `\x1b]2;${title}\x07`;
-  parked.set(term, { snapshot: utf8.encode(snapshot), carried, cols: term.cols, rows: term.rows, remake: s.remake!, hiddenAt: s.hiddenAt, lastOut: s.lastOut, gpuLast: s.gpuLast, gaveUp: s.gaveUp, losses: s.losses, paste: inner.modes.bracketedPasteMode, placeholders: virtualImages(term)?.seen ?? false, restored: restoredEnd(term) });
+  parked.set(term, { snapshot, carried, cols: term.cols, rows: term.rows, remake: s.remake!, hiddenAt: s.hiddenAt, lastOut: s.lastOut, gpuLast: s.gpuLast, gaveUp: s.gaveUp, losses: s.losses, paste: inner.modes.bracketedPasteMode, placeholders: virtualImages(term)?.seen ?? false, restored: restoredEnd(term) });
   // a find bar left open on it (the bottom panel keeps one while hidden) closes: its terminal is going
   s.el.dispatchEvent(new CustomEvent(FIND_EVENT, { bubbles: true, detail: null }));
   s.undo();

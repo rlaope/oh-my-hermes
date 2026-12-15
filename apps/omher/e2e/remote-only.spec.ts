@@ -15,7 +15,7 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_REMOTE_SHOTS || "";
 const URL_ = `ws://127.0.0.1:${MOCK}/?token=e2e`;
 
-type Start = { mode: "local" | "remote"; host?: string; label?: string; update?: string; linkLost?: boolean; checkMs?: number };
+type Start = { mode: "local" | "remote"; host?: string; label?: string; update?: string; linkLost?: boolean; checkMs?: number; fresh?: boolean };
 
 async function stub(page: Page, start: Start) {
   await page.addInitScript(
@@ -25,13 +25,17 @@ async function stub(page: Page, start: Start) {
       // the first load seeds the "mode file"; a reload reads what the page last made of it
       if (!sessionStorage.getItem("e2e.seeded")) {
         sessionStorage.setItem("e2e.seeded", "1");
+        if (start.fresh) {
+          localStorage.removeItem("omher.onboarded");
+          localStorage.removeItem("omher.roster");
+        }
         if (start.mode === "remote") localStorage.setItem(KEY, JSON.stringify({ host: start.host, label: start.label }));
         else localStorage.removeItem(KEY);
       }
       const file = () => JSON.parse(localStorage.getItem(KEY) || "null") as { host: string; label: string } | null;
       const calls: unknown[] = [];
       w.__gateCalls = calls;
-      let lost = false;
+      let lost = start.linkLost ?? false;
       w.__loseLink = (v: boolean) => (lost = v);
       w.__OMHER_GATE__ = {
         status: async () => {
@@ -115,12 +119,16 @@ async function shots(page: Page, name: string) {
 
 test.use({ colorScheme: "dark" });
 
-test("the first screen offers both: install here, or connect to a server over SSH", async ({ page }) => {
-  await stub(page, { mode: "local" });
+test("start offers local installation and SSH without running either one", async ({ page }) => {
+  await stub(page, { mode: "local", fresh: true });
+  const ops = sentOps(page);
   await page.goto("/");
-  // the server choice sits under Details (first-run screen, 2026-12-03): the first screen shows Install alone
+  await page.getByTestId("welcome-start").click();
+  // The server choice sits under Details. No remote check or install runs on start.
   await expect(page.getByTestId("setup-install")).toBeVisible();
   await expect(page.getByTestId("gate-choices")).toHaveCount(0);
+  expect(await calls(page)).toEqual([]);
+  expect(ops).toEqual([]);
   await shots(page, "gate-install");
   await page.getByTestId("setup-details-toggle").click();
   await page.getByTestId("gate-choices").getByTestId("gate-choice-remote").click();
@@ -133,6 +141,7 @@ test("the first screen offers both: install here, or connect to a server over SS
   await page.getByTestId("remote-port").fill("70000");
   await expect(page.getByTestId("remote-port-bad")).toBeVisible();
   await page.getByTestId("remote-port").fill("");
+  expect(await calls(page)).toEqual([]);
   await shots(page, "gate-connect");
 });
 
@@ -157,6 +166,7 @@ test("Check lists the server's bots before anything is saved; Connect lands in t
   await page.getByTestId("remote-use").click();
   await expect(page.getByTestId("bridge-gate")).toHaveCount(0);
   await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await expect(page.getByTestId("welcome-screen")).toHaveCount(0);
   expect(await calls(page)).toEqual([
     ["remote_check", "demo@vps", 2222],
     ["remote_use", "VPS", "demo@vps", 2222, "c1"],
@@ -220,10 +230,10 @@ test("a link lost after the app was up is said in the bar, not the install scree
 });
 
 test("before the app was up, a server still connecting says so by name", async ({ page }) => {
-  await stub(page, { mode: "remote", host: "demo@vps", label: "VPS" });
-  await page.addInitScript(() => (window as unknown as { __loseLink: (v: boolean) => void }).__loseLink(true));
+  await stub(page, { mode: "remote", host: "demo@vps", label: "VPS", fresh: true, linkLost: true });
   await page.goto("/");
   await expect(page.getByTestId("remote-head")).toHaveText("Connecting to VPS…");
+  await expect(page.getByTestId("welcome-screen")).toHaveCount(0);
   await expect(page.getByTestId("bridge-error")).toContainText("Connection refused");
   await expect(page.getByTestId("remote-leave")).toBeVisible();
   await expect(page.getByTestId("setup-install")).toHaveCount(0);

@@ -2160,6 +2160,8 @@ export const zh: Record<Key, string> = {
   "gate.noBridge": "本地桥接没有启动。",
   "gate.retry": "重试",
   "gate.reviving": "正在重新启动桥接…",
+  "gate.promise": "一个终端，多个智能体。",
+  "gate.welcomeStart": "start",
   "gate.hello": "你好。我们来准备你的第一个机器人。",
   "gate.step1": "准备",
   "gate.step1Text": "在这台电脑上安装 Hermes 和 oh-my-hermes。需要几分钟。",

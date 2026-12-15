@@ -16,6 +16,11 @@ describe("i18n", () => {
     }
   });
 
+  it("keeps start lowercase in every language while translating the welcome message", () => {
+    for (const l of LANGS) expect(t("gate.welcomeStart", undefined, l), l).toBe("start");
+    expect(new Set(LANGS.map((l) => t("gate.promise", undefined, l))).size).toBe(LANGS.length);
+  });
+
   it("puts no Korean particle right after a placeholder, which would depend on what fills it", () => {
     // "{version}이" reads "0.1.2이": a particle's form follows the last sound of the word before it, which a placeholder
     // does not know; a noun goes between ("{version} 버전이"). The keys below predate this check (main, 2026-11-29);

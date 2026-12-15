@@ -172,7 +172,7 @@ const SESSION_WRITE = /(["'`])session_write\1/;
 /** Files under src that hold code the page can run, scanned whatever their kind; and files that hold none (styles,
  *  data, pictures, fonts, notes). Any other kind fails the scan until it is put in one list or the other. */
 const CODE = /\.(?:[cm]?[jt]sx?|html?)$/;
-const NOT_CODE = /\.(?:css|json|md|txt|svg|png|woff2|bin)$/;
+const NOT_CODE = /\.(?:css|json|md|txt|svg|png|webp|woff2|bin)$/;
 
 /** Every source file (tests aside) and how many write forms it holds. */
 function writeCalls(): Record<string, number> {
@@ -193,6 +193,15 @@ function writeCalls(): Record<string, number> {
 }
 
 describe("every writer to a terminal's program goes through writePty", () => {
+  it("recognizes WebP images by their final extension and still checks code and unknown file types", () => {
+    expect(NOT_CODE.test("first-light.webp")).toBe(true);
+    for (const file of ["image.webp.ts", "image.webp.tsx", "image.webp.js", "image.webp.html"]) {
+      expect(CODE.test(file), file).toBe(true);
+      expect(NOT_CODE.test(file), file).toBe(false);
+    }
+    expect(NOT_CODE.test("image.webp.unknown")).toBe(false);
+  });
+
   it("the scanner sees every form a write past writePty could take", () => {
     const forms = [
       "host.write(id, d)",
