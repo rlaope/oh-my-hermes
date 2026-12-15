@@ -23,8 +23,10 @@ import json
 import os
 import re
 import threading
+from bisect import bisect_right
 from collections import OrderedDict
 from collections.abc import Mapping
+from itertools import accumulate
 from pathlib import Path
 from typing import Any, Final
 
@@ -39,6 +41,10 @@ _ANCHOR_MIN_RATIO: Final = 0.5
 _MAX_ANCHORS: Final = 3
 _MAX_ANCHOR_HITS: Final = 8
 _MAX_LINE_CHARS: Final = 240
+# Identifier and number tokens (2+ chars) for the large-file anchor prefilter.
+_TOKEN_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]+|\d{2,}")
+_RARE_TOKENS_PER_ANCHOR: Final = 4
+_MAX_TOKEN_SCAN: Final = 40000
 
 _MISMATCH_RE: Final = re.compile(
     r"could not find|not found|no match|failed to match|old_string|ambiguous"
@@ -102,48 +108,88 @@ def _norm(line: str) -> str:
     return " ".join(line.split())
 
 
-def _candidate_starts(
-    norm_lines: list[str], norm_old: list[str], window: int
-) -> list[int]:
-    total = len(norm_lines)
-    last_start = max(0, total - window)
-    if total <= _ANCHOR_PREFILTER_LINES:
-        return list(range(last_start + 1))
-    # Large file: align windows on lines similar to the longest old_string lines.
+def _present_token(text: str, token: str) -> tuple[int, str] | None:
+    """``(count, token)`` for a token found in ``text``; a stale one is cut back to a present prefix.
+
+    A model's stale ``old_string`` often carries a near-miss name (``handler_3001`` for
+    ``handler_3003``), so an absent token is shortened from the right, down to 4 chars,
+    until it occurs.
+    """
+    while len(token) >= 4:
+        count = text.count(token)
+        if count:
+            return count, token
+        token = token[:-1]
+    return None
+
+
+def _anchor_hits(norm_lines: list[str], norm_old: list[str]) -> list[tuple[int, int]]:
+    """``(anchor_idx, line_idx)`` pairs: file lines closest to the longest ``old_string`` lines.
+
+    Runs once per lookup (not once per window). Each anchor's rarest identifier/number
+    tokens are counted and located with ``str.count`` / ``str.find`` over the joined
+    file text, which run in C; lines holding the most of those tokens are then scored
+    with the exact character ratio. A per-line Python similarity pass over thousands of
+    near-identical lines was the slow path this replaces.
+    """
     anchors = sorted(
         ((idx, line) for idx, line in enumerate(norm_old) if line),
         key=lambda item: len(item[1]),
         reverse=True,
     )[:_MAX_ANCHORS]
-    starts: set[int] = set()
+    text = "\n".join(norm_lines)
+    line_starts = list(accumulate((len(line) + 1 for line in norm_lines), initial=0))
+    pairs: list[tuple[int, int]] = []
     for anchor_idx, anchor in anchors:
+        ranked = sorted(
+            found for tok in set(_TOKEN_RE.findall(anchor)) if (found := _present_token(text, tok)) is not None
+        )
+        # A rare token's vote outweighs a common one's, so a line holding the anchor's
+        # distinctive number or name wins over the thousands holding `return` or `value`.
+        votes: dict[int, float] = {}
+        scanned = 0
+        for count, tok in ranked[:_RARE_TOKENS_PER_ANCHOR]:
+            if scanned + count > _MAX_TOKEN_SCAN:
+                break
+            scanned += count
+            weight = 1.0 / count
+            seen: set[int] = set()
+            pos = text.find(tok)
+            while pos != -1:
+                seen.add(bisect_right(line_starts, pos) - 1)
+                pos = text.find(tok, pos + len(tok))
+            for line_idx in seen:
+                votes[line_idx] = votes.get(line_idx, 0.0) + weight
+        if not votes:
+            continue
         matcher = difflib.SequenceMatcher(None, autojunk=False)
         matcher.set_seq2(anchor)
-        anchor_len = len(anchor)
-        quick: list[tuple[float, int]] = []
-        for line_idx, line in enumerate(norm_lines):
-            # Length bound (== real_quick_ratio) without building a matcher state.
-            if not line or 2.0 * min(len(line), anchor_len) / (len(line) + anchor_len) < _ANCHOR_MIN_RATIO:
-                continue
-            matcher.set_seq1(line)
-            q = matcher.quick_ratio()
-            if q >= _ANCHOR_MIN_RATIO:
-                quick.append((q, line_idx))
-        # Only the best few quick hits get the exact (expensive) ratio.
-        quick.sort(reverse=True)
         hits: list[tuple[float, int]] = []
-        for _, line_idx in quick[:_MAX_ANCHOR_HITS * 4]:
+        top = sorted(votes.items(), key=lambda item: item[1], reverse=True)[: _MAX_ANCHOR_HITS * 2]
+        for line_idx, _ in top:
             matcher.set_seq1(norm_lines[line_idx])
+            if matcher.real_quick_ratio() < _ANCHOR_MIN_RATIO:
+                continue
             r = matcher.ratio()
             if r >= _ANCHOR_MIN_RATIO:
                 hits.append((r, line_idx))
         hits.sort(reverse=True)
-        for _, line_idx in hits[:_MAX_ANCHOR_HITS]:
-            start = line_idx - anchor_idx
-            for delta in (-1, 0, 1):
-                candidate = start + delta
-                if 0 <= candidate <= last_start:
-                    starts.add(candidate)
+        pairs.extend((anchor_idx, line_idx) for _, line_idx in hits[:_MAX_ANCHOR_HITS])
+    return pairs
+
+
+def _candidate_starts(total: int, window: int, hits: list[tuple[int, int]] | None) -> list[int]:
+    last_start = max(0, total - window)
+    if hits is None:
+        return list(range(last_start + 1))
+    # Large file: align windows on the anchor hits (±1 for the window-size variants).
+    starts: set[int] = set()
+    for anchor_idx, line_idx in hits:
+        start = line_idx - anchor_idx
+        for delta in (-1, 0, 1):
+            candidate = start + delta
+            if 0 <= candidate <= last_start:
+                starts.add(candidate)
     return sorted(starts)
 
 
@@ -181,9 +227,10 @@ def find_closest_file_snippet(
     matcher.set_seq2(target)
     best: tuple[float, int, int] | None = None  # (score, start_idx, window)
     base = max(1, len(old_lines))
+    hits = _anchor_hits(norm_lines, norm_old) if len(lines) > _ANCHOR_PREFILTER_LINES else None
     for window in sorted({base, max(1, base - 1), base + 1}, key=lambda w: abs(w - base)):
         window = min(window, len(lines))
-        for start in _candidate_starts(norm_lines, norm_old, window):
+        for start in _candidate_starts(len(norm_lines), window, hits):
             matcher.set_seq1("\n".join(norm_lines[start : start + window]))
             floor = best[0] if best else MIN_SIMILARITY
             if matcher.real_quick_ratio() <= floor or matcher.quick_ratio() <= floor:

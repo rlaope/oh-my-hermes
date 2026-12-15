@@ -1072,6 +1072,43 @@ class LocalWave4IntegrationTests(unittest.TestCase):
         self.assertIsNone(self._request("wave4-local", self.LOCAL))
         self.assertTrue(local_middleware.is_local_session_active("wave4-local"))
 
+    def test_context_pressure_counts_the_tools_schema(self) -> None:
+        from omh.plugin_bundle.omh.local_long_horizon import GUARD_PREFIX
+
+        # ~40% of a 32k window in messages, ~45% in the tools schema: only the sum crosses 75%.
+        messages = [{"role": "user", "content": "x" * (32_768 * 4 * 40 // 100)}]
+        tools = [{"type": "function", "function": {"name": "t", "description": "d" * (32_768 * 4 * 45 // 100)}}]
+        without = self._request("wave4-local", self.LOCAL, list(messages))
+        self.assertIsNone(without)
+        request = {
+            "model": self.LOCAL["model"], "temperature": 0.1, "top_p": 0.9,
+            "extra_body": {"options": {"num_ctx": 32_768}},
+            "messages": list(messages), "tools": tools,
+        }
+        result = local_middleware.local_llm_request_middleware(
+            request=request, api_mode="chat_completions", session_id="wave4-local",
+            api_call_count=2, **self.LOCAL,
+        )
+        self.assertIsNotNone(result)
+        tail = result["request"]["messages"][-1]["content"]  # type: ignore[index]
+        self.assertIn(GUARD_PREFIX, tail)
+        self.assertIn("75%", tail)
+
+    def test_file_tool_request_marks_a_local_session_before_its_first_llm_request(self) -> None:
+        os.environ[local_runtime.LOCAL_MIDDLEWARE_ENV] = "on"
+        self.addCleanup(os.environ.pop, local_runtime.LOCAL_MIDDLEWARE_ENV, None)
+        self.assertFalse(local_middleware.is_local_session_active("wave4-local"))
+        local_middleware.local_tool_request_middleware(
+            tool_name="read_file", args={"path": "src/app.py"}, session_id="wave4-local",
+        )
+        self.assertTrue(local_middleware.is_local_session_active("wave4-local"))
+
+        os.environ[local_runtime.LOCAL_MIDDLEWARE_ENV] = "off"
+        local_middleware.local_tool_request_middleware(
+            tool_name="read_file", args={"path": "src/app.py"}, session_id="wave4-cloud",
+        )
+        self.assertFalse(local_middleware.is_local_session_active("wave4-cloud"))
+
     def test_local_setup_dry_run_json_dispatches_through_both_parsers(self) -> None:
         from omh.commands import local_setup
         from omh.commands.fast_dispatch import registrar_for
