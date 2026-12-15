@@ -17,6 +17,8 @@ metadata:
 
 Required: bounded target surface, audience, and primary task, at least one opaque project, user, or Hermes context reference, direction vocabulary and avoid-pattern selection, executor selection and observed visual evidence remain pending. Output: design_orchestration/v1, design_direction_set/v1 when the direction is still open, design intent and opaque context-reference boundary, prepared direction vocabulary, downstream composition: `omh-design-quality-gate`, `omh-frontend`, `omh-accessibility-audit`, `omh-visual-qa`, executor-neutral handoff with executor_selection_required, visual evidence requirements with visual_verdict not_observed.
 
+Let the brief set the direction. Keep the model free to invent a better approach within the locked constraints. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
+
 ## Why This Exists
 
 `design-orchestration` lets Hermes users say that they want design handled without making them manually compose four specialist lanes or confusing preparation with completed visual work.
@@ -46,7 +48,7 @@ Reasoning demand: `standard`
 Quality bar:
 
 - Make the design job, context boundary, direction, downstream lane ownership, and visual evidence requirements readable before handoff.
-- Reject generic default drift by naming hierarchy, palette, typography, layout, signature element, and avoid patterns deliberately — the direction vocabulary and anti-slop patterns live in the frontend skill's `omh-frontend/references/taste-foundations.md`; prepared directions inherit its named bar (technically clean but flat fails).
+- Judge hierarchy, palette, typography, layout and identity against the audience's task. Use `omh-frontend/references/taste-foundations.md` for possible directions. Preserve a deliberate convention or propose a different solution when the brief warrants it.
 - Require the selected executor and fresh visual evidence separately before any implementation or quality completion claim.
 - The options in `design_direction_set/v1` are shown as rendered images; an option described only in words is not yet an option.
 - Running to the end without asking is for runs nobody can answer (scheduled, batch) or when the user handed the choice over.

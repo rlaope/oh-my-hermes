@@ -16,6 +16,8 @@ metadata:
 
 Required: mode: design, review, or improve, visual target: Apple marketing/product visual, native Apple application, or Apple-inspired web UI, target, surface/state, supplied evidence, and available execution constraints. Output: apple_design_brief/v1, apple_visual_direction/v1, apple_design_finding/v1 with severity, location/evidence, impact, source/applicability, fix, owner, and missing checks, two to four design directions before visual work when direction is open, composed remediation route to `omh-frontend`, `omh-design-quality-gate`, `omh-accessibility-audit`, `omh-visual-qa`, or `omh-award-bar-score`.
 
+Test the same action through a size change and a change in accessibility settings. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
+
 ## Why This Exists
 
 `apple-design` turns Apple UI design, review, and improvement requests into a platform-aware brief that respects native and web differences while preserving OMH's existing implementation and evidence owners.

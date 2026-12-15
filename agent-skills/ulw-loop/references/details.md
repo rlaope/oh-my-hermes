@@ -33,6 +33,16 @@ Bad example:
 - Completion is backed by linked goal/runtime evidence; queued loop ticks alone are not observed work.
 - Native goal activation remains unavailable unless independently observed in its owning runtime; host results never substitute for native activation or contiguous-turn evidence.
 
+## Recovery Notes
+
+- Drive the loop lifecycle through a native loop tool when this host offers one, submitting the revision the last read reported; the OMH native loop tool is unavailable in this projection, so keep the durable ledger with the host commands instead.
+- If a queued tick is pending, show it as prepared queue state and use loop status/run-once before claiming progress.
+- If feedback is unclear, ask one gate question or route back to `ulw-research` or `omh-plan` rather than advancing the loop.
+- If the goal turns into external waiting, record the waiting state and next observable signal instead of continuing locally.
+- Checkpoint on context/budget exhaustion. Migrate loop_cycle/v1 with migrate-driver --apply before external binding.
+- Resume the current host's durable checklist from observed evidence. If native goal control is requested on an unsupported host, report unavailable instead of inventing activation.
+- If the loop runs out of next actions, re-read the scoped files, recombine the near-miss attempts, then escalate to a more radical change before declaring the loop blocked.
+
 ## When to Use
 
 Use when the user starts a high-level goal or invokes loop. Direct loop invocation means start/continue through interviewer, planner, researcher, builder, reviewer, and loop-controller lanes until a real gate stops it.

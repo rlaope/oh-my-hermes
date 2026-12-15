@@ -17,6 +17,8 @@ metadata:
 
 Required: the target files or component, and the framework in use, current behavior evidence: tests, or the characterization checks to write first, the diff budget: micro pass only, one macro tier, or full ladder. Output: preview change plan with per-change line refs, before/after, safety reason, and category counts, impact-ordered pass selection naming what is deferred and why, characterization-test gate verdict before any macro change, apply-step handoff with the unsafe-in-isolation changes listed under notes, never half-applied.
 
+For visible changes, preserve the task, focus and scroll through the refactor. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
+
 ## Why This Exists
 
 `frontend-refactor` exists so UI restructuring runs as a previewed, behavior-locked, impact-ordered process instead of ad-hoc rewrites: the plan comes before any edit, state fixes come before polish, and every change carries its safety reason.

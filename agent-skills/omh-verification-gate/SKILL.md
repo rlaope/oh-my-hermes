@@ -13,6 +13,8 @@ metadata:
 
 # Verification Gate
 
+For visual changes, link the checked revision to a fresh render and the observed action or playback. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `verification-gate` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists
@@ -84,10 +86,7 @@ Quality bar:
 
 Required inputs:
 
-- claim or change under verification
-- expected behavior and risk surface
-- available local commands and CI requirements
-- fresh observed outputs or explicit not-run gaps
+Read `references/details.md` first.
 
 Expected outputs:
 

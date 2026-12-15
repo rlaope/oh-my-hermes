@@ -13,6 +13,8 @@ metadata:
 
 # Img Summary
 
+Separate exact copy from art direction and protect unchanged areas in photo edits. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `img-summary` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists
@@ -73,9 +75,9 @@ Quality bar:
 - Expose the detected `domain_key` so wrappers and users can explain why a domain-specific scene and poster archetype were selected.
 - Adapt scene, texture, depth, lighting, camera, motifs, palette, and composition to domains such as security, commerce, sports, fashion, finance, developer work, or research.
 - Resolve a poster archetype such as Swiss grid, cinematic key-art, editorial magazine, constructivist photomontage, data infographic, product ad, technical brutalist, museum exhibition, sports event, or luxury lookbook.
-- Ask image tools to render the domain-specific environment first, then place readable card modules on top; reject flat vector clipart, plain gradients, generic glass cards, color-swapped templates, and low-detail wallpaper.
-- Preserve a stable OMH img-summary format contract: source badge, headline, source-kind subtitle, content modules, evidence footer, and small `OMH generated` mark (on request, delete its clause from the prompt).
-- Use long_scroll or extended rows when the card needs a document-style vertical canvas with more sections or denser text.
+- Let the brief govern composition. For an open direction use `visual prompt-card --minimal` to omit inferred scenery and recipes. An explicit archetype still applies. Set exact copy separately when lettering drifts.
+- Preserve the headline, source labels, supporting details and evidence from supplied copy. A label may double as a source badge or footer. Keep the small `OMH generated` mark (on request, delete its clause from the prompt).
+- Use long_scroll or extended rows for flexible document canvases. For fixed sizes, simplify the artwork or obtain shorter approved copy before rendering.
 - Keep visible card text readable and faithful to supplied source or structured sections; do not shrink paragraphs into tiny poster copy.
 - Read every visible string back from an observed card and compare it with the card copy; a misspelled name, number or date, or garbled CJK, fails the attempt: regenerate with shorter copy or add the text outside the model.
 - Separate prompt prepared, image generated, visual QA passed, and delivered states.

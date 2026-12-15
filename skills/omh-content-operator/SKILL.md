@@ -17,6 +17,8 @@ metadata:
 
 Required: user request, target context, delivery or status expectation, known missing evidence. Output: content_task_card/v1, source_scope/v1, audience_tone_style/v1, content_review_gate/v1, content_output_manifest/v1 when observed, next action, prepared-vs-observed boundary.
 
+Polish Korean or English in the author's voice. Test visible copy and the next action at reading size. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 **Do Not Use When:** The user wants a draft to stop sounding machine-written - strip AI tells or match their own voice - with no audience, source, or review gate to scope; load Hermes' bundled `humanizer` skill instead of this one.
 
 ## Why This Exists

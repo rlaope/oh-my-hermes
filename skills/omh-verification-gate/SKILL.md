@@ -17,6 +17,8 @@ metadata:
 
 Required: claim or change under verification, expected behavior and risk surface, available local commands and CI requirements, fresh observed outputs or explicit not-run gaps. Output: verification_gate_plan/v1, verification_matrix/v1, generated_artifact_provenance/v1 when the change touches a path the repository declares generated, observed_check_results/v1 when observed, claim_verdict/v1, rerun_or_blocker/v1, not-evidence boundary.
 
+For visual changes, link the checked revision to a fresh render and the observed action or playback. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 **Do Not Use When:** The task is solely writing unit tests first in a single RED-GREEN-REFACTOR coding loop with no pre-merge verification-gate verdict or failure-origin split; load Hermes' bundled `test-driven-development` skill instead of this one.
 
 ## Why This Exists

@@ -14,6 +14,8 @@ metadata:
 
 # Loop
 
+For visual iterations, keep the strongest valid render and test a neighboring state. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `loop` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists
@@ -34,13 +36,7 @@ Read `references/details.md` first.
 
 ## Recovery Notes
 
-- Drive the loop lifecycle through a native loop tool when this host offers one, submitting the revision the last read reported; the OMH native loop tool is unavailable in this projection, so keep the durable ledger with the host commands instead.
-- If a queued tick is pending, show it as prepared queue state and use loop status/run-once before claiming progress.
-- If feedback is unclear, ask one gate question or route back to `ulw-research` or `omh-plan` rather than advancing the loop.
-- If the goal turns into external waiting, record the waiting state and next observable signal instead of continuing locally.
-- Checkpoint on context/budget exhaustion. Migrate loop_cycle/v1 with migrate-driver --apply before external binding.
-- Resume the current host's durable checklist from observed evidence. If native goal control is requested on an unsupported host, report unavailable instead of inventing activation.
-- If the loop runs out of next actions, re-read the scoped files, recombine the near-miss attempts, then escalate to a more radical change before declaring the loop blocked.
+Read `references/details.md` first.
 
 
 

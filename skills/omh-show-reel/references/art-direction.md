@@ -1,9 +1,10 @@
-# Independent artistic acceptance and the weakest-scene rebuild
+# Independent artistic acceptance and weakest-scene review
 
 How to set art direction per segment, the predictable screens to avoid, motion
 principles, rhythm, typography, safe areas and transitions are in
-`references/craft-design.md`. Before an expensive render, compare three distinct
-narrative/visual concepts, not palette swaps. For each useful reference record exact source/locator, revision
+`references/craft-design.md`. Follow `references/storyboard-and-evidence.md` for
+concept scope. Preserve an approved direction. For an open decision, prototype
+the uncertain beat before an expensive render. For each useful reference record exact source/locator, revision
 or inspection date, what composition/motion/sound decision it informs, rights and
 limits. A supplied pinned reference can be enough; do not invent a trend claim or
 seek unrelated references just to fill a quota. Never confuse imitation with
@@ -75,12 +76,11 @@ measurement with a stated number, not an impression.
   card), list every hue family on screen with its hex values and where it
   appears (background, window chrome, product palette, logo, captions,
   accents). The captured product or brand palette is given and never
-  repainted. The surrounding composition adds at most one accent family beyond
-  it. Neutrals, semantic-state colors and data-series palettes are listed but
-  not counted. Check text contrast on its actual background: at least 4.5:1,
-  or 3:1 for large type. A composed frame that adds more than one accent
-  family beyond the product or brand palette, or misses contrast, is REVISE
-  before render.
+  repainted. For one focal claim start with at most one extra accent family.
+  Give every additional hue a distinct job and list neutrals, semantic-state
+  colors and data series separately. Check text contrast on its actual
+  background, including the worst frame during motion. Require at least
+  4.5:1, or 3:1 for large type. Competing cues or missing contrast mean REVISE.
 
 In an authored 9:16 frame, run these checks on a layout composed for that
 frame: content stacked down the height between the top and bottom zones that
@@ -95,24 +95,24 @@ camera that follows the subject.
 ## Anti-slide evidence, not keyword approval
 
 Record `anti_slide_review` from actual segment and transition evidence. Compare
-adjacent shots' hierarchy, focal geometry, media, pose and rhythm. Reject repeated
-headline/card/rail grammar when every shot is a centered title plus the same
-boxes/rail with only text/color swapped. Do not repair it by sprinkling particles
-or changing a palette. Recompose the narrative around the evidence/semantic object,
-change medium/focal scale/camera purpose, or remove an unnecessary card. Rhythm
-includes the arc a scene runs: two adjacent scenes that both build one value and
-then rest repeat one template even when their layouts differ, so give the second
-another arc, such as opening on its result. A coherent
-recurring motif is valid when it develops meaning; justify that from the output,
-not a checklist keyword or numeric quality score.
+adjacent shots' hierarchy, focal geometry, media, pose and rhythm. If repeated
+headline/card/rail layouts hide the action or evidence, recompose around the
+subject, change focal scale or remove an unnecessary card. Keep stable framing
+when it helps the audience compare successive states. Rhythm
+includes the arc a scene runs. Two adjacent scenes that both build one value and
+then rest can deliberately invite comparison. If the second loses attention
+without helping that comparison, try opening on its result. A coherent
+recurring motif is valid when it develops meaning. Ground the decision in the output.
 
 Name strongest and weakest scenes, why each succeeds/fails, and keep/fix/rebuild
-for every segment. Reserve actual iteration/time budget to rebuild the weakest.
+for every segment. A weakest scene can still earn keep. For a defect, locate
+the frame or time range, identify what should survive and try the smallest
+repair first. Rebuild only when the underlying structure fails the brief.
 When the weakness is the subject itself (the feature shown is thin, not its
 staging), record `product_gap` with the capability the film needs and report
 it to the user as a product change; do not spend the budget on particles,
 glow, palette or camera moves to hide it.
-`before_after_and_boundaries` requires same-time before/after samples, consecutive
+After an edit, `before_after_and_boundaries` requires same-time before/after samples, consecutive
 moving strips and both entry/exit cut boundaries from real renders. Re-render and
 review the final encoded revision; approval of the earlier draft is not approval
 of the new file. Budget exhaustion with unresolved defects means REVISE/HOLD.
@@ -143,8 +143,8 @@ additions bind that pass to the record:
 
 `technical_verdict` binds final hash to decode/frame/color/audio/size observations.
 `artistic_verdict` binds that SAME revision to actual delivery-size style, story,
-material/motion/cut critique, source fidelity, anti-slide decision and rebuilt
-weakest scene. `playback_verdict` needs observed full-speed viewing;
+material/motion/cut critique, source fidelity, anti-slide decision and the
+weakest scene's disposition. `playback_verdict` needs observed full-speed viewing;
 `listening_verdict` needs observed hearing of final audio, or reasoned not_applicable
 for a muted brief. Missing required observations remain HOLD/not_observed.
 Automated motion/loudness numbers, source inspection and tool names cannot fill

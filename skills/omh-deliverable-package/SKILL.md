@@ -17,6 +17,8 @@ metadata:
 
 Required: user request, target context, delivery or status expectation, known missing evidence. Output: deliverable-package/v1 card or guidance, next action, prepared-vs-observed boundary.
 
+For visual exports, check the delivered format against the approved source. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 ## Why This Exists
 
 `deliverable-package` exists because a requested file moves through prepared, generated, QA-checked, approved, and attached states that no single tool reports together: it tracks each file through them and reports a state only from that state's own evidence, never from an earlier one's.

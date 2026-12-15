@@ -60,23 +60,20 @@ class EditorialLayoutReferenceTests(unittest.TestCase):
         self.assertIn("hierarchy comes from size, weight and position", self.body)
         self.assertNotIn("bordered box only when", self.body)
 
-    def test_differ_from_previous_output(self) -> None:
-        self.assertIn("change at least three of the seven axes", self.body)
-        self.assertIn('"like last time"', self.body)
-        self.assertIn("date, project, and the seven axis values", self.body)
-        self.assertIn("leaves the path to the project's own conventions", self.body)
+    def test_layout_exploration_preserves_approved_work_and_repairs(self) -> None:
+        self.assertIn("approved work as the reference", self.body)
+        self.assertIn("isolated repair", self.body)
+        self.assertIn("No cross-project history", self.body)
+        self.assertIn("smallest target width", self.body)
 
-    def test_less_familiar_values_rule_has_no_numbers(self) -> None:
-        self.assertIn("pick at least two axes from the less familiar candidates", self.body)
-
-    def test_frame_shared_interior_varied(self) -> None:
+    def test_frame_shared_and_comparison_layouts_can_repeat(self) -> None:
         self.assertIn("pages share the frame", self.body)
-        self.assertIn("consecutive sections of the same kind change composition", self.body)
+        self.assertIn("Repeat a layout for items people compare", self.body)
 
-    def test_static_before_motion_and_one_mode(self) -> None:
-        self.assertIn("no motion, hover effect, scroll effect, or shader", self.body)
-        self.assertIn("Add motion only after the still layout holds", self.body)
-        self.assertIn("A light page stays light", self.body)
+    def test_still_and_time_based_work_require_distinct_evidence(self) -> None:
+        self.assertIn("test the still layout", self.body)
+        self.assertIn("critical transition", self.body)
+        self.assertIn("reduced-motion path", self.body)
 
     def test_image_rules(self) -> None:
         self.assertIn("Use what exists first", self.body)
@@ -90,8 +87,8 @@ class EditorialLayoutReferenceTests(unittest.TestCase):
         self.assertIn("references/mobile-density-gate.md", self.body)
         self.assertIn("returns to the flow", self.body)
 
-    def test_stylesheet_record(self) -> None:
-        self.assertIn("top of the page's stylesheet", self.body)
+    def test_project_record(self) -> None:
+        self.assertIn("project's existing design record", self.body)
 
     def test_no_frequencies(self) -> None:
         for text in (self.raw, _screen_copy_section()):
@@ -113,8 +110,8 @@ class ScreenCopyReviewTests(unittest.TestCase):
             self.assertIn(phrase, self.section)
         self.assertIn("a stated reason keeps each one", self.section)
 
-    def test_reject_on_sight(self) -> None:
-        self.assertIn("01 / 02 / 03 numbering on content that has no order", self.section)
+    def test_false_sequences_and_unsupported_claims(self) -> None:
+        self.assertIn("numbering implies a false sequence", self.section)
         # The button-label rule is owned by the Interface copy section, not repeated here.
         self.assertNotIn("A button label that does not say what happens", self.section)
         self.assertIn("An outcome number with no source", self.section)

@@ -17,6 +17,8 @@ metadata:
 
 Required: the skill folder (with SKILL.md) or the folder of skills to check, where it will be installed: .agents/skills, .claude/skills, ~/.hermes/skills, or another host root, the hosts that matter, and the model's context window when it is known. Output: omh_skill_eval/v1, a fix list ordered by effect: not_loaded first, then degraded.
 
+For design evaluations, isolate brief families and reverse blinded presentation order. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 ## Why This Exists
 
 `skill-eval` exists because a skill that reads well can still be skipped or cut by the host that loads it: the wrong root, a description past the listing window, a catalog over its budget, a file the agent cannot open. The check is offline and cites the host fact behind each finding, so the fix lands before users do.

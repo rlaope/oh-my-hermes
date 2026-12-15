@@ -42,6 +42,28 @@ class ShowReelSkillTests(unittest.TestCase):
         self.assertIn("SHOW-REEL-TOOLKIT.md", (root / "README.md").read_text(encoding="utf-8"))
         self.assertIn("modified MIT", (root / "docs/SKILL-SOURCES.md").read_text(encoding="utf-8"))
 
+    def test_concept_work_tracks_the_brief_and_still_records_a_single_approved_treatment(self):
+        from omh.skills.skill_record import project, skill_record
+
+        record = skill_record("show-reel")
+        step = next(s for s in record.definition.procedure_steps if s.step_id == "reel_select_concept")
+        check = next(c for c in record.definition.procedure_checks if c.check_id == "reel_concept_check")
+        self.assertIn(check.check_id, step.check_ids)
+        for target in ("hermes", "agent-skills"):
+            with self.subTest(target=target):
+                files = project(record, target)
+                procedure = files["omh-show-reel/references/procedure.md"]
+                guide = files["omh-show-reel/references/storyboard-and-evidence.md"]
+                self.assertIn(step.output_refs[0], guide)
+                for field in check.required_result_fields:
+                    self.assertIn(f"`{field}`", guide)
+                for text in (files["omh-show-reel/SKILL.md"], procedure, guide):
+                    self.assertIn("approved direction", text)
+                    self.assertIn("read-only", text)
+                self.assertIn("independent", step.instruction)
+                self.assertIn("budget", check.instruction)
+                self.assertIn("`rejected_alternatives` empty", guide)
+
     def test_original_end_to_end_method_has_observed_delivery_gates(self):
         definitions = {d.name: d for d in builtin_definitions()}
         self.assertIn("show-reel", definitions)
@@ -52,7 +74,7 @@ class ShowReelSkillTests(unittest.TestCase):
         self.assertEqual(len(d.procedure_steps), 10)
         self.assertEqual(d.expected_outputs[-1], "show_reel_delivery_manifest/v1")
         method = " ".join((*d.opening_steps, *d.quality_bar, *d.safety_rules, *d.final_checklist, *(s.instruction for s in d.procedure_steps)))
-        for marker in ("at least 3", "keep/fix/rebuild", "weakest", "delivery-size", "codec", "color", "filesize", "concept", "source package", "HOLD"):
+        for marker in ("keep/fix/rebuild", "weakest", "delivery-size", "codec", "color", "filesize", "concept", "source package", "HOLD"):
             self.assertIn(marker, method)
         project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertEqual(project["project"]["dependencies"], [])

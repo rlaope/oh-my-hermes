@@ -42,9 +42,9 @@ Write each cut as one row:
 `CUT NN | start-end s - ground; focal event; graphic device; exit transition`
 
 - One new event per cut. If a row needs "and then" twice it is two cuts.
-- Every cut differs in composition from its neighbours: change at least two of
-  ground (light, dark, accent), scale (detail, medium, wide), layout (centred,
-  edge, split, full-bleed) and viewpoint.
+- For contrast cuts, vary two of ground, scale, layout and viewpoint.
+  For continuity cuts, carry the eye to the next action. Match the outgoing
+  landmark's screen position and movement or establish the new axis first.
 - Name the exit transition, and prefer graphic matches that carry one shape
   across the cut (a letter counter becomes an aperture, a ring becomes a target
   lock, a slash becomes the next frame's edge). The kinetic-type device table in

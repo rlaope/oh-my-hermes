@@ -51,6 +51,7 @@ references rather than normal user steps.
 | Browse all generated skills and harness metadata | [Workflow Reference](WORKFLOWS.md) |
 | Find opportunities, tailor truthful applications and track confirmed outcomes | [Career workflow](AI-JOB-SEARCH.md) |
 | Run optional polygon intersection, public biomedical reconciliation or prepared-input docking | [Domain science toolkits](domain-skills/README.md) |
+| Choose visual techniques and compare renders across revisions | [Design studies and matched review](DESIGN-STUDIES.md) |
 | Apply Apple UI design/review/improvement guidance | [Apple Design Guidance](APPLE-DESIGN.md) |
 | Track the external skill sources our skills reconstruct | [Skill Upstream Sources](SKILL-SOURCES.md) |
 | Check whether a skill folder loads in Hermes, Claude Code, Codex and other hosts, offline | [Skill Host-Fit Check](SKILL-EVAL.md) |

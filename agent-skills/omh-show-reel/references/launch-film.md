@@ -4,9 +4,9 @@
 
 Use this opt-in page only after concept selection chooses a 60-120 s launch film
 for a product the team can actually run and capture: a feature or mode release
-shown working in its own UI. A promo or social clip of 15 s or less keeps the
-one-scene rule in `references/craft-design.md` (Short promo clips); an explainer
-keeps its own pacing; a hype teaser built from type alone takes
+shown working in its own UI. The single-stat brand promo recipe lives in
+`references/craft-design.md` (Short promo clips). An explainer keeps its own
+pacing. A hype teaser built from type alone takes
 `references/kinetic-type.md`. Every source, rights, locale, capture and delivery
 contract still applies: each UI shot comes from the product's own renderer or a
 capture at a named revision, and every product fact on screen is cited.

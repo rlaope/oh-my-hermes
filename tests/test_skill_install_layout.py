@@ -156,7 +156,19 @@ class InstalledLayoutTests(unittest.TestCase):
             for template in builtin_skill_reference_templates()
             if template.skill_name == "apple-design"
         }
-        self.assertEqual(len(expected), 6)
+        self.assertEqual(
+            set(expected),
+            {
+                "references/design-study.md",
+                "references/full-contract.md",
+                "references/interaction-engineering.md",
+                "references/materials-and-accessibility.md",
+                "references/platform-foundations.md",
+                "references/product-visual-production.md",
+                "references/review-playbook.md",
+                "references/web-production-libraries.md",
+            },
+        )
 
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
@@ -165,10 +177,16 @@ class InstalledLayoutTests(unittest.TestCase):
             for relative_path, content in expected.items():
                 self.assertEqual((apple_dir / relative_path).read_text(encoding="utf-8"), content)
 
-            missing_reference = apple_dir / "references/web-production-libraries.md"
-            missing_reference.unlink()
+            removed = (
+                "references/design-study.md",
+                "references/interaction-engineering.md",
+                "references/web-production-libraries.md",
+            )
+            for relative_path in removed:
+                (apple_dir / relative_path).unlink()
             install_skill_pack(paths, source="local", source_dir=Path.cwd(), profile="full")
-            self.assertEqual(missing_reference.read_text(encoding="utf-8"), expected["references/web-production-libraries.md"])
+            for relative_path in removed:
+                self.assertEqual((apple_dir / relative_path).read_text(encoding="utf-8"), expected[relative_path])
 
             uninstall_skill_pack(paths, remove_files=True)
             self.assertFalse(apple_dir.exists())

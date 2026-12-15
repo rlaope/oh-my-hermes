@@ -42,7 +42,7 @@ Expected outputs:
 - award_bar_score/v1
 - per-axis scores with named evidence for each axis the chosen body publishes (UI, UX and innovation for CSSDA)
 - the weighted total and its distance from the published threshold
-- the binding constraint: the axis whose gain moves the total most
+- the binding constraint when identifiable, otherwise the competing contributions and uncertainty
 - tradeoff_ledger/v1 when an innovation move costs accessibility or performance budget
 - downstream route: `omh-frontend`, `omh-accessibility-audit`, `omh-visual-qa`, or `omh-design-quality-gate`
 

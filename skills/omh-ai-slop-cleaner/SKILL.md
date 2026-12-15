@@ -17,6 +17,8 @@ metadata:
 
 Required: target smell, or a scoped file list when the user has not named one, current behavior, regression checks. Output: smell inventory naming each finding's category before any edit, small cleanup diff, one pass at a time, before/after verification, closing report: changed files, simplifications, behavior lock, remaining risks.
 
+For UI review, distinguish a harmful default from an intentional brand constraint. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 **Do Not Use When:** The user asks to simplify their own recent changes, a commit, or the staged diff with a reuse, quality, and efficiency pass rather than a behavior-locked removal of existing code; load Hermes' bundled `simplify-code` skill for that instead of this one.
 
 ## Why This Exists

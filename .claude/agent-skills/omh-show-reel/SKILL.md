@@ -13,6 +13,8 @@ metadata:
 
 # Show Reel
 
+Choose a cut or continuous shot by what the viewer needs to follow. Verify the final encode. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `show-reel` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists
@@ -24,11 +26,11 @@ This is an OMH `show-reel` workflow skill, projected for Agent Skills hosts (Cla
 - Pick the lane first. A video from an idea with no product claim, real UI or brand asset on screen takes the idea lane in `## Idea Videos` below; a product, launch, brand or work film, or any product fact on screen, takes the full method.
 - Read `references/brief-and-locales.md` and `references/storyboard-and-evidence.md` before proposing visuals. Recover objective, audience, channel, duration, aspect ratio, fps, size cap, source/brand permissions, and tool availability from supplied context; honor explicit format and duration, ask only for irretrievable hard facts, and label reversible creative assumptions. A shot of a UI that exists is drawn from that product's own renderer output, never a look-alike, and every product fact on screen is copied from its canonical source and cited.
 - Resolve content language from current explicit user/audience/channel instructions, then applicable stable preferences, then user language. Keep reply_language under host persona and separate content_locale, onscreen_text, subtitle_text, pronunciation_text, voice_policy, font_policy, and direction_policy; never replace literal IDs, commands, URLs, or trademarks.
-- For a product, brand or work film, compare at least 3 genuinely distinct concept candidates before selection; record the rubric, winner, rejected alternatives, and per-segment art direction. Read `references/craft-workflow.md` (the full upstream production method), `toolkit/README.md` under the loaded skill directory with a file reader, then `references/renderer-adapter.md` before choosing tools; a missing renderer means HOLD on a requested video, not a completed delivery.
+- Preserve an approved direction during matching or repair. Keep verification read-only. For open work, explore independent concepts only where a choice remains. Honor the brief and budget. Read `references/craft-workflow.md` (the full upstream production method), `toolkit/README.md` under the loaded skill directory with a file reader, then `references/renderer-adapter.md` before choosing tools; a missing renderer means HOLD on a requested video, not a completed delivery.
 - If the reel is captured from a game or simulation instead of authored from static assets, read `references/game-capture.md` before capture and timeline authoring: run the simulate → capture → timeline.json → finish edit pipeline with `timeline.json` as the single source of truth for events, SFX cues and titles, pin and record the source game data version/build, map every gameplay event that needs SFX to a cue in timeline.json (an unmapped event is HOLD), apply the shorts defaults (1080x1920, black letterbox bars, centered white title, fade-in, tuned BGM start offset) only as brief-overridable defaults, and record voice provenance (source clip URL, sha256, excerpt range) for any real voice — never synthesizing an impersonation of a real voice actor or person and labeling timbre-alike or synthetic voice methods honestly in credits, with performer/IP permissions handled in the existing assets-and-rights flow.
 - If the selected concept is kinetic typography for a hype launch or teaser, read `references/kinetic-type.md` before beat-sheet and scene authoring; this opt-in lane never applies to explainers or evidence films.
-- If the selected concept is a 60-120 s launch film of a product the team can run and capture, read `references/launch-film.md` before the act sheet and scene authoring; a promo of 15 s or less keeps the one-scene rule.
-- If the film is a cut-driven sequence written as a shot contract for a builder or a text-to-video generator, or a remake of a supplied reference video, read `references/cut-sheet.md` before writing shots: contract line, subject lock, one row per cut, sound with the rows, measured reference timing, numbered FIX rounds; it does not override the brief, rights or one-scene rule.
+- If the selected concept is a 60-120 s launch film of a product the team can run and capture, read `references/launch-film.md` before the act sheet and scene authoring. Use the single-stat brand promo recipe in `references/craft-design.md` only when the brief fits.
+- If the film is a cut-driven sequence written as a shot contract for a builder or a text-to-video generator, or a remake of a supplied reference video, read `references/cut-sheet.md` before writing shots: contract line, subject lock, one row per cut, sound with the rows, measured reference timing, numbered FIX rounds. The brief, rights and required copy take precedence.
 
 ## Do Not Use When
 
@@ -45,7 +47,7 @@ This is an OMH `show-reel` workflow skill, projected for Agent Skills hosts (Cla
 Good example:
 
 - Prompt: Create a 20-second muted product showcase video for a Japanese audience using these approved screenshots and English brand names.
-- Expected behavior: Verify sources and locale, compare three concepts, direct segments, author motion with available tools, inspect the measured export, and deliver sources with honest gaps.
+- Expected behavior: Verify sources and locale, compare possible openings, direct segments, author motion with available tools, inspect the measured export, and deliver sources with honest gaps.
 - Why: An authored time-based showcase needs one coherent production method, not only an image prompt or critique.
 
 Bad example:
@@ -57,7 +59,7 @@ Bad example:
 ## Completion Checklist
 
 - Brief, source rights, selected concept and per-segment art direction exist; current explicit audience language beats stable preferences and user language, with reply and each content track kept separate.
-- Actual style frames, draft playback, keep/fix/rebuild, weakest-scene revision and delivery-size checks are observed or HOLD; codec/color/filesize, cuts, motion and locale QA are not inferred from file existence.
+- Actual style frames, draft playback, keep/fix/rebuild, weakest-scene review and delivery-size checks are observed or HOLD; codec/color/filesize, cuts, motion and locale QA are not inferred from file existence.
 - Requested video and source package are generated and transferred only when receipts exist; source package is reproducible and rights-cleared, and every missing evidence item remains named.
 
 ## Recovery Notes
@@ -83,8 +85,8 @@ Reasoning demand: `standard`
 
 Quality bar:
 
-- A product, brand or work film requires at least 3 distinct concept candidates, per-segment art direction and source-grounded motion; an idea video selects one concept with recorded assumptions. Never force a fixed palette or visual style, and let an explicit duration, format or audio request override every idea-lane default.
-- Use keep/fix/rebuild critique and a weakest-scene revision budget; reject repeated headline/card/rail grammar, require delivery-size moving evidence and both rebuilt cut boundaries. Technical metrics never fill independent artistic, playback or listening verdicts.
+- Preserve the approved direction for a match or repair. Use independent options for open decisions and record the selection, assumptions and per-segment art direction. Preserve source-grounded motion and explicit duration, format and audio requirements.
+- Use keep/fix/rebuild critique and a weakest-scene revision budget. Require delivery-size moving evidence and check both cut boundaries after a change. Technical metrics never fill independent artistic, playback or listening verdicts.
 - Read `references/assets-and-rights.md`, `references/render-qa-delivery.md` and `references/source-package.md` before export and delivery; missing required evidence keeps HOLD, never fabricated success.
 
 Required inputs:

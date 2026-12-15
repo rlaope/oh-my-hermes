@@ -13,6 +13,8 @@ metadata:
 
 # Decision Prototype
 
+For a visual decision, vary only the mechanism under test and preserve the task. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
+
 This is an OMH `decision-prototype` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

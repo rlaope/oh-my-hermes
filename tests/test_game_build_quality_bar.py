@@ -51,7 +51,7 @@ class ObserveEachChangeTests(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertIn("references/screenshot-loop.md", lines[0])
         self.assertIn("During implementation", lines[0])
-        self.assertIn("a change not looked at is not done", lines[0])
+        self.assertIn("Capture the affected state", lines[0])
 
     def test_the_section_comes_before_the_loop(self) -> None:
         content = _reference(LOOP)
