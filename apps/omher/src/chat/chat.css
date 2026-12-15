@@ -1145,44 +1145,32 @@
 .composer-left {
   flex: 1 1 auto;
 }
-.composer-right {
-  flex: none;
-}
-.composer-model {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.composer-left .mp-wrap {
   min-width: 0;
-  max-width: 240px;
-  height: 26px;
-  padding: 0 8px 0 7px;
-  border-radius: var(--r);
-  color: var(--muted);
-  font-size: 12px;
-  transition:
-    background var(--dur-focus) var(--ease-out-quint),
-    color var(--dur-focus) var(--ease-out-quint);
+  max-width: 100%;
 }
-.composer-model:hover {
+.composer-left .mp {
+  max-width: 100%;
+  opacity: 1;
+}
+.composer-left .mp:hover,
+.composer-left .mp.on {
   background: var(--hover);
   color: var(--ink);
+  opacity: 1;
 }
-.composer-model .cm-mname {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.composer-left .mp-l {
   color: var(--body);
   font-weight: 500;
 }
-.composer-model .cm-meff {
-  flex: none;
-  font-size: 11px;
-  color: var(--quiet);
+.composer-left .mp-d {
+  box-shadow: 0 0 0 1.5px var(--raise);
 }
-.composer-model svg {
+[data-theme="light"] .composer-left .mp-d {
+  box-shadow: 0 0 0 1.5px var(--bg);
+}
+.composer-right {
   flex: none;
-  color: var(--muted);
 }
 .composer textarea {
   flex: 1;

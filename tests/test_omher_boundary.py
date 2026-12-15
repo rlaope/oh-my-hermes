@@ -4960,7 +4960,7 @@ class MidTurnCommands(unittest.TestCase):
     def test_a_threads_model_pick_reaches_that_thread_alone(self) -> None:
         doc = DOC.read_text(encoding="utf-8")
         self.assertIn(
-            "A thread's model picker is its own, in that thread's header: its `chat.set_model` names the thread as "
+            "A thread's model picker is its own, in that thread's composer: its `chat.set_model` names the thread as "
             "`session`, which the bridge takes only for a chat of rule 3, and changes the model or reasoning level of "
             "that one session through Hermes' own `session.mutate` (`model`, `reasoning`); the bot's main chat, its "
             "other threads and its `config.yaml` are not touched, so a new thread still starts on the bot's model.",
