@@ -6,13 +6,19 @@ import abc
 import copy
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
+# `python -m unittest tests.X` does not put tests/ on sys.path the way pytest's `pythonpath` does.
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
+
+from _cli_harness import run_cli  # noqa: E402
+from _local_package import load_local_package  # noqa: E402
 
 load_local_package()
 
@@ -964,6 +970,132 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
         self.assertEqual(local_model_profiles.local_model_profile("deepseek/deepseek-v4.1-flash")["allowed_efforts"], ("low", "high", "xhigh", "max"))
         self.assertFalse(local_model_profiles.local_model_profile("xiaomi/mimo-v2.6-flash")["supports_reasoning_effort"])
         self.assertTrue(local_runtime.is_local_model_id("mimo:v2.6-flash"))
+
+
+class LocalWave4IntegrationTests(unittest.TestCase):
+    """Long-horizon guards, patch recovery and `omh local-setup` wired end to end."""
+
+    LOCAL = {"model": "devstral:24b", "provider": "ollama", "base_url": "http://localhost:11434/v1"}
+    CLOUD = {"model": "claude-opus-5-5", "provider": "anthropic", "base_url": "https://api.anthropic.com/v1"}
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        old = os.environ.pop(local_runtime.LOCAL_MIDDLEWARE_ENV, None)
+        if old is not None:
+            self.addCleanup(os.environ.__setitem__, local_runtime.LOCAL_MIDDLEWARE_ENV, old)
+        for sid in ("wave4-local", "wave4-cloud"):
+            local_middleware.reset_local_session(session_id=sid)
+            self.addCleanup(local_middleware.reset_local_session, session_id=sid)
+
+    def _request(self, session_id: str, target: dict[str, str], messages: list | None = None, *, api_call_count: int = 2):
+        # A pinned temperature/top_p/num_ctx makes every other local rewrite a no-op, so only the guard can change it.
+        request = {
+            "model": target["model"],
+            "temperature": 0.1,
+            "top_p": 0.9,
+            "extra_body": {"options": {"num_ctx": 32_768}},
+            "messages": messages if messages is not None else [{"role": "user", "content": "fix the bug"}],
+        }
+        return local_middleware.local_llm_request_middleware(
+            request=request, api_mode="chat_completions", session_id=session_id,
+            api_call_count=api_call_count, **target,
+        )
+
+    def _tool(self, session_id: str, tool_name: str, args: dict, result: str, status: str = "ok"):
+        return transform_tool_result(
+            tool_name=tool_name, args=args, result=result, session_id=session_id,
+            turn_id="t1", tool_call_id="c1", status=status,
+        )
+
+    def test_patch_mismatch_gets_numbered_snippet_then_fallback_hint_on_local_only(self) -> None:
+        target = self.root / "calc.py"
+        target.write_text("def add(a, b):\n    total = a + b\n    return total\n", encoding="utf-8")
+        args = {"path": str(target), "old_string": "    total = a+b\n    return  total", "new_string": "    return a + b"}
+        miss = json.dumps({"success": False, "error": "Could not find a match for old_string in the file"})
+
+        self.assertIsNone(self._request("wave4-local", self.LOCAL))
+        self.assertTrue(local_middleware.is_local_session_active("wave4-local"))
+        first = self._tool("wave4-local", "patch", args, miss, status="error")
+        self.assertIsInstance(first, str)
+        self.assertTrue(first.startswith(miss))
+        self.assertIn("[OMH local patch recovery]", first)
+        self.assertIn("2|    total = a + b", first)
+        self.assertNotIn("read_file(", first)
+        second = self._tool("wave4-local", "patch", args, miss, status="error")
+        self.assertIn("read_file(", second)
+        self.assertIn("write_file", second)
+
+        # Cloud session: the same mismatch is left to the other passes, with no recovery appendix.
+        self.assertIsNone(self._request("wave4-cloud", self.CLOUD))
+        self.assertFalse(local_middleware.is_local_session_active("wave4-cloud"))
+        cloud = self._tool("wave4-cloud", "patch", args, miss, status="error")
+        self.assertNotIn("[OMH local patch recovery]", cloud or miss)
+
+    def test_repeat_loop_and_false_completion_guards_fire_on_local_only(self) -> None:
+        from omh.plugin_bundle.omh.hooks.result_transforms import transform_llm_output
+        from omh.plugin_bundle.omh.local_long_horizon import GUARD_PREFIX
+
+        for sid, target in (("wave4-local", self.LOCAL), ("wave4-cloud", self.CLOUD)):
+            self._request(sid, target)
+            for _ in range(3):
+                self._tool(sid, "read_file", {"path": "src/app.py"}, json.dumps({"content": "1|x = 1"}))
+
+        # Repeat loop: the next local request carries one guard note at the tail; the system prefix is untouched.
+        system = {"role": "system", "content": "stable system prompt"}
+        local = self._request("wave4-local", self.LOCAL, [system, {"role": "tool", "content": "1|x = 1"}])
+        self.assertIsNotNone(local)
+        messages = local["request"]["messages"]  # type: ignore[index]
+        self.assertEqual(messages[0], system)
+        self.assertIn(GUARD_PREFIX, messages[-1]["content"])
+        self.assertIn("read_file", messages[-1]["content"])
+        self.assertIsNone(self._request("wave4-cloud", self.CLOUD, [system, {"role": "tool", "content": "1|x = 1"}]))
+
+        # A failed test run, then a reply claiming success, gets the corrective notice appended.
+        failed = json.dumps({"output": "FAILED tests/test_app.py::test_add\n1 failed in 0.1s", "exit_code": 1})
+        for sid in ("wave4-local", "wave4-cloud"):
+            self._tool(sid, "terminal", {"command": "python -m pytest -q"}, failed, status="error")
+        claim = "All tests pass, the fix is done."
+        local_reply = transform_llm_output(response_text=claim, session_id="wave4-local", turn_id="t1", platform="cli")
+        self.assertIsInstance(local_reply, str)
+        self.assertTrue(local_reply.startswith(claim))
+        self.assertIn(f"{GUARD_PREFIX} Completion is not verified", local_reply)
+        cloud_reply = transform_llm_output(response_text=claim, session_id="wave4-cloud", turn_id="t1", platform="cli")
+        self.assertNotIn(GUARD_PREFIX, cloud_reply or claim)
+
+        # Session teardown drops every piece of local guard state.
+        local_middleware.reset_local_session(session_id="wave4-local")
+        self.assertFalse(local_middleware.is_local_session_active("wave4-local"))
+
+    def test_healthy_local_session_request_is_unchanged(self) -> None:
+        self.assertIsNone(self._request("wave4-local", self.LOCAL))
+        self.assertTrue(local_middleware.is_local_session_active("wave4-local"))
+
+    def test_local_setup_dry_run_json_dispatches_through_both_parsers(self) -> None:
+        from omh.commands import local_setup
+        from omh.commands.fast_dispatch import registrar_for
+
+        self.assertEqual(registrar_for(["local-setup", "--dry-run", "--json"]).__name__, "_add_local_setup_commands")
+
+        def fake_http(url: str, timeout_s: float, payload: dict | None = None):
+            if url == local_setup.DEFAULT_LOCAL_ENDPOINTS["ollama"]:
+                return {"models": [{"name": "qwen4:35b-a3b", "details": {"parameter_size": "35B"}}]}
+            if payload is not None:
+                return {"parameters": "num_ctx 65536"}
+            raise ConnectionRefusedError("refused")
+
+        omh_home, hermes_home = self.root / "omh", self.root / "hermes"
+        hermes_home.mkdir()
+        argv = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "local-setup", "--dry-run", "--json"]
+        with mock.patch.object(local_setup, "_default_http_get", fake_http):
+            code, stdout, stderr = run_cli(argv)
+        self.assertEqual(code, 0, stderr)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["mode"], "dry_run")
+        self.assertIsNone(payload["applied"])
+        self.assertEqual(payload["plan"]["preset"], "local-only")
+        self.assertFalse(omh_home.exists() and any(omh_home.rglob("*")))
 
 
 if __name__ == "__main__":

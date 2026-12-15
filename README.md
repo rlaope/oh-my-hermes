@@ -62,6 +62,11 @@ omh setup
   Aliases, re-exports and shadowed names are renamed by meaning, not by matching text.<br>
   Off by default; enable `lsp_tools` in the OMH plugin settings.
 
+- **Tuned for local models.**<br>
+  `omh local-setup` finds Ollama, llama.cpp, LM Studio or vLLM/MLX on your machine, checks `num_ctx`, and picks a `local-only` or `hybrid-saver` preset.<br>
+  On local sessions OMH recovers leaked tool calls, breaks repeat loops, flags "done" right after a failed test, and shows the closest lines when a patch misses.<br>
+  Measured across 12 open-weight models; [see the local model guide](docs/LOCAL-MODELS.md).
+
 - **Long-term memory you can trust.**<br>
   Nothing is remembered silently: each candidate is kept, refused or deferred with a written reason.<br>
   The next session gets a recall pack ranked for its task and cut to a token budget.<br>
@@ -209,6 +214,13 @@ omh doctor
 omh model
 # To onboard a new model family, use this skill in Hermes:
 /omh-model-setup
+```
+
+```sh
+# Running a local model? Find the runtime and preview the local preset (writes nothing):
+omh local-setup
+# Apply it (writes only OMH's model chains and plugin settings):
+omh local-setup --apply
 ```
 
 **Homebrew:**

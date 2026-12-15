@@ -587,6 +587,9 @@ def _calibration_family(model: str) -> str:
         ("glm4-", "glm"),
         ("glm5-", "glm"),
         ("nemotron-", "nemotron"),
+        # Xiaomi MiMo: a local-main block only (main_calibration); with no
+        # family table entry it still resolves to generic below.
+        ("mimo-", "mimo"),
     ):
         if key.startswith(prefix):
             return family

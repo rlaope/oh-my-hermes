@@ -149,6 +149,10 @@ and evidence obvious to a reviewer reading the PR without the chat history.
     network integration.
   - **The OMH TUI's update notice** (`src/tui/update_notice.py`), a scoped
     network integration.
+  - **`omh local-setup`'s runtime probe** (`src/commands/local_runtime_probe.py`),
+    a scoped loopback-only network integration: plain HTTP to 127.0.0.1,
+    localhost or ::1 only, redirects refused, proxies off, 256 KB reply cap,
+    short timeout; imported only by `src/commands/local_setup.py`.
   - **Show-reel provider scripts**, the **Channel watch collector**, the
     **PR watch monitor and event guard**, and the **monitor-recipe scripts**
     (`api_watch.py`, `google_watch.py`, `vault_watch.py`): inert package data

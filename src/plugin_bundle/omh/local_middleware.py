@@ -32,12 +32,80 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import Any, Final
 
+from .local_long_horizon import build_long_horizon_guidance, reset_session
 from .local_model_profiles import DEFAULT_LOCAL_MIN_CTX, local_model_profile
+from .local_patch_recovery import reset_patch_recovery
 from .local_runtime import read_local_runtime_posture
+
+# Sessions whose latest `llm_request` passed `_middleware_active`. Tool-result and
+# reply hooks get no model/provider, so they gate on this set: a dict lookup and
+# nothing else for every non-local session.
+_ACTIVE_SESSIONS_MAX: Final = 256
+_active_sessions: OrderedDict[str, None] = OrderedDict()
+_active_lock = threading.Lock()
+
+
+def _mark_session(session_id: str, active: bool) -> None:
+    if not session_id:
+        return
+    with _active_lock:
+        if active:
+            _active_sessions.pop(session_id, None)
+            _active_sessions[session_id] = None
+            while len(_active_sessions) > _ACTIVE_SESSIONS_MAX:
+                _active_sessions.popitem(last=False)
+        else:
+            _active_sessions.pop(session_id, None)
+
+
+def is_local_session_active(session_id: Any) -> bool:
+    """True when this session's latest LLM request ran with local middleware active."""
+    sid = str(session_id or "")
+    return bool(sid) and sid in _active_sessions
+
+
+def reset_local_session(**kwargs: Any) -> None:
+    """``on_session_finalize`` / ``on_session_reset``: drop one session's local guard state."""
+    sid = str(kwargs.get("session_id") or "")
+    if not sid:
+        return
+    _mark_session(sid, False)
+    reset_session(sid)
+    reset_patch_recovery(sid)
+
+
+def _message_chars(messages: list[Any]) -> int:
+    total = 0
+    for message in messages:
+        if not isinstance(message, Mapping):
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            total += len(content)
+        elif content is not None:
+            total += len(json.dumps(content, ensure_ascii=False, default=str))
+        if message.get("tool_calls"):
+            total += len(json.dumps(message.get("tool_calls"), ensure_ascii=False, default=str))
+    return total
+
+
+def _append_guidance(messages: list[Any], guidance: str) -> list[Any]:
+    """Append ``guidance`` at the tail so the cached prompt prefix stays byte-identical."""
+    updated = list(messages)
+    last = updated[-1] if updated else None
+    if isinstance(last, Mapping) and last.get("role") in {"user", "tool"} and isinstance(last.get("content"), str):
+        tail = dict(last)
+        tail["content"] = f"{last['content']}\n\n{guidance}"
+        updated[-1] = tail
+    else:
+        updated.append({"role": "user", "content": guidance})
+    return updated
 
 _THINK_CLOSED_RE: Final = re.compile(
     r"(?:<think>.*?</think>|<\|thought\|>.*?<\|thought\|>|<\|thought>.*?<thought\|>)",
@@ -197,6 +265,8 @@ def local_llm_request_middleware(
         provider=eff_provider,
         base_url=eff_base_url,
     )
+    session_id = str(_kwargs.get("session_id") or "")
+    _mark_session(session_id, active)
     if not active:
         return None
 
@@ -287,6 +357,25 @@ def local_llm_request_middleware(
                 extra["options"] = options
                 updated["extra_body"] = extra
                 changes.append(f"ollama_num_ctx:{target_ctx}")
+
+    # 5. Long-horizon guards (repeat loop, failed tests, >75% context). None for a healthy
+    #    session, so the request stays byte-identical and the prompt cache is untouched.
+    messages = updated.get("messages")
+    if session_id and isinstance(messages, list):
+        context_limit = posture.get("context_length")
+        if not isinstance(context_limit, int) or context_limit <= 0:
+            context_limit = int(profile.get("min_recommended_ctx") or DEFAULT_LOCAL_MIN_CTX)
+        api_call_count = _kwargs.get("api_call_count")
+        guidance = build_long_horizon_guidance(
+            session_id,
+            estimated_prompt_chars=_message_chars(messages),
+            context_limit_tokens=context_limit,
+            # First request of a turn: a loop recorded in an earlier turn is stale.
+            turn_calls=0 if isinstance(api_call_count, int) and api_call_count <= 1 else None,
+        )
+        if guidance:
+            updated["messages"] = _append_guidance(messages, guidance)
+            changes.append("long_horizon_guard")
 
     if not changes:
         return None

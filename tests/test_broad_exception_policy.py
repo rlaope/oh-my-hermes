@@ -573,6 +573,16 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "or stop a switch from main. Neither path falls back to the `main` archive.",
     ),
     ClassifiedSite(
+        "src/commands/local_setup.py",
+        "_safe_call",
+        INTENTIONAL,
+        "`omh local-setup` probes four loopback runtime ports through the loopback bridge. A non-HTTP "
+        "listener on one of them (an SSH banner on :8080) raises an http.client error this module may "
+        "not import, alongside OSError and ValueError. The handler turns any failure into that engine's "
+        "`unreachable` row naming the exception class, so the other engines' models and the JSON plan "
+        "still come out. It is never relabeled as a discovered model or an empty healthy engine.",
+    ),
+    ClassifiedSite(
         "src/commands/docs.py",
         "cmd_docs_skill_lint",
         INTENTIONAL,
@@ -1254,8 +1264,10 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # `_resolve_profile_omh_home`, `_append_skill_telemetry_jsonl`, `_emit_kanban_event` (2 handlers),
 # `_safe_default_hermes_home`, `_deliver_warm_review`, `maybe_run_warm_reviewer`,
 # `_resolve_workspace_root` (2 handlers), `emit_session_update`, `post_omh_card`, and `_rpc_dag_state`.
-EXPECTED_HANDLER_COUNT = 135
-EXPECTED_ANCHOR_COUNT = 122
+# 135 -> 136 / 122 -> 123: `local_setup._safe_call`, the `omh local-setup` runtime probe (a non-HTTP
+# listener's http.client error is that engine's `unreachable` row, never a crash that drops the others).
+EXPECTED_HANDLER_COUNT = 136
+EXPECTED_ANCHOR_COUNT = 123
 
 
 class DerivedSite(NamedTuple):

@@ -43,10 +43,44 @@ or `plugins.entries.omh.settings.local_profile`):
    symbol rename and reference lookup, which produced the largest measured lift
    on weaker local coders (`qwen3-coder-30b`: 1/3 -> 3/3) and cut cost/latency
    by 41% on `gemma-4-26b-a4b-it`.
+5. **Long-horizon guards (`local_long_horizon.py`):** a short `[OMH local guard]`
+   note is appended at the tail of the next request (the cached prompt prefix
+   is left byte-identical, and a healthy session gets nothing) when the model
+   repeats the same tool call with identical arguments 3+ times, when the last
+   test run failed, or when the estimated prompt passes 75% of the context
+   window. A final reply that claims completion after a failed test run, with
+   no passing re-run since, gets a corrective notice appended.
+6. **Patch mismatch recovery (`local_patch_recovery.py`):** when a `patch`
+   call's `old_string` does not match, the result keeps the host error and
+   gains the closest region of the file on disk as `LINE|CONTENT` lines. From
+   the 2nd consecutive mismatch on the same file it also names a
+   `read_file(path, offset, limit)` call or a `write_file` fallback.
+
+Items 5 and 6 run only in sessions whose LLM request passed the local
+middleware gate (`local_middleware` `auto` + local detection, or `on`); cloud
+sessions skip them with a single set lookup. Their state is dropped on
+`on_session_finalize` / `on_session_reset`.
 
 ## Quick Setup (Operator / Local Presets)
 
-Pick one of two operating modes:
+The fastest path is `omh local-setup`. It probes Ollama (`:11434`), llama.cpp
+(`:8080`), LM Studio (`:1234`) and vLLM/MLX (`:8000`), checks each Ollama
+model's `num_ctx` against the family's recommended context, and recommends
+`local-only` (strongest discovered model ≥20B) or `hybrid-saver`:
+
+```bash
+omh local-setup                 # dry run (default): print the plan, write nothing
+omh local-setup --json          # same plan as machine-readable JSON
+omh local-setup --apply         # write model-chains.json + OMH local plugin settings
+omh local-setup --preset hybrid-saver --model qwen4:35b-a3b --apply
+```
+
+`--dry-run` and `--apply` are mutually exclusive. `--apply` never writes
+Hermes `model.*` keys; it prints the `hermes config set ...` lines for you to
+run. Exit codes: 0 success or dry run, 1 `--apply` with no models found,
+2 unknown `--model` or a refused config write.
+
+Or pick one of two operating modes by hand:
 
 - **100% Local (`local-only`, $0 API cost):**
 
@@ -104,6 +138,21 @@ GGUF/MLX builds may differ slightly from hosted BF16/FP8 weights.
 | `deepseek-v4.1-flash` | MoE | 8/9 baseline | Low-cost general coding lane |
 | `xiaomi/mimo-v2.6-flash` | 15B / 309B MoE | 8/9 baseline, 63.5K median tokens | Low-token open-weight worker |
 | `glm-5.3-flash` | 18B / 320B MoE | 8/12 (66.7%) baseline -> **11/12 (91.7%)** with updated calibration (`invalid_final_json` 3 -> 0, 49.7K median tokens) | Ultra-lean token budget lane |
+
+### Local-main calibration A/B (2026-12-15, Nous Portal)
+
+One seed, six tasks per model (three for `nemotron-3-super`), control vs.
+candidate with request dumps confirming the candidate text was injected:
+
+| Model | Control | Candidate | Outcome |
+| --- | --- | --- | --- |
+| `deepseek-v4.1-flash` (high) | 6/6 | 6/6 | Answer-format rule kept (non-regression) |
+| `mimo-v2.6-flash` (high) | 6/6 | 6/6 (median tokens 66453.5 -> 62292, wall 68.5s -> 63.8s) | Answer-format rule + `mimo-` family match kept (non-regression) |
+| `nemotron-3-nano` (high) | 5/6 | 5/6 (fails E-REFERENCES `invalid_final_json`) | Rule not applied (no measured gain) |
+| `nemotron-3-super` (medium) | 2/3 | 2/3 (fails E-REFERENCES `invalid_final_json`) | Rule not applied (no measured gain) |
+
+This is a non-regression result, not evidence of improvement; full table in
+[MODEL_OPTI.md](../MODEL_OPTI.md#measured-open-weight-local-main-calibration-ab-2026-12-15-nous-portal).
 
 ## Verified Serving Recipes (vLLM / llama.cpp / Ollama)
 
