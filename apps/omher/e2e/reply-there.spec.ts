@@ -1,6 +1,7 @@
 // "Reply there": a row in the side panel's "Where Kami is" puts a thread reference in the composer; the bot gets it as context in an
 // ordinary turn and posts with its own tools. omher itself never writes to Slack or Discord.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -87,6 +88,7 @@ async function open(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await expect(page.getByTestId("details-panel").getByTestId("where-row")).toHaveCount(4);
 }
 /** The panel row for one of the bot's sessions elsewhere. */

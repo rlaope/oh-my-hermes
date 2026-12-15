@@ -125,6 +125,9 @@ test("shortcuts: Mod+2 opens the second bot, Mod+K searches, Mod+. toggles Detai
 
   const details = page.getByTestId("details");
   await page.keyboard.press(`${key}+.`);
+  await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "overview");
+  await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBe(288);
+  await page.getByTestId("overview-details").click();
   await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBe(300);
   await page.keyboard.press(`${key}+.`);
   await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBeLessThan(2);
@@ -214,6 +217,9 @@ test("at 900px the header fits: the name ellipsizes, the model gives way, the pa
   const timelineBefore = await page.getByTestId("timeline").evaluate((e) => e.getBoundingClientRect().width);
   await page.getByTestId("who").click();
   await expect(page.getByTestId("details")).toHaveAttribute("aria-hidden", "false");
+  if ((await page.getByTestId("details-panel").getAttribute("data-mode")) === "overview") {
+    await page.getByTestId("overview-details").click();
+  }
   // the panel slides in: measure once two reads 80 ms apart agree and it is on screen (a fixed wait raced the slide)
   await expect
     .poll(async () => {
@@ -258,5 +264,8 @@ test("a short bot name keeps its natural width; at 1280 the panel still sits bes
   expect(who).toBeLessThan(120);
   await page.getByTestId("who").click();
   await expect(page.getByTestId("details")).toHaveAttribute("aria-hidden", "false");
+  if ((await page.getByTestId("details-panel").getAttribute("data-mode")) === "overview") {
+    await page.getByTestId("overview-details").click();
+  }
   expect(await page.getByTestId("details").evaluate((e) => getComputedStyle(e).position)).not.toBe("absolute");
 });

@@ -6,6 +6,7 @@
 //    key (no pointer position) opens it under the row, not at the window's top-left;
 // 5. the handover card opened from a Worktrees row gives the keyboard back to that row when it closes.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -114,6 +115,7 @@ test("row menu: Escape and a pick return focus to the bot's ⋯; the ContextMenu
 test("a Worktrees row's handover card gives focus back to the row on Escape", async ({ page }) => {
   await open(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-worktrees").click();
   const tree = page.getByTestId("panel-tree").first();
   await expect(tree).toBeVisible();

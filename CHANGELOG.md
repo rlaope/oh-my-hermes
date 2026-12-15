@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: Antigravity-style standalone floating Overview window that FLIP-morphs into the docked Details sidebar.**
+  Opening Details now starts as a clean, standalone floating Overview window at the top-right without shrinking the chat column (showing Review, Files, Terminal, Plugins, Needs you when waiting, Pull Requests, Subagents, Background Tasks, Artifacts, tools under a `⋮` menu, and a bottom `Details ›` entry). Clicking `Details ›` or any tool row FLIP-morphs the same panel container smoothly into the full-height docked right sidebar (respecting `prefers-reduced-motion`, preserving docked state across reloads and bot switches, keeping zero nested card boxes or repeated horizontal dividers inside the sidebar, and aligning inline tool cards cleanly inside the drawer). A back chevron (`‹`) on the tab row morphs back to the floating Overview window, and `Escape` closes it.
 - **omher Rooms file attachments (#3620 by @sugisakiyome).** Drop files onto an existing room or
   paste them into its message box to stage them alongside the draft. They use the same limits as the
   file picker. Switching rooms keeps unfinished uploads out of the next room's draft.

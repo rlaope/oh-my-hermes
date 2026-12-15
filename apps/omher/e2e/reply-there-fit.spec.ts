@@ -4,6 +4,7 @@
 // with a wider font than macOS sets (Windows' Malgun Gothic, Yu Gothic UI and Microsoft YaHei UI run wider), the
 // button must stay one line, opaque, and clear of every visible text box in its row.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,6 +51,7 @@ async function open(page: Page, lang: string, theme: "light" | "dark", wide = fa
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   if (wide) await page.addStyleTag({ content: WIDE_FONT });
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await expect(page.getByTestId("details-panel").getByTestId("where-row")).toHaveCount(4);
 }
 

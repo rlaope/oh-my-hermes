@@ -1,5 +1,6 @@
 // Elsewhere: header places chip, away lines that link to their thread, Details panel (where + routines).
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,6 +62,9 @@ test("header chip counts the other places and toggles the panel", async ({ page 
 
   const details = page.getByTestId("details");
   await chip.click();
+  await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "overview");
+  await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBe(288);
+  await page.getByTestId("overview-details").click();
   await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBe(300);
   await expect(chip).toHaveAttribute("aria-expanded", "true");
   await chip.click();
@@ -89,6 +93,7 @@ test("other places stay out of the chat: the timeline has no away line, the pane
   await expect(page.getByTestId("places")).toHaveText("3 other places");
   await expect(page.getByTestId("timeline").getByTestId("away")).toHaveCount(0);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   const slack = page.getByTestId("details-panel").locator("[data-testid=where-row][data-session=slack-og-dev-502]");
   await expect(slack).toContainText("Slack #og-dev");
   await slack.locator("a.ew-ss").click();
@@ -101,6 +106,7 @@ test("other places stay out of the chat: the timeline has no away line, the pane
 test("Details panel: identity, where the bot is, note, routines", async ({ page }) => {
   await open(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   const panel = page.getByTestId("details-panel");
   await expect(panel).toBeVisible();
   await expect(panel).toContainText("Hermes profile · kami");
@@ -146,6 +152,7 @@ test("Details panel: identity, where the bot is, note, routines", async ({ page 
 test("elsewhere.update re-fetches the list; no request names another session", async ({ page }) => {
   await open(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await expect(page.getByTestId("where-row")).toHaveCount(4);
   const listed = (await calls()).filter((c) => c.op === "elsewhere.list").length;
   await mock("mock.emit", { events: [{ event: "elsewhere.update", bot: "kami" }] });
@@ -187,12 +194,13 @@ test("panel shows the 6 latest sessions, running first, and Show all for the res
   });
   await open(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   const panel = page.getByTestId("details-panel");
   const rows = panel.getByTestId("where-row");
   await expect(rows).toHaveCount(7); // This chat + 6
   await expect(rows.nth(1)).toContainText(/working/); // running first
-  // Overview leads the Details tab; Routines sits directly below the capped 6-session list
-  await expect(panel.getByTestId("details-overview")).toBeInViewport();
+  // Docked Details sidebar renders the capped 6-session list and Routines directly without a nested Overview card
+  await expect(panel.getByTestId("where-sec")).toBeInViewport();
   await expect(panel.getByTestId("routines-sec")).toBeVisible();
   await panel.getByTestId("where-more").click();
   await expect(rows).toHaveCount(10);
@@ -204,6 +212,7 @@ test("screenshots: dark and light with the panel open", async ({ page }) => {
   await page.addInitScript(() => localStorage.removeItem("omher.theme"));
   await open(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await expect(page.getByTestId("routine-row")).toHaveCount(2);
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(SHOTS, "elsewhere-dark.png") });

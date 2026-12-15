@@ -2,6 +2,7 @@
 // refresh, and a refresh with data already on screen never flashes "Loadingâ€¦" or an empty list.
 // Every case here failed on a5ee635a7 (the base of the omher work-status PR).
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mock } from "./term-find-helpers";
 import { motionDone } from "./motion";
 
@@ -154,6 +155,7 @@ test("a run node's open chat keeps its rows when the node finishes (no Loadingâ€
   await page.setViewportSize({ width: 1440, height: 900 });
   await openKami(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await motionDone(page);
   await page.getByTestId("panel-tab-runs").click();
   const box = page.getByTestId("run-graph-box");

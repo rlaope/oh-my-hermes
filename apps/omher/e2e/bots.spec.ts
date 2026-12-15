@@ -1,5 +1,6 @@
 // Bots: rename, change the picture, and look through every bot (Settings → All bots / bot page).
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -174,6 +175,7 @@ test("All bots: a card per bot with status, model and places; search filters; a 
 test("Details panel Edit opens that bot's page", async ({ page }) => {
   await open(page);
   await page.getByTestId("who").click();
+  await dockPanel(page);
   await page.getByTestId("details-edit").click();
   await expect(page.getByTestId("settings-view")).toBeVisible();
   await expect(page.getByTestId("bot-name")).toHaveText("Kami");

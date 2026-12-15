@@ -1,5 +1,6 @@
 // Model picker: search field (focused on open, compact matching, Up/Down/Enter, Esc) and vendor chips.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -149,6 +150,7 @@ test("long model id ellipsizes and stays inside the header at 900x700 with the p
   const openPanel = async () => {
     if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("who").click();
     await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+    await dockPanel(page);
   };
   const check = async (id: string, shown = id) => {
     await openPanel();

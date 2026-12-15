@@ -4,6 +4,7 @@
 // dialog, no second header. Set OMHER_SHOTS=<dir> to also write the panelmax-*.png shots.
 import { expect, test, type Page } from "@playwright/test";
 import { motionDone } from "./motion";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -49,6 +50,7 @@ async function openPanel(page: Page, tab: "details" | "runs" | "terminal" = "run
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+  await dockPanel(page);
   // the tabs slide in with the panel: a press on one still moving can be released off it
   await motionDone(page);
   await page.getByTestId(`panel-tab-${tab}`).click();
@@ -218,6 +220,7 @@ async function maxForRound(page: Page) {
   await expect(page.getByTestId("model-pop")).toBeHidden();
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+  await dockPanel(page);
   await motionDone(page);
   await page.getByTestId("panel-tab-runs").click();
   if (!(await isMaxed(page))) await page.getByTestId("panel-max").click();
