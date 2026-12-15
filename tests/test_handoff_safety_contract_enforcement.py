@@ -2461,6 +2461,28 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "on stock Hermes. Read-only local ancestry query, not the forbidden `merge` verb; names no "
         "remote, writes nothing, and OMH never merges branches itself"
     ),
+    ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("rev-parse",)): (
+        "`git rev-parse --is-inside-work-tree` / `--show-toplevel` in the Kanban DAG observed-criteria "
+        "evidence binder, run through `run_verification_command`: finds whether the probed workspace is "
+        "a git checkout and where its root is. Read-only, local, names no remote"
+    ),
+    ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("rev-parse", "HEAD")): (
+        "`git rev-parse HEAD` in the Kanban DAG evidence binder: reads the commit the observed test "
+        "result is bound to. Read-only local object lookup, names no remote"
+    ),
+    ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("diff",)): (
+        "`git diff [--cached] --binary --no-ext-diff --no-textconv` in the Kanban DAG evidence binder: "
+        "hashes staged and unstaged changes so a test result is bound to the exact tree it ran on. "
+        "Read-only, external diff and textconv drivers disabled, names no remote"
+    ),
+    ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("ls-files",)): (
+        "`git ls-files --others --exclude-standard` in the Kanban DAG evidence binder: lists untracked "
+        "files to include in the tree digest. Read-only index/worktree listing, names no remote"
+    ),
+    ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("status",)): (
+        "`git status --porcelain` in the Kanban DAG evidence binder: reuses a lifecycle receipt only "
+        "when the worktree is clean. Read-only status check, names no remote, writes nothing"
+    ),
 }
 
 # The executed forge invocations in `src/`. None is repository authority:
