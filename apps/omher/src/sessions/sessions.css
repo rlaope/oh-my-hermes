@@ -1212,81 +1212,81 @@ body.split-dragging .xterm {
 .ss-restart:hover {
   color: var(--ink);
 }
-/* Paused terminal: prominent centered floating resume card + click anywhere to resume */
-.ss-idle.is-paused {
-  position: relative;
-  cursor: pointer;
-}
+/* A normal footer keeps the last lines of restored output clear of the action. */
 .ss-idle.is-paused:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.ss-paused-card {
-  position: absolute;
-  left: 50%;
-  top: 66%;
-  transform: translate(-50%, -50%);
-  z-index: 4;
-  width: min(360px, calc(100% - 32px));
-  padding: 20px 24px 18px;
-  border-radius: 14px;
-  border: 1px solid var(--line-strong);
-  background: color-mix(in srgb, var(--pop) 94%, transparent);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.48);
+.ss-paused {
+  flex: none;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  text-align: center;
-  gap: 8px;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--muted);
 }
-[data-theme="light"] .ss-paused-card {
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+.ss-idle .ss-paused {
+  cursor: pointer;
+}
+.ss-chat:not(.ss-idle) > .ss-paused {
+  width: min(var(--thread-w), calc(100% - 32px));
+  margin-inline: auto;
+  padding-inline: 0;
+}
+.ss-paused-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .ss-paused-title {
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 20px;
-  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.ss-paused-sub,
+.ss-paused-title svg {
+  flex: none;
+}
 .ss-paused-prog {
-  font-size: 12px;
-  line-height: 17px;
-  color: var(--muted);
-  max-width: 100%;
+  color: var(--body);
+}
+.ss-paused-sub {
+  flex-basis: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .ss-resume-btn {
-  margin-top: 6px;
-  height: 36px;
-  padding: 0 24px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--accent-fill);
-  color: var(--on-accent);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  background: var(--raise2);
   font: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: 550;
   cursor: pointer;
-  transition: filter 0.12s, transform 0.1s;
+}
+.ss-resume-btn svg {
+  color: var(--muted);
 }
 .ss-resume-btn:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  border-color: var(--line-strong);
+  background: var(--hover);
 }
-.ss-resume-btn:active {
-  transform: scale(0.98);
-}
-[data-palette="hermes"] .ss-resume-btn {
-  background: var(--a1);
-}
-.ss-paused-hint {
-  font-size: 11.5px;
-  line-height: 16px;
-  color: var(--quiet);
+.ss-resume-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 /* an approval or question waits: amber, the app's "needs attention" colour (never the brand gradient) */
 :root {

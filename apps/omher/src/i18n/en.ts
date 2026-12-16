@@ -171,7 +171,6 @@ export const en = {
   "resume.paused": "Paused when omher restarted",
   "resume.pausedShort": "Paused",
   "resume.resume": "Resume",
-  "resume.clickAnywhere": "Click anywhere or press Enter to resume",
   "resume.program": "Resume runs {program} again",
   "resume.programTip": "A program in this terminal asked to be started again after omher restarts. Resume opens your shell in its folder and runs {program} there, once, with the arguments it gave (never read as shell commands). Not available on Windows.",
 

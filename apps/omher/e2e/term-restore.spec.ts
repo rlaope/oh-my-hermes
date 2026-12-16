@@ -110,7 +110,7 @@ async function holds(page: Page, id: string, conv: string) {
   await page.evaluate(([p, c]) => void (((window as unknown as { __omherMockCodexOwn?: Record<number, string> }).__omherMockCodexOwn ??= {})[p as number] = c as string), [pty, conv] as const);
 }
 /** What the page asked the shell about its Codex terminals' conversations. */
-const asks = (page: Page) => page.evaluate(() => ((window as unknown as { __omherPastReads?: { op: string; pty?: number }[] }).__omherPastReads ?? []).filter((r) => r.op === "own"));
+const asks = (page: Page) => page.evaluate(() => ((window as unknown as { __omherPastReads?: { op: string; agent: string; pty?: number }[] }).__omherPastReads ?? []).filter((r) => r.op === "own"));
 const conv = async (page: Page, id: string) => (await saved(page))?.sessions?.find((s: { id: string }) => s.id === id)?.agentSession;
 async function closeRow(page: Page, id: string) {
   const card = page.getByTestId(`session-${id}`);
@@ -403,7 +403,7 @@ test("a Copilot CLI terminal opens the same --session-id again after a restart, 
   expect((await starts(page))[0].resume).toBeUndefined();
 });
 
-test("an agent whose conversation omher can neither give nor learn (oh-my-pi) still comes back paused and starts only on Resume", async ({ page }) => {
+test("oh-my-pi comes back paused and Enter on the focused pane resumes it once", async ({ page }) => {
   await open(page);
   const id = await newTerm(page, "omp");
   expect((await starts(page))[0].sessionId).toBeUndefined();
@@ -413,34 +413,45 @@ test("an agent whose conversation omher can neither give nor learn (oh-my-pi) st
   await expect(page.getByTestId("session-paused")).toBeVisible();
   await page.waitForTimeout(300);
   expect(await starts(page)).toEqual([]);
+  await page.getByTestId("session-idle").press("Enter");
+  await expect(screen(page)).toContainText("(mock)");
+  await expect(page.getByTestId("session-paused")).toHaveCount(0);
+  expect(await starts(page)).toEqual([expect.objectContaining({ agent: "omp", cwd: FOLDER })]);
 });
 
-test("a paused terminal shows what it showed before the restart, dimmed under the divider, and starts nothing", async ({ page }) => {
+test("a paused terminal keeps dimmed history readable above Resume and starts nothing until asked", async ({ page }) => {
   await open(page);
   const id = await newTerm(page, "omp");
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   await expect.poll(async () => (await calls(page)).some((c) => c.op === "history.save" && c.key === id && !!c.data?.includes("(mock)"))).toBe(true);
   await page.reload();
   await page.getByTestId(`session-${id}`).locator(".ss-open").click();
-  await expect(page.getByTestId("session-paused")).toBeVisible();
-  const kept = page.getByTestId("session-paused-history").locator(".xterm-rows");
+  const footer = page.getByTestId("session-paused");
+  const scrollback = page.getByTestId("session-paused-history");
+  const kept = scrollback.locator(".xterm-rows");
   await expect(kept).toContainText("(mock)");
   await expect(kept).toContainText(/--- restored .+ ---/);
+  const resume = footer.getByRole("button", { name: "Resume", exact: true });
+  await expect(resume).toBeInViewport({ ratio: 1 });
+  const historyBox = (await scrollback.boundingBox())!;
+  const footerBox = (await footer.boundingBox())!;
+  expect(historyBox.y + historyBox.height).toBeLessThanOrEqual(footerBox.y + 0.5);
   const dim = await page.evaluate(() => {
     const span = [...document.querySelectorAll("[data-testid=session-paused-history] .xterm-rows span")].find((s) => s.textContent?.includes("(mock)"));
     return span ? span.className : "";
   });
   expect(dim).toContain("xterm-dim");
   // nothing started and no session terminal was made; typing there goes nowhere
-  await page.getByTestId("session-paused-history").click();
+  await scrollback.click();
   await page.keyboard.type("ls\r");
   await page.waitForTimeout(300);
   expect(await starts(page)).toEqual([]);
   expect((await calls(page)).filter((c) => c.op === "write")).toEqual([]);
   // Resume starts it, with the same history written back first
-  await page.getByTestId("session-resume").click();
+  await resume.click();
   await expect.poll(async () => (await starts(page)).length).toBe(1);
   await expect(screen(page)).toContainText(/--- restored .+ ---/);
+  expect(await starts(page)).toEqual([expect.objectContaining({ agent: "omp", cwd: FOLDER })]);
 });
 
 const history = async (page: Page) => (await calls(page)).filter((c) => c.op.startsWith("history."));

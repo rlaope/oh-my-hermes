@@ -589,23 +589,25 @@ function Ended({ rec }: { rec: SessionRec }) {
   );
 }
 
-/** A session that was running when omher restarted and does not continue by itself: prominent centered resume card
- *  (clicking anywhere on the paused terminal or pressing Enter also resumes immediately). */
+/** Keep Resume below the saved output, including in a narrow split. */
 function Paused({ rec }: { rec: SessionRec }) {
   // why it did not come back by itself (an oh-my-hermes chat the bridge would not attach again), when known
   const why = rec.error ? rec.error.trim().split("\n").pop() : "";
   return (
-    <div className="ss-paused-card" role="status" data-testid="session-paused">
-      <div className="ss-paused-title" title={why || undefined}>
-        {t("resume.paused")}
-      </div>
-      {why ? <div className="ss-paused-sub">{why}</div> : null}
-      {/* a program in this Shell row asked to be started again (Program Resume): Resume runs it in its folder, once */}
-      {rec.resumeProgram ? (
-        <span className="ss-paused-prog" title={t("resume.programTip", { program: rec.resumeProgram })} data-testid="session-resume-program">
-          {`· ${t("resume.program", { program: rec.resumeProgram })}`}
+    <div className="ss-paused" data-testid="session-paused">
+      <div className="ss-paused-info" role="status">
+        <span className="ss-paused-title">
+          {rec.view === "terminal" ? <TerminalIcon size={16} /> : <ChatIcon size={16} />}
+          {t("resume.paused")}
         </span>
-      ) : null}
+        {/* Program Resume starts the requesting program once in its folder. Keep that notice visible. */}
+        {rec.resumeProgram && (
+          <span className="ss-paused-prog" title={t("resume.programTip", { program: rec.resumeProgram })} data-testid="session-resume-program">
+            {`· ${t("resume.program", { program: rec.resumeProgram })}`}
+          </span>
+        )}
+        {why && <span className="ss-paused-sub" title={why}>{why}</span>}
+      </div>
       <button
         type="button"
         className="ss-resume-btn"
@@ -617,8 +619,10 @@ function Paused({ rec }: { rec: SessionRec }) {
         data-testid="session-resume"
       >
         {t("resume.resume")}
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M13.5 3.5v5a1 1 0 0 1-1 1h-10m3.5-3.5-3.5 3.5L6 13" />
+        </svg>
       </button>
-      <div className="ss-paused-hint">{t("resume.clickAnywhere")}</div>
     </div>
   );
 }
@@ -643,8 +647,7 @@ function PausedHistory({ rec }: { rec: SessionRec }) {
   );
 }
 
-/** A restored terminal session that is not running: no terminal is started until the person asks (Resume, clicking
- *  anywhere on the paused pane, pressing Enter, or Restart once it has ended). */
+/** A restored terminal waits for Resume, Enter on the focused pane, or Restart once it has ended. */
 function TerminalIdle({ rec }: { rec: SessionRec }) {
   const label = agentDef(rec.agent).label;
   const downAt = useRef<{ x: number; y: number } | null>(null);
@@ -660,8 +663,7 @@ function TerminalIdle({ rec }: { rec: SessionRec }) {
       }}
       onClick={(e) => {
         if (!rec.paused) return;
-        // Keep the dimmed scrollback history read-only (clicking/selecting inside it must not silently resume);
-        // clicking anywhere on the centered Resume card or outside the history resumes immediately.
+        // The footer can resume the terminal. The dimmed scrollback stays read-only.
         if ((e.target as Element | null)?.closest('button, a, input, textarea, [data-testid="term-share-card"], [data-testid="session-paused-history"]')) return;
         // Don't resume if the person dragged to select scrollback text
         const start = downAt.current;

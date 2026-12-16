@@ -170,7 +170,6 @@ export const zh: Record<Key, string> = {
   "resume.paused": "omher 重启时已暂停",
   "resume.pausedShort": "已暂停",
   "resume.resume": "继续",
-  "resume.clickAnywhere": "点击任意位置或按 Enter 继续",
   "resume.program": "点继续会再次运行 {program}",
   "resume.programTip": "此终端中的程序请求在 omher 重启后再次启动。点继续会在其文件夹中打开你的 shell,并按它给出的参数运行 {program} 一次(不会当作 shell 命令解析)。Windows 上不可用。",
 
