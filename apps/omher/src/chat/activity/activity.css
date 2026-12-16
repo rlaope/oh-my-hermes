@@ -98,7 +98,7 @@
   align-self: flex-start;
   position: relative;
   gap: 8px;
-  min-height: 29px;
+  min-height: var(--act-trail-row);
   max-width: 100%;
   color: var(--muted);
   font-size: 13px;
