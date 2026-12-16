@@ -1709,7 +1709,7 @@ export const ja: Record<Key, string> = {
   "card.deny": "拒否",
   "card.runCommand": "このコマンドを実行しますか？",
   "card.allowTool": "「{tool}」ツールの実行を許可しますか？",
-  "card.pluginTool": "プラグインルール · {tool}",
+  "card.moreApproval": "その他の承認オプション",
   "card.allowOnce": "今回のみ許可",
   "card.allowSession": "このセッション中は許可",
   "card.approvalNeeded": "承認が必要です",

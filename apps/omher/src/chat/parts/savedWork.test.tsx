@@ -154,7 +154,7 @@ describe("bot work read back from Hermes", () => {
     expect(receipt).not.toHaveProperty("choices");
     const markup = renderToStaticMarkup(<Cards bot="kami" item={receipt} />);
     expect(markup).toContain("Allowed once");
-    expect(markup).toContain("Plugin rule · terminal");
+    expect(markup).toContain(" · terminal");
     expect(markup).not.toMatch(/button|tabindex|card-approval/i);
     expect(view(read([rows[0]], s)).items.map((i) => i.id)).toEqual(["1", "history-1"]);
     expect(view(read([], s)).items).toEqual([]);

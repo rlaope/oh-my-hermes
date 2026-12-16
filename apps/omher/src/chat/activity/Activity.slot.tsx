@@ -1,6 +1,6 @@
 // One activity disclosure per turn. Keep the answer visible and the log inline.
 // Local choices belong to this turn, including while its details are unmounted.
-import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import type { SlotProps } from "../../features";
 import { isStalled, liveWorkStatus, openAskKind } from "../../state/workStatus";
 import { ERRORS_KEPT, getStore, liveLabel, subagentEnded, THINKING, WORKING, type Step } from "../../state/store";
@@ -18,7 +18,7 @@ import { ERROR_OPEN_CAP, ERROR_SHOWN, StepText } from "./StepText";
 import { liveVerb, stepVerb } from "./verbs";
 import { parseOmhRecallStatus } from "./recallStatus";
 import { compactAgents } from "./subagentView";
-import { commandRows, completedAction, failedSteps, groupSteps, groupTitle, headline, recentActions, recovery, totalSteps, whyLine } from "./groups";
+import { commandRows, completedAction, failedSteps, fileLabels, groupSteps, groupTitle, headline, recentActions, recovery, showsClippedCommand, totalSteps, whyLine, type FileLabel } from "./groups";
 import { SkillBundle } from "./SkillBundle";
 import "./activity.css";
 
@@ -166,6 +166,7 @@ export function StepRow({
   shot,
   recover,
   grouped,
+  file,
   disclosure,
 }: {
   step: Step;
@@ -175,6 +176,7 @@ export function StepRow({
   shot?: string;
   recover?: "carried" | "unrecovered" | null;
   grouped?: boolean;
+  file?: FileLabel;
   disclosure?: Disclosure;
 }) {
   // a file edit that carries its change opens to it (closed by default: a long change never moves the chat)
@@ -203,7 +205,9 @@ export function StepRow({
   }
   const command = labelled && preview ? preview : null;
   const why = failed && !dropped && !step.untimed ? (error ? whyLine(error) : "") || tr("act.noOutput") : null;
-  const hasDetail = !!diff || !!io || !!error || dropped;
+  const hasContent = !!diff || !!io || !!error || dropped;
+  const pathOnly = !!file && !hasContent;
+  const hasDetail = !!file || hasContent;
   const opens = hasDetail || !!command;
   const diffOpen = disclosure ? (hasDetail ? disclosure.detail : disclosure.preview) : localOpen;
   const toggle = () => {
@@ -223,6 +227,8 @@ export function StepRow({
       data-testid="activity-step"
       data-tool={step.name}
       data-step-id={step.id}
+      title={file && step.detail}
+      aria-description={file && step.detail}
       tabIndex={opens ? 0 : failed ? -1 : undefined}
       data-ok={stopped ? "stopped" : failed ? "false" : running ? "running" : step.untimed && step.ok === undefined ? "unknown" : "true"}
       {...(step.late ? { "data-late": step.late.ok ? "done" : "failed" } : {})}
@@ -240,9 +246,9 @@ export function StepRow({
           }
         : {})}
     >
-      {opens && !labelled && <span className="act-chev" aria-hidden><ChevronRight size={12} /></span>}
+      {opens && !labelled && !pathOnly && <span className="act-chev" aria-hidden><ChevronRight size={12} /></span>}
       {failed && <span className="act-failure" role="img" aria-label={tr("act.stepFailed")}>!</span>}
-      {!grouped && !failed && !stopped && !running && !io && (!opens || labelled) && <ToolIcon name={step.name} />}
+      {!grouped && !failed && !stopped && !running && !io && (!opens || labelled || pathOnly) && <ToolIcon name={step.name} />}
       {stopped && <span className="act-ic interrupted" aria-hidden>■</span>}
       {running && live && !stopped && <span className="act-pulse" data-testid="activity-step-now" aria-hidden />}
       {(!grouped || !step.detail) && <span className="k">{stopped ? tr("act.stoppedVerb") : labelled ? step.label : (cu ?? stepVerb(step.name))}</span>}
@@ -252,7 +258,12 @@ export function StepRow({
         : labelled
           ? stopped && <span className="v prose">{step.label}</span>
           : step.detail &&
-        (isCode(step.name) ? (
+        (file ? (
+          <code className="v act-file">
+            {file.name}
+            {file.folder && <span className="act-folder"> {file.folder}</span>}
+          </code>
+        ) : isCode(step.name) ? (
           <code className="v" data-testid={grouped && step.label ? "activity-step-raw" : undefined} title={preview}>
             {preview}
           </code>
@@ -261,6 +272,7 @@ export function StepRow({
             {step.detail}
           </span>
         ))}
+      {pathOnly && <span className="act-file-cue" aria-hidden><ChevronRight size={12} /></span>}
       {!opens && pic}
       <span className="s" data-testid="activity-step-time">
         {step.untimed ? "" : running && live ? "…" : stopped ? stoppedTime(step, ms) : stepTime(ms)}
@@ -270,6 +282,7 @@ export function StepRow({
   // Expanding all previews does not open any error, diff or transcript input/output.
   const under = (
     <>
+      {file && diffOpen && <code className="act-raw act-path">{step.detail}</code>}
       {command && (disclosure?.preview ?? diffOpen) && (
         <code className="act-raw" data-testid="activity-step-raw" title={command}>
           {command}
@@ -334,16 +347,18 @@ export function StepRow({
   );
 }
 
-function GroupRow({ steps, label, live, now, disclosure, shotOf }: {
+function GroupRow({ steps, label, live, now, disclosureFor, shotOf, files }: {
   steps: Step[];
   label?: string;
   live: boolean;
   now: number;
-  disclosure: Disclosure;
+  disclosureFor: (step: Step, defaultOpen?: boolean) => Disclosure;
   shotOf: (id: string) => string | undefined;
+  files?: ReadonlyMap<Step, FileLabel>;
 }) {
   const first = steps[0];
   const skillGroup = first.name === "skill_view" || first.name === "skill_use";
+  const disclosure = disclosureFor(first, skillGroup);
   const shown = disclosure.preview;
   const ms = steps.some((s) => s.untimed) ? undefined : steps.reduce((k, s) => k + ((s.endedAt ?? now) - s.startedAt), 0);
   return (
@@ -365,7 +380,12 @@ function GroupRow({ steps, label, live, now, disclosure, shotOf }: {
       {shown && (
         <div className={`act-grp-in${skillGroup ? " act-grp-skills" : ""}`} data-testid="activity-group-steps">
           {steps.map((s) => (
-            <StepRow key={s.id} step={s} live={live} now={now} shot={s.untimed ? undefined : shotOf(s.id)} grouped />
+            <StepRow
+              key={s.id} step={s} live={live} now={now} grouped
+              shot={s.untimed ? undefined : shotOf(s.id)}
+              file={files?.get(s)}
+              disclosure={files?.has(s) ? disclosureFor(s) : undefined}
+            />
           ))}
         </div>
       )}
@@ -454,11 +474,9 @@ export default function Activity({ bot, item, live, botChat, approvalAdjacent, r
   const read = () => tracking ? store.getState().chats[bot] : undefined;
   const chat = useSyncExternalStore(tracking ? store.subscribeView : noUpdates, read, read);
   const entries = open ? groupSteps(t.steps) : [];
+  const files = useMemo(() => open && botChat ? fileLabels(t.steps) : undefined, [open, botChat, t.steps]);
   const commands = commandRows(entries);
   const allShown = commands.every((id) => previews.get(id));
-  const hasPreview = entries.some((e) => e.kind === "group"
-    ? e.steps[0].name === "terminal" && !!previews.get(e.steps[0].id) && e.steps.some((s) => s.detail)
-    : e.step.name === "terminal" && e.step.detail && (!e.step.label || previews.get(e.step.id)));
   const toggleCommands = () => {
     const next = new Map(previews);
     for (const id of commands) next.set(id, !allShown);
@@ -612,13 +630,15 @@ export default function Activity({ bot, item, live, botChat, approvalAdjacent, r
                 label={e.label}
                 live={live}
                 now={now}
-                disclosure={disclosure(e.steps[0], e.steps[0].name === "skill_view" || e.steps[0].name === "skill_use")}
+                disclosureFor={disclosure}
                 shotOf={shotOf}
+                files={files}
               />
             ) : (
               <StepRow
                 key={e.step.id}
                 step={e.step}
+                file={files?.get(e.step)}
                 live={live}
                 now={now}
                 shot={e.step.untimed ? undefined : shotOf(e.step.id)}
@@ -627,7 +647,7 @@ export default function Activity({ bot, item, live, botChat, approvalAdjacent, r
               />
             ),
           )}
-          {hasPreview && <div className="act-tools">{tr("act.preview")}</div>}
+          {showsClippedCommand(entries, previews) && <div className="act-tools">{tr("act.preview")}</div>}
           {receipts}
         </div>
       )}

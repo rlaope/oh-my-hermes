@@ -20,54 +20,40 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+/* Approvals share the text column with the log. Only the decision controls
+   need a surface. Keep the longer command and description selectable. */
 .card.card-approval {
-  --request-pad: clamp(14px, 5%, 18px);
   width: 100%;
-  max-width: 535px;
+  max-width: max(76%, min(100%, 560px));
   min-width: 0;
-  padding: 0;
-  gap: 0;
-  border-radius: 14px;
-  background: var(--bub-bot);
+  padding: 4px 0;
+  gap: 12px;
+  background: none;
+  border: 0;
+  border-radius: 0;
 }
 .card-request {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 17px var(--request-pad) 15px;
+  gap: 6px;
+  min-width: 0;
 }
 .card-approval .card-title {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  font-size: 15px;
-}
-.card-approval .card-title::before {
-  content: "";
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--needs);
-  transform: translateY(-1px);
+  font-size: var(--fs-msg);
+  font-weight: 600;
 }
 .card-request .card-reason {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-msg);
   line-height: 1.5;
   white-space: pre-line;
   overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
 }
-/* A risky command gets a red rail and one warning line; the buttons stay exactly as they are. */
-/* Paint one uninterrupted rail above the hover and focus fills. */
-.card.risky { position: relative; }
-.card.risky::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: inset 3px 0 0 var(--danger);
-  pointer-events: none;
+.card.card-approval.risky {
+  border-inline-start: 2px solid var(--danger);
+  padding-inline-start: 12px;
 }
 .card-risk {
   display: flex;
@@ -107,12 +93,9 @@
 .card-shell {
   display: flex;
   gap: 8px;
-  margin-top: 6px;
-  padding: 12px 13px;
-  background: var(--bg);
-  border-radius: 8px;
+  align-items: baseline;
+  font: var(--fs-msg)/1.55 var(--mono);
   color: var(--muted);
-  font: 13px/1.5 var(--mono);
 }
 .card-shell > span {
   user-select: none;
@@ -120,8 +103,11 @@
 .card-shell .card-cmd {
   min-width: 0;
   padding: 0;
+  background: none;
   font: inherit;
-  color: var(--body);
+  color: var(--ink);
+  -webkit-user-select: text;
+  user-select: text;
 }
 /* plan mode's plan: rendered as an answer is, in its own scroll; the card keeps its width */
 .card-plan {
@@ -195,7 +181,7 @@
 .card-btn.soft:not(:disabled):hover {
   background: var(--line-strong);
 }
-/* Terminal sharing retains its compact tinted actions. Chat approvals use the numbered rows below. */
+/* Terminal sharing retains its compact tinted actions. */
 .card-btn.soft.deny,
 .card-btn.soft.once {
   --tone: var(--danger);
@@ -330,70 +316,83 @@
   border-color: var(--line-strong);
   box-shadow: 0 0 0 2px var(--line);
 }
-.card-options {
-  border-top: 1px solid var(--line);
+.card.card-approval:focus-within {
+  box-shadow: none;
 }
-.card-btn.card-option {
-  position: relative;
+.card.card-approval:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+  border-radius: var(--r);
+}
+.card-options {
   display: flex;
   align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 44px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.card-btn.card-option,
+.card-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
   height: auto;
-  padding: 8px var(--request-pad);
-  border-radius: 0;
-  text-align: left;
+  max-width: 100%;
+  padding: 6px 12px;
+  border-radius: var(--r);
+  color: var(--ink);
+  font: 500 13px/1.4 var(--font);
   white-space: normal;
   overflow-wrap: anywhere;
-  font-size: 14px;
-  font-weight: 500;
+}
+.card-more {
+  width: 32px;
+  padding: 0;
+  color: var(--muted);
+}
+.card-more:disabled {
+  opacity: 0.55;
+}
+.card-options .card-option[data-choice="once"],
+.risky .card-option[data-choice="deny"] {
+  background: var(--raise2);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.card-options :is(.card-option, .card-more):not(:disabled):hover,
+.card-options .card-more[aria-expanded="true"],
+.approval-pop .card-option:hover {
+  background: var(--hover);
   color: var(--ink);
 }
-.card-option:last-child {
-  border-radius: 0 0 13px 13px;
+.card-options :is(.card-option, .card-more):focus-visible,
+.approval-pop .card-option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
-/* Inset dividers separate the targets without leaving dead space between them. */
-.card-option + .card-option::before {
-  content: "";
-  position: absolute;
-  inset: 0 var(--request-pad) auto;
-  height: 1px;
-  background: var(--line);
-}
-.card-option:not(:disabled):hover,
-:where(.card-options:not(:hover)) .card-option:focus-visible {
-  background: var(--raise2);
-}
-.card-option:focus-visible {
-  outline: 2px solid var(--muted);
-  outline-offset: -5px;
-  border-radius: 11px;
-}
-.card-options .card-option:not(:disabled):active {
+.card-options :is(.card-option, .card-more):not(:disabled):active,
+.approval-pop .card-option:active {
   background: var(--line-strong);
 }
-.card-option:not(:disabled):active .card-keys {
-  color: var(--ink);
-  border-color: var(--muted);
+.approval-pop {
+  overflow-y: auto;
 }
-.card-keys {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-sm);
+.approval-pop .card-option {
+  width: 100%;
+  text-align: start;
+  justify-content: flex-start;
+  padding-inline: 8px;
+}
+.card-source {
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--muted);
-  font: 12px/1 var(--mono);
-}
-.card-keys::before {
-  content: attr(data-key);
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
 }
 .card-options .card-err {
-  display: block;
-  padding: 4px var(--request-pad) 12px;
+  flex-basis: 100%;
   font-size: 12px;
   overflow-wrap: anywhere;
 }

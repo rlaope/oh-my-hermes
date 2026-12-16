@@ -307,7 +307,7 @@
   height: 0;
   margin-bottom: -18px;
 }
-.thread > .row-activity.awaiting-approval:has(.act:empty) > .ui-ring-w { top: 13px; }
+.thread > .row-activity.awaiting-approval:has(.act:empty) > .ui-ring-w { top: 0; }
 
 /* bubbles: filled both sides, no border, 10px radius */
 .msg {

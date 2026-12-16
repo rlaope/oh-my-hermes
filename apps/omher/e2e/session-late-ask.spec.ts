@@ -74,7 +74,7 @@ for (const theme of SHOTS ? (["dark", "light"] as const) : (["dark"] as const)) 
     await expect(page.getByTestId("send")).toBeVisible();
     await expect(card.getByTestId("card-subagent")).toHaveText("Subagent Write gamma to c.txt asks");
     await expect(card.locator(".card-cmd")).toHaveText("echo gamma > c.txt");
-    await expect(card.locator(".card-btn")).toHaveText(["Deny", "Allow once", "Allow for session"]);
+    await expect(card.locator(".card-btn")).toHaveText(["Deny", "Allow once"]);
     await expect(page.getByTestId("session-status")).toHaveText("Needs you");
     await expect(row).toHaveAttribute("data-needs-you", "true");
     await expect(row.getByTestId("needs")).toBeVisible();

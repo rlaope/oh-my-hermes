@@ -5,6 +5,7 @@
 import { t, type Key } from "../../i18n";
 import { parseAnsi } from "../../lib/ansi";
 import type { Step } from "../../state/store";
+import { fileName } from "../parts/mediaLines";
 import { COMPUTER_TOOL, computerLine } from "./computerSteps";
 import { browserLine, isBrowserSentence } from "./browserSteps";
 import { liveVerb, stepVerb } from "./verbs";
@@ -18,6 +19,40 @@ const foldable = (name: string) => !SOLO.has(name) && !isBrowserSentence(name);
 const quiet = (s: Step) => s.endedAt !== undefined && s.ok !== false && !s.stopped && !s.late && !s.dag?.length && !s.diff?.length && foldable(s.name);
 
 export type Entry = { kind: "step"; step: Step } | { kind: "group"; steps: Step[]; label?: string };
+
+export interface FileLabel {
+  name: string;
+  folder?: string;
+}
+
+/** Keep the leaf first. Only different paths with the same leaf need a folder
+ *  hint, even when a command splits their reads into separate groups. */
+export function fileLabels(steps: Step[]): Map<Step, FileLabel> {
+  const labels = new Map<Step, FileLabel>();
+  const pathsBySuffix = new Map<string, Set<string>>();
+  for (const step of steps) {
+    if (step.name !== "read_file" && step.name !== "write_file" && step.name !== "patch") continue;
+    const path = step.detail;
+    // Diffs carry a summary of several files and their line counts. A clipped
+    // preview can end in the middle of a directory. Keep both verbatim.
+    if (step.diff?.length || !path || path.endsWith("…") || path.includes("://") || /[\\/]$/.test(path)) continue;
+    const name = fileName(path);
+    if (name === "." || name === "..") continue;
+    const folder = path.slice(0, -name.length);
+    const parent = fileName(folder.slice(0, -1)) + folder.slice(-1);
+    for (const suffix of [name, parent + name]) {
+      const paths = pathsBySuffix.get(suffix) ?? new Set<string>();
+      paths.add(path);
+      pathsBySuffix.set(suffix, paths);
+    }
+    if (folder) labels.set(step, { name, folder: parent });
+  }
+  for (const [step, label] of labels) {
+    if (pathsBySuffix.get(label.name)!.size === 1) delete label.folder;
+    else if (pathsBySuffix.get(label.folder + label.name)!.size > 1) label.folder = step.detail.slice(0, -label.name.length);
+  }
+  return labels;
+}
 
 /** The step rows: runs of 2+ quiet steps of one tool as one group each. A labelled step starts a new run (its label
  *  names the steps after it that have none); every other step stands alone. */
@@ -177,4 +212,12 @@ export function commandRows(entries: Entry[]): string[] {
     }
     return e.step.name === "terminal" && e.step.label && e.step.detail ? [e.step.id] : [];
   });
+}
+
+/** The bridge ends clipped previews with an ellipsis. Show the limit only
+ *  when one of those commands is actually on screen. */
+export function showsClippedCommand(entries: Entry[], previews: ReadonlyMap<string, boolean>): boolean {
+  return entries.some((e) => e.kind === "group"
+    ? e.steps[0].name === "terminal" && previews.get(e.steps[0].id) && e.steps.some((s) => s.detail.endsWith("…"))
+    : e.step.name === "terminal" && e.step.detail.endsWith("…") && (!e.step.label || previews.get(e.step.id)));
 }
