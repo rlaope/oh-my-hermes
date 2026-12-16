@@ -1021,9 +1021,13 @@ class LocalWave4IntegrationTests(unittest.TestCase):
         )
 
     def test_patch_mismatch_gets_numbered_snippet_then_fallback_hint_on_local_only(self) -> None:
-        target = self.root / "calc.py"
-        target.write_text("def add(a, b):\n    total = a + b\n    return total\n", encoding="utf-8")
-        args = {"path": str(target), "old_string": "    total = a+b\n    return  total", "new_string": "    return a + b"}
+        from omh.plugin_bundle.omh import local_deliverable, local_edit_guard
+
+        self.enterContext(mock.patch.object(local_edit_guard, "_root", return_value=str(self.root.resolve())))
+        self.enterContext(mock.patch.object(
+            local_deliverable, "read_workspace_text", return_value="def add(a, b):\n    total = a + b\n    return total\n",
+        ))
+        args = {"path": "calc.py", "old_string": "    total = a+b\n    return  total", "new_string": "    return a + b"}
         miss = json.dumps({"success": False, "error": "Could not find a match for old_string in the file"})
 
         self.assertIsNone(self._request("wave4-local", self.LOCAL))
@@ -1036,7 +1040,7 @@ class LocalWave4IntegrationTests(unittest.TestCase):
         self.assertNotIn("read_file(", first)
         second = self._tool("wave4-local", "patch", args, miss, status="error")
         self.assertIn("read_file(", second)
-        self.assertIn("write_file", second)
+        self.assertNotIn("write_file", second)
 
         # Cloud session: the same mismatch is left to the other passes, with no recovery appendix.
         self.assertIsNone(self._request("wave4-cloud", self.CLOUD))

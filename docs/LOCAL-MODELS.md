@@ -49,6 +49,10 @@ or `plugins.entries.omh.settings.local_profile`):
      `<tool_call>`, Gemma 4 `<|tool_call>call:name{...}<tool_call|>`, Qwen XML
      `<function=name><parameter=k>v</parameter></function>`, `<invoke>`, fenced
      JSON, and Harmony/gpt-oss bare JSON `{"calls": [...]}` wrappers.
+     The visible reply must be a complete batch of declared tools. OMH
+     leaves prose examples, mixed or interrupted batches, refusals, native
+     calls and structured JSON response requests alone. Tool choice and
+     parallel-call restrictions still apply.
    - Normalizes common open-weight argument aliases (`file_path`/`directory` ->
      `path`, `old_str`/`oldText` -> `old_string`, `new_str`/`newText` ->
      `new_string`, `query` -> `pattern`, `cmd` -> `command`), unwraps stray
@@ -64,15 +68,27 @@ or `plugins.entries.omh.settings.local_profile`):
 5. **Long-horizon guards (`local_long_horizon.py`):** a short `[OMH local guard]`
    note is appended at the tail of the next request (the cached prompt prefix
    is left byte-identical, and a healthy session gets nothing) when the model
-   repeats the same tool call with identical arguments 3+ times, when the last
-   test run failed, or when the estimated prompt passes 75% of the context
-   window. A final reply that claims completion after a failed test run, with
-   no passing re-run since, gets a corrective notice appended.
+   repeats the same tool call with identical arguments 3+ times in a turn,
+   when the last test run failed, or when the estimated prompt passes 75% of
+   the context window. A changed `read_file` or `search_files` result starts
+   a fresh count for that call. Successful edits clear repeat counts.
+   A final reply that claims completion after a failed test run, with no
+   passing re-run since, gets a corrective notice appended.
 6. **Patch mismatch recovery (`local_patch_recovery.py`):** when a `patch`
    call's `old_string` does not match, the result keeps the host error and
-   gains the closest region of the file on disk as `LINE|CONTENT` lines. From
-   the 2nd consecutive mismatch on the same file it also names a
-   `read_file(path, offset, limit)` call or a `write_file` fallback.
+   can include a nearby `LINE|CONTENT` excerpt for an eligible Python or JSON
+   file in the confirmed local task workspace. OMH skips remote or uncertain
+   locations, links and files outside the bounded workspace reader's policy.
+   A second mismatch can suggest a targeted `read_file(path, offset, limit)`.
+7. **Optional `omh_local` context engine:** below 65% utilization, automatic
+   masking leaves the history alone. Under pressure it first checks whether
+   replacing older exact copies of a tool result will free enough space.
+   In long plain-text results, identical consecutive diagnostic blocks
+   can be shown once with a repeat count. Differing lines, including
+   errors between repeated runs, stay intact when this frees enough room.
+   Emergency trimming preserves the latest user request and keeps parallel
+   tool calls with their results at both boundaries. It skips a digest that
+   would not reduce the estimated token count. Neither step calls a model.
 
 Items 5 and 6 require an active local session. In automatic mode a local
 request or a local file tool can mark the session. An explicit middleware

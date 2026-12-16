@@ -5,11 +5,11 @@ approximate, then retry the same miss until timeout. For active local sessions t
 module appends a short ``[OMH local patch recovery]`` block to a failed ``patch``
 result:
 
-* the closest line-numbered region of the target file on disk (``LINE|CONTENT``),
+* the closest line-numbered region in the confirmed task workspace (``LINE|CONTENT``),
   found with :class:`difflib.SequenceMatcher`, so the model can copy exact lines
   without spending a ``read_file`` turn;
-* after 2+ consecutive mismatches on the same ``(session_id, path)``, a direct hint
-  to inspect the lines with ``read_file`` or rewrite a small file with ``write_file``.
+* after 2+ consecutive mismatches in the same session, task and file, a hint
+  to inspect the exact region with ``read_file``.
 
 The original tool result is never dropped. Per-session state is bounded (LRU) and a
 successful patch on a file clears that file's streak. ``integrate-wire`` owns wiring
@@ -30,6 +30,8 @@ from itertools import accumulate
 from pathlib import Path
 from typing import Any, Final
 
+from . import local_deliverable, local_edit_guard
+
 RECOVERY_MARKER: Final = "[OMH local patch recovery]"
 MAX_FILE_BYTES: Final = 512 * 1024
 MIN_SIMILARITY: Final = 0.35
@@ -47,45 +49,45 @@ _RARE_TOKENS_PER_ANCHOR: Final = 4
 _MAX_TOKEN_SCAN: Final = 40000
 
 _MISMATCH_RE: Final = re.compile(
-    r"could not find|not found|no match|failed to match|old_string|ambiguous"
-    r"|multiple (?:occurrences|matches)|matches? \d+ (?:times|locations)",
+    r"could not find (?:an? )?(?:exact )?(?:match|old_string|text)"
+    r"|(?:old_string|original text|target text).{0,64}(?:not found|ambiguous|not unique|does not match)"
+    r"|no (?:exact )?match|failed to match|multiple (?:occurrences|matches)|matches? \d+ (?:times|locations)",
     re.IGNORECASE,
 )
-_JSON_SUCCESS_TRUE_RE: Final = re.compile(r'"success"\s*:\s*true', re.IGNORECASE)
-_DIFF_HEADER_RE: Final = re.compile(r"^--- .*\n\+\+\+ .*\n@@", re.MULTILINE)
 
 _lock = threading.Lock()
-_streaks: OrderedDict[tuple[str, str], int] = OrderedDict()
+# A task may switch workspaces. Keep its last root with each counter so a
+# successful patch can retire a streak without consulting the filesystem.
+_streaks: OrderedDict[tuple[str, str, str], tuple[str, int]] = OrderedDict()
 
 
-def _parse_result(result_text: str) -> Mapping[str, Any] | None:
-    try:
-        parsed = json.loads(result_text)
-    except (TypeError, ValueError):
-        return None
-    return parsed if isinstance(parsed, Mapping) else None
-
-
-def _is_patch_success(result_text: str) -> bool:
-    parsed = _parse_result(result_text)
-    if parsed is not None:
-        return parsed.get("success") is True and not parsed.get("error")
-    if _JSON_SUCCESS_TRUE_RE.search(result_text):
-        return True
-    return bool(_DIFF_HEADER_RE.search(result_text)) and not _MISMATCH_RE.search(result_text)
+def classify_patch_result(raw: object) -> tuple[dict[str, Any] | None, str]:
+    """Decode the original host result once for status, guards and recovery."""
+    parsed = raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except (ValueError, RecursionError):
+            parsed = None
+    if isinstance(parsed, dict):
+        error = parsed.get("error")
+        if parsed.get("no_change"):
+            return parsed, "no_change"
+        if isinstance(error, str) and _MISMATCH_RE.search(error):
+            return parsed, "mismatch"
+        if error or parsed.get("success") is False:
+            return parsed, "error"
+        return parsed, "success" if parsed.get("success") is True else "unknown"
+    # Plain error messages can prompt recovery. A diff, quoted field or
+    # truncated JSON response cannot establish that a write succeeded.
+    if isinstance(raw, str) and not raw.lstrip().startswith(("{", "[", '"')) and _MISMATCH_RE.search(raw):
+        return None, "mismatch"
+    return None, "unknown"
 
 
 def is_patch_mismatch_error(result_text: str) -> bool:
     """True when a ``patch`` result reports an ``old_string`` mismatch / ambiguity."""
-    if not isinstance(result_text, str) or not result_text.strip():
-        return False
-    if _is_patch_success(result_text):
-        return False
-    parsed = _parse_result(result_text)
-    if parsed is not None:
-        error = parsed.get("error")
-        return isinstance(error, str) and bool(_MISMATCH_RE.search(error))
-    return bool(_MISMATCH_RE.search(result_text))
+    return isinstance(result_text, str) and classify_patch_result(result_text)[1] == "mismatch"
 
 
 def _read_text_lines(path: Path) -> list[str] | None:
@@ -214,7 +216,12 @@ def find_closest_file_snippet(
         path = Path(file_path).expanduser()
     except (TypeError, ValueError):
         return None
-    lines = _read_text_lines(path)
+    return _closest_snippet(_read_text_lines(path), old_string, context_lines, max_lines)
+
+
+def _closest_snippet(
+    lines: list[str] | None, old_string: str, context_lines: int = 3, max_lines: int = 28,
+) -> dict[str, Any] | None:
     if not lines:
         return None
 
@@ -288,47 +295,61 @@ def augment_patch_failure(
     result_text: str,
     *,
     active: bool = True,
+    context: dict[str, Any] | None = None,
+    outcome: str | None = None,
 ) -> str | None:
-    """Return ``result_text`` plus a recovery appendix for a ``patch`` mismatch, else ``None``.
-
-    Only acts when ``active`` and ``tool_name == "patch"`` with a ``path`` argument. A
-    successful patch clears the ``(session_id, path)`` streak; a mismatch increments it
-    and, from the 2nd consecutive miss, adds a ``read_file``/``write_file`` fallback hint.
-    """
+    """Append a bounded mismatch hint. Only standalone callers may use a direct path."""
     if not active or tool_name != "patch" or not isinstance(args, Mapping):
         return None
-    if not isinstance(result_text, str):
+    outcome = outcome or classify_patch_result(result_text)[1]
+    if outcome not in ("success", "mismatch") or (outcome == "success" and not _streaks):
         return None
     raw_path = args.get("path")
     if not isinstance(raw_path, str) or not raw_path.strip():
         return None
-    raw_path = raw_path.strip()
-    key = (str(session_id or ""), _path_key(raw_path))
+    task = str(context.get("task_id") or "default") if context is not None else ""
+    name = raw_path.removeprefix("./") if context is not None else _path_key(raw_path.strip())
+    key = (str(session_id or ""), task, name)
+    if outcome == "success":
+        with _lock:
+            _streaks.pop(key, None)
+        return None
+    if not isinstance(result_text, str) or RECOVERY_MARKER in result_text:
+        return None
 
-    if not is_patch_mismatch_error(result_text):
-        if _is_patch_success(result_text):
-            with _lock:
-                _streaks.pop(key, None)
-        return None
-    if RECOVERY_MARKER in result_text:
-        return None
+    old_string = args.get("old_string")
+    root = ""
+    if context is None:
+        raw_path = raw_path.strip()
+        found = find_closest_file_snippet(name, old_string) if isinstance(old_string, str) else None
+    else:
+        if not isinstance(old_string, str) or len(old_string) > MAX_SNIPPET_CHARS or not old_string.strip():
+            return None
+        try:
+            root = local_edit_guard._root(context)
+            raw_path = local_deliverable.relative_path(root, raw_path)
+            if not local_deliverable.safe_hint_path(raw_path):
+                return None
+            text = local_deliverable.read_workspace_text(root, raw_path)
+        except (OSError, ValueError):
+            return None
+        if "\x00" in text:
+            return None
+        found = _closest_snippet(text.splitlines(), old_string)
 
     with _lock:
-        streak = _streaks.pop(key, 0) + 1
-        _streaks[key] = streak
+        previous, count = _streaks.pop(key, ("", 0))
+        streak = count + 1 if previous == root else 1
+        _streaks[key] = (root, streak)
         while len(_streaks) > _MAX_TRACKED_FILES:
             _streaks.popitem(last=False)
 
-    old_string = args.get("old_string")
-    found = (
-        find_closest_file_snippet(key[1], old_string) if isinstance(old_string, str) else None
-    )
     parts = [RECOVERY_MARKER]
     if found:
         parts.append(
             f"Closest match in {raw_path}: lines {found['start_line']}-{found['end_line']} "
             f"(similarity {found['score']:.2f}). Current file content (LINE|CONTENT; "
-            "copy old_string exactly from it without the 'N|' prefix):"
+            "omit the N| prefix and verify clipped lines before patching):"
         )
         parts.append(found["snippet"])
     else:
@@ -343,7 +364,7 @@ def augment_patch_failure(
         parts.append(
             f"{streak} consecutive patch mismatches on this file (2+): call "
             f"`read_file(path={raw_path!r}, offset={offset}, limit={limit})` to inspect the "
-            "exact lines, or use `write_file` for a clean full-file update if the file is small."
+            "exact lines before retrying a targeted patch."
         )
     return result_text + "\n\n" + "\n".join(parts)
 
