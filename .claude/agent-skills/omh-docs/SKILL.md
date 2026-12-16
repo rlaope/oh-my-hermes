@@ -61,7 +61,7 @@ Bad example:
 
 Use for current, source-backed questions about OMH itself, including its product identity, public skill catalog, model routing, local installation state, and long-term memory.
 
-    Strong routing signals: `product-docs`, `OMH documentation`, `oh-my-hermes documentation`, `what is OMH`, `what is oh-my-hermes`, `how does OMH work`, `OMH capability catalog`, `OMH skill catalog`, `OMH model routing`, `OMH memory system`, `where does OMH store local state`
+    Strong routing signals: `product-docs`, `OMH documentation`, `oh-my-hermes documentation`, `what is OMH`, `what is oh-my-hermes`, `how does OMH work`, `OMH capability catalog`, `OMH skill catalog`, `OMH model routing`, `OMH memory system`, `where does OMH store local state`, `local model recommendation`, `local model recipe`, `recommended local models`, `local models for my hardware`, `which local models to route categories to`, `ollama model recommendation`, `로컬 모델 추천`, `사양별 모델 추천`, `스펙별 모델 추천`, `로컬 추천 레시피`
 
 ## Catalog Metadata
 

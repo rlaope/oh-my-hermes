@@ -54,6 +54,12 @@ behavior from passive local inspection, the state-writing `omh doctor --json`
 diagnostic, and safe inspection of the resolved OMH home (`~/.omh` by default,
 but overridable).
 
+For "which local models should I route to on my machine" questions (a RAM,
+VRAM, MacBook, Mac Studio or GPU size, Ollama, llama.cpp, LM Studio or vLLM),
+read `docs/LOCAL-MODELS.md` section "Spec-based routing recipes" on the
+current ref and answer with the matching row's command and measured basis.
+Ask for the memory size only when the user gave none.
+
 For retained knowledge or memory questions, load
 `references/long-term-memory.md`. It distinguishes reviewed OMH project memory
 from Hermes private long-term memory and points to `docs/MEMORY.md` and
