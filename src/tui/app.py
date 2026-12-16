@@ -2777,7 +2777,7 @@ class App(ModesMixin, AgentViewMixin):
         self.catalog_warning = ""  # the last warning shown, so a re-read repeats none
         self.catalog_collisions: tuple[str, ...] = ()  # Hermes' built-in-name notes, which /help lists
         self.slot: PromptSlot | None = None
-        self.painted_approval: int | None = None  # highlighted row of the current request in the last visible frame
+        self.painted_approval: tuple[str, tuple[int, int], int] | None = None  # request, size, highlighted row
         self.approval_visible_at = 0.0  # separate from the opening delay: a late paint must not defer Esc
         self.colon: Composer | None = None
         self.colon_menu_index = 0
@@ -6186,7 +6186,11 @@ class App(ModesMixin, AgentViewMixin):
                 if self.slot.method == "approval" and not answer.stops and not answer.tell:
                     # A resize, a clipped/faulted card, or arrows in the same input batch as Enter.
                     # Discard the key. Never replay it when that scope becomes visible.
-                    if self.painted_approval != self.slot.selected or not isinstance(event, Key):
+                    if not isinstance(event, Key) or self.painted_approval != (self.slot.request_id, self.size, self.slot.selected):
+                        return
+                    # A resize can arrive while a batch is being decoded, after the loop's resize check.
+                    if self.terminal.resized() or self.terminal.size() != self.size:
+                        self._on_resize()
                         return
                     arrived = self.clock() if event.arrived_at is None else event.arrived_at
                     if arrived - self.approval_visible_at < self.slot_arm_seconds:
@@ -13898,7 +13902,7 @@ class App(ModesMixin, AgentViewMixin):
                 if self.painted_approval is None:
                     # A delayed first paint (including reflow) must not consume the quiet interval.
                     self.approval_visible_at = self.clock()
-                self.painted_approval = self.slot.selected
+                self.painted_approval = (self.slot.request_id, self.size, self.slot.selected)
             else:
                 self.painted_approval = None
         if watch_strip is not None and frame.budget.info and self.decoder.unfocused_at is None:

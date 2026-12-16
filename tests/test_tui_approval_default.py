@@ -127,6 +127,18 @@ class ArmingWindowTests(unittest.TestCase):
         app._on_input(Key(ESCAPE))
         self.assertEqual(client.answers, [("srq-1", DENY)])
 
+    def test_a_resize_between_the_read_and_enter_invalidates_the_painted_card(self) -> None:
+        for signalled in (True, False):
+            with self.subTest(signalled=signalled):
+                app, client, now = self.asked()
+                now[0] += 1
+                app.terminal.screen.resize(1, 80)
+                app.terminal._resized = signalled
+                app._on_input(Key(ENTER))
+                self.assertEqual(client.answers, [])
+                self.assertEqual(app.size, (80, 1))
+                self.assertIsNotNone(app.redraw_at)
+
     def test_missing_command_in_a_tiny_split_blocks_allow_and_keeps_the_scopes_distinct(self) -> None:
         for cols, rows in ((19, 24), (16, 24), (80, 5), (80, 1)):
             with self.subTest(cols=cols, rows=rows):
