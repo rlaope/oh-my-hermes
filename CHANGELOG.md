@@ -4,6 +4,21 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Kanban DAG guard holds the final review handoff too (#3649).** With
+  `OMH_KANBAN_DAG_GUARD=on`, a dispatched worker whose own DAG still has an
+  unsettled verify node is now refused at `kanban_request_review` as well as at
+  `kanban_complete`, so the reviewer is not woken before verification settles.
+  The refusal names the tool that was held. Accepted, superseded or cancelled
+  runs, another session's or card's run, and guard-off pass as before.
+
+- **Per-dispatch worker usage in the cost receipt (#3648).** `omh_run_summary`
+  and `omh quality-evidence cost-receipt` now add `kanban_dispatches`: one read-only row per
+  worker run (board, task, run, `kanban_dispatch` digest) with its own priced and
+  unpriced tokens. It reuses the receipt's accounting and dedup, so a retry that
+  names an already-counted worker adds nothing and is marked `shared_usage`, a
+  run with no reported usage is marked incomplete, and conversation totals are
+  unchanged. No session ids or text are exported.
+
 - **Verification gate.** Run `toolkit/scripts/witness.py` to check a regression
   test against a fix and its base in temporary worktrees and save a JSON receipt.
 

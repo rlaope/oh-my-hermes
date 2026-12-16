@@ -46,8 +46,17 @@ def worker_binding(args: Mapping[str, object] | None = None) -> str:
     return dispatch_binding(board=board, db=db, task_id=task, kanban_run_id=run)
 
 
-def completion_directive(*, tool_input: object, session_id: str, omh_home: str, hermes_home: str) -> dict[str, str] | None:
-    """Only the live verify nodes of runs bound at define can hold completion."""
+# The two worker calls that hand the card's final artifact on: completion, and
+# the review handoff that ends the worker turn and wakes the reviewer (#3649).
+GUARDED_TOOLS = frozenset({"kanban_complete", "kanban_request_review"})
+
+
+def completion_directive(
+    *, tool_input: object, session_id: str, omh_home: str, hermes_home: str, tool_name: str = "kanban_complete",
+) -> dict[str, str] | None:
+    """Only the live verify nodes of runs bound at define can hold completion or the final review handoff."""
+    if tool_name not in GUARDED_TOOLS:
+        return None
     binding = worker_binding(tool_input if isinstance(tool_input, Mapping) else {})
     if not binding or not session_id:
         return None
@@ -75,7 +84,7 @@ def completion_directive(*, tool_input: object, session_id: str, omh_home: str, 
                     return {
                         "action": "block",
                         "message": (
-                            f"OMH blocked kanban_complete. Run {record['run']} still needs an accepted attempt "
+                            f"OMH blocked {tool_name}. Run {record['run']} still needs an accepted attempt "
                             f"for verification node {node['id']}. Check omh_dag action=status run={record['run']} "
                             "and settle the verifier before retrying. If it cannot run, report the hold with kanban_block."
                         ),
@@ -94,7 +103,7 @@ def completion_directive(*, tool_input: object, session_id: str, omh_home: str, 
                         return {
                             "action": "block",
                             "message": (
-                                f"OMH blocked kanban_complete. Run {record['run']} verification node {node['id']} "
+                                f"OMH blocked {tool_name}. Run {record['run']} verification node {node['id']} "
                                 f"lacks valid observed runner evidence for criteria {', '.join(ev_ids)} ({ev_reason}) "
                                 "on the current workspace tree. Re-run the declared checks through a trusted runner "
                                 "for the current attempt and settle again, or report the hold with kanban_block."
