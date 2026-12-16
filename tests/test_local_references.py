@@ -52,11 +52,80 @@ class ReferenceTests(unittest.TestCase):
                    "assert Legacy().rate() == 0\n# rate\ntext = 'private value'\n")
         codes, note = self.check()
         self.assertEqual(codes, ("stale_python_reference",))
+        self.assertIn("imports and bare calls", note)
+        self.assertNotIn("write_file", note)
         for item in ("from `rate` to `total`", "src/shop/public.py:1 import", "src/shop/public.py:3 __all__",
                      "tests/test_cost.py:1 import", "tests/test_cost.py:2 use"):
             self.assertIn(item, note)
         for item in ("tests/test_cost.py:3", "private value", str(self.root)):
             self.assertNotIn(item, note)
+
+    def migrated_facade(self, consumers=None):
+        edits = {
+            "src/shop/cost.py": (self.before, self.after),
+            "src/shop/public.py": ("from .cost import rate\n__all__ = ['rate']\n",
+                                   "from .cost import total\n__all__ = ['total']\n"),
+            **(consumers or {}),
+        }
+        # The first edit indexes the workspace. All originals must already exist.
+        for name, (before, _) in edits.items():
+            self.write(name, before)
+        for name, (_, after) in edits.items():
+            trigger.snapshot_before_edit({"session_id": self.sid, "turn_id": "t1", "tool_name": "write_file"},
+                                         {"path": str(self.root / name), "content": after})
+            self.write(name, after)
+        self.assertEqual(len(trigger.turn_snapshots(self.sid)), len(edits))
+
+    def test_migrated_facade_still_leads_to_an_unedited_consumer(self):
+        self.migrated_facade()
+        self.write("consumer.py", "from shop.public import rate\nresult = rate(3)\n")
+        with patch.object(trigger, "_walk", wraps=trigger._walk) as walk:
+            codes, note = self.check()
+        walk.assert_called_once()
+        self.assertEqual(codes, ("stale_python_reference",))
+        self.assertIn("consumer.py:1 import", note)
+        self.assertIn("consumer.py:2 use", note)
+        self.assertNotIn("public.py:", note)
+
+    def test_migrated_import_leaves_a_bare_call_in_direct_and_indirect_tests(self):
+        edits = {}
+        for source in ("cost", "public"):
+            text = (f"from shop.{source} import rate\n\ndef test_rate():\n    assert rate(3) == 6\n"
+                    "    assert Legacy().rate() == 0\n    # rate\n    label = 'rate'\n")
+            edits[f"tests/test_{source}.py"] = text, text.replace("import rate", "import total")
+        self.migrated_facade(edits)
+        codes, note = self.check()
+        self.assertEqual(codes, ("stale_python_reference",))
+        for source in ("cost", "public"):
+            path = f"tests/test_{source}.py"
+            self.assertIn(f"{path}:4 use", note)
+            self.assertEqual(note.count(path), 1)
+
+    def test_migrated_import_needs_a_matching_snapshot_and_unique_bare_binding(self):
+        old = "from shop.public import rate\n"
+        new = "from shop.public import total\n"
+        use = "result = rate(2)\n"
+        self.write("no_snapshot.py", new + use)
+        self.migrated_facade({
+            "other.py": ("from other import rate\n" + use, new + use),
+            "shadow.py": (old + use, new + "def f(rate): return rate(1)\n"),
+            "rebound.py": (old + use, new + "rate = local_fn\n" + use),
+            "alias.py": (old + use, "from shop.public import total as rate\n" + use),
+            "star.py": (old + use, new + "from other import *\n" + use),
+            "complete.py": (old + use, new + "result = total(2)\n"),
+        })
+        self.assertEqual(self.check(), ((), ""))
+
+    def test_migrated_facade_requires_a_removed_unaliased_import_and_stops_at_one_hop(self):
+        self.write("compat_user.py", "from shop.compat import rate\n")
+        self.write("src/shop/unproven.py", "from .cost import total\n")
+        self.write("unproven_user.py", "from shop.unproven import rate\n")
+        self.migrated_facade({
+            "src/shop/compat.py": ("from .cost import rate\n", "from .cost import total as rate\n"),
+            "src/shop/second.py": ("from .public import rate\n", "from .public import total\n"),
+        })
+        self.write("third.py", "from shop.second import rate\n")
+        self.assertEqual(self.check(), ((), ""))
 
     def test_module_alias_dotted_import_and_explicit_symbol_alias(self):
         self.rename()

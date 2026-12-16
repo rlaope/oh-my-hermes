@@ -70,9 +70,18 @@ class LocalRegressionTests(unittest.TestCase):
         self.assertEqual(codes, ("lookup_factor_removed",))
         self.assertIn("src/size.py:4", note)
         self.assertIn("original line 1", note)
+        self.assertIn("only that key", note)
+        self.assertIn("multiplier = expected output / input", note)
         self.assertNotIn(str(self.root), note)
         self.assertNotIn("packet", note)
         self.assertNotIn("FACTORS", note)
+
+    def test_floor_division_does_not_suggest_a_multiplier(self):
+        self.edit("convert.py", _SCALE.replace(" * ", " // "), _SCALE.replace(" * FACTORS[kind]", ""))
+        codes, note = self.check()
+        self.assertEqual(codes, ("lookup_factor_removed",))
+        self.assertIn("divisor", note)
+        self.assertNotIn("multiplier", note)
 
     def test_reversed_multiplication_and_division_are_bounded_to_one_hint(self):
         self.edit("alpha.py", _SCALE.replace("int(amount) * FACTORS[kind]", "FACTORS[kind] * int(amount)"),
@@ -133,6 +142,24 @@ class LocalRegressionTests(unittest.TestCase):
         self.edit("tests/test_fields.py", "", _TEST.replace("get_total() == Price(1)", "get_total().amount == 1"))
         self.edit("tests/test_existing.py", _TEST, _TEST + "\n")
         self.edit("tests/test_shadow.py", "", _TEST.replace("def test_total():", "def test_total(get_total):"))
+        self.assertEqual(self.check(), ((), ""))
+
+    def test_replacing_duplicate_class_with_field_checks_can_leave_unbound_setup(self):
+        self.edit("src/shop/sale.py", _RESULT, _RESULT.replace("Price(1)", "Price(2)"))
+        self.edit("tests/test_sale.py", "", "from shop.sale import total\nitems = [Price(2)]\n"
+                  "def test_total(): assert total().amount == 2\n")
+        codes, note = self.check()
+        self.assertEqual(codes, ("unbound_test_constructor",))
+        self.assertIn("tests/test_sale.py:2", note)
+        self.assertNotIn("Price", note)
+
+    def test_constructor_must_be_new_unbound_and_match_the_imported_result(self):
+        self.edit("src/shop/sale.py", _RESULT, _RESULT.replace("Price(1)", "Price(2)"))
+        setup = "from shop.sale import total\nitems = [Price(2)]\n"
+        self.edit("tests/test_ok.py", "", "from shop.sale import Price\n" + setup)
+        self.edit("tests/test_old.py", setup, setup + "assert total()\n")
+        self.edit("tests/test_star.py", "", "from catalog import *\n" + setup)
+        self.edit("tests/test_other.py", "", setup.replace("shop.sale", "other"))
         self.assertEqual(self.check(), ((), ""))
 
     def test_nested_type_annotations_and_locally_bound_scale_tables_are_ambiguous(self):

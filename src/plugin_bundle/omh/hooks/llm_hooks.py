@@ -886,7 +886,10 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     else:
         test_request_text = raw_user_message
     note_test_request(kwargs.get("session_id"), test_request_text)
-    note_local_request(test_request_text, session_id=kwargs.get("session_id"), hermes_home=kwargs.get("hermes_home"))
+    note_local_request(
+        test_request_text, session_id=kwargs.get("session_id"), hermes_home=kwargs.get("hermes_home"),
+        turn_id=kwargs.get("turn_id"), platform=kwargs.get("platform"), parent_session_id=kwargs.get("parent_session_id"),
+    )
     # Bind before any observer or awareness I/O. A failed root must not reach
     # downstream defaults as None, or fail before the status classifier runs.
     try:

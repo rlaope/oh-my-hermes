@@ -7,6 +7,7 @@ These are reasons to check behavior, not a verdict about observed execution.
 from __future__ import annotations
 
 import ast
+import builtins
 from collections import Counter
 from collections.abc import Iterator
 import re
@@ -45,7 +46,7 @@ def _functions(tree: ast.Module) -> dict[str, _Function]:
             if len(entries) == 1 and isinstance(entries[0][2], _Function)}
 
 
-def _removed_factor(before: ast.Module, after: ast.Module) -> tuple[int, int] | None:
+def _removed_factor(before: ast.Module, after: ast.Module) -> tuple[int, int, bool] | None:
     """A multiplication/division by a table lookup became just its other operand."""
     tables = {node.targets[0].id: node.lineno for node in before.body
               if isinstance(node, ast.Assign) and len(node.targets) == 1
@@ -74,7 +75,7 @@ def _removed_factor(before: ast.Module, after: ast.Module) -> tuple[int, int] | 
                     and factor.value.id in tables and bindings.get(factor.value.id) == 1
                     and not isinstance(factor.slice, ast.Constant)
                     and ast.dump(base) == ast.dump(result)):
-                return result.lineno, tables[factor.value.id]
+                return result.lineno, tables[factor.value.id], isinstance(expr.op, ast.Mult)
     return None
 
 
@@ -147,7 +148,28 @@ def _copied_result_type(tree: ast.Module, types: set[str], returns: dict[tuple[s
     return None
 
 
-def inspect_regression(session_id: str, root: str | None) -> tuple[tuple[str, ...], str]:
+def _missing_constructor(
+    tree: ast.Module, before: ast.Module, returns: dict[tuple[str, str], str],
+) -> int | None:
+    """A new direct call to an imported function's result type has no binding."""
+    if _has_star_import(tree):
+        return None
+    counts = _binding_counts(tree)
+    candidates = {returns[n.module, alias.name] for n in tree.body
+                  if isinstance(n, ast.ImportFrom) and n.module and not n.level
+                  for alias in n.names if (n.module, alias.name) in returns
+                  and counts.get(alias.asname or alias.name) == 1}
+    candidates.difference_update(counts, vars(builtins))
+    if not candidates:
+        return None
+    previous = {n.func.id for n in ast.walk(before) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    return next((n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                 and n.func.id in candidates and n.func.id not in previous), None)
+
+
+def inspect_regression(
+    session_id: str, root: str | None, *, lookup_paths: set[str] | None = None,
+) -> tuple[tuple[str, ...], str]:
     """Offer one short, workspace-relative hint for each distinct risk."""
     if not root or root != consistency_trigger.turn_root(session_id):
         return (), ""
@@ -160,14 +182,18 @@ def inspect_regression(session_id: str, root: str | None) -> tuple[tuple[str, ..
                 if line := _lost_check(before, after):
                     notes.setdefault("existing_test_changed", f"An existing test or assertion changed at original "
                                      f"{path}:{line}. Verify the change matches the request. Preserve unrelated cases.")
-                if types := _dataclasses(after) - _dataclasses(before):
-                    tests.append((path, after, types))
+                tests.append((path, before, after, _dataclasses(after) - _dataclasses(before)))
                 continue
             if dropped := _removed_factor(before, after):
-                line, table = dropped
-                notes.setdefault("lookup_factor_removed", f"{path}:{line} dropped a scaling lookup. "
-                                 f"Preserve the original calculation for other inputs. Check the individual "
-                                 f"factors at original line {table} and rerun existing tests.")
+                line, table, multiplied = dropped
+                if lookup_paths is not None:
+                    lookup_paths.add(path)
+                rule = ("For a nonzero input, multiplier = expected output / input. " if multiplied
+                        else "Check the divisor and any rounding. ")
+                notes.setdefault("lookup_factor_removed", f"{path}:{line} dropped a scaling lookup for every key. "
+                                 "If only one key is wrong, restore the original return expression and edit "
+                                 f"only that key in the table at original line {table}. {rule}"
+                                 "Cover the affected key in a regression test and check a different key too.")
             if classes := _dataclasses(after):
                 module = path.removeprefix("src/").removesuffix(".py").replace("/", ".")
                 counts = _binding_counts(after)
@@ -178,9 +204,15 @@ def inspect_regression(session_id: str, root: str | None) -> tuple[tuple[str, ..
                             returns[module, fn.name] = result_type
         except RecursionError:
             continue
-    for path, tree, types in tests:
-        if line := _copied_result_type(tree, types, returns):
-            notes["duplicate_test_dataclass"] = (f"{path}:{line} compares different dataclass types. "
-                                                "Import the implementation's class or compare fields instead.")
+    for path, before, tree, types in tests:
+        if line := _missing_constructor(tree, before, returns):
+            notes.setdefault("unbound_test_constructor", f"{path}:{line} calls a result class without a binding. "
+                             "Import the class alongside the function under test. Check setup code as well as assertions.")
+        if types and (line := _copied_result_type(tree, types, returns)):
+            notes["duplicate_test_dataclass"] = (
+                f"{path}:{line} compares different dataclass types. Identical fields cannot make them equal. "
+                "Read the test file. Remove the test-local class and its decorator. Import the result class "
+                "from the same module as the function, or compare fields instead. Keep the test cases."
+            )
             break
     return tuple(notes), " ".join(notes.values())

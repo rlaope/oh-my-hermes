@@ -18,6 +18,7 @@ from typing import Any
 
 from . import local_change_scope, local_deliverable, local_references, local_regression, runtime_paths
 from .host_observation import PLUGIN_HOST_SENSITIVE_PATTERNS, host_session_id
+from .local_edit_guard import EditGuard
 from .local_long_horizon import MAX_SESSIONS, claims_completion
 
 _MODEL_ID = re.compile(r"[A-Za-z0-9][\w.+:-]*(?:/[\w.+:-]+)*", re.ASCII)
@@ -63,6 +64,7 @@ _sessions: OrderedDict[_Key, _Observation] = OrderedDict()
 class _Turn:
     deliverable: local_deliverable.Deliverable | None
     limits: local_change_scope.Scope | None
+    guard: EditGuard | None = None
     edited: bool = False
     checked: bool = False
     findings: tuple[str, ...] = ()
@@ -71,7 +73,7 @@ class _Turn:
 
 
 # The host supplies the request before it resolves the provider. Keep only
-# bounded, explicit obligations until the first local stop or next turn.
+# bounded, explicit obligations across the first stop and its correction.
 _turns: OrderedDict[_Key, _Turn] = OrderedDict()
 _TEST_CLAIM = re.compile(
     r"\b(?:tests?|checks?) (?:are |now |all |have )*(?:pass(?:ed|ing)?|green)\b|"
@@ -91,6 +93,11 @@ def note_request(text: object, **kwargs: Any) -> None:
     turn = None
     if isinstance(text, str) and 0 < len(text) <= 32768 and text.strip():
         turn = _Turn(local_deliverable.parse_deliverable(text), local_change_scope.parse_scope(text))
+        turn_id = kwargs.get("turn_id")
+        if (isinstance(turn_id, str) and 0 < len(turn_id) <= 256
+                and kwargs.get("platform") != "subagent" and not kwargs.get("parent_session_id")
+                and (turn.limits or (turn.deliverable and turn.deliverable.changed_paths))):
+            turn.guard = EditGuard(text, turn.limits, turn.deliverable, turn_id)
     with _lock:
         _turns.pop(key, None)
         if turn is None:
@@ -98,6 +105,23 @@ def note_request(text: object, **kwargs: Any) -> None:
         _turns[key] = turn
         while len(_turns) > MAX_SESSIONS:
             _turns.popitem(last=False)
+
+
+def _guard(context: dict[str, Any]) -> EditGuard | None:
+    key = _key(context)
+    if key:
+        with _lock:
+            observed = _sessions.get(key)
+            turn = _turns.get(key)
+            if (observed and observed.detected_local and turn and turn.guard
+                    and turn.guard.turn_id == context.get("turn_id")):
+                return turn.guard
+    return None
+
+
+def prepare_edit(name: str, args: dict, **context: Any) -> tuple[dict, str] | None:
+    guard = _guard(context)
+    return guard.prepare(name, args, context) if guard else None
 
 
 def first_stop_note(
@@ -119,6 +143,7 @@ def first_stop_note(
     # reported editing can be read as a deliverable.
     issues: tuple[str, ...] = ()
     notes: list[str] = []
+    net = turn.guard.observed_paths(root, changed_paths) if turn.guard else changed_paths
     if any(isinstance(p, str) and p.endswith(".py") for p in changed_paths):
         references, hint = local_references.inspect_references(session_id, root)
         if references:
@@ -129,17 +154,17 @@ def first_stop_note(
             if regressions:
                 issues += regressions
                 notes.append(hint)
-    if turn.deliverable:
-        report = local_deliverable.inspect_deliverable(turn.deliverable, root, changed_paths)
-        if report:
-            issues += report
-            notes.append(local_deliverable.explain(report))
+    report = local_deliverable.inspect_deliverable(turn.deliverable, root, net) if turn.deliverable else ()
+    if report:
+        issues += report
+        notes.append(local_deliverable.explain(report))
     if turn.limits:
         locations: list[str] = []
         scope = local_change_scope.inspect_scope(
             turn.limits, session_id, changed_paths,
             deliverable=turn.deliverable.path if turn.deliverable else None,
             locations=locations,
+            net_paths=net,
         )
         new = tuple(code for code in scope if code not in issues)
         if new:
@@ -147,9 +172,21 @@ def first_stop_note(
             notes.append(local_change_scope.explain(new))
             if locations:
                 notes.append("Review these protected lines: " + ", ".join(locations) + ".")
-    if (issues and turn.deliverable and turn.deliverable.changed_paths
-            and "scope_mismatch" not in issues):
-        notes.append("After the fixes, update changed_paths in the requested JSON with all edited files except itself.")
+    if issues and turn.deliverable and turn.deliverable.changed_paths:
+        instruction = ""
+        if not report and "stale_python_reference" in issues:
+            # The current inventory is accurate only until the next caller edit.
+            instruction = (
+                "Finish the reference edits first. Once they succeed, call write_file again as your last tool action "
+                "to update the requested JSON file. Include earlier edits and any callers you fix in changed_paths. "
+                "Exclude the report and reverted files. Keep other required fields. A chat reply cannot update the file."
+            )
+        # Never fill in an inventory from paths known only to the host's stop notification.
+        elif ("deliverable_unobserved" in issues and root and turn.guard and turn.guard.inventory
+              and (tracked := turn.guard.inventory.net_paths(root)) is not None and tracked == net):
+            instruction = turn.guard.report_hint(tracked)
+        notes.append(instruction or "After the fixes, update changed_paths with all earlier and later edits "
+                     "that still differ. Exclude the report and any reverted files.")
     final = answer if isinstance(answer, str) else ""
     if tested == "failed" and claims_completion(final):
         issues += ("failed_test_after_edit",)
@@ -283,7 +320,7 @@ def _test_outcome(command: Any, result: dict[str, Any], ok: bool) -> str | None:
     return "passed" if _RUN_PASSED.match(last) else "unknown"
 
 
-def record_tool(**kwargs: Any) -> None:
+def record_tool(**kwargs: Any) -> str | None:
     name = kwargs.get("tool_name")
     if not isinstance(name, str) or (name not in _FILE_TOOLS and name != "terminal"):
         return
@@ -302,6 +339,12 @@ def record_tool(**kwargs: Any) -> None:
     outcome = None
     if name == "terminal" and isinstance(args, dict):
         outcome = _test_outcome(args.get("command"), result, ok)
+    hint = None
+    if name in ("patch", "write_file") and (guard := _guard(kwargs)):
+        written = result.get("bytes_written")
+        success = (result.get("success") is True and not result.get("no_change") if name == "patch"
+                   else type(written) is int and written >= 0)
+        hint = guard.result(kwargs, ok and success)
     with _lock:
         current = _sessions.get(key)
         if current is None:
@@ -333,6 +376,7 @@ def record_tool(**kwargs: Any) -> None:
         if turn:
             turn.edited = True
             turn.edited_after_check = turn.checked
+    return hint
 
 
 def snapshot(**kwargs: Any) -> dict[str, Any] | None:
