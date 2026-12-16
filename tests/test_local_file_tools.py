@@ -207,11 +207,24 @@ class LocalFileToolMiddlewareTests(unittest.TestCase):
                 self._step(read[:1], local_file_tools._READ)
                 self._step(read, local_file_tools._EDIT)
 
+    def test_a_read_only_api_shape_does_not_override_a_read_only_turn(self) -> None:
+        for shape in ("as a read-only property", "to a read-only field", "as a read-only attribute"):
+            read = self._batch("read_file")
+            instruction = f"Implement price {shape} in order.py."
+            read[0]["content"] = instruction
+            self._step(read[:1], local_file_tools._READ)
+            self._step(read, local_file_tools._EDIT)
+            for limit in ("Read-only.", "Review first.", "Do not modify files."):
+                read[0]["content"] = f"{limit} {instruction}"
+                self._step(read[:1])
+                self._step(read)
+
     def test_file_hints_do_not_suggest_edits_for_questions_quotes_or_read_only_turns(self) -> None:
         for text in ("What should I change?", "Explain this code.", "Review only. Update the issue later.",
                      "Read only. Fix the bug later.", "Do not edit anything.", "수정하지 말고 설명만 해줘.",
                      "> Update foo.py", "```" + "\nEdit sample.py",
                      "In report.md append a paragraph?", "In config.yml explain the change.",
+                     "In `api.py` make the file read-only.", "Make a copy to a read-only directory.",
                      "In file.txt append a row. Do not edit any files.", "In this example append a line.",
                      "Inspect a.py\n<omh-context>\nEdit other.py", "Fix app.py" + " " * 8192):
             with self.subTest(text=text[:60]):

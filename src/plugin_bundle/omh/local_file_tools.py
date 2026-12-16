@@ -304,6 +304,9 @@ def _edit_turn(messages: list) -> bool:
         if not isinstance(raw, str) or len(raw) > 8192:
             return False
         text = " ".join(instruction_lines(raw.partition("<omh-context>")[0])).strip()
+        # A requested API shape can be read-only. Keep independent
+        # instructions to inspect without editing in force.
+        text = re.sub(r"\b(as|to) a read-only (property|attribute|field)\b", r"\1 a \2", text, flags=re.I)
         return bool(_CHANGE.search(text) and not _REVIEW.search(text))
     return False
 
