@@ -198,7 +198,8 @@ export interface SlashCommand {
 
 /** Read-only completed work. No tool payloads, pending prompts or response handles. */
 export interface WorkLog {
-  steps: { id: string; name: string; detail: string; label?: string; command_at?: number; action?: string; ok?: boolean }[];
+  /** Optional measured duration in milliseconds. Older histories have no timing. */
+  steps: { id: string; name: string; detail: string; label?: string; command_at?: number; action?: string; ok?: boolean; ms?: number }[];
   approvals: { choice: ApprovalChoice; command: string; receipt_key?: string }[];
 }
 

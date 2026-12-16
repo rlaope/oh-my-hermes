@@ -180,7 +180,11 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   Send again in the same chat. No unconfirmed message is re-sent automatically (`e2e/leftover-steer.spec.ts`).
 - **Work log** in Bot Chat and threads reopens under the answer after a restart. It uses the tool calls and
   results already in the visible Hermes history, up to 500 completed steps. Open a filename to see the full
-  available path. Same-name files include a folder hint. The approval prompt shows the command when Hermes
+  available path. Same-name files include a folder hint. Each step keeps its elapsed time when omher saw
+  Hermes report its completion and duration. The last 4,096 measurements on this computer live in
+  `~/.omher/tool-durations.json` as hashed identifiers and milliseconds. Older steps and calls completed
+  while disconnected can have no time. Omher never estimates one from adjacent messages.
+  The approval prompt shows the command when Hermes
   supplies one. Use **More approval options** for session access when offered, or to inspect the OMH rule
   behind a plugin request. With the prompt focused, 1 denies, 2 allows once and 3 allows for the session
   when that choice is available. From this version on, omher also

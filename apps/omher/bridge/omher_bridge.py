@@ -13022,8 +13022,11 @@ def _work_step(cid: str, fn: dict, result: dict) -> dict | None:
     return step
 
 
-def _work_steps(rows: list, start: int, answer: int, limit: int) -> list[dict]:
+def _work_steps(rows: list, start: int, answer: int, limit: int, timings: dict | None = None) -> list[dict]:
     """Match within this turn, newest first for the budget, then show the original call order even for parallel tools."""
+    user = rows[start] if start >= 0 else {}
+    admission = user.get("message_id") or user.get("platform_message_id")
+    turn = _admission_key(admission).get("admission_key") if timings else None
     results: dict[str, dict] = {}
     steps = []
     seen: set[str] = set()
@@ -13048,6 +13051,10 @@ def _work_steps(rows: list, start: int, answer: int, limit: int) -> list[dict]:
                     continue
                 step = _work_step(cid, call["function"], results.pop(cid))
                 if step:
+                    if turn and timings:
+                        ms = timings.get(_duration_key(turn, step["id"], step["name"]))
+                        if ms is not None:
+                            step["ms"] = ms
                     seen.add(cid)
                     steps.append(step)
                     if len(steps) == limit:
@@ -13056,7 +13063,7 @@ def _work_steps(rows: list, start: int, answer: int, limit: int) -> list[dict]:
     return steps[::-1]
 
 
-def _resumed_work(snap: dict, receipts: dict) -> dict:
+def _resumed_work(snap: dict, receipts: dict, timings: dict | None = None) -> dict:
     """The unfinished turn is separate from saved answers. Only the gateway's one started
     admission can identify it. A trailing tool request is not evidence it ran."""
     admission = _started_admission(snap)
@@ -13073,7 +13080,7 @@ def _resumed_work(snap: dict, receipts: dict) -> dict:
             continue
         if (row.get("message_id") or row.get("platform_message_id")) != admission:
             return {}  # a new turn's user row may not have been flushed yet
-        steps = _work_steps(rows, i, len(rows), WORK_LOG_STEPS)
+        steps = _work_steps(rows, i, len(rows), WORK_LOG_STEPS, timings)
         approvals = _work_approvals(receipts, row, steps)
         fields = {}
         if steps or approvals:
@@ -13094,7 +13101,8 @@ def _resumed_work(snap: dict, receipts: dict) -> dict:
     return {}
 
 
-def _attach_work_logs(rows: list, answers: dict[int, dict], running: bool, receipts: dict, active_steps: int) -> None:
+def _attach_work_logs(rows: list, answers: dict[int, dict], running: bool, receipts: dict,
+                      active_steps: int, timings: dict | None = None) -> None:
     """Attach to the final displayed answer only. A steer does not split a turn, and a clarify preface or
     commentary before a tool is not a final answer. A hidden user still separates two turns."""
     left = max(0, WORK_LOG_STEPS - active_steps)
@@ -13112,7 +13120,7 @@ def _attach_work_logs(rows: list, answers: dict[int, dict], running: bool, recei
             if row and not hidden and (row.get("display_kind") == "steer" or unwrap_steer(_row_text(row))[1]):
                 continue
             if answer is not None and not hidden:
-                steps = _work_steps(rows, i, answer, left) if left else []
+                steps = _work_steps(rows, i, answer, left, timings) if left else []
                 left -= len(steps)
                 approvals = _work_approvals(receipts, row, steps)
                 msg = answers.pop(answer)
@@ -13131,7 +13139,8 @@ def _attach_work_logs(rows: list, answers: dict[int, dict], running: bool, recei
 def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), running: bool = False,
                   main: bool = False, bots: dict[str, str] | None = None, senders: dict[str, str] | None = None,
                   acked: dict[str, str] | None = None, sent: dict[str, str] | None = None,
-                  split: dict | None = None, work_receipts: dict | None = None, active_steps: int = 0) -> list[dict]:
+                  split: dict | None = None, work_receipts: dict | None = None, active_steps: int = 0,
+                  work_timings: dict | None = None) -> list[dict]:
     """``split``: omher's record of a thread the bot opened (`record_split_thread`); only then is the thread's first
     user row, when it is the task text, the bot's `split_task` card. `watch_names`: the channel watches delivering into this chat; their delivered row is hidden and the answer
     after it tagged `watch`. Any other automation's row stays a normal row. `running`: see `_turn_answers`. ``main``:
@@ -13232,7 +13241,8 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
         out.append(m)
     window = _open_window(out)
     if work_receipts is not None:
-        _attach_work_logs(rows, {i: m for i, m in work_rows if m["role"] == "assistant"}, running, work_receipts, active_steps)
+        _attach_work_logs(rows, {i: m for i, m in work_rows if m["role"] == "assistant"}, running, work_receipts,
+                          active_steps, work_timings)
     return window
 
 
@@ -14331,11 +14341,15 @@ def record_thread(omher_home: Path, profile: str, stored: str) -> None:
     _update_thread_records(omher_home, change, THREADS_FILE)
 
 
-# ---------------------------------------------------------------- Bot Chat approval receipts (rule 101)
+# ---------------------------------------------------------------- Bot Chat work history (rules 101 and 103)
 # Only the gateway can grant a permission. Store the decision it acknowledged, never an open
 # prompt, a grant, or the text of a command. Hermes already owns the transcript and its previews.
 APPROVAL_HISTORY = "approval-history.json"
 APPROVAL_HISTORY_MAX = 2048
+TOOL_DURATIONS = "tool-durations.json"
+TOOL_DURATIONS_MAX = 4096
+TOOL_MS_MAX = 2**31 - 1
+_DURATION_KEY = re.compile(r"(?:[0-9a-f]{24}\.){4}[0-9a-f]{24}")
 _WORK_DIGEST = re.compile(r"[0-9a-f]{64}")
 _WORK_TOOL = re.compile(r"<([A-Za-z_][A-Za-z0-9_-]{0,63})> \(plugin approval rule\)")
 
@@ -14369,21 +14383,43 @@ def _valid_receipt(row) -> bool:
             and isinstance(row["preview"], str) and (not row["preview"] or bool(_WORK_DIGEST.fullmatch(row["preview"]))))
 
 
-def _read_approvals(home: Path) -> list[dict]:
+def _read_work_file(home: Path, filename: str) -> dict:
     """Bounded, regular-file, no-follow read. Never overwrite an unreadable or newer document."""
     if _is_link(home):
         raise OSError("omher's folder is a link")
-    got = read_page_file(home, APPROVAL_HISTORY)
+    got = read_page_file(home, filename)
     if got["state"] == "missing":
-        return []
+        return {}
     if got["state"] != "ok" or got["lossy"]:
-        raise OSError("unreadable approval history")
+        raise OSError(f"unreadable {filename}")
     try:
         doc = json.loads(got["text"])
     except (ValueError, RecursionError) as exc:
-        raise OSError("invalid approval history") from exc
-    if not (isinstance(doc, dict) and type(doc.get("version")) is int and doc["version"] == 1
-            and isinstance(doc.get("receipts"), list) and len(doc["receipts"]) <= APPROVAL_HISTORY_MAX):
+        raise OSError(f"invalid {filename}") from exc
+    if not (isinstance(doc, dict) and type(doc.get("version")) is int and doc["version"] == 1):
+        raise OSError(f"unknown {filename} format")
+    return doc
+
+
+def _write_work_file(home: Path, filename: str, fields: dict) -> None:
+    """The caller holds the folder lock and has checked the existing file before replacing it."""
+    data = json.dumps({"version": 1, **fields}, separators=(",", ":")).encode()
+    if len(data) > MEMORY_FILE_BYTES:
+        raise OSError(f"{filename} exceeds reader limit")
+    tmp = home / f".{filename}.{uuid.uuid4().hex}.tmp"
+    try:
+        _write_new(tmp, data)
+        os.replace(tmp, home / filename)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+def _read_approvals(home: Path) -> list[dict]:
+    doc = _read_work_file(home, APPROVAL_HISTORY)
+    if not doc:
+        return []
+    if not isinstance(doc.get("receipts"), list) or len(doc["receipts"]) > APPROVAL_HISTORY_MAX:
         raise OSError("unknown approval history format")
     return [r for r in doc["receipts"] if _valid_receipt(r)]
 
@@ -14412,16 +14448,7 @@ def _update_approvals(home: Path, profile: str, stored: str | None = None, recei
                 if len(kept) == len(rows):
                     return
                 rows = kept
-            data = json.dumps({"version": 1, "receipts": rows}, separators=(",", ":")).encode()
-            if len(data) > MEMORY_FILE_BYTES:
-                raise OSError("approval history exceeds reader limit")
-            tmp = home / f".{APPROVAL_HISTORY}.{uuid.uuid4().hex}.tmp"
-            try:
-                _write_new(tmp, data)
-                os.replace(tmp, home / APPROVAL_HISTORY)
-            finally:
-                with contextlib.suppress(OSError):
-                    tmp.unlink()
+            _write_work_file(home, APPROVAL_HISTORY, {"receipts": rows})
     except OSError as exc:
         log.warning("Cannot update approval history: %s", exc)
 
@@ -14438,6 +14465,78 @@ def _chat_receipts(home: Path, profile: str, stored: str) -> dict:
     except OSError as exc:
         log.warning("Cannot read approval history: %s", exc)
     return grouped
+
+
+def _tool_ms(seconds) -> int | None:
+    """Zero on the live wire means unknown. Never turn a missing measurement into a recorded time."""
+    if type(seconds) not in (int, float) or not 0 < seconds <= TOOL_MS_MAX / 1000:
+        return None
+    return max(1, round(seconds * 1000))
+
+
+def _duration_scope(profile: str, stored: str | None) -> str:
+    return _work_hash(profile)[:24] + "." + (_work_hash(stored)[:24] + "." if stored else "")
+
+
+def _duration_key(turn: str, step: str, tool: str) -> str:
+    # Same opaque admission and call identifiers as live work. Never match by preview or position.
+    return f"{turn}.{step}.{_work_hash(tool)[:24]}"
+
+
+def _read_durations(home: Path) -> dict[str, int]:
+    doc = _read_work_file(home, TOOL_DURATIONS)
+    if not doc:
+        return {}
+    rows = doc.get("ms")
+    if not isinstance(rows, dict) or len(rows) > TOOL_DURATIONS_MAX:
+        raise OSError("unknown tool duration format")
+    return {k: v for k, v in rows.items() if _DURATION_KEY.fullmatch(k) and type(v) is int and 0 < v <= TOOL_MS_MAX}
+
+
+def _update_durations(home: Path, profile: str, stored: str | None = None, *,
+                      key: str | None = None, ms: int | None = None) -> None:
+    """Remember a measured completion, or forget the archived thread / deleted profile."""
+    scope = _duration_scope(profile, stored)
+    try:
+        if key is not None:
+            if not stored or not _DURATION_KEY.fullmatch(scope + key) or type(ms) is not int or not 0 < ms <= TOOL_MS_MAX:
+                return
+            home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        elif not (home / TOOL_DURATIONS).exists():
+            return
+        if _is_link(home):
+            raise OSError("omher's folder is a link")
+        with _folder_chats_locked(home):
+            rows = _read_durations(home)
+            if key is not None:
+                if scope + key in rows:
+                    return  # repeated delivery of a completion
+                rows[scope + key] = ms
+                if len(rows) > TOOL_DURATIONS_MAX:
+                    del rows[next(iter(rows))]
+            else:
+                kept = {k: v for k, v in rows.items() if not k.startswith(scope)}
+                if len(kept) == len(rows):
+                    return
+                rows = kept
+            _write_work_file(home, TOOL_DURATIONS, {"ms": rows})
+    except OSError as exc:
+        log.warning("Cannot update tool durations: %s", exc)
+
+
+def _chat_durations(home: Path, profile: str, stored: str) -> dict[str, int]:
+    if not stored:
+        return {}
+    scope = _duration_scope(profile, stored)
+    try:
+        return {k[len(scope):]: v for k, v in _read_durations(home).items() if k.startswith(scope)}
+    except OSError as exc:
+        log.warning("Cannot read tool durations: %s", exc)
+        return {}
+
+
+def _chat_history(home: Path, profile: str, stored: str) -> tuple[dict, dict]:
+    return _chat_receipts(home, profile, stored), _chat_durations(home, profile, stored)
 
 
 def _work_approvals(receipts: dict, user_row: dict | None, steps: list[dict]) -> list[dict]:
@@ -15895,15 +15994,22 @@ class Bridge:
         elif typ == "tool.complete":
             if chat is None and conn.split_steers:
                 self._split_steered(conn)
-            dur = p.get("duration_s")
-            tool_id = str(p.get("tool_id") or p.get("tool_call_id") or "")
+            ms = _tool_ms(p.get("duration_s"))
+            raw_id = p.get("tool_id") or p.get("tool_call_id") or ""
+            tool_id = str(raw_id)
             tool = str(p.get("name") or p.get("tool_name") or "tool")
+            turn = _admission_key(params.get("admission_id")).get("admission_key")
+            if (ms is not None and turn and isinstance(raw_id, str) and 0 < len(raw_id) <= 512
+                    and tool not in (BOT_TOOL, "clarify") and (chat is None or chat.kind == "thread")):
+                await asyncio.to_thread(_update_durations, self.omher_home, conn.name,
+                                        chat.stored_id if chat else conn.main_stored,
+                                        key=_duration_key(turn, _work_hash(raw_id)[:24], tool), ms=ms)
             # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it; a failed
             # step's end carries the clipped, masked end of its result (rule 57)
             carded = tool_id in t.carded  # rule 59: its card says how the send went
             t.carded.pop(tool_id, None)
             await out("tool.end", tool_id=tool_id, name=tool,
-                      ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0,
+                      ok=not p.get("is_error"), ms=ms or 0,
                       **step_error(tool, p, carded))
             # rule 59: a message_agent step's delivery, in an event of its own: its id, Hermes' status, its short reason and
             # whether a wake can come; the process that will wake it is kept here, in this chat, and never sent
@@ -16468,10 +16574,10 @@ class Bridge:
                     senders = await asyncio.to_thread(self._senders, conn, snap.get("messages"), bots, known)
                     acked: dict[str, str] = {}
                     sent: dict[str, str] = {}
-                    receipts = await asyncio.to_thread(_chat_receipts, self.omher_home, conn.name, conn.main_stored)
-                    active = _resumed_work(snap, receipts) if running else {}
+                    receipts, timings = await asyncio.to_thread(_chat_history, self.omher_home, conn.name, conn.main_stored)
+                    active = _resumed_work(snap, receipts, timings) if running else {}
                     messages = chat_messages(snap.get("messages"), conn.watch_names, running, main=True, bots=bots, senders=senders,
-                                             acked=acked, sent=sent, work_receipts=receipts,
+                                             acked=acked, sent=sent, work_receipts=receipts, work_timings=timings,
                                              active_steps=len(active.get("active_work", {}).get("steps", ())))
                     conn.acked = {**acked, **conn.acked}
                     await self._own_acks(conn, sent)
@@ -18359,9 +18465,9 @@ class Bridge:
                 if rec is not None:
                     conn.split_threads[tid] = rec
             chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen, split=rec)
-            receipts = await asyncio.to_thread(_chat_receipts, self.omher_home, conn.name, chat.stored_id)
-            active = _resumed_work(snap, receipts) if running else {}
-            messages = chat_messages(snap.get("messages"), running=running, split=rec, work_receipts=receipts,
+            receipts, timings = await asyncio.to_thread(_chat_history, self.omher_home, conn.name, chat.stored_id)
+            active = _resumed_work(snap, receipts, timings) if running else {}
+            messages = chat_messages(snap.get("messages"), running=running, split=rec, work_receipts=receipts, work_timings=timings,
                                      active_steps=len(active.get("active_work", {}).get("steps", ()))) + waiting
             chat.split = chat.split or rec is not None
             bg_res = 0 if running else await self._session_bg_waiting(conn, chat.runtime_id)
@@ -18729,6 +18835,7 @@ class Bridge:
             chat.asked.clear()
         await self._set_meta(conn, chat.stored_id if chat else tid, "archive", chat, archived=True)
         await asyncio.to_thread(_update_approvals, self.omher_home, conn.name, chat.stored_id if chat else tid)
+        await asyncio.to_thread(_update_durations, self.omher_home, conn.name, chat.stored_id if chat else tid)
         conn.threads.pop(tid, None)
         if chat is not None:
             conn.folders.pop(tid, None)
@@ -19420,6 +19527,7 @@ class Bridge:
             self._deleting.discard(name)
         if await asyncio.to_thread(profile_deleted, self.home, name, code, output):
             await asyncio.to_thread(_update_approvals, self.omher_home, name)
+            await asyncio.to_thread(_update_durations, self.omher_home, name)
             conn = self.conns.pop(name, None)
             if conn is not None:
                 await self._drop(conn, emit=False)

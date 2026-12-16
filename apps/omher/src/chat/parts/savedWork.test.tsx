@@ -6,7 +6,7 @@ import { openAskKind } from "../../state/workStatus";
 import { t } from "../../i18n";
 import { awaitingFirstToken } from "./Typing";
 import Activity, { StepRow } from "../activity/Activity.slot";
-import { groupSteps } from "../activity/groups";
+import { groupMs, groupSteps } from "../activity/groups";
 import Cards from "../cards/Cards.slot";
 import { foldApprovalReceipts, isAnswerLog, orderTimeline } from "./liveFace";
 
@@ -160,6 +160,64 @@ describe("bot work read back from Hermes", () => {
     expect(view(read([], s)).items).toEqual([]);
   });
 
+  it("keeps each measured command duration across restart even when live completions arrived together", () => {
+    const steps = [
+      { id: "a", name: "terminal", detail: "printf check", ms: 340 },
+      { id: "b", name: "terminal", detail: "printf check", ms: 63_000 },
+    ];
+    let s = event(initialState(), { event: "turn.start", bot: "kami" }, 1000);
+    for (const { id, name, detail } of steps) {
+      s = event(s, { event: "tool.start", bot: "kami", name, detail, work_key: id, tool_id: "live-" + id }, 1200);
+    }
+    for (const { id, name, ms } of [...steps].reverse()) {
+      s = event(s, { event: "tool.end", bot: "kami", name, ms, tool_id: "live-" + id, ok: true }, 1250);
+    }
+    const live = s.chats.kami.turn!.steps;
+    expect(live.map((step) => step.endedAt)).toEqual([1250, 1250]);
+    const log = view(read([reply("done", 1.5, { steps, approvals: [] })])).items[1];
+    if (log.kind !== "activity") throw new Error("missing saved activity");
+    for (const rows of [live, log.turn.steps]) {
+      expect(groupMs(rows, 99_000)).toBe(63_340);
+      const html = rows.map((step) => renderToStaticMarkup(<StepRow step={step} live={false} now={99_000} />));
+      expect(html[0]).toContain('data-testid="activity-step-time">0.3s</span>');
+      expect(html[1]).toContain('data-testid="activity-step-time">1m 3s</span>');
+    }
+    expect(log.turn.steps[0]).toMatchObject({ startedAt: 1500, endedAt: 1500, untimed: true });
+    expect(renderToStaticMarkup(<StepRow step={log.turn.steps[0]} live={false} now={99_000} />)).toContain('data-ok="unknown"');
+  });
+
+  it("omits partial group totals and rejects missing, invalid and oversized measurements", () => {
+    for (const ms of [undefined, 0, -1, NaN, Infinity, 1.25, 2_147_483_648, "900" as unknown as number]) {
+      const log = view(read([reply("done", 8, { steps: [
+        { ...work.steps[0], ms: 1400 }, { ...work.steps[1], ms },
+      ], approvals: [] })])).items[1];
+      if (log.kind !== "activity") throw new Error("missing saved activity");
+      expect(groupMs(log.turn.steps, 20_000)).toBeUndefined();
+      expect(log.turn.steps.map((step) => step.durationMs)).toEqual([1400, undefined]);
+      expect(renderToStaticMarkup(<StepRow step={log.turn.steps[1]} live={false} now={20_000} />))
+        .toContain('data-testid="activity-step-time"></span>');
+    }
+  });
+
+  it("fills missing measurements only for matching steps on the opening read or final answer", () => {
+    const snapshot = (ms?: number) => ({
+      type: "chat.opened" as const, bot: "kami", now: 20_000,
+      res: { session_id: "s", model: "m", provider: "p", reasoning: "", running: true, messages: [],
+        active_work: { steps: [{ ...work.steps[2], ms }], approvals: [] } },
+    });
+    const cold = reduce(initialState(), snapshot());
+    expect(cold.chats.kami.turn!.steps[0].durationMs).toBeUndefined();
+    let early = event(initialState(), { event: "tool.start", bot: "kami", tool_id: "live-c", work_key: "c",
+      name: "terminal", detail: work.steps[2].detail }, 18_000);
+    early = event(early, { event: "tool.end", bot: "kami", name: "terminal", tool_id: "live-c", ms: 0, ok: true }, 19_000);
+    expect(reduce(early, snapshot(1700)).chats.kami.turn!.steps).toMatchObject([{ id: "live-c", durationMs: 1700 }]);
+    let s = event(cold, { event: "message", bot: "kami", id: "final", text: "Done" }, 21_000);
+    s = event(s, { event: "turn.end", bot: "kami", outcome: "done", answer_id: "final" }, 22_000);
+    const { items } = view(reduce(s, { type: "chat.resumedAnswer", bot: "kami", turn: s.chats.kami.lastTurn!,
+      messages: [reply("final", 21, snapshot(1700).res.active_work)] }));
+    expect(items.find((i) => i.kind === "activity")).toMatchObject({ turn: { steps: [{ id: "c", durationMs: 1700 }] } });
+  });
+
   it("retains denials and decisions without tools as inert lines, including while a new ask waits", () => {
     let s = read([reply("a", 1, { steps: [], approvals: [{ choice: "session", command: "" }, { choice: "deny", command: tool }] })], initialState(), true);
     expect(openAskKind(s.chats.kami)).toBeNull();
@@ -171,8 +229,8 @@ describe("bot work read back from Hermes", () => {
     expect(view(withSteps).items.map((i) => i.kind)).toEqual(["receipt", "assistant", "activity"]);
   });
 
-  it("shows a recorded failure without inferring an error reason or the turn's duration", () => {
-    const s = read([reply("a", 1, { steps: [{ ...work.steps[2], ok: false }], approvals: [] })]);
+  it.each([undefined, 2300])("shows a recorded failure without inferring an error reason or turn duration (step ms %s)", (ms) => {
+    const s = read([reply("a", 1, { steps: [{ ...work.steps[2], ok: false, ms }], approvals: [] })]);
     const activity = view(s).items[1];
     if (activity.kind !== "activity") throw new Error("missing saved activity");
     const header = renderToStaticMarkup(<Activity item={activity} bot="kami" live={false} botChat />);
@@ -180,6 +238,7 @@ describe("bot work read back from Hermes", () => {
     expect(header).not.toMatch(/&lt;1s|0\.1s|act-scan/);
     const html = renderToStaticMarkup(<StepRow step={activity.turn.steps[0]} live={false} now={21_000} />);
     expect(html).toContain('data-ok="false"');
+    if (ms) expect(html).toContain('data-testid="activity-step-time">2s</span>');
     expect(html).not.toContain("no output");
   });
 

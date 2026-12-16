@@ -18,7 +18,7 @@ import { ERROR_OPEN_CAP, ERROR_SHOWN, StepText } from "./StepText";
 import { liveVerb, stepVerb } from "./verbs";
 import { parseOmhRecallStatus } from "./recallStatus";
 import { compactAgents } from "./subagentView";
-import { commandRows, completedAction, failedSteps, fileLabels, groupSteps, groupTitle, headline, recentActions, recovery, showsClippedCommand, totalSteps, whyLine, type FileLabel } from "./groups";
+import { commandRows, completedAction, failedSteps, fileLabels, groupMs, groupSteps, groupTitle, headline, recentActions, recovery, showsClippedCommand, stepMs, totalSteps, whyLine, type FileLabel } from "./groups";
 import { SkillBundle } from "./SkillBundle";
 import "./activity.css";
 
@@ -185,7 +185,7 @@ export function StepRow({
   const stopped = !!step.stopped;
   const failed = step.ok === false && !stopped;
   const running = step.endedAt === undefined;
-  const ms = (step.endedAt ?? now) - step.startedAt;
+  const ms = stepMs(step, now);
   const diff = step.diff?.length ? step.diff : null;
   const error = failed && step.error ? step.error : null;
   // its text was dropped for newer failures (ERRORS_KEPT): it still opens, to say so
@@ -275,7 +275,7 @@ export function StepRow({
       {pathOnly && <span className="act-file-cue" aria-hidden><ChevronRight size={12} /></span>}
       {!opens && pic}
       <span className="s" data-testid="activity-step-time">
-        {step.untimed ? "" : running && live ? "…" : stopped ? stoppedTime(step, ms) : stepTime(ms)}
+        {ms === undefined ? "" : running && live ? "…" : stopped ? stoppedTime(step, ms) : stepTime(ms)}
       </span>
     </div>
   );
@@ -360,7 +360,7 @@ function GroupRow({ steps, label, live, now, disclosureFor, shotOf, files }: {
   const skillGroup = first.name === "skill_view" || first.name === "skill_use";
   const disclosure = disclosureFor(first, skillGroup);
   const shown = disclosure.preview;
-  const ms = steps.some((s) => s.untimed) ? undefined : steps.reduce((k, s) => k + ((s.endedAt ?? now) - s.startedAt), 0);
+  const ms = groupMs(steps, now);
   return (
     <>
       <button
