@@ -513,5 +513,65 @@ class KanbanWorkerCostTest(unittest.TestCase):
         for path, content in before.items():
             self.assertEqual(path.read_bytes(), content, path)
 
+    def _dispatches(self, session_id: str = CONTINUED) -> dict[str, dict]:
+        return {f"{d['board']}/{d['task_id']} run {d['run_id']}": d for d in self._receipt(session_id)["kanban_dispatches"]}
+
+    def test_each_dispatch_carries_its_own_usage_and_sums_to_the_bucket(self) -> None:
+        """#3648: a per-run breakdown that reuses the bucket's accounting and dedup."""
+        receipt = self._receipt()
+        dispatches = self._dispatches()
+        self.assertEqual(len(dispatches), receipt["sources"]["kanban_workers"]["count"])
+        first = dispatches["default/t_00000001 run 1"]
+        self.assertAlmostEqual(first["cost_usd"], 0.05)
+        self.assertEqual(first["priced_tokens"], 20_000)
+        self.assertEqual(first["unpriced_tokens"], 7_000)
+        self.assertTrue(first["complete"])
+        self.assertRegex(first["kanban_dispatch"], r"^[a-f0-9]{64}$")
+        self.assertAlmostEqual(dispatches["default/t_00000002 run 3"]["cost_usd"], 0.02)
+        self.assertAlmostEqual(dispatches["ops/t_00000009 run 1"]["cost_usd"], 0.0)
+        bucket = receipt["sources"]["kanban_workers"]
+        self.assertAlmostEqual(sum(d["cost_usd"] or 0.0 for d in dispatches.values()), bucket["cost_usd"])
+        self.assertEqual(sum(d["priced_tokens"] for d in dispatches.values()), bucket["priced_tokens"])
+        self.assertEqual(sum(d["unpriced_tokens"] for d in dispatches.values()), bucket["unpriced_tokens"])
+
+    def test_a_retry_naming_a_counted_worker_adds_nothing_and_unreported_runs_stay_incomplete(self) -> None:
+        before = self._receipt()
+        board = sqlite3.connect(self.hermes_home / "kanban.db")
+        # A retry of t1 whose stamp names the worker run 1 already counted.
+        _add_run(board, "t_00000001", session_id=MAIN, assignee="coder", worker_session=WORKER)
+        # A spawned t2 run that reported no usage.
+        _add_run(board, "t_00000002", session_id=CONTINUED, status="crashed")
+        board.commit()
+        board.close()
+        after = self._receipt()
+        dispatches = {f"{d['board']}/{d['task_id']} run {d['run_id']}": d for d in after["kanban_dispatches"]}
+        retry = dispatches["default/t_00000001 run 10"]
+        self.assertIsNone(retry["cost_usd"])
+        self.assertEqual(retry["priced_tokens"] + retry["unpriced_tokens"], 0)
+        self.assertTrue(retry["shared_usage"])
+        self.assertTrue(retry["complete"])
+        self.assertFalse(dispatches["default/t_00000002 run 11"]["complete"])
+        self.assertFalse(dispatches["default/t_00000001 run 2"]["complete"])
+        # Conversation totals are unchanged by the breakdown and the duplicate.
+        for key in ("observed_cost_usd", "priced_tokens", "unpriced_tokens"):
+            self.assertEqual(after[key], before[key], key)
+        self.assertIn("default/t_00000001 run 10: no usage recorded (worker usage already counted on an earlier run)",
+                      after["text"])
+        self.assertIn("default/t_00000002 run 11: no usage recorded (incomplete: usage missing)", after["text"])
+
+    def test_the_breakdown_exports_no_session_ids_or_text(self) -> None:
+        allowed = {"board", "task_id", "run_id", "status", "kanban_dispatch", "cost_usd", "priced_tokens",
+                   "unpriced_tokens", "cost_bases", "unpriced_models", "shared_usage", "complete"}
+        receipt = self._receipt()
+        for item in receipt["kanban_dispatches"]:
+            self.assertEqual(set(item), allowed)
+        flat = json.dumps(receipt["kanban_dispatches"])
+        for session in (MAIN, CONTINUED, WORKER, WORKER_CHILD, DEFAULT_WORKER, OPS_WORKER):
+            self.assertNotIn(session, flat)
+
+    def test_another_conversations_runs_are_not_in_the_breakdown(self) -> None:
+        self.assertEqual(list(self._dispatches(OTHER)), ["default/t_00000004 run 5"])
+
+
 if __name__ == "__main__":
     unittest.main()

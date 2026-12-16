@@ -22,6 +22,7 @@ from ..host_observation import host_session_id, observe_plugin_hook_call
 from ..impact_check import baseline_before_edit, forget_other_turn
 from ..jev_consent import arm_tool_call as arm_jev_tool_call
 from ..jev_consent import disarm_tool_call as disarm_jev_tool_call
+from ..kanban_dag_guard import GUARDED_TOOLS as KANBAN_DAG_GUARDED_TOOLS
 from ..kanban_dag_guard import completion_directive
 from ..kanban_lifecycle import (
     kanban_lifecycle_post_tool_observe,
@@ -460,9 +461,10 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     )
     if lifecycle_directive is not None:
         return _route_gated(_veto_over_ask(lifecycle_directive, pending_ask), **route_gate)
-    if kwargs.get("tool_name") == "kanban_complete":
+    if kwargs.get("tool_name") in KANBAN_DAG_GUARDED_TOOLS:
         verification = completion_directive(
             tool_input=tool_input, session_id=host_session_id(kwargs), omh_home=omh_home, hermes_home=hermes_home,
+            tool_name=str(kwargs.get("tool_name")),
         )
         if verification is not None:
             return _route_gated(_veto_over_ask(verification, pending_ask), **route_gate)

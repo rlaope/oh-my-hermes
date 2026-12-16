@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from .fanout_scan import path_mtime
+from .kanban_dag_guard import dispatch_binding
 from .kanban_board_reader import (
     DEFAULT_BOARD,
     _board_root,
@@ -78,6 +79,7 @@ _FANOUT_DIR_PREFIX = "fanout-"
 _MAX_SESSIONS = 2000
 _MAX_FANOUT_SUMMARIES = 500
 _MAX_MISSING_LISTED = 20
+_MAX_DISPATCHES_LISTED = 20
 _MAX_KANBAN_RUNS = 500
 
 COST_RECEIPT_CLAIM_BOUNDARY = (
@@ -175,6 +177,7 @@ def build_cost_receipt(*, hermes_home: str | Path, omh_home: str | Path, session
             "unpriced_tokens": totals["unpriced_tokens"],
             "missing": missing,
             "kanban": {key: kanban[key] for key in ("boards_read", "boards_unreadable")},
+            "kanban_dispatches": kanban["dispatches"],
             "truncated": bool(truncated_sources),
             "truncated_sources": truncated_sources,
         }
@@ -205,6 +208,13 @@ def format_cost_receipt(receipt: Mapping[str, Any]) -> str:
         if source == "kanban_workers":
             line = _kanban_line(line, receipt.get("kanban") or {})
         lines.append(f"- {_SOURCE_LABELS[source]}: {line}")
+    dispatches = list(receipt.get("kanban_dispatches") or ())
+    if dispatches:
+        lines.append("Kanban workers by dispatch:")
+        for item in dispatches[:_MAX_DISPATCHES_LISTED]:
+            lines.append(f"- {_dispatch_line(item)}")
+        if len(dispatches) > _MAX_DISPATCHES_LISTED:
+            lines.append(f"- and {len(dispatches) - _MAX_DISPATCHES_LISTED} more")
     if missing:
         lines.append("Missing:")
         for item in missing[:_MAX_MISSING_LISTED]:
@@ -235,6 +245,18 @@ def _bucket_line(source: str, bucket: Mapping[str, Any]) -> str:
     if bucket.get("cost_usd") is None and not unpriced:
         parts.append("no usage recorded")
     return ", ".join(parts)
+
+
+def _dispatch_line(item: Mapping[str, Any]) -> str:
+    """One worker run: its own usage, never another run's, and whether it is complete."""
+    head = f"{item.get('board')}/{item.get('task_id')} run {item.get('run_id')}"
+    usage = _bucket_line("kanban_workers", {**item, "count": 1}).split(", ", 1)
+    line = f"{head}: {usage[1] if len(usage) > 1 else 'no usage recorded'}"
+    if item.get("shared_usage"):
+        line += " (worker usage already counted on an earlier run)"
+    if not item.get("complete"):
+        line += " (incomplete: usage missing)"
+    return line
 
 
 def _kanban_line(line: str, kanban: Mapping[str, Any]) -> str:
@@ -584,7 +606,7 @@ def _add_kanban(
     already summed, so a session the delegate walk reached, or one two runs
     both stamped, is added once.
     """
-    result: dict[str, Any] = {"boards_read": [], "boards_unreadable": [], "truncated": False}
+    result: dict[str, Any] = {"boards_read": [], "boards_unreadable": [], "truncated": False, "dispatches": []}
     root = hermes_root(hermes_home)
     for slug, board_db in _board_paths(hermes_home):
         runs = _kanban_runs(board_db, lineage_ids)
@@ -601,6 +623,11 @@ def _add_kanban(
                 continue
             bucket["count"] += 1
             label = f"kanban {slug}/{run['task_id']} run {run['run_id']}"
+            # This run's own share (#3648): the same accounting and dedup as the
+            # bucket, so a retry that names an already-counted worker adds nothing.
+            own = _empty_bucket()
+            missing_before = len(missing)
+            sessions_added = 0
             if not worker_session:
                 reason = (
                     "worker still running; it records its session when it reports"
@@ -609,11 +636,30 @@ def _add_kanban(
                 )
             else:
                 profile = _text(run["profile"], limit=80) or _text(run["assignee"], limit=80)
+                counted_before = len(counted)
                 reason = _add_worker_session(
-                    bucket, missing, result, _worker_state_db(root, profile), worker_session, counted
+                    bucket, missing, result, _worker_state_db(root, profile), worker_session, counted, own=own
                 )
+                sessions_added = len(counted) - counted_before
             if reason:
                 missing.append({"source": "kanban_workers", "id": label, "reason": reason})
+            _finish_bucket(own)
+            result["dispatches"].append({
+                "board": slug,
+                "task_id": _text(run["task_id"], limit=80),
+                "run_id": run["run_id"],
+                "status": _text(run["status"], limit=40),
+                "kanban_dispatch": dispatch_binding(
+                    board=slug, db=board_db, task_id=str(run["task_id"]), kanban_run_id=run["run_id"]
+                ),
+                "cost_usd": own["cost_usd"],
+                "priced_tokens": own["priced_tokens"],
+                "unpriced_tokens": own["unpriced_tokens"],
+                "cost_bases": own["cost_bases"],
+                "unpriced_models": own["unpriced_models"],
+                "shared_usage": bool(worker_session) and not reason and sessions_added == 0,
+                "complete": len(missing) == missing_before,
+            })
     return result
 
 
@@ -624,8 +670,13 @@ def _add_worker_session(
     worker_db: Path | None,
     worker_session: str,
     counted: set[tuple[Any, str]],
+    own: dict[str, Any] | None = None,
 ) -> str:
-    """Fold in the worker session, its continuations and delegates; the missing reason, else ``""``."""
+    """Fold in the worker session, its continuations and delegates; the missing reason, else ``""``.
+
+    ``own`` is the run's own bucket: each session is added to it only when it
+    is added to the shared bucket, so per-run figures sum to the shared total.
+    """
     if worker_db is None:
         return "worker profile has no readable state.db"
     identity = _file_identity(worker_db)
@@ -646,6 +697,8 @@ def _add_worker_session(
             continue
         for usage in row["usage"]:
             _add_usage(bucket, usage)
+            if own is not None:
+                _add_usage(own, usage)
     return ""
 
 
