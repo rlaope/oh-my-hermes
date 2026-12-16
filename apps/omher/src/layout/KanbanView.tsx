@@ -12,7 +12,7 @@ import { plain } from "../sidebar/BotRow";
 import { Avatar } from "../ui";
 import { t, type Key } from "../i18n";
 import type { KanbanColumn, LayoutConfig } from "./layoutConfig";
-import type { OpMap } from "../lib/protocol";
+import { watchKanbanRooms, type RoomSummary } from "./kanbanRooms";
 
 interface BaseCardItem {
   id: string;
@@ -65,45 +65,28 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
   const s = useStore();
   const [query, setQuery] = useState("");
   const host = useMemo(() => pickRoomHost(s.bots), [s.bots]);
-  const [roomStates, setRoomStates] = useState<Record<string, OpMap["rooms.state"]["result"]>>({});
-  const [roomTick, setRoomTick] = useState(0);
+  const hostName = s.conn === "open" && host?.status === "online" ? host.name : null;
+  const [roomStates, setRoomStates] = useState<Map<string, RoomSummary>>(() => new Map());
 
-  // Rooms have no live status in `rooms.list`: ask each room's own state while the board is shown, and
-  // again when the bridge reports a room change. A room that cannot be read now simply has no card.
+  // The Spaces tab does not mount the sidebar's RoomsSection, which normally loads the room list.
   useEffect(() => {
-    if (!host) return;
-    return getStore().actions.onBridgeEvent((ev) => {
-      if (ev.event === "rooms.changed") setRoomTick((n) => n + 1);
-    });
-  }, [host]);
-
-  useEffect(() => {
-    if (!host || s.rooms.length === 0) {
-      setRoomStates({});
-      return;
+    if (hostName && config.sidebar.mode === "spaces-agents" && !s.roomsLoaded) {
+      void getStore().actions.loadRooms(hostName, { quiet: true });
     }
-    let live = true;
-    const actions = getStore().actions;
-    const rooms = s.rooms;
-    void (async () => {
-      const entries = await Promise.all(
-        rooms.map(async (r) => {
-          try {
-            return [r.room_id, await actions.roomsState(host.name, r.room_id)] as const;
-          } catch {
-            return null;
-          }
-        }),
-      );
-      if (!live) return;
-      const next: Record<string, OpMap["rooms.state"]["result"]> = {};
-      for (const entry of entries) if (entry) next[entry[0]] = entry[1];
-      setRoomStates(next);
-    })();
-    return () => {
-      live = false;
-    };
-  }, [host, s.rooms, roomTick]);
+  }, [hostName, config.sidebar.mode, s.roomsLoaded]);
+
+  useEffect(() => {
+    setRoomStates(new Map());
+    if (!hostName || !s.rooms.length) return;
+    const store = getStore();
+    return watchKanbanRooms(hostName, s.rooms.map((r) => r.room_id), store.actions, () => store.getState().bots,
+      (id, summary) => setRoomStates((old) => {
+        const next = new Map(old);
+        if (summary) next.set(id, summary);
+        else next.delete(id);
+        return next;
+      }));
+  }, [hostName, s.rooms]);
 
   const columns = config.kanban.columns.length > 0 ? config.kanban.columns : (["working", "needs_you", "done"] as KanbanColumn[]);
 
@@ -201,18 +184,16 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
     // 3. Hosted Multi-Bot Rooms: each room is one card in its own state (working / waiting on a person / idle).
     const nowSec = Date.now() / 1000;
     for (const r of s.rooms) {
-      const st = roomStates[r.room_id];
+      const st = roomStates.get(r.room_id);
       if (!st || r.disbanded) continue;
-      const pending = st.pending_actions?.[0];
-      const busyMember = (st.member_activity ?? []).find((m) => m.status === "running" || m.status === "queued");
-      const status: ThreadStatus = pending ? "needs_you" : st.driver_status !== "idle" || busyMember ? "running" : "done";
+      const { status } = st;
       if (status === "done" && typeof r.updated_at === "number" && nowSec - r.updated_at > ROOM_DONE_WINDOW_S) continue;
       const roomTitle = st.name || r.name;
       const members = st.members.length > 0 ? st.members : r.members;
-      const subtitle = pending
-        ? pending.command || pending.description || pending.reason || t("rooms.blockedIdle")
-        : busyMember
-          ? `${busyMember.display_name} · ${t("rooms.statusWorking")}`
+      const subtitle = status === "needs_you"
+        ? st.action || t("rooms.blockedIdle")
+        : st.member
+          ? `${st.member} · ${t("rooms.statusWorking")}`
           : status === "done"
             ? t("rooms.statusReady")
             : t("rooms.statusWorking");
@@ -236,7 +217,7 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s.bots, s.ui.roster, s.threads, s.chats, s.unread, query, s.rooms, roomStates]);
+  }, [s.bots, s.ui.roster, s.threads, s.chats, s.unread, query, s.rooms, roomStates, s.ui.lang]);
 
   return (
     <section className="kb" data-testid="kanban-view">

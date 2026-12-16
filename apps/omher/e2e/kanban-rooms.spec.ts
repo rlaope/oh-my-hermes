@@ -94,5 +94,7 @@ test("room cards follow the room's own state and clicking one opens that room", 
 
   await work.click();
   await expect(page.getByTestId("rooms-page")).toBeVisible();
-  await expect(page.getByText("Release Triage").first()).toBeVisible();
+  await expect(page.getByTestId("rooms-page").locator(".rm-chat-title")).toHaveText("Release Triage");
+  await page.getByTestId("page-back").click();
+  await expect(page.getByTestId("kanban-view")).toBeVisible();
 });
