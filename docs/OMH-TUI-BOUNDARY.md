@@ -245,6 +245,11 @@ last row, "no, and tell Hermes what to do instead", sends the explicit deny at
 once, interrupts nothing, and then opens the composer for what the person tells
 Hermes instead; Esc there sends nothing more.
 
+A grant requires a readable command preview and the current approval scope on
+screen. The quiet interval for granting starts with the first readable frame
+after opening or resizing. An earlier Enter cannot carry over into that frame.
+The denial keys retain their original timing.
+
 The one prompt it sends that the person did not type is the onboarding prompt.
 It goes only when `omh` was launched with `--onboard model-setup`. The accepted
 "Set up your models now?" question at the end of an interactive `omh setup` is

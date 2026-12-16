@@ -2777,6 +2777,8 @@ class App(ModesMixin, AgentViewMixin):
         self.catalog_warning = ""  # the last warning shown, so a re-read repeats none
         self.catalog_collisions: tuple[str, ...] = ()  # Hermes' built-in-name notes, which /help lists
         self.slot: PromptSlot | None = None
+        self.painted_approval: int | None = None  # highlighted row of the current request in the last visible frame
+        self.approval_visible_at = 0.0  # separate from the opening delay: a late paint must not defer Esc
         self.colon: Composer | None = None
         self.colon_menu_index = 0
         self.slot_opened_at = 0.0  # when the open slot opened, or its last early key came (`_slot_arming`)
@@ -5907,6 +5909,7 @@ class App(ModesMixin, AgentViewMixin):
         if self.chains_open:
             self.chains_closing = True  # the picker cancels at its next read; the question shows once it has closed
         self.slot = opened
+        self.painted_approval = None
         if opened.method == "clarify":
             # Once, as it opens: the reasoning the model wrote in place of a reply before this call (`silent_lead`).
             opened.silent_lead = self.read_silent_lead(
@@ -6180,6 +6183,15 @@ class App(ModesMixin, AgentViewMixin):
             if isinstance(answer, TypeIt):
                 self.composer.handle(answer.key)  # the key that opened the clarify's text field is its first text
             elif answer is not None:
+                if self.slot.method == "approval" and not answer.stops and not answer.tell:
+                    # A resize, a clipped/faulted card, or arrows in the same input batch as Enter.
+                    # Discard the key. Never replay it when that scope becomes visible.
+                    if self.painted_approval != self.slot.selected or not isinstance(event, Key):
+                        return
+                    arrived = self.clock() if event.arrived_at is None else event.arrived_at
+                    if arrived - self.approval_visible_at < self.slot_arm_seconds:
+                        self.approval_visible_at = max(self.approval_visible_at, arrived)
+                        return
                 self._answer(answer)
             else:
                 self._next_question(question)
@@ -13156,6 +13168,7 @@ class App(ModesMixin, AgentViewMixin):
         """
         self._set_mouse(False)
         # The terminal reflowed the rows a selection was painted on; the full redraw erases them.
+        self.painted_approval = None
         self.selection.forget()
         self.selected_lines = {}
         self.region.forget_marks()
@@ -13752,6 +13765,8 @@ class App(ModesMixin, AgentViewMixin):
             min_height = max(rows - min(top + len(stable), rows - 1), 0)
         colon_active = self._colon_active()
         colon_line, colon_col = self._render_colon_line(cols) if colon_active else ((), 0)
+        if self.slot is not None:
+            self.slot.approval_readable = False  # even a contained layout failure must disarm a previous frame
         slot_lines = self._drawn("the rows above the composer", lambda: self._slot_lines(cols, rows), cols)
         below_lines = (
             [colon_line, *self.menu_under]
@@ -13877,6 +13892,15 @@ class App(ModesMixin, AgentViewMixin):
         cursor = None if watch_strip or kanban_owns_keys else frame.cursor
         self.region.render(frame.lines, cursor, cols, flush=stable, screen_rows=rows, ambient=self._ambient(),
                            ambient_above=True, marks=self._selection_marks(), lower=lower)
+        if self.slot is not None and self.slot.method == "approval":
+            if (self.slot.approval_readable and self.redraw_at is None
+                    and frame.budget.slot == len(slot_lines) and slot_lines):
+                if self.painted_approval is None:
+                    # A delayed first paint (including reflow) must not consume the quiet interval.
+                    self.approval_visible_at = self.clock()
+                self.painted_approval = self.slot.selected
+            else:
+                self.painted_approval = None
         if watch_strip is not None and frame.budget.info and self.decoder.unfocused_at is None:
             watch_strip.mark_painted(self.clock())
         self._flush_pending_transcript_acks(cols, rows)
@@ -14018,6 +14042,8 @@ class App(ModesMixin, AgentViewMixin):
             # when the slot has the rows for it; on a shorter one the info line says them, as for any question.
             framed_keys = self.slot.framed and self._slot_cap(cols, self.size[1]) >= FRAMED_FOOTER_MIN_ROWS
             say = "" if framed_keys else self.slot.keys_while(self._busy())
+            if self.slot.method == "approval" and not self.slot.approval_readable:
+                say = ("resize to allow · ctrl+o shows all · esc denies", "resize to allow · esc denies", "resize to allow", "resize")
         elif self._picker_cards():
             say = ""  # the `/resume` cards wrap their keys under the list, as Claude Code's picker does
         elif picker_keys:

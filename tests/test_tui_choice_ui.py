@@ -74,6 +74,9 @@ def composer_drawn(app: App, screen: list[str]) -> bool:
 
 def armed(app: App) -> None:
     """The open slot has been open past its arm delay."""
+    if app.slot is not None and app.slot.method == "approval":
+        app._render()  # the arm delay for a grant starts at the first readable frame
+        app.approval_visible_at = app.clock() - 10.0
     app.slot_opened_at = app.clock() - 10.0
 
 

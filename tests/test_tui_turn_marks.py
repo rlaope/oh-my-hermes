@@ -819,6 +819,7 @@ class ApprovalOutcomeTests(unittest.TestCase):
         app._on_event(ev("message.start"))
         app._on_event(ev("tool.start", tool_id="t1", name="terminal", context=self.COMMAND))
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": self.COMMAND, "description": "delete"}))
+        app._render()
         clock.now += SLOT_ARM_SECONDS + 0.1
         return app, client, clock
 
@@ -840,8 +841,10 @@ class ApprovalOutcomeTests(unittest.TestCase):
         for keys, words in (([], "allowed once"), ([Key(RIGHT)], "allowed for this session")):
             with self.subTest(words=words):
                 app, _client, _clock = self.asked()
-                for key in (*keys, Key(ENTER)):
+                for key in keys:
                     app._on_input(key)
+                    app._render()
+                app._on_input(Key(ENTER))
                 self.assertEqual(self.outcome(app), (f"┃   ⎿  ✓ {words} · {self.COMMAND}", THEME.ok))
 
     def test_the_denied_path_reads_in_order_under_its_call(self) -> None:
@@ -876,6 +879,7 @@ class ApprovalOutcomeTests(unittest.TestCase):
         app._on_event(ev("tool.complete", tool_id="t0", name="read_file", duration_s=0.1, result={"content": "hello"}))
         app._on_event(ev("tool.start", tool_id="t1", name="terminal", context=self.COMMAND))
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": self.COMMAND, "description": "delete"}))
+        app._render()
         clock.now += SLOT_ARM_SECONDS + 0.1
         return app, client, clock
 
