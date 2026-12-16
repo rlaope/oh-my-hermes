@@ -38,6 +38,7 @@ from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import Any, Final
 
+from . import local_session_status
 from .local_long_horizon import build_long_horizon_guidance, reset_session
 from .local_model_profiles import DEFAULT_LOCAL_MIN_CTX, local_model_profile
 from .local_patch_recovery import reset_patch_recovery
@@ -78,6 +79,7 @@ def reset_local_session(**kwargs: Any) -> None:
     _mark_session(sid, False)
     reset_session(sid)
     reset_patch_recovery(sid)
+    local_session_status.forget(**kwargs)
 
 
 def _message_chars(messages: list[Any]) -> int:
@@ -278,7 +280,11 @@ def local_llm_request_middleware(
     session_id = str(_kwargs.get("session_id") or "")
     _mark_session(session_id, active)
     if not active:
+        local_session_status.forget(hermes_home=hermes_home, **_kwargs)
         return None
+    local_session_status.begin_request(
+        request.get("model") or model, posture, hermes_home=hermes_home, **_kwargs,
+    )
 
     profile = local_model_profile(eff_model or posture.get("model"))
     updated = dict(request)
@@ -788,7 +794,14 @@ def local_llm_execution_middleware(
     **_kwargs: Any,
 ) -> Any:
     """``llm_execution`` middleware: single-use ``next_call()`` wrapper with self-healing tool-call repair."""
-    response = next_call()
+    current = local_session_status.current_request(hermes_home=hermes_home, **_kwargs)
+    failed = True
+    try:
+        response = next_call()
+        failed = False
+    finally:
+        if failed:
+            local_session_status.record_response(current, None, failed=True)
     if not isinstance(request, Mapping):
         return response
     eff_model = str(model or request.get("model") or "").strip()
@@ -800,6 +813,7 @@ def local_llm_execution_middleware(
     )
     if not active:
         return response
+    local_session_status.record_response(current, response)
     allowed_tools = _declared_tool_names(request)
     return _repair_response_object(response, allowed_tools)
 

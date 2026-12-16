@@ -82,6 +82,7 @@ from .session_attendance import note_session_platform
 from .verify_hooks import clear_round_end_answer
 from ..consistency_trigger import note_turn_posture
 from ..test_expectation_check import note_request as note_test_request
+from ..local_session_status import note_request as note_local_request
 from .nudge_budget import session_is_delegated
 from ..remote_wait_nudge import failed_wait_context
 from ..jev_consent import MESSAGING_ATTENDED_PLATFORMS
@@ -885,6 +886,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     else:
         test_request_text = raw_user_message
     note_test_request(kwargs.get("session_id"), test_request_text)
+    note_local_request(test_request_text, session_id=kwargs.get("session_id"), hermes_home=kwargs.get("hermes_home"))
     # Bind before any observer or awareness I/O. A failed root must not reach
     # downstream defaults as None, or fail before the status classifier runs.
     try:

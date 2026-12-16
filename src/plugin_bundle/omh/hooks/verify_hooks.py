@@ -19,6 +19,7 @@ from ..export_check import round_end_note as export_note
 from ..host_observation import observe_plugin_hook_call
 from ..impact_check import round_end_note
 from ..lang_check import round_end_note as lang_export_note
+from ..local_session_status import first_stop_note
 from ..test_expectation_check import round_end_note as test_note
 from ..todo_reconciliation import plan_continuation_parts
 from .nudge_budget import plan_nudge_allowed
@@ -182,7 +183,7 @@ def pre_verify(
     # export note already names is not named again.
     caller_message = (caller_note(session_id, turn_root(session_id), f"{impact_message}\n{export_message}")
                       if attempt_value == 0 else "")
-    surface_message = checklist_message = plan_message = ""
+    surface_message = checklist_message = plan_message = local_message = ""
     open_items = 0
     if valid_coding:
         plan_message, stamp, open_items = _session_plan_reading(_kwargs, session_id)
@@ -198,6 +199,10 @@ def pre_verify(
         # edit just earned, and the edits are the same on a later attempt of the
         # same turn, so repeating it would restate a request the turn already has.
         surface_message = _served_surface_message(paths) if attempt_value == 0 else ""
+        if attempt_value == 0 and str(platform) not in _NO_CHECKLIST_PLATFORMS:
+            local_message = first_stop_note(
+                session_id, changed_paths, root, final_response, hermes_home=_kwargs.get("hermes_home"),
+            )
         # The round-end check is one-shot for the same reason, and it is the
         # turn's only one: attempt 0 is the first stop after the edits, and the
         # host moves `attempt` past 0 once any nudge here continues the turn.
@@ -219,7 +224,8 @@ def pre_verify(
                 # Beside a request to run or re-check something, the check must
                 # not say "do not re-run": that request stands.
                 checklist_message = (ROUND_END_CHECKLIST_BESIDE_A_RECHECK
-                                     if surface_message or impact_message or test_message else ROUND_END_CHECKLIST)
+                                     if surface_message or impact_message or test_message or local_message
+                                     else ROUND_END_CHECKLIST)
     if attempt_value == 0:
         # The turn's snapshots are spent at its first stop, read or not.
         discard_snapshots(session_id)
@@ -231,17 +237,18 @@ def pre_verify(
     # without a plan directive: an open plan means the turn goes on, so there
     # is no final answer to ask for yet.
     closing = ""
-    if (impact_message or export_message or test_message or caller_message or checklist_message) and not plan_message:
+    if (impact_message or export_message or test_message or caller_message or checklist_message
+            or local_message) and not plan_message:
         # A delegated child's reply is its parent's tool result: it returns
         # its full answer, never a sentinel, so nothing is stashed for it.
         # A broken call is a change the turn still has to make, so no
         # "nothing more changed" line is offered beside the caller note.
-        if str(platform) in _NO_CHECKLIST_PLATFORMS or caller_message \
+        if str(platform) in _NO_CHECKLIST_PLATFORMS or caller_message or local_message \
                 or not _stash_answer(session_id, final_response):
             closing = ROUND_END_CLOSING_UNSTASHED
         else:
             closing = ROUND_END_CLOSING
-    messages = [text for text in (surface_message, impact_message, export_message, test_message, caller_message,
+    messages = [text for text in (local_message, surface_message, impact_message, export_message, test_message, caller_message,
                                   checklist_message, plan_message, closing) if text]
     if not messages:
         return None
