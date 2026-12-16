@@ -14,7 +14,8 @@ oh-my-hermes (OMH) is a Hermes-native wrapper orchestration layer: a
 deterministic skill catalog, router, and prepared-handoff generator installed
 next to Hermes Agent. Pure Python 3.11+, zero runtime dependencies. Core `omh`
 makes no LLM, API, or network call and never patches Hermes. Every scoped
-exception (fanout dispatch, `omh_jev_ask`, the TUI update notice and gateway
+exception (fanout dispatch, `omh_jev_ask`, `omh local-setup`'s loopback
+runtime probe, the TUI update notice and gateway
 child, the local proofreader, the show-reel, channel-watch, PR-watch and
 monitor-recipe scripts, `omh_dag`'s Desktop run event, omher, the opt-in
 next-prompt suggestion)
