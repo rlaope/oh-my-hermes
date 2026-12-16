@@ -13,6 +13,13 @@ _EXAMPLE: Final = re.compile(r"^(?:for\s+example\b|examples?\s*:|illustration\s*
 _PREFIX: Final = re.compile(r"^(?:(?:please|run|execute|then|and)\s+)+", re.I)
 
 
+# Wrapper options that consume the next word; other options are bare flags.
+_WRAPPER_VALUE_OPTIONS: Final = {
+    "sudo": frozenset(("-u", "-g", "-h", "-p", "-C", "-T", "-r", "-t", "-U")),
+    "env": frozenset(("-u", "-C")),
+}
+
+
 @dataclass(frozen=True, slots=True)
 class RuleContext:
     protected_branches: tuple[str, ...]
@@ -23,10 +30,23 @@ def _command_ids(tokens: list[str], context: RuleContext) -> set[FindingId]:
     """Classify parsed argv, not arbitrary matches inside argument strings."""
     ids: set[FindingId] = set()
     words = list(tokens)
-    while words and words[0] in ("sudo", "command", "env"):
-        _ = words.pop(0)
-    while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0]):
-        _ = words.pop(0)
+    while words:
+        wrapper = words[0]
+        if wrapper in ("sudo", "env"):
+            _ = words.pop(0)
+            valued = _WRAPPER_VALUE_OPTIONS[wrapper]
+            while words and words[0].startswith("-") and words[0] != "-":
+                option = words.pop(0)
+                if option == "--":
+                    break
+                if option in valued and words:
+                    _ = words.pop(0)
+        elif wrapper in ("command", "nohup", "time"):
+            _ = words.pop(0)
+        elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", wrapper):
+            _ = words.pop(0)
+        else:
+            break
     if not words:
         return ids
     executable = words[0].rsplit("/", 1)[-1]
