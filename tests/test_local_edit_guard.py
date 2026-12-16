@@ -219,3 +219,19 @@ class LocalEditGuardTests(unittest.TestCase):
         self.assertIn("original bytes", hint)
         self.assertIn("changed_paths = []", hint)
         self.assertNotIn("original bytes", self.write("fees.py", old))
+
+    def test_first_report_exposes_missed_callers_before_the_single_verification_stop(self):
+        self.start(_RENAME + " " + _REPORT)
+        (self.root / "fees.py").write_bytes(b"def cost(): return 1\n")
+        (self.root / "caller.py").write_bytes(b"from fees import cost\ncharge = cost()\n")
+        self.write("fees.py", "def price(): return 1\n")
+        report = '{"changed_paths":["fees.py"]}'
+        self.assertIn("caller.py:2", self.write("report.json", report))
+        self.assertNotIn("caller.py", self.write("report.json", report))
+        self.assertIn("caller.py:2", self.stop(["fees.py", "report.json"]))
+
+    def test_ordinary_report_does_not_spend_an_early_reference_scan(self):
+        self.start(_REPORT)
+        with patch("omh.plugin_bundle.omh.local_references.inspect_references") as inspect:
+            self.write("report.json", '{"changed_paths":[]}')
+            inspect.assert_not_called()

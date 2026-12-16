@@ -12,7 +12,7 @@ import re
 import threading
 from typing import Any
 
-from . import local_deliverable, local_preservation, local_regression
+from . import local_deliverable, local_preservation, local_references, local_regression
 from .local_change_scope import Scope
 from .host_observation import PLUGIN_HOST_SENSITIVE_PATTERNS
 from .local_inventory import NetInventory, repair_report
@@ -144,9 +144,16 @@ class EditGuard:
                 notes.append(hint)
         if self.report:
             with self._lock:
+                first_report = not self._reported and path == self.report.path
                 self._reported |= path == self.report.path
                 reported = self._reported
                 lost_lookup = self._lookup_path == path
+            # The first report often ends a batch. Check here while a missed
+            # caller can still be edited before the one host verification stop.
+            if first_report and self.rename:
+                _, hint = local_references.inspect_references(context.get("session_id"), root)
+                if hint:
+                    notes.append(hint)
             if reported and (net := self.inventory.net_paths(root)) is not None:
                 if (lost_lookup and path.endswith(".py") and path not in net
                         and self._once(("check_restored_calculation",))):

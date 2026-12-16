@@ -113,7 +113,10 @@ and a reason for the change. OMH never issues a second write.
   only when the file still matches its pre-attempt bytes. If later edits
   make the report stale, the model gets at most three reminders with
   distinct inventories. A short list of safe workspace-relative names
-  can be shown in the active turn. Status retains no file list.
+  can be shown in the active turn. Status retains no file list. When the
+  request names a single rename and asks to preserve comments or string
+  literals, the first successful report write can surface remaining
+  references before the host's verification stop.
 
 These adjustments require a confirmed local file backend and secure
 workspace reads of regular UTF-8 Python, stub or JSON files up to 64 KiB
@@ -159,7 +162,9 @@ bindings may be missed. The scan has file, text and time limits.
 When asked to add a regression test, the hook also compares Python edits
 with their turn-start snapshots. It can flag removed assertions or tests,
 a calculation that dropped a table lookup for other inputs, or a new test
-comparing a returned dataclass with a separate test-local copy. These are
+comparing a returned dataclass with a separate test-local copy. It also
+checks for a newly added call to an unbound result class, including in
+test setup code left behind after removing the copy. These are
 reasons to check the change. To establish a regression fix, run the new
 case against the original and edited implementations, then run the existing
 tests against the edited one. The hook does not run or import project code.

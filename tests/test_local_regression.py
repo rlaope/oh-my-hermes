@@ -135,6 +135,24 @@ class LocalRegressionTests(unittest.TestCase):
         self.edit("tests/test_shadow.py", "", _TEST.replace("def test_total():", "def test_total(get_total):"))
         self.assertEqual(self.check(), ((), ""))
 
+    def test_replacing_duplicate_class_with_field_checks_can_leave_unbound_setup(self):
+        self.edit("src/shop/sale.py", _RESULT, _RESULT.replace("Price(1)", "Price(2)"))
+        self.edit("tests/test_sale.py", "", "from shop.sale import total\nitems = [Price(2)]\n"
+                  "def test_total(): assert total().amount == 2\n")
+        codes, note = self.check()
+        self.assertEqual(codes, ("unbound_test_constructor",))
+        self.assertIn("tests/test_sale.py:2", note)
+        self.assertNotIn("Price", note)
+
+    def test_constructor_must_be_new_unbound_and_match_the_imported_result(self):
+        self.edit("src/shop/sale.py", _RESULT, _RESULT.replace("Price(1)", "Price(2)"))
+        setup = "from shop.sale import total\nitems = [Price(2)]\n"
+        self.edit("tests/test_ok.py", "", "from shop.sale import Price\n" + setup)
+        self.edit("tests/test_old.py", setup, setup + "assert total()\n")
+        self.edit("tests/test_star.py", "", "from catalog import *\n" + setup)
+        self.edit("tests/test_other.py", "", setup.replace("shop.sale", "other"))
+        self.assertEqual(self.check(), ((), ""))
+
     def test_nested_type_annotations_and_locally_bound_scale_tables_are_ambiguous(self):
         self.edit("src/shop/sale.py", _RESULT, _RESULT.replace("Price | None", "list[Price]"))
         self.edit("tests/test_sale.py", "", _TEST)
