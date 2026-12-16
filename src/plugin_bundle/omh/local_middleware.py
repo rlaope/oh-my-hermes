@@ -391,8 +391,18 @@ def local_llm_request_middleware(
             turn_calls=0 if isinstance(api_call_count, int) and api_call_count <= 1 else None,
         )
         if guidance:
-            updated["messages"] = _append_guidance(messages, guidance)
             changes.append("long_horizon_guard")
+        # One response may change multiple files. Only the complete batch can
+        # supply an up-to-date inventory after the host's verification stop.
+        if (type(api_call_count) is int and api_call_count > 1 and messages
+                and isinstance(messages[-1], Mapping) and messages[-1].get("role") == "tool"
+                and isinstance(messages[-1].get("content"), str)):
+            note = local_session_status.correction_hint(hermes_home=hermes_home, **_kwargs)
+            if note:
+                guidance = f"{guidance}\n{note}" if guidance else note
+                changes.append("refresh_changed_paths")
+        if guidance:
+            updated["messages"] = _append_guidance(messages, guidance)
 
     if not changes:
         return None

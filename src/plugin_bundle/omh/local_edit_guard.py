@@ -8,13 +8,11 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import threading
 from typing import Any
 
-from . import local_deliverable, local_preservation, local_references, local_regression
+from . import local_deliverable, local_preservation, local_references, local_regression, local_scale_evidence
 from .local_change_scope import Scope
-from .host_observation import PLUGIN_HOST_SENSITIVE_PATTERNS
 from .local_inventory import NetInventory, repair_report
 
 _READ_ONLY = frozenset({"read_file", "search_files", "lsp_definition", "lsp_references",
@@ -46,9 +44,17 @@ class EditGuard:
                        if limits and (limits.keep_comments or limits.keep_strings) else None)
         self.comments, self.strings = local_preservation.preservation_flags(text) if self.rename else (False, False)
         self.report = report if report and report.changed_paths else None
+        self._rename_path = local_preservation.rename_target(text) if self.rename else None
+        self._example = local_scale_evidence.parse_example(text) if limits and limits.add_regression else None
+        if limits and limits.only_paths:
+            if self._example and self._example.path not in limits.only_paths:
+                self._example = None
+            if self._rename_path not in limits.only_paths:
+                self._rename_path = None
         self.inventory = NetInventory() if self.report or (limits and limits.add_regression) else None
         self._reported = False
         self._matched_report = False
+        self._pending_refresh: frozenset[str] | None = None
         self._lookup_path: str | None = None
         self._stale: set[frozenset[str]] = set()
         self._warnings: set[str] = set()
@@ -112,10 +118,8 @@ class EditGuard:
         paths = net - {self.report.path}
         names = paths | {self.report.path}
         if (len(paths) > 8 or sum(map(len, names)) > 480
-                or any(not re.fullmatch(r"[\w./-]{1,140}", p, re.ASCII)
-                       or re.search(r"sk-|hf_|github_pat_|[a-zA-Z0-9]{40,}", p, re.I)
-                       or any(word in p.casefold() for word in PLUGIN_HOST_SENSITIVE_PATTERNS)
-                       for p in names)):
+                or not local_deliverable.safe_hint_path(self.report.path, requested_report=True)
+                or not all(local_deliverable.safe_hint_path(p) for p in paths)):
             return ""
         if paths and self.report.path in net:
             # The earlier report is stale. Show only the observed field, never
@@ -126,7 +130,59 @@ class EditGuard:
         return (f"Use write_file for `{self.report.path}` after the last edit. "
                 f"Current changed_paths = {json.dumps(sorted(paths))}. Keep any other required fields.")
 
-    def result(self, context: dict[str, Any], success: bool) -> str:
+    def read_hint(self, context: dict[str, Any], content: object) -> str:
+        """Advise once on a complete, observed read of the explicitly named source."""
+        args = context.get("args")
+        if not (self._rename_path or self._example) or not isinstance(args, dict):
+            return ""
+        if not isinstance(content, str) or not content or len(content) > 131_072:
+            return ""
+        try:
+            root = _root(context)
+            path = local_deliverable.relative_path(root, args.get("path"))
+            if path != self._rename_path and not (self._example and path == self._example.path):
+                return ""
+            source = local_deliverable.read_workspace_text(root, path)
+        except (OSError, ValueError):
+            return ""
+        # Never infer anything from lines hidden by pagination or redaction.
+        if content != source:
+            numbered = "\n".join(f"{n}|{line}" for n, line in enumerate(source.removesuffix("\n").split("\n"), 1))
+            if content != numbered:
+                return ""
+        if self._example and path == self._example.path and self._once(("scale_example",)):
+            return local_scale_evidence.source_hint(self._example, source)
+        if self.rename and path == self._rename_path and self._once(("rename_preview",)):
+            return local_references.preview_rename(root, path, source, self.rename)
+        return ""
+
+    def correction_hint(self, context: dict[str, Any]) -> str:
+        """Recheck the last inventory of a correction batch on the next existing request."""
+        with self._lock:
+            pending, self._pending_refresh = self._pending_refresh, None
+            matched = self._matched_report
+        if pending is None or not matched or not self.report or not self.inventory:
+            return ""
+        try:
+            root = _root(context)
+            if self.inventory.net_paths(root) != pending:
+                return ""
+            text = local_deliverable.read_workspace_text(root, self.report.path)
+            if repair_report(text, pending - {self.report.path},
+                             covers=lambda names: self.inventory.covers(root, names)) is None:
+                return ""
+        except (OSError, ValueError):
+            return ""
+        note = self.report_hint(pending)
+        if not note:
+            return ""
+        with self._lock:
+            if pending in self._stale or len(self._stale) >= 3:
+                return ""
+            self._stale.add(pending)
+        return "The report is stale after these edits. " + note
+
+    def result(self, context: dict[str, Any], success: bool, *, correcting: bool = False) -> str:
         """Advise on a new risk while the model still has the relevant edit in context."""
         args = context.get("args")
         if not self.inventory or not isinstance(args, dict):
@@ -155,6 +211,7 @@ class EditGuard:
                 self._reported |= path == self.report.path
                 if path == self.report.path:
                     self._matched_report = False
+                    self._pending_refresh = None
                 reported = self._reported
                 lost_lookup = self._lookup_path == path
             # The first report often ends a batch. Check here while a missed
@@ -183,9 +240,17 @@ class EditGuard:
                     with self._lock:
                         warn = net not in self._stale and len(self._stale) < 3
                         refresh = self._matched_report
-                        if warn:
+                        if correcting and refresh:
+                            # Count only the final list against the reminder
+                            # budget, regardless of the number of tool calls.
+                            if warn or self._pending_refresh is not None:
+                                warn = self._pending_refresh is None
+                                self._pending_refresh = net
+                        elif warn:
                             self._stale.add(net)
-                    if warn and refresh:
+                    if warn and refresh and correcting:
+                        notes.append("The requested JSON changed_paths list is stale.")
+                    elif warn and refresh:
                         instruction = self.report_hint(net) or "Update it after the last edit."
                         notes.append("The requested JSON changed_paths list is stale. " + instruction)
                     elif warn:

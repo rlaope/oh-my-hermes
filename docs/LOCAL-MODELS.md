@@ -117,6 +117,20 @@ and a reason for the change. OMH never issues a second write.
   request names a single rename and asks to preserve comments or string
   literals, the first successful report write can surface remaining
   references before the host's verification stop.
+  During a correction, a batch of edits can invalidate a previously
+  accurate report. The next ordinary tool follow-up can show the final
+  list once, after rechecking the files and the report. OMH does not
+  write the report on its own.
+
+When a complete file read matches the named Python source, OMH can
+highlight import and call sites for an explicit function rename with
+preservation instructions. For a requested fix with a regression test,
+an explicit example such as `amount('7p') in fees.py returns 63, but it
+must return 21. Fix it and add a regression test.` can identify a single
+integer factor in a literal lookup table. This requires a matching
+input parser, multiplication and reported result. These hints use
+static analysis, run no project code and add no model call. They do
+not establish that an edit succeeded or that tests passed.
 
 These adjustments require a confirmed local file backend and secure
 workspace reads of regular UTF-8 Python, stub or JSON files up to 64 KiB

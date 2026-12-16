@@ -75,6 +75,113 @@ class LocalEditGuardTests(unittest.TestCase):
     def stop(self, files):
         return local_session_status.first_stop_note(self.ids["session_id"], files, str(self.root), "Done.")
 
+    def next_request(self, *, role="tool", call=2, **options):
+        messages = [{"role": role, "content": "original"}]
+        response = self.host.middleware["llm_request"](
+            **{**self.ids, **options}, request={"model": "x", "messages": messages},
+            model="x", provider="ollama", api_call_count=call,
+        )
+        self.assertEqual(messages, [{"role": role, "content": "original"}])
+        return response["request"]["messages"][-1]["content"] if response else "original"
+
+    def read(self, path, content, **options):
+        return self.host.hooks["transform_tool_result"](
+            **{**self.ids, **options}, tool_name="read_file", args={"path": path},
+            result=json.dumps({"content": content}), status="ok",
+        ) or ""
+
+    def test_rename_preview_requires_a_complete_same_turn_read_of_the_named_file(self):
+        source = "def cost(x):\n    return x + 1\n"
+        (self.root / "fees.py").write_bytes(source.encode())
+        (self.root / "client.py").write_bytes(b"from fees import cost\nprint(cost(1))\n")
+        request = "Rename the module-level function cost in fees.py to price. Preserve comments and strings."
+        self.start(request)
+        for path, value in [("client.py", source), ("fees.py", "1|def cost(x):"),
+                            ("fees.py", source.replace("x + 1", "[redacted]"))]:
+            self.assertNotIn("Before editing", self.read(path, value))
+        self.assertNotIn("Before editing", self.read("fees.py", source, turn_id="another"))
+        self.backend._terminal_env_type_for_task = lambda task: "ssh"
+        self.assertNotIn("Before editing", self.read("fees.py", source))
+        self.backend._terminal_env_type_for_task = lambda task: "local"
+        note = self.read("fees.py", "1|def cost(x):\n2|    return x + 1")
+        self.assertIn("client.py:1 import", note)
+        self.assertIn("client.py:2 use", note)
+        self.assertNotIn("Before editing", self.read("fees.py", source))
+        self.assertEqual(self.stop(["fees.py"]), "")
+        self.start(request)
+        self.assertIn("Before editing", self.read("fees.py", source))
+
+    def test_verified_example_requires_regression_request_and_respects_scope(self):
+        source = ('import re\nRX = re.compile(r"^([0-9]+)([pb])$")\nFACTORS = {"p": 6, "b": 4}\n'
+                  'def cost(s):\n    m = RX.match(s)\n    return int(m.group(1)) * FACTORS[m.group(2)]\n')
+        (self.root / "fees.py").write_bytes(source.encode())
+        request = "cost('3p') in fees.py returns 18, but it must return 6. Fix it."
+        for tail in ["", " Add a regression test. Only edit `checks.py`."]:
+            self.start(request + tail)
+            self.assertNotIn("original multiplication", self.read("fees.py", source))
+        self.start(request + " Add a regression test.")
+        self.assertIn("'p' from 6 to 2", self.read("fees.py", source))
+        self.assertNotIn("original multiplication", self.read("fees.py", source))
+
+    def start_correction(self, report='{"changed_paths":["fees.py"],"note":"private"}'):
+        self.start(_REPORT)
+        self.write("fees.py", _CHANGED)
+        self.write("report.json", report)
+        self.stop(["fees.py", "report.json"])
+        return self.write("client.py", "import fees")
+
+    def test_correction_batch_shows_one_final_inventory_only_on_the_next_tool_request(self):
+        first = self.start_correction()
+        second = self.write("consumer.py", "import client")
+        self.assertIn("stale", first)
+        self.assertNotIn("stale", second)
+        for hint in (first, second):
+            self.assertNotIn("client.py", hint)
+        for opts in [{"role": "user"}, {"call": 1}, {"turn_id": "other"}, {"session_id": "another"}]:
+            self.assertNotIn("client.py", self.next_request(**opts))
+        tail = self.next_request()
+        self.assertIn('{"changed_paths": ["client.py", "consumer.py", "fees.py"]}', tail)
+        self.assertNotIn("private", tail)
+        self.assertNotIn("client.py", self.next_request())
+        self.assertEqual(json.loads((self.root / "report.json").read_bytes())["changed_paths"], ["fees.py"])
+
+    def test_large_batch_spends_one_reminder_and_can_target_explicit_dotfile(self):
+        self.start("Return JSON with changed_paths. Write JSON to `.changes.json`.")
+        self.write(".changes.json", '{"changed_paths":[]}')
+        self.stop([".changes.json"])
+        for name in "abcd":
+            self.write(name + ".py", "x = 1")
+        tail = self.next_request()
+        self.assertIn(".changes.json", tail)
+        self.assertIn('["a.py", "b.py", "c.py", "d.py"]', tail)
+        for name in "ef":
+            self.write(name + ".py", "x = 1")
+            self.assertIn(name + ".py", self.next_request())
+        self.write("g.py", "x = 1")
+        self.assertNotIn("g.py", self.next_request())
+
+    def test_correction_never_advertises_an_implicit_hidden_source(self):
+        self.start_correction()
+        self.write(".hidden.py", "import client")
+        self.assertNotIn("hidden", self.next_request())
+
+    def test_correction_does_not_repeat_a_manual_update_or_superseded_claim(self):
+        self.start_correction()
+        self.write("report.json", '{"changed_paths":["client.py","fees.py"]}')
+        self.assertNotIn("client.py", self.next_request())
+        self.write("later.py", "import client")
+        (self.root / "report.json").write_bytes(b'{"changed_paths":["unseen.py"]}')
+        self.assertNotIn("later.py", self.next_request())
+
+    def test_unknown_claim_or_untracked_operation_prevents_correction(self):
+        hint = self.start_correction('{"changed_paths":["other.py"]}')
+        self.assertIn("unfinished edits", hint)
+        self.assertNotIn("client.py", self.next_request())
+        self.write("report.json", '{"changed_paths":["client.py","fees.py"]}')
+        self.write("later.py", "import fees")
+        self.propose("terminal", {"command": "pwd"})
+        self.assertNotIn("later.py", self.next_request())
+
     def test_rename_repair_precedes_approval_and_does_not_write(self):
         self.start(_RENAME)
         proposed = self.propose("patch", {"file_path": "fees.py", "old_str": _SOURCE, "new_str": _CHANGED})

@@ -1,6 +1,7 @@
-"""Trace unresolved Python imports left by a local turn's module-level rename.
+"""Trace Python references before and after a local turn's module-level rename.
 
-Only a matching function body and signature justify suggesting a replacement.
+Preview only an explicit request. After edits, only a matching function body
+and signature justify suggesting a replacement.
 Follow explicit top-level imports across one additional re-export. Never load
 workspace code or include source lines in a note.
 """
@@ -17,13 +18,26 @@ from collections.abc import Iterator
 from itertools import islice
 
 from . import caller_check, consistency_trigger, export_check, impact_check
-from .local_deliverable import read_workspace_text, relative_path
+from .local_deliverable import read_workspace_text, relative_path, safe_hint_path
 
 _MAX_FILES = 256
 _MAX_CHARS = 1_048_576
 _MAX_ROWS = 6
 _MAX_SECONDS = 0.25
 _SAFE_PATH = re.compile(r"[\w./-]{1,160}")
+
+
+def _sole_function(tree: ast.Module, candidates: set[str]) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    # Module bindings exclude a same-named method inside an unrelated class.
+    matches = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and n.name in candidates]
+    if len(matches) != 1 or matches[0].decorator_list:
+        return None
+    fn = matches[0]
+    rest = ast.Module(body=[n for n in tree.body if n is not fn], type_ignores=[])
+    if len(fn.name) > 80 or fn.name in export_check._bound_names(rest):
+        return None
+    return fn
 
 
 def _rename(before: str, after: str) -> tuple[str, str] | None:
@@ -34,19 +48,7 @@ def _rename(before: str, after: str) -> tuple[str, str] | None:
     if was == now:
         return None
 
-    # Module bindings exclude a same-named method inside an unrelated class.
-    def sole(tree: ast.Module, candidates: set[str]) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
-        matches = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                   and n.name in candidates]
-        if len(matches) != 1 or matches[0].decorator_list:
-            return None
-        fn = matches[0]
-        rest = ast.Module(body=[n for n in tree.body if n is not fn], type_ignores=[])
-        if len(fn.name) > 80 or fn.name in export_check._bound_names(rest):
-            return None
-        return fn
-
-    left, right = sole(old, was - now), sole(new, now - was)
+    left, right = _sole_function(old, was - now), _sole_function(new, now - was)
     if left is None or right is None:
         return None
     previous = left.name
@@ -144,7 +146,9 @@ def _sites(
     return rows, exposed
 
 
-def _trace(root: str, target: str, old: str, new: str, deadline: float, snapshots: dict[str, str]) -> list[str]:
+def _trace(
+    root: str, target: str, old: str, new: str, deadline: float, snapshots: dict[str, str], *, preview: bool = False,
+) -> list[str]:
     walk = consistency_trigger._walk(root, (".py",), deadline)
     paths = set()
     for path in islice(walk, _MAX_FILES):
@@ -153,6 +157,8 @@ def _trace(root: str, target: str, old: str, new: str, deadline: float, snapshot
         except ValueError:
             continue
     owners = Counter(name for path in paths for name in _names(path))
+    if preview:
+        paths = {p for p in paths if safe_hint_path(p)}
     trees = dict(_trees(root, old, new, deadline, paths, snapshots))
     rows: list[str] = []
     sources = [target]
@@ -172,6 +178,29 @@ def _trace(root: str, target: str, old: str, new: str, deadline: float, snapshot
             if source == target and exposed:
                 sources.append(path)
     return rows[:_MAX_ROWS]
+
+
+def preview_rename(root: str, path: str, source: str, rename: tuple[str, str]) -> str:
+    """Suggest sites to inspect from a complete read, without recording any edits."""
+    deadline = time.monotonic() + _MAX_SECONDS
+    if not safe_hint_path(path) or not path.endswith(".py") or not source or len(source) > 65_536:
+        return ""
+    old, new = rename
+    try:
+        tree = ast.parse(source)
+        if (new in export_check._bound_names(tree) or not _sole_function(tree, {old})
+                or any(isinstance(node, ast.Global) and old in node.names for node in ast.walk(tree))
+                or time.monotonic() >= deadline):
+            return ""
+        rows = _trace(root, path, old, new, deadline, {}, preview=True)
+    except (OSError, SyntaxError, ValueError, RecursionError, export_check._Unknown,
+            consistency_trigger._Budget, consistency_trigger._OutsideLink):
+        return ""
+    if not rows:
+        return ""
+    return ("Before editing, check these references for the rename: " + ", ".join(rows)
+            + ". Check imports, bare calls in tests, f-string expressions and __all__ entries. "
+            "Keep explicit aliases and unrelated methods unchanged.")
 
 
 def inspect_references(session_id: str, root: str | None) -> tuple[tuple[str, ...], str]:
