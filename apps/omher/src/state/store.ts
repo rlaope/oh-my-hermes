@@ -612,6 +612,16 @@ function withItemAtSlot(c: Chat, item: ChatItem): Chat {
   return withItems(c, [...c.items.slice(0, slot), item, ...c.items.slice(slot)]);
 }
 
+type ModelDecision = {
+  status: "deferred" | "refused" | "confirmation_required";
+  request_id: string;
+  target_model: string;
+  target_provider: string;
+  message?: string;
+};
+
+type ModelRoute = ModelCurrent & { reasoning_levels?: string[]; decision?: ModelDecision; decidedAt?: number };
+
 export interface Chat {
   /** user / assistant / activity / approval / clarify / routine rows in arrival order. */
   items: ChatItem[];
@@ -624,6 +634,9 @@ export interface Chat {
   reasoning: string;
   /** What the route sends for `reasoning` when Hermes says so (`reasoning_wire`); "" when it does not. */
   reasoningWire: string;
+  /** A queued choice or a decision needing attention, scoped to the picker that requested it. */
+  modelDecision?: ModelDecision;
+  modelDecidedAt?: number;
   /** A thread's chat only: the levels its own route sends (`thread.open`, a `chat.set_model` on it). A thread can
    *  run another model than the bot's main chat, whose levels are `models[bot].reasoning_levels`. */
   reasoningLevels?: string[];
@@ -1532,13 +1545,17 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     }
     return i.ts >= lastServerTs;
   });
+  // A read started before the picker heard a decision may still report the previous route.
+  const sameSession = !chat.sessionId || chat.sessionId === res.session_id;
+  const staleRoute = sameSession && (chat.modelDecidedAt ?? -Infinity) >= since;
   let next: Chat = {
     ...withItems(chat, foldQuietWakes(mergeByTs(serverAll, keep))),
-    model: res.model,
-    provider: res.provider,
-    reasoning: res.reasoning,
-    reasoningWire: res.reasoning_wire ?? "",
-    reasoningLevels: routeLevels(chat, res),
+    modelDecision: sameSession ? chat.modelDecision : undefined,
+    model: staleRoute ? chat.model : res.model,
+    provider: staleRoute ? chat.provider : res.provider,
+    reasoning: staleRoute ? chat.reasoning : res.reasoning,
+    reasoningWire: staleRoute ? chat.reasoningWire : res.reasoning_wire ?? "",
+    reasoningLevels: staleRoute ? chat.reasoningLevels : routeLevels(chat, res),
     loaded: true,
     sessionId: res.session_id,
     stale: false,
@@ -1670,9 +1687,9 @@ export type Action =
   | { type: "ui.rooms"; roomId?: string | null; create?: boolean }
   | { type: "ui.lang"; lang: Lang }
   | { type: "models"; bot: string; options: ModelOptions }
-  | { type: "model.set"; bot: string; current: ModelCurrent & { reasoning_levels?: string[] } }
+  | { type: "model.set"; bot: string; current: ModelRoute }
   /** A thread's own model changed (`chat.set_model` with its `session`): that thread's chat only. */
-  | { type: "thread.model"; bot: string; thread: string; current: ModelCurrent & { reasoning_levels?: string[] } }
+  | { type: "thread.model"; bot: string; thread: string; current: ModelRoute }
   | { type: "ui.panel"; open?: boolean }
   | { type: "ui.panelTab"; tab: PanelTabId }
   | { type: "ui.run"; run: string | null }
@@ -1812,6 +1829,29 @@ function reasked(c: Chat, kind: "approval" | "clarify", requestId: string): Chat
 const sameProgressText = (a: string, b: string) => a.trim().replace(/\s+/g, " ") === b.trim().replace(/\s+/g, " ");
 
 function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
+  if (ev.event === "model.outcome") {
+    const chat = state.chats[ev.session ? threadKey(ev.bot, ev.session) : ev.bot];
+    const pick = chat?.modelDecision;
+    if (!chat || pick?.status !== "deferred" || !ev.request_id || pick.request_id !== ev.request_id ||
+        pick.target_model !== ev.target_model || pick.target_provider !== ev.target_provider) return state;
+    const model = ev.model || chat.model;
+    const provider = ev.provider || chat.provider;
+    const sameRoute = model === chat.model && provider === chat.provider;
+    const previousLevels = ev.session ? chat.reasoningLevels : state.models[ev.bot]?.reasoning_levels;
+    const current: ModelRoute = {
+      model,
+      provider,
+      reasoning: ev.reasoning ?? chat.reasoning,
+      reasoning_wire: ev.reasoning_wire ?? (sameRoute ? chat.reasoningWire : ""),
+      // A refusal can omit committed fields. Its fallback levels cannot describe the last readback.
+      reasoning_levels: ev.model && ev.provider ? ev.reasoning_levels : previousLevels,
+      decision: ev.status === "applied" ? undefined : { ...pick, status: ev.status, message: ev.message },
+      decidedAt: now,
+    };
+    return reduceAction(state, ev.session
+      ? { type: "thread.model", bot: ev.bot, thread: ev.session, current }
+      : { type: "model.set", bot: ev.bot, current });
+  }
   if (ev.session && ev.event !== "folder.closed") {
     if (ev.event === "bot.status") return state; // a folder chat's turn never moves the bot's own status
     return reduceEvent(state, { ...ev, bot: folderKey(ev.bot, ev.session), session: undefined }, now);
@@ -2098,6 +2138,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           steerAck: null,
           suggestion: undefined,
           btw: undefined,
+          modelDecision: undefined,
           lastDone: undefined,
           resetSeq: (c.resetSeq ?? 0) + 1,
         };
@@ -2274,9 +2315,14 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       return { ...state, bots, chats, threads: nextThreads };
     }
     case "bot.restarted": {
-      if (!ev.ok || !(bot in state.models)) return state;
+      if (!ev.ok) return state;
       const { [bot]: _drop, ...models } = state.models;
-      return { ...state, models };
+      let next = bot in state.models ? { ...state, models } : state;
+      for (const [key, chat] of Object.entries(state.chats)) {
+        if (chat.modelDecision && (key === bot || key.startsWith(`fold:${bot}:`)))
+          next = touchChat(next, key, (c) => ({ ...c, modelDecision: undefined }));
+      }
+      return next;
     }
     case "elsewhere.update":
     case "bots.update":
@@ -2417,7 +2463,7 @@ function reduceAction(state: AppState, a: Action): AppState {
       const chats: AppState["chats"] = {};
       // agent:<id> chats run in the desktop shell, not through Hermes: a bridge outage does not touch them
       for (const [b, c] of Object.entries(state.chats)) {
-        const observed = b.startsWith("agent:") ? c : settleSteers(c, { unknown: true });
+        const observed = b.startsWith("agent:") ? c : settleSteers(c.modelDecision ? { ...c, modelDecision: undefined } : c, { unknown: true });
         const ended =
           observed.turn && !b.startsWith("agent:") ? endTurn(patchTurn(observed, (x) => ({ ...x, connLost: true })), t, "interrupted", tr("live.lost"), false) : observed;
         // what Hermes runs is not known until the chat is read again: the steer queue waits for that. A bot's thread
@@ -2724,6 +2770,8 @@ function reduceAction(state: AppState, a: Action): AppState {
         provider: a.current.provider,
         reasoning: a.current.reasoning,
         reasoningWire: a.current.reasoning_wire ?? "",
+        modelDecision: a.current.decision,
+        modelDecidedAt: a.current.decidedAt,
       }));
       return {
         ...next,
@@ -2752,6 +2800,8 @@ function reduceAction(state: AppState, a: Action): AppState {
         reasoning: a.current.reasoning,
         reasoningWire: a.current.reasoning_wire ?? "",
         reasoningLevels: routeLevels(c, a.current),
+        modelDecision: a.current.decision,
+        modelDecidedAt: a.current.decidedAt,
       }));
     case "ui.panel": {
       const open = a.open ?? !state.ui.panelOpen;
@@ -3611,7 +3661,7 @@ export interface Actions {
     bot: string,
     roomId: string,
     text: string,
-    opts?: { threadId?: string; attachments?: OpMap["rooms.send"]["params"]["attachments"] },
+    opts?: { threadId?: string; attachments?: OpMap["rooms.send"]["params"]["attachments"]; onRestore?: () => void },
   ): Promise<OpMap["rooms.send"]["result"]>;
   roomsStop(bot: string, roomId: string): Promise<OpMap["rooms.stop"]["result"]>;
   roomsRename(bot: string, roomId: string, name: string): Promise<OpMap["rooms.rename"]["result"]>;
@@ -3784,6 +3834,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   let restoringQueue = false;
   const threadCache = opts.threadCache;
   const dispatch = (a: Action) => {
+    if (a.type === "thread.gone") modelWrites.delete(threadKey(a.bot, a.thread));
+    if (a.type === "chat.forget") modelWrites.delete(a.bot);
     const next = reduce(state, a);
     if (next === state) return;
     const was = state;
@@ -3939,17 +3991,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // The bridge handles frames concurrently. Keep writes ordered within one chat so an older mutation
   // cannot land last. Paint each pick immediately, but only a confirmed reply becomes the rollback point.
   type ModelPick = OpMap["chat.set_model"]["result"];
-  type ModelWrites = { bot: string; confirmed: ModelPick; tail?: Promise<void> };
+  type ModelWrites = {
+    bot: string;
+    confirmed: ModelRoute;
+    tail?: Promise<void>;
+    early?: Map<string, EventOf<"model.outcome">>;
+  };
   const modelWrites = new Map<string, ModelWrites>();
   const writeModel = async (
     key: string,
     bot: string,
-    initial: ModelPick,
+    initial: ModelRoute,
     change: { model?: string; provider?: string; reasoning?: string },
     request: () => Promise<ModelPick>,
-    apply: (current: ModelPick) => void,
+    apply: (current: ModelRoute) => void,
   ) => {
-    const writes: ModelWrites = modelWrites.get(key) ?? { bot, confirmed: initial };
+    const writes: ModelWrites = modelWrites.get(key) ?? { bot, confirmed: { ...initial, decision: state.chats[key]?.modelDecision } };
     modelWrites.set(key, writes);
     const prior = writes.tail;
     const send = async () => {
@@ -3957,7 +4014,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (modelWrites.get(key) !== writes) throw new Error(tr("ask.offline", { bot }));
       const confirmed = await request();
       if (modelWrites.get(key) !== writes) throw new Error(tr("ask.offline", { bot }));
-      writes.confirmed = confirmed;
+      // A deferred reply still describes the committed route. A reasoning edit does not supersede the pick.
+      const decision = confirmed.status === "deferred"
+        ? { status: confirmed.status, request_id: confirmed.request_id, target_model: confirmed.target_model, target_provider: confirmed.target_provider }
+        : change.model ? undefined : writes.confirmed.decision;
+      writes.confirmed = { ...confirmed, decision };
     };
     const pending = (writes.tail = send());
     apply({
@@ -3976,6 +4037,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (latest()) {
       modelWrites.delete(key);
       apply(writes.confirmed);
+      const pick = writes.confirmed.decision;
+      const early = pick && writes.early?.get(pick.request_id);
+      if (early) dispatch({ type: "event", ev: early, now: now() });
     }
   };
   const sendHeld = async (bot: string, id: string) => {
@@ -4370,13 +4434,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (pending !== undefined) return pending;
     }
     const seq = (modelsSeq[b] = (modelsSeq[b] ?? 0) + 1);
+    const routeAtStart = state.models[b]?.current;
     let run!: Promise<void>;
     run = (async () => {
       try {
         const options = await bridge.request("models.options", { bot: b });
         if (modelsSeq[b] === seq) {
           modelsLoadedAt[b] = now();
-          dispatch({ type: "models", bot: b, options });
+          // A main-chat pick or decision can overtake this read. Its route and levels are newer,
+          // but the catalog's provider list is still useful.
+          const latest = state.models[b];
+          const refreshed = latest && latest.current !== routeAtStart
+            ? { ...options, current: latest.current, reasoning_levels: latest.reasoning_levels }
+            : options;
+          dispatch({ type: "models", bot: b, options: refreshed });
         }
       } catch (e) {
         if (modelsSeq[b] === seq) fail(e);
@@ -4757,6 +4828,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
       });
       bridge.onAny((ev) => {
+        if (ev.event === "chat.reset") modelWrites.delete(ev.session ? threadKey(ev.bot, ev.session) : ev.bot);
+        if (ev.event === "model.outcome") {
+          // The gateway stream can beat the request's readback. Keep early decisions only for the
+          // duration of this chat's writes, then match against the bridge-issued request id.
+          const writes = modelWrites.get(ev.session ? threadKey(ev.bot, ev.session) : ev.bot);
+          if (writes) (writes.early ??= new Map()).set(ev.request_id, ev);
+        }
         dispatch({ type: "event", ev, now: now() });
         if (ev.event === "steer.leftover") {
           const key = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
@@ -5738,7 +5816,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(limit !== undefined ? { limit } : {}),
       }),
     roomsSend: async (bot, roomId, text, opts) => {
-      const settle = takeRoomDraft(roomId, text);
+      const settle = takeRoomDraft(roomId, text, opts?.onRestore);
       let accepted = false;
       try {
         const result = await bridge.request("rooms.send", {

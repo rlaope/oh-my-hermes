@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { buildResume, continuesItself, forBots, parseResume, RESUME_VERSION, type ResumeInput, type ResumeSnap } from "./resume";
-import { allDrafts, clearDrafts, getDraft, loadDrafts, roomDraftKey, setDraft } from "./drafts";
+import { allDrafts, cancelRoomDraftRestore, clearDrafts, getDraft, loadDrafts, roomDraftKey, setDraft } from "./drafts";
 import { createSessions } from "../sessions/sessions";
 import { MockHost } from "../sessions/host";
 import { createStore, type BridgeLike } from "../state/store";
@@ -210,6 +210,31 @@ describe("drafts", () => {
       expect(getDraft(second)).toBe("in the other room");
       await store.actions.roomsSend("kami", "b", "in the other room");
       expect(allDrafts()).toEqual({ [first]: "  original\n" });
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it("a file pick supersedes text and reply recovery only in the edited room", async () => {
+    const restored: string[] = [];
+    const store = createStore({
+      ...quietBridge(),
+      request: (async () => ({ accepted: false, driver_started: false })) as BridgeLike["request"],
+    });
+    try {
+      const send = (room: string, text: string) => store.actions.roomsSend("kami", room, text, {
+        onRestore: () => restored.push(room),
+      });
+      const first = send("a", "first message");
+      const untouched = send("b", "reply");
+      const fileOnly = send("c", "");
+      const retyped = send("d", "same text");
+      cancelRoomDraftRestore("a");
+      cancelRoomDraftRestore("c");
+      setDraft(roomDraftKey("d"), "same text");
+      await Promise.all([first, untouched, fileOnly, retyped]);
+      expect(allDrafts()).toEqual({ [roomDraftKey("b")]: "reply", [roomDraftKey("d")]: "same text" });
+      expect(restored).toEqual(["b"]);
     } finally {
       store.dispose();
     }
