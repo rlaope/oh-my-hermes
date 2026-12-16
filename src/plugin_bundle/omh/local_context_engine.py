@@ -5,12 +5,13 @@ forgetting pattern inside Hermes' official ``register_context_engine`` surface
 without patching Hermes core and with ZERO extra LLM summarization calls:
 
 1. **Epoch Observation Masking (KV-cache friendly):** Leaves messages untouched
-   while utilization is below ``EPOCH_MASK_RATIO`` (0.65) so local prefix KV
-   caching stays 100% warm. When utilization crosses 0.65, deterministically
+   while utilization is below ``EPOCH_MASK_RATIO`` (0.65) to preserve the local
+   cache prefix. When utilization crosses 0.65, deterministically
    masks verbose ``role == "tool"`` outputs older than ``protect_last_n`` turns
    (and strictly before ``turn_start``) in ONE batch epoch (preserving
    assistant reasoning, tool calls, stopping signals, exit codes, and
-   spill-file pointers).
+   spill-file pointers). Prefer replacing only older exact duplicates when
+   that is enough to return below the triggering threshold.
 2. **Zero-LLM Emergency Trim:** Only if masked messages still exceed
    ``FALLBACK_COMPRESS_RATIO`` (0.85) or on explicit ``force=True``, trims
    oldest non-protected middle turns into a deterministic ``[OMH context digest]``
@@ -62,12 +63,12 @@ def estimate_messages_tokens(messages: list[dict[str, Any]]) -> int:
 
 def _summarize_masked_tool_output(msg: dict[str, Any], content: str) -> str:
     tool_name = str(msg.get("name") or "tool")
-    lines = content.count("\n") + 1
+    lines = content.count("\n") + 1 if "\n" in content else 1
     chars = len(content)
     details: list[str] = [f"{lines} lines", f"{chars:,} chars"]
     try:
-        parsed = json.loads(content)
-    except (ValueError, TypeError):
+        parsed = json.loads(content) if content.lstrip().startswith("{") else None
+    except (ValueError, TypeError, RecursionError):
         parsed = None
     if isinstance(parsed, dict):
         if "exit_code" in parsed:
@@ -78,10 +79,24 @@ def _summarize_masked_tool_output(msg: dict[str, Any], content: str) -> str:
             err_lines = str(parsed["error"]).strip().splitlines()
             if err_lines:
                 details.append(f"error={err_lines[0][:80]}")
-    spill = _SPILL_PATH_RE.search(content)
+    spill = _SPILL_PATH_RE.search(content) if "saved to " in content else None
     if spill:
         details.append(f"spill={spill.group(1)}")
     return f"{MASKED_PREFIX} {tool_name} ({', '.join(details)}); re-read if needed]"
+
+
+def _middle_indices(
+    messages: list[dict[str, Any]], protect_first_n: int, protect_last_n: int,
+) -> list[int]:
+    """Move both cuts outside parallel tool runs, even across system rows."""
+    indices = [i for i, row in enumerate(messages) if isinstance(row, dict) and row.get("role") != "system"]
+    first = max(0, int(protect_first_n))
+    end = len(indices) - max(0, int(protect_last_n))
+    while 0 < first < end and messages[indices[first]].get("role") == "tool":
+        first += 1
+    while first < end < len(indices) and messages[indices[end]].get("role") == "tool":
+        end -= 1
+    return indices[first:end] if first < end else []
 
 
 def mask_old_tool_observations(
@@ -91,42 +106,70 @@ def mask_old_tool_observations(
     protect_last_n: int = 6,
     min_mask_chars: int = DEFAULT_MIN_MASK_CHARS,
     turn_start: int | None = None,
+    reclaim_chars: int = 0,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Deterministically mask old verbose tool results, returning ``(new_messages, masked_count)``."""
-    if not messages:
+    """Prefer exact duplicates if they alone relieve pressure. Never edit source rows."""
+    if turn_start is not None and not (
+        type(turn_start) is int and 0 <= turn_start < len(messages)
+        and isinstance(messages[turn_start], dict) and messages[turn_start].get("role") == "user"
+    ):
+        # Hermes sends -1 if the active user row could not be reanchored.
         return messages, 0
-    first_n = max(0, int(protect_first_n))
-    last_n = max(0, int(protect_last_n))
-    non_system_indices = [idx for idx, m in enumerate(messages) if isinstance(m, dict) and m.get("role") != "system"]
-    if len(non_system_indices) <= first_n + last_n:
+    middle = _middle_indices(messages, protect_first_n, protect_last_n)
+    if not middle or (turn_start is not None and turn_start <= middle[0]):
         return messages, 0
 
-    protected: set[int] = set(non_system_indices[:first_n])
-    if last_n > 0:
-        protected |= set(non_system_indices[-last_n:])
-    if isinstance(turn_start, int) and turn_start >= 0:
-        protected |= {idx for idx in range(turn_start, len(messages))}
-
-    result: list[dict[str, Any]] = []
-    masked = 0
-    for idx, msg in enumerate(messages):
-        if (
-            idx not in protected
-            and isinstance(msg, dict)
-            and msg.get("role") == "tool"
-            and isinstance(msg.get("content"), str)
-            and len(msg["content"]) >= min_mask_chars
-            and not msg["content"].startswith(MASKED_PREFIX)
-        ):
-            stub = _summarize_masked_tool_output(msg, msg["content"])
-            if len(stub) < len(msg["content"]):
-                cloned = dict(msg)
-                cloned["content"] = stub
-                result.append(cloned)
-                masked += 1
+    end = middle[-1] + 1 if turn_start is None else min(turn_start, middle[-1] + 1)
+    candidates: list[int] = []
+    seen: dict[tuple[str, int, str], str] = {}
+    duplicates: list[int] = []
+    duplicate_note = f"{MASKED_PREFIX} exact copy of a later tool result]"
+    # Newer observations, including protected ones, can prove an older copy
+    # redundant. Only the eligible middle can ever be rewritten.
+    check_duplicates = reclaim_chars > 0
+    for idx in range(len(messages) - 1 if check_duplicates else end - 1, middle[0] - 1, -1):
+        msg = messages[idx]
+        if not isinstance(msg, dict) or msg.get("role") != "tool":
+            continue
+        content = msg.get("content")
+        if not isinstance(content, str) or len(content) < min_mask_chars or content.startswith(MASKED_PREFIX):
+            continue
+        if idx < end:
+            candidates.append(idx)
+        if check_duplicates:
+            name = msg.get("name")
+            if not isinstance(name, str) or not name:
                 continue
-        result.append(msg)
-    return (result if masked else messages), masked
+            # Avoid hashing every large output. Compare the entire text on
+            # a prefix hit, using a full key for distinct colliding outputs.
+            key = name, len(content), content[:64]
+            newer = seen.get(key)
+            if newer is not None and newer != content:
+                key = name, len(content), content
+                newer = seen.get(key)
+            if idx < end and newer is not None and len(content) > len(duplicate_note):
+                duplicates.append(idx)
+                reclaim_chars -= len(content) - len(duplicate_note)
+            else:
+                seen[key] = content
+
+    if duplicates and reclaim_chars <= 0:
+        result = messages.copy()
+        for old in duplicates:
+            result[old] = {**messages[old], "content": duplicate_note}
+        return result, len(duplicates)
+
+    result = messages
+    masked = 0
+    for idx in candidates:
+        msg = messages[idx]
+        stub = _summarize_masked_tool_output(msg, msg["content"])
+        if len(stub) < len(msg["content"]):
+            if result is messages:
+                result = messages.copy()
+            result[idx] = {**msg, "content": stub}
+            masked += 1
+    return result, masked
 
 
 def trim_middle_messages_deterministically(
@@ -137,41 +180,20 @@ def trim_middle_messages_deterministically(
     focus_topic: str | None = None,
 ) -> list[dict[str, Any]]:
     """Fallback zero-LLM compression: drop middle turns while preserving tool_calls/tool pairing."""
-    if not messages:
-        return messages
-    first_n = max(0, int(protect_first_n))
-    last_n = max(0, int(protect_last_n))
-    non_system = [idx for idx, m in enumerate(messages) if isinstance(m, dict) and m.get("role") != "system"]
-    if len(non_system) <= first_n + last_n:
-        return messages
-
-    head_keep = set(non_system[:first_n])
-    tail_keep = set(non_system[-last_n:]) if last_n > 0 else set()
-
-    # Head boundary: if the last kept head message is an assistant turn with tool_calls,
-    # extend head_keep forward over its immediate tool result replies so no call is orphaned.
-    if head_keep:
-        head_end = max(head_keep)
-        if (
-            isinstance(messages[head_end], dict)
-            and messages[head_end].get("role") == "assistant"
-            and messages[head_end].get("tool_calls")
-        ):
-            cursor = head_end + 1
-            while cursor < len(messages) and isinstance(messages[cursor], dict) and messages[cursor].get("role") == "tool":
-                head_keep.add(cursor)
-                cursor += 1
-
-    # Tail boundary: do not start the kept tail on an orphaned tool result without its assistant call.
-    if tail_keep:
-        tail_start = min(tail_keep)
-        while tail_start > 0 and isinstance(messages[tail_start], dict) and messages[tail_start].get("role") == "tool":
-            tail_start -= 1
-            tail_keep.add(tail_start)
-
-    dropped_indices = [idx for idx in non_system if idx not in head_keep and idx not in tail_keep]
+    dropped_indices = _middle_indices(messages, protect_first_n, protect_last_n)
     if not dropped_indices:
         return messages
+    # In a long single turn the latest user request may precede the entire
+    # protected tail. Retain the request while allowing old steps to shrink.
+    latest_user = next(
+        (i for i in range(len(messages) - 1, -1, -1)
+         if isinstance(messages[i], dict) and messages[i].get("role") == "user"),
+        -1,
+    )
+    if dropped_indices[0] <= latest_user <= dropped_indices[-1]:
+        dropped_indices.remove(latest_user)
+        if not dropped_indices:
+            return messages
 
     tool_counts: dict[str, int] = {}
     for idx in dropped_indices:
@@ -186,12 +208,17 @@ def trim_middle_messages_deterministically(
     )
     focus_note = f"; focus={focus_topic.strip()[:80]}" if isinstance(focus_topic, str) and focus_topic.strip() else ""
     digest_msg = {
-        "role": "user",
+        # Never make the digest look like a newer request than the user's.
+        "role": "assistant" if 0 <= latest_user < dropped_indices[0] else "user",
         "content": (
             f"[OMH context digest: {len(dropped_indices)} earlier messages compacted without extra LLM call"
             f"{tools_note}{focus_note}. Continue from the recent turns below.]"
         ),
     }
+
+    dropped = [messages[i] for i in dropped_indices]
+    if estimate_messages_tokens(dropped) <= estimate_messages_tokens([digest_msg]):
+        return messages
 
     output: list[dict[str, Any]] = []
     inserted = False
@@ -278,8 +305,7 @@ class _LocalContextEngineMixin:
         return estimate_messages_tokens(messages) >= self.threshold_tokens
 
     def has_content_to_compress(self, messages: list[dict[str, Any]]) -> bool:
-        non_system = sum(1 for m in messages if isinstance(m, dict) and m.get("role") != "system")
-        return non_system > (self.protect_first_n + self.protect_last_n)
+        return bool(_middle_indices(messages, self.protect_first_n, self.protect_last_n))
 
     def prune_tool_results_only(
         self,
@@ -294,13 +320,15 @@ class _LocalContextEngineMixin:
             if isinstance(current_tokens, int) and current_tokens > 0
             else estimate_messages_tokens(messages)
         )
-        if tokens < self._epoch_mask_threshold():
+        epoch_threshold = self._epoch_mask_threshold()
+        if tokens < epoch_threshold:
             return messages, 0
         masked_messages, count = mask_old_tool_observations(
             messages,
             protect_first_n=self.protect_first_n,
             protect_last_n=self.protect_last_n,
             turn_start=turn_start,
+            reclaim_chars=(tokens - epoch_threshold + 1) * 4,
         )
         if count > 0:
             self.masked_epoch_count += 1
@@ -316,11 +344,21 @@ class _LocalContextEngineMixin:
         force: bool = False,
         memory_context: str = "",
     ) -> list[dict[str, Any]]:
-        """Two-stage zero-LLM compression: epoch observation masking first, deterministic middle trim only if still over budget."""
+        """Automatic compression needs pressure. Forced compression may trim even below threshold."""
+        reclaim_chars = 0
+        tokens = current_tokens if isinstance(current_tokens, int) and current_tokens > 0 else 0
+        if not force:
+            tokens = tokens or estimate_messages_tokens(messages)
+            epoch_threshold = self._epoch_mask_threshold()
+            if tokens < epoch_threshold:
+                return messages
+            trigger = self.threshold_tokens if tokens >= self.threshold_tokens else epoch_threshold
+            reclaim_chars = (tokens - trigger + 1) * 4
         masked_messages, count = mask_old_tool_observations(
             messages,
             protect_first_n=self.protect_first_n,
             protect_last_n=self.protect_last_n,
+            reclaim_chars=reclaim_chars,
         )
         if count > 0:
             self.masked_epoch_count += 1
@@ -330,6 +368,9 @@ class _LocalContextEngineMixin:
                 self.compression_count += 1
                 self.last_prompt_tokens = est_after_mask
                 return masked_messages
+
+        elif not force and tokens < self.threshold_tokens:
+            return messages
 
         trimmed = trim_middle_messages_deterministically(
             masked_messages,

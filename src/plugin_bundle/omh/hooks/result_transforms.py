@@ -102,7 +102,7 @@ from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
 from .. import local_session_status
 from ..local_long_horizon import check_false_completion, record_local_tool_outcome
 from ..local_middleware import is_local_session_active
-from ..local_patch_recovery import augment_patch_failure
+from ..local_patch_recovery import augment_patch_failure, classify_patch_result
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
 from ..next_prompt import BLOCK_ONLY_REPLY, without_next_prompt
@@ -122,31 +122,38 @@ def transform_tool_result(**kwargs: Any) -> str | None:
     session_id = str(kwargs.get("session_id", "") or "")
     local = is_local_session_active(session_id)
     hint = None
+    patch_outcome = None
     if local:
-        # Long-horizon guard state reads the host's own result, before any pass rewrites it.
-        hint = local_session_status.record_tool(**kwargs)
+        # Classify the host's result before display transforms can add text.
         raw_result = kwargs.get("result")
+        name = str(kwargs.get("tool_name") or "")
+        args = kwargs.get("args") if isinstance(kwargs.get("args"), dict) else None
+        failed = kwargs.get("status") == "error"
+        if name == "patch":
+            parsed, patch_outcome = classify_patch_result(raw_result)
+            if failed and patch_outcome == "success":
+                patch_outcome = "error"
+            failed = patch_outcome != "success"
+            hint = local_session_status.record_tool(**{**kwargs, "result": parsed})
+        else:
+            hint = local_session_status.record_tool(**kwargs)
         record_local_tool_outcome(
-            session_id,
-            str(kwargs.get("tool_name") or ""),
-            kwargs.get("args") if isinstance(kwargs.get("args"), dict) else None,
-            raw_result if isinstance(raw_result, str) else "",
-            is_error=str(kwargs.get("status") or "") == "error",
+            session_id, name, args, raw_result if isinstance(raw_result, str) else "", is_error=failed,
         )
     out = _transform_tool_result(**kwargs)
     if not local:
         return out
     # Last: the recovery appendix is plain text after the host JSON, so every JSON-parsing pass runs first.
     final = out if out is not None else kwargs.get("result")
+    if patch_outcome in ("success", "mismatch"):
+        recovered = augment_patch_failure(
+            session_id, name, args, final, context=kwargs, outcome=patch_outcome,
+        )
+        if recovered is not None:
+            return recovered
     if hint and isinstance(final, str):
         return f"{final}\n\nOMH edit check: {hint}"
-    recovered_patch = augment_patch_failure(
-        session_id,
-        str(kwargs.get("tool_name") or ""),
-        kwargs.get("args") if isinstance(kwargs.get("args"), dict) else None,
-        final if isinstance(final, str) else "",
-    )
-    return recovered_patch if recovered_patch is not None else out
+    return out
 
 
 def _transform_tool_result(**kwargs: Any) -> str | None:

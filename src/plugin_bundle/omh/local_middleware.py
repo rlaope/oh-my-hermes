@@ -40,7 +40,12 @@ from typing import Any, Final
 from urllib.parse import urlsplit
 
 from . import local_session_status
-from .local_long_horizon import build_long_horizon_guidance, reset_session
+from .local_long_horizon import (
+    CHARS_PER_TOKEN,
+    CONTEXT_PRESSURE_RATIO,
+    build_long_horizon_guidance,
+    reset_session,
+)
 from .local_model_profiles import DEFAULT_LOCAL_MIN_CTX, local_model_profile
 from .local_patch_recovery import reset_patch_recovery
 from .local_runtime import read_local_runtime_posture
@@ -58,12 +63,19 @@ def _mark_session(session_id: str, active: bool) -> None:
         return
     with _active_lock:
         if active:
-            _active_sessions.pop(session_id, None)
             _active_sessions[session_id] = None
-            while len(_active_sessions) > _ACTIVE_SESSIONS_MAX:
-                _active_sessions.popitem(last=False)
+            _active_sessions.move_to_end(session_id)
+            if len(_active_sessions) <= _ACTIVE_SESSIONS_MAX:
+                return
+            retired, _ = _active_sessions.popitem(last=False)
+        elif session_id in _active_sessions:
+            del _active_sessions[session_id]
+            retired = session_id
         else:
-            _active_sessions.pop(session_id, None)
+            return
+        # A cloud hop or eviction must not resurrect old tool/test history.
+        reset_session(retired)
+        reset_patch_recovery(retired)
 
 
 def is_local_session_active(session_id: Any) -> bool:
@@ -77,13 +89,16 @@ def reset_local_session(**kwargs: Any) -> None:
     sid = str(kwargs.get("session_id") or "")
     if not sid:
         return
-    _mark_session(sid, False)
-    reset_session(sid)
-    reset_patch_recovery(sid)
+    with _active_lock:
+        _active_sessions.pop(sid, None)
+        reset_session(sid)
+        reset_patch_recovery(sid)
     local_session_status.forget(**kwargs)
 
 
-def _message_chars(messages: list[Any]) -> int:
+def _prompt_chars(messages: list[Any], tools: Any, context_limit: int) -> int:
+    """Only the pressure comparison consumes this estimate. Stop once it is settled."""
+    threshold = int(context_limit * CONTEXT_PRESSURE_RATIO * CHARS_PER_TOKEN)
     total = 0
     for message in messages:
         if not isinstance(message, Mapping):
@@ -95,7 +110,9 @@ def _message_chars(messages: list[Any]) -> int:
             total += len(json.dumps(content, ensure_ascii=False, default=str))
         if message.get("tool_calls"):
             total += len(json.dumps(message.get("tool_calls"), ensure_ascii=False, default=str))
-    return total
+        if total > threshold:
+            return total
+    return total + _tools_chars(tools)
 
 
 def _tools_chars(tools: Any) -> int:
@@ -422,7 +439,7 @@ def local_llm_request_middleware(
         guidance = build_long_horizon_guidance(
             session_id,
             # The tools schema rides every request and fills the window too.
-            estimated_prompt_chars=_message_chars(messages) + _tools_chars(updated.get("tools")),
+            estimated_prompt_chars=_prompt_chars(messages, updated.get("tools"), context_limit),
             context_limit_tokens=context_limit,
             # First request of a turn: a loop recorded in an earlier turn is stale.
             turn_calls=0 if isinstance(api_call_count, int) and api_call_count <= 1 else None,
@@ -491,18 +508,25 @@ def repair_json_text(raw: str) -> dict[str, Any] | None:
     text = raw.strip()
     if not text:
         return None
-    candidates: list[str] = [text]
-    if text.startswith("{") and not text.endswith("}"):
-        candidates.append(text + "}")
+    # Avoid a Python pass over every character on the common, valid JSON path.
+    try:
+        parsed = json.loads(text)
+    except (ValueError, RecursionError):
+        pass
+    else:
+        return parsed if isinstance(parsed, dict) else None
+    if not text.startswith("{"):
+        return None
     no_trailing = _strip_trailing_commas_outside_strings(text)
-    if no_trailing != text:
-        candidates.append(no_trailing)
-        if no_trailing.startswith("{") and not no_trailing.endswith("}"):
+    candidates = [no_trailing] if no_trailing != text else []
+    if not text.endswith("}"):
+        candidates.insert(0, text + "}")
+        if no_trailing != text and not no_trailing.endswith("}"):
             candidates.append(no_trailing + "}")
     for candidate in candidates:
         try:
             parsed = json.loads(candidate)
-        except (ValueError, TypeError):
+        except (ValueError, RecursionError):
             continue
         if isinstance(parsed, dict):
             return parsed
@@ -511,6 +535,19 @@ def repair_json_text(raw: str) -> dict[str, Any] | None:
 
 def _declared_tool_names(request: Mapping[str, Any]) -> set[str]:
     names: set[str] = set()
+    extra = _mapping(request.get("extra_body"))
+    forced: str | None = None
+    for layer in (request, extra):
+        choice = layer.get("tool_choice")
+        if choice not in (None, "auto", "required"):
+            if not isinstance(choice, Mapping) or choice.get("type") != "function":
+                return names
+            name = _mapping(choice.get("function")).get("name") or choice.get("name")
+            if not isinstance(name, str) or not name or (forced and forced != name):
+                return names
+            forced = name
+        if _mapping(layer.get("response_format")).get("type") in ("json_schema", "json_object"):
+            return names
     tools = request.get("tools")
     if not isinstance(tools, list):
         return names
@@ -522,7 +559,7 @@ def _declared_tool_names(request: Mapping[str, Any]) -> set[str]:
             names.add(fn["name"])
         elif isinstance(item.get("name"), str) and item["name"]:
             names.add(item["name"])
-    return names
+    return names & {forced} if forced else names
 
 
 def _think_spans(content: str) -> list[tuple[int, int]]:
@@ -562,6 +599,8 @@ def _unpack_call_objects(parsed: dict[str, Any]) -> list[dict[str, Any]]:
     Handles both single tool-call objects and batch wrappers (``{"calls": [...]}``
     or ``{"tool_calls": [...]}``) observed on Harmony/gpt-oss local models.
     """
+    if sum(key in parsed for key in ("name", "calls", "tool_calls")) != 1:
+        return []
     if isinstance(parsed.get("name"), str):
         return [parsed]
     for wrapper_key in ("calls", "tool_calls"):
@@ -619,7 +658,7 @@ def _coerce_xml_param_value(raw: str) -> Any:
     if stripped in {"true", "false", "null"} or stripped[0] in {"{", "["} or re.fullmatch(r"-?\d+(?:\.\d+)?", stripped):
         try:
             return json.loads(stripped)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             return stripped
     return stripped
 
@@ -668,10 +707,15 @@ def _extract_dialect_tool_calls(
                 continue
             body = m.group(2)
             args: dict[str, Any] = {}
+            cursor = 0
             for pm in param_re.finditer(body):
-                args[pm.group(1).strip()] = _coerce_xml_param_value(pm.group(2))
-            if not args and body.strip():
-                continue
+                key = pm.group(1).strip()
+                if key in args or body[cursor:pm.start()].strip():
+                    return [], []
+                args[key] = _coerce_xml_param_value(pm.group(2))
+                cursor = pm.end()
+            if body[cursor:].strip():
+                return [], []
             seq += 1
             extracted.append(
                 {
@@ -689,7 +733,7 @@ def _extract_dialect_tool_calls(
 
 def extract_leaked_tool_calls(content: str, allowed_tools: set[str]) -> tuple[list[dict[str, Any]], str]:
     """Extract leaked ``<tool_call>``, Gemma 4, Qwen XML, ``<invoke>``, or standalone JSON tool calls outside think blocks."""
-    if not content or not allowed_tools:
+    if not allowed_tools or not content or not content.lstrip().startswith(("<", "{", "```")):
         return [], content
     think_spans = _think_spans(content)
     nonce = secrets.token_hex(4)
@@ -699,10 +743,11 @@ def extract_leaked_tool_calls(content: str, allowed_tools: set[str]) -> tuple[li
     # also parses cleanly.
     dialect_calls, dialect_spans = _extract_dialect_tool_calls(content, allowed_tools, think_spans, nonce)
     if dialect_calls:
-        cleaned = _strip_spans(content, dialect_spans)
-        # Clean empty wrapper `<tool_call></tool_call>` shell if Qwen XML lived inside it.
-        cleaned = re.sub(r"<tool_call>\s*</tool_call>", "", cleaned, flags=re.IGNORECASE).strip()
-        return dialect_calls, cleaned
+        # Never promote examples or the recognized subset of a mixed batch.
+        remaining = _strip_spans(content, think_spans + dialect_spans)
+        if re.sub(r"<tool_call>\s*</tool_call>", "", remaining, flags=re.IGNORECASE).strip():
+            return [], content
+        return dialect_calls, "".join(content[a:b] for a, b in think_spans).strip()
 
     tag_matches = [
         m for m in _TOOL_CALL_TAG_RE.finditer(content) if not _overlaps_spans(m.start(), m.end(), think_spans)
@@ -710,6 +755,8 @@ def extract_leaked_tool_calls(content: str, allowed_tools: set[str]) -> tuple[li
 
     candidate_spans: list[tuple[int, int, str]] = []
     if tag_matches:
+        if _strip_spans(content, think_spans + [m.span() for m in tag_matches]).strip():
+            return [], content
         candidate_spans = [(m.start(), m.end(), m.group(1)) for m in tag_matches]
     else:
         # Fenced JSON fallback ONLY when the entire non-think visible text consists strictly
@@ -728,8 +775,8 @@ def extract_leaked_tool_calls(content: str, allowed_tools: set[str]) -> tuple[li
             visible_only = _strip_spans(content, think_spans).strip()
             if not (visible_only.startswith("{") and visible_only.endswith("}")):
                 return [], content
-            start_idx = content.find(visible_only)
-            if start_idx < 0:
+            start_idx = content.rfind(visible_only)
+            if start_idx < 0 or _overlaps_spans(start_idx, start_idx + len(visible_only), think_spans):
                 return [], content
             candidate_spans = [(start_idx, start_idx + len(visible_only), visible_only)]
 
@@ -740,31 +787,28 @@ def extract_leaked_tool_calls(content: str, allowed_tools: set[str]) -> tuple[li
     for span_start, span_end, raw_json in candidate_spans:
         parsed = repair_json_text(raw_json)
         if not isinstance(parsed, dict):
-            continue
+            return [], content
         items = _unpack_call_objects(parsed)
         if not items:
-            continue
+            return [], content
         span_extracted: list[dict[str, Any]] = []
         for item in items:
             name = item.get("name")
             if not isinstance(name, str) or name not in allowed_tools:
-                continue
+                return [], content
             # Require explicit `arguments` or `parameters` so schema/doc JSON objects never execute.
-            if "arguments" in item:
-                raw_args = item["arguments"]
-            elif "parameters" in item:
-                raw_args = item["parameters"]
-            else:
-                continue
+            if ("arguments" in item) == ("parameters" in item) or "calls" in item or "tool_calls" in item:
+                return [], content
+            raw_args = item.get("arguments", item.get("parameters"))
             if isinstance(raw_args, str):
                 repaired_args = repair_json_text(raw_args)
                 if repaired_args is None:
-                    continue
+                    return [], content
                 args_str = json.dumps(repaired_args, ensure_ascii=False)
             elif isinstance(raw_args, dict):
                 args_str = json.dumps(raw_args, ensure_ascii=False)
             else:
-                continue
+                return [], content
             seq += 1
             span_extracted.append(
                 {
@@ -783,33 +827,43 @@ def extract_leaked_tool_calls(content: str, allowed_tools: set[str]) -> tuple[li
     return extracted, cleaned
 
 
-def _repair_response_object(response: Any, allowed_tools: set[str]) -> Any:
-    if not allowed_tools or response is None:
-        return response
-    if isinstance(response, dict):
-        message = response.get("assistant_message")
-        if not isinstance(message, dict):
-            choices = response.get("choices")
-            if isinstance(choices, list) and choices and isinstance(choices[0], dict):
-                message = choices[0].get("message")
-        if isinstance(message, dict) and not message.get("tool_calls") and isinstance(message.get("content"), str):
-            repaired, cleaned = extract_leaked_tool_calls(message["content"], allowed_tools)
-            if repaired:
-                message["tool_calls"] = repaired
-                message["content"] = cleaned or None
-        return response
+def _field(obj: Any, key: str) -> Any:
+    return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
 
-    choices = getattr(response, "choices", None)
-    if not isinstance(choices, list) or not choices:
+
+def _repair_response_object(response: Any, request: Mapping[str, Any]) -> Any:
+    if response is None or not request.get("tools"):
         return response
-    message = getattr(choices[0], "message", None)
-    if message is None or getattr(message, "tool_calls", None):
+    choices = _field(response, "choices")
+    if choices and (not isinstance(choices, list) or len(choices) != 1):
         return response
-    content = getattr(message, "content", None)
-    if not isinstance(content, str) or not content:
+    choice = choices[0] if choices else None
+    message = _field(response, "assistant_message") or _field(choice, "message")
+    if message is None or _field(message, "tool_calls") or _field(message, "function_call"):
         return response
-    repaired, cleaned = extract_leaked_tool_calls(content, allowed_tools)
+    content = _field(message, "content")
+    # Ordinary answers bypass schema traversal, ID generation and dialect regexes.
+    if not isinstance(content, str) or not content.lstrip().startswith(("<", "{", "```")):
+        return response
+    if _field(message, "role") not in (None, "assistant"):
+        return response
+    for part in (response, choice, message):
+        if (_field(part, "error") or _field(part, "refusal")
+                or _field(part, "finish_reason") not in (None, "stop", "tool_calls")
+                or _field(part, "stop_reason") not in (None, "stop", "end_turn", "tool_use")
+                or _field(part, "status") not in (None, "ok", "success", "completed")):
+            return response
+    repaired, cleaned = extract_leaked_tool_calls(content, _declared_tool_names(request))
     if not repaired:
+        return response
+    if len(repaired) > 1 and (
+        request.get("parallel_tool_calls") is False
+        or _mapping(request.get("extra_body")).get("parallel_tool_calls") is False
+    ):
+        return response
+    if isinstance(message, dict):
+        message["tool_calls"] = repaired
+        message["content"] = cleaned or None
         return response
     try:
         call_objs = [
@@ -823,8 +877,11 @@ def _repair_response_object(response: Any, allowed_tools: set[str]) -> Any:
             )
             for item in repaired
         ]
-        setattr(message, "tool_calls", call_objs)
         setattr(message, "content", cleaned or None)
+        try:
+            setattr(message, "tool_calls", call_objs)
+        except (AttributeError, TypeError, ValueError):
+            setattr(message, "content", content)
     except (AttributeError, TypeError, ValueError):
         return response
     return response
@@ -861,8 +918,7 @@ def local_llm_execution_middleware(
     if not active:
         return response
     local_session_status.record_response(current, response)
-    allowed_tools = _declared_tool_names(request)
-    return _repair_response_object(response, allowed_tools)
+    return _repair_response_object(response, request)
 
 
 def local_tool_request_middleware(
