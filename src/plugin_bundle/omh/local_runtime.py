@@ -12,9 +12,11 @@ or unreadable so cloud sessions never change behavior silently.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import os
 import re
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
@@ -205,32 +207,53 @@ def is_local_model_id(model: object) -> bool:
     return False
 
 
-def _read_config_text(hermes_home: str | Path | None = None) -> str:
-    try:
-        home = runtime_paths.plugin_home(hermes_home, hermes=True)
-        return (home / "config.yaml").read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError, ValueError, runtime_paths.RuntimeBindingError):
-        return ""
+# A tool availability sweep may ask for the same posture dozens of times.
+# Keep only character offsets, keyed by the file and lookup digests. Neither
+# config text nor caller-supplied provider names survive in this index.
+_SCALAR_SPANS: dict[tuple[bytes, bytes], tuple[int, int]] = {}
+_SCALAR_SPANS_LIMIT: Final = 256
+_SCALAR_SPANS_LOCK = threading.Lock()
 
 
-def _safe_scalar(config_text: str, key_path: tuple[str, ...]) -> str:
-    if not config_text:
-        return ""
-    try:
-        value = runtime_paths.config_scalar_text(config_text, key_path)
-    except (ValueError, runtime_paths.RuntimeBindingError):
-        return ""
-    return value.strip() if isinstance(value, str) else ""
+class _PostureConfig:
+    """One fresh read. Only runtime_paths decides which scalar a key denotes."""
 
+    def __init__(self, hermes_home: str | Path | None):
+        try:
+            home = runtime_paths.plugin_home(hermes_home, hermes=True)
+            data = (home / "config.yaml").read_bytes()
+            self.text = data.decode("utf-8")
+        except (OSError, UnicodeDecodeError, ValueError, runtime_paths.RuntimeBindingError):
+            data = b""
+            self.text = ""
+        self.digest = hashlib.sha256(data).digest()
 
-def _safe_plugin_setting(config_text: str, name: str) -> str:
-    if not config_text:
-        return ""
-    try:
-        value = runtime_paths.plugin_setting_text(config_text, name)
-    except (ValueError, runtime_paths.RuntimeBindingError):
-        return ""
-    return value.strip() if isinstance(value, str) else ""
+    def get(self, key: str | tuple[str, ...]) -> str:
+        """Read an OMH setting by name or a Hermes scalar by its full key path."""
+        if not self.text:
+            return ""
+        cache_key = self.digest, hashlib.sha256(repr(key).encode()).digest()
+        with _SCALAR_SPANS_LOCK:
+            span = _SCALAR_SPANS.get(cache_key)
+        if span is not None:
+            return self.text[span[0]:span[1]]
+        try:
+            if isinstance(key, str):
+                value = runtime_paths.plugin_setting_text(self.text, key)
+            else:
+                value = runtime_paths.config_scalar_text(self.text, key)
+        except (ValueError, runtime_paths.RuntimeBindingError):
+            return ""
+        scalar = value.strip() if isinstance(value, str) else ""
+        # The parser returns literal text today. Any occurrence of the same
+        # characters works in identical bytes. Skip transformed values.
+        start = self.text.find(scalar)
+        if start >= 0:
+            with _SCALAR_SPANS_LOCK:
+                if len(_SCALAR_SPANS) >= _SCALAR_SPANS_LIMIT:
+                    _SCALAR_SPANS.pop(next(iter(_SCALAR_SPANS)))
+                _SCALAR_SPANS[cache_key] = start, start + len(scalar)
+        return scalar
 
 
 def _parse_optional_int(raw: str) -> int | None:
@@ -243,10 +266,10 @@ def _parse_optional_int(raw: str) -> int | None:
     return value if value > 0 else None
 
 
-def _resolve_tri_mode(env_name: str, setting_name: str, config_text: str, *, default: str = "auto") -> str:
+def _resolve_tri_mode(env_name: str, setting_name: str, config: _PostureConfig, *, default: str = "auto") -> str:
     raw = os.environ.get(env_name, "").strip().casefold()
     if not raw:
-        raw = _safe_plugin_setting(config_text, setting_name).casefold()
+        raw = config.get(setting_name).casefold()
     if raw in _ON_VALUES:
         return "on"
     if raw in _OFF_VALUES:
@@ -256,10 +279,10 @@ def _resolve_tri_mode(env_name: str, setting_name: str, config_text: str, *, def
     return default
 
 
-def _resolve_toolset_mode(config_text: str, *, active: bool) -> str:
+def _resolve_toolset_mode(config: _PostureConfig, *, active: bool) -> str:
     raw = os.environ.get(LOCAL_TOOLSET_ENV, "").strip().casefold()
     if not raw:
-        raw = _safe_plugin_setting(config_text, LOCAL_TOOLSET_SETTING).casefold()
+        raw = config.get(LOCAL_TOOLSET_SETTING).casefold()
     if raw == "lean":
         return "lean"
     if raw == "full":
@@ -275,10 +298,10 @@ def read_local_runtime_posture(
     base_url: object = None,
 ) -> dict[str, Any]:
     """Read local-LLM runtime posture from explicit inputs, env, and Hermes ``config.yaml``."""
-    config_text = _read_config_text(hermes_home)
-    mode = _resolve_tri_mode(LOCAL_PROFILE_ENV, LOCAL_PROFILE_SETTING, config_text, default="auto")
+    config = _PostureConfig(hermes_home)
+    mode = _resolve_tri_mode(LOCAL_PROFILE_ENV, LOCAL_PROFILE_SETTING, config, default="auto")
 
-    cfg_provider = _safe_scalar(config_text, ("model", "provider"))
+    cfg_provider = config.get(("model", "provider"))
     caller_provider = str(provider or "").strip()
     effective_provider = caller_provider or cfg_provider
     provider_switched = bool(
@@ -287,19 +310,19 @@ def read_local_runtime_posture(
 
     effective_model = (
         str(model or "").strip()
-        or _safe_scalar(config_text, ("model", "default"))
-        or _safe_scalar(config_text, ("model", "name"))
+        or config.get(("model", "default"))
+        or config.get(("model", "name"))
     )
     caller_base_url = str(base_url or "").strip()
     if caller_base_url:
         effective_base_url = caller_base_url
     elif provider_switched:
         # Never inherit config.yaml's `model.base_url` when this turn/subagent explicitly switched providers.
-        effective_base_url = _safe_scalar(config_text, ("providers", effective_provider, "base_url"))
+        effective_base_url = config.get(("providers", effective_provider, "base_url"))
     else:
-        effective_base_url = _safe_scalar(config_text, ("model", "base_url"))
+        effective_base_url = config.get(("model", "base_url"))
         if not effective_base_url and effective_provider:
-            effective_base_url = _safe_scalar(config_text, ("providers", effective_provider, "base_url"))
+            effective_base_url = config.get(("providers", effective_provider, "base_url"))
 
     known_cloud_proxy = is_known_cloud_proxy_provider_id(effective_provider)
     explicit_non_local_provider = bool(
@@ -334,35 +357,33 @@ def read_local_runtime_posture(
         active = detected_local
 
     context_length = (
-        _parse_optional_int(_safe_scalar(config_text, ("model", "context_length")))
-        or _parse_optional_int(_safe_scalar(config_text, ("model", "num_ctx")))
+        _parse_optional_int(config.get(("model", "context_length")))
+        or _parse_optional_int(config.get(("model", "num_ctx")))
         or (
-            _parse_optional_int(_safe_scalar(config_text, ("providers", effective_provider, "context_length")))
+            _parse_optional_int(config.get(("providers", effective_provider, "context_length")))
             if effective_provider
             else None
         )
-        or _parse_optional_int(_safe_scalar(config_text, ("local_runtime", "options", "context_length")))
+        or _parse_optional_int(config.get(("local_runtime", "options", "context_length")))
     )
     # Real Hermes config uses `tools.tool_search.enabled` (with scalar fallback for older configs).
     tool_search = (
-        _safe_scalar(config_text, ("tools", "tool_search", "enabled")).casefold()
-        or _safe_scalar(config_text, ("tools", "tool_search")).casefold()
+        config.get(("tools", "tool_search", "enabled")).casefold()
+        or config.get(("tools", "tool_search")).casefold()
     )
-    context_engine = _safe_scalar(config_text, ("context", "engine")).casefold()
-    max_turns = _parse_optional_int(_safe_scalar(config_text, ("agent", "max_turns")))
-    reasoning_effort = _safe_scalar(config_text, ("model", "reasoning_effort")).casefold()
-    toolset_mode = _resolve_toolset_mode(config_text, active=active)
+    context_engine = config.get(("context", "engine")).casefold()
+    max_turns = _parse_optional_int(config.get(("agent", "max_turns")))
+    reasoning_effort = config.get(("model", "reasoning_effort")).casefold()
+    toolset_mode = _resolve_toolset_mode(config, active=active)
 
-    slots_raw = os.environ.get(LOCAL_CONCURRENT_SLOTS_ENV, "").strip() or _safe_plugin_setting(
-        config_text, LOCAL_CONCURRENT_SLOTS_SETTING
-    )
+    slots_raw = os.environ.get(LOCAL_CONCURRENT_SLOTS_ENV, "").strip() or config.get(LOCAL_CONCURRENT_SLOTS_SETTING)
     concurrent_slots = _parse_optional_int(slots_raw) or (1 if active else 4)
 
     middleware_mode = _resolve_tri_mode(
-        LOCAL_MIDDLEWARE_ENV, LOCAL_MIDDLEWARE_SETTING, config_text, default="auto"
+        LOCAL_MIDDLEWARE_ENV, LOCAL_MIDDLEWARE_SETTING, config, default="auto"
     )
     context_engine_mode = _resolve_tri_mode(
-        LOCAL_CONTEXT_ENGINE_ENV, LOCAL_CONTEXT_ENGINE_SETTING, config_text, default="auto"
+        LOCAL_CONTEXT_ENGINE_ENV, LOCAL_CONTEXT_ENGINE_SETTING, config, default="auto"
     )
 
     return {

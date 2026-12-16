@@ -37,6 +37,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import Any, Final
+from urllib.parse import urlsplit
 
 from . import local_session_status
 from .local_long_horizon import build_long_horizon_guidance, reset_session
@@ -233,11 +234,15 @@ def _clamp_effort(effort: str, allowed: tuple[str, ...]) -> str:
     key = effort.strip().casefold()
     if not key or not allowed or key in allowed:
         return key
-    if key in {"max", "xhigh", "ultra"}:
+    if key in {"max", "xhigh", "ultra", "high"}:
         for candidate in ("xhigh", "high", "medium", "low"):
             if candidate in allowed:
                 return candidate
-    if key in {"minimal", "none", "off"}:
+    if key in {"none", "off"}:
+        # Keep the caller's explicit switch when a server has no advertised
+        # off rung. Dropping it could also turn reasoning on by default.
+        return next((rung for rung in ("off", "none") if rung in allowed), key)
+    if key == "minimal":
         for candidate in ("off", "none", "low", "medium"):
             if candidate in allowed:
                 return candidate
@@ -251,7 +256,79 @@ def _clamp_effort(effort: str, allowed: tuple[str, ...]) -> str:
 def _is_ollama_endpoint(provider: str, base_url: str) -> bool:
     if provider.strip().casefold() == "ollama":
         return True
-    return ":11434" in base_url
+    try:
+        url = urlsplit(base_url if "://" in base_url else f"http://{base_url}")
+        return bool(url.hostname) and url.port == 11434
+    except ValueError:
+        return False
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _thinking_disabled(options: Mapping[str, Any]) -> bool:
+    thinking = options.get("thinking")
+    return (
+        options.get("think") is False
+        or options.get("enable_thinking") is False
+        or thinking is False
+        or _mapping(thinking).get("type") == "disabled"
+        or _mapping(options.get("reasoning")).get("effort") in ("off", "none")
+    )
+
+
+def _normalize_efforts(
+    request: dict[str, Any], profile: Mapping[str, Any], changes: list[str],
+) -> bool:
+    """Normalize both request layers. An explicit opt-out vetoes automatic thinking hints."""
+    allowed = tuple(profile.get("allowed_efforts") or ())
+    supported = profile.get("supports_reasoning_effort", True)
+    thinking = bool(profile.get("preserve_thinking"))
+    disabled = False
+    for nested, layer in ((False, request), (True, _mapping(request.get("extra_body")))):
+        disabled |= _thinking_disabled(layer) or _thinking_disabled(_mapping(layer.get("chat_template_kwargs")))
+        if "reasoning_effort" not in layer:
+            continue
+        name = "extra_" if nested else ""
+        raw = layer["reasoning_effort"]
+        if not supported:
+            target = dict(layer) if nested else request
+            del target["reasoning_effort"]
+            changes.append(f"strip_{name}reasoning_effort")
+        elif isinstance(raw, str) and raw.strip():
+            effort = _clamp_effort(raw, allowed) if allowed else raw
+            disabled |= effort.strip().casefold() in ("off", "none")
+            thinking = True
+            if effort == raw:
+                continue
+            target = dict(layer) if nested else request
+            target["reasoning_effort"] = effort
+            changes.append(f"clamp_{name}effort")
+        else:
+            continue
+        if nested:
+            request["extra_body"] = target
+    return thinking and not disabled
+
+
+def _default_chat_option(request: dict[str, Any], group: str, key: str, value: Any) -> bool:
+    """Extend a single existing option group without shadowing caller data."""
+    extra = _mapping(request.get("extra_body"))
+    if group in request and group in extra:
+        return False
+    direct = group in request
+    if not direct and "extra_body" in request and not isinstance(request["extra_body"], Mapping):
+        return False
+    options = (request if direct else extra).get(group, {})
+    if not isinstance(options, Mapping) or key in options:
+        return False
+    extended = {**options, key: value}
+    if direct:
+        request[group] = extended
+    else:
+        request["extra_body"] = {**extra, group: extended}
+    return True
 
 
 def local_llm_request_middleware(
@@ -290,97 +367,57 @@ def local_llm_request_middleware(
     updated = dict(request)
     changes: list[str] = []
 
-    # 1. reasoning_effort safety: strip for non-reasoning models, clamp out-of-ladder rungs.
-    if not profile.get("supports_reasoning_effort", True):
-        if "reasoning_effort" in updated:
-            updated.pop("reasoning_effort", None)
-            changes.append("strip_reasoning_effort")
-        extra = updated.get("extra_body")
-        if isinstance(extra, dict) and "reasoning_effort" in extra:
-            extra_copy = dict(extra)
-            extra_copy.pop("reasoning_effort", None)
-            updated["extra_body"] = extra_copy
-            changes.append("strip_extra_reasoning_effort")
-    else:
-        allowed = tuple(profile.get("allowed_efforts") or ())
-        current_effort = str(updated.get("reasoning_effort") or "").strip().casefold()
-        if allowed and current_effort and current_effort not in allowed:
-            clamped = _clamp_effort(current_effort, allowed)
-            updated["reasoning_effort"] = clamped
-            changes.append(f"clamp_effort:{current_effort}->{clamped}")
+    thinking_on = _normalize_efforts(updated, profile, changes)
+    extra = _mapping(updated.get("extra_body"))
+    chat = eff_api_mode in _CHAT_COMPLETIONS_MODES
+    ollama = chat and _is_ollama_endpoint(
+        eff_provider or str(posture.get("provider") or ""),
+        eff_base_url or str(posture.get("base_url") or ""),
+    )
+    option_layers = (_mapping(extra.get("options")), _mapping(updated.get("options"))) if ollama else ()
 
-    # 2. Safe sampling defaults when unset; honor explicit `reasoning_effort=off|none`.
-    effort_now = str(updated.get("reasoning_effort") or "").strip().casefold()
-    if effort_now in {"off", "none"}:
-        thinking_on = False
-    else:
-        thinking_on = bool(profile.get("preserve_thinking")) or (
-            bool(profile.get("supports_reasoning_effort")) and bool(effort_now)
-        )
-    sampling_table = profile.get("recommended_sampling") or {}
-    sampling = sampling_table.get("thinking" if thinking_on else "non_thinking") or sampling_table.get(
+    # Keep provider-native sampling controls in place. Only guard a direct
+    # Qwen zero when the request really selects thinking mode.
+    table = profile.get("recommended_sampling") or {}
+    sampling = table.get("thinking" if thinking_on else "non_thinking") or table.get(
         "non_thinking"
-    ) or sampling_table.get("thinking")
-    if isinstance(sampling, Mapping):
-        if "temperature" in sampling:
-            existing_temp = updated.get("temperature")
-            if existing_temp is None:
-                updated["temperature"] = sampling["temperature"]
-                changes.append("default_temperature")
-            elif (
-                thinking_on
-                and profile.get("family") == "qwen"
-                and isinstance(existing_temp, (int, float))
-                and not isinstance(existing_temp, bool)
-                and float(existing_temp) == 0.0
-            ):
-                updated["temperature"] = sampling["temperature"]
-                changes.append("guard_qwen_zero_temp")
-        if "top_p" in sampling and updated.get("top_p") is None:
-            updated["top_p"] = sampling["top_p"]
-            changes.append("default_top_p")
+    ) or table.get("thinking") or {}
+    for key in ("temperature", "top_p"):
+        if key not in sampling or any(layer.get(key) is not None for layer in (extra, *option_layers)):
+            continue
+        existing = updated.get(key)
+        if existing is None:
+            updated[key] = sampling[key]
+            changes.append(f"default_{key}")
+        elif (key == "temperature" and thinking_on and profile.get("family") == "qwen"
+              and type(existing) in (int, float) and existing == 0):
+            updated[key] = sampling[key]
+            changes.append("guard_qwen_zero_temp")
 
-    # 3 & 4 only touch `extra_body` on OpenAI-compatible chat_completions requests.
-    if eff_api_mode in _CHAT_COMPLETIONS_MODES:
-        # 3. Preserved thinking hint (GLM clear_thinking=False, Qwen hybrid preserve_thinking=True).
-        pt_kwarg = profile.get("preserve_thinking_kwarg")
-        if isinstance(pt_kwarg, tuple) and len(pt_kwarg) == 2 and thinking_on:
-            pt_key, pt_val = pt_kwarg
-            extra = dict(updated.get("extra_body")) if isinstance(updated.get("extra_body"), dict) else {}
-            chat_kwargs = (
-                dict(extra.get("chat_template_kwargs"))
-                if isinstance(extra.get("chat_template_kwargs"), dict)
-                else {}
-            )
-            if pt_key not in extra and pt_key not in chat_kwargs:
-                chat_kwargs[pt_key] = pt_val
-                extra["chat_template_kwargs"] = chat_kwargs
-                updated["extra_body"] = extra
-                changes.append(f"inject_{pt_key}")
+    hint = profile.get("preserve_thinking_kwarg")
+    if chat and thinking_on and hint:
+        key, value = hint
+        if key not in updated and key not in extra and _default_chat_option(updated, "chat_template_kwargs", key, value):
+            changes.append(f"inject_{key}")
 
-        # 4. Ollama num_ctx default ONLY when caller/user did not already set options.num_ctx.
-        if _is_ollama_endpoint(
-            eff_provider or str(posture.get("provider") or ""),
-            eff_base_url or str(posture.get("base_url") or ""),
-        ):
-            extra = dict(updated.get("extra_body")) if isinstance(updated.get("extra_body"), dict) else {}
-            options = dict(extra.get("options")) if isinstance(extra.get("options"), dict) else {}
-            if "num_ctx" not in options:
-                configured_ctx = posture.get("context_length")
-                min_ctx = int(profile.get("min_recommended_ctx") or DEFAULT_LOCAL_MIN_CTX)
-                target_ctx = int(configured_ctx) if isinstance(configured_ctx, int) and configured_ctx > 0 else min_ctx
-                options["num_ctx"] = target_ctx
-                extra["options"] = options
-                updated["extra_body"] = extra
-                changes.append(f"ollama_num_ctx:{target_ctx}")
+    context_limit = posture.get("context_length")
+    if type(context_limit) is not int or context_limit <= 0:
+        context_limit = int(profile.get("min_recommended_ctx") or DEFAULT_LOCAL_MIN_CTX)
+    if ollama:
+        for layer in option_layers:
+            if "num_ctx" in layer:
+                requested = layer["num_ctx"]
+                if type(requested) is int and requested > 0:
+                    context_limit = requested
+                break
+        else:
+            if _default_chat_option(updated, "options", "num_ctx", context_limit):
+                changes.append(f"ollama_num_ctx:{context_limit}")
 
-    # 5. Long-horizon guards (repeat loop, failed tests, >75% context). None for a healthy
-    #    session, so the request stays byte-identical and the prompt cache is untouched.
+    # Keep healthy prompts byte-identical. An explicit Ollama request window
+    # also governs the pressure estimate, even when smaller than config.yaml.
     messages = updated.get("messages")
     if session_id and isinstance(messages, list):
-        context_limit = posture.get("context_length")
-        if not isinstance(context_limit, int) or context_limit <= 0:
-            context_limit = int(profile.get("min_recommended_ctx") or DEFAULT_LOCAL_MIN_CTX)
         api_call_count = _kwargs.get("api_call_count")
         guidance = build_long_horizon_guidance(
             session_id,

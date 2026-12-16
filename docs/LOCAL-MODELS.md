@@ -25,8 +25,26 @@ or `plugins.entries.omh.settings.local_profile`):
      2/3, Codestral, Devstral, Qwen3-Coder, Nemotron-3-Nano) while keeping
      reasoning enabled on thinking local models (Qwen4-35B-A3B, Gemma 4,
      gpt-oss, Nemotron-3-Super, DeepSeek V4.1, GLM 5.3, MiniMax M3.1).
-   - Clamps out-of-ladder efforts (e.g., `gpt-oss` `xhigh -> high`,
-     `nemotron-3-super` `high -> medium`).
+   - Checks `reasoning_effort` at the top level and in `extra_body`. For
+     example, `gpt-oss` caps `xhigh` at `high` and Nemotron 3 Super caps
+     `high` at `medium`. An explicit `off` or `none` never becomes a positive
+     effort. When a reasoning profile has no known off value, OMH leaves
+     the switch for the server to accept or reject.
+   - Honors explicit thinking opt-outs such as Ollama's `think: false`,
+     `thinking.type: disabled` and `chat_template_kwargs.enable_thinking: false`.
+     They prevent automatic thinking-preservation hints and allow Qwen
+     temperature zero. The server determines which switches it supports.
+   - Uses a positive integer `options.num_ctx` on Ollama chat requests for
+     the context warning, including under `extra_body`. Otherwise the estimate
+     uses the configured window or the profile default. This is a request
+     estimate, not a measurement of server allocation.
+   - Recognizes the non-thinking [Qwen3 Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507)
+     releases (4B, 30B-A3B and 235B-A22B), including the corresponding
+     [Ollama Instruct tags](https://ollama.com/library/qwen3/tags). Their
+     defaults are temperature 0.7, top-p 0.8 and the Hermes vLLM tool parser.
+     For [Ministral 3 Instruct-2512](https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512)
+     (3B, 8B and 14B), OMH chooses temperature 0.05 within Mistral's production
+     range. These profiles leave explicit sampling values alone.
    - Recovers leaked text tool calls outside `<think>` / `<|thought|>` spans:
      `<tool_call>`, Gemma 4 `<|tool_call>call:name{...}<tool_call|>`, Qwen XML
      `<function=name><parameter=k>v</parameter></function>`, `<invoke>`, fenced
