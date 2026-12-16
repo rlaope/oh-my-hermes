@@ -4,6 +4,7 @@
 // view on a new question while a closed one stays closed. Screenshots go to OMHER_SHOTS_DIR (else e2e/__shots__,
 // git-ignored).
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,7 +42,7 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
 async function openPanel(page: Page) {
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
-  await expect(page.getByTestId("details-panel")).toBeVisible();
+  await dockPanel(page);
 }
 
 test.beforeEach(async () => {

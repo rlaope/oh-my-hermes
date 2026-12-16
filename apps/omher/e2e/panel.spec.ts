@@ -1,5 +1,6 @@
 // Right panel tabs: Details · Terminal · Schedule · Worktrees · Diff · Runs, all read-only. Plus the default faces.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -22,20 +23,37 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
 
 const WRITES = ["chat.send", "chat.interrupt", "approval.respond", "clarify.respond", "chat.set_model", "bots.rename", "bots.set_avatar"];
 
-async function open(page: Page) {
+async function open(page: Page, opts: { dock?: boolean } = { dock: true }) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
   await page.getByTestId("places").click();
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-tab", "details");
+  if (opts.dock !== false) await dockPanel(page);
 }
 
 test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-test("the panel header is seven tabs; the header keeps one control", async ({ page }) => {
-  await open(page);
+test("opening Details starts as a floating Overview window without shrinking chat, then morphs into the docked sidebar", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  const mainBefore = Math.round((await page.locator("main.main").boundingBox())!.width);
+  await page.getByTestId("places").click();
+  const panel = page.getByTestId("details-panel");
+  await expect(panel).toHaveAttribute("data-mode", "overview");
+  await expect(page.getByTestId("details-overview")).toBeVisible();
+  await expect(page.getByTestId("overview-review")).toBeVisible();
+  await expect(page.getByTestId("overview-files")).toBeVisible();
+  await expect(page.getByTestId("overview-terminal")).toBeVisible();
+  await expect(page.getByTestId("overview-plugins")).toBeVisible();
+  await expect(page.getByTestId("overview-details")).toBeVisible();
+  // Floating Overview does not push the chat column
+  expect(Math.round((await page.locator("main.main").boundingBox())!.width)).toBe(mainBefore);
+  // Clicking Details morphs into the docked sidebar with the 7-tab header
+  await page.getByTestId("overview-details").click();
+  await expect(panel).toHaveAttribute("data-mode", "sidebar");
   const tabs = page.getByRole("tablist", { name: "Panel" }).getByRole("tab");
   await expect(tabs).toHaveCount(7);
   expect(await tabs.evaluateAll((els) => els.map((e) => e.getAttribute("title")))).toEqual([
@@ -48,27 +66,32 @@ test("the panel header is seven tabs; the header keeps one control", async ({ pa
     "oh-my-her",
   ]);
   await expect(page.getByTestId("panel-tab-details")).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("details-overview")).toBeVisible();
-  await expect(page.getByTestId("overview-review")).toBeVisible();
-  await expect(page.getByTestId("overview-files")).toBeVisible();
-  await expect(page.getByTestId("overview-terminal")).toBeVisible();
-  await expect(page.getByTestId("overview-plugins")).toBeVisible();
+  // the header keeps only the panel button: the model control lives in the composer
   await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
   await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(1);
   // the selected tab is gray, not the brand gradient
   const bg = await page.getByTestId("panel-tab-details").evaluate((e) => getComputedStyle(e).backgroundImage);
   expect(bg).toBe("none");
+  // Back chevron morphs back to the floating Overview card, and Escape closes it
+  await page.getByTestId("panel-back-overview").click();
+  await expect(panel).toHaveAttribute("data-mode", "overview");
+  await expect(page.getByTestId("details-overview")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("window")).not.toHaveClass(/\bpanel-open\b/);
 });
 
-test("Details Overview quick-jump rows switch directly to Diff, Worktrees, Terminal, and Plugins", async ({ page }) => {
-  await open(page);
+test("Details Overview quick-jump rows morph directly to Diff, Worktrees, and Terminal sidebars", async ({ page }) => {
+  await open(page, { dock: false });
   await page.getByTestId("overview-review").click();
+  await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "sidebar");
   await expect(page.getByTestId("panel-tab-diff")).toHaveAttribute("aria-selected", "true");
-  await page.getByTestId("panel-tab-details").click();
+  await page.getByTestId("panel-back-overview").click();
   await page.getByTestId("overview-files").click();
+  await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "sidebar");
   await expect(page.getByTestId("panel-tab-worktrees")).toHaveAttribute("aria-selected", "true");
-  await page.getByTestId("panel-tab-details").click();
+  await page.getByTestId("panel-back-overview").click();
   await page.getByTestId("overview-terminal").click();
+  await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "sidebar");
   await expect(page.getByTestId("panel-tab-terminal")).toHaveAttribute("aria-selected", "true");
 });
 
@@ -220,7 +243,7 @@ test("a bot with no other places opens Details from its name in the header", asy
   const who = page.getByTestId("who");
   await expect(who).toHaveAttribute("title", /^Details \((⌘|Ctrl\+)\.\)$/);
   await who.click();
-  await expect(page.getByTestId("details-panel")).toBeVisible();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-terminal").click();
   await expect(page.getByTestId("panel-terminal")).toBeVisible();
   await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
@@ -293,6 +316,7 @@ test("Diff comments go into a Claude Code row of that worktree as one paste, nev
   // back to the bot's chat and its panel; the terminal stays open behind it
   await page.getByTestId("bot-kami").click();
   if ((await page.getByTestId("details-panel").count()) === 0) await page.getByTestId("places").click();
+  await dockPanel(page);
   await twoComments(page);
   // its empty input box, drawn now that the terminal is parked behind the chat
   await page.evaluate(([p, s]) => (window as unknown as TW).__omherMockOut(p as number, s as string), [pty, `\x1b[2J\x1b[H${IDLE_SCREEN}`] as const);

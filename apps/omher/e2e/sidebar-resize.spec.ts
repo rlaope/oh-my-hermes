@@ -2,6 +2,7 @@
 // goes back to the usual width (248px); the main column and right panel keep their room (including panelMax and narrow
 // overlay viewports); ←/→ on the focused handle step cleanly even during transitions. No bridge call is made.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -108,6 +109,7 @@ test("wide saved sidebar and right panel coexist without crushing main, includin
 
   // opening Details or Diff at 1120px clamps the panel to 280px so sidebar (480) + main (>= 360) + panel fit with no overflow
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-tab", "details");
   await expect.poll(() => panelWidth(page)).toBe(280);
   await expect.poll(async () => Math.round((await page.locator("main.main").boundingBox())!.width)).toBeGreaterThanOrEqual(359);
@@ -137,7 +139,7 @@ test("maximised right panel tracks keyboard and double-click sidebar resizes wit
   await openApp(page);
   const vw = page.viewportSize()!.width;
   await page.getByTestId("places").click();
-  await expect(page.getByTestId("details-panel")).toBeVisible();
+  await dockPanel(page);
   await page.getByTestId("panel-max").click();
   await expect(page.getByTestId("window")).toHaveClass(/panel-max/);
   await expect.poll(() => panelWidth(page)).toBe(vw - 248);
@@ -169,7 +171,7 @@ test("narrow viewport overlay panel stays clear of a wide sidebar", async ({ pag
   await expect.poll(() => width(page)).toBe(480);
 
   await page.getByTestId("places").click();
-  await expect(page.getByTestId("details-panel")).toBeVisible();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-diff").click();
   await expect.poll(async () => {
     const sb = (await page.getByTestId("sidebar").boundingBox())!;

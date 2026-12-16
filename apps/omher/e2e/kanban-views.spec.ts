@@ -2,6 +2,7 @@
 // bridge. The board comes from rule 77's `bots.kanban_board` (mock.board sets it); the plans from `runs.list`.
 // Shots (the board and the Needs-you entry, dark and light): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -313,6 +314,7 @@ test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘
   // the right panel's Needs you tab on kami lists it as its own kind
   await page.getByTestId("bot-kami").click();
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-needs").click();
   const card = page.getByTestId("needs-panel-blocked");
   await expect(card).toHaveCount(1);
@@ -351,6 +353,7 @@ test("Needs you: a legacy block with no kind is listed as not typed, in the stri
   // the panel's tab on friren says the same
   await page.getByTestId("bot-friren").click();
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-needs").click();
   await expect(page.getByTestId("needs-panel-blocked").getByTestId("needs-panel-reason")).toHaveText("Blocked · reason not typed");
 });

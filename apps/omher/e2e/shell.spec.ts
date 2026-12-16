@@ -143,6 +143,9 @@ test("header right holds the panel button and composer holds the model pill; nam
   const details = page.getByTestId("details");
   expect((await details.boundingBox())?.width ?? 0).toBeLessThan(2);
   await page.getByTestId("who").click();
+  await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "overview");
+  await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBe(288);
+  await page.getByTestId("overview-details").click();
   await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBe(300);
   await page.getByTestId("who").click();
   await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBeLessThan(2);

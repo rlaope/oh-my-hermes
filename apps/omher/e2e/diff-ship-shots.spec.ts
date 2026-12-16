@@ -1,6 +1,7 @@
 // Shots of the Diff tab with its ship row (ko, dark/light, 1440x900, Retina): DIFF_SHIP_SHOTS=<dir>, DIFF_SHIP_TAG=before|after.
 // Skipped unless DIFF_SHIP_SHOTS is set.
 import { expect, test } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -40,6 +41,7 @@ test.describe("diff ship shots", () => {
       await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
       await expect(page.getByTestId("bubble-user").first()).toBeVisible();
       await page.getByTestId("places").click();
+      await dockPanel(page);
       await page.getByTestId("panel-tab-diff").click();
       await expect(page.getByTestId("panel-diff-patch")).toBeVisible();
       await page.getByTestId("panel-diff-pick").selectOption("/w/gateway-keepalive");

@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -28,6 +29,7 @@ async function openHer(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-her").click();
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-tab", "her");
   await expect(page.getByTestId("her-dock")).toBeVisible();
@@ -37,6 +39,7 @@ async function openHer(page: Page) {
 async function reopenHer(page: Page) {
   await expect(page.getByTestId("bot-kami")).toBeVisible();
   if (!(await page.getByTestId("window").getAttribute("class"))?.includes("panel-open")) await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-her").click();
   await expect(page.getByTestId("her-dock")).toBeVisible();
 }
@@ -112,6 +115,7 @@ test("a model of the person's own that cannot load leaves the shipped one; no mo
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
   if (!(await page.getByTestId("window").getAttribute("class"))?.includes("panel-open")) await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-her").click();
   await expect(page.getByTestId("her-dock")).toHaveAttribute("data-status", "failed", { timeout: 15_000 });
   await expect(page.getByTestId("her-note")).toBeVisible();
@@ -142,6 +146,7 @@ test("fold and the options are remembered; hide takes the tab away and Settings 
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
   if (!(await page.getByTestId("window").getAttribute("class"))?.includes("panel-open")) await page.getByTestId("places").click();
+  await dockPanel(page);
   await expect(page.getByTestId("panel-tab-her")).toBeVisible();
 });
 

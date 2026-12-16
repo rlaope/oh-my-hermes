@@ -2,6 +2,7 @@
 // reload, per kind of tab (Details, the tool tabs, Plans); a double click goes back to the usual width; the chat
 // column keeps its room; ←/→ on the focused handle step it. No bridge call is made for any of it.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -29,6 +30,7 @@ async function openPanel(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-tab", "details");
   await expect.poll(() => width(page)).toBe(300);
 }

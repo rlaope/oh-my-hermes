@@ -3,6 +3,7 @@
 // and "All" shows every plan with an origin chip. A helper whose log went quiet reads grey "Last log 23m ago", never
 // failed. The CLI agents' list is read again while one of its runs is live, and not while none is.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const LIVE = "dag:20261102_235818_fcfb1bdd/codex-coexist-live";
@@ -67,6 +68,7 @@ async function openRuns(page: Page) {
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("places").click();
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+  await dockPanel(page);
   await page.getByTestId("panel-tab-runs").click();
 }
 

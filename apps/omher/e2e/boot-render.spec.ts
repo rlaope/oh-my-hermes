@@ -3,6 +3,7 @@
 // attributes one at a time, and a duplicate-key warning in the keyboard list. Each test fails if its flash or jump
 // comes back.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -93,6 +94,8 @@ test("switching bots does not say 'No routines' while the new bot's list is out"
     });
   });
   await open(page);
+  await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("bot-row-friren").click();
   const sec = page.getByTestId("routines-sec");
   // nothing about routines while the list is out: no rows, no "No routines", no count of 0
