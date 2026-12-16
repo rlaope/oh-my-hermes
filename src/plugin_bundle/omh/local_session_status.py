@@ -16,7 +16,7 @@ import re
 import threading
 from typing import Any
 
-from . import local_change_scope, local_deliverable, runtime_paths
+from . import local_change_scope, local_deliverable, local_references, local_regression, runtime_paths
 from .host_observation import PLUGIN_HOST_SENSITIVE_PATTERNS, host_session_id
 from .local_long_horizon import MAX_SESSIONS, claims_completion
 
@@ -103,7 +103,7 @@ def note_request(text: object, **kwargs: Any) -> None:
 def first_stop_note(
     session_id: str, changed_paths: object, root: str | None, answer: object, *, hermes_home: object = None,
 ) -> str:
-    """One bounded check. No subprocess, model call, test run or workspace walk."""
+    """One bounded static check, without running code or consulting a model."""
     key = _key({"session_id": session_id, "hermes_home": hermes_home})
     if not key or not isinstance(changed_paths, (tuple, list)) or not changed_paths:
         return ""
@@ -119,19 +119,37 @@ def first_stop_note(
     # reported editing can be read as a deliverable.
     issues: tuple[str, ...] = ()
     notes: list[str] = []
+    if any(isinstance(p, str) and p.endswith(".py") for p in changed_paths):
+        references, hint = local_references.inspect_references(session_id, root)
+        if references:
+            issues += references
+            notes.append(hint)
+        if turn.limits and turn.limits.add_regression:
+            regressions, hint = local_regression.inspect_regression(session_id, root)
+            if regressions:
+                issues += regressions
+                notes.append(hint)
     if turn.deliverable:
-        issues = local_deliverable.inspect_deliverable(turn.deliverable, root, changed_paths)
-        if issues:
-            notes.append(local_deliverable.explain(issues))
+        report = local_deliverable.inspect_deliverable(turn.deliverable, root, changed_paths)
+        if report:
+            issues += report
+            notes.append(local_deliverable.explain(report))
     if turn.limits:
+        locations: list[str] = []
         scope = local_change_scope.inspect_scope(
             turn.limits, session_id, changed_paths,
             deliverable=turn.deliverable.path if turn.deliverable else None,
+            locations=locations,
         )
         new = tuple(code for code in scope if code not in issues)
         if new:
             issues += new
             notes.append(local_change_scope.explain(new))
+            if locations:
+                notes.append("Review these protected lines: " + ", ".join(locations) + ".")
+    if (issues and turn.deliverable and turn.deliverable.changed_paths
+            and "scope_mismatch" not in issues):
+        notes.append("After the fixes, update changed_paths in the requested JSON with all edited files except itself.")
     final = answer if isinstance(answer, str) else ""
     if tested == "failed" and claims_completion(final):
         issues += ("failed_test_after_edit",)

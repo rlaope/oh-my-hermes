@@ -110,6 +110,22 @@ undetected local runtimes and sessions with local middleware disabled.
 - A claim that tests passed needs a passing run after the last observed edit.
   A completion claim after a failed run should address or disclose the failure.
 
+For Python, a local edit that renames a module-level function without
+changing its signature or body can leave an untouched caller broken. The
+hook follows explicit imports through one re-export, including ordinary
+modules such as `api.py`. It can point to the import, an `__all__` entry
+and downstream uses by workspace-relative file and line. It leaves an
+unrelated method with the same name alone. Dynamic imports and ambiguous
+bindings may be missed. The scan has file, text and time limits.
+
+When asked to add a regression test, the hook also compares Python edits
+with their turn-start snapshots. It can flag removed assertions or tests,
+a calculation that dropped a table lookup for other inputs, or a new test
+comparing a returned dataclass with a separate test-local copy. These are
+reasons to check the change. To establish a regression fix, run the new
+case against the original and edited implementations, then run the existing
+tests against the edited one. The hook does not run or import project code.
+
 The `first_stop_check` field in `omh_status.local_session` is null until
 the check runs. It records the number of paths the host reported, finding
 codes and whether another edit followed. A clean list does not certify

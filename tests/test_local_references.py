@@ -1,0 +1,144 @@
+"""A rename can strand an unedited consumer beyond the file the host saw."""
+
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from _local_package import load_local_package
+from _platform_support import requires_secure_dir_io, requires_symlinks
+
+load_local_package()
+
+from omh.plugin_bundle.omh import consistency_trigger as trigger  # noqa: E402
+from omh.plugin_bundle.omh import local_references as refs  # noqa: E402
+
+
+@requires_secure_dir_io
+class ReferenceTests(unittest.TestCase):
+    sid = "ref-check"
+    before = "def rate(value):\n    return value * 2\n"
+    after = "def total(value):\n    return value * 2\n"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.enterContext(patch.object(trigger, "_workspace_root", return_value=str(self.root)))
+        trigger.reset()
+        self.addCleanup(trigger.reset)
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def rename(self, before=None, after=None, name="src/shop/cost.py"):
+        path = self.write(name, self.before if before is None else before)
+        text = self.after if after is None else after
+        trigger.snapshot_before_edit({"session_id": self.sid, "turn_id": "t1", "tool_name": "write_file"},
+                                     {"path": str(path), "content": text})
+        return self.write(name, text)
+
+    def check(self):
+        return refs.inspect_references(self.sid, str(self.root))
+
+    def test_names_untouched_public_facade_and_consumer_but_not_method_or_string(self):
+        legacy = "\nclass Legacy:\n    def rate(self): return 0\n"
+        self.rename(self.before + legacy, self.after + legacy)
+        self.write("src/shop/public.py", "from .cost import rate\n\n__all__ = ['rate']\n")
+        self.write("tests/test_cost.py", "from shop.public import rate\nassert rate(1) == 2\n"
+                   "assert Legacy().rate() == 0\n# rate\ntext = 'private value'\n")
+        codes, note = self.check()
+        self.assertEqual(codes, ("stale_python_reference",))
+        for item in ("from `rate` to `total`", "src/shop/public.py:1 import", "src/shop/public.py:3 __all__",
+                     "tests/test_cost.py:1 import", "tests/test_cost.py:2 use"):
+            self.assertIn(item, note)
+        for item in ("tests/test_cost.py:3", "private value", str(self.root)):
+            self.assertNotIn(item, note)
+
+    def test_module_alias_dotted_import_and_explicit_symbol_alias(self):
+        self.rename()
+        self.write("direct.py", "from shop.cost import rate as compute\nprint(compute(3))\n")
+        self.write("dotted.py", "import shop.cost\nprint(shop.cost.rate(3))\n")
+        self.write("aliased.py", "import shop.cost as calc\nprint(calc.rate(3))\n")
+        self.write("src/shop/peer.py", "from . import cost as calc\nrun = calc.rate\n")
+        _, note = self.check()
+        self.assertIn("direct.py:1 import", note)
+        self.assertNotIn("direct.py:2", note)
+        for path in ("dotted.py", "aliased.py", "src/shop/peer.py"):
+            self.assertIn(path + ":2 attribute", note)
+
+    def test_package_reexport_and_explicit_compatibility_binding(self):
+        self.rename()
+        self.write("src/shop/__init__.py", "from .cost import rate\n")
+        self.write("demo.py", "import shop\nprint(shop.rate(2))\n")
+        self.assertIn("demo.py:2 attribute", self.check()[1])
+        self.write("src/shop/__init__.py", "from .cost import total as rate\n__all__ = ['rate']\n")
+        self.assertEqual(self.check(), ((), ""))
+
+    def test_root_and_src_collisions_are_ambiguous(self):
+        self.rename()
+        self.write("shop/cost.py", self.before)
+        self.write("consumer.py", "from shop.cost import rate\n")
+        self.assertEqual(self.check(), ((), ""))
+
+    def test_skip_unrelated_shadowed_rebound_and_conditional_references(self):
+        self.rename()
+        self.write("other.py", "from elsewhere import rate\nprint(rate(3))\n")
+        self.write("shadow.py", "import shop.cost as c\ndef test(c): return c.rate()\n")
+        self.write("rebound.py", "import shop.cost as c\nc.rate = fn\nprint(c.rate(2))\n")
+        self.write("uncertain.py", "try:\n    from shop.cost import rate\nexcept ImportError:\n    pass\n")
+        self.write("strings.py", "import shop.cost\nprint('shop.cost.rate()')\n")
+        self.assertEqual(self.check(), ((), ""))
+
+    def test_no_walk_for_unknown_provider_addition_or_ambiguous_rename(self):
+        for before, after in (
+            (self.before, self.before + self.after), (self.before, self.after + "rate = total\n"),
+            (self.before, self.after + "def other(): pass\n"), (self.before, self.after + "from .dep import *\n"),
+            (self.before, self.after + "def __getattr__(name): pass\n"), (self.before, "not python("),
+            ("@wrapped\n" + self.before, self.after), (self.before * 2, self.after),
+            (self.before, self.after.replace("* 2", "* 3")), (self.before, "#" * 65537),
+        ):
+            with self.subTest(after=after[:60]):
+                trigger.reset()
+                self.rename(before, after)
+                with patch.object(trigger, "_walk") as walk:
+                    self.assertEqual(self.check(), ((), ""))
+                    walk.assert_not_called()
+
+    def test_session_mismatch_and_expired_budget_are_silent(self):
+        self.rename()
+        self.write("consumer.py", "from shop.cost import rate\n")
+        with patch.object(trigger, "_walk") as walk:
+            self.assertEqual(refs.inspect_references("other", str(self.root)), ((), ""))
+            self.assertEqual(refs.inspect_references(self.sid, str(self.root.parent)), ((), ""))
+            with patch.object(refs, "_MAX_SECONDS", 0):
+                self.assertEqual(self.check(), ((), ""))
+            walk.assert_not_called()
+
+    def test_bounds_output_and_excludes_sensitive_or_injected_paths(self):
+        self.rename()
+        text = "from shop.cost import rate\n"
+        for name in ("secret.py", "bad\nfile.py", ".hidden/visible.py", "oversize.py"):
+            self.write(name, text + ("#" * 65537 if name == "oversize.py" else ""))
+        self.assertEqual(self.check(), ((), ""))
+        for index in range(20):
+            self.write(f"demo{index}.py", text)
+        self.assertEqual(self.check()[1].count(":1 import"), refs._MAX_ROWS)
+
+    @requires_symlinks
+    def test_symlink_escapes_cannot_become_an_import_hint(self):
+        source = self.rename()
+        with tempfile.TemporaryDirectory() as other:
+            outside = Path(other) / "consumer.py"
+            outside.write_text("from shop.cost import rate\n")
+            link = self.root / "link.py"
+            link.symlink_to(outside)
+            self.assertEqual(self.check(), ((), ""))
+            link.unlink()
+            source.unlink()
+            source.symlink_to(outside)
+            self.write("legitimate.py", "from shop.cost import rate\n")
+            self.assertEqual(self.check(), ((), ""))

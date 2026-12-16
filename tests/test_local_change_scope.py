@@ -96,6 +96,22 @@ class ScopeObservationTests(unittest.TestCase):
         self.assertEqual(scope.explain(("untrusted text",)), "")
 
     @requires_secure_dir_io
+    def test_changed_literal_hint_contains_only_the_relative_location(self):
+        self.change("src/note.py", 'n = 1\nlabel = "old"\n', 'n = 1\n\nlabel = "new"\n')
+        hints = []
+        result = scope.inspect_scope(scope.Scope(keep_strings=True), self.sid, ["src/note.py"], locations=hints)
+        self.assertEqual(result, ("string_literals_changed",))
+        self.assertEqual(hints, ["src/note.py:3 literal"])
+
+    @requires_secure_dir_io
+    def test_a_line_number_change_does_not_change_the_literal(self):
+        hints = []
+        self.change("src/moved.py", 'n = 1\nlabel = "old"\n', 'n = 1\n\nlabel = "old"\n')
+        self.assertEqual(scope.inspect_scope(scope.Scope(keep_strings=True), self.sid, ["src/moved.py"],
+                                             locations=hints), ())
+        self.assertEqual(hints, [])
+
+    @requires_secure_dir_io
     def test_references_inside_f_strings_and_export_declarations_can_change(self):
         before = '__all__ = ["load"]\n# load the user\ndef label():\n    return f"user={load()}"\n'
         after = before.replace('"load"', '"fetch"').replace("load()", "fetch()")

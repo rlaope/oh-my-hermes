@@ -70,7 +70,7 @@ def parse_scope(text: object) -> Scope | None:
     return Scope(add, comments, strings, paths) if add or comments or strings or paths else None
 
 
-def _strings(source: str) -> list[str | bytes]:
+def _string_sites(source: str) -> list[tuple[int, str | bytes]]:
     # Compare actual literals, allowing expression renames in f-strings and
     # renamed symbols in a module's explicit export declaration.
     tree = ast.parse(source)
@@ -80,12 +80,26 @@ def _strings(source: str) -> list[str | bytes]:
                 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "__all__"
                 and isinstance(node.value, (ast.List, ast.Tuple))):
             exports.update(node.value.elts)
-    return [n.value for n in ast.walk(tree)
+    return [(n.lineno, n.value) for n in ast.walk(tree)
             if isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes)) and n not in exports]
 
 
-def _comments(source: str) -> list[str]:
-    return [t.string for t in tokenize.generate_tokens(io.StringIO(source).readline) if t.type == tokenize.COMMENT]
+def _comment_sites(source: str) -> list[tuple[int, str | bytes]]:
+    return [(t.start[0], t.string) for t in tokenize.generate_tokens(io.StringIO(source).readline)
+            if t.type == tokenize.COMMENT]
+
+
+def _first_difference(
+    old: list[tuple[int, str | bytes]], new: list[tuple[int, str | bytes]],
+) -> int | None:
+    for (_, previous), (line, current) in zip(old, new):
+        if previous != current:
+            return line
+    if len(new) > len(old):
+        return new[len(old)][0]
+    if len(old) > len(new):
+        return old[len(new)][0]
+    return None
 
 
 _NOTES = {
@@ -101,6 +115,7 @@ _NOTES = {
 
 def inspect_scope(
     spec: Scope, session_id: str, changed_paths: object, *, deliverable: str | None = None,
+    locations: list[str] | None = None,
 ) -> tuple[str, ...]:
     """Compare only the host's observed edits. Never expand the user's file list into reads."""
     root = consistency_trigger.turn_root(session_id)
@@ -136,10 +151,14 @@ def inspect_scope(
                 if budget < 0:
                     issues.add("scope_unchecked")
                     break
-                if spec.keep_comments and _comments(before) != _comments(after):
-                    issues.add("comments_changed")
-                if spec.keep_strings and _strings(before) != _strings(after):
-                    issues.add("string_literals_changed")
+                for enabled, sites, code, kind in (
+                    (spec.keep_comments, _comment_sites, "comments_changed", "comment"),
+                    (spec.keep_strings, _string_sites, "string_literals_changed", "literal"),
+                ):
+                    if enabled and (line := _first_difference(sites(before), sites(after))) is not None:
+                        issues.add(code)
+                        if locations is not None and len(locations) < 4 and re.fullmatch(r"[\w./-]{1,120}", path):
+                            locations.append(f"{path}:{line} {kind}")
             except (OSError, ValueError, SyntaxError, tokenize.TokenError, RecursionError):
                 issues.add("scope_unchecked")
     return tuple(code for code in _NOTES if code in issues)

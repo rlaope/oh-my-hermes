@@ -130,6 +130,60 @@ class LocalSessionStatusTests(unittest.TestCase):
                 self.assertEqual(status["first_stop_check"]["findings"], [] if result is None else ["scope_mismatch"])
                 self.assertEqual(status["target_coverage"], "unknown")
 
+    def _snapshot_edit(self, name, before, after):
+        from omh.plugin_bundle.omh import consistency_trigger
+
+        root = self.home.resolve()
+        path = root / name
+        path.write_text(before, encoding="utf-8")
+        with mock.patch.object(consistency_trigger, "_workspace_root", return_value=str(root)):
+            consistency_trigger.snapshot_before_edit(
+                {"session_id": self.session, "turn_id": "turn", "tool_name": "write_file"},
+                {"path": str(path), "content": after},
+            )
+        path.write_text(after, encoding="utf-8")
+
+    @requires_secure_dir_io
+    def test_one_local_stop_reports_the_unedited_importer_and_the_requested_report(self):
+        root = self.home.resolve()
+        (root / "public.py").write_text('from prices import old_fee\n__all__ = ["old_fee"]\n', encoding="utf-8")
+        (root / "consumer.py").write_text("from public import old_fee\nvalue = old_fee(2)\n", encoding="utf-8")
+        self._start_edit("Rename old_fee. Return JSON with changed_paths. Write JSON to report.json.")
+        self._snapshot_edit("prices.py", "def old_fee(x): return x + 1", "def fee(x): return x + 1")
+        message = self._stop(["prices.py"])["message"]
+        self.assertIn("public.py:1", message)
+        self.assertIn("consumer.py:1", message)
+        self.assertIn("changed_paths", message)
+        self.assertNotIn(str(root), message)
+        check = self._status()["first_stop_check"]
+        self.assertEqual(check["findings"], ["stale_python_reference", "deliverable_unobserved"])
+        self.assertNotIn("prices.py", json.dumps(check))
+        self.assertIsNone(self._stop(["prices.py"], attempt=1))
+
+    @requires_secure_dir_io
+    def test_regression_and_protected_line_findings_are_advisory_and_not_test_results(self):
+        self._start_edit("Fix the cost. Add a regression test. Preserve comments and string literals.")
+        before = 'rates = {1: 3, 2: 9}\n# old note\ndef cost(q, unit): return q * rates[unit]\n'
+        self._snapshot_edit("cost.py", before, before.replace(" * rates[unit]", "").replace("old note", "private"))
+        message = self._stop(["cost.py"])["message"]
+        self.assertIn("cost.py:2 comment", message)
+        self.assertNotIn("private", message)
+        self.assertNotIn("old note", message)
+        status = self._status()
+        self.assertCountEqual(status["first_stop_check"]["findings"],
+                              ["lookup_factor_removed", "comments_changed", "regression_test_edit_missing"])
+        self.assertNotEqual(status["post_edit_test"], "passed")
+
+    def test_ordinary_edits_and_cloud_requests_do_not_trigger_regression_checks(self):
+        with mock.patch.object(local_session_status.local_regression, "inspect_regression") as regressions:
+            self._start_edit("Change the fee rules.")
+            self._stop(["rates.py"])
+            self._start_edit("Add regression tests.", model="remote-model", provider="openai")
+            with mock.patch.object(local_session_status.local_references, "inspect_references") as references:
+                self._stop(["rates.py"])
+                references.assert_not_called()
+            regressions.assert_not_called()
+
     def test_test_claim_needs_positive_evidence_after_the_latest_edit(self):
         self._start_edit("Fix the error.")
         self._run("1 passed in 1.0s")
