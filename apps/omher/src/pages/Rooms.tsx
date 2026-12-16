@@ -172,19 +172,20 @@ const RoomMessage = memo(function RoomMessage({
 
 /** Single-pane hosted Multi-Bot Rooms workspace backed by Hermes `groups.*` RPCs (rule 87).
  *  Room switching lives in the main left sidebar (`RoomsSection`), eliminating double sidebars. */
-export function RoomsPage() {
+export function RoomsPage({ onBack }: { onBack?: () => void } = {}) {
   const s = useStore();
   return <RoomWorkspace
     bots={s.bots} sidebarBots={selectSidebarBots(s)} ui={s.ui} openRooms={s.openRooms}
     rooms={s.rooms} roomsSeatable={s.roomsSeatable} roomsLoaded={s.roomsLoaded}
     roomsCanEditMembers={s.roomsCanEditMembers}
+    onBack={onBack}
   />;
 }
 
 // Background bot tokens update the global store. The room subscribes to its
 // own bridge events below and only needs these stable parts of that snapshot.
 type RoomProps = Pick<AppState, "bots" | "ui" | "rooms" | "roomsSeatable" | "roomsLoaded" | "roomsCanEditMembers">
-  & Pick<Actions, "openRooms"> & { sidebarBots: Bot[] };
+  & Pick<Actions, "openRooms"> & { sidebarBots: Bot[]; onBack?: () => void };
 
 const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const localBots = useMemo(() => s.bots.filter((b) => !b.host), [s.bots]);
@@ -1127,7 +1128,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     <div className="pg rm-page" data-testid="rooms-page">
       <header className="rm-top">
         <div className="rm-top-who">
-          <PageBack />
+          <PageBack onBack={s.onBack} />
           {showCreate || !selectedRoom ? (
             <div className="rm-top-meta">
               <div className="rm-chat-title">{t("rooms.title")}</div>
