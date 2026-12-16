@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Bot, OpMap } from "../lib/protocol";
 import { composing } from "../lib/ime";
 import { getStore, pickRoomHost, selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
@@ -9,6 +9,7 @@ import { Markdown } from "../chat/parts/Markdown";
 import { filesFromTransfer, useDropZone } from "../chat/parts/Attach";
 import "../chat/parts/attach.css";
 import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } from "../sidebar/RoomsSection";
+import { getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
 import { errorLine } from "./kit";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
 import { RoomHistory } from "./RoomHistory";
@@ -232,7 +233,12 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const [nameDraft, setNameDraft] = useState("");
   const [pickedMembers, setPickedMembers] = useState<string[]>([]);
   const [firstMsgDraft, setFirstMsgDraft] = useState("");
-  const [msgDraft, setMsgDraft] = useState("");
+  // Read the selected room's text during render. There is no frame with the previous room's draft.
+  const draftKey = !creating && selectedId ? roomDraftKey(selectedId) : null;
+  const msgDraft = useSyncExternalStore(onDraftChange, () => draftKey ? getDraft(draftKey) : "");
+  const setMsgDraft = useCallback((value: string | ((prev: string) => string)) => {
+    if (draftKey) setDraft(draftKey, typeof value === "function" ? value(getDraft(draftKey)) : value);
+  }, [draftKey]);
   const [replyTarget, setReplyTarget] = useState<{
     seq: number;
     sender: string;
@@ -260,6 +266,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadRef = useRef<symbol | null>(null);
+  const sendRef = useRef<symbol | null>(null);
   const mainRef = useRef<HTMLElement>(null);
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
   const stickyBottomRef = useRef(true);
@@ -272,7 +279,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const awaitingSinceRef = useRef(0);
   const autoSeededRef = useRef(false);
   const pendingFirstMsgRef = useRef<{ roomId: string; text: string } | null>(null);
-  const failedFirstByRoomRef = useRef<Map<string, { text: string; error: string }>>(new Map());
+  const failedFirstByRoomRef = useRef(new Map<string, string>());
   const activeRef = useRef<{ host: string | null; roomId: string | null; creating: boolean }>({
     host: hostName,
     roomId: selectedId,
@@ -428,7 +435,10 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     setStagedAtts([]);
     setUploading(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
-    return () => { uploadRef.current = null; };
+    return () => {
+      uploadRef.current = null;
+      sendRef.current = null;
+    };
   }, [hostName, selectedId, creating]);
 
   useEffect(() => {
@@ -464,13 +474,14 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     setPendingActions([]);
     setChangeEvents(false);
     preSendSeqRef.current = 0;
-    setErr(stashedFail ? stashedFail.error : null);
-    if (stashedFail) setMsgDraft(stashedFail.text);
+    setErr(stashedFail);
     setLoading(false);
 
     if (pendingFirst && hostName) {
       const targetHost = hostName;
       const targetRoom = pendingFirst.roomId;
+      const request = Symbol();
+      sendRef.current = request;
       optimisticTextRef.current = pendingFirst.text;
       awaitingSinceRef.current = Date.now();
       setOptimisticText(pendingFirst.text);
@@ -480,9 +491,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       void (async () => {
         try {
           const res = await getStore().actions.roomsSend(targetHost, targetRoom, pendingFirst.text);
-          if (activeRef.current.creating || activeRef.current.host !== targetHost || activeRef.current.roomId !== targetRoom) {
-            return;
-          }
+          if (!res.accepted) throw new Error(t("botmsg.notSent"));
+          if (sendRef.current !== request) return;
           if (!res.driver_started) {
             awaitingSinceRef.current = 0;
             setAwaitingStart(false);
@@ -490,20 +500,20 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
           await loadRoomDetail({ full: true });
         } catch (e) {
           const errText = errorLine(e, hostLabel);
-          if (!activeRef.current.creating && activeRef.current.host === targetHost && activeRef.current.roomId === targetRoom) {
+          if (sendRef.current === request) {
             optimisticTextRef.current = null;
             awaitingSinceRef.current = 0;
             setOptimisticText(null);
             setAwaitingStart(false);
             setDriverStatus("idle");
-            setMsgDraft(pendingFirst.text);
             setErr(errText);
             void loadRoomDetail({ full: true, keepErr: true });
           } else {
-            failedFirstByRoomRef.current.set(targetRoom, { text: pendingFirst.text, error: errText });
+            failedFirstByRoomRef.current.set(targetRoom, errText);
           }
         } finally {
-          if (!activeRef.current.creating && activeRef.current.host === targetHost && activeRef.current.roomId === targetRoom) {
+          if (sendRef.current === request) {
+            sendRef.current = null;
             setSending(false);
           }
         }
@@ -775,10 +785,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     const replySnapshot = replyTarget;
     const targetThread = replySnapshot?.threadId;
     if (!targetHost || !targetRoom || (!body && atts.length === 0) || sending || uploading) return;
+    const request = Symbol();
+    sendRef.current = request;
     setSending(true);
     setErr(null);
     stickyBottomRef.current = true;
-    setMsgDraft("");
     setStagedAtts([]);
     setReplyTarget(null);
     setMentionAnchor(null);
@@ -792,7 +803,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
         ...(targetThread ? { threadId: targetThread } : {}),
         ...(atts.length > 0 ? { attachments: atts } : {}),
       });
-      if (activeRef.current.host !== targetHost || activeRef.current.roomId !== targetRoom) return;
+      if (sendRef.current !== request) return;
+      if (!res.accepted) throw new Error(t("botmsg.notSent"));
       if (res.driver_started) {
         setDriverStatus("working");
       } else {
@@ -801,18 +813,22 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       }
       await loadRoomDetail();
     } catch (e) {
-      if (activeRef.current.host === targetHost && activeRef.current.roomId === targetRoom) {
+      if (sendRef.current === request) {
         optimisticTextRef.current = null;
         awaitingSinceRef.current = 0;
         setOptimisticText(null);
         setAwaitingStart(false);
-        setMsgDraft(body);
-        setStagedAtts(atts);
-        setReplyTarget(replySnapshot);
+        if (getDraft(roomDraftKey(targetRoom)).trim() === body) {
+          setStagedAtts((current) => current.length ? current : atts);
+          setReplyTarget((current) => current ?? replySnapshot);
+        }
         setErr(errorLine(e, hostLabel));
       }
     } finally {
-      setSending(false);
+      if (sendRef.current === request) {
+        sendRef.current = null;
+        setSending(false);
+      }
     }
   };
 
@@ -961,7 +977,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       setMsgDraft((prev) => (prev.trim().startsWith(`@${handle}`) ? prev : `@${handle} ${prev}`));
     }
     composerRef.current?.focus();
-  }, [memberHandleMap]);
+  }, [memberHandleMap, setMsgDraft]);
 
   const toggleMember = (botName: string) =>
     setPickedMembers((prev) =>
