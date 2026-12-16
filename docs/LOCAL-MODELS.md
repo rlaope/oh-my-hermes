@@ -141,7 +141,7 @@ GGUF/MLX builds may differ slightly from hosted BF16/FP8 weights.
 
 ### Local-main calibration A/B (2026-12-15, Nous Portal)
 
-One seed, six tasks per model (three for `nemotron-3-super`), control vs.
+One seed, six tasks per model, control vs.
 candidate with request dumps confirming the candidate text was injected:
 
 | Model | Control | Candidate | Outcome |
@@ -149,7 +149,7 @@ candidate with request dumps confirming the candidate text was injected:
 | `deepseek-v4.1-flash` (high) | 6/6 | 6/6 | Answer-format rule kept (non-regression) |
 | `mimo-v2.6-flash` (high) | 6/6 | 6/6 (median tokens 66453.5 -> 62292, wall 68.5s -> 63.8s) | Answer-format rule + `mimo-` family match kept (non-regression) |
 | `nemotron-3-nano` (high) | 5/6 | 5/6 (fails E-REFERENCES `invalid_final_json`) | Rule not applied (no measured gain) |
-| `nemotron-3-super` (medium) | 2/3 | 2/3 (fails E-REFERENCES `invalid_final_json`) | Rule not applied (no measured gain) |
+| `nemotron-3-super` (medium) | 4/6 | 4/6 (fails E-REFERENCES, E-PREDICATE `invalid_final_json`, same as control) | Rule not applied (no measured gain) |
 
 This is a non-regression result, not evidence of improvement; full table in
 [MODEL_OPTI.md](../MODEL_OPTI.md#measured-open-weight-local-main-calibration-ab-2026-12-15-nous-portal).
