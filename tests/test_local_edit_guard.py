@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from _local_package import load_local_package
+from _module_patch import patch_modules
 from _platform_support import requires_secure_dir_io, requires_symlinks
 from test_local_session_status import _Host
 
@@ -41,7 +41,7 @@ class LocalEditGuardTests(unittest.TestCase):
             _resolve_base_dir=lambda task, container_paths: self.root,
             _terminal_env_type_for_task=lambda task: "local", _uses_container_paths=lambda task: False,
         )
-        self.enterContext(patch.dict(sys.modules, {"tools.file_tools_paths": self.backend}))
+        self.enterContext(patch_modules({"tools.file_tools_paths": self.backend}))
         self.enterContext(patch.object(consistency_trigger, "_workspace_root", return_value=str(self.root)))
         self.host = _Host()
         register(self.host)
@@ -108,7 +108,7 @@ class LocalEditGuardTests(unittest.TestCase):
         self.backend._terminal_env_type_for_task = lambda task: "local"
         self.backend._uses_container_paths = lambda task: True
         self.assertIsNone(self.propose("write_file", args))
-        with patch.dict(sys.modules, {"tools.file_tools_paths": None}):
+        with patch_modules({"tools.file_tools_paths": None}):
             self.assertIsNone(self.propose("write_file", args))
 
     def test_repair_requires_confirmed_observation_and_known_claims(self):
