@@ -58,10 +58,9 @@ class LocalToolIntegrityTests(unittest.TestCase):
                     {"response": result, "choice": choice, "message": msg}[location][field] = value
                     before = deepcopy(result)
                     self.assertEqual(self.respond(result), before)
-                    obj = SimpleNamespace(content=_TAG)
-                    alt = SimpleNamespace(message=obj)
-                    envelope = SimpleNamespace(choices=[alt])
-                    setattr({"response": envelope, "choice": alt, "message": obj}[location], field, value)
+                    obj = SimpleNamespace(**msg)
+                    alt = SimpleNamespace(**{**choice, "message": obj})
+                    envelope = SimpleNamespace(**{**result, "choices": [alt]})
                     self.respond(envelope)
                     self.assertFalse(hasattr(obj, "tool_calls"))
                     self.assertEqual(obj.content, _TAG)
