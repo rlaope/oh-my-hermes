@@ -116,6 +116,12 @@ class EditGuard:
                        or any(word in p.casefold() for word in PLUGIN_HOST_SENSITIVE_PATTERNS)
                        for p in names)):
             return ""
+        if paths and self.report.path in net:
+            # The earlier report is stale. Show only the observed field, never
+            # copy arbitrary report content into a tool result.
+            field = json.dumps({"changed_paths": sorted(paths)})
+            return (f"Before stopping, call write_file again on `{self.report.path}`. "
+                    f"Merge this update into the JSON and keep its other fields: {field}")
         return (f"Use write_file for `{self.report.path}` after the last edit. "
                 f"Current changed_paths = {json.dumps(sorted(paths))}. Keep any other required fields.")
 
@@ -154,11 +160,14 @@ class EditGuard:
                 _, hint = local_references.inspect_references(context.get("session_id"), root)
                 if hint:
                     notes.append(hint)
-            if reported and (net := self.inventory.net_paths(root)) is not None:
-                if (lost_lookup and path.endswith(".py") and path not in net
-                        and self._once(("check_restored_calculation",))):
-                    notes.append("This file is back to its original bytes. Restoring the calculation alone can "
-                                 "bring back the reported bug. Check the affected table entry before finishing.")
+            net = self.inventory.net_paths(root) if reported or lost_lookup else None
+            if (lost_lookup and path.endswith(".py") and net is not None and path not in net
+                    and self._once(("check_restored_calculation",))):
+                notes.append("This file is back to its original bytes. Restoring the calculation alone can "
+                             "bring back the reported bug. Check the affected table entry before finishing.")
+                if not reported:
+                    notes.append("Ensure the requested regression test covers the fix, then write the JSON report.")
+            if reported and net is not None:
                 issues = local_deliverable.inspect_deliverable(self.report, root, net | {self.report.path})
                 # Several tools can run in one model response. Only the last
                 # inventory in that batch reflects all of its successful edits.

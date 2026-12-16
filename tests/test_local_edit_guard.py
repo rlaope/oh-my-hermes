@@ -147,6 +147,20 @@ class LocalEditGuardTests(unittest.TestCase):
         self.assertIn("stale", self.write("c.py", "c = 3"))
         self.assertNotIn("stale", self.write("d.py", "d = 4"))
 
+    def test_stale_report_shows_a_bounded_field_update_without_echoing_the_report(self):
+        self.start(_REPORT)
+        self.write("fees.py", _CHANGED)
+        report = '{"changed_paths":["fees.py"],"note":"internal summary"}'
+        self.write("report.json", report)
+        hint = self.write("caller.py", "from fees import price")
+        self.assertIn("call write_file again", hint)
+        self.assertIn('{"changed_paths": ["caller.py", "fees.py"]}', hint)
+        self.assertNotIn("internal summary", hint)
+        self.assertEqual((self.root / "report.json").read_text(), report)
+        sensitive = self.write("sk-abcdefgh.py", "x = 1")
+        self.assertNotIn("sk-abcdefgh", sensitive)
+        self.assertNotIn('{"changed_paths":', sensitive)
+
     def test_missing_report_feedback_uses_only_known_non_sensitive_paths(self):
         self.start(_REPORT)
         self.write("fees.py", _CHANGED)
@@ -206,6 +220,23 @@ class LocalEditGuardTests(unittest.TestCase):
         self.assertIn("scaling lookup", self.write("fees.py", changed))
         self.assertNotIn("scaling lookup", self.write("fees.py", changed + "\n"))
         self.assertIn("scaling lookup", self.stop(["fees.py"]))
+        self.assertNotIn("original bytes", self.write("fees.py", old))
+
+    def test_restored_lookup_warns_once_before_the_requested_report_is_written(self):
+        old = "rates = {1: 3, 2: 9}\ndef cost(q, unit): return q * rates[unit]\n"
+        (self.root / "fees.py").write_text(old)
+        self.start("Add a regression test. " + _REPORT)
+        with patch("omh.plugin_bundle.omh.local_deliverable.inspect_deliverable") as inspect:
+            self.assertIn("scaling lookup", self.write("fees.py", old.replace(" * rates[unit]", "")))
+            hint = self.write("fees.py", old)
+            self.assertIn("original bytes", hint)
+            self.assertIn("regression test", hint)
+            self.assertIn("JSON", hint)
+            self.assertNotIn("fees.py", hint)
+            self.assertNotIn("rates", hint)
+            self.assertNotIn("original bytes", self.write("fees.py", old))
+            inspect.assert_not_called()
+        self.assertFalse((self.root / "report.json").exists())
 
     def test_restoring_a_calculation_can_restore_the_original_defect(self):
         old = "rates = {1: 3, 2: 9}\ndef cost(q, unit): return q * rates[unit]\n"
