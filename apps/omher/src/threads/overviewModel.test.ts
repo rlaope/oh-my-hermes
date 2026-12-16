@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { Bot, BridgeEvent } from "../lib/protocol";
+import { t } from "../i18n";
+import { fromCache } from "./listCache";
 import type { ThreadRow } from "./types";
 import { buildOverview, folderLeaf, threadsBadgeState } from "./overviewModel";
 import { rowPreview, rowStatus } from "./ThreadTree";
@@ -99,6 +101,46 @@ function seedMultiBot(): AppState {
 }
 
 describe("threads overview model", () => {
+  it("keeps an unknown preview distinct from an empty conversation across a restart", () => {
+    let s = reduce(initialState(), { type: "bots", bots: [bot("kami", "Kami")] });
+    s = { ...s, ui: { ...s.ui, roster: ["kami"] } };
+    const cached = fromCache({ thread: "older", title: "Previous work", started_at: 100, last: 200 });
+    const listed = row("older", "Previous work", { message_count: 5 });
+    const overviewText = () => buildOverview(s, "all", "").groups[0]!.entries[0]!.previewText;
+    for (const tr of [cached, listed]) {
+      s = reduce(s, { type: "threads", bot: "kami", threads: [tr] });
+      expect(rowPreview(s, "kami", tr, T0)).toEqual({ kind: "none", text: "", ts: 200 });
+      expect(overviewText()).toBe(t("threads.ov.notLoaded"));
+    }
+    const previewed = { ...listed, preview: "Review yesterday's changes" };
+    s = reduce(s, { type: "threads", bot: "kami", threads: [previewed] });
+    expect(rowPreview(s, "kami", previewed, T0).text).toContain(previewed.preview);
+    expect(overviewText()).toContain(previewed.preview);
+    const key = "fold:kami:older";
+    s = reduce(s, { type: "chat.opened", bot: key, now: T0, res: {
+      session_id: "older", model: "m", provider: "p", reasoning: "", running: false,
+      messages: [{ id: "answer", role: "assistant", text: "Finished review", ts: 250 }],
+    } });
+    expect(rowPreview(s, "kami", previewed, T0).text).toContain("Finished review");
+    expect(overviewText()).toContain("Finished review");
+  });
+
+  it("shows the empty message only after a successful open with no messages", () => {
+    let s = reduce(initialState(), { type: "bots", bots: [bot("kami", "Kami")] });
+    s = { ...s, ui: { ...s.ui, roster: ["kami"] } };
+    const tr = row("new", "", { message_count: 0 });
+    s = reduce(s, { type: "threads", bot: "kami", threads: [tr] });
+    const key = "fold:kami:new";
+    s = reduce(s, { type: "chat.failed", bot: key, message: "Timed out" });
+    expect(rowPreview(s, "kami", tr, T0).text).toBe("");
+    expect(buildOverview(s, "all", "").groups[0]!.entries[0]!.previewText).toBe(t("threads.ov.notLoaded"));
+    s = reduce(s, { type: "chat.opened", bot: key, now: T0, res: {
+      session_id: "new", model: "m", provider: "p", reasoning: "", running: false, messages: [],
+    } });
+    expect(rowPreview(s, "kami", tr, T0).text).toBe(t("thread.empty"));
+    expect(buildOverview(s, "all", "").groups[0]!.entries[0]!.previewText).toBe(t("thread.empty"));
+  });
+
   it("groups multi-bot threads, prioritizes needs_you > running > unread, and computes counts", () => {
     const s = seedMultiBot();
     const data = buildOverview(s, "all", "");

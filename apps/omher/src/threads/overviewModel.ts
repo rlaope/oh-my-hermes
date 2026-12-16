@@ -4,7 +4,7 @@ import { matchesSearch, searchKey } from "../lib/textMatch";
 import { plain } from "../sidebar/BotRow";
 import { t } from "../i18n";
 import type { HarnessFacts } from "../harness/registry";
-import { liveSubagents, threadHarness, threadHasLiveWork, threadLiveStartedAt, threadWaitingBg } from "./ThreadTree";
+import { liveSubagents, threadEmptyText, threadHarness, threadHasLiveWork, threadLiveStartedAt, threadWaitingBg } from "./ThreadTree";
 import { threadStatus, type ThreadStatus } from "./status";
 import { threadKey, type ThreadRow } from "./types";
 
@@ -136,6 +136,7 @@ function recentMessages(chat: Chat | undefined, limit = 5): OverviewMessage[] {
 function previewFrom(
   botName: string,
   row: ThreadRow,
+  chat: Chat | undefined,
   recent: OverviewMessage[],
   ask: string | null,
 ): { text: string; ts: number } {
@@ -152,7 +153,7 @@ function previewFrom(
   if (preview) {
     return { text: t("thread.said", { name: row.split ? botName : t("thread.you"), text: preview }), ts };
   }
-  return { text: t("thread.empty"), ts };
+  return { text: threadEmptyText(chat) || t("threads.ov.notLoaded"), ts };
 }
 
 function matchesFilter(entry: ThreadOverviewEntry, filter: OverviewFilter): boolean {
@@ -241,7 +242,7 @@ export function buildOverview(
       });
       const unread = status === "needs_you" ? 0 : (state.unread[key] ?? 0);
       const recent = recentMessages(chat);
-      const pv = previewFrom(botDisplay, row, recent, ask);
+      const pv = previewFrom(botDisplay, row, chat, recent, ask);
       const startedAtMs = threadLiveStartedAt(chat);
 
       if (status === "running" || status === "waiting") workingCount += 1;

@@ -11517,10 +11517,20 @@ def peer_step_end(fields: dict) -> dict:
     return out
 
 
-def tool_detail(tool: str, args: dict, context: str, n: int = 160) -> str:
-    """One readable line for a tool call: the real command / path / query when the args carry it. For computer_use only
-    the app (computer_step), never what it types nor Hermes' preview; for a browser tool only its label or method
-    (browser_step), never its code, params or Hermes' preview."""
+TOOL_DETAIL_MAX = 160
+
+
+def _terminal_preview(value, n: int) -> str:
+    """Mask the cleaned line before clipping, so a token crossing the display limit is still recognisable."""
+    if not isinstance(value, str):
+        return ""
+    return _one_line(mask_secrets(_platform_text(value, len(value))), n)
+
+
+def tool_detail(tool: str, args: dict, context: str, n: int = TOOL_DETAIL_MAX) -> str:
+    """One readable line for a tool call: the masked command preview / path / query when the args carry it.
+    For computer_use only the app (computer_step), never what it types nor Hermes' preview; for a browser tool
+    only its label or method (browser_step), never its code, params or Hermes' preview."""
     if tool == COMPUTER_TOOL:
         return computer_step(args)[1]
     if browser_quiet(tool):
@@ -11534,6 +11544,8 @@ def tool_detail(tool: str, args: dict, context: str, n: int = 160) -> str:
             value = v
             break
     text = value if value is not None else context
+    if tool == "terminal":
+        return _terminal_preview(text, n)
     if tool == "delegate_task" and value is None and isinstance(args.get("tasks"), list):
         goals = [t.get("goal") for t in args["tasks"] if isinstance(t, dict) and isinstance(t.get("goal"), str)]
         text = goals[0] + (f" (+{len(goals) - 1} more)" if len(goals) > 1 else "") if goals else context
@@ -11586,7 +11598,8 @@ def subagent_fields(typ: str, p: dict) -> dict | None:
         # A browser tool's neither (rule 53): `browser_exec`'s preview is its label or, without one, its code, and the
         # relay does not say which
         if tool != COMPUTER_TOOL and not browser_quiet(tool) and isinstance(step, str) and step.strip():
-            out["step"] = _one_line(step, SUBAGENT_STEP)
+            preview = _terminal_preview if tool == "terminal" else _one_line
+            out["step"] = preview(step, SUBAGENT_STEP)
     elif typ == "subagent.progress" and isinstance(p.get("text"), str) and p["text"].strip():
         out["step"] = _one_line(p["text"].lstrip("🔀 "), SUBAGENT_STEP)
     return out
@@ -12783,10 +12796,167 @@ def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozens
     return text, reply, steered, None, files
 
 
+WORK_LOG_STEPS = 500
+WORK_LOG_JSON = 64 * 1024
+
+
+def _work_object(raw) -> dict:
+    """Only small, structured tool arguments or terminal verdicts. A bad row must not prevent reopening a chat."""
+    if isinstance(raw, str) and len(raw) <= WORK_LOG_JSON:
+        try:
+            raw = json.loads(raw)
+        except (ValueError, RecursionError):
+            return {}
+    if not isinstance(raw, dict) or len(raw) > 256:
+        return {}
+    return {} if any(isinstance(v, str) and len(v) > WORK_LOG_JSON for v in raw.values()) else raw
+
+
+def _work_step(cid: str, fn: dict, result: dict) -> dict | None:
+    """A matched call and result. Reuse the live preview rules, never the raw context, output, error or screenshot."""
+    tool = fn.get("name")
+    if (not isinstance(tool, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.:-]{0,95}", tool) or mask_secrets(tool) != tool
+            or tool in (BOT_TOOL, "clarify") or (result.get("tool_name") or result.get("name") or tool) != tool):
+        return None
+    args = _work_object(fn.get("arguments"))
+    # Even a stored call's id is opaque. Only a stable, bounded key for the disclosure leaves the bridge.
+    step = {"id": hashlib.sha256(cid.encode("utf-8", "replace")).hexdigest()[:24], "name": tool, "detail": ""}
+    if tool == COMPUTER_TOOL:
+        if isinstance(args.get("action"), str):
+            action, app = computer_step(args)
+            step["detail"] = _terminal_preview(app, COMPUTER_APP_MAX)
+            if action:
+                step["action"] = action
+    elif browser_quiet(tool):
+        action, step["detail"] = browser_step(tool, args)
+        if action:
+            step["action"] = action
+    elif tool in _DETAIL_ARG:
+        # Clean and mask before clipping even when a token crosses the preview boundary.
+        detail = tool_detail(tool, args, "", WORK_LOG_JSON)
+        step["detail"] = _terminal_preview(detail, TOOL_DETAIL_MAX)
+        if tool == "terminal" and (label := browser_label(args.get("command"))):
+            step["label"] = _ns_unimage(label)
+    step["detail"] = _ns_unimage(step["detail"])
+    if type(result.get("is_error")) is bool:
+        step["ok"] = not result["is_error"]
+    elif tool == "terminal":
+        verdict = _work_object(result.get("content", result.get("text")))
+        if type(verdict.get("exit_code")) is int:
+            step["ok"] = verdict["exit_code"] == 0 and not verdict.get("error")
+    return step
+
+
+def _work_steps(rows: list, start: int, answer: int, limit: int) -> list[dict]:
+    """Match within this turn, newest first for the budget, then show the original call order even for parallel tools."""
+    results: dict[str, dict] = {}
+    steps = []
+    seen: set[str] = set()
+    for i in range(answer - 1, start, -1):
+        row = rows[i]
+        if not isinstance(row, dict):
+            continue
+        if row.get("display_kind") == "hidden":
+            if row.get("role") == "assistant":
+                results.clear()
+            continue
+        if row.get("role") == "tool":
+            cid = row.get("tool_call_id")
+            if isinstance(cid, str) and 0 < len(cid) <= 512 and len(results) < WORK_LOG_STEPS:
+                results[cid] = row
+        elif row.get("role") == "assistant" and isinstance(row.get("tool_calls"), list):
+            for call in reversed(row["tool_calls"]):
+                if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+                    continue
+                cid = call.get("id") or call.get("call_id")
+                if not isinstance(cid, str) or len(cid) > 512 or cid not in results or cid in seen:
+                    continue
+                step = _work_step(cid, call["function"], results.pop(cid))
+                if step:
+                    seen.add(cid)
+                    steps.append(step)
+                    if len(steps) == limit:
+                        return steps[::-1]
+            results.clear()
+    return steps[::-1]
+
+
+def _resumed_work(snap: dict, receipts: dict) -> dict:
+    """The unfinished turn is separate from saved answers. Only the gateway's one started
+    admission can identify it. A trailing tool request is not evidence it ran."""
+    admission = _started_admission(snap)
+    rows = snap.get("messages")
+    if not admission or not isinstance(rows, list):
+        return {}
+    for i in range(len(rows) - 1, -1, -1):
+        row = rows[i]
+        if not isinstance(row, dict) or row.get("role") != "user":
+            continue
+        if row.get("display_kind") == "hidden":
+            return {}
+        if row.get("display_kind") == "steer" or unwrap_steer(_row_text(row))[1]:
+            continue
+        if (row.get("message_id") or row.get("platform_message_id")) != admission:
+            return {}  # a new turn's user row may not have been flushed yet
+        steps = _work_steps(rows, i, len(rows), WORK_LOG_STEPS)
+        approvals = _work_approvals(receipts, row, steps)
+        fields = {}
+        if steps or approvals:
+            fields["active_work"] = {"steps": steps, "approvals": approvals}
+        # A single outstanding terminal may provide the same masked title as its live
+        # step. Never turn an unconfirmed request into a step, a timer or an approval.
+        last = rows[-1]
+        if (not snap.get("prompts") and not snap.get("open_requests") and isinstance(last, dict)
+                and last.get("role") == "assistant" and last.get("display_kind") != "hidden"):
+            calls = last.get("tool_calls")
+            if isinstance(calls, list) and len(calls) == 1 and isinstance(calls[0], dict):
+                fn = calls[0].get("function")
+                if isinstance(fn, dict) and fn.get("name") == "terminal":
+                    label = browser_label(_work_object(fn.get("arguments")).get("command"))
+                    if label:
+                        fields["active_label"] = _ns_unimage(label)
+        return fields
+    return {}
+
+
+def _attach_work_logs(rows: list, answers: dict[int, dict], running: bool, receipts: dict, active_steps: int) -> None:
+    """Attach to the final displayed answer only. A steer does not split a turn, and a clarify preface or
+    commentary before a tool is not a final answer. A hidden user still separates two turns."""
+    left = max(0, WORK_LOG_STEPS - active_steps)
+    answer = None
+    can_finish = not running
+    first = min(answers, default=len(rows))
+    for i in range(len(rows) - 1, -2, -1):
+        if not answers:
+            break
+        row = rows[i] if i >= 0 else None
+        if i >= 0 and not isinstance(row, dict):
+            continue
+        if i < 0 or row.get("role") == "user":
+            hidden = row and row.get("display_kind") == "hidden"
+            if row and not hidden and (row.get("display_kind") == "steer" or unwrap_steer(_row_text(row))[1]):
+                continue
+            if answer is not None and not hidden:
+                steps = _work_steps(rows, i, answer, left) if left else []
+                left -= len(steps)
+                approvals = _work_approvals(receipts, row, steps)
+                msg = answers.pop(answer)
+                if steps or approvals:
+                    msg["work_log"] = {"steps": steps, "approvals": approvals}
+            if i < first:
+                break
+            answer, can_finish = None, True
+        elif can_finish and row.get("display_kind") != "hidden" and row.get("role") in ("assistant", "tool"):
+            if i in answers and not row.get("tool_calls"):
+                answer = i
+            if row.get("role") == "tool" or row.get("tool_calls") or _row_text(row):
+                can_finish = False  # Only the last substantive row in this turn can be the final answer.
+
+
 def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), running: bool = False,
                   main: bool = False, bots: dict[str, str] | None = None, senders: dict[str, str] | None = None,
                   acked: dict[str, str] | None = None, sent: dict[str, str] | None = None,
-                  split: dict | None = None) -> list[dict]:
+                  split: dict | None = None, work_receipts: dict | None = None, active_steps: int = 0) -> list[dict]:
     """``split``: omher's record of a thread the bot opened (`record_split_thread`); only then is the thread's first
     user row, when it is the task text, the bot's `split_task` card. `watch_names`: the channel watches delivering into this chat; their delivered row is hidden and the answer
     after it tagged `watch`. Any other automation's row stays a normal row. `running`: see `_turn_answers`. ``main``:
@@ -12796,8 +12966,10 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
     line and a teammate's message a `bot_in` row (``senders``: delivery id -> the sending bot, from its receipt and proven
     by that bot's own ack, `proven_senders`), none of them a person's message. ``acked``, when given, is filled with the
     deliveries still waiting for their wake (process id -> delivery id), ``sent`` with every delivery this chat's acks
-    name. The window is MAX_OPEN_MESSAGES messages; the cards and lines among them do not count."""
+    name. The window is MAX_OPEN_MESSAGES messages; the cards and lines among them do not count. Only an owned chat
+    opened with ``work_receipts`` (even an empty mapping) gets its completed work logs."""
     out = []
+    work_rows: deque[tuple[int, dict]] = deque(maxlen=MAX_OPEN_MESSAGES)
     rows = list(rows or [])
     answers = _turn_answers(rows, running)
     cards, wakes, asks = _bot_rows(rows, bots or {}, {} if acked is None else acked, {} if sent is None else sent)
@@ -12878,8 +13050,13 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
             waiting_steers.append(m)
         if watch and row["role"] == "assistant":
             m["watch"], watch = watch, None
+        if work_receipts is not None:
+            work_rows.append((i, m))  # Same message window as _open_window, with each original transcript index.
         out.append(m)
-    return _open_window(out)
+    window = _open_window(out)
+    if work_receipts is not None:
+        _attach_work_logs(rows, {i: m for i, m in work_rows if m["role"] == "assistant"}, running, work_receipts, active_steps)
+    return window
 
 
 def _open_window(out: list[dict]) -> list[dict]:
@@ -13976,6 +14153,140 @@ def record_thread(omher_home: Path, profile: str, stored: str) -> None:
     _update_thread_records(omher_home, change, THREADS_FILE)
 
 
+# ---------------------------------------------------------------- Bot Chat approval receipts (rule 101)
+# Only the gateway can grant a permission. Store the decision it acknowledged, never an open
+# prompt, a grant, or the text of a command. Hermes already owns the transcript and its previews.
+APPROVAL_HISTORY = "approval-history.json"
+APPROVAL_HISTORY_MAX = 2048
+_WORK_DIGEST = re.compile(r"[0-9a-f]{64}")
+_WORK_TOOL = re.compile(r"<([A-Za-z_][A-Za-z0-9_-]{0,63})> \(plugin approval rule\)")
+
+
+def _work_hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _work_receipt(profile, stored, admission, pid, command) -> dict | None:
+    """Bind a real prompt to the admission Hermes also writes as the user row's message_id."""
+    if not all(isinstance(x, str) and x for x in (profile, stored, admission, pid)):
+        return None
+    text = command if isinstance(command, str) else ""
+    tool = _WORK_TOOL.fullmatch(text)
+    target = tool[1] if tool else ""
+    return {"bot": _work_hash(profile), "chat": _work_hash(stored), "turn": _work_hash(admission),
+            "prompt": _work_hash(pid), "tool": target,
+            "preview": _work_hash(_terminal_preview(text, TOOL_DETAIL_MAX)) if text and not tool else ""}
+
+
+def _valid_receipt(row) -> bool:
+    return (isinstance(row, dict) and set(row) == {"bot", "chat", "turn", "prompt", "choice", "tool", "preview"}
+            and all(isinstance(row[k], str) and _WORK_DIGEST.fullmatch(row[k]) for k in ("bot", "chat", "turn", "prompt"))
+            and row["choice"] in ("once", "session", "always", "deny")
+            and isinstance(row["tool"], str) and re.fullmatch(r"(?:[A-Za-z_][A-Za-z0-9_-]{0,63})?", row["tool"])
+            and isinstance(row["preview"], str) and (not row["preview"] or bool(_WORK_DIGEST.fullmatch(row["preview"]))))
+
+
+def _read_approvals(home: Path) -> list[dict]:
+    """Bounded, regular-file, no-follow read. Never overwrite an unreadable or newer document."""
+    if _is_link(home):
+        raise OSError("omher's folder is a link")
+    got = read_page_file(home, APPROVAL_HISTORY)
+    if got["state"] == "missing":
+        return []
+    if got["state"] != "ok" or got["lossy"]:
+        raise OSError("unreadable approval history")
+    try:
+        doc = json.loads(got["text"])
+    except (ValueError, RecursionError) as exc:
+        raise OSError("invalid approval history") from exc
+    if not (isinstance(doc, dict) and type(doc.get("version")) is int and doc["version"] == 1
+            and isinstance(doc.get("receipts"), list) and len(doc["receipts"]) <= APPROVAL_HISTORY_MAX):
+        raise OSError("unknown approval history format")
+    return [r for r in doc["receipts"] if _valid_receipt(r)]
+
+
+def _update_approvals(home: Path, profile: str, stored: str | None = None, receipt: dict | None = None) -> None:
+    """Atomically append a confirmed receipt, or forget a removed thread / deleted profile.
+    A failed cache write must not turn an already accepted decision into a retriable RPC."""
+    try:
+        if receipt is not None:
+            if not _valid_receipt(receipt):
+                return
+            home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        elif not (home / APPROVAL_HISTORY).exists():
+            return
+        if _is_link(home):
+            raise OSError("omher's folder is a link")
+        with _folder_chats_locked(home):
+            rows = _read_approvals(home)
+            if receipt is not None:
+                if any(all(r[k] == receipt[k] for k in ("bot", "chat", "turn", "prompt")) for r in rows):
+                    return
+                rows = [*rows, receipt][-APPROVAL_HISTORY_MAX:]
+            else:
+                bot, chat = _work_hash(profile), _work_hash(stored) if stored else None
+                kept = [r for r in rows if r["bot"] != bot or (chat and r["chat"] != chat)]
+                if len(kept) == len(rows):
+                    return
+                rows = kept
+            data = json.dumps({"version": 1, "receipts": rows}, separators=(",", ":")).encode()
+            if len(data) > MEMORY_FILE_BYTES:
+                raise OSError("approval history exceeds reader limit")
+            tmp = home / f".{APPROVAL_HISTORY}.{uuid.uuid4().hex}.tmp"
+            try:
+                _write_new(tmp, data)
+                os.replace(tmp, home / APPROVAL_HISTORY)
+            finally:
+                with contextlib.suppress(OSError):
+                    tmp.unlink()
+    except OSError as exc:
+        log.warning("Cannot update approval history: %s", exc)
+
+
+def _chat_receipts(home: Path, profile: str, stored: str) -> dict:
+    grouped: dict[str, list[dict]] = {}
+    if not stored:
+        return grouped
+    bot, chat = _work_hash(profile), _work_hash(stored)
+    try:
+        for row in _read_approvals(home):
+            if row["bot"] == bot and row["chat"] == chat:
+                grouped.setdefault(row["turn"], []).append(row)
+    except OSError as exc:
+        log.warning("Cannot read approval history: %s", exc)
+    return grouped
+
+
+def _work_approvals(receipts: dict, user_row: dict | None, steps: list[dict]) -> list[dict]:
+    """Rebuild only an inert caption, using a preview already present in this same turn."""
+    if not user_row or user_row.get("display_kind") == "hidden":
+        return []
+    admission = user_row.get("message_id") or user_row.get("platform_message_id")
+    if not isinstance(admission, str) or not admission:
+        return []
+    matches = receipts.get(_work_hash(admission))
+    if not matches:
+        return []
+    previews = {_work_hash(step["detail"]): step["detail"] for step in steps if step["name"] == "terminal"}
+    return [{"choice": row["choice"], "receipt_key": row["prompt"],
+             "command": (f"<{row['tool']}> (plugin approval rule)" if row["tool"]
+                         else previews.get(row["preview"], ""))} for row in matches]
+
+
+def _started_admission(snap: dict) -> str | None:
+    """A prompt re-delivered after a restart belongs only to an unambiguous active admission."""
+    active = [p for p in (snap.get("pending") or []) if isinstance(p, dict)
+              and p.get("status") == "started" and not p.get("steering")]
+    if len(active) != 1:
+        return None
+    item = active[0]
+    generation = snap.get("execution_generation")
+    if generation is not None and item.get("execution_generation") not in (generation, None):
+        return None
+    aid = item.get("admission_id")
+    return aid if isinstance(aid, str) and aid else None
+
+
 def split_thread_records(omher_home: Path, profile: str) -> dict[str, dict]:
     """This bot's split thread records, by the thread's stored id."""
     return {r["stored"]: r for r in read_split_threads(omher_home) if r["profile"] == profile}
@@ -14075,6 +14386,9 @@ class FolderChat:
         self.turn_seen = -1e9  # bridge clock when this chat's turn last started or ended (what it made: _maker)
         self.last_thinking = -1e9
         self.prompts: dict[str, int | None] = {}
+        self.prompt_replay: dict[tuple[str, str], int | None] = {}  # only until the open reply is written
+        self.resume_admission: str | None = None
+        self.approval_targets: dict[str, dict] = {}  # rule 101: hashes of observed prompts, held until settled
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.lost_turns: dict[str, int] = {}  # turns Hermes lost in a restart (pending_turns): admission id -> generation
@@ -14128,6 +14442,9 @@ class Conn:
         self.last_elsewhere_emit = -1e9
         self.elsewhere_sig = None
         self.prompts: dict[str, int | None] = {}  # open prompt_id -> execution_generation
+        self.prompt_replay: dict[tuple[str, str], int | None] = {}
+        self.resume_admission: str | None = None
+        self.approval_targets: dict[str, dict] = {}
         self.folders: dict[str, FolderChat] = {}  # folder chats and threads this bridge created or listed, by id
         # folder.open and folder.resume take this one at a time (the folder chat cap is checked and filled under it);
         # a folder.resume of a stored id already on its way waits for that one's answer instead of resuming again
@@ -14825,6 +15142,9 @@ class Bridge:
         conn.split_mine, conn.split_allowed, conn.split_aid, conn.split_unasked = False, True, None, set()
         conn.hint_sig, conn.hint_saw_split = None, False
         conn.prompts.clear()
+        conn.prompt_replay.clear()
+        conn.resume_admission = None
+        conn.approval_targets.clear()
         folders = list(conn.folders.values())
         conn.folders.clear()
         conn.asked.clear()
@@ -15176,7 +15496,7 @@ class Bridge:
                 conn.bg_watch = None
 
     async def _end_turn(self, conn: Conn, outcome: str, error: str | None = None, chat: FolderChat | None = None,
-                        quiet: bool = False, suggestion: dict | None = None) -> None:
+                        quiet: bool = False, suggestion: dict | None = None, answer_id: int | None = None) -> None:
         """``suggestion``: the next prompt a turn that ended complete offers the composer (rule 96), or None."""
         t = chat or conn
         t.in_turn = False
@@ -15190,6 +15510,9 @@ class Bridge:
             # a later turn this bridge does not see start is nobody's (its blocks open nothing)
             conn.split_turn, conn.split_mine, conn.split_allowed, conn.split_aid = [], False, True, None
         t.prompts.clear()
+        t.prompt_replay.clear()
+        t.resume_admission = None
+        t.approval_targets.clear()
         t.asked.clear()
         t.batches.clear()
         sid = chat.runtime_id if chat else conn.main_id
@@ -15201,6 +15524,8 @@ class Bridge:
         bg_waiting = bg_res or 0
         t.bg_waiting = bg_waiting
         fields: dict = {"outcome": outcome}
+        if type(answer_id) is int and answer_id > 0 and not quiet:
+            fields["answer_id"] = str(answer_id)
         if error:
             fields["error"] = error
         if quiet:
@@ -15255,7 +15580,14 @@ class Bridge:
 
         async def out(event, **fields):
             await self._chat_emit(conn, chat, event, **fields)
-        if params.get("execution_generation") is not None:
+        if typ in ("approval.settled", "clarify.settled"):
+            pid = str(p.get("prompt_id") or "")
+            expected = t.prompt_replay.get(("prompt", pid), t.prompts.get(pid))
+            settled = p.get("execution_generation", params.get("execution_generation"))
+            if expected is not None and settled is not None and expected != settled:
+                return  # a settlement from another generation cannot withdraw this ask
+            t.prompt_replay.pop(("prompt", pid), None)
+        elif params.get("execution_generation") is not None:
             t.generation = params["execution_generation"]
         rev_ev = params.get("revision") if type(params.get("revision")) is int else (p.get("revision") if type(p.get("revision")) is int else None)
         if rev_ev is not None:
@@ -15265,6 +15597,9 @@ class Bridge:
         if typ == "message.start":
             # Hermes sends a turn's start again on a reconnect or a second socket: what it says is said once
             aid = params.get("admission_id")
+            if t.resume_admission and aid and aid != t.resume_admission:
+                t.resume_admission = None
+                t.prompt_replay.clear()
             if not isinstance(aid, str) or aid not in t.woken:
                 if isinstance(aid, str):
                     t.woken[aid] = None
@@ -15316,10 +15651,10 @@ class Bridge:
                 extra["action"] = computer_step(args)[0]
             elif tool in BROWSER_TOOLS and browser_step(tool, args)[0]:
                 extra["action"] = browser_step(tool, args)[0]
-            elif tool == "terminal" and browser_label(args.get("command")):
+            elif tool == "terminal" and (label := browser_label(args.get("command"))):
                 # the step's title: the `# comment` the command starts with, by browser_exec's own label rule (one line,
-                # masked, at most 60 characters); the command itself stays the step's detail
-                extra["label"] = browser_label(args.get("command"))
+                # masked, at most 60 characters); its detail is a separate masked preview
+                extra["label"] = label
             elif tool == BOT_TOOL:  # rule 59: whom it is to and what it says, no other argument
                 ask = bot_ask(args, await asyncio.to_thread(self._bot_names))
                 if ask:
@@ -15427,6 +15762,8 @@ class Bridge:
                         return
                 await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
         elif typ == "message.complete":
+            t.prompt_replay.clear()  # the final answer can take several reads before _end_turn
+            t.resume_admission = None
             await self._leftover_steer(conn, chat, p)
             # Hermes' canonical gateway completes a turn it streamed to a local viewer with `text: null` (the stream
             # was the delivery): the final answer is then the one streamed since the last boundary
@@ -15486,19 +15823,24 @@ class Bridge:
                 except (OSError, ValueError, TypeError, KeyError, RecursionError):
                     log.exception("next-prompt suggestion read failed")
                 finally:
-                    await self._end_turn(conn, "done", chat=chat, quiet=quiet, suggestion=suggestion)
+                    await self._end_turn(conn, "done", chat=chat, quiet=quiet, suggestion=suggestion,
+                                         answer_id=turn.get("final_assistant_row_id"))
         elif typ == "error":
             if t.in_turn:
+                t.prompt_replay.clear()
+                t.resume_admission = None
                 await self._next_segment_end(conn, chat, final=False)  # rule 96: what was held back is still shown
                 await self._end_turn(conn, "error", str(p.get("message") or "error"), chat=chat)
         elif typ == "approval.request":
             pid = str(p.get("prompt_id") or p.get("request_id") or "")
             if pid:
+                t.prompt_replay.pop(("prompt", pid), None)
                 t.prompts[pid] = p.get("execution_generation", params.get("execution_generation"))
-                await self._emit_approval(conn, pid, p, chat)
+                await self._emit_approval(conn, pid, p, chat, admission=params.get("admission_id"))
         elif typ == "clarify.request":
             pid = str(p.get("prompt_id") or p.get("request_id") or "")
             if pid:
+                t.prompt_replay.pop(("prompt", pid), None)
                 t.prompts[pid] = p.get("execution_generation", params.get("execution_generation"))
                 await self._emit_clarify(conn, pid, p, chat)
         elif typ in ("approval.settled", "clarify.settled"):
@@ -15506,9 +15848,11 @@ class Bridge:
             pid = str(p.get("prompt_id") or "")
             if pid in t.prompts:
                 t.prompts.pop(pid, None)
+                t.approval_targets.pop(pid, None)
                 await self._emit_expired(conn, pid, None, chat)
         elif typ == "request.cancel":
             rid = str(p.get("id") or "")
+            t.prompt_replay.pop(("batch", rid), None)
             if rid in t.batches:
                 t.batches.pop(rid, None)
                 reason = str(p.get("reason") or "")
@@ -15649,9 +15993,19 @@ class Bridge:
         (chat or conn).asked.setdefault(pid, (self.clock(), t))
         return {"timeout_s": t} if t is not None else {}
 
-    async def _emit_approval(self, conn: Conn, pid: str, p: dict, chat: FolderChat | None = None) -> None:
+    async def _emit_approval(self, conn: Conn, pid: str, p: dict, chat: FolderChat | None = None,
+                             *, admission: str | None = None) -> None:
+        receipt = None
+        if chat is None or chat.kind == "thread":
+            receipt = _work_receipt(conn.name, chat.stored_id if chat else conn.main_stored,
+                                    admission, pid, p.get("command"))
+            if receipt:
+                (chat or conn).approval_targets[pid] = receipt
         choices = [c for c in (p.get("choices") or ["once", "deny"]) if c in ("once", "session", "always", "deny")]
+        cwd = p.get("cwd")
         await self._chat_emit(conn, chat, "approval.request", request_id=pid,
+                              **({"receipt_key": receipt["prompt"]} if receipt else {}),
+                              **({"cwd": mask_secrets(cwd)} if isinstance(cwd, str) and cwd.strip() else {}),
                               title=str(p.get("description") or "Allow this command?"),
                               command=str(p.get("command") or ""), choices=choices or ["once", "deny"],
                               **self._timeout(conn, pid, p, chat))
@@ -15688,6 +16042,7 @@ class Bridge:
             questions.append(item)
         if not questions:
             return
+        (chat or conn).prompt_replay.pop(("batch", rid), None)
         (chat or conn).batches[rid] = [q["qid"] for q in questions]
         first = questions[0]
         fields = {"request_id": rid, "question": first["question"]}
@@ -15817,6 +16172,50 @@ class Bridge:
                     await self._attach_main(conn, False)
         return conn.main_id
 
+    def _resume_prompts(self, conn: Conn, snap: dict, chat: FolderChat | None = None):
+        """Track the snapshot before history reads yield. Live events and responses can retire an ask
+        until its turn to be sent, including while another ask is being delivered."""
+        t = chat or conn
+        generation = snap.get("execution_generation")
+        previous = t.generation
+        prompts = {("prompt", str(x["prompt_id"])): x for x in (snap.get("prompts") or [])
+                   if isinstance(x, dict) and x.get("prompt_id")}
+        prompts.update({("batch", x["id"]): x for x in (snap.get("open_requests") or [])
+                        if isinstance(x, dict) and x.get("method") == "clarify" and isinstance(x.get("id"), str)})
+        pending = t.prompt_replay = {key: x.get("execution_generation", generation) for key, x in prompts.items()}
+        admission = t.resume_admission = _started_admission(snap)
+        if not pending:
+            return None
+
+        async def replay():
+            for key, x in prompts.items():
+                if t.prompt_replay is not pending or (chat is not None and conn.folders.get(chat.id) is not chat):
+                    return  # a later open or detach superseded this snapshot
+                if key not in pending:
+                    continue
+                kind, pid = key
+                gen = pending.pop(key)
+                # Older gateways may omit a snapshot generation. A previously cached value then
+                # says nothing about the prompt; only a generation observed since capture can retire it.
+                if (generation is not None or previous != t.generation) and gen is not None and t.generation != gen:
+                    continue
+                if kind == "batch":
+                    await self._batch_clarify(conn, x)
+                else:
+                    t.prompts[pid] = gen
+                    if x.get("kind") == "clarify":
+                        await self._emit_clarify(conn, pid, x, chat)
+                    else:
+                        await self._emit_approval(conn, pid, x, chat, admission=admission)
+        return replay
+
+    @staticmethod
+    def _current_work(target: Conn | FolderChat, snap: dict, active: dict) -> dict:
+        """A new turn can arrive while the open is reading history, even without an end event."""
+        if not active or not target.in_turn or target.resume_admission != _started_admission(snap):
+            return {}
+        return active if snap.get("execution_generation") in (None, target.generation) else {}
+
     async def op_chat_open(self, p) -> Reply:
         bot_name = self._bot(p.get("bot"))["name"]
         existing_only = p.get("existing_only") is True
@@ -15828,6 +16227,7 @@ class Bridge:
             bot = conn.bot
             running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
             conn.in_turn = running
+            replay = self._resume_prompts(conn, snap)
             conn.watch_names = self._watch_names(conn.name)
             conn.lost_turns, lost, waiting = pending_turns(snap, conn.watch_names, conn.queued_seen)
             try:
@@ -15839,8 +16239,11 @@ class Bridge:
                     senders = await asyncio.to_thread(self._senders, conn, snap.get("messages"), bots, known)
                     acked: dict[str, str] = {}
                     sent: dict[str, str] = {}
+                    receipts = await asyncio.to_thread(_chat_receipts, self.omher_home, conn.name, conn.main_stored)
+                    active = _resumed_work(snap, receipts) if running else {}
                     messages = chat_messages(snap.get("messages"), conn.watch_names, running, main=True, bots=bots, senders=senders,
-                                             acked=acked, sent=sent)
+                                             acked=acked, sent=sent, work_receipts=receipts,
+                                             active_steps=len(active.get("active_work", {}).get("steps", ())))
                     conn.acked = {**acked, **conn.acked}
                     await self._own_acks(conn, sent)
             except (asyncio.TimeoutError, TimeoutError):
@@ -15850,25 +16253,13 @@ class Bridge:
             conn.bg_waiting = bg_waiting
             if bg_waiting > 0:
                 self._ensure_bg_watch(conn)
-            result = {"session_id": conn.main_id, "messages": messages + waiting,
+            result = {"session_id": conn.main_id, "messages": messages + waiting, **self._current_work(conn, snap, active),
                       "running": running, "lost": lost,
                       **({"bg_waiting": bg_waiting} if bg_waiting > 0 else {}),
                       "model": str(info.get("model") or bot["model"]), "provider": str(info.get("provider") or bot["provider"]),
                       "reasoning": str(info.get("reasoning_effort") or bot["reasoning"]),
                       "reasoning_wire": str(info.get("reasoning_effort_wire") or "")}
-            prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
-
-            asks = [x for x in (snap.get("open_requests") or [])
-                    if isinstance(x, dict) and x.get("method") == "clarify" and isinstance(x.get("id"), str)]
-
-            async def replay():  # prompts still waiting on the person
-                for x in prompts:
-                    pid = str(x["prompt_id"])
-                    conn.prompts[pid] = x.get("execution_generation")
-                    await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x)
-                for x in asks:
-                    await self._batch_clarify(conn, x)
-            return Reply(result, replay if prompts or asks else None)
+            return Reply(result, replay)
 
         return await self._coalesce_chat_open(
             bot_name, existing_only, run,
@@ -16170,6 +16561,9 @@ class Bridge:
             chat.last_at = 0.0
         t.in_turn = False
         t.prompts.clear()
+        t.prompt_replay.clear()
+        t.resume_admission = None
+        t.approval_targets.clear()
         t.asked.clear()
         t.batches.clear()
         t.lost_turns.clear()
@@ -16835,8 +17229,19 @@ class Bridge:
         t = chat or conn
         gen = t.prompts.pop(rid, None)
         t.asked.pop(rid, None)
-        await self._call(conn, "approval.respond", session_id=main, prompt_id=rid, choice=choice,
-                         execution_generation=gen if gen is not None else await self._generation(conn, main, chat))
+        target = t.approval_targets.get(rid)
+        result = await self._call(conn, "approval.respond", session_id=main, prompt_id=rid, choice=choice,
+                                  execution_generation=gen if gen is not None else await self._generation(conn, main, chat))
+        if (isinstance(result, dict) and result.get("status") in ("resolved", "already_resolved")
+                and result.get("prompt_id", rid) == rid):
+            t.prompt_replay.pop(("prompt", rid), None)
+        t.approval_targets.pop(rid, None)
+        if isinstance(result, dict) and result.get("status") == "already_resolved":
+            await self._emit_expired(conn, rid, "resolved", chat)
+            raise BridgeError("already_resolved", "This request is no longer pending.")
+        if (target and isinstance(result, dict) and result.get("status") == "resolved"
+                and result.get("prompt_id") == rid):
+            await asyncio.to_thread(_update_approvals, self.omher_home, conn.name, receipt={**target, "choice": choice})
         return {}
 
     async def op_clarify_respond(self, p) -> dict:
@@ -16856,6 +17261,7 @@ class Bridge:
             got = answers if answers is not None else {qids[0]: answer}
             for qid in qids:
                 await self._call(conn, "clarify.lock", request_id=rid, question_id=qid, answer=got.get(qid))
+            t.prompt_replay.pop(("batch", rid), None)
             t.batches.pop(rid, None)
             t.asked.pop(rid, None)
             return {}
@@ -16863,8 +17269,11 @@ class Bridge:
             answer = next((v for v in answers.values() if v is not None), "")
         gen = t.prompts.pop(rid, None)
         t.asked.pop(rid, None)
-        await self._call(conn, "clarify.respond", session_id=main, prompt_id=rid, answer=answer,
-                         execution_generation=gen if gen is not None else await self._generation(conn, main, chat))
+        result = await self._call(conn, "clarify.respond", session_id=main, prompt_id=rid, answer=answer,
+                                  execution_generation=gen if gen is not None else await self._generation(conn, main, chat))
+        if (isinstance(result, dict) and result.get("status") in ("resolved", "already_resolved")
+                and result.get("prompt_id", rid) == rid):
+            t.prompt_replay.pop(("prompt", rid), None)
         return {}
 
     # ------------------------------------------------------------ reverse user_device bridge (rule 92)
@@ -17685,13 +18094,17 @@ class Bridge:
                 chat.revision = snap["revision"]
                 chat.revision_known = True
             chat.in_turn = running
+            replay = self._resume_prompts(conn, snap, chat)
             rec = conn.split_threads.get(tid)
             if rec is None:  # a thread this run did not open: omher's record says whether the bot opened it
                 rec = (await asyncio.to_thread(split_thread_records, self.omher_home, conn.name)).get(tid)
                 if rec is not None:
                     conn.split_threads[tid] = rec
             chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen, split=rec)
-            messages = chat_messages(snap.get("messages"), running=running, split=rec) + waiting
+            receipts = await asyncio.to_thread(_chat_receipts, self.omher_home, conn.name, chat.stored_id)
+            active = _resumed_work(snap, receipts) if running else {}
+            messages = chat_messages(snap.get("messages"), running=running, split=rec, work_receipts=receipts,
+                                     active_steps=len(active.get("active_work", {}).get("steps", ()))) + waiting
             chat.split = chat.split or rec is not None
             bg_res = 0 if running else await self._session_bg_waiting(conn, chat.runtime_id)
             bg_waiting = chat.bg_waiting if bg_res is None else bg_res
@@ -17699,21 +18112,10 @@ class Bridge:
             if bg_waiting > 0:
                 self._ensure_bg_watch(conn)
             result = {"thread": tid, "session_id": tid, "title": chat.title, "cwd": chat.cwd,
-                      "messages": messages, "running": running, "split": chat.split,
+                      "messages": messages, "running": running, "split": chat.split, **self._current_work(chat, snap, active),
                       **({"bg_waiting": bg_waiting} if bg_waiting > 0 else {}),
                       "lost": lost, **self._thread_model(conn, info)}
-            prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
-            asks = [x for x in (snap.get("open_requests") or [])
-                    if isinstance(x, dict) and x.get("method") == "clarify" and isinstance(x.get("id"), str)]
-
-            async def replay():
-                for x in prompts:
-                    pid = str(x["prompt_id"])
-                    chat.prompts[pid] = x.get("execution_generation")
-                    await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x, chat)
-                for x in asks:
-                    await self._batch_clarify(conn, x)
-            return Reply(result, replay if prompts or asks else None)
+            return Reply(result, replay)
 
         return await self._coalesce_open(("thread", bot_name, tid_arg), run,
                                          budget=self.read_budget("thread.open", bot=bot_name))
@@ -18062,9 +18464,12 @@ class Bridge:
             for pid in [*chat.prompts, *chat.batches]:
                 await self._chat_emit(conn, chat, "prompt.expired", request_id=pid, reason="cancelled")
             chat.prompts.clear()
+            chat.prompt_replay.clear()
+            chat.resume_admission = None
             chat.batches.clear()
             chat.asked.clear()
         await self._set_meta(conn, chat.stored_id if chat else tid, "archive", chat, archived=True)
+        await asyncio.to_thread(_update_approvals, self.omher_home, conn.name, chat.stored_id if chat else tid)
         conn.threads.pop(tid, None)
         if chat is not None:
             conn.folders.pop(tid, None)
@@ -18678,6 +19083,7 @@ class Bridge:
         finally:
             self._deleting.discard(name)
         if await asyncio.to_thread(profile_deleted, self.home, name, code, output):
+            await asyncio.to_thread(_update_approvals, self.omher_home, name)
             conn = self.conns.pop(name, None)
             if conn is not None:
                 await self._drop(conn, emit=False)
@@ -21527,6 +21933,14 @@ class Bridge:
             fields = peer_shot(fields)
             if fields is None:
                 return
+        elif event == "tool.start" and fields.get("name") == "terminal":
+            # An older bridge can send unmasked previews. Pass only the terminal step's display fields.
+            fields = {k: v for k, v in fields.items() if k in ("session", "tool_id", "name")}
+            fields["detail"] = _terminal_preview(f.get("detail"), TOOL_DETAIL_MAX)
+            if label := _terminal_preview(f.get("label"), BROWSER_LABEL_MAX):
+                fields["label"] = label
+        elif event == "subagent" and fields.get("tool") == "terminal" and "step" in fields:
+            fields["step"] = _terminal_preview(fields["step"], SUBAGENT_STEP)
         elif event == "tool.end":  # rule 57: a failed step's error text, clipped and masked again here
             fields = peer_step_end(fields)
         elif event == "chat.bg":

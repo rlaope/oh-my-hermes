@@ -53,26 +53,64 @@ describe("answered clarify card", () => {
   });
 });
 
-describe("open approval card: Hermes' reason under a generic title", () => {
+describe("open approval card", () => {
   const open: ApprovalItem = { kind: "approval", id: "a2", ts: 1, request_id: "a2", title: "Run shell command", command: "ls", choices: ["once", "deny"] };
+  const render = (patch: Partial<ApprovalItem> = {}) => renderToStaticMarkup(<Cards bot="kami" item={{ ...open, ...patch }} />);
   afterEach(() => setLang("en"));
 
-  it("in Korean the title is generic and Hermes' reason shows as its own quiet line", () => {
+  it.each(["Run shell command", "Allow this command?", "Run this command?", "", "ls"])("does not repeat a generic description or the command (%s)", (title) => {
     setLang("ko");
-    const html = renderToStaticMarkup(<Cards bot="kami" item={open} />);
-    expect(html).toContain("승인이 필요해요");
-    expect(html).toMatch(/data-testid="card-reason"[^>]*>Run shell command</);
+    const html = render({ title });
+    expect(html).toContain(">이 명령을 실행할까요?<");
+    expect(html).toContain("이번만 허용");
+    expect(html).not.toContain("card-reason");
+    expect(html).not.toContain("Run shell command");
   });
 
-  it("in English the title is Hermes' own words: no second line", () => {
-    const html = renderToStaticMarkup(<Cards bot="kami" item={open} />);
-    expect(html).toContain(">Run shell command<");
-    expect(html).not.toContain("card-reason");
+  it("keeps the supplied reason, exact command, folder and risk visible", () => {
+    const html = render({ title: "Clear the old build", command: "rm -rf ./build", cwd: "apps/omher" });
+    expect(html).toContain(">Run this command?<");
+    expect(html).toContain('data-testid="card-reason">Clear the old build<');
+    expect(html).toContain('<pre class="card-cmd">rm -rf ./build</pre>');
+    expect(html).toContain("apps/omher");
+    expect(html).toContain("Deletes files and folders");
   });
 
-  it("a title omher knows reads translated and needs no reason line", () => {
+  it("names a plugin tool and keeps the rule's reason as text without inventing a shell command", () => {
+    const command = "<terminal> (plugin approval rule)";
+    const title = "Print `printf ready` once.\nAsked by the OMH toolcall rule <check>.";
+    const html = render({ command, title, choices: ["once", "session", "deny", "always"] });
+    expect(html).toContain('aria-label="Allow “terminal” to run?"');
+    expect(html).toContain("Print `printf ready` once.\nAsked by the OMH toolcall rule &lt;check&gt;.");
+    expect(html).not.toContain("card-shell");
+    expect(html).not.toContain("plugin approval rule");
+    expect(html.match(/data-choice="[^"]+"/g)).toEqual(['data-choice="deny"', 'data-choice="once"', 'data-choice="session"']);
+    expect(text(render({ command, title, resolved: "once" }))).toBe("✓Allowed once · Plugin rule · terminal");
     setLang("ko");
-    const html = renderToStaticMarkup(<Cards bot="kami" item={{ ...open, title: "Allow this command?" }} />);
-    expect(html).not.toContain("card-reason");
+    expect(render({ command, title })).toContain(">terminal 도구 실행을 허용할까요?<");
+    expect(text(render({ command, title, resolved: "deny" }))).toBe("✕거부함 · 플러그인 규칙 · terminal");
+  });
+
+  it("keeps commands resembling plugin targets in the shell block with their risk warnings", () => {
+    const html = render({ command: "<terminal> (plugin approval rule); rm -rf ./build" });
+    expect(html).toContain(">Run this command?<");
+    expect(html).toContain('<pre class="card-cmd">&lt;terminal&gt; (plugin approval rule); rm -rf ./build</pre>');
+    expect(html).toContain("Deletes files and folders");
+  });
+
+  it("limits the keys to offered choices in deny-first order, without renumbering them", () => {
+    const html = render({ choices: ["always", "session", "deny"] });
+    expect(html).toContain('aria-keyshortcuts="1 3"');
+    expect(html.match(/data-choice="[^"]+"/g)).toEqual(['data-choice="deny"', 'data-choice="session"']);
+    expect(html.match(/data-key="[^"]+"/g)).toEqual(['data-key="1"', 'data-key="3"']);
+  });
+
+  it("preserves the plan, the asking subagent and non-command requests", () => {
+    const html = render({ command: "", plan: "Update the tests", subagent: { id: "a", name: "Reviewer" } });
+    expect(text(html)).toContain("Subagent Reviewer asks");
+    expect(text(html)).toContain("Start working on this plan?");
+    expect(text(html)).toContain("Update the tests");
+    expect(html).not.toContain("card-shell");
+    expect(render({ command: "", title: "Allow access?" })).toContain(">Allow access?<");
   });
 });

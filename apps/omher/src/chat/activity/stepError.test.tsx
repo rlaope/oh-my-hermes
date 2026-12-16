@@ -101,9 +101,22 @@ describe("a failed step's row", () => {
 
   it("says softly whether the turn carried on after it", () => {
     const rec = (r: "carried" | "unrecovered") => renderToStaticMarkup(<StepRow step={step({ ok: false })} live={false} now={T0 + 5000} recover={r} />);
-    expect(rec("carried")).toContain("↳ carried on in the next step");
-    expect(rec("unrecovered")).toContain("↳ ended without recovering");
+    expect(rec("carried")).toContain("↳ Work continued");
+    expect(rec("unrecovered")).toContain("↳ No later step");
     expect(row(step({ ok: true }))).not.toContain("activity-step-recovery");
+  });
+
+  it("keeps a labelled command preview separate from its diagnostic", () => {
+    const failed = step({ ok: false, label: "Building", error: "error: failed" });
+    const render = (preview: boolean, detail: boolean) => renderToStaticMarkup(
+      <StepRow step={failed} live={false} now={T0 + 5000} disclosure={{ preview, detail, toggle: () => {} }} />,
+    );
+    expect(render(false, false)).not.toContain("make build");
+    expect(render(true, false)).toContain("make build");
+    expect(render(true, false)).not.toContain("activity-step-error-block");
+    expect(render(false, true)).toContain("activity-step-error-block");
+    expect(render(false, true)).not.toContain("make build");
+    expect(row(step({ ok: false }))).toContain('tabindex="-1"');
   });
 
   it("a step that succeeded or was stopped has no reason line", () => {

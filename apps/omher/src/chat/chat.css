@@ -255,8 +255,16 @@
 .row-away + .row-away,
 .row-away + .row-assistant,
 .row-assistant + .row-away,
-.row-activity + .row-assistant {
+.row-activity + .row-assistant,
+.thread > .row-activity.after-answer {
   margin-top: -12px;
+}
+
+/* Opening the latest log holds its heading under the pointer. Leave room for
+   the first few rows above the composer, filled by the details as they open.
+   The next message takes that space back. */
+.thread > .row-activity.after-answer:has(+ .tl-anchor-bottom):has(.act-h[aria-expanded]) {
+  min-height: clamp(72px, 14vh, 112px);
 }
 
 /* the activity line and approval/question cards start at the bot bubbles' text column, not at the
@@ -277,6 +285,19 @@
   left: 0;
   top: calc((var(--fs-msg) * var(--lh-msg) + 20px - 28px) / 2);
 }
+
+/* An adjacent command card owns the waiting state. Keep the log accessible
+   if tools have already run, or just align the face with the card title. */
+.thread > .row-activity.awaiting-approval {
+  padding-block: 0;
+  margin-bottom: -12px;
+}
+.thread > .row-activity.awaiting-approval > .ui-ring-w { top: 1px; }
+.thread > .row-activity.awaiting-approval:has(.act:empty) {
+  height: 0;
+  margin-bottom: -18px;
+}
+.thread > .row-activity.awaiting-approval:has(.act:empty) > .ui-ring-w { top: 13px; }
 
 /* bubbles: filled both sides, no border, 10px radius */
 .msg {

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { initialState, reduce, selectTimeline, type Action, type AppState, type TimelineItem } from "../../state/store";
 import type { BridgeEvent } from "../../lib/protocol";
 import { awaitingFirstToken } from "./Typing";
-import { liveFaceRow, orderTimeline, progressShowsFace } from "./liveFace";
+import { foldApprovalReceipts, isAnswerLog, liveFaceRow, orderTimeline, progressShowsFace } from "./liveFace";
+import { quoteFor } from "./answers";
 import { ringDelay } from "../../ui/Live";
 
 const T0 = 1_800_000_000_000;
@@ -108,6 +109,22 @@ describe("ringDelay: a ring that moves to another row keeps its angle", () => {
 });
 
 describe("orderTimeline & progressShowsFace: live activity follows below interim notes with one avatar per turn", () => {
+  it("folds only accepted command receipts with a matching finished answer and accessible log", () => {
+    const request = { kind: "approval", ts: 2, turnId: "t", request_id: "r", title: "Run?", command: "pwd", choices: ["once"], resolved: "once", id: "yes" } satisfies TimelineItem;
+    const items: TimelineItem[] = [
+      { kind: "activity", id: "t", ts: 1, turn: { id: "t", startedAt: 1, status: "", streaming: "", skills: [], outcome: "done",
+        answerId: "reply", steps: [{ id: "s", name: "terminal", detail: "pwd", startedAt: 1, endedAt: 3, ok: true }] } },
+      request, { ...request, id: "deny", resolved: "deny" }, { ...request, id: "pending", resolved: undefined },
+      { ...request, id: "other", turnId: "u" }, { ...request, id: "plan", plan: "Build" },
+      { kind: "assistant", id: "reply", text: "Done", ts: 4 },
+    ];
+    const result = foldApprovalReceipts(orderTimeline(items));
+    expect(result.items.map((it) => it.id)).toEqual(["deny", "pending", "other", "plan", "reply", "t"]);
+    expect(result.receipts.get("t")).toEqual([request]);
+    expect(foldApprovalReceipts(orderTimeline(items.slice(0, -1))).receipts.size).toBe(0);
+    expect(items[1]).toBe(request);
+  });
+
   it("does not copy a history without any progress to move", () => {
     const rows = [{ kind: "user", id: "u", text: "hi", ts: 1 }] satisfies TimelineItem[];
     const tracked = new Proxy(rows, {
@@ -138,7 +155,7 @@ describe("orderTimeline & progressShowsFace: live activity follows below interim
     expect(orderTimeline(ordered)).toBe(ordered);
   });
 
-  it("places a turn's activity row directly beneath its interim progress notes and before the final answer", () => {
+  it("keeps live activity below progress, then moves the same log below its own answer on completion", () => {
     let s = reduce(initialState(), { type: "local.user", bot: "kami", id: "u1", text: "build", now: T0 - 10 });
     const evs: BridgeEvent[] = [
       { event: "turn.start", bot: "kami" },
@@ -155,13 +172,68 @@ describe("orderTimeline & progressShowsFace: live activity follows below interim
     expect(progressShowsFace(ordered, 1, s.chats.kami.turn?.id, faceRow)).toBe(false);
     expect(progressShowsFace(ordered, 2, s.chats.kami.turn?.id, faceRow)).toBe(false);
 
-    // after final answer + turn.end: activity sits between progress notes and final answer, progress notes stay faceless
     s = at(s, { event: "message", bot: "kami", id: "a1", text: "All green." }, 5);
+    expect(orderTimeline(selectTimeline(s, "kami")).map((i) => i.kind)).toEqual(["user", "progress", "progress", "activity", "assistant"]);
     s = at(s, { event: "turn.end", bot: "kami", outcome: "done" }, 6);
-    const doneOrder = orderTimeline(selectTimeline(s, "kami"));
-    expect(doneOrder.map((i) => i.kind)).toEqual(["user", "progress", "progress", "activity", "assistant"]);
+    const source = selectTimeline(s, "kami");
+    const doneOrder = orderTimeline(source);
+    expect(doneOrder.map((i) => i.kind)).toEqual(["user", "progress", "progress", "assistant", "activity"]);
+    expect(doneOrder[4]).toBe(source[1]);
+    expect(isAnswerLog(doneOrder, 4)).toBe(true);
+    expect(orderTimeline(doneOrder)).toBe(doneOrder);
+    expect(orderTimeline(source, false).map((i) => i.kind)).toEqual(["user", "progress", "progress", "activity", "assistant"]);
     expect(progressShowsFace(doneOrder, 1, undefined, null)).toBe(false);
     expect(progressShowsFace(doneOrder, 2, undefined, null)).toBe(false);
+  });
+
+  it("binds across a command, approval and steer, before the next queued request, without altering quotes or files", () => {
+    const bot = "kami";
+    let s = reduce(initialState(), { type: "local.user", bot, id: "u1", text: "Check this", now: T0 - 10 });
+    s = at(s, { event: "turn.start", bot }, 0);
+    s = at(s, { event: "progress", bot, id: "p", text: "Checking.", already_streamed: false }, 1);
+    s = at(s, { event: "tool.start", bot, tool_id: "t1", name: "terminal", detail: "pnpm test" }, 1);
+    s = at(s, { event: "command.output", bot, id: "status", command: "/status", text: "Ready" }, 2);
+    s = at(s, { event: "approval.request", bot, request_id: "r", title: "Run", command: "pnpm test", choices: ["once", "deny"] }, 3);
+    s = reduce(s, { type: "approval.resolved", bot, request_id: "r", choice: "once" });
+    const files = [{ name: "notes.txt", kind: "file" as const, size: 8, url: null }];
+    s = reduce(s, { type: "local.user", bot, id: "u2", text: "", files, steer: true, now: T0 + 400 });
+    s = at(s, { event: "delta", bot, text: "Checked.\n" }, 5);
+    s = reduce(s, { type: "local.user", bot, id: "next", text: "And next?", held: true, now: T0 + 600 });
+    s = at(s, { event: "message", bot, id: "answer", text: "Checked." }, 7);
+    s = at(s, { event: "turn.end", bot, outcome: "done" }, 8);
+    const items = orderTimeline(selectTimeline(s, bot));
+    expect(items.map((it) => it.id)).toEqual(["u1", "p", "command-status", "approval-r", "u2", "answer", "kami-t1", "next"]);
+    expect(progressShowsFace(items, 1, undefined, null)).toBe(false);
+    expect(items[4]).toMatchObject({ files });
+    expect(quoteFor(items, 5)?.lines).toEqual([{ id: "u1", text: "Check this" }, { id: "u2", text: "notes.txt" }]);
+    expect(isAnswerLog(items, 6)).toBe(true);
+    expect(isAnswerLog(items, 7)).toBe(false);
+  });
+
+  it("matches a thread's stream-only answer and leaves the following unanswered turn in place", () => {
+    const scope = { bot: "kami", session: "build" };
+    let s = at(initialState(), { ...scope, event: "turn.start" }, 0);
+    s = at(s, { ...scope, event: "tool.start", tool_id: "step", name: "terminal", detail: "pwd" }, 1);
+    s = at(s, { ...scope, event: "delta", text: "Here.\n" }, 2);
+    s = at(s, { ...scope, event: "turn.end", outcome: "done" }, 3);
+    s = at(s, { ...scope, event: "turn.start" }, 4);
+    s = at(s, { ...scope, event: "command.output", id: "status", text: "Ready" }, 5);
+    s = at(s, { ...scope, event: "turn.end", outcome: "done" }, 6);
+    s = at(s, { ...scope, event: "message", id: "elsewhere", text: "Other answer." }, 7);
+    const items = orderTimeline(selectTimeline(s, "fold:kami:build"));
+    expect(items.map((it) => it.kind)).toEqual(["assistant", "activity", "activity", "assistant", "assistant"]);
+    expect(isAnswerLog(items, 1)).toBe(true);
+    expect(isAnswerLog(items, 2)).toBe(false);
+  });
+
+  it.each(["interrupted", "error"] as const)("never promotes a partial result after a turn was %s", (outcome) => {
+    const bot = "kami";
+    let s = at(initialState(), { event: "turn.start", bot }, 0);
+    s = at(s, { event: "message", bot, id: "partial", text: "In progress." }, 1);
+    s = at(s, { event: "turn.end", bot, outcome }, 2);
+    const source = selectTimeline(s, bot);
+    expect(orderTimeline(source)).toBe(source);
+    expect(source.map((it) => it.kind)).toEqual(["activity", "assistant"]);
   });
 
   it("gives the first progress note a face only when a turn ends with progress notes and no final answer", () => {

@@ -6,7 +6,11 @@
 // - a thread Hermes runs or that waits on the person, never opened in this run, is read without a click
 import { expect, it } from "vitest";
 import { createStore, selectAsks, type BridgeLike } from "./store";
-import type { BridgeEvent } from "../lib/protocol";
+import type { BridgeEvent, Msg, WorkLog } from "../lib/protocol";
+import { foldApprovalReceipts, orderTimeline } from "../chat/parts/liveFace";
+import { awaitingFirstToken } from "../chat/parts/Typing";
+import { liveWorkStatus } from "./workStatus";
+import { t } from "../i18n";
 import type { BridgeStatus } from "../lib/bridge";
 
 type Thread = { running: boolean; needs: boolean };
@@ -19,7 +23,10 @@ type Opts = {
 };
 type Held = {
   running: boolean;
-  messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];
+  messages: Msg[];
+  active_work?: WorkLog;
+  active_label?: string;
+  unavailable?: boolean;
   ask?: string;
   clarify?: boolean;
   lost?: { id: string; text: string }[];
@@ -68,8 +75,9 @@ function fixture(o: Opts = {}) {
       if (op === "bots.list")
         return { bots: [{ name: B, display_name: "Kami", is_default: true, model: "m", provider: "p", description: "", status: "online", running: false }] };
       if (op === "chat.open") {
+        if (hermes[B].unavailable) throw { code: "gateway_error", message: "history unavailable" };
         replay(B);
-        return { session_id: "s-kami", messages: hermes[B].messages, running: hermes[B].running, lost: hermes[B].lost ?? [], model: "m", provider: "p", reasoning: "high" };
+        return { session_id: "s-kami", messages: hermes[B].messages, running: hermes[B].running, active_work: hermes[B].active_work, active_label: hermes[B].active_label, lost: hermes[B].lost ?? [], model: "m", provider: "p", reasoning: "high" };
       }
       if (op === "thread.list") {
         await new Promise((r) => setTimeout(r, 20)); // Hermes' session.list takes a moment
@@ -89,7 +97,7 @@ function fixture(o: Opts = {}) {
         opens.now -= 1;
         replay(B, t);
         const h = hermes[t];
-        return { thread: t, session_id: t, title: "Build", cwd: "/w", messages: h.messages, running: h.running, lost: h.lost ?? [], model: "m", provider: "p", reasoning: "" };
+        return { thread: t, session_id: t, title: "Build", cwd: "/w", messages: h.messages, running: h.running, active_work: h.active_work, active_label: h.active_label, lost: h.lost ?? [], model: "m", provider: "p", reasoning: "" };
       }
       if (op === "chat.send") {
         if (params.session && !listed) throw { code: "not_found", message: "no such folder chat" };
@@ -118,6 +126,90 @@ function fixture(o: Opts = {}) {
 }
 const settle = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 const TH = "fold:kami:th1";
+
+const active: WorkLog = {
+  steps: [{ id: "seen", name: "read_file", detail: "notes.md" }],
+  approvals: [{ choice: "once", command: "", receipt_key: "prior" }],
+};
+const reply: Msg = {
+  id: "9", role: "assistant", text: "All done", ts: 90,
+  work_log: {
+    steps: [...active.steps, { id: "missed", name: "terminal", detail: "printf ready", ok: true }],
+    approvals: [{ choice: "once", command: "printf ready", receipt_key: "prior" }],
+  },
+};
+
+it("a resumed thread keeps confirmed work and reads just its own final log without disturbing a newer turn", async () => {
+  const f = fixture({ thread: { running: true, needs: false }, openMs: 10, threads: 2 });
+  f.hermes.th1 = { running: true, messages: [], active_work: active, active_label: "Checking output" };
+  await f.store.actions.init();
+  await f.store.actions.openThread("kami", "th1");
+  const chat = () => f.store.getState().chats[TH];
+  const view = () => foldApprovalReceipts(orderTimeline(chat().items));
+  expect(awaitingFirstToken(chat())).toBe(false);
+  expect(liveWorkStatus(chat().turn!)).toBe("Checking output");
+  expect(chat().turn?.steps).toMatchObject([{ id: "seen", untimed: true }]);
+  expect(view().items.map((i) => i.kind)).toEqual(["receipt", "activity"]);
+  expect(selectAsks(f.store.getState())).toEqual([]);
+  const before = f.calls.length;
+  f.event({ event: "tool.end", bot: "kami", session: "th1", name: "terminal", tool_id: "missed", ms: 12, ok: true });
+  expect(liveWorkStatus(chat().turn!)).toBe(t("live.continuing"));
+  expect(chat().turn?.steps).toHaveLength(1);
+  f.hermes.th1 = { running: false, messages: [reply] };
+  f.event({ event: "turn.end", bot: "kami", session: "th1", outcome: "done", answer_id: "9" });
+  f.event({ event: "turn.start", bot: "kami", session: "th1" });
+  f.event({ event: "status", bot: "kami", session: "th1", text: "New work" });
+  await settle();
+  expect(f.calls.slice(before).filter((c) => ["chat.open", "thread.open", "thread.list"].includes(c.op)))
+    .toEqual([{ op: "thread.open", params: { bot: "kami", thread: "th1" } }]);
+  expect(chat().turn?.status).toBe("New work");
+  expect(chat().turn?.resumed).toBeUndefined();
+  expect(chat().lastTurn?.answerId).toBe("9");
+  expect(view().items.map((i) => i.kind)).toEqual(["assistant", "activity", "activity"]);
+  expect(view().items[1]).toMatchObject({ turn: { steps: [{ id: "seen" }, { id: "missed" }] } });
+  expect([...view().receipts.values()].flat()).toMatchObject([{ command: "printf ready", resolved: "once" }]);
+  expect(selectAsks(f.store.getState())).toEqual([]);
+  f.event({ event: "turn.end", bot: "kami", session: "th1", outcome: "done" });
+  expect(f.calls.slice(before).filter((c) => c.op === "thread.open")).toHaveLength(1);
+});
+
+it("a resume without active work waits for real prompts and reconciles a streamed answer once", async () => {
+  const f = fixture();
+  f.hermes.kami = { running: true, messages: [], ask: "pending" };
+  await f.store.actions.init();
+  await settle();
+  const chat = () => f.store.getState().chats.kami;
+  expect(selectAsks(f.store.getState())).toHaveLength(1);
+  expect(liveWorkStatus(chat().turn!)).toBe(t("live.waitApproval"));
+  f.event({ bot: "kami", event: "prompt.expired", request_id: "pending", reason: "timeout" });
+  expect(selectAsks(f.store.getState())).toEqual([]);
+  expect(liveWorkStatus(chat().turn!)).toBe(t("live.continuing"));
+  f.hermes.kami = { running: false, messages: [reply] };
+  f.event({ bot: "kami", event: "delta", text: reply.text });
+  f.event({ bot: "kami", event: "turn.end", outcome: "done" });
+  await settle();
+  expect(chat().messages).toEqual([{ role: "assistant", id: "9", text: reply.text, ts: 90 }]);
+  expect(chat().lastTurn?.answerId).toBe("9");
+  expect(f.calls.filter((c) => c.op === "chat.open")).toHaveLength(2);
+  expect(f.calls.filter((c) => c.op === "approval.respond")).toHaveLength(0);
+});
+
+it("a failed final history refresh is silent and preserves the answer and known steps", async () => {
+  const f = fixture();
+  f.hermes.kami = { running: true, messages: [], active_work: active };
+  await f.store.actions.init();
+  f.hermes.kami.unavailable = true;
+  f.event({ bot: "kami", event: "message", id: "9", text: reply.text });
+  f.event({ bot: "kami", event: "turn.end", outcome: "done", answer_id: "9" });
+  await settle();
+  const chat = f.store.getState().chats.kami;
+  expect(chat.turn).toBeNull();
+  expect(chat.openError).toBeFalsy();
+  expect(chat.messages.map((m) => m.id)).toEqual(["9"]);
+  expect(chat.lastTurn?.steps).toHaveLength(1);
+  expect(chat.lastDone).toBeUndefined();
+  expect(f.calls.filter((c) => c.op === "chat.open")).toHaveLength(2);
+});
 
 async function started(o: Opts = {}) {
   const f = fixture(o);

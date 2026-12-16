@@ -12,7 +12,7 @@ import { shortTime } from "../app/time";
 import { liveSpan } from "../lib/runs";
 import { useNow, useWakeAt } from "../elsewhere/useNow";
 import { DoneMark, plain } from "../sidebar/BotRow";
-import { doneMark, markEnd } from "../state/workStatus";
+import { doneMark, liveWorkStatus, markEnd } from "../state/workStatus";
 import { t } from "../i18n";
 import { StatusGlyph } from "./StatusGlyph";
 import { threadStatus, type ThreadStatus } from "./status";
@@ -63,7 +63,7 @@ export function threadHasLiveWork(chat: Chat | undefined): boolean {
 
 /** Epoch ms when the thread's current live work started (active turn, else earliest running subagent), or null. */
 export function threadLiveStartedAt(chat: Chat | undefined): number | null {
-  if (chat?.turn) return chat.turn.startedAt;
+  if (chat?.turn) return chat.turn.resumed ? null : chat.turn.startedAt;
   const subs = liveSubagents(chat);
   if (!subs.length) return null;
   let earliest = subs[0]!.startedAt;
@@ -99,6 +99,11 @@ export function threadHarness(chat: Chat | undefined): HarnessFacts[] {
   return liveSubagents(chat).map((sub) => ({ executor: sub.agent ?? null, model: sub.model ?? "hermes" }));
 }
 
+/** Cached rows default to zero messages. Only a successful open can confirm an empty conversation. */
+export function threadEmptyText(chat: Chat | undefined): string {
+  return chat?.loaded && !chat.openError ? t("thread.empty") : "";
+}
+
 /** A thread's second line and the time of its last activity, from what the store holds (no new reads): the question
  *  it asks, what it is doing now, else who said the last thing and what, else the bridge's preview of it. */
 export function rowPreview(state: AppState, bot: string, row: ThreadRow, nowMs: number): { text: string; kind: "ask" | "live" | "said" | "none"; ts: number } {
@@ -113,6 +118,7 @@ export function rowPreview(state: AppState, bot: string, row: ThreadRow, nowMs: 
   const asks = selectAsks(state).filter((a) => a.bot === key);
   // plain text on every kind: an ask names its command in backticks ("Allow `pnpm build:docs`?")
   if (asks.length) return { text: plain(askText(asks[asks.length - 1]!.item)), kind: "ask", ts };
+  if (chat?.turn?.resumed) return { text: liveWorkStatus(chat.turn), kind: "live", ts };
   const liveStart = threadLiveStartedAt(chat);
   if (liveStart !== null) return { text: t("thread.working", { name, time: liveSpan((nowMs - liveStart) / 1000) }), kind: "live", ts };
   if (said && (said.kind === "assistant" || said.kind === "user" || said.kind === "splitTask")) {
@@ -122,7 +128,7 @@ export function rowPreview(state: AppState, bot: string, row: ThreadRow, nowMs: 
   // Hermes' preview is the thread's first user row: the bot's task in a thread the bot opened
   const preview = row.preview ? plain(row.preview) : "";
   if (preview) return { text: t("thread.said", { name: row.split ? name : t("thread.you"), text: preview }), kind: "said", ts };
-  return { text: t("thread.empty"), kind: "none", ts };
+  return { text: threadEmptyText(chat), kind: "none", ts };
 }
 
 /** The rows a bot's tree shows: the first THREADS_SHOWN (every one after "Show N more"), and the open thread wherever
@@ -221,7 +227,7 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
             <span className="th-branch" aria-hidden="true" />
             <button
               type="button"
-              className="th-open"
+              className={pv.text ? "th-open" : "th-open th-title-only"}
               onClick={() => void s.openThread(bot, r.thread)}
               aria-label={unread > 0 ? `${label} · ${t("thread.unread", { n: unread })}` : label}
               // the whole title as a tooltip only when the row cuts it: a tooltip repeating what is on screen floats over
@@ -255,9 +261,11 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
                   {shortTime(ts, nowMs)}
                 </span>
               )}
-              <span className={`th-sub th-sub-${pv.kind}`} data-testid="thread-sub">
-                {pv.text}
-              </span>
+              {pv.text && (
+                <span className={`th-sub th-sub-${pv.kind}`} data-testid="thread-sub">
+                  {pv.text}
+                </span>
+              )}
               {pr && <PrMark pr={pr} remote={remote} />}
               {unread > 0 && (
                 <span className="badge th-unread" data-testid="thread-unread" aria-hidden="true">

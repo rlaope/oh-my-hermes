@@ -166,6 +166,11 @@
 .th-sub-none {
   color: var(--quiet);
 }
+/* Keep the row height stable until a preview arrives. Badges still get their own line under the time. */
+.th-title-only .th-title,
+.th-title-only:not(:has(.th-unread, .th-pr)) .th-time {
+  grid-row: 1 / 3;
+}
 /* "open": a › on the second line's right while hovered or focused */
 .th-go {
   grid-column: 3;

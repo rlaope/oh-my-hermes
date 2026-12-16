@@ -276,7 +276,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | event | fields |
 |---|---|
 | `accounts.update` | none |
-| `approval.request` | `request_id`, `title`, `command`, `choices`, `subagent?`, `cwd?`, `timeout_s?`, `plan?` |
+| `approval.request` | `request_id`, `receipt_key?`, `title`, `command`, `choices`, `subagent?`, `cwd?`, `timeout_s?`, `plan?` |
 | `bot.incoming` | `delivery_id`, `from_name`, `from_handle`, `from_bot?`, `text`, `expects_reply`, `expecting?`, `retry?` |
 | `bot.reply` | `delivery_id`, `status`, `reply?`, `reason?` |
 | `bot.restarted` | `ok` |
@@ -324,7 +324,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `tool.end` | `tool_id`, `name`, `ok`, `ms`, `error?`, `error_cut?` |
 | `tool.shot` | `tool_id`, `mime`, `data_base64` |
 | `tool.start` | `tool_id`, `name`, `detail`, `dag?`, `action?`, `label?`, `bot_ask?` |
-| `turn.end` | `outcome`, `error?`, `quiet?`, `suggestion?`, `bg_waiting?` |
+| `turn.end` | `outcome`, `answer_id?`, `error?`, `quiet?`, `suggestion?`, `bg_waiting?` |
 | `turn.start` | none |
 | `voice.stt.error` | `stream_id`, `message` |
 | `voice.stt.final` | `stream_id`, `transcript`, `provider` |

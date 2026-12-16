@@ -25,7 +25,8 @@ async function scene(page: Page, names = NAMES) {
     { event: "tool.end", tool_id: `s${i}`, name: "skill_view", ok: true, ms: 10 },
   ]), { event: "tool.start", tool_id: "run", name: "terminal", detail: "pnpm test", label: "Checking tests" }]);
   const act = page.locator("[data-testid=activity][data-state=live]");
-  await expect(act.getByTestId("activity-text")).toHaveText("Working");
+  await expect(act.getByTestId("activity-text")).toHaveText("Checking tests");
+  await expect(act.getByTestId("activity-toggle")).not.toContainText("pnpm test");
   await page.getByTestId("timeline").evaluate((el) => { el.scrollTop = el.scrollHeight; });
   // Let the chat's initial stick-to-bottom / font layout settle before starting pointer-transfer assertions.
   await page.waitForTimeout(200);
@@ -48,7 +49,7 @@ test("one count, lazy real descriptions, hover transfer, cache, finished line an
   const act = await scene(page);
   const pill = act.getByTestId("activity-skills");
   await expect(pill).toHaveText("Skills 3");
-  await expect(act.getByTestId("activity-toggle")).toHaveText(/^Working\d+s$/);
+  await expect(act.getByTestId("activity-toggle")).toHaveText(/^Checking tests\d+s$/);
   await expect(act.locator("button button")).toHaveCount(0);
   await expect(page.locator(".row-activity.live-line .ui-ring")).toHaveCount(1);
   await expect(act.locator(".ui-spin")).toHaveCount(0);
@@ -74,6 +75,12 @@ test("one count, lazy real descriptions, hover transfer, cache, finished line an
   const done = page.locator("[data-testid=activity][data-state=done]").last();
   await expect(done.getByTestId("activity-skills")).toHaveText("Skills 3");
   await done.getByTestId("activity-toggle").click();
+  await expect(done.getByTestId("activity-group")).toHaveAttribute("aria-expanded", "true");
+  await expect(done.getByTestId("activity-group-steps").locator("code")).toHaveText(NAMES);
+  await done.getByTestId("activity-group").press("Space");
+  await expect(done.getByTestId("activity-group")).toHaveAttribute("aria-expanded", "false");
+  await expect(done.getByTestId("activity-group-steps")).toHaveCount(0);
+  await done.getByTestId("activity-group").press("Enter");
   await expect(done.getByTestId("activity-group-steps").locator("code")).toHaveText(NAMES);
   await done.getByTestId("activity-skills").click();
   await expect(page.getByTestId("activity-skills-list")).toBeVisible();

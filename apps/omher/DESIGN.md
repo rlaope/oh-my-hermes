@@ -311,6 +311,10 @@ Every interactive primitive uses semantic tokens and implements default, hover, 
 
 ## Motion & Interaction
 
+- **Bot chat activity.** While the bot works, connect up to two recent actions to the current line. Related calls share one label. Parallel agents share a disclosure while healthy, with up to three small marks. Keep blocked, failed, quiet and unfinished background workers visible. A soft 3.2s sweep changes only the current text from `--muted` to `--ink`. It stops on a request, a stall, completion, forced colors or reduced motion.
+- **Finished work.** Place the disclosure directly beneath its own answer. Use a verified action title for a coherent run and a localized work log label otherwise. Keep normal step counts out of the summary. Preserve failure counts and a direct jump to the first failure. One hairline connects 13px tool rows with 12px monospace previews and trailing times. Rotate only the activated arrow and keep click targets at least 24px tall.
+- **Command approval.** Keep the question, supplied description, command and optional directory together. Show a single amber attention mark and preserve explicit risk warnings. Make each offered choice a full-width, neutral 44px row with a number key, inset divider, hover fill and keyboard outline. Keep denial first. Shortcuts apply only while the card has focus. Fold accepted command receipts into the completed answer’s log when the turn is known. Keep denied and expired requests visible.
+
 - **Named profiles (`tokens.css`):**
   - `--ease-snappy: cubic-bezier(0.05, 0.9, 0.1, 1)` — fast initial response, crisp deceleration (row focus, pane switches, split FLIP).
   - `--ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1)` — drawer/panel reveals.

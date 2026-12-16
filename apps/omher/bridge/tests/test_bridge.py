@@ -460,11 +460,13 @@ class BotsAndChat(BridgeCase):
             await s.req("chat.open", bot="kami")
             c = env.clients["kami"]
             c.push("approval.request", {"prompt_id": "ap1", "kind": "approval", "execution_generation": 5,
-                                        "command": "rm -rf /tmp/x", "description": "Delete files", "choices": ["once", "deny"]})
+                                        "command": "rm -rf /tmp/x", "description": "Delete files",
+                                        "cwd": "/tmp/project", "choices": ["once", "deny"]})
             c.push("clarify.request", {"prompt_id": "cl1", "kind": "clarify", "execution_generation": 5,
                                        "question": "Which one?", "choices": ["a", "b"]})
             await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
             ap = [e for e in s.events if e["event"] == "approval.request"][0]
+            self.assertEqual(ap["cwd"], "/tmp/project")
             self.assertEqual((ap["bot"], ap["request_id"], ap["command"], ap["title"], ap["choices"]),
                              ("kami", "ap1", "rm -rf /tmp/x", "Delete files", ["once", "deny"]))
             cl = [e for e in s.events if e["event"] == "clarify.request"][0]
@@ -480,6 +482,23 @@ class BotsAndChat(BridgeCase):
             self.assertEqual(c.find("session.interrupt")[0]["session_id"], MAIN_RUNTIME)
             bad = await s.req("approval.respond", bot="kami", request_id="ap1", choice="maybe")
             self.assertEqual(bad["error"]["code"], "bad_request")
+
+    async def test_approval_masks_a_supplied_folder_and_omits_missing_or_invalid_folders(self):
+        async with Env() as env:
+            s = await self.open(env)
+            await s.req("chat.open", bot="kami")
+            c = env.clients["kami"]
+            cases = {"valid": {"cwd": "/tmp/my  project/token=sample"}, "missing": {}, "empty": {"cwd": ""},
+                     "blank": {"cwd": " \t\n"}, "invalid": {"cwd": {"path": "/tmp/hidden"}}}
+            for pid, fields in cases.items():
+                c.push("approval.request", {"prompt_id": pid, "kind": "approval", "execution_generation": 5,
+                                            "command": "pwd", **fields})
+            await s.until(lambda ev: sum(e["event"] == "approval.request" for e in ev) == len(cases))
+            asks = {e["request_id"]: e for e in s.events if e["event"] == "approval.request"}
+            self.assertEqual(asks.keys(), cases.keys())
+            self.assertEqual(asks["valid"]["cwd"], "/tmp/my  project/token=••••")
+            for pid in cases.keys() - {"valid"}:
+                self.assertNotIn("cwd", asks[pid], pid)
 
     async def test_set_model_uses_session_mutate_on_the_main_chat(self):
         async with Env() as env:
@@ -977,6 +996,10 @@ class EventMapping(BridgeCase):
         self.assertEqual((len(f["goal"]), len(f["model"])), (ob.SUBAGENT_GOAL, 80))
         t = ob.subagent_fields("subagent.tool", {"subagent_id": "sa-0", "tool_name": "terminal", "text": long})
         self.assertEqual(len(t["step"]), ob.SUBAGENT_STEP)
+        for field in ("tool_preview", "text"):
+            t = ob.subagent_fields("subagent.tool", {"subagent_id": "sa-0", "tool_name": "terminal",
+                                                     field: "echo credential=sample\n  date"})
+            self.assertEqual(t["step"], "echo credential=•••• date")
         c = ob.subagent_fields("subagent.complete", {"subagent_id": "sa-0", "status": "failed", "summary": long,
                                                      "duration_seconds": 12.345, "output_tail": [long]})
         self.assertEqual((c["state"], len(c["summary"]), c["seconds"]), ("failed", ob.SUBAGENT_SUMMARY, 12.3))
@@ -1014,8 +1037,7 @@ class EventMapping(BridgeCase):
             details = [e["detail"] for e in s.events if e["event"] == "tool.start"]
             self.assertEqual(len(details[1]), 160)
 
-    async def test_terminal_comment_is_the_steps_label_and_the_command_stays_its_detail(self):
-        import omher_bridge
+    async def test_terminal_comment_command_and_fallback_are_masked_in_the_step(self):
         key = "password=hunter2"
         async with Env() as env:
             s = await self.open(env)
@@ -1026,15 +1048,42 @@ class EventMapping(BridgeCase):
             c.push("tool.start", {"tool_id": "t2", "name": "terminal", "context": "x", "args": {"command": "ls -la"}})
             c.push("tool.start", {"tool_id": "t3", "name": "terminal", "context": "x", "args": {"command": "#!/bin/sh\nls"}})
             c.push("tool.start", {"tool_id": "t4", "name": "read_file", "context": "x", "args": {"path": "# a.txt"}})
-            await s.until(lambda ev: sum(e["event"] == "tool.start" for e in ev) == 4)
+            c.push("tool.start", {"tool_id": "t5", "name": "terminal", "context": f"env {key}"})
+            await s.until(lambda ev: sum(e["event"] == "tool.start" for e in ev) == 5)
             starts = [e for e in s.events if e["event"] == "tool.start"]
             self.assertEqual(starts[0]["label"], "Checking the environment with password=••••")
             self.assertNotIn("hunter2", starts[0]["label"])
-            # the command itself stays the step's detail, as tool_detail makes it
-            self.assertEqual(starts[0]["detail"], omher_bridge.tool_detail(
-                "terminal", {"command": f"# Checking the environment with {key}\nuname -a && node -v"}, "x"))
+            self.assertEqual(starts[0]["detail"], "# Checking the environment with password=•••• uname -a && node -v")
+            self.assertNotIn("hunter2", json.dumps(starts))
+            self.assertEqual(starts[1]["detail"], "ls -la")
+            self.assertEqual(starts[4]["detail"], "env password=••••")
             for e in starts[1:]:
                 self.assertNotIn("label", e)
+
+    async def test_older_peer_terminal_previews_are_masked_and_bounded_again(self):
+        async with Env() as env:
+            s = await self.open(env)
+            await s.req("hello")
+            link = ob.PeerLink("mac", "Mac", "remote", "")
+            link.threads["kami"] = {"thread-1"}
+            event = {"event": "tool.start", "bot": "kami", "session": "thread-1", "name": "terminal"}
+            await env.bridge._peer_event(link, {
+                **event, "tool_id": "t1", "label": "Run password=hunter2\n" + "x" * 100,
+                "detail": "echo api_key=sample\n" + "y" * 300, "context": "secret=ignored",
+                "args": {"command": "token=ignored"},
+            })
+            await env.bridge._peer_event(link, {**event, "tool_id": "t2", "label": [], "detail": {"bad": "data"}})
+            await s.until(lambda ev: sum(e["event"] == "tool.start" for e in ev) == 2)
+            first, second = [e for e in s.events if e["event"] == "tool.start"]
+            self.assertEqual(first, {**event, "bot": "mac:kami", "tool_id": "t1",
+                                     "label": ("Run password=•••• " + "x" * 100)[:59] + "…",
+                                     "detail": ("echo api_key=•••• " + "y" * 300)[:159] + "…"})
+            self.assertEqual(second, {**event, "bot": "mac:kami", "tool_id": "t2", "detail": ""})
+            await env.bridge._peer_event(link, {"event": "subagent", "bot": "kami", "id": "sa-0",
+                                                "tool": "terminal", "step": "env token=example " + "z" * 200})
+            await s.until(lambda ev: any(e["event"] == "subagent" for e in ev))
+            child = next(e for e in s.events if e["event"] == "subagent")
+            self.assertEqual(child["step"], ("env token=•••• " + "z" * 200)[:119] + "…")
 
     async def test_interrupted_and_error_outcomes(self):
         async with Env() as env:
@@ -2555,6 +2604,16 @@ class ToolDetail(unittest.TestCase):
         import omher_bridge
         self.assertEqual(omher_bridge.tool_detail("terminal", {"command": "date &&\n  sw_vers -productVersion"},
                                                   "date + 1 command"), "date && sw_vers -productVersion")
+
+    def test_terminal_preview_masks_before_clipping_the_command_or_its_fallback(self):
+        # The token would be too short to recognise if the preview were clipped first.
+        prefix = "echo " + "u" * 148 + " "
+        code = prefix + "ghp_" + "X" * 36
+        for args, context in (({"command": code}, "ignored"), ({}, code), ({"command": " "}, code)):
+            self.assertEqual(ob.tool_detail("terminal", args, context), prefix + "••••")
+        self.assertEqual(ob.tool_detail("terminal", {}, "env pass\x1b[31mword=sample\x1b[0m\n  date"),
+                         "env password=•••• date")
+        self.assertEqual(ob.tool_detail("terminal", {"command": "echo ghp_XXXX\n" + "X" * 32}, ""), "echo ••••")
 
     def test_path_url_query_and_helper_goal(self):
         import omher_bridge

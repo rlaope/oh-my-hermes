@@ -1,34 +1,166 @@
-import { answerSoFar, turnHasActivity, type TimelineItem, type Turn } from "../../state/store";
+import { answerSoFar, terminalPreview, turnHasActivity, type ActivityItem, type ApprovalItem, type ReceiptItem, type TimelineItem, type Turn } from "../../state/store";
 
-/** Reorders each turn's activity row directly after its own interim `progress` notes so the live
- *  "Working · elapsed · skills" line (and any active subagents card) follows underneath the latest
- *  interim progress note rather than staying pinned above them. Turns without progress notes keep
- *  their exact original order (and return the input reference unchanged). */
-export function orderTimeline(items: TimelineItem[]): TimelineItem[] {
+/** Keep live work under its progress notes. In Bot Chat and threads a finished log belongs to its
+ *  exact answer, even across a steer, a command result or a resolved card. Only the view moves it:
+ *  ask ownership, answer insertion and history merging still use the original chronological rows. */
+export function orderTimeline(items: TimelineItem[], botChat = true): TimelineItem[] {
+  // A resumed run's previous decisions are inert. Keep the live line next to its pending card.
+  if (botChat && items.some((i) => i.kind === "activity" && i.turn.resumed?.receipts.length)) {
+    items = items.flatMap((i) => i.kind === "activity" && i.turn.resumed?.receipts.length ? [...i.turn.resumed.receipts, i] : [i]);
+  }
   let out: TimelineItem[] | undefined;
   for (let i = 0; i < items.length; i++) {
     const cur = items[i]!;
     if (cur.kind !== "activity") continue;
-    const turnId = cur.id;
-    let lastProg = -1;
+    const answer = botChat && cur.turn.outcome === "done" ? cur.turn.answerId : undefined;
+    let target = i;
+    let notes = true;
     for (let j = i + 1; j < items.length; j++) {
       const nxt = items[j]!;
-      if (nxt.kind === "progress" && nxt.turnId === turnId) {
-        lastProg = j;
-      } else if (nxt.kind === "assistant" || nxt.kind === "user" || nxt.kind === "activity") {
+      if (nxt.kind === "activity") break;
+      if (nxt.kind === "assistant" && !nxt.command && nxt.id === answer) {
+        target = j;
         break;
       }
+      if (nxt.kind === "assistant" || nxt.kind === "user") {
+        if (!answer) break;
+        notes = false;
+      }
+      if (notes && nxt.kind === "progress" && nxt.turnId === cur.id) target = j;
     }
-    if (lastProg > i) {
+    if (target > i) {
       // Each affected range ends before the next activity. Shift only that range once, without
       // splicing the rest of a long history twice for every turn that has a progress note.
       out ??= items.slice();
-      for (let k = i; k < lastProg; k++) out[k] = items[k + 1];
-      out[lastProg] = cur;
-      i = lastProg;
+      for (let k = i; k < target; k++) out[k] = items[k + 1];
+      out[target] = cur;
+      i = target;
     }
   }
-  return out ?? items;
+  return botChat ? withSavedWork(out ?? items) : out ?? items;
+}
+
+/** Preserve the transcript's order, using each richer observed row at most once. A live-only
+ *  step (e.g. an unrecorded tool) must survive even when the transcript window is shorter. */
+function mergeWork<T>(saved: T[], observed: T[], key: (item: T) => string, identity?: (item: T) => string | undefined): T[] {
+  if (!observed.length) return saved;
+  if (!saved.length) return observed;
+  const used = new Set<T>();
+  const exact = new Map<T, T>();
+  if (identity) {
+    // Reserve exact decisions first. A missing caption is normal for a denial. Two different
+    // receipt digests must never match even when their command previews happen to be identical.
+    const byId = new Map(observed.map((row) => [identity(row), row]));
+    for (const row of saved) {
+      const id = identity(row);
+      const seen = id && byId.get(id);
+      if (!seen || used.has(seen)) continue;
+      exact.set(row, seen);
+      used.add(seen);
+    }
+  }
+  const matches = new Map<string, T[]>();
+  for (let i = observed.length - 1; i >= 0; i--) {
+    if (used.has(observed[i])) continue;
+    const id = key(observed[i]);
+    const group = matches.get(id) ?? [];
+    group.push(observed[i]);
+    matches.set(id, group);
+  }
+  const merged = saved.map((row) => {
+    if (exact.has(row)) return exact.get(row)!;
+    const group = matches.get(key(row));
+    if (!group?.length) return row;
+    let index = group.length - 1;
+    if (identity?.(row)) while (index >= 0 && identity(group[index])) index--;
+    if (index < 0) return row;
+    const [seen] = group.splice(index, 1);
+    used.add(seen);
+    return seen;
+  });
+  for (const row of observed) if (!used.has(row)) merged.push(row);
+  return merged.length === observed.length && merged.every((row, i) => row === observed[i]) ? observed : merged;
+}
+
+/** A read can overlap live events. A retained partial turn gets the missing steps and receipts
+ *  of that exact reply. Historical rows never enter the live event or prompt queues. */
+function withSavedWork(items: TimelineItem[]): TimelineItem[] {
+  if (!items.some((i) => i.kind === "assistant" && i.workLog)) return items;
+  const turns = new Map<string, ActivityItem>();
+  const decisions = new Map<string, (ApprovalItem | ReceiptItem)[]>();
+  for (const i of items) {
+    if (i.kind === "activity" && i.turn.answerId) turns.set(i.turn.answerId, i);
+    if ((i.kind === "receipt" || i.kind === "approval" && i.resolved && !i.expired && !i.plan && !i.subagent) && i.turnId) {
+      const group = decisions.get(i.turnId) ?? [];
+      group.push(i);
+      decisions.set(i.turnId, group);
+    }
+  }
+  const replaced = new Set<TimelineItem>();
+  const blocks = new Map<TimelineItem, TimelineItem[]>();
+  for (const item of items) {
+    if (item.kind !== "assistant" || !item.workLog) continue;
+    const seen = turns.get(item.id);
+    if (seen && seen.turn.outcome !== "done") continue;
+    const log = item.workLog.find((r) => r.kind === "activity");
+    const saved = item.workLog.filter((r) => r.kind === "receipt");
+    const id = seen?.id ?? log?.id ?? saved[0]?.turnId;
+    const observed = decisions.get(id) ?? [];
+    // A caption may have become available only after the resumed command completed.
+    const confirmed = new Set(saved.flatMap((r) => r.receiptKey && r.command ? [r.receiptKey] : []));
+    const receipts = mergeWork<ApprovalItem | ReceiptItem>(
+      saved.map((r) => r.turnId === id ? r : { ...r, turnId: id }),
+      observed.filter((r) => !(r.kind === "receipt" && !r.command && r.receiptKey && confirmed.has(r.receiptKey))),
+      (r) => r.resolved + ":" + terminalPreview(r.command, 160), (r) => r.receiptKey,
+    );
+    for (const row of observed) replaced.add(row);
+    // Keep the answer and its disclosure adjacent even when a denial stays visible.
+    const block: TimelineItem[] = [...receipts, item];
+    if (seen) {
+      replaced.add(seen);
+      const steps = mergeWork(log?.turn.steps ?? [], seen.turn.steps, (s) => s.name + ":" + terminalPreview(s.detail, 160));
+      block.push(steps === seen.turn.steps ? seen : { ...seen, turn: { ...seen.turn, steps } });
+    } else if (log) block.push(log);
+    blocks.set(item, block);
+  }
+  const out: TimelineItem[] = [];
+  for (const item of items) {
+    const block = blocks.get(item);
+    if (block) out.push(...block);
+    else if (!replaced.has(item)) out.push(item);
+  }
+  return out;
+}
+
+/** A log still carries its start time. Use the answer's date for the pair so a long run cannot
+ *  insert yesterday's divider below today's answer or repeat a quiet-gap label on the next row. */
+export function isAnswerLog(items: TimelineItem[], at: number): boolean {
+  const row = items[at];
+  const prev = items[at - 1];
+  return row?.kind === "activity" && row.turn.outcome === "done" &&
+    prev?.kind === "assistant" && !prev.command && prev.id === row.turn.answerId;
+}
+
+/** Put accepted command receipts inside their own finished log. A decision
+ *  still awaiting an answer, a denial or a missing answer stays in the chat.
+ *  Filtering is view-only, so the store retains the original command and order. */
+export function foldApprovalReceipts(items: TimelineItem[]) {
+  const receipts = new Map<string, (ApprovalItem | ReceiptItem)[]>();
+  if (!items.some((it) => it.kind === "receipt" || it.kind === "approval" && it.resolved && it.turnId)) return { items, receipts };
+  const logs = new Set<string>();
+  items.forEach((it, i) => {
+    if (it.kind === "activity" && it.turn.steps.length && isAnswerLog(items, i)) logs.add(it.turn.id);
+  });
+  const visible = items.filter((it) => {
+    if (it.kind !== "approval" && it.kind !== "receipt") return true;
+    if (!it.resolved || it.resolved === "deny" || !it.turnId || !logs.has(it.turnId)) return true;
+    if (it.kind === "approval" && (it.expired || it.plan || it.subagent || !it.command?.trim())) return true;
+    const group = receipts.get(it.turnId) ?? [];
+    group.push(it);
+    receipts.set(it.turnId, group);
+    return false;
+  });
+  return { items: receipts.size ? visible : items, receipts };
 }
 
 /** Whether an interim `progress` note renders the bot's avatar: never while the turn has a live
@@ -49,10 +181,16 @@ export function progressShowsFace(
     if (p.kind === "progress" && p.turnId === it.turnId) return false;
     if (p.kind === "user") break;
   }
+  let crossedUser = false;
   for (let k = index + 1; k < items.length; k++) {
     const n = items[k]!;
-    if (n.kind === "assistant" && !n.command) return false;
-    if (n.kind === "user") break;
+    if (n.kind === "user") crossedUser = true;
+    if (n.kind === "assistant" && !n.command && !crossedUser) return false;
+    if (n.kind === "activity") {
+      if (n.id !== it.turnId) break;
+      // Across a steer, only this turn's own answer can suppress the progress note's face.
+      if (isAnswerLog(items, k)) return false;
+    }
   }
   return true;
 }

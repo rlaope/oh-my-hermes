@@ -83,16 +83,20 @@ test("the pill sits on a band of the page's colour: no line of a long open log s
   await page.getByTestId("composer").fill("run every check");
   await page.getByTestId("composer").press("Enter");
   await expect(page.getByTestId("stop")).toBeVisible();
-  // a long turn: 30 steps, some failed, then a long answer, so the log is more than a screen above the bottom
+  // A later long reply puts the first answer's log more than a screen above the bottom.
   const events: Record<string, unknown>[] = [];
   for (let i = 0; i < 30; i++) {
     events.push({ event: "tool.start", bot: "kami", tool_id: `lg${i}`, name: "terminal", detail: `node checks/check-${i}.mjs --all --verbose` });
     events.push({ event: "tool.end", bot: "kami", tool_id: `lg${i}`, name: "terminal", ...(i % 7 === 3 ? { ok: false, error: "exit 1: check failed" } : { ok: true }) });
   }
-  events.push({ event: "message", bot: "kami", id: "lg-answer", text: LONG }, { event: "turn.end", bot: "kami", outcome: "done" });
+  events.push(
+    { event: "message", bot: "kami", id: "lg-answer", text: "Some checks failed." },
+    { event: "turn.end", bot: "kami", outcome: "done" },
+    { event: "message", bot: "kami", id: "lg-follow-up", text: LONG },
+  );
   await mock("mock.emit", { events });
   await expect(tl(page).getByText("Paragraph 40:")).toBeVisible();
-  const act = tl(page).getByTestId("activity").last();
+  const act = tl(page).locator(".row-activity.after-answer").getByTestId("activity").last();
   await act.getByTestId("activity-toggle").click();
   // Activity folds consecutive commands into groups. Open their raw rows so the long-log overlap scene still
   // places a real command row behind the jump control rather than testing the short grouped view.

@@ -1767,7 +1767,8 @@ class DocPins(unittest.TestCase):
         # mode/consent card, bounded chat.send voice metadata, never /api/audio/voice-config).
         # 100: rule 100 (read-only process.list count `bg_waiting` for running notify/watch background processes; never
         # commands/output/PIDs/ids or process.kill/stop; waiting state suppresses done check).
-        self.assertTrue(6 <= len(rules) <= 100, len(rules))
+        # 101: restore completed work from the owned transcript and show acknowledged decisions as inert receipts.
+        self.assertTrue(6 <= len(rules) <= 101, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -9649,7 +9650,8 @@ class NextPromptIsRule96(unittest.TestCase):
         self.assertIn("finally:\n", complete)
         done = complete.split("else:\n", complete.count("else:\n"))[-1]
         self.assertIn("if np is not None and (not quiet) and (not p.get('partial')) and (not p.get('paused')):", done)
-        self.assertIn("await self._end_turn(conn, 'done', chat=chat, quiet=quiet, suggestion=suggestion)", done)
+        self.assertIn("await self._end_turn(conn, 'done', chat=chat, quiet=quiet, suggestion=suggestion, "
+                      "answer_id=turn.get('final_assistant_row_id'))", done)
         for ended in ("await self._end_turn(conn, 'interrupted', chat=chat)",):
             self.assertIn(ended, complete)
         self.assertIn('fields["suggestion"] = suggestion', self.src)
@@ -9855,6 +9857,44 @@ class RealtimeVoiceIsRule99(unittest.TestCase):
         self.assertIn('document.addEventListener("visibilitychange", onVis);', call)
         self.assertIn('window.addEventListener("pagehide", onHide);', call)
         self.assertIn('allowVoice("call", bot.name);', call)
+
+
+class WorkLogHistoryIsRule101(unittest.TestCase):
+    def test_history_is_scoped_to_bot_chat_and_threads_and_cannot_act(self) -> None:
+        self.assertIn("101. A bot's main chat and omher threads", DOC.read_text(encoding="utf-8"))
+        src, _, fns = _bridge_ast()
+        self.assertIn('APPROVAL_HISTORY = "approval-history.json"', src)
+        self.assertIn("APPROVAL_HISTORY_MAX = 2048", src)
+        self.assertIn("WORK_LOG_STEPS = 500", src)
+        for name in ("op_chat_open", "op_thread_open"):
+            self.assertIn("work_receipts=receipts", ast.unparse(fns[name]))
+            self.assertIn("_resumed_work(snap, receipts) if running else {}", ast.unparse(fns[name]))
+        for name in ("_work_step", "_work_steps", "_attach_work_logs", "_work_approvals", "_chat_receipts", "_resumed_work"):
+            body = ast.unparse(fns[name])
+            for forbidden in ("approval.respond", "prompt.submit", "_call(", "request_id", "execution_generation"):
+                self.assertNotIn(forbidden, body)
+
+    def test_live_progress_never_replays_an_action_or_an_approval(self) -> None:
+        _, _, fns = _bridge_ast()
+        self.assertIn("active_work", DOC.read_text(encoding="utf-8"))
+        projection = ast.unparse(fns["_resumed_work"])
+        for required in ("_started_admission(snap)", "_work_steps(", "_work_approvals(", "browser_label("):
+            self.assertIn(required, projection)
+        for method in ("op_folder_resume", "_folder_resume", "op_her_open"):
+            self.assertNotIn("_resumed_work(", ast.unparse(fns[method]))
+
+    def test_receipts_require_a_confirmed_choice_and_never_store_command_text(self) -> None:
+        _, _, fns = _bridge_ast()
+        answer = ast.unparse(fns["op_approval_respond"])
+        self.assertLess(answer.index("await self._call("), answer.index("_update_approvals"))
+        self.assertIn("result.get('status') == 'resolved'", answer)
+        self.assertIn("result.get('prompt_id') == rid", answer)
+        self.assertIn("_work_hash(_terminal_preview(", ast.unparse(fns["_work_receipt"]))
+        writer = ast.unparse(fns["_update_approvals"])
+        for required in ("_folder_chats_locked", "_write_new", "os.replace", "_valid_receipt"):
+            self.assertIn(required, writer)
+        for name in ("op_thread_remove", "op_bots_delete"):
+            self.assertIn("_update_approvals", ast.unparse(fns[name]))
 
 
 class BackgroundWaitingIsRule100(unittest.TestCase):

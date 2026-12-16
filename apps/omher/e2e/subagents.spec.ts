@@ -32,6 +32,18 @@ async function send(page: Page, text: string) {
   await page.keyboard.press("Enter");
 }
 
+/** A parent can finish while the children still run. Open its log so the card stays available
+ *  for inspection when the last child returns. */
+async function openLog(page: Page) {
+  const log = page.getByTestId("activity").last();
+  await expect(log).toHaveAttribute("data-state", "done");
+  const toggle = log.getByTestId("activity-toggle");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  return log.getByTestId("fanout-card");
+}
+
 test.beforeEach(async () => {
   await mock("mock.reset");
 });
@@ -59,7 +71,9 @@ test("/delegate: one card, one row per subagent, live then done after the turn e
   await expect(rows.nth(0)).toHaveAttribute("data-state", "done");
   await expect(rows.nth(0).getByTestId("subagent-line")).toHaveText("The Codex pack is current (12 skills).");
   await expect(card.getByTestId("fanout-summary")).toHaveText(/ · 1 of 2 done · /);
-  // both done: the card folds to its summary
+  // When both finish the card moves into the collapsed log under the parent's answer.
+  await expect(card).toHaveCount(0);
+  await openLog(page);
   await expect(card).toHaveAttribute("data-state", "done");
   await expect(card.getByTestId("fanout-summary")).toHaveText(/^Ran 2 subagents · \d+s$/);
   await expect(rows.nth(1).getByTestId("subagent-line")).toHaveText("All 6 probes pass on the branch.");
@@ -111,16 +125,38 @@ test("eight subagents: failed, queued and running stay open, the five done fold 
   await expect(rows.nth(0).getByTestId("subagent-goal")).not.toHaveAttribute("title", /.+/);
 });
 
-test("two subagents are never folded", async ({ page }) => {
-  await send(page, "/delegate two lookups");
+test("a live pair shares one disclosure and keeps the opened card when both finish", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  const bot = "kami";
+  const pair = (state: string) => [0, 1].map((index) => ({
+    bot, event: "subagent", id: "child-" + index, index, count: 2, delegation: "pair", goal: "Check " + index, state,
+  }));
+  await mock("mock.emit", { events: [
+    { bot, event: "turn.start" },
+    { bot, event: "tool.start", tool_id: "delegate-pair", name: "delegate_task", detail: "Check both" },
+    ...pair("running"),
+  ] });
+  const toggle = page.getByTestId("activity-agents");
   const card = page.getByTestId("fanout-card");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(card).toHaveCount(0);
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(card.getByTestId("subagent-row")).toHaveCount(2);
   await expect(card.getByTestId("fanout-more")).toHaveCount(0);
+  await mock("mock.emit", { events: [
+    ...pair("done"),
+    { bot, event: "tool.end", tool_id: "delegate-pair", name: "delegate_task", ok: true, ms: 30 },
+    { bot, event: "message", id: "pair-result", text: "Checks passed." },
+    { bot, event: "turn.end", outcome: "done" },
+  ] });
+  await expect(page.locator(".row-activity.after-answer").getByTestId("fanout-card")).toHaveAttribute("data-state", "done");
 });
 
 test("the card's link names the plan as Plans does and opens that run there", async ({ page }) => {
   await send(page, "/delegate two lookups");
-  const open = page.getByTestId("fanout-card").getByTestId("fanout-open");
+  const open = (await openLog(page)).getByTestId("fanout-open");
   // the plan's title, the one its header in Plans shows; the run's short name stays in the tooltip
   await expect(open).toHaveText("Codex coexistence (live)");
   await expect(open).toHaveAttribute("title", "Open plan codex-coexist-live");
@@ -136,12 +172,12 @@ test("the card's link names the plan as Plans does and opens that run there", as
   await expect(page.getByTestId("run-graph-box")).toHaveAttribute("data-run", LIVE);
 });
 
-test("with Plans open beside it at 1280, the card shows its summary, its time and both goals whole; a short turn reads <1s", async ({ page }) => {
+test("with Plans open at 1280, the localized work log shows its summary, time and both goals whole", async ({ page }) => {
   for (const lang of ["en", "ko"]) {
     await mock("mock.reset");
     await page.addInitScript((l) => localStorage.setItem("omher.lang", l), lang);
     await send(page, "/delegate two lookups");
-    const card = page.getByTestId("fanout-card");
+    const card = await openLog(page);
     await expect(card).toHaveAttribute("data-state", "done");
     // the fan-out opened Plans: the chat column is narrow
     await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
@@ -153,10 +189,8 @@ test("with Plans open beside it at 1280, the card shows its summary, its time an
     );
     expect(cut, lang).toEqual([]);
     await expect(card.getByTestId("fanout-summary")).toHaveText(lang === "en" ? /^Ran 2 subagents · \d+s$/ : /^서브에이전트 2개 실행함 · \d+초$/);
-    // the parent's turn took under a second: never "0s"
     const worked = page.getByTestId("activity").last().getByTestId("activity-text");
-    await expect(worked).toHaveText(lang === "en" ? /^Worked for (<1s|\d+s) · 2 steps$/ : /^(1초 미만|\d+초) 동안 작업 · 2단계$/);
-    await expect(worked).not.toHaveText(/(^|\D)0s|(^|\D)0초/);
+    await expect(worked).toHaveText(lang === "en" ? "Work log" : "작업 내역");
   }
 });
 
@@ -165,11 +199,10 @@ test("the words say subagents, never helpers, in every language", async ({ page 
     await mock("mock.reset");
     await page.addInitScript((l) => localStorage.setItem("omher.lang", l), lang);
     await send(page, "/delegate two lookups");
-    const card = page.getByTestId("fanout-card");
+    const card = await openLog(page);
     await expect(card).toHaveAttribute("data-state", "done");
     await expect(card.getByTestId("fanout-summary")).toContainText(word);
     const act = page.getByTestId("activity").last();
-    await act.getByTestId("activity-toggle").click();
     await expect(act.getByTestId("activity-dag").first()).toContainText(word);
     for (const bad of ["helper", "도우미", "ヘルパー", "助手"]) await expect(page.getByTestId("timeline")).not.toContainText(bad);
   }
@@ -180,7 +213,7 @@ test("dark and light: the card has no fill and 8px corners, its titles are reada
     await mock("mock.reset");
     await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
     await send(page, "/delegate two lookups");
-    const card = page.getByTestId("fanout-card");
+    const card = await openLog(page);
     await expect(card).toHaveAttribute("data-state", "done");
     const st = await card.evaluate((e) => {
       const cs = getComputedStyle(e);
@@ -198,7 +231,8 @@ test("the chat stays at the bottom as the panel opens and the card grows after i
     localStorage.removeItem("omher.resume");
   });
   await send(page, "/delegate two lookups");
-  const card = page.getByTestId("fanout-card");
+  const card = await openLog(page);
+  await page.getByTestId("timeline").press("End");
   await expect(card).toHaveAttribute("data-state", "done");
   await page.waitForTimeout(300);
   const gap = () => page.getByTestId("timeline").evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
@@ -221,13 +255,15 @@ test("the chat stays at the bottom as the panel opens and the card grows after i
   await page.getByTestId("timeline").hover();
   await page.mouse.wheel(0, -500);
   await expect.poll(gap).toBeGreaterThan(300);
-  await expect(page.getByTestId("fanout-card").last()).toHaveAttribute("data-state", "done");
-  expect(await gap()).toBeGreaterThan(300);
+  const top = () => page.getByTestId("timeline").evaluate((el) => el.scrollTop);
+  const before = await top();
+  await expect(page.getByTestId("fanout-card")).toHaveCount(1);
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(2);
 });
 
 test("a row says its step in words, has its own last-heard time and a bar segment; the raw step opens", async ({ page }) => {
   await send(page, "/delegate two lookups");
-  const card = page.getByTestId("fanout-card");
+  const card = await openLog(page);
   const rows = card.getByTestId("subagent-row");
   await expect(rows).toHaveCount(2);
   // the step in plain words, the raw command kept for the opened row
@@ -269,6 +305,7 @@ test("a subagent nothing moved for minutes reads 'no news', still and dashed; th
   });
   const card = page.getByTestId("fanout-card");
   const row = card.getByTestId("subagent-row").first();
+  await page.getByTestId("activity-agents").click();
   await expect(row).toHaveAttribute("data-state", "running");
   await expect(row.getByTestId("subagent-doing")).toHaveText("Checking the e2e test");
   await expect(row.locator(".ui-ring")).toHaveCount(1);
@@ -287,7 +324,7 @@ test("a subagent nothing moved for minutes reads 'no news', still and dashed; th
 test("reduced motion: no light sweep, shimmer or ring on the card", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await send(page, "/delegate two lookups");
-  const card = page.getByTestId("fanout-card");
+  const card = await openLog(page);
   const row = card.getByTestId("subagent-row").nth(1);
   await expect(row).toHaveAttribute("data-state", "running");
   const moving = await card.evaluate((c) => {

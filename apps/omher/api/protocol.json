@@ -35,6 +35,10 @@
           "optional": true,
           "type": "string"
         },
+        "receipt_key": {
+          "optional": true,
+          "type": "string"
+        },
         "request_id": {
           "optional": false,
           "type": "string"
@@ -1223,6 +1227,10 @@
     },
     "turn.end": {
       "fields": {
+        "answer_id": {
+          "optional": true,
+          "type": "string"
+        },
         "bg_waiting": {
           "optional": true,
           "type": "number"

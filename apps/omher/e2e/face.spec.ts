@@ -150,14 +150,15 @@ test("a bot's face stays put from send to answer: typing, a recalled-memories st
   const left = await expectSteadyFace(page);
   expect(Math.abs(left - column)).toBeLessThan(0.75);
 
-  // done: as before, the collapsed summary line, then the answer with the face beside it, no ring left
+  // Done: the answer carries the face and the collapsed log follows it, without a ring.
   await emit(
     { event: "message", bot: "kami", id: "fb-a1", text: "The idle timeout on the upstream pool is shorter than the gateway's." },
     { event: "turn.end", bot: "kami", outcome: "done" },
   );
   const act = tl.getByTestId("activity").last();
   await expect(act).toHaveAttribute("data-state", "done");
-  await expect(act.getByTestId("activity-text")).toHaveText(/^Worked for \d+s · 1 step$/);
+  await expect(act.getByTestId("activity-text")).toHaveText("Work log");
+  await expect(tl.locator(".row-assistant + .row-activity.after-answer")).toHaveCount(1);
   const answer = tl.getByTestId("bubble-bot").last();
   await expect(answer).toContainText("idle timeout");
   await expect(answer.locator("img.msg-face:not(.blank)")).toBeVisible();
