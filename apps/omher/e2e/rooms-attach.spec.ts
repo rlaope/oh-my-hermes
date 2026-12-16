@@ -84,6 +84,98 @@ test("pasting a file into a room's box stages it like a drop", async ({ page }) 
   await expect(chip).toContainText("pasted.txt");
 });
 
+for (const scenario of ["first, uploaded", "first, uploading", "reply, uploading", "reply, untouched"] as const) {
+  test(`a rejected room send restores only an untouched draft (${scenario})`, async ({ page }) => {
+    const reply = scenario.startsWith("reply");
+    const untouched = scenario.endsWith("untouched");
+    const holdUpload = scenario.endsWith("uploading");
+    const sends: Record<string, unknown>[] = [];
+    const receipts = new Map<string, unknown>();
+    let room = "room-drop";
+    let refuse: (() => void) | undefined;
+    let releaseUpload: (() => void) | undefined;
+    await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+      const server = ws.connectToServer();
+      const uploads = new Map<string, string>();
+      let createId: string | undefined;
+      ws.onMessage((raw) => {
+        const msg = JSON.parse(String(raw));
+        if (msg.op === "rooms.create") createId = msg.id;
+        if (msg.op === "rooms.attachUpload") uploads.set(msg.id, msg.name);
+        if (msg.op === "rooms.send") {
+          sends.push(msg);
+          if (sends.length === 1) {
+            refuse = () => ws.send(JSON.stringify({ id: msg.id, ok: true, result: { accepted: false, driver_started: false } }));
+            return;
+          }
+        }
+        server.send(raw);
+      });
+      server.onMessage((raw) => {
+        const msg = JSON.parse(String(raw));
+        if (createId && msg.id === createId) room = msg.result.room_id;
+        const name = uploads.get(msg.id);
+        if (name) receipts.set(name, msg.result);
+        if (name === "new.txt" && holdUpload) releaseUpload = () => ws.send(raw);
+        else ws.send(raw);
+      });
+    });
+
+    if (reply) await mock("mock.roomSeed", {
+      room_id: room,
+      events: [{ seq: 1, event_id: "ev-1", sender: "user", profile: "user", kind: "message.user", text: "Earlier message", created_at: 1 }],
+    });
+    await openRoom(page);
+    const input = page.getByTestId("room-msg-input");
+    const send = page.getByTestId("room-send-btn");
+    const staged = page.locator(".rm-att-chip.staged");
+    const banner = page.getByTestId("room-reply-banner");
+    const pick = (name: string) => page.locator(".rm-composer input[type=file]").setInputFiles({
+      name, mimeType: "text/plain", buffer: Buffer.from(name),
+    });
+    if (reply) {
+      await page.getByTestId("room-reply-1").click();
+      await expect(banner).toBeVisible();
+      await pick("old.txt");
+      await expect(staged).toContainText("old.txt");
+    } else {
+      await page.getByTestId("room-new-toggle").click();
+      await page.getByTestId("room-name-input").fill("New Room");
+    }
+    await input.fill("first message");
+    await send.click();
+    await expect.poll(() => !!refuse).toBe(true);
+    expect(sends[0]).toMatchObject({ room_id: room, text: "first message" });
+    if (reply) expect(sends[0]).toMatchObject({ thread_id: "t-1", attachments: [receipts.get("old.txt")] });
+    else expect(room).not.toBe("room-drop");
+    await expect(input).toHaveValue("");
+    await expect(staged).toHaveCount(0);
+    await expect(banner).toHaveCount(0);
+    if (!untouched) {
+      await pick("new.txt");
+      if (holdUpload) await expect.poll(() => !!releaseUpload).toBe(true);
+      else await expect(staged).toContainText("new.txt");
+    }
+    const optimistic = page.getByTestId("room-msg-optimistic");
+    await expect(optimistic).toBeVisible();
+    refuse!();
+    await expect(optimistic).toHaveCount(0);
+    releaseUpload?.();
+    await expect(input).toHaveValue(untouched ? "first message" : "");
+    await expect(staged).toHaveText([untouched ? /old\.txt/ : /new\.txt/]);
+    await expect(banner).toHaveCount(untouched ? 1 : 0);
+    expect(sends).toHaveLength(1);
+    await send.click();
+    await expect.poll(() => sends.length).toBe(2);
+    expect(sends[1]).toMatchObject({
+      room_id: room, text: untouched ? "first message" : "",
+      attachments: [receipts.get(untouched ? "old.txt" : "new.txt")],
+    });
+    if (untouched) expect(sends[1].thread_id).toBe("t-1");
+    else expect(sends[1]).not.toHaveProperty("thread_id");
+  });
+}
+
 test("leaving and returning to a room discards its pending file read without unlocking a newer one", async ({ page }) => {
   await mock("mock.roomSeed", { room_id: "other", name: "Other Room" });
   await openRoom(page);

@@ -3611,7 +3611,7 @@ export interface Actions {
     bot: string,
     roomId: string,
     text: string,
-    opts?: { threadId?: string; attachments?: OpMap["rooms.send"]["params"]["attachments"] },
+    opts?: { threadId?: string; attachments?: OpMap["rooms.send"]["params"]["attachments"]; onRestore?: () => void },
   ): Promise<OpMap["rooms.send"]["result"]>;
   roomsStop(bot: string, roomId: string): Promise<OpMap["rooms.stop"]["result"]>;
   roomsRename(bot: string, roomId: string, name: string): Promise<OpMap["rooms.rename"]["result"]>;
@@ -5738,7 +5738,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(limit !== undefined ? { limit } : {}),
       }),
     roomsSend: async (bot, roomId, text, opts) => {
-      const settle = takeRoomDraft(roomId, text);
+      const settle = takeRoomDraft(roomId, text, opts?.onRestore);
       let accepted = false;
       try {
         const result = await bridge.request("rooms.send", {

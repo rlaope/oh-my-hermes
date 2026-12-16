@@ -9,7 +9,7 @@ import { Markdown } from "../chat/parts/Markdown";
 import { filesFromTransfer, useDropZone } from "../chat/parts/Attach";
 import "../chat/parts/attach.css";
 import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } from "../sidebar/RoomsSection";
-import { getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
+import { cancelRoomDraftRestore, getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
 import { errorLine } from "./kit";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
 import { RoomHistory } from "./RoomHistory";
@@ -802,6 +802,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       const res = await getStore().actions.roomsSend(targetHost, targetRoom, body, {
         ...(targetThread ? { threadId: targetThread } : {}),
         ...(atts.length > 0 ? { attachments: atts } : {}),
+        onRestore: () => {
+          if (sendRef.current !== request) return;
+          setStagedAtts(atts);
+          setReplyTarget(replySnapshot);
+        },
       });
       if (sendRef.current !== request) return;
       if (!res.accepted) throw new Error(t("botmsg.notSent"));
@@ -818,10 +823,6 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
         awaitingSinceRef.current = 0;
         setOptimisticText(null);
         setAwaitingStart(false);
-        if (getDraft(roomDraftKey(targetRoom)).trim() === body) {
-          setStagedAtts((current) => current.length ? current : atts);
-          setReplyTarget((current) => current ?? replySnapshot);
-        }
         setErr(errorLine(e, hostLabel));
       }
     } finally {
@@ -916,6 +917,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
 
   const onFilesPicked = async (files: FileList | File[] | null) => {
     if (!files || files.length === 0 || !hostName || !selectedId || creating || uploadRef.current) return;
+    cancelRoomDraftRestore(selectedId);
     const batch = Symbol();
     uploadRef.current = batch;
     setUploading(true);
@@ -973,9 +975,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     const handle = !user ? memberHandleMap.get(ev.profile || "") || memberHandleMap.get(ev.member_id || "") : undefined;
     const threadId = ev.thread_id && ev.thread_id !== "main" ? ev.thread_id : `t-${ev.seq}`;
     setReplyTarget({ seq: ev.seq, sender: ev.sender, handle, threadId });
-    if (handle) {
-      setMsgDraft((prev) => (prev.trim().startsWith(`@${handle}`) ? prev : `@${handle} ${prev}`));
-    }
+    // A reply without a mention also supersedes a pending send's draft.
+    setMsgDraft((prev) => handle && !prev.trim().startsWith(`@${handle}`) ? `@${handle} ${prev}` : prev);
     composerRef.current?.focus();
   }, [memberHandleMap, setMsgDraft]);
 
