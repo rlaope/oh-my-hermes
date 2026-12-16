@@ -125,8 +125,10 @@ export interface Step {
   commandAt?: number;
   /** A file edit's change, per file (SESSIONS agents), for the step's diff view. */
   diff?: DiffFile[];
-  /** Read back from a record with no later timestamp (a child's session): its length is unknown, none is shown. */
+  /** History timestamps are anchors only. Do not infer elapsed time, error output or live screenshots from them. */
   untimed?: boolean;
+  /** Measured by Hermes, independent of when the app received the events or opened history. */
+  durationMs?: number;
   /** A failed step's reason (rule 57): the end of its result, masked and clipped by the bridge; in memory only.
    *  `errorCut`: earlier text was left out. */
   error?: string;
@@ -924,6 +926,23 @@ export function terminalPreview(value: string, limit: number): string {
 export const stepEnd = (s: Step, ms: unknown, now: number) =>
   typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? Math.min(now, s.startedAt + ms) : now;
 
+/** The bridge reserves zero for an unavailable duration. Reject invalid measurements from old or remote peers. */
+function measuredDuration(ms: unknown) {
+  return typeof ms === "number" && Number.isInteger(ms) && ms > 0 && ms <= 2_147_483_647 ? { durationMs: ms } : {};
+}
+
+function finishedStep(s: Step, ev: EventOf<"tool.end">, now: number): Step {
+  // A pair of events can arrive together. Keep the clock bounded but display the full measured interval.
+  return { ...s, endedAt: stepEnd(s, ev.ms, now), ok: ev.ok, ...(s.workKey ? measuredDuration(ev.ms) : {}) };
+}
+
+/** A subsequent read can supply timing for an exact match whose completion the app missed. */
+export function withSavedDuration(saved: Step, observed: Step): Step {
+  return observed.durationMs === undefined && saved.durationMs !== undefined &&
+    saved.workKey && saved.workKey === observed.workKey && saved.name === observed.name
+    ? { ...observed, durationMs: saved.durationMs } : observed;
+}
+
 /** The live text split for display: when it is the latest tool's text, `code` holds its command or path; a step's
  *  human label (stepStatus) stays whole. */
 export function liveLabel(t: Turn): { verb: string; code?: string } {
@@ -1517,7 +1536,7 @@ function savedSteps(log: WorkLog, at: number): Step[] {
   return log.steps.map((s) => ({
     id: s.id, workKey: s.id, name: s.name, detail: s.name === "terminal" ? terminalPreview(s.detail, 160) : s.detail,
     ...(s.command_at && s.command_at > 0 ? { commandAt: s.command_at } : {}),
-    startedAt: at, endedAt: at, untimed: true,
+    startedAt: at, endedAt: at, untimed: true, ...measuredDuration(s.ms),
     ...(s.label ? { label: terminalPreview(s.label, 60) } : {}),
     ...(s.action ? { action: s.action } : {}),
     ...(typeof s.ok === "boolean" ? { ok: s.ok } : {}),
@@ -1768,7 +1787,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
           if (!match) return s;
           observed.delete(s.id);
           // A completed snapshot can cross a late live start. Never make a confirmed result run again.
-          return match.endedAt !== undefined ? match : { ...s, id: match.id };
+          return match.endedAt !== undefined ? withSavedDuration(s, match) : { ...s, id: match.id };
         });
         return {
           ...t,
@@ -2208,7 +2227,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       return touchChat(state, bot, (c0) => {
         const c = c0.steeredUnread ? consumeSteers({ ...c0, steeredUnread: undefined }, c0.steeredUnread) : c0;
         if (!c.turn && c.earlySteps?.some((s) => s.id === ev.tool_id)) {
-          return { ...c, earlySteps: c.earlySteps.map((s) => s.id === ev.tool_id ? { ...s, endedAt: stepEnd(s, ev.ms, now), ok: ev.ok } : s) };
+          return { ...c, earlySteps: c.earlySteps.map((s) => s.id === ev.tool_id ? finishedStep(s, ev, now) : s) };
         }
         // a teammate card's call that ended in error (rule 59)
         const id = `botask-${ev.tool_id}`;
@@ -2224,9 +2243,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const next = marked(
           patchTurn(c, (t) => ({
             ...t,
-            // Hermes' own duration of the step (`ms`, from its duration_s) before when its end arrived: a parallel batch's
-            // ends arrive together, and each would get the batch's longest time
-            steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: stepEnd(s, ev.ms, now), ok: ev.ok, ...err } : s)),
+            steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...finishedStep(s, ev, now), ...err } : s)),
           })),
         );
         return err.error ? keptErrors(next) : next;

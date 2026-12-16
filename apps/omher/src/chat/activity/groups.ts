@@ -20,6 +20,21 @@ const quiet = (s: Step) => s.endedAt !== undefined && s.ok !== false && !s.stopp
 
 export type Entry = { kind: "step"; step: Step } | { kind: "group"; steps: Step[]; label?: string };
 
+export function stepMs(step: Step, now: number): number | undefined {
+  return step.durationMs ?? (step.untimed ? undefined : (step.endedAt ?? now) - step.startedAt);
+}
+
+/** A partial sum would understate a group's work. Individual rows can still show their own durations. */
+export function groupMs(steps: Step[], now: number): number | undefined {
+  let total = 0;
+  for (const step of steps) {
+    const ms = stepMs(step, now);
+    if (ms === undefined) return;
+    total += ms;
+  }
+  return total;
+}
+
 export interface FileLabel {
   name: string;
   folder?: string;

@@ -1,4 +1,4 @@
-import { answerSoFar, terminalPreview, turnHasActivity, type ActivityItem, type ApprovalItem, type ReceiptItem, type TimelineItem, type Turn } from "../../state/store";
+import { answerSoFar, terminalPreview, turnHasActivity, withSavedDuration, type ActivityItem, type ApprovalItem, type ReceiptItem, type TimelineItem, type Turn } from "../../state/store";
 
 /** Keep live work under its progress notes. In Bot Chat and threads a finished log belongs to its
  *  exact answer, even across a steer, a command result or a resolved card. Only the view moves it:
@@ -43,7 +43,7 @@ export function orderTimeline(items: TimelineItem[], botChat = true): TimelineIt
 /** Preserve the transcript's order, using each richer observed row at most once. A live-only
  *  step (e.g. an unrecorded tool) must survive even when the transcript window is shorter. */
 function mergeWork<T>(saved: T[], observed: T[], key: (item: T) => string, identity: (item: T) => string | undefined,
-  legacyMatch?: (saved: T, observed: T) => T): T[] {
+  legacyMatch?: (saved: T, observed: T) => T, exactMatch?: (saved: T, observed: T) => T): T[] {
   if (!observed.length) return saved;
   if (!saved.length) return observed;
   const used = new Set<T>();
@@ -55,7 +55,7 @@ function mergeWork<T>(saved: T[], observed: T[], key: (item: T) => string, ident
     const id = identity(row);
     const seen = id && byId.get(id);
     if (!seen || used.has(seen)) continue;
-    exact.set(row, seen);
+    exact.set(row, exactMatch ? exactMatch(row, seen) : seen);
     used.add(seen);
   }
   const matches = new Map<string, T[]>();
@@ -122,6 +122,7 @@ function withSavedWork(items: TimelineItem[]): TimelineItem[] {
         (s) => s.name + ":" + terminalPreview(s.detail, 160), (s) => s.workKey,
         // An older peer can lack a key. Never let an ambiguous preview erase a recorded result.
         (saved, live) => saved.ok !== undefined && saved.ok !== live.ok ? saved : live,
+        withSavedDuration,
       );
       block.push(steps === seen.turn.steps ? seen : { ...seen, turn: { ...seen.turn, steps } });
     } else if (log) block.push(log);

@@ -1769,7 +1769,8 @@ class DocPins(unittest.TestCase):
         # commands/output/PIDs/ids or process.kill/stop; waiting state suppresses done check).
         # 101: restore completed work from the owned transcript and show acknowledged decisions as inert receipts.
         # 102: fixed, optional local release metadata reads, independent of the signed omher updater.
-        self.assertTrue(6 <= len(rules) <= 102, len(rules))
+        # 103: bounded, hashed measurements for matched tool completions in Bot Chat and threads.
+        self.assertTrue(6 <= len(rules) <= 103, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -9900,7 +9901,8 @@ class WorkLogHistoryIsRule101(unittest.TestCase):
         self.assertIn("WORK_LOG_STEPS = 500", src)
         for name in ("op_chat_open", "op_thread_open"):
             self.assertIn("work_receipts=receipts", ast.unparse(fns[name]))
-            self.assertIn("_resumed_work(snap, receipts) if running else {}", ast.unparse(fns[name]))
+            self.assertIn("work_timings=timings", ast.unparse(fns[name]))
+            self.assertIn("_resumed_work(snap, receipts, timings) if running else {}", ast.unparse(fns[name]))
         for name in ("_work_step", "_work_steps", "_attach_work_logs", "_work_approvals", "_chat_receipts", "_resumed_work"):
             body = ast.unparse(fns[name])
             for forbidden in ("approval.respond", "prompt.submit", "_call(", "request_id", "execution_generation"):
@@ -9933,10 +9935,34 @@ class WorkLogHistoryIsRule101(unittest.TestCase):
         self.assertIn("result.get('prompt_id') == rid", answer)
         self.assertIn("_work_hash(_terminal_preview(", ast.unparse(fns["_work_receipt"]))
         writer = ast.unparse(fns["_update_approvals"])
-        for required in ("_folder_chats_locked", "_write_new", "os.replace", "_valid_receipt"):
+        for required in ("_folder_chats_locked", "_write_work_file", "_valid_receipt"):
             self.assertIn(required, writer)
         for name in ("op_thread_remove", "op_bots_delete"):
             self.assertIn("_update_approvals", ast.unparse(fns[name]))
+
+
+class ToolDurationHistoryIsRule103(unittest.TestCase):
+    def test_step_timings_are_bounded_observations_with_the_same_local_file_protections(self) -> None:
+        src, _, fns = _bridge_ast()
+        self.assertIn("103. When the bridge observes a `tool.complete`", DOC.read_text(encoding="utf-8"))
+        self.assertIn("~/.omher/tool-durations.json", DOC.read_text(encoding="utf-8"))
+        self.assertIn('TOOL_DURATIONS = "tool-durations.json"', src)
+        self.assertIn("TOOL_DURATIONS_MAX = 4096", src)
+        write = ast.unparse(fns["_write_work_file"])
+        for required in ("_write_new", "os.replace", "MEMORY_FILE_BYTES"):
+            self.assertIn(required, write)
+        for name in ("_update_durations", "_update_approvals"):
+            body = ast.unparse(fns[name])
+            self.assertLess(body.index("_folder_chats_locked"), body.index("_write_work_file"))
+        for name in ("op_thread_remove", "op_bots_delete"):
+            self.assertIn("_update_durations", ast.unparse(fns[name]))
+        event = ast.unparse(fns["_main_event"])
+        self.assertIn("_tool_ms(p.get('duration_s'))", event)
+        self.assertIn("_update_durations", event)
+        for name in ("_update_durations", "_chat_durations", "_read_durations"):
+            body = ast.unparse(fns[name])
+            for forbidden in ("command", "arguments", "approval.respond", "prompt.submit", "request_id"):
+                self.assertNotIn(forbidden, body)
 
 
 class BackgroundWaitingIsRule100(unittest.TestCase):
