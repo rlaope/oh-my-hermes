@@ -170,7 +170,6 @@ export const ja: Record<Key, string> = {
   "resume.paused": "omher の再起動で一時停止",
   "resume.pausedShort": "一時停止",
   "resume.resume": "再開",
-  "resume.clickAnywhere": "どこかをクリックするか Enter で再開",
   "resume.program": "再開で {program} をもう一度起動します",
   "resume.programTip": "このターミナルのプログラムが、omher の再起動後にもう一度起動するよう求めました。再開を押すとそのフォルダーでシェルを開き、{program} を渡された引数のまま一度だけ起動します(シェルのコマンドとしては読みません)。Windows では使えません。",
 

@@ -170,7 +170,6 @@ export const ko: Record<Key, string> = {
   "resume.paused": "omher가 다시 시작되면서 멈춤",
   "resume.pausedShort": "멈춤",
   "resume.resume": "이어하기",
-  "resume.clickAnywhere": "아무 곳이나 클릭하거나 Enter를 눌러 이어하기",
   "resume.program": "이어하기를 누르면 다시 실행: {program}",
   "resume.programTip": "이 터미널의 프로그램이 omher가 다시 시작된 뒤 자기를 다시 실행해 달라고 요청했어요. 이어하기를 누르면 그 폴더에서 셸을 열고, 프로그램이 준 인자 그대로 한 번 실행해요({program}, 셸 명령으로 읽지 않아요). Windows에서는 쓸 수 없어요.",
 
