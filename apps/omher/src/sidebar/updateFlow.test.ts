@@ -483,10 +483,13 @@ describe("the controller", () => {
     expect(ctl.get().note.k).toBe("checking");
     await settle();
     expect(ctl.get().note.k).toBe("latest");
+    const checkedAt = ctl.get().checkedAt;
+    expect(checkedAt).toEqual(expect.any(Number));
     await vi.advanceTimersByTimeAsync(LATEST_MS);
     expect(ctl.get().note.k).toBe("none");
     await ctl.checkNow();
     expect(ctl.get().note).toEqual({ k: "checkFailed", error: "network down" });
+    expect(ctl.get()).toMatchObject({ checkedAt, stale: true, lastAvailable: null });
   });
 
   it("a manual check while an update is ready asks nothing", async () => {

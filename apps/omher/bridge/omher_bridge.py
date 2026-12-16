@@ -1862,6 +1862,168 @@ PLATFORM_ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|\x
 PLATFORM_LOGS = frozenset({"read", "missing", "unreadable", "unrecognized"})
 
 
+# Rule 102: a local installation probe, then (only on request) a read of published stable metadata.
+_COMPONENT_RELEASE = re.compile(r"(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})")
+_COMPONENT_FEEDS = {
+    "omh": ("registry.npmjs.org", "/oh-my-hermes/latest"),
+    "hermes": ("api.github.com", "/repos/NousResearch/hermes-agent/releases/latest"),
+}
+
+
+def component_release_request(component: str) -> str:
+    """No client-supplied URLs, profile, token, proxy, redirect or response text in a reply."""
+    import http.client
+    host, path = _COMPONENT_FEEDS[component]
+    conn = http.client.HTTPSConnection(host, timeout=5)
+    try:
+        conn.request("GET", path, headers={"User-Agent": "omher", "Accept": "application/json"})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError
+        data = response.read(512 * 1024 + 1)
+        if len(data) > 512 * 1024:
+            raise ValueError
+        body = json.loads(data)
+        if component == "omh" and body.get("name") == "oh-my-hermes":
+            version = body["version"]
+        elif component == "hermes" and body["draft"] is False and body["prerelease"] is False and body["tag_name"].startswith("v"):
+            version = body["tag_name"][1:]
+        else:
+            raise ValueError
+        if not _COMPONENT_RELEASE.fullmatch(version):
+            raise ValueError
+        return version
+    finally:
+        conn.close()
+
+
+def _component_json(path: Path) -> dict:
+    """A missing optional record is empty. An unreadable or malformed one cannot grant a check."""
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return {}
+    if not stat.S_ISREG(st.st_mode) or st.st_size > 1024 * 1024:
+        raise ValueError
+    with path.open("rb") as stream:
+        data = json.loads(stream.read(1024 * 1024 + 1))
+    if not isinstance(data, dict):
+        raise ValueError
+    return data
+
+
+def _omh_update_source(site: Path, version: str) -> str:
+    """Only a matching managed release or the npm/Bun launcher's versioned wheel cache."""
+    if not site.is_absolute() or not (site / "omh" / "__init__.py").is_file():
+        return "unknown"
+    metadata = site / f"oh_my_hermes-{version}.dist-info" / "METADATA"
+    if not stat.S_ISREG(metadata.lstat().st_mode):
+        return "unknown"
+    with metadata.open("rb") as stream:
+        headers = stream.read(16384).decode("utf-8", errors="replace").replace("\r\n", "\n").partition("\n\n")[0].splitlines()
+    if "Name: oh-my-hermes" not in headers or f"Version: {version}" not in headers:
+        return "unknown"
+    if site.name == "site":
+        ready = _component_json(site.parent / "ready.json")
+        digest = ready.get("wheel_sha256")
+        if (ready.get("schema_version") == "omh_npm_cache/v2" and ready.get("version") == version
+                and isinstance(digest, str) and re.fullmatch("[a-f0-9]{64}", digest)
+                and site.parent.name == f"{version}-{digest}"):
+            return "npm"
+    venv = next((p for p in site.parents if p.name == "venv"), None)
+    if not venv or not (venv / "pyvenv.cfg").is_file():
+        return "unknown"
+    root = venv.parents[2] if venv.parent.parent.name == "generations" else venv.parent
+    state = _component_json(root / "self-update.json")
+    direct = _component_json(site / f"oh_my_hermes-{version}.dist-info" / "direct_url.json")
+    if (state.get("schema_version") == "self_update_state/v1" and not state.get("activation_in_progress")
+            and state.get("active", {}).get("path") == str(venv.parent) and state.get("update_channel", "stable") == "stable"
+            and direct.get("url") == f"https://github.com/rlaope/oh-my-hermes/archive/refs/tags/v{version}.zip"):
+        return "installer"
+    return "unknown"
+
+
+def _omh_update_install(home: Path) -> tuple[str | None, str, bool]:
+    # The default profile's installed plugin pins the package it actually imports. Do not search PATH.
+    path = home / "plugins" / "omh" / ".omh-plugin-manifest.json"
+    if not path.exists():
+        return None, "unknown", False
+    manifest = _component_json(path)
+    version = manifest.get("version")
+    if (manifest.get("schema_version") != "plugin_distribution/v1" or manifest.get("package") != "oh-my-hermes"
+            or manifest.get("plugin_name") != "omh" or not isinstance(version, str) or not _COMPONENT_RELEASE.fullmatch(version)):
+        raise ValueError
+    store = omh_home_for(home)
+    off = (os.environ.get("OMH_TUI_UPDATE_CHECK") == "0"
+           or _component_json(store / "tui" / "theme.json").get("update_check") == "off"
+           or _component_json(store / "setup-profile.json").get("update_check", {}).get("mode") == "off")
+    site = manifest.get("package_site") or {}
+    source = "unknown"
+    if site.get("version") == version and isinstance(site.get("path"), str):
+        source = _omh_update_source(Path(site["path"]), version)
+    return version, source, off
+
+
+def _hermes_update_install(home: Path) -> tuple[str | None, str, bool]:
+    try:
+        import hermes_cli
+    except ImportError:
+        return None, "unknown", False
+    version = str(hermes_cli.__version__)
+    root = Path(hermes_cli.__file__).resolve().parent.parent
+    from hermes_cli import update_channel
+    from hermes_cli.steward import read_install_stamp
+    stamp = read_install_stamp(root)
+    config = update_channel.read_channel_config(home)
+    off = os.environ.get("HERMES_UPDATE_CHECK") == "0" or config.get("update", {}).get("check") is False
+    if stamp.get("payload") in ("bundled", "light", "runtime") or stamp.get("updateMechanism") in (
+            "electron-updater", "app-installer", "microsoft-store"):
+        return version, "bundled", off
+    # Older Hermes without channel resolution, forks, custom stewards and main/canary are ambiguous.
+    managed = stamp.get("source") == "git" and stamp.get("updateMechanism") == "self"
+    if ((not stamp or managed) and update_channel._tracks_official_origin(root)
+            and update_channel.resolve_update_channel(config, root) == "stable"):
+        if managed:
+            head = (_git(["rev-parse", "HEAD"], root) or "").strip()
+            if not head or head != stamp.get("commit"):
+                version = "0.0.0"
+        if version == "0.0.0":
+            # Newer unstamped source installations expose a placeholder in __version__.
+            # An exact stable tag at this checkout's HEAD is the only version we can prove.
+            refs = _git(["log", "-1", "--format=%D", "--decorate=short", "HEAD"], root, cap=4096) or ""
+            tags = [ref[6:] for ref in refs.strip().split(", ") if ref.startswith("tag: v") and _COMPONENT_RELEASE.fullmatch(ref[6:])]
+            if len(tags) != 1:
+                raise ValueError
+            version = tags[0]
+        return version, "source", off
+    return version, "unknown", off
+
+
+def component_update(home: Path, component: str, mode: str) -> dict:
+    result = {"installed": None, "source": "unknown", "available": None, "status": "unsupported"}
+    try:
+        installed, source, off = _omh_update_install(home) if component == "omh" else _hermes_update_install(home)
+    except (ImportError, AttributeError, OSError, TypeError, ValueError, RuntimeError):
+        return result
+    if installed is None:
+        return {**result, "status": "missing"}
+    if not _COMPONENT_RELEASE.fullmatch(installed):
+        return result
+    result.update(installed=installed, source=source)
+    if off:
+        return {**result, "status": "disabled"}
+    if source in ("unknown", "bundled"):
+        return result
+    if mode == "inspect":
+        return {**result, "status": "unchecked"}
+    try:
+        latest = component_release_request(component)
+    except Exception:  # HTTP/TLS, timeout and malformed metadata all leave the last good result stale.
+        return {**result, "status": "failed"}
+    newer = tuple(map(int, latest.split("."))) > tuple(map(int, installed.split(".")))
+    return {**result, "status": "available" if newer else "current", "available": latest}
+
+
 def omh_path(which=None, environ=None, windows: bool | None = None) -> str | None:
     """OMH's own command: on PATH, else where its installers put it (an app opened from the Dock has a short PATH).
     On Windows only `omh.exe` (the venv's script): a `.cmd` shim would run through cmd.exe."""
@@ -14736,6 +14898,7 @@ class Bridge:
         self._own_jobs: set[tuple[str, str]] = set()
         self._own_plugins: set[tuple[str, str]] = set()
         self.ops = {
+            "updates.component": self.op_component_update,
             "hello": self.op_hello, "bots.list": self.op_bots_list, "chat.open": self.op_chat_open,
             "chat.send": self.op_chat_send, "chat.interrupt": self.op_chat_interrupt,
             "chat.discard": self.op_chat_discard, "chat.steer": self.op_chat_steer, "chat.command": self.op_chat_command,
@@ -18777,6 +18940,13 @@ class Bridge:
                 "reasoning_levels": self._route_levels(conn, provider, model or conn.bot["model"])}
 
     # ------------------------------------------------------------ bots / hello / routines
+
+    async def op_component_update(self, p) -> dict:
+        component, mode = p.get("component"), p.get("mode")
+        if (component not in ("omh", "hermes") or mode not in ("inspect", "manual", "background")
+                or set(p) - {"id", "op", "component", "mode"}):
+            raise BridgeError("bad_request", "Choose a local component and check mode.")
+        return await asyncio.to_thread(component_update, self.home, component, mode)
 
     async def op_hello(self, p) -> dict:
         hermes = {"home": str(self.home)}

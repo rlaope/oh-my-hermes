@@ -43,7 +43,9 @@ import { useShells } from "../sessions/newMenu";
 import { SHORTCUTS } from "./shortcuts";
 import { updates, useUpdates } from "../sidebar/updateApp";
 import { updateHost } from "../sidebar/updater";
-import { busy } from "../sidebar/updateFlow";
+import { busy, releaseUrl } from "../sidebar/updateFlow";
+import { checkComponent, setBackground, useComponentUpdates, type ComponentId, type ComponentRow } from "../sidebar/componentUpdates";
+import { ComponentDetails, ComponentLinks, lastCheck } from "../sidebar/ComponentDetails";
 import { searchSettings, settingsEntries, type SearchEntry } from "./search";
 import { closeReport, openReport, ReportDialog, useReportOpen } from "./ReportDialog";
 import { onTrace, setTrace, traceLines, traceState } from "../sessions/inputTrace";
@@ -770,6 +772,8 @@ function AutostartToggle() {
 function GeneralPage() {
   const s = useStore();
   const h = s.hello;
+  const remote = useServerMode().mode === "remote";
+  const local = useComponentUpdates();
   return (
     <div className="st-page">
       <div className="st-gh st-gh0">{t("set.appearance")}</div>
@@ -832,9 +836,14 @@ function GeneralPage() {
           </Row>
         ))}
       </div>
-      <div className="st-gh">omher</div>
+      <div className="st-gh">{t("upd.row")}</div>
       <div className="st-grp">
         <UpdatesRow />
+        {!remote && <ComponentUpdateRow id="omh" title={t("upd.omh")} row={local.omh} />}
+        {!remote && <ComponentUpdateRow id="hermes" title={t("upd.hermes")} row={local.hermes} />}
+      </div>
+      <div className="st-gh">omher</div>
+      <div className="st-grp">
         <ReportRow />
         <FeedbackRow />
         <TraceRow />
@@ -844,9 +853,11 @@ function GeneralPage() {
         <Row title={t("set.hermesHome")}>
           <Value mono>{h?.hermes.home ?? "—"}</Value>
         </Row>
-        <Row title={t("set.hermesVersion")}>
-          <Value>{h?.hermes.version ?? "—"}</Value>
-        </Row>
+        {remote && (
+          <Row title={t("set.hermesVersion")}>
+            <Value>{h?.hermes.version ?? "—"}</Value>
+          </Row>
+        )}
         <Row title={t("set.connection")} hint={h?.bridge === "mock" ? t("set.testBridge") : undefined}>
           <Value>
             <i className={`st-dot ${s.conn === "open" ? "online" : "offline"}`} aria-hidden="true" />
@@ -874,7 +885,7 @@ function UpdatesRow() {
         : n.k === "checkFailed"
           ? t("upd.checkFailed", { error: n.error })
           : m.k === "found"
-            ? t("upd.rowFound", { version: m.update.version })
+            ? u.stale ? "" : t("upd.rowFound", { version: m.update.version })
             : m.k === "downloading"
               ? m.total
                 ? t("upd.downloadingPct", { n: Math.min(100, Math.floor((m.done / m.total) * 100)) })
@@ -892,19 +903,65 @@ function UpdatesRow() {
                         : "";
   // while an update is on its way (downloading, ready, restarting, installed) a check could change nothing
   const held = busy(m);
+  const version = m.k === "none" ? u.lastAvailable : m.update.version;
+  const notes = version ?? u.current;
   return (
-    <Row title={t("upd.row")} hint={t("upd.rowHint", { version: u.current ?? "—" })}>
-      <div className="st-upd">
+    <div className="st-row st-component" data-testid="set-update-omher">
+      <div className="st-k">
+        <b>omher</b>
+        <span>{t("upd.rowHint", { version: u.current ?? "—" })}</span>
+        {version && (m.k === "none" || u.stale) && (
+          <span>{t(u.stale ? "upd.previous" : "upd.available", { version })}</span>
+        )}
         {line && (
-          <span className={`st-upd-note${n.k === "checkFailed" || m.k === "failed" ? " err" : ""}`} data-testid="set-update-note" aria-live="polite">
+          <span className={n.k === "checkFailed" || m.k === "failed" ? "upd-component-error" : undefined} data-testid="set-update-note" aria-live="polite">
             {line}
           </span>
         )}
+        {u.stale && <span>{t("upd.stale")}</span>}
+        {!line && !version && u.checkedAt !== null && !u.stale && <span>{t("upd.current")}</span>}
+        <span>{lastCheck(u.checkedAt)}</span>
+      </div>
+      <div className="st-component-actions">
         <button type="button" className="st-btn" data-testid="set-update-check" disabled={n.k === "checking" || held || !updateHost()} onClick={() => void ctl.checkNow()}>
           {t("upd.checkNow")}
         </button>
+        {notes && (
+          <button type="button" className="upd-link" onClick={() => void openExternal(releaseUrl(notes))}>
+            {t("upd.notes")}
+          </button>
+        )}
       </div>
-    </Row>
+    </div>
+  );
+}
+
+function ComponentUpdateRow({ id, title, row }: { id: ComponentId; title: string; row: ComponentRow }) {
+  const disabled = row.status === "disabled";
+  return (
+    <div className="st-row st-component" data-testid={`set-update-${id}`}>
+      <div className="st-k">
+        <b>{title}</b>
+        <ComponentDetails id={id} row={row} />
+        <span>{lastCheck(row.checkedAt)}</span>
+        <div className="st-component-background">
+          <Toggle
+            on={row.background}
+            disabled={disabled && !row.background}
+            onChange={(on) => setBackground(id, on)}
+            label={t("upd.backgroundFor", { name: title })}
+            testId={`set-update-background-${id}`}
+          />
+          {t("upd.background")}
+        </div>
+      </div>
+      <div className="st-component-actions">
+        <button type="button" className="st-btn" data-testid={`set-update-check-${id}`} disabled={disabled || row.checking} onClick={() => void checkComponent(id)}>
+          {t(row.checking ? "upd.checking" : "upd.checkNow")}
+        </button>
+        <ComponentLinks id={id} row={row} />
+      </div>
+    </div>
   );
 }
 
