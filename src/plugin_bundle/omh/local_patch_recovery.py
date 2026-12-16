@@ -48,6 +48,11 @@ _TOKEN_RE: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]+|\d{2,}")
 _RARE_TOKENS_PER_ANCHOR: Final = 4
 _MAX_TOKEN_SCAN: Final = 40000
 
+# Hermes already supplies the matching lines in this error. A nearest-line
+# guess would bias the model toward the first match, often a comment.
+_MULTIPLE_TARGETS: Final = re.compile(
+    r"^Found (?:[2-9]|[1-9][0-9]+) (?:matches for old_string\.|approximate matches via the )"
+)
 _MISMATCH_RE: Final = re.compile(
     r"could not find (?:an? )?(?:exact )?(?:match|old_string|text)"
     r"|(?:old_string|original text|target text).{0,64}(?:not found|ambiguous|not unique|does not match)"
@@ -73,6 +78,8 @@ def classify_patch_result(raw: object) -> tuple[dict[str, Any] | None, str]:
         error = parsed.get("error")
         if parsed.get("no_change"):
             return parsed, "no_change"
+        if isinstance(error, str) and _MULTIPLE_TARGETS.match(error):
+            return parsed, "ambiguous"
         if isinstance(error, str) and _MISMATCH_RE.search(error):
             return parsed, "mismatch"
         if error or parsed.get("success") is False:
@@ -87,7 +94,7 @@ def classify_patch_result(raw: object) -> tuple[dict[str, Any] | None, str]:
 
 def is_patch_mismatch_error(result_text: str) -> bool:
     """True when a ``patch`` result reports an ``old_string`` mismatch / ambiguity."""
-    return isinstance(result_text, str) and classify_patch_result(result_text)[1] == "mismatch"
+    return isinstance(result_text, str) and classify_patch_result(result_text)[1] in ("mismatch", "ambiguous")
 
 
 def _read_text_lines(path: Path) -> list[str] | None:
@@ -302,6 +309,13 @@ def augment_patch_failure(
     if not active or tool_name != "patch" or not isinstance(args, Mapping):
         return None
     outcome = outcome or classify_patch_result(result_text)[1]
+    if outcome == "ambiguous":
+        if not isinstance(result_text, str) or RECOVERY_MARKER in result_text:
+            return None
+        return (
+            f"{result_text}\n\n{RECOVERY_MARKER} Include unique surrounding text in old_string and "
+            "new_string, without line numbers. Use replace_all only if every match is in scope."
+        )
     if outcome not in ("success", "mismatch") or (outcome == "success" and not _streaks):
         return None
     raw_path = args.get("path")

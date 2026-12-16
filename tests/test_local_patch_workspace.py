@@ -46,6 +46,29 @@ class PatchWorkspaceTests(unittest.TestCase):
             args={"path": path, "old_string": old, "new_string": "return 1"}, **kwargs,
         )
 
+    def test_multiple_matches_need_scope_not_a_best_guess_or_global_replace(self):
+        errors = (
+            "Found 4 matches for old_string. Provide more context to make it unique, "
+            "or use replace_all=True. Matches:\n  L1: # count=3\n  L2: default(count=3)",
+            "Found 12 approximate matches via the 'trim' strategy",
+        )
+        with patch.object(local_deliverable, "read_workspace_text") as read:
+            for error in errors:
+                raw = json.dumps({"success": False, "error": error})
+                self.assertTrue(recovery.is_patch_mismatch_error(raw))
+                self.transform.return_value = raw + "\nHost note"
+                out = self.call(raw)
+                self.assertTrue(out.startswith(self.transform.return_value))
+                self.assertIn("unique surrounding text", out)
+                self.assertIn("only if every match is in scope", out)
+                self.assertNotIn("Closest match", out)
+                self.assertTrue(self.guard.call_args.kwargs["is_error"])
+                self.transform.return_value = None
+                self.assertIsNone(self.call(out))
+                self.assertIsNone(self.call(json.dumps({"success": True, "diff": error})))
+                self.assertIsNone(self.call(raw[:-2]))
+            read.assert_not_called()
+
     @requires_secure_dir_io
     def test_task_root_only_and_streaks_follow_current_workspace(self):
         (self.root / "calc.py").write_text("return value + 1\n", encoding="utf-8")
