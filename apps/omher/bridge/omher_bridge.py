@@ -11677,27 +11677,28 @@ def thread_last_row(profile_dir: Path, session_id: str) -> int | None:
 
 
 def read_thread_rows(profile_dir: Path, session_id: str) -> list[dict]:
-    """One thread's saved user and assistant rows (`messages`: id, role, content, timestamp, and display_kind where the
-    column exists) across Hermes' compression of it (thread_lineage), oldest first, the newest THREAD_ROWS_MAX, from
+    """One thread's saved user and assistant rows (`messages`: id, role, content, timestamp, and display_kind and
+    display_metadata's `typed_ask` where the columns exist) across Hermes' compression of it (thread_lineage), oldest first, the newest THREAD_ROWS_MAX, from
     the profile's state.db opened read-only; [] when it has none (or no state.db). Never a tool row, Hermes'
     compaction summary (COMPACTION_PREFIXES, COMPACTION_MARKERS), reasoning or any other column. Nothing is written."""
     import sqlite3
     db = profile_dir / "state.db"
     if not session_id or not db.is_file():
         return []
-    cols = ("id", "role", "content", "timestamp", "display_kind")
+    cols = ("id", "role", "content", "timestamp", "display_kind", "display_metadata")
     try:
         con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
         try:
             ids = thread_lineage(con, session_id)
-            for use in (cols, cols[:4]):  # an older state.db has no display_kind
+            tries = (cols, cols[:5], cols[:4])  # an older state.db has no display_metadata, or no display_kind
+            for use in tries:
                 try:
                     got = con.execute(f"SELECT {', '.join(use)} FROM messages WHERE session_id IN"
                                       f" ({','.join('?' * len(ids))}) AND role IN ('user', 'assistant')"
                                       " ORDER BY id DESC LIMIT ?", (*ids, THREAD_ROWS_MAX)).fetchall()
                     break
                 except sqlite3.OperationalError:
-                    if use is not cols:
+                    if use is tries[-1]:
                         raise
         finally:
             con.close()
@@ -11711,6 +11712,12 @@ def read_thread_rows(profile_dir: Path, session_id: str) -> list[dict]:
         row = {"row_id": r[0], "role": r[1], "content": text, "timestamp": r[3]}
         if len(r) > 4 and isinstance(r[4], str):
             row["display_kind"] = r[4]
+        try:
+            meta = json.loads(r[5]) if len(r) > 5 and isinstance(r[5], str) else None
+        except ValueError:
+            meta = None
+        if isinstance(meta, dict) and isinstance(meta.get("typed_ask"), str):
+            row["display_metadata"] = {"typed_ask": meta["typed_ask"]}  # the typed words and picture lines only
         out.append(row)
     return out
 
@@ -12635,22 +12642,94 @@ def _silent_wakes(rows, answers: set[int]) -> dict[int, int]:
     return out
 
 
-def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozenset[str] = frozenset()
-                   ) -> tuple[str, dict | None, bool, str | None]:
+# A user turn with pictures, as Hermes stores it (agent/turn_context.py, tui_gateway/session_history.py): the words,
+# then one `[Image attached at: <path>]` line per picture after a blank line, then one `[screenshot]` line per
+# picture, then the context Hermes injected for the model (recalled memory, a plugin's `<reply-language>` note).
+# Hermes' own history projection writes the same turn as the words, a blank line and `@image:<path>` lines. With
+# nothing typed, the attach call's `[User attached image: <name>]` line stands in for the words.
+USER_IMAGE_HINT = re.compile(r"\[Image attached at: ([^\n\]]+)\]")
+USER_IMAGE_REF = re.compile(r"@image:(`[^`\n]+`|\"[^\"\n]+\"|'[^'\n]+'|\S+)")
+USER_IMAGE_STANDIN = re.compile(r"\[User attached image: [^\n\]]*\]")
+USER_IMAGE_PATH = re.compile(r"^(?:/|[A-Za-z]:[\\/])")  # absolute only, a Windows drive path too
+USER_IMAGE_EXTS = frozenset({"png", "jpg", "jpeg", "gif", "webp", "heic", "bmp"})
+
+
+def _user_images(text: str) -> tuple[str, list[str]] | None:
+    """(the words, the picture paths in order) of a user row in one of Hermes' picture layouts, or None."""
+    hint = "[Image attached at: "
+    if text.startswith(hint):
+        caption, rest = "", text
+    elif "\n\n" + hint in text:
+        caption, rest = text.split("\n\n" + hint, 1)
+        rest = hint + rest
+    else:
+        lines = text.split("\n")
+        end = len(lines)
+        while end and lines[end - 1] == "[screenshot]":
+            end -= 1
+        start = end
+        while start and USER_IMAGE_REF.fullmatch(lines[start - 1]):
+            start -= 1
+        if start == end or (start and lines[start - 1]):
+            return None
+        refs = [USER_IMAGE_REF.fullmatch(line)[1] for line in lines[start:end]]
+        paths = [r[1:-1] if r[0] in "`\"'" else r for r in refs]
+        if not all(USER_IMAGE_PATH.match(p) for p in paths):
+            return None  # a context reference the person typed, not a picture Hermes attached
+        return "\n".join(lines[:start]), paths
+    paths = []
+    for line in rest.split("\n"):  # the hint lines; the `[screenshot]` lines and Hermes' injected context after them
+        m = USER_IMAGE_HINT.fullmatch(line)
+        if not m:
+            break
+        paths.append(m[1])
+    return (caption, paths) if paths else None
+
+
+def split_user_images(text: str, typed: str | None = None) -> tuple[str, list[dict]]:
+    """A user row with pictures as the person sent it: (the words, ``[{name, kind: "image", path}]``). ``typed`` is
+    Hermes' `display_metadata.typed_ask` (the words and the picture lines, without the injected context), read first.
+    Only absolute paths become files; the `[User attached image: …]` stand-in lines go. A row without a picture
+    line comes back exactly as it was, with no files."""
+    got = None
+    for source in ((typed, text) if isinstance(typed, str) and typed.strip() else (text,)):
+        got = _user_images(source)
+        if got is not None:
+            break
+    if got is None:
+        return text, []
+    caption, paths = got
+    words = "\n".join(line for line in caption.split("\n") if not USER_IMAGE_STANDIN.fullmatch(line.strip())).strip()
+    files = [{"name": re.split(r"[\\/]", p)[-1], "kind": "image", "path": p}
+             for p in (p.strip() for p in paths) if USER_IMAGE_PATH.match(p)]
+    return words, files
+
+
+def _typed_ask(row: dict) -> str | None:
+    """Hermes' `display_metadata.typed_ask` of a transcript row, when it has one."""
+    meta = row.get("display_metadata") if isinstance(row, dict) else None
+    typed = meta.get("typed_ask") if isinstance(meta, dict) else None
+    return typed if isinstance(typed, str) else None
+
+
+def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozenset[str] = frozenset(),
+                   typed: str | None = None) -> tuple[str, dict | None, bool, str | None, list[dict]]:
     """A user row as the page shows it, for a transcript row (``chat_messages``) and a row still in Hermes' queue
-    (``pending_turns``) alike: ``(text, reply_to, steered, watch)``. ``watch`` names the channel watch (of
-    ``watch_names``) that delivered it, and such a row is not shown; ``text`` "" is nothing to show. What the bridge
-    added to the person's words (the threads note, the peer hint, terminal links, a Reply there block) comes off;
-    the reply target comes back as ``reply_to``."""
+    (``pending_turns``) alike: ``(text, reply_to, steered, watch, files)``. ``watch`` names the channel watch (of
+    ``watch_names``) that delivered it, and such a row is not shown; ``text`` "" with no ``files`` is nothing to show.
+    What the bridge added to the person's words (the threads note, the peer hint, terminal links, a Reply there
+    block) comes off; the reply target comes back as ``reply_to``. The pictures sent with it are ``files``
+    (``split_user_images``; ``typed``: Hermes' `typed_ask`), and Hermes' picture lines and injected context come off."""
     name = watch_of(text) if display_kind in (None, "internal_notification") else None
     if name in watch_names:
-        return "", None, False, name
+        return "", None, False, name, []
+    text, files = split_user_images(text, typed)
     text, steered = unwrap_steer(text)
     steered = steered or display_kind == "steer"
     if not text:
-        return "", None, steered, None
+        return "", None, steered, None, files
     text, reply = split_reply_block(split_term_links(split_peer_hint(split_thread_hint(text))))
-    return text, reply, steered, None
+    return text, reply, steered, None, files
 
 
 def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), running: bool = False,
@@ -12721,6 +12800,7 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
             continue
         reply = None
         steered = False
+        files: list[dict] = []
         task = split_task_shown(text) if i == first else None
         if task is not None:  # the task the bot handed over from its main chat: the bot's, never the person's
             watch = None
@@ -12728,9 +12808,9 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
                         "kind": "split_task", "split_task": {**task, **split_extras(split)}})
             continue
         if row["role"] == "user":
-            text, reply, steered, name = user_row_shown(text, row.get("display_kind"), watch_names)
+            text, reply, steered, name, files = user_row_shown(text, row.get("display_kind"), watch_names, _typed_ask(row))
             watch = {"name": name, "ts": float(row.get("timestamp") or 0.0)} if name else None
-            if watch or not text:
+            if watch or not (text or files):
                 continue
         elif main and "omher-thread" in text:
             text = split_blocks(text)[2]
@@ -12740,6 +12820,8 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
              "ts": float(row.get("timestamp") or 0.0)}
         if reply:
             m["reply_to"] = reply
+        if row["role"] == "user" and files:
+            m["files"] = files
         if row["role"] == "user" and steered:
             m["steered"] = True
             waiting_steers.append(m)
@@ -12836,22 +12918,27 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
             queued.append({"id": f"s-{aid}", "role": "user", "text": "", "ts": seen.setdefault(aid, now),
                            "kind": "split_task", "split_task": {**task, **split_extras(split)}})
             continue
-        text, reply, _, name = user_row_shown(raw, None, watch_names)
+        text, reply, _, name, files = user_row_shown(raw, None, watch_names)
         text = text.strip()
         if status == "unknown" and type(row.get("execution_generation")) is int:
             lost[aid] = row["execution_generation"]
             shown_lost.append({"id": aid, "text": text})
-        elif status == "started" and text and not name and not _machine_input(row) and _started_unsaved(snap, row, text):
+        elif (status == "started" and (text or files) and not name and not _machine_input(row)
+              and _started_unsaved(snap, row, text)):
             keep.add(aid)
             m = {"id": f"s-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now)}
             if reply:
                 m["reply_to"] = reply
+            if files:
+                m["files"] = files
             queued.append(m)
-        elif status == "queued" and not row.get("steering") and text and not name and not _machine_input(row):
+        elif status == "queued" and not row.get("steering") and (text or files) and not name and not _machine_input(row):
             keep.add(aid)
             m = {"id": f"q-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now), "queued": True}
             if reply:
                 m["reply_to"] = reply
+            if files:
+                m["files"] = files
             queued.append(m)
     for aid in [a for a in seen if a not in keep]:
         del seen[aid]
