@@ -274,7 +274,7 @@ def apply_lane_role(operation: str, payload: Mapping[str, object]) -> tuple[dict
 
 
 _VERIFY_TIERS = frozenset({"unit", "integration", "ui_preview"})
-_VERIFY_COMMAND_KEYS = frozenset({"check_id", "tier", "argv", "env_keys", "timeout_s", "claim_scope"})
+_VERIFY_COMMAND_KEYS = frozenset({"check_id", "tier", "argv", "env_keys", "timeout_s", "claim_scope", "deliverable"})
 _DAG_NODE_KEYS = frozenset({
     "node_id", "depends_on", "title", "assignee", "body", "parents", "skills",
     "workspace_kind", "workspace_path", "priority", "max_runtime_seconds",
@@ -308,6 +308,10 @@ def _normalize_verify_command(raw: object) -> dict[str, object]:
         normalized["timeout_s"] = _integer(cmd["timeout_s"], 1, 86_400)
     if "claim_scope" in cmd:
         normalized["claim_scope"] = _text(cmd["claim_scope"])
+    if "deliverable" in cmd:
+        from ..plugin_bundle.omh.local_deliverable import validate_workspace_relative
+
+        normalized["deliverable"] = validate_workspace_relative(cmd["deliverable"])
     return dict(sorted(normalized.items()))
 
 
