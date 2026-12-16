@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import runtime_paths
+from .. import local_session_status, runtime_paths
 
 import json
 from collections.abc import Callable
@@ -13,9 +13,8 @@ from ..runtime_reader import read_omh_status
 OMH_STATUS_SCHEMA = {
     "name": "omh_status",
     "description": (
-        "Read OMH metadata-only runtime status. Prepared handoffs are kept separate "
-        "from observed execution, review, CI, and merge evidence. Also says "
-        "what the last omh update changed."
+        "Read metadata-only OMH runtime status, last update and observed local model, context and post-edit tests. "
+        "Keep prepared handoffs separate from execution, review, CI and merge."
     ),
     "parameters": {
         "type": "object",
@@ -43,6 +42,9 @@ def omh_status_handler(args: dict, *, group_activity_enabled: bool = False,
         omh_home=runtime_paths.plugin_home(args.get("omh_home")),
         limit=int(args.get("limit") or 5),
     )
+    local = local_session_status.snapshot(**kwargs)
+    if local is not None:
+        payload["local_session"] = local
     payload["group_chat_activity"] = (group_activity_observer() if group_activity_observer is not None
                                       else group_activity_status(group_activity_enabled))
     # Read-only: what this profile's bot may publish unattended. The grant

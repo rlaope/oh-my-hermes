@@ -201,6 +201,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_kanban_receipt_ledger/v1",
     "omh_kanban_task_binding/v1",
     "omh_lifecycle_projection/v1",
+    "omh_local_session_status/v1",
     "omh_loop_result/v1",
     "omh_memory_attention/v1",
     "omh_memory_audience/v1",

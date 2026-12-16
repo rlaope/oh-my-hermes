@@ -12,7 +12,7 @@ import json
 import socket
 import sys
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
@@ -26,13 +26,13 @@ if _TESTS_DIR not in sys.path:
 from _local_package import load_local_package  # noqa: E402
 
 load_local_package()
+from _cli_harness import run_cli  # noqa: E402
 from omh.commands import local_setup  # noqa: E402
 from omh.commands.local_setup import (  # noqa: E402
     DEFAULT_LOCAL_ENDPOINTS,
     _add_local_setup_commands,
     apply_local_setup_plan,
     build_local_setup_plan,
-    cmd_local_setup,
     discover_local_models,
     probe_local_runtimes,
 )
@@ -88,10 +88,8 @@ def _parse(argv: list[str], omh_home: Path, hermes_home: Path) -> argparse.Names
 
 
 def _run(argv: list[str], fake: FakeHttp, omh_home: Path, hermes_home: Path) -> tuple[int, str, str]:
-    out, err = io.StringIO(), io.StringIO()
-    with _no_sockets(), mock.patch.object(local_setup, "_default_http_get", fake), redirect_stdout(out), redirect_stderr(err):
-        code = cmd_local_setup(_parse(argv, omh_home, hermes_home))
-    return code, out.getvalue(), err.getvalue()
+    with _no_sockets(), mock.patch.object(local_setup, "_default_http_get", fake):
+        return run_cli(["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), *argv], output_json=False)
 
 
 def _tree(root: Path) -> dict[str, bytes]:
@@ -200,11 +198,22 @@ class PlanTests(unittest.TestCase):
         quick = plan["model_chains"]["categories"]["quick"]
         self.assertEqual(quick[0]["model"], "llama3.2:3b")
 
-    def test_strongest_model_is_chosen_by_default(self) -> None:
+    def test_largest_estimated_size_is_chosen_by_default(self) -> None:
         plan = build_local_setup_plan([_record("llama3.2:3b", 3.2), _record("gemma4:31b", 31.0)])
         self.assertEqual(plan["model"]["model"], "gemma4:31b")
         self.assertEqual(plan["preset"], "local-only")
         self.assertEqual(plan["discovered_count"], 2)
+
+    def test_size_threshold_is_a_preset_hint_even_for_explicit_models(self) -> None:
+        for size, expected in ((19.9, "hybrid-saver"), (20, "local-only")):
+            with self.subTest(size=size):
+                model = _record("custom-quant", size)
+                plan = build_local_setup_plan([model], selected_model="custom-quant")
+                self.assertEqual(plan["preset"], expected)
+                self.assertEqual(plan["selection"]["model_basis"], "explicit")
+                self.assertEqual(plan["selection"]["preset_basis"], "estimated_params")
+                self.assertEqual(plan["selection"]["threshold_params_b"], 20)
+                self.assertEqual(plan["verification"]["active_model"], "not_observed")
 
     def test_explicit_model_and_preset_override_auto(self) -> None:
         discovered = [_record("llama3.2:3b", 3.2), _record("gemma4:31b", 31.0)]
@@ -296,6 +305,13 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(payload["mode"], "dry_run")
                 self.assertIsNone(payload["applied"])
                 self.assertEqual(payload["plan"]["preset"], "local-only")
+                self.assertEqual(payload["plan"]["selection"]["model_basis"], "largest_estimated_params")
+                self.assertEqual(payload["plan"]["selection"]["preset_basis"], "estimated_params")
+                self.assertEqual(payload["plan"]["model"]["num_ctx"], 65536)
+                self.assertEqual(payload["plan"]["verification"], {
+                    "active_model": "not_observed", "effective_context": "not_observed",
+                    "tool_use": "not_observed", "post_edit_tests": "not_observed",
+                })
                 self.assertEqual(len(payload["engines"]), 4)
             self.assertEqual(_tree(Path(tmp)), before)
 
@@ -308,12 +324,16 @@ class CommandTests(unittest.TestCase):
             payload = json.loads(out)
             self.assertEqual(payload["mode"], "apply")
             self.assertEqual(payload["plan"]["preset"], "hybrid-saver")
+            self.assertEqual(payload["plan"]["selection"]["model_basis"], "explicit")
+            self.assertEqual(payload["plan"]["selection"]["preset_basis"], "explicit")
+            self.assertEqual(payload["plan"]["verification"]["active_model"], "not_observed")
             chains = json.loads((omh_home / "routing" / "model-chains.json").read_text(encoding="utf-8"))
             self.assertFalse(parse_mixture_chain_overrides(chains)[1].startswith("invalid"))
             self.assertEqual(chains["categories"]["quick"][0]["model"], "llama3.2:3b")
             config = (hermes_home / "config.yaml").read_text(encoding="utf-8")
             self.assertIn("skin: kami", config)
             self.assertIn("local_middleware: 'auto'", config)
+            self.assertNotIn("model:", config)
 
     def test_human_dry_run_prints_apply_command(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -323,6 +343,52 @@ class CommandTests(unittest.TestCase):
             self.assertIn("omh local-setup --apply --preset local-only --model qwen4:35b-a3b", out)
             self.assertIn("hermes config set model.base_url http://127.0.0.1:11434/v1", out)
             self.assertIn("Dry run; nothing written.", out)
+            self.assertIn("largest estimated parameter count", out)
+            self.assertIn("20B", out)
+            self.assertIn("65536", out)
+            self.assertIn("effective context", out)
+            self.assertIn("unverified", out)
+
+    def test_duplicate_models_show_all_engines_and_preserve_the_plan_on_apply(self) -> None:
+        with TemporaryDirectory() as tmp:
+            omh_home, hermes_home = self._homes(tmp)
+            fake = FakeHttp({OLLAMA_TAGS: _ollama(("same-20b", "19B")), LLAMACPP: _openai("SAME-20B")})
+            before = _tree(Path(tmp))
+            code, out, err = _run(["local-setup", "--json"], fake, omh_home, hermes_home)
+            self.assertEqual(code, 0, err)
+            plan = json.loads(out)["plan"]
+            self.assertEqual(plan["selection"]["matching_engines"], ["ollama", "llamacpp"])
+            self.assertEqual(plan["model"]["engine"], "llamacpp")
+            self.assertIn("Ollama", plan["warnings"][0])
+            self.assertIn("llama.cpp", plan["warnings"][0])
+            code, out, err = _run(["local-setup", "--model", "same-20b", "--preset", "local-only"],
+                                  fake, omh_home, hermes_home)
+            self.assertEqual(code, 0, err)
+            self.assertIn("selected by --model", out)
+            self.assertIn("selected by --preset", out)
+            self.assertIn("Selected Ollama", out)
+            self.assertEqual(_tree(Path(tmp)), before)
+            code, out, err = _run([*plan["apply_command"].split()[1:], "--json"], fake, omh_home, hermes_home)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(out)["plan"]["hermes_config_delta"], plan["hermes_config_delta"])
+
+    def test_missing_size_and_context_are_unknown_even_after_apply(self) -> None:
+        with TemporaryDirectory() as tmp:
+            omh_home, hermes_home = self._homes(tmp)
+            fake = FakeHttp({LMSTUDIO: _openai("custom-quant", "other")})
+            code, out, err = _run(["local-setup", "--json"], fake, omh_home, hermes_home)
+            self.assertEqual(code, 0, err)
+            plan = json.loads(out)["plan"]
+            self.assertEqual(plan["selection"]["model_basis"], "discovery_order")
+            self.assertEqual(plan["selection"]["preset_basis"], "unknown_size_fallback")
+            self.assertEqual(plan["model"]["model"], "custom-quant")
+            self.assertEqual(plan["preset"], "hybrid-saver")
+            code, out, err = _run(["local-setup", "--apply"], fake, omh_home, hermes_home)
+            self.assertEqual(code, 0, err)
+            self.assertIn("size unknown", out)
+            self.assertIn("cloud", out)
+            self.assertIn("unverified", out)
+            self.assertIn("Hermes model settings stay unchanged", out)
 
     def test_unknown_model_exits_2_and_apply_without_models_exits_1(self) -> None:
         with TemporaryDirectory() as tmp:

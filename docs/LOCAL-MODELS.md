@@ -56,17 +56,83 @@ or `plugins.entries.omh.settings.local_profile`):
    the 2nd consecutive mismatch on the same file it also names a
    `read_file(path, offset, limit)` call or a `write_file` fallback.
 
-Items 5 and 6 run only in sessions whose LLM request passed the local
-middleware gate (`local_middleware` `auto` + local detection, or `on`); cloud
-sessions skip them with a single set lookup. Their state is dropped on
-`on_session_finalize` / `on_session_reset`.
+Items 5 and 6 require an active local session. In automatic mode a local
+request or a local file tool can mark the session. An explicit middleware
+override is a setting and cannot establish where a model ran.
+
+## Check a change in Hermes
+
+Ask “Which model edited the file, and did the tests run after that change?”
+The existing `omh_status` tool can report this chat's latest request and
+the request that produced the last observed edit separately. A later model
+switch within a local chat does not relabel the previous edit.
+
+- `local_session` is available after an eligible model request when the host
+  supplies the same session identity. It lives in bounded process memory
+  for the active profile. Reset, finalization, an inactive request or process
+  restart can remove it. Missing evidence means unknown.
+- `requested_model` and `reported_model` compare labels. A mismatch can be an
+  alias. A match cannot prove a particular model file was loaded or that
+  every tool and background call stayed offline. The configured and
+  server-reported context limits are separate. A missing server limit stays
+  null even when token use or a recommended context size is known.
+- `last_edit_tool` records successful file-tool edits. The
+  `last_edit_requested_model` and `last_edit_reported_model` fields identify
+  that request when available. Edits outside these tools can go unseen.
+  `post_edit_test` distinguishes no observed edit, no later test, a passed
+  or failed direct test run, and an inconclusive result. A further observed
+  edit invalidates the previous test result. A pass needs evidence of tests
+  actually running. It does not establish coverage of the change.
+- For delegated work, use the linked executor's own evidence. This chat's
+  status cannot certify work performed in another process. Reading status
+  triggers no extra inference or server probe.
+
+### What the first stop checks
+
+For an interactive local coding turn with observed file edits, the Hermes
+`pre_verify` hook can ask for one correction within the host's existing
+budget. It combines these findings with the existing import, caller and
+consistency checks. It never starts a test runner or contacts a model itself.
+The first-stop check is inactive for delegated children, non-coding turns,
+undetected local runtimes and sessions with local middleware disabled.
+
+- An explicit request such as “Write JSON to `report.json`.” requires a
+  newly observed write and a non-empty JSON object. Adding “Return JSON
+  with changed_paths.” requires a list of workspace-relative file names
+  matching the host's observed edits, once each, excluding the report.
+  A pre-existing file alone cannot satisfy the request.
+- “Only edit `src/a.py`, `tests/test_a.py`.” limits the expected file set.
+  A request to add regression tests checks for a test-file edit. An explicit
+  request to preserve Python comments or string literals checks the available
+  before and after snapshots, allowing changes to export declarations.
+  Missing snapshots, unsafe paths and unsupported secure file reads can
+  leave scope unchecked. These checks are advisory and never revert edits.
+- A claim that tests passed needs a passing run after the last observed edit.
+  A completion claim after a failed run should address or disclose the failure.
+
+The `first_stop_check` field in `omh_status.local_session` is null until
+the check runs. It records the number of paths the host reported, finding
+codes and whether another edit followed. A clean list does not certify
+behavior, test coverage or changes the host missed. The hook recognizes
+narrow, affirmative requests. It does not infer arbitrary file restrictions
+from mentioned paths or retain the request text. Where descriptor-relative
+no-follow reads are unavailable, the file check reports its limitation.
 
 ## Quick Setup (Operator / Local Presets)
 
 The fastest path is `omh local-setup`. It probes Ollama (`:11434`), llama.cpp
 (`:8080`), LM Studio (`:1234`) and vLLM/MLX (`:8000`), checks each Ollama
 model's `num_ctx` against the family's recommended context, and recommends
-`local-only` (strongest discovered model ≥20B) or `hybrid-saver`:
+`local-only` (estimated size of at least 20B) or `hybrid-saver`.
+
+By default, the largest estimated parameter count wins, with discovery
+order breaking ties. A named model uses the first matching engine.
+`plan.selection` explains the model and preset choices and lists engines
+advertising the same ID. If size is unavailable, the automatic preset
+falls back to `hybrid-saver`. Review the proposed cloud roles before applying
+it or select `local-only` explicitly. Discovery and configuration do not run
+a task. Even after apply, `plan.verification` marks the active model, effective
+context, tool use and post-edit tests as unobserved.
 
 ```bash
 omh local-setup                 # dry run (default): print the plan, write nothing
@@ -82,7 +148,7 @@ run. Exit codes: 0 success or dry run, 1 `--apply` with no models found,
 
 Or pick one of two operating modes by hand:
 
-- **100% Local (`local-only`, $0 API cost):**
+- **Local model roles (`local-only`):**
 
 ```bash
 omh model-chains preset local-only --local-model qwen4:35b-a3b
@@ -105,6 +171,14 @@ plugins:
       settings:
         lsp_tools: true
 ```
+
+## Compare configurations on one machine (maintainers)
+
+The [local comparison protocol](../benchmarks/local-machine/v1/README.md)
+keeps warm, cold and return trials separate. It checks that the same model
+artifact, runtime, permissions and task were used before comparing results.
+The included single-machine screen is exploratory. It does not change
+the setup heuristic or establish a preferred local profile.
 
 ## Measured Local Model Tiers (2026-12-14, Nous Portal)
 
