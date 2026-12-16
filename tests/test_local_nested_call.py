@@ -34,6 +34,17 @@ class NestedCallTests(unittest.TestCase):
                     self.assertNotIn(forbidden, hint)
         self.assertEqual(before, ast.dump(tree, include_attributes=True))
 
+    def test_only_safe_forwarded_parameters_can_appear_in_a_call_example(self) -> None:
+        task = "In canvas.py add mirror=False to the merge call inside plot."
+        text = "def plot(front, back): return draw(merge(front, back))"
+        hint = nested_call_hint(task, ast.parse(text))
+        self.assertIn("merge(front, back, mirror=False)", hint)
+        self.assertNotIn("draw", hint)
+        for other in ("'private data'", "unbound", "read(front)", "access_token"):
+            source = text.replace("front, back))", f"{other}, back))")
+            self.assertNotIn("merge(", nested_call_hint(task, ast.parse(source)))
+        self.assertNotIn("merge(", nested_call_hint(task.replace("False", "'abc'"), ast.parse(text)))
+
     def test_keyword_argument_of_a_wrapper_and_simple_literals(self) -> None:
         tree = ast.parse("def layout(*, zoom): return canvas.draw(label=caption(item))")
         for value in ("True", "None", "-2.5", "zoom", '"narrow"'):

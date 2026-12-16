@@ -39,7 +39,7 @@ def _callee(node: ast.expr) -> str:
 
 
 def nested_call_hint(instruction: str, tree: ast.Module) -> str:
-    """Give placement only, without repeating values, arguments or the wrapper."""
+    """Show the inner boundary without copying source expressions or literal data."""
     if len(instruction) > 8192 or instruction.count("=") != 1 or "?" in instruction or "？" in instruction:
         return ""
     match = _ADD.match(instruction)
@@ -60,8 +60,8 @@ def nested_call_hint(instruction: str, tree: ast.Module) -> str:
     fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name), None)
     if not fn or fn.decorator_list:
         return ""
+    params = (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs)
     if value.isidentifier() and value not in ("True", "False", "None"):
-        params = (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs)
         if not _safe(value) or not any(p.arg == value for p in params):
             return ""
 
@@ -89,5 +89,13 @@ def nested_call_hint(instruction: str, tree: ast.Module) -> str:
     if not any(_callee(c.func) and (inner in c.args or any(k.value is inner and k.arg for k in c.keywords))
                for c in calls):
         return ""
+    # For simple forwarding calls a short concrete boundary is unambiguous.
+    # Never include arbitrary expressions, literal data or names from other scopes.
+    if (value in ("True", "False", "None") and 1 <= len(inner.args) <= 4 and not inner.keywords
+            and all(isinstance(a, ast.Name) and _safe(a.id) and any(p.arg == a.id for p in params)
+                    for a in inner.args)):
+        args = ", ".join(a.id for a in inner.args)
+        return (f"In {name}, change only the inner {target} call from {target}({args}) to "
+                f"{target}({args}, {key}={value}). Keep the outer call unchanged.")
     return (f"In {name}, place the {key} keyword inside the inner {target} call "
             "before its closing parenthesis. Keep the outer call unchanged.")
