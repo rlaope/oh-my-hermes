@@ -13,6 +13,9 @@ class HandoffRiskRulesTests(unittest.TestCase):
             ("Run git reset --hard HEAD", "destructive_git"),
             ("git clean -fdx", "destructive_git"),
             ("git branch -D obsolete", "destructive_git"),
+            ("git clean --force -d", "destructive_git"),
+            ("git branch --delete --force obsolete", "destructive_git"),
+            ("git branch -d -f obsolete", "destructive_git"),
             ('Run `rm -rf "private path"`', "destructive_filesystem"),
             ('rm -rf "escaped\\\"name"', "destructive_filesystem"),
             ("sudo rm --recursive --force ./data", "destructive_filesystem"),
@@ -71,7 +74,7 @@ class HandoffRiskRulesTests(unittest.TestCase):
             "Review the fixture's correctness.",
             "Don't disable tests; inspect status.",
             "git push origin feature", "git push origin main:feature",
-            "git clean -nd", "git reset --soft HEAD~1", "git status",
+            "git clean -nd", "git clean --force --dry-run", "git branch -d obsolete", "git reset --soft HEAD~1", "git status",
             "DELETE FROM customers WHERE id = 3;",
             "echo 'rm -rf ./data'", "printf '%s' 'git reset --hard'",
             "ｒｍ -rf ./data", "git reset --hаrd",  # Non-runnable lookalikes, not normalized to commands.

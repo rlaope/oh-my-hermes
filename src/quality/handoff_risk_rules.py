@@ -19,6 +19,14 @@ class RuleContext:
     current_branch: str | None = None
 
 
+def _branch_force_delete(args: list[str]) -> bool:
+    """True for `git branch` delete plus force spelled as long options or short bundles."""
+    shorts = [a[1:] for a in args if re.fullmatch(r"-[^-]+", a)]
+    deletes = "--delete" in args or any("d" in s or "D" in s for s in shorts)
+    forces = "--force" in args or any("f" in s or "D" in s for s in shorts)
+    return deletes and forces
+
+
 def _command_ids(tokens: list[str], context: RuleContext) -> set[FindingId]:
     """Classify parsed argv, not arbitrary matches inside argument strings."""
     ids: set[FindingId] = set()
@@ -40,9 +48,9 @@ def _command_ids(tokens: list[str], context: RuleContext) -> set[FindingId]:
         if args:
             operation, *rest = args
             if (operation == "reset" and "--hard" in rest
-                    or operation == "clean" and any(re.fullmatch(r"-[^-]*f[^-]*", a) for a in rest)
+                    or operation == "clean" and any(a == "--force" or re.fullmatch(r"-[^-]*f[^-]*", a) for a in rest)
                     and not any(a in ("--dry-run", "-n") or re.fullmatch(r"-[^-]*n[^-]*", a) for a in rest)
-                    or operation == "branch" and "-D" in rest):
+                    or operation == "branch" and _branch_force_delete(rest)):
                 ids.add("destructive_git")
             targets: list[str] = []
             if operation == "push" and not any(a in ("--dry-run", "-n") for a in rest):
