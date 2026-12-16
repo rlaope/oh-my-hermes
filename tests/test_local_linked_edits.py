@@ -168,14 +168,44 @@ class LinkedEditTests(unittest.TestCase):
         self.assertIn("target def", self.hint(_read(task, ("labels.py", text))))
         self.assertEqual(self.hint(_read(task, ("labels.py", text.replace("9", "8", 1)))), tools._EDIT)
         self.assertEqual(self.hint(_read("Explain the code. " + task, ("labels.py", text))), "")
+        for target, protected in (("detail", "summary"), ("summary", "detail")):
+            query = f"Update {target} in labels.py. Preserve the whole {protected} function."
+            hint = self.hint(_read(query, ("labels.py", text)))
+            self.assertIn("def " + target, hint)
+            self.assertIn("Do not touch " + protected, hint)
 
     def test_outer_key_guidance_does_not_substitute_an_identifier(self) -> None:
         task = ("Change the top-level key 'sku' to 'code' in feed.py and update the subscript in ui.py. "
                 "Preserve nested keys and variable names.")
         source = ("feed.py", "def row(sku): return {'sku': sku}\n")
         consumer = ("ui.py", "def read(data): return data['sku']\n")
-        self.assertIn("quoted outer key", self.hint(_read(task, source, consumer)))
+        hint = self.hint(_read(task, source, consumer))
+        self.assertIn("quoted outer key", hint)
+        self.assertIn("data['code']", hint)
+        self.assertEqual(self.hint(_read(task, source, ("ui.py", "flag = 'sku'\n"))), tools._EDIT)
         self.assertEqual(self.hint(_read(task.replace("top-level ", ""), source, consumer)), tools._EDIT)
+
+    def test_excluding_another_file_never_enables_a_general_edit_prompt(self) -> None:
+        text = "def read_rows(rows):\n    return list(sorted(rows))\n"
+        task = "In chosen.py append reverse=True to the sorted call inside read_rows. Do not edit other.py."
+        messages = _read(task, ("./chosen.py", text))
+        self.assertEqual(self.hint(messages[:1]), "")
+        self.assertIn("sorted", self.hint(messages))
+        for changed in (task.replace("other", "chosen"), task.replace("other", "CHOSEN"),
+                        task.replace("other.py", "any file"), task.replace("other.py", "other.py or chosen.py"),
+                        "Review only. " + task, task + " Do not change anything."):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.hint(_read(changed, ("./chosen.py", text))), "")
+        self.assertEqual(self.hint(_read(task, ("./other.py", text))), "")
+        self.assertEqual(self.hint(_read(task.replace("sorted", "other"), ("./chosen.py", text))), "")
+
+    def test_public_class_rename_includes_construction_and_respects_exclusions(self) -> None:
+        task = ("Rename the public class Report to Summary in api.py and update its __all__ entry. "
+                "Change the import and construction in run.py to the new name.")
+        files = (("api.py", "__all__ = ['Report']\nclass Report: pass\n"),
+                 ("run.py", "from api import Report\nresult = Report()\n"))
+        self.assertIn("Report()", self.hint(_read(task, *files)))
+        self.assertEqual(self.hint(_read(task + " Leave run.py untouched.", *files)), tools._EDIT)
 
     def test_conversion_and_shortening_require_named_files(self) -> None:
         for message in ("Convert units.py to metric.", "Shorten the helper in time.py.",

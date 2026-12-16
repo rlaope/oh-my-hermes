@@ -14,7 +14,9 @@ import re
 from typing import NamedTuple
 
 from .caller_check import _binding_counts, _has_star_import
+from .local_class_rename import class_rename_hint
 from .local_deliverable import safe_hint_path
+from .local_nested_call import nested_call_hint
 
 _ID = r"[a-zA-Z_]\w{0,37}"
 _BIND = re.compile(
@@ -74,6 +76,7 @@ def missing_edits(link: Link, patches: list[tuple[object, dict]]) -> list[str]:
                 return []
         if not isinstance(args, dict) or not isinstance(path := args.get("path"), str):
             return []
+        path = path.removeprefix("./")
         lines = result["diff"].splitlines()
         for index, line in enumerate(lines):
             if line.startswith("+") and not line.startswith("+++"):
@@ -96,6 +99,8 @@ def _source(args: object, result: dict, instruction: str) -> tuple[str, ast.Modu
     if not isinstance(args, dict) or args.keys() != {"path"}:
         return None
     path = args["path"]
+    if isinstance(path, str):
+        path = path.removeprefix("./")
     if not isinstance(path, str) or not safe_hint_path(path) or not path.endswith(".py"):
         return None
     if not re.search(r"(?<![\w./-])" + re.escape(path) + r"(?![\w/-]|\.[\w])", instruction):
@@ -286,20 +291,75 @@ def _member_rename(instruction: str, reads: list[tuple[object, dict]], match: re
     return ""
 
 
+def nested_scope(instruction: str, reads: list[tuple[object, dict]]) -> str:
+    if len(reads) != 1 or "=" not in instruction or "call" not in instruction:
+        return ""
+    try:
+        pair = _source(*reads[0], instruction)
+        if pair and not _protected(instruction, pair[0]):
+            return nested_call_hint(instruction, pair[1])
+    except (ValueError, SyntaxError, RecursionError, OverflowError):
+        return ""
+    return ""
+
+
+def _outer_key(instruction: str, reads: list[tuple[object, dict]]) -> str:
+    """A quoted mapping key and a variable with the same name are different edit sites."""
+    if len(reads) != 2 or "subscript" not in instruction:
+        return ""
+    match = re.search(rf"""\btop[- ]level\b.{{0,30}}\bkey +['"]({_ID})['"] +to +['"]({_ID})['"]""",
+                      instruction, re.I | re.ASCII)
+    if not match or match[1] == match[2] or not all(_identifier(s) for s in match.groups()) or not re.search(
+            r"\b(?:keep|preserve|leave) +[^.!]{0,40}\bnested\b", instruction, re.I):
+        return ""
+    old, new = match.groups()
+    keys, uses = [], []
+    for args, result in reads:
+        source = _source(args, result, instruction)
+        if not source or _protected(instruction, source[0]):
+            return ""
+        path, tree = source
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Return) and isinstance(n.value, ast.Dict):
+                for k in n.value.keys:
+                    if isinstance(k, ast.Constant) and k.value == new:
+                        return ""
+                    if isinstance(k, ast.Constant) and k.value == old:
+                        keys.append(path)
+            if (isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Load) and isinstance(n.value, ast.Name)
+                    and isinstance(n.slice, ast.Constant) and n.slice.value == old and _identifier(n.value.id)):
+                uses.append((path, n.value.id))
+    if len(keys) != 1 or len(uses) != 1 or keys[0] == uses[0][0]:
+        return ""
+    client, receiver = uses[0]
+    return (f"In {keys[0]} change only the quoted outer key '{old}': to '{new}': in the return dict. "
+            f"In {client} replace {receiver}['{old}'] with {receiver}['{new}']. "
+            "Keep parameters, variables, values and nested keys unchanged.")
+
+
 def scope_hint(instruction: str, reads: list[tuple[object, dict]]) -> str:
     """Suggest an unambiguous patch span without reproducing source lines."""
-    if ".py" not in instruction or len(reads) > 4 or may_link(instruction):
+    if ".py" not in instruction or len(reads) > 4:
+        return ""
+    try:
+        if len(reads) == 2 and "class" in instruction and "import" in instruction:
+            pairs = [_source(args, result, instruction) for args, result in reads]
+            if all(pairs) and not any(_protected(instruction, p) for p, _ in pairs):
+                return class_rename_hint(instruction, dict(pairs))
+        if len(reads) == 2 and "subscript" in instruction:
+            return _outer_key(instruction, reads)
+    except (ValueError, SyntaxError, RecursionError, OverflowError):
+        return ""
+    if may_link(instruction):
         return ""
     if match := _RENAME.search(instruction):
         try:
             return _member_rename(instruction, reads, match)
         except (ValueError, SyntaxError, RecursionError, OverflowError):
             return ""
-    if (re.search(r"\btop[- ]level\b.{0,30}\bkey\b", instruction, re.I) and "subscript" in instruction
-            and re.search(r"\b(?:keep|preserve|leave) +[^.!]{0,40}\bnested\b", instruction, re.I)):
-        return ("Patch only the quoted outer key and corresponding direct lookup. "
-                "Keep variable names, values and nested keys unchanged. Use short unique matches.")
     if len(reads) == 1:
+        if hint := nested_scope(instruction, reads):
+            return hint
         args, result = reads[0]
         lines = [s.partition("|")[2].strip() for s in result["content"].splitlines()]
         returns = [s for s in lines if s.startswith("return ")]
@@ -310,6 +370,14 @@ def scope_hint(instruction: str, reads: list[tuple[object, dict]]) -> str:
                 return ""
             if not source or len({n.name for n in source[1].body if isinstance(n, ast.FunctionDef)}) < 2:
                 return ""
+            definitions = [n.name for n in source[1].body if isinstance(n, ast.FunctionDef) and _identifier(n.name)]
+            named = [name for name in definitions if re.search(rf"\b{name}\b", instruction)]
+            protected = [name for name in named if re.search(
+                rf"\b(?:preserve|keep|leave)\b[^.!]{{0,70}}\b{name}\b", instruction, re.I)]
+            if len(named) == 2 and len(protected) == 1 and not _protected(instruction, source[0]):
+                target = next(name for name in named if name != protected[0])
+                return (f"Only one patch. The return line repeats. Start old_string and new_string at "
+                        f"def {target}( and include its body. Do not touch {protected[0]}.")
             return ("Repeated return lines. Include the target def line and its body in both patch strings. "
                     "Use separate patches for separate functions. Never span or remove another function.")
     return ""

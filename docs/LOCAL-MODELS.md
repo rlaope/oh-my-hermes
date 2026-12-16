@@ -41,7 +41,12 @@ or `plugins.entries.omh.settings.local_profile`):
      to ordinary guidance.
    - Scope hints can distinguish an aliased member from a string, an outer
      dictionary key from a variable and repeated return lines in different
-     functions. A file name such as `schedule.py` alone no longer selects
+     functions. For a directly imported public class, an explicit rename
+     can identify the declaration, export, import and constructor together.
+     A named keyword for a nested call can get a placement reminder. When
+     the request excludes another file, that reminder requires a complete
+     read of the one named target and leaves the exclusion in force.
+     A file name such as `schedule.py` alone no longer selects
      a scheduling hint. An explicit scheduling request still works.
    - With local middleware enabled in lean mode and a known file-only tool
      list, the first turn omits instructions for an unavailable choice

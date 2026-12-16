@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from .local_deliverable import instruction_lines
-from .local_linked_edits import linked_edit, may_link, missing_edits, scope_hint
+from .local_linked_edits import linked_edit, may_link, missing_edits, nested_scope, scope_hint
 
 
 def _tool(name: str, description: str, required: list[str], properties: dict) -> dict:
@@ -297,7 +297,7 @@ _REVIEW = re.compile(
 )
 
 
-def _edit_request(messages: list) -> str:
+def _edit_request(messages: list, *, other_file_excluded: bool = False) -> str:
     # Bound the backwards walk and avoid treating tool output or a previous
     # user's turn as the task. No stored prompt or session state.
     for row in reversed(messages[-24:]):
@@ -312,6 +312,16 @@ def _edit_request(messages: list) -> str:
         # A requested API shape can be read-only. Keep independent
         # instructions to inspect without editing in force.
         text = re.sub(r"\b(as|to) a read-only (property|attribute|field)\b", r"\1 a \2", text, flags=re.I)
+        if other_file_excluded:
+            # Only a complete, standalone prohibition naming a different file.
+            # Never relax the initial edit cue or suggest a write in this case.
+            match = re.search(r"(?:^|(?<=[.!]) )do not edit ([\w-]+\.py)\.(?= |$)", text, re.I)
+            if not match:
+                return ""
+            text = text[:match.start()] + text[match.end():]
+            paths = re.findall(r"(?<![\w./-])([\w-]+\.py)\b", text)
+            if len(paths) != 1 or paths[0].casefold() == match[1].casefold():
+                return ""
         edit = _CHANGE.search(text) or (re.search(r"\b[\w-]+\.[a-z]{1,10}\b", text, re.I)
                                         and _NAMED_CHANGE.search(text))
         return text if edit and not _REVIEW.search(text) else ""
@@ -393,6 +403,10 @@ def file_step_hint(request: dict, compact: list, messages: list) -> str:
         return ""
     instruction = _edit_request(messages)
     if not instruction:
+        if tail.get("role") == "tool" and (task := _edit_request(messages, other_file_excluded=True)):
+            observed: list[tuple[object, dict]] = []
+            if _complete_batch(messages, observed) == "read_file" and (hint := nested_scope(task, observed)):
+                return "[OMH] Respect the file exclusion. " + hint
         return ""
     if tail.get("role") == "user":
         return _READ
