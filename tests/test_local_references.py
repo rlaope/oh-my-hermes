@@ -52,6 +52,7 @@ class ReferenceTests(unittest.TestCase):
                    "assert Legacy().rate() == 0\n# rate\ntext = 'private value'\n")
         codes, note = self.check()
         self.assertEqual(codes, ("stale_python_reference",))
+        self.assertIn("import and __all__ together", note)
         for item in ("from `rate` to `total`", "src/shop/public.py:1 import", "src/shop/public.py:3 __all__",
                      "tests/test_cost.py:1 import", "tests/test_cost.py:2 use"):
             self.assertIn(item, note)

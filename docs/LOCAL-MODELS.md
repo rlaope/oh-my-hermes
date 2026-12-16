@@ -109,8 +109,11 @@ and a reason for the change. OMH never issues a second write.
   Restoring a file removes it from the net list. An empty file differs
   from an absent file. The report excludes itself. An unobserved claimed
   file, an outstanding edit, or a tool outside the tracked file operations
-  can prevent automatic reconciliation. If a later edit makes the report
-  stale, the model gets a reminder to update it.
+  can prevent automatic reconciliation. A failed patch can be excluded
+  only when the file still matches its pre-attempt bytes. If later edits
+  make the report stale, the model gets at most three reminders with
+  distinct inventories. A short list of safe workspace-relative names
+  can be shown in the active turn. Status retains no file list.
 
 These adjustments require a confirmed local file backend and secure
 workspace reads of regular UTF-8 Python, stub or JSON files up to 64 KiB

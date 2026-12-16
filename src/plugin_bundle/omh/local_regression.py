@@ -45,7 +45,7 @@ def _functions(tree: ast.Module) -> dict[str, _Function]:
             if len(entries) == 1 and isinstance(entries[0][2], _Function)}
 
 
-def _removed_factor(before: ast.Module, after: ast.Module) -> tuple[int, int] | None:
+def _removed_factor(before: ast.Module, after: ast.Module) -> tuple[int, int, bool] | None:
     """A multiplication/division by a table lookup became just its other operand."""
     tables = {node.targets[0].id: node.lineno for node in before.body
               if isinstance(node, ast.Assign) and len(node.targets) == 1
@@ -74,7 +74,7 @@ def _removed_factor(before: ast.Module, after: ast.Module) -> tuple[int, int] | 
                     and factor.value.id in tables and bindings.get(factor.value.id) == 1
                     and not isinstance(factor.slice, ast.Constant)
                     and ast.dump(base) == ast.dump(result)):
-                return result.lineno, tables[factor.value.id]
+                return result.lineno, tables[factor.value.id], isinstance(expr.op, ast.Mult)
     return None
 
 
@@ -147,7 +147,9 @@ def _copied_result_type(tree: ast.Module, types: set[str], returns: dict[tuple[s
     return None
 
 
-def inspect_regression(session_id: str, root: str | None) -> tuple[tuple[str, ...], str]:
+def inspect_regression(
+    session_id: str, root: str | None, *, lookup_paths: set[str] | None = None,
+) -> tuple[tuple[str, ...], str]:
     """Offer one short, workspace-relative hint for each distinct risk."""
     if not root or root != consistency_trigger.turn_root(session_id):
         return (), ""
@@ -164,11 +166,16 @@ def inspect_regression(session_id: str, root: str | None) -> tuple[tuple[str, ..
                     tests.append((path, after, types))
                 continue
             if dropped := _removed_factor(before, after):
-                line, table = dropped
+                line, table, multiplied = dropped
+                if lookup_paths is not None:
+                    lookup_paths.add(path)
+                rule = ("A multiplier is expected output divided by nonzero input. " if multiplied
+                        else "Check the divisor and any rounding. ")
                 notes.setdefault("lookup_factor_removed", f"{path}:{line} dropped a scaling lookup. "
-                                 f"Keep the original lookup for other inputs. For a single wrong conversion, "
-                                 f"derive the affected factor from the expected result and input. Edit that "
-                                 f"entry at original line {table} and test both old and new cases.")
+                                 f"Keep the original return expression for other inputs. Check the table at "
+                                 f"original line {table}. {rule}"
+                                 "For an identity conversion the factor is 1. Check the affected entry, add the "
+                                 "requested regression test and preserve existing cases.")
             if classes := _dataclasses(after):
                 module = path.removeprefix("src/").removesuffix(".py").replace("/", ".")
                 counts = _binding_counts(after)
@@ -181,8 +188,10 @@ def inspect_regression(session_id: str, root: str | None) -> tuple[tuple[str, ..
             continue
     for path, tree, types in tests:
         if line := _copied_result_type(tree, types, returns):
-            notes["duplicate_test_dataclass"] = (f"{path}:{line} compares different dataclass types. "
-                                                "Remove the duplicate test class. Import the implementation's class "
-                                                "alongside the function or compare fields instead.")
+            notes["duplicate_test_dataclass"] = (
+                f"{path}:{line} compares different dataclass types. Identical fields cannot make them equal. "
+                "Read the test file. Remove the test-local class and its decorator. Import the result class "
+                "from the same module as the function, or compare fields instead. Keep the test cases."
+            )
             break
     return tuple(notes), " ".join(notes.values())

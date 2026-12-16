@@ -6,12 +6,15 @@ the evidence of a write. Each guard is bound to one interactive turn.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import threading
 from typing import Any
 
 from . import local_deliverable, local_preservation, local_regression
 from .local_change_scope import Scope
+from .host_observation import PLUGIN_HOST_SENSITIVE_PATTERNS
 from .local_inventory import NetInventory, repair_report
 
 _READ_ONLY = frozenset({"read_file", "search_files", "lsp_definition", "lsp_references",
@@ -45,6 +48,8 @@ class EditGuard:
         self.report = report if report and report.changed_paths else None
         self.inventory = NetInventory() if self.report or (limits and limits.add_regression) else None
         self._reported = False
+        self._lookup_path: str | None = None
+        self._stale: set[frozenset[str]] = set()
         self._warnings: set[str] = set()
         self._lock = threading.Lock()
 
@@ -99,6 +104,21 @@ class EditGuard:
             self._warnings.update(codes)
             return True
 
+    def report_hint(self, net: frozenset[str]) -> str:
+        """Only echo safe tool-observed names in the current turn's feedback."""
+        if not self.report:
+            return ""
+        paths = net - {self.report.path}
+        names = paths | {self.report.path}
+        if (len(paths) > 8 or sum(map(len, names)) > 480
+                or any(not re.fullmatch(r"[\w./-]{1,140}", p, re.ASCII)
+                       or re.search(r"sk-|hf_|github_pat_|[a-zA-Z0-9]{40,}", p, re.I)
+                       or any(word in p.casefold() for word in PLUGIN_HOST_SENSITIVE_PATTERNS)
+                       for p in names)):
+            return ""
+        return (f"Use write_file for `{self.report.path}` after the last edit. "
+                f"Current changed_paths = {json.dumps(sorted(paths))}. Keep any other required fields.")
+
     def result(self, context: dict[str, Any], success: bool) -> str:
         """Advise on a new risk while the model still has the relevant edit in context."""
         args = context.get("args")
@@ -115,18 +135,34 @@ class EditGuard:
             return ""
         notes = []
         if self.limits and self.limits.add_regression and path.endswith(".py"):
-            codes, hint = local_regression.inspect_regression(context.get("session_id"), root)
+            lookups: set[str] = set()
+            codes, hint = local_regression.inspect_regression(context.get("session_id"), root, lookup_paths=lookups)
+            if path in lookups:
+                with self._lock:
+                    self._lookup_path = path
             if hint and self._once(codes):
                 notes.append(hint)
         if self.report:
             with self._lock:
                 self._reported |= path == self.report.path
                 reported = self._reported
+                lost_lookup = self._lookup_path == path
             if reported and (net := self.inventory.net_paths(root)) is not None:
+                if (lost_lookup and path.endswith(".py") and path not in net
+                        and self._once(("check_restored_calculation",))):
+                    notes.append("This file is back to its original bytes. Restoring the calculation alone can "
+                                 "bring back the reported bug. Check the affected table entry before finishing.")
                 issues = local_deliverable.inspect_deliverable(self.report, root, net | {self.report.path})
-                if "scope_mismatch" in issues and self._once(issues):
-                    notes.append("The requested JSON changed_paths list is stale. Rewrite it after your last edit. "
-                                 "Include only files that still differ, excluding the report itself.")
+                # Several tools can run in one model response. Only the last
+                # inventory in that batch reflects all of its successful edits.
+                if "scope_mismatch" in issues:
+                    with self._lock:
+                        warn = net not in self._stale and len(self._stale) < 3
+                        if warn:
+                            self._stale.add(net)
+                    if warn:
+                        instruction = self.report_hint(net) or "Update it after the last edit."
+                        notes.append("The requested JSON changed_paths list is stale. " + instruction)
         return " ".join(notes)
 
     def observed_paths(self, root: str | None, paths: list | tuple) -> object:

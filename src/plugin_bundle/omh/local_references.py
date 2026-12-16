@@ -161,9 +161,12 @@ def inspect_references(session_id: str, root: str | None) -> tuple[tuple[str, ..
                 old, new = change
                 rows = _trace(root, target, old, deadline)
                 if rows:
+                    reexport = (" For a small re-export file, read the entire file and use write_file if available "
+                                "to update the import and __all__ together, preserving the rest of the file."
+                                if any(row.endswith(" __all__") for row in rows) else "")
                     return ("stale_python_reference",), (
                         f"Finish the rename from `{old}` to `{new}` in these references: "
-                        + ", ".join(rows) + ". Keep explicit aliases and unrelated methods unchanged."
+                        + ", ".join(rows) + ". Keep explicit aliases and unrelated methods unchanged." + reexport
                     )
         except (OSError, SyntaxError, ValueError, RecursionError, export_check._Unknown,
                 consistency_trigger._Budget, consistency_trigger._OutsideLink):

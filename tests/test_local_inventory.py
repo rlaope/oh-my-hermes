@@ -75,12 +75,69 @@ class NetInventoryTests(unittest.TestCase):
         self.assertIsNone(self.ledger.net_paths(self.root))
         self.assertFalse(self.ledger.covers(self.root, []))
         self.ledger.after(self.root, "other.py", success=False)
+        self.assertFalse(self.ledger.covers(self.root, ["other.py"]))
         self.assertEqual(self.ledger.net_paths(self.root), {"source.py"})
-        for bad in (["other.py"], ["source.py", "unknown.py"], [[]], [None], "source.py", None):
+        self.assertTrue(self.ledger.covers(self.root, ["other.py"]))
+        for bad in (["unknown.py"], ["source.py", "unknown.py"], [[]], [None], "source.py", None):
             self.assertFalse(self.ledger.covers(self.root, bad))
         self.ledger.after(self.root, "unpaired.py")
         self.assertIsNone(self.ledger.net_paths(self.root))
         self.assertEqual(self.ledger.net_paths(self.root, ["unpaired.py"]), {"unpaired.py"})
+
+    def test_unchanged_failure_and_omission_are_reconciled_in_one_pass(self):
+        self.write(self.workspace / "test_math.py", b"assert True")
+        self.ledger.before(self.root, "source.py")
+        self.ledger.after(self.root, "source.py", success=False)
+        with patch.object(inventory, "_digest", wraps=inventory._digest) as digest:
+            paths = self.ledger.net_paths(self.root)
+            repaired = inventory.repair_report(
+                '{"changed_paths":["source.py"]}', paths,
+                covers=lambda claimed: self.ledger.covers(self.root, claimed),
+            )
+            self.assertEqual(repaired, '{"changed_paths":["test_math.py"]}')
+            self.assertFalse(self.ledger.covers(self.root, ["unknown.py"]))
+            self.assertCountEqual([c.args[1] for c in digest.call_args_list], ["source.py", "test_math.py"])
+
+    def test_failed_change_or_later_drift_prevents_repair_even_when_not_claimed(self):
+        for during_edit in (True, False):
+            with self.subTest(during_edit=during_edit):
+                self.ledger = inventory.NetInventory()
+                self.src.write_bytes(b"original")
+                self.write(self.src, b"changed")
+                other = self.workspace / "other.py"
+                other.write_bytes(b"initial")
+                self.ledger.before(self.root, other.name)
+                if during_edit:
+                    other.write_bytes(b"partial")
+                self.ledger.after(self.root, other.name, success=False)
+                if not during_edit:
+                    self.assertEqual(self.ledger.net_paths(self.root), {"source.py"})
+                    other.write_bytes(b"later")
+                self.assertIsNone(self.ledger.net_paths(self.root))
+                self.assertFalse(self.ledger.covers(self.root, []))
+                self.assertFalse(self.ledger.covers(self.root, [other.name]))
+                self.assertEqual(self.ledger.net_paths(self.root, ["source.py", other.name]),
+                                 {"source.py", other.name})
+
+    def test_repeated_failed_retries_retain_success_only_if_unchanged(self):
+        self.write(self.src, b"value = 2")
+        for _ in range(2):
+            self.assertTrue(self.ledger.before(self.root, self.src.name))
+            self.ledger.after(self.root, self.src.name, success=False)
+            self.assertFalse(self.ledger.covers(self.root, [self.src.name]))
+            self.assertEqual(self.ledger.net_paths(self.root), {self.src.name})
+            self.assertTrue(self.ledger.covers(self.root, [self.src.name]))
+        self.ledger.before(self.root, self.src.name)
+        self.src.write_bytes(b"value = 3")
+        self.ledger.after(self.root, self.src.name, success=False)
+        self.assertIsNone(self.ledger.net_paths(self.root))
+
+    def test_success_after_an_unchanged_failure_counts_as_an_edit(self):
+        self.ledger.before(self.root, self.src.name)
+        self.ledger.after(self.root, self.src.name, success=False)
+        self.assertEqual(self.ledger.net_paths(self.root), frozenset())
+        self.write(self.src, b"new")
+        self.assertEqual(self.ledger.net_paths(self.root), {self.src.name})
 
     def test_overlapping_attempts_do_not_assume_a_dispatch_order(self):
         self.write(self.src, b"value = 2")

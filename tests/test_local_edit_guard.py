@@ -124,6 +124,40 @@ class LocalEditGuardTests(unittest.TestCase):
         self.assertEqual((self.root / "report.json").read_text(), untracked)
         self.assertIn("changed_paths", self.stop(["fees.py", "report.json"]))
 
+    def test_failed_patch_is_excluded_without_losing_earlier_edits(self):
+        self.start(_REPORT)
+        self.write("fees.py", _CHANGED)
+        self.write("report.json", '{"changed_paths":["fees.py"]}')
+        args = {"path": "exports.py", "old_string": "previous", "new_string": "current"}
+        self.propose("patch", args)
+        self.host.hooks["transform_tool_result"](
+            **self.ids, tool_name="patch", args=args, result='{"success":false}', status="error",
+        )
+        self.write("cases.py", "checks = 2")
+        self.write("report.json", '{"changed_paths":["exports.py", "cases.py"]}')
+        self.assertEqual(json.loads((self.root / "report.json").read_text()),
+                         {"changed_paths": ["cases.py", "fees.py"]})
+
+    def test_stale_feedback_tracks_each_distinct_batch_inventory_with_a_bound(self):
+        self.start(_REPORT)
+        self.write("report.json", '{"changed_paths":[]}')
+        self.assertIn('["a.py"]', self.write("a.py", "a = 1"))
+        self.assertNotIn("stale", self.write("a.py", "a = 2"))
+        self.assertIn('["a.py", "b.py"]', self.write("b.py", "b = 2"))
+        self.assertIn("stale", self.write("c.py", "c = 3"))
+        self.assertNotIn("stale", self.write("d.py", "d = 4"))
+
+    def test_missing_report_feedback_uses_only_known_non_sensitive_paths(self):
+        self.start(_REPORT)
+        self.write("fees.py", _CHANGED)
+        self.assertIn('changed_paths = ["fees.py"]', self.stop(["fees.py"]))
+        self.start(_REPORT)
+        self.write("fees.py", _SOURCE)
+        self.assertNotIn("fees.py", self.stop(["external.py", "fees.py"]))
+        self.start(_REPORT)
+        self.write("sk-abcdefgh.py", "x = 1")
+        self.assertNotIn("sk-abcdefgh", self.stop(["sk-abcdefgh.py"]))
+
     def test_later_restoration_invalidates_the_report_and_correction_excludes_the_file(self):
         self.start(_REPORT)
         self.write("fees.py", _CHANGED)
@@ -172,3 +206,16 @@ class LocalEditGuardTests(unittest.TestCase):
         self.assertIn("scaling lookup", self.write("fees.py", changed))
         self.assertNotIn("scaling lookup", self.write("fees.py", changed + "\n"))
         self.assertIn("scaling lookup", self.stop(["fees.py"]))
+
+    def test_restoring_a_calculation_can_restore_the_original_defect(self):
+        old = "rates = {1: 3, 2: 9}\ndef cost(q, unit): return q * rates[unit]\n"
+        (self.root / "fees.py").write_text(old)
+        self.start("Add a regression test. " + _REPORT)
+        self.write("fees.py", old.replace(" * rates[unit]", ""))
+        self.write("report.json", '{"changed_paths":["fees.py"]}')
+        (self.root / "other.py").write_bytes(b"")
+        self.assertNotIn("original bytes", self.write("other.py", ""))
+        hint = self.write("fees.py", old)
+        self.assertIn("original bytes", hint)
+        self.assertIn("changed_paths = []", hint)
+        self.assertNotIn("original bytes", self.write("fees.py", old))

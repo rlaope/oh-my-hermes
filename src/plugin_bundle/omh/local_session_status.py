@@ -173,10 +173,15 @@ def first_stop_note(
             notes.append(local_change_scope.explain(new))
             if locations:
                 notes.append("Review these protected lines: " + ", ".join(locations) + ".")
-    if (issues and turn.deliverable and turn.deliverable.changed_paths
-            and "scope_mismatch" not in issues):
-        notes.append("After the fixes, update changed_paths in the requested JSON with files that still differ. "
-                     "Exclude the report and any reverted files.")
+    if issues and turn.deliverable and turn.deliverable.changed_paths:
+        # A missing report needs an explicit tool action. Never fill in an
+        # inventory from paths known only to the host's stop notification.
+        instruction = ""
+        if ("deliverable_unobserved" in issues and root and turn.guard and turn.guard.inventory
+                and (tracked := turn.guard.inventory.net_paths(root)) is not None and tracked == net):
+            instruction = turn.guard.report_hint(tracked)
+        notes.append(instruction or "After the fixes, update changed_paths with all earlier and later edits "
+                     "that still differ. Exclude the report and any reverted files.")
     final = answer if isinstance(answer, str) else ""
     if tested == "failed" and claims_completion(final):
         issues += ("failed_test_after_edit",)

@@ -39,8 +39,10 @@ class NetInventory:
     def __init__(self) -> None:
         self._root: str | None = None
         self._original: dict[str, bytes | None] = {}
-        self._pending: set[str] = set()
+        self._pending: dict[str, bytes | None] = {}
         self._edited: set[str] = set()
+        self._failed: dict[str, bytes | None] = {}
+        self._failures_checked = False
         self._complete = True
         # Per turn only. Never perform these reads under the session registry lock.
         self._lock = threading.Lock()
@@ -55,6 +57,7 @@ class NetInventory:
         with self._lock:
             if not self._complete:
                 return False
+            self._failures_checked = False
             try:
                 name = relative_path(root, path)
                 if self._root is None:
@@ -62,12 +65,15 @@ class NetInventory:
                 if self._root != root or name in self._pending:
                     self._complete = False
                     return False
-                if name not in self._original:
-                    if len(self._original) >= _MAX_FILES:
-                        self._complete = False
-                        return False
-                    self._original[name] = _digest(root, name)
-                self._pending.add(name)
+                if name not in self._original and len(self._original) >= _MAX_FILES:
+                    self._complete = False
+                    return False
+                before = _digest(root, name)
+                if name in self._failed and self._failed[name] != before:
+                    self._complete = False
+                    return False
+                self._original.setdefault(name, before)
+                self._pending[name] = before
                 return True
             except (OSError, ValueError):
                 self._complete = False
@@ -81,18 +87,26 @@ class NetInventory:
                 if self._root != root or name not in self._pending:
                     self._complete = False
                     return
-                self._pending.remove(name)
+                before = self._pending.pop(name)
                 if success:
                     self._edited.add(name)
-            except ValueError:
+                    self._failed.pop(name, None)
+                elif _digest(root, name) == before:
+                    # A failed retry might follow a successful edit. Verify
+                    # against this attempt, not against the turn's first bytes.
+                    self._failed[name] = before
+                else:
+                    self._complete = False
+            except (OSError, ValueError):
                 self._complete = False
 
     def covers(self, root: str, paths: list[str]) -> bool:
-        """Every claimed path must have had a confirmed edit in this turn."""
+        """Use the latest complete comparison. Never read paths from claims."""
         with self._lock:
             return bool(self._root is not None and self._root == root and self._complete and not self._pending
+                        and (not self._failed or self._failures_checked)
                         and isinstance(paths, list) and len(paths) <= _MAX_FILES
-                        and all(isinstance(p, str) and p in self._edited for p in paths))
+                        and all(isinstance(p, str) and p in self._original for p in paths))
 
     def net_paths(self, root: str, observed: object = None) -> frozenset[str] | None:
         """Subtract only proven byte-for-byte restorations from observed writes.
@@ -102,10 +116,13 @@ class NetInventory:
         restore a file or change it again.
         """
         with self._lock:
+            self._failures_checked = False
             if observed is None:
-                if not self._complete or self._pending or not self._edited or self._root != root:
+                if not self._complete or self._pending or not self._original or self._root != root:
                     return None
                 paths = self._edited.copy()
+                # Even an omitted failed attempt can hide a partial mutation.
+                compare = self._edited | self._failed.keys()
             else:
                 if (not isinstance(observed, (list, tuple, set, frozenset))
                         or len(observed) > _MAX_PATHS or not isinstance(root, str) or not os.path.isabs(root)):
@@ -116,13 +133,19 @@ class NetInventory:
                     return None
                 if self._root != root:
                     return frozenset(paths)
-            for name in (paths & self._edited) - self._pending:
+                compare = (paths & self._edited) - self._pending.keys()
+            for name in compare:
                 try:
-                    if _digest(root, name) == self._original[name]:
-                        paths.remove(name)
+                    current = _digest(root, name)
+                    if observed is None and name in self._failed and current != self._failed[name]:
+                        self._complete = False
+                        return None
+                    if current == self._original[name]:
+                        paths.discard(name)
                 except (OSError, ValueError):
                     if observed is None:
                         return None
+            self._failures_checked = observed is None
             return frozenset(paths)
 
 
