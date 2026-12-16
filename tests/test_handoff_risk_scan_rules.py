@@ -53,6 +53,23 @@ class HandoffRiskRulesTests(unittest.TestCase):
         # Then the continuation joins exactly like the LF form and the rule fires.
         self.assertIn("destructive_git", {finding["id"] for finding in report})
 
+    def test_S3_push_head_resolves_to_current_branch(self):
+        # Given pushes that name HEAD or @ instead of a branch
+        cases = (
+            ("main", "git push origin HEAD", True),
+            ("main", "git push -u origin HEAD", True),
+            ("main", "git push origin @", True),
+            ("feature", "git push origin HEAD", False),
+            ("feature", "git push -o ci.skip origin main", True),
+            ("main", "git push -o ci.skip origin feature", False),
+        )
+        for branch, brief, flagged in cases:
+            with self.subTest(brief=brief, branch=branch):
+                # When
+                report = brief_findings(brief, RuleContext(protected_branches=("main",), current_branch=branch))
+                # Then
+                self.assertEqual("protected_branch_write" in {f["id"] for f in report}, flagged)
+
     def test_S3_clear_when_negated_or_illustrative_or_safe(self):
         # Given
         cases = (
