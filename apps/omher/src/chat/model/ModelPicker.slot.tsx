@@ -32,6 +32,12 @@ export const slot = "modelPicker";
 
 type Change = { model?: string; provider?: string; reasoning?: string };
 
+const decisionKeys = {
+  deferred: ["mp.pending", "mp.pendingNote"],
+  refused: ["mp.refused", "mp.refusedNote"],
+  confirmation_required: ["mp.confirm", "mp.confirmNote"],
+} as const;
+
 const StarIcon = ({ filled }: { filled: boolean }) => (
   <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
     <path
@@ -61,6 +67,11 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
   const model = thread ? chat?.model || "" : chat?.model || main?.model || bot.model;
   const provider = thread ? chat?.provider || "" : chat?.provider || main?.provider || bot.provider;
   const reasoning = chat?.reasoning || main?.reasoning || "";
+  const decision = chat?.modelDecision;
+  const decisionNote = decision && [
+    t(decisionKeys[decision.status][1], { model: modelName(decision.target_model) }),
+    decision.message,
+  ].filter(Boolean).join(" ");
   // what the route sends for that level, from the same source as the level itself
   const wire = chat?.reasoning ? chat.reasoningWire : main?.reasoning_wire;
   // the levels of the route this chat runs on. A thread's own (thread.open, a pick here); from a bridge that sends
@@ -244,7 +255,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
         disabled={pending}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={t("mp.title")}
+        title={decisionNote || t("mp.title")}
         data-testid="model-pill"
         data-chat={key}
       >
@@ -265,6 +276,11 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
               {reasoningLabel(sent)}
             </span>
           </>
+        )}
+        {decision && (
+          <span className="mp-decision" data-status={decision.status} role="status" data-testid="model-decision">
+            {t(decisionKeys[decision.status][0])}
+          </span>
         )}
         <ChevronDown />
       </button>
@@ -420,6 +436,11 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
                 testId="reasoning-seg"
               />
             </>
+          )}
+          {decisionNote && (
+            <div className="mp-note mp-decision-note" role="status" data-testid="model-decision-note">
+              {decisionNote}
+            </div>
           )}
           {note !== null && (
             <div className="mp-note" role="status" title={note || undefined} data-testid="model-note">

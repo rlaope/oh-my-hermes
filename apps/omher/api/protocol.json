@@ -661,6 +661,58 @@
         }
       }
     },
+    "model.outcome": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "message": {
+          "optional": true,
+          "type": "string"
+        },
+        "model": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        },
+        "reasoning": {
+          "optional": true,
+          "type": "string"
+        },
+        "reasoning_levels": {
+          "optional": false,
+          "type": "string[]"
+        },
+        "reasoning_wire": {
+          "optional": true,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "status": {
+          "optional": false,
+          "type": "\"applied\" | \"refused\" | \"confirmation_required\""
+        },
+        "target_model": {
+          "optional": false,
+          "type": "string"
+        },
+        "target_provider": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
     "plan": {
       "fields": {
         "bot": {
@@ -2111,7 +2163,7 @@
           "type": "string"
         }
       },
-      "result": "ModelCurrent & { reasoning_levels?: string[] }"
+      "result": "ModelCurrent & { reasoning_levels?: string[] } & ({ status?: never } | { status: \"deferred\"; request_id: string; target_model: string; target_provider: string })"
     },
     "chat.steer": {
       "params": {

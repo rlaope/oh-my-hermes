@@ -83,13 +83,20 @@ _ACKNOWLEDGE_RE: Final = re.compile(
 
 @dataclass
 class _SessionState:
-    call_counts: dict[tuple[str, str], int] = field(default_factory=dict)
+    # A process-local advisory fingerprint, never a cache of tool data.
+    call_counts: dict[tuple[str, int], tuple[int | None, int]] = field(default_factory=dict)
     repeat_count: int = 0
     last_repeat_tool: str = ""
     loop_detected: bool = False
     last_test_failed: bool = False
     edited_since_last_test: bool = False
     turn_calls: int = 0
+
+    def reset_repeats(self) -> None:
+        self.call_counts.clear()
+        self.repeat_count = 0
+        self.last_repeat_tool = ""
+        self.loop_detected = False
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -120,20 +127,14 @@ def _session(session_id: str, *, create: bool) -> _SessionState | None:
     return state
 
 
-def _normalize(value: Any) -> Any:
-    if isinstance(value, str):
-        return " ".join(value.split())
-    if isinstance(value, Mapping):
-        return {str(k): _normalize(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_normalize(v) for v in value]
-    return value
-
-
-def _canonical_args(args: Mapping[str, Any] | None) -> str:
+def _args_key(name: str, args: Mapping[str, Any] | None) -> int:
     if not args:
-        return "{}"
-    return json.dumps(_normalize(args), sort_keys=True, default=str, ensure_ascii=False)
+        return hash("{}")
+    # Preserve whitespace in paths, patterns, quoted commands and source code.
+    # Only the existing outer search padding convention is insignificant.
+    if name == "search_files" and isinstance(pattern := args.get("pattern"), str):
+        args = {**args, "pattern": pattern.strip()}
+    return hash(json.dumps(args if isinstance(args, dict) else dict(args), sort_keys=True, default=str, ensure_ascii=False))
 
 
 def _command_text(args: Mapping[str, Any] | None) -> str:
@@ -162,8 +163,8 @@ def _classify_test_result(result_text: str, is_error: bool) -> bool | None:
     if is_error:
         return True
     text = result_text or ""
-    exit_codes = [int(code) for code in _EXIT_CODE_RE.findall(text)]
-    if any(code != 0 for code in exit_codes) or _FAIL_SUMMARY_RE.search(text):
+    exit_codes = _EXIT_CODE_RE.findall(text)
+    if any(code.lstrip("-0") for code in exit_codes) or _FAIL_SUMMARY_RE.search(text):
         return True
     if exit_codes or _PASS_TEXT_RE.search(text):
         return False
@@ -184,28 +185,29 @@ def record_local_tool_outcome(
 
     Returns ``{"repeat_count", "loop_detected", "last_test_failed",
     "edited_since_last_test", "turn_calls"}``. ``repeat_count`` is how many
-    times this exact normalized call has been made since the last file
-    mutation; ``loop_detected`` is true when it reaches ``LOOP_THRESHOLD``.
+    times the call has repeated this turn since the last successful mutation
+    or a changed read/search result.
     """
     name = str(tool_name or "")
+    mutation = _MUTATION_TOOL_RE.search(name)
+    # Serialize outside the shared lock. Never retain source or tool results.
+    key = None if mutation else (name, _args_key(name, args))
+    observation = hash(result_text) if name in ("read_file", "search_files") else None
     with _LOCK:
         state = _session(str(session_id), create=True)
         assert state is not None
         state.turn_calls += 1
-        if _MUTATION_TOOL_RE.search(name):
-            state.call_counts.clear()
-            state.repeat_count = 0
-            state.last_repeat_tool = ""
-            state.loop_detected = False
+        if key is None:
             if not is_error:
+                state.reset_repeats()
                 state.edited_since_last_test = True
             return state.snapshot()
 
-        key = (name, _canonical_args(args))
-        if key not in state.call_counts and len(state.call_counts) >= MAX_TRACKED_CALLS:
+        previous = state.call_counts.get(key)
+        if previous is None and len(state.call_counts) >= MAX_TRACKED_CALLS:
             state.call_counts.clear()
-        count = state.call_counts.get(key, 0) + 1
-        state.call_counts[key] = count
+        count = previous[1] + 1 if previous and previous[0] == observation else 1
+        state.call_counts[key] = observation, count
         state.repeat_count = count
         state.last_repeat_tool = name
         state.loop_detected = count >= LOOP_THRESHOLD
@@ -235,7 +237,10 @@ def build_long_horizon_guidance(
     with _LOCK:
         state = _session(str(session_id), create=False)
         if state is not None:
-            if state.loop_detected and turn_calls != 0:
+            if turn_calls == 0:
+                state.reset_repeats()
+                state.turn_calls = 0
+            elif state.loop_detected:
                 notes.append(
                     f"You have made the same `{state.last_repeat_tool}` call "
                     f"{state.repeat_count} times with identical arguments; stop repeating it, "
@@ -281,6 +286,7 @@ def check_false_completion(
         if state is None:
             return None
         state.turn_calls = 0
+        state.reset_repeats()
         last_failed = state.last_test_failed
         edited = state.edited_since_last_test
     if not last_failed:

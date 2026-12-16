@@ -232,8 +232,11 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # and b8cefdf3...7fbf4 at 148315.
             # 559962 -> 558710 for the shorter design quality bars. The
             # standalone rows and the bounded job-search row are unchanged.
-            (skill_capabilities, 558710, FULL_ROW_DELTA_CAP,
-             '663c2a9f87fb88baf2e8cdfb412de06b1ea4985f780f5ca2f6cf6f93e4a7cce9',
+            # Digest re-derived for the omh-docs spec-based local recipe triggers (+1 at
+            # FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT); only the product-docs row moved, and the
+            # pin before it was 663c2a9f...cce9; the base moves 558710 -> 558711 with it.
+            (skill_capabilities, 558711, FULL_ROW_DELTA_CAP,
+             '5ba8cba6511d11ece6644ef42d65e6846d144d36e865753b8b506fb9a6130c4a',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 149232, STANDALONE_ROW_DELTA_CAP,
              '99123fd60d5c3e9dd59d1f5bdcc013c725d17b300a92e1cbb53976bc40795c94',
@@ -667,7 +670,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Re-derived for the dedicated interaction checks pointer on participating roles.
         # Re-derived for the plan, ralplan and research evidence rules.
         # Re-derived for the verification-gate regression witness pointer.
-        self.assertEqual(_digest(legacy_hashes), 'f5adad287b1d76746b9b6f3c274cd72d07bdc4f1a89b4c581849ed7b9f53ee67')
+        # Re-derived for the omh-docs spec-based local recipe pointer; only product-docs moved,
+        # the pin before it was f5adad28...ee67.
+        self.assertEqual(_digest(legacy_hashes), '54bf711c622ee216333ad0c928fe8343aaa109504822417140aaaccd3db90601')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

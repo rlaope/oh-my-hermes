@@ -64,6 +64,9 @@ WORK_REQUESTS = (
      "omh-inference-serving"),
     ("The Rust borrow checker rejects my async closure with a lifetime error; help me restructure the ownership.",
      "omh-rust"),
+    # Spec-based local routing recipes live in docs/LOCAL-MODELS.md (#owner request 2026-12-16).
+    ("Which local models should I route OMH categories to on a 32GB MacBook?", "omh-docs"),
+    ("recommended ollama models for omh categories on 16GB RAM", "omh-docs"),
 )
 
 # Everyday messages that share words with skill names and situations.
@@ -366,6 +369,9 @@ KOREAN_WORK_REQUESTS = (
     ("실행 중인 작업 보여줘", "omh-running-work-board"),
     ("웹 검색해서 최신 자료 찾아줘", "omh-web-research"),
     ("채용 면접 평가표 초안 잡아줘", "omh-people-ops"),
+    # Spec-based local routing recipes live in docs/LOCAL-MODELS.md (#owner request 2026-12-16).
+    ("내 사양에 맞는 omh 로컬 모델 추천해줘", "omh-docs"),
+    ("램 64기가 맥스튜디오에서 omh 로컬 추천 레시피 알려줘", "omh-docs"),
 )
 
 # Everyday Korean: weather, food, weekend plans, feelings, family. Several
@@ -384,6 +390,7 @@ KOREAN_EVERYDAY_MESSAGES = (
     "아빠 생신이 다가와",
     "감사합니다",
     "동생 결혼식에서 사진 공유해줄게",
+    "오늘 점심 메뉴 추천해줘",
 )
 
 

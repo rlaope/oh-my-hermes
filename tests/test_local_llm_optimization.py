@@ -812,6 +812,17 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
         non_reason_cloud = build_local_preset_overrides("hybrid-saver", local_model="qwen4:35b-a3b", cloud_model="codestral-2508")
         self.assertEqual(non_reason_cloud["architect"][0], {"model": "codestral-2508"})
 
+        # A model that caps below `high` keeps its strongest allowed rung on heavy
+        # lanes instead of falling to the first listed rung (`none` = reasoning off).
+        capped = build_local_preset_overrides("local-only", local_model="nemotron-3-super:120b")
+        self.assertEqual(capped["ultrabrain"], [{"model": "nemotron-3-super:120b", "reasoning_effort": "medium"}])
+        self.assertEqual(capped["quick"], [{"model": "nemotron-3-super:120b", "reasoning_effort": "low"}])
+        # `low` on a ladder without `low`-or-below takes the weakest rung above it.
+        from omh.commands.model_chains import _clamp_preset_effort
+        self.assertEqual(_clamp_preset_effort("low", ("high", "max")), "high")
+        self.assertEqual(_clamp_preset_effort("xhigh", ("low", "high", "max")), "high")
+        self.assertEqual(_clamp_preset_effort("medium", ("off", "low", "high", "xhigh")), "low")
+
         # local-only rejects --cloud-model; trailing :effort rejected.
         with self.assertRaises(ValueError):
             build_local_preset_overrides("local-only", local_model="qwen4:35b-a3b", cloud_model="claude-opus-5-5")
@@ -1010,9 +1021,13 @@ class LocalWave4IntegrationTests(unittest.TestCase):
         )
 
     def test_patch_mismatch_gets_numbered_snippet_then_fallback_hint_on_local_only(self) -> None:
-        target = self.root / "calc.py"
-        target.write_text("def add(a, b):\n    total = a + b\n    return total\n", encoding="utf-8")
-        args = {"path": str(target), "old_string": "    total = a+b\n    return  total", "new_string": "    return a + b"}
+        from omh.plugin_bundle.omh import local_deliverable, local_edit_guard
+
+        self.enterContext(mock.patch.object(local_edit_guard, "_root", return_value=str(self.root.resolve())))
+        self.enterContext(mock.patch.object(
+            local_deliverable, "read_workspace_text", return_value="def add(a, b):\n    total = a + b\n    return total\n",
+        ))
+        args = {"path": "calc.py", "old_string": "    total = a+b\n    return  total", "new_string": "    return a + b"}
         miss = json.dumps({"success": False, "error": "Could not find a match for old_string in the file"})
 
         self.assertIsNone(self._request("wave4-local", self.LOCAL))
@@ -1025,7 +1040,7 @@ class LocalWave4IntegrationTests(unittest.TestCase):
         self.assertNotIn("read_file(", first)
         second = self._tool("wave4-local", "patch", args, miss, status="error")
         self.assertIn("read_file(", second)
-        self.assertIn("write_file", second)
+        self.assertNotIn("write_file", second)
 
         # Cloud session: the same mismatch is left to the other passes, with no recovery appendix.
         self.assertIsNone(self._request("wave4-cloud", self.CLOUD))

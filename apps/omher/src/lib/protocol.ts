@@ -1580,7 +1580,10 @@ export interface OpMap {
   "chat.set_model": {
     params: { bot: string; model?: string; provider?: string; reasoning?: string; session?: string };
     /** `reasoning_levels`: the levels the route the chat now runs on sends (absent from an older bridge). */
-    result: ModelCurrent & { reasoning_levels?: string[] };
+    result: ModelCurrent & { reasoning_levels?: string[] } & (
+      | { status?: never }
+      | { status: "deferred"; request_id: string; target_model: string; target_provider: string }
+    );
   };
   /** Display name only; "" goes back to the profile's own name. The profile id never changes. */
   "bots.rename": { params: { bot: string; name: string }; result: { display_name: string } };
@@ -2032,6 +2035,20 @@ export type BridgeEvent =
   | (EventBase & { event: "btw.answer"; task_id: string; question: string; text: string; error: string })
   /** The chat was reset to a fresh conversation (`chat.reset`, `/new`, `/reset`, `/clear`, or Hermes `session.updated`, rule 86). */
   | (EventBase & { event: "chat.reset"; session_id?: string; target_session_id?: string; previous_target_session_id?: string })
+  /** Terminal decision for one deferred chat.set_model. The route fields describe the committed choice. */
+  | (EventBase & {
+      event: "model.outcome";
+      request_id: string;
+      status: "applied" | "refused" | "confirmation_required";
+      target_model: string;
+      target_provider: string;
+      model: string;
+      provider: string;
+      reasoning?: string;
+      reasoning_wire?: string;
+      reasoning_levels: string[];
+      message?: string;
+    })
   /** A folder chat's name from Hermes (its titler or /title); `session` names the folder chat. */
   | (EventBase & { event: "session.title"; title: string })
   | (EventBase & {

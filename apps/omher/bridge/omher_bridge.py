@@ -14386,6 +14386,19 @@ def _clean_bg_waiting(row: dict) -> dict:
     return {k: v for k, v in row.items() if k != "bg_waiting"}
 
 
+class DeferredModel:
+    """One chat's latest queued model. The application event has no original request id, so match
+    Hermes' target and queue-time fences, then echo our own id to the picker that made this choice."""
+
+    def __init__(self, session: str, model: str, provider: str, revision: int, generation: int, profile: tuple[str, str]):
+        self.session = session
+        self.model, self.provider = model, provider
+        self.revision = revision if type(revision) is int else 0
+        self.generation = generation if type(generation) is int else 0
+        self.profile = profile
+        self.fields = {"request_id": uuid.uuid4().hex, "target_model": model, "target_provider": provider}
+
+
 class FolderChat:
     """A Hermes chat this bridge created in a folder the person picked (SESSIONS `+` > oh-my-hermes)."""
 
@@ -14426,6 +14439,8 @@ class FolderChat:
         self.steered = False  # a `chat.steer` Hermes queued into this chat's running turn (`_leftover_steer`)
         self.bg_waiting = 0  # rule 100: running notify/watch background processes owned by this session
         self.next = NextStream()  # rule 96: the reply segment streaming now
+        self.pending_model: DeferredModel | None = None
+        self.model_lock = asyncio.Lock()  # an outcome can arrive before its mutation RPC returns
         self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
 
     @property
@@ -14515,6 +14530,8 @@ class Conn:
         self.bg_waiting = 0  # rule 100: running notify/watch background processes owned by the main chat
         self.bg_watch: asyncio.Task | None = None  # rule 100: polls process.list only while bg_waiting > 0
         self.next = NextStream()  # rule 96: the reply segment streaming now
+        self.pending_model: DeferredModel | None = None
+        self.model_lock = asyncio.Lock()  # an outcome can arrive before its mutation RPC returns
         self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
@@ -15156,6 +15173,7 @@ class Bridge:
         conn.bg_waiting = 0
         conn.main_id = conn.main_stored = conn.generation = conn.revision = None
         conn.main_pick = None
+        conn.pending_model = None
         conn.lost_turns = {}
         # whose turn runs and which sends wait for theirs is not known across a reconnect: a turn whose start the
         # bridge then misses is nobody's (`_split_answer`), and no send from before is handed to a later turn
@@ -15601,6 +15619,10 @@ class Bridge:
 
         async def out(event, **fields):
             await self._chat_emit(conn, chat, event, **fields)
+        if typ == "session.updated" and p.get("operation") == "model":
+            # A stale outcome must not move the chat's live mutation fences backwards.
+            async with t.model_lock:
+                return await self._model_updated(conn, chat, params, p)
         if typ in ("approval.settled", "clarify.settled"):
             pid = str(p.get("prompt_id") or "")
             expected = t.prompt_replay.get(("prompt", pid), t.prompts.get(pid))
@@ -15890,13 +15912,6 @@ class Bridge:
                 error=str(p.get("error") or ""),
             )
         elif typ == "session.updated":
-            # A deferred picker change becomes authoritative only when Hermes publishes its commit. The
-            # subsequent thread creation still checks that the main session reports this exact pair.
-            if (chat is None and p.get("operation") == "model" and p.get("session_id") == conn.main_id
-                    and conn.main_id and "status" not in p and type(p.get("revision")) is int
-                    and type(p.get("execution_generation")) is int
-                    and isinstance(p.get("model"), str) and isinstance(p.get("provider"), str)):
-                conn.main_pick = (conn.main_id, p["model"], p["provider"], conn.bot["model"], conn.bot["provider"])
             if p.get("operation") == "reset":
                 sid = str(p.get("session_id") or (chat.runtime_id if chat is not None else conn.main_id) or "")
                 await self._apply_session_reset(conn, sid, chat, p)
@@ -16554,6 +16569,7 @@ class Bridge:
         }
         if target_id and t.last_reset_target == target_id:
             return out
+        t.pending_model = None
         if target_id:
             t.last_reset_target = target_id
         if type(res.get("execution_generation")) is int:
@@ -18568,10 +18584,11 @@ class Bridge:
         if conn.main_id:
             with contextlib.suppress(Exception):
                 snap = await self._call(conn, "session.resume", session_id=conn.main_id, omit_messages=True)
+                # A model event may have overtaken this picker refresh.
                 if type(snap.get("revision")) is int:
-                    conn.revision = snap["revision"]
+                    conn.revision = max(conn.revision or 0, snap["revision"])
                 if type(snap.get("execution_generation")) is int:
-                    conn.generation = snap["execution_generation"]
+                    conn.generation = max(conn.generation or 0, snap["execution_generation"])
                 info = snap.get("info") or {}
                 reasoning = str(info.get("reasoning_effort") or reasoning)
                 # The level the route actually sends (Hermes clamps `ultra` to `max` on most routes): the pick itself
@@ -18592,6 +18609,67 @@ class Bridge:
         api_mode, base_url = route_of(conn.bot.get("path"), provider)
         return route_reasoning_levels(provider, model, api_mode, base_url)
 
+    async def _model_updated(self, conn: Conn, chat: FolderChat | None, params: dict, p: dict) -> None:
+        """Report the decision once, on the chat that queued it. Never replay a deferred mutation or its token."""
+        target = chat or conn
+        sid = chat.runtime_id if chat is not None else conn.main_id
+        pending = target.pending_model
+        if not sid or p.get("session_id") != sid or (pending and pending.session != sid):
+            return
+        status = p.get("status", "applied")
+        if status not in ("applied", "refused", "confirmation_required"):
+            return
+        revision = p.get("revision", params.get("revision"))
+        generation = p.get("execution_generation", params.get("execution_generation"))
+        if pending:
+            # Refusals need not carry a fence. A rename or readback may already have advanced the
+            # live revision beyond a valid decision, so compare only with the original receipt.
+            if ((type(revision) is int and revision < pending.revision)
+                    or (type(generation) is int and generation < pending.generation)):
+                return
+            picked = p.get("payload") if isinstance(p.get("payload"), dict) else {}
+            model = picked.get("model") or p.get("target_model")
+            provider = picked.get("provider") or p.get("target_provider")
+            if status == "applied":
+                model, provider = model or p.get("model"), provider or p.get("provider")
+            if model != pending.model or (pending.provider and provider and provider != pending.provider):
+                return
+        if status == "applied":
+            model, provider = p.get("model"), p.get("provider")
+            if (type(revision) is not int or type(generation) is not int
+                    or not isinstance(model, str) or not model or not isinstance(provider, str) or not provider):
+                return
+            if pending and (revision, generation) == (pending.revision, pending.generation):
+                return  # a model commit advances the session, unlike a replay of its previous selection
+            if pending is None and (revision < (target.revision or 0) or generation < (target.generation or 0)):
+                return
+            target.revision = max(target.revision or 0, revision)
+            target.generation = max(target.generation or 0, generation)
+            if chat is None:
+                # New threads still require a matching live session.info and the same profile target.
+                profile = pending.profile if pending else (conn.bot["model"], conn.bot["provider"])
+                conn.main_pick = (sid, model, provider, *profile)
+            else:
+                chat.revision_known = True
+            message = None
+        else:
+            # On a guard the nested payload is the request, never the committed route. A missing
+            # field leaves the picker's last readback in place.
+            if status == "confirmation_required":
+                model, provider = p.get("committed_model"), p.get("committed_provider")
+                message = p.get("confirm_message")
+            else:
+                model, provider = p.get("model"), p.get("provider")
+                message = p.get("reason")
+            model = model if isinstance(model, str) else ""
+            provider = provider if isinstance(provider, str) else ""
+        if pending is None:
+            return
+        target.pending_model = None
+        await self._chat_emit(conn, chat, "model.outcome", **pending.fields, status=status, model=model,
+                              provider=provider, reasoning_levels=self._route_levels(conn, provider, model),
+                              **({"message": _one_line(mask_secrets(message), 1024)} if isinstance(message, str) else {}))
+
     async def op_set_model(self, p) -> dict:
         model, provider, reasoning = p.get("model"), p.get("provider"), p.get("reasoning")
         for k, v in (("model", model), ("provider", provider), ("reasoning", reasoning)):
@@ -18609,12 +18687,13 @@ class Bridge:
         target = _chat or conn
 
         def record_fence(obj: dict) -> None:
+            # The application event can overtake the post-mutation readback.
             if type(obj.get("revision")) is int:
-                target.revision = obj["revision"]
+                target.revision = max(target.revision or 0, obj["revision"])
                 if _chat is not None:
                     _chat.revision_known = True
             if type(obj.get("execution_generation")) is int:
-                target.generation = obj["execution_generation"]
+                target.generation = max(target.generation or 0, obj["execution_generation"])
 
         async def refresh_fence() -> tuple[int, int]:
             snap = await self._call(conn, "session.resume", session_id=main, omit_messages=True)
@@ -18653,25 +18732,31 @@ class Bridge:
                         rev, gen = await refresh_fence()
             return {}, rev, gen
 
+        queued = None
         if model is not None:
             payload = {"model": model, **({"provider": provider} if provider else {})}
-            # One fence for both attempts: the confirm token is bound to this exact revision, so a
-            # second session.resume would bump the revision and stale the token.
-            res, rev, gen = await mutate("model", payload)
-            if res.get("status") == "confirmation_required":
-                # Hermes' selection guard (large-context switch, cost, data policy) refuses with a
-                # ``confirm`` token bound to this exact target. The picker has no dialog for it, so
-                # the user's explicit selection is the confirmation: re-send the same mutation with
-                # the token once. A stale token still yields a fresh refusal, never a silent apply.
-                token = res.get("confirm")
-                if not token:
-                    raise BridgeError("confirmation_required", str(res.get("confirm_message") or "this model needs a confirmation"))
-                res = await self._call(conn, "session.mutate", session_id=main, request_id=uuid.uuid4().hex,
-                                       expected_revision=rev, expected_generation=gen,
-                                       operation="model", payload={**payload, "confirm": token}) or {}
-                record_fence(res)
+            async with target.model_lock:
+                # One fence for both attempts: the confirm token is bound to this exact revision, so a
+                # second session.resume would bump the revision and stale the token.
+                res, rev, gen = await mutate("model", payload)
                 if res.get("status") == "confirmation_required":
-                    raise BridgeError("confirmation_required", str(res.get("confirm_message") or "this model needs a confirmation"))
+                    # Hermes' selection guard (large-context switch, cost, data policy) refuses with a
+                    # ``confirm`` token bound to this exact target. The picker has no dialog for it, so
+                    # the user's explicit selection is the confirmation: re-send the same mutation with
+                    # the token once. A stale token still yields a fresh refusal, never a silent apply.
+                    token = res.get("confirm")
+                    if not token:
+                        raise BridgeError("confirmation_required", str(res.get("confirm_message") or "this model needs a confirmation"))
+                    res = await self._call(conn, "session.mutate", session_id=main, request_id=uuid.uuid4().hex,
+                                           expected_revision=rev, expected_generation=gen,
+                                           operation="model", payload={**payload, "confirm": token}) or {}
+                    record_fence(res)
+                    if res.get("status") == "confirmation_required":
+                        raise BridgeError("confirmation_required", str(res.get("confirm_message") or "this model needs a confirmation"))
+                if res.get("status") == "deferred":
+                    queued = DeferredModel(main, model, provider or "", res.get("revision", rev),
+                                           res.get("execution_generation", gen), profile)
+                target.pending_model = queued
         if reasoning is not None:
             await mutate("reasoning", {"effort": reasoning})
         snap = await self._call(conn, "session.resume", session_id=main, omit_messages=True)
@@ -18686,6 +18771,7 @@ class Bridge:
         model, provider = str(info.get("model") or ""), str(info.get("provider") or conn.bot["provider"])
         # the levels the route sends after a switch, so the picker shows the new model's at once
         return {"model": model, "provider": provider,
+                **({"status": "deferred", **queued.fields} if queued else {}),
                 "reasoning": str(info.get("reasoning_effort") or ""),
                 "reasoning_wire": str(info.get("reasoning_effort_wire") or ""),
                 "reasoning_levels": self._route_levels(conn, provider, model or conn.bot["model"])}

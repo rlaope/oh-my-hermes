@@ -166,19 +166,19 @@
 }
 },
 {
-"anchors":"capability catalog documentation explain oh put stor system together",
-"hangul":"",
-"hangul_anchors":"",
+"anchors":"capability catalog category documentation explain fit hardwar machin oh ollama put recip recommend recommendation stor system together",
+"hangul":"레시 로컬 모델 사양 스펙 시피 양별 추천 펙별",
+"hangul_anchors":"레시 로컬 모델 사양 스펙 시피 양별 추천 펙별",
 "label":"omh-docs",
 "name":"product-docs",
 "situation":"Explaining OMH itself",
 "terms":{
 "1":"back first includ installation question",
-"2":"current featur file identity itself keep long pick public put sourc stor system term together",
+"2":"category current featur file fit hardwar identity itself keep long machin ollama pick public put recip recommend recommendation sourc stor system term together",
 "3":"capability documentation explain",
-"4":"catalog herm local oh rout stat work",
+"4":"catalog herm oh rout stat work",
 "5":"doc",
-"6":"memory model",
+"6":"local memory model",
 "7":"product"
 }
 },

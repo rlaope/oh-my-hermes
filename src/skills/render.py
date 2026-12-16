@@ -8799,6 +8799,12 @@ behavior from passive local inspection, the state-writing `omh doctor --json`
 diagnostic, and safe inspection of the resolved OMH home (`~/.omh` by default,
 but overridable).
 
+For "which local models should I route to on my machine" questions (a RAM,
+VRAM, MacBook, Mac Studio or GPU size, Ollama, llama.cpp, LM Studio or vLLM),
+read `docs/LOCAL-MODELS.md` section "Spec-based routing recipes" on the
+current ref and answer with the matching row's command and measured basis.
+Ask for the memory size only when the user gave none.
+
 For retained knowledge or memory questions, load
 `references/long-term-memory.md`. It distinguishes reviewed OMH project memory
 from Hermes private long-term memory and points to `docs/MEMORY.md` and
@@ -9022,6 +9028,18 @@ For published behavior, read the current `MODEL_OPTI.md`, `docs/FANOUT.md`,
 `docs/INSTALLATION.md`, relevant command help, and implementation at the
 disclosed official ref. Treat documented defaults as versioned product facts,
 not proof that this machine uses them.
+
+## Local Model Recommendations by Machine Spec
+
+When the user asks which local or open-weight models to put on which
+categories for their hardware, read `docs/LOCAL-MODELS.md` on the disclosed
+ref, section "Spec-based routing recipes". Match the stated memory (unified
+memory or VRAM) to one row, quote its `omh model-chains preset ...` command
+and its measured basis, and point to `--dry-run --json` before applying. If
+the stated spec falls between rows, offer the lower row. Do not recommend a
+model the section does not list, and do not quote a score the measured tier
+tables do not carry. Applying a preset is a mutation: route it to
+`omh-model-setup`.
 
 ## Passive Local Commands
 

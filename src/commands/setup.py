@@ -1851,9 +1851,17 @@ def _command_package_self_update_plan(args: argparse.Namespace) -> dict[str, obj
                 "should_update": False,
                 "reason": str(exc),
             }
+        # Without an explicit root Bun can look under XDG_CACHE_HOME, even
+        # when this launcher belongs to a different global install.
+        bun_install = None
+        if package_manager == "bun" and launcher is not None:
+            root = launcher["package_root"]
+            if root.parts[-4:] == ("install", "global", "node_modules", "oh-my-hermes"):
+                bun_install = str(root.parents[3])
         return {
             "should_update": True,
             "method": "package_manager",
+            "bun_install": bun_install,
             "package_manager": package_manager,
             "update_instruction": update_instruction,
             "update_command": update_command,
@@ -2087,6 +2095,10 @@ def _run_package_manager_self_update(
         "Updating omh command package",
         detail=update_instruction,
     )
+    update_env = None
+    bun_install = plan.get("bun_install")
+    if bun_install and not (os.environ.get("BUN_INSTALL") or os.environ.get("BUN_INSTALL_GLOBAL_DIR")):
+        update_env = {**os.environ, "BUN_INSTALL": str(bun_install)}
     timeout = _package_update_timeout_seconds()
     finished = threading.Event()
     reporter = threading.Thread(target=_report_still_running, args=(progress, finished), daemon=True)
@@ -2096,6 +2108,7 @@ def _run_package_manager_self_update(
         # `subprocess.run` kills and reaps the package manager itself when the timeout expires.
         completed = subprocess.run(
             update_command,
+            env=update_env,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

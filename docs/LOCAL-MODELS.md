@@ -49,6 +49,10 @@ or `plugins.entries.omh.settings.local_profile`):
      `<tool_call>`, Gemma 4 `<|tool_call>call:name{...}<tool_call|>`, Qwen XML
      `<function=name><parameter=k>v</parameter></function>`, `<invoke>`, fenced
      JSON, and Harmony/gpt-oss bare JSON `{"calls": [...]}` wrappers.
+     The visible reply must be a complete batch of declared tools. OMH
+     leaves prose examples, mixed or interrupted batches, refusals, native
+     calls and structured JSON response requests alone. Tool choice and
+     parallel-call restrictions still apply.
    - Normalizes common open-weight argument aliases (`file_path`/`directory` ->
      `path`, `old_str`/`oldText` -> `old_string`, `new_str`/`newText` ->
      `new_string`, `query` -> `pattern`, `cmd` -> `command`), unwraps stray
@@ -64,15 +68,27 @@ or `plugins.entries.omh.settings.local_profile`):
 5. **Long-horizon guards (`local_long_horizon.py`):** a short `[OMH local guard]`
    note is appended at the tail of the next request (the cached prompt prefix
    is left byte-identical, and a healthy session gets nothing) when the model
-   repeats the same tool call with identical arguments 3+ times, when the last
-   test run failed, or when the estimated prompt passes 75% of the context
-   window. A final reply that claims completion after a failed test run, with
-   no passing re-run since, gets a corrective notice appended.
+   repeats the same tool call with identical arguments 3+ times in a turn,
+   when the last test run failed, or when the estimated prompt passes 75% of
+   the context window. A changed `read_file` or `search_files` result starts
+   a fresh count for that call. Successful edits clear repeat counts.
+   A final reply that claims completion after a failed test run, with no
+   passing re-run since, gets a corrective notice appended.
 6. **Patch mismatch recovery (`local_patch_recovery.py`):** when a `patch`
    call's `old_string` does not match, the result keeps the host error and
-   gains the closest region of the file on disk as `LINE|CONTENT` lines. From
-   the 2nd consecutive mismatch on the same file it also names a
-   `read_file(path, offset, limit)` call or a `write_file` fallback.
+   can include a nearby `LINE|CONTENT` excerpt for an eligible Python or JSON
+   file in the confirmed local task workspace. OMH skips remote or uncertain
+   locations, links and files outside the bounded workspace reader's policy.
+   A second mismatch can suggest a targeted `read_file(path, offset, limit)`.
+7. **Optional `omh_local` context engine:** below 65% utilization, automatic
+   masking leaves the history alone. Under pressure it first checks whether
+   replacing older exact copies of a tool result will free enough space.
+   In long plain-text results, identical consecutive diagnostic blocks
+   can be shown once with a repeat count. Differing lines, including
+   errors between repeated runs, stay intact when this frees enough room.
+   Emergency trimming preserves the latest user request and keeps parallel
+   tool calls with their results at both boundaries. It skips a digest that
+   would not reduce the estimated token count. Neither step calls a model.
 
 Items 5 and 6 require an active local session. In automatic mode a local
 request or a local file tool can mark the session. An explicit middleware
@@ -262,6 +278,59 @@ plugins:
       settings:
         lsp_tools: true
 ```
+
+## Spec-based routing recipes
+
+Pick the row that matches your machine's memory (unified memory on Apple
+silicon, VRAM on a GPU), then run its command. Each command writes
+`~/.omh/routing/model-chains.json` through the preset above. Add `--dry-run
+--json` first to see every category before anything is written, and use
+`omh model-chains show` afterwards to confirm the effective chains.
+
+How a preset fills the 19 categories:
+
+- **Main model** (`--local-model`) takes 14 lanes: `ultrabrain`, `architect`,
+  `deep`, `deep-work`, `capable`, `unspecified-high`, `visual-engineering`,
+  `artistry`, `forensics`, `review-deep`, `review-wide`, `synthesize`,
+  `google-search` and `x-search`, at `high` effort (or the model's highest
+  allowed rung below it).
+- **Fast model** (`--fast-model`, defaults to the main model) takes 5 lanes:
+  `quick`, `simple-work`, `writing`, `unspecified-low` and `swarm`, at `low`
+  effort. dag-ulw fanout children and other small parallel units land here.
+- **`hybrid-saver`** puts `--cloud-model` first on the 14 heavy lanes with the
+  local model as fallback, and the local model first on the 5 fast lanes with
+  the cloud model as fallback.
+
+Memory figures are approximate 4-bit weight sizes plus a 32K context, not
+measurements; leave headroom for the OS and other apps. Measured results are
+the ones in [Measured Local Model Tiers](#measured-local-model-tiers-2026-12-14-nous-portal).
+
+| Machine memory | Recipe | Command | Measured basis |
+| --- | --- | --- | --- |
+| 16 GB (MacBook Air/Pro base, 12–16 GB GPU) | Cloud plans, `gpt-oss-20b` works (`hybrid-saver`) | `omh model-chains preset hybrid-saver --local-model gpt-oss:20b --cloud-model claude-opus-5-5` | `gpt-oss-20b` 10/12 with `local_middleware` + calibration. Heavy lanes stay on the cloud model because a 20B model alone was not measured on review/architecture work. |
+| 24–32 GB (MacBook Pro, single 24–32 GB GPU) | One MoE model everywhere (`local-only`) | `omh model-chains preset local-only --local-model qwen4:35b-a3b` | `qwen4-35b-a3b` 18/18 at `high`, 9/9 at `low`. One model resident, so no swap between lanes. |
+| 24–32 GB, dense alternative | Gemma 4 dense on heavy lanes, MoE fast lanes | `omh model-chains preset local-only --local-model gemma4:31b --fast-model gemma4:26b-a4b` | `gemma-4-31b-it` 12/12, `gemma-4-26b-a4b-it` 12/12. Two models resident (~38 GB), so on 32 GB use the single-model row above. |
+| 64 GB (Mac Studio, 2×32 GB GPU) | Dense heavy + MoE fast, both resident | `omh model-chains preset local-only --local-model gemma4:31b --fast-model qwen4:35b-a3b` | `gemma-4-31b-it` 12/12, `qwen4-35b-a3b` 9/9 at `low`. |
+| 96–128 GB (Mac Studio / workstation) | `gpt-oss-120b` heavy, `qwen4-35b-a3b` fast | `omh model-chains preset local-only --local-model gpt-oss:120b --fast-model qwen4:35b-a3b` | `gpt-oss-120b` 11/12 with calibration + middleware; keep `local_middleware=on`. |
+| 96–128 GB, faster heavy lane | `nemotron-3-super` heavy (capped at `medium`), `qwen4-35b-a3b` fast | `omh model-chains preset local-only --local-model nemotron-3-super:120b --fast-model qwen4:35b-a3b` | `nemotron-3-super-120b-a12b` 7/9 at `medium`. The preset clamps its heavy lanes to `medium`, never `high`. |
+| Multi-GPU server or a hosted open-weight endpoint | Open-weight fanout at server scale | `omh model-chains preset local-only --local-model minimax-m3.1-flash --fast-model glm-5.3-flash` | `minimax-m3.1-flash` 9/9 (fastest median), `glm-5.3-flash` 11/12 with calibration at 49.7K median tokens. |
+
+Use the model id your engine actually serves (`ollama list`, the vLLM
+`--served-model-name`, the LM Studio id); the ids above are Ollama-style
+examples. `omh local-setup` picks a single model and preset for you; these
+recipes add the second (fast) model and the memory tier on top of it.
+
+**Any tier + a subscription:** swap `local-only` for `hybrid-saver` and add
+`--cloud-model <id>` to keep architecture and review on a frontier model while
+local models take routine and fanout work at $0.
+
+**Keeping the recipes current:** a model enters this table only after it has a
+measured row in the tier tables above, run through the pinned benchmarks named
+there. When a newer generation is measured, it replaces its predecessor's row
+at the same memory tier, and the section date below moves with it. Rows without
+a measurement are never added on reputation alone.
+
+Recipes as of 2026-12-16.
 
 ## Compare configurations on one machine (maintainers)
 

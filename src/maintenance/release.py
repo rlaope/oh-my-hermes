@@ -1177,7 +1177,10 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65077
 # back to it (+4425 in all). Measured from the producer. No headroom.
 # 563034 -> 561782: scope design guidance to the brief, with shorter quality
 # bars and no blanket styling or concept quotas. Measured with no headroom.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 561782
+# 561782 -> 561783 (2026-12-16): omh-docs routes spec-based local model recipe
+# questions to docs/LOCAL-MODELS.md (+1 in the product-docs row). Measured from
+# the producer. No headroom.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 561783
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three

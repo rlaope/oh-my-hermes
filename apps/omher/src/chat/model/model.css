@@ -330,6 +330,17 @@
   color: var(--muted);
   padding: 6px 6px 0;
 }
+.mp-decision {
+  color: var(--needs-text);
+}
+.mp-decision[data-status="deferred"] {
+  color: var(--muted);
+}
+.mp-decision-note {
+  overflow-wrap: anywhere;
+  max-height: 6em;
+  overflow-y: auto;
+}
 .mp-f {
   border-top: 1px solid var(--line);
   margin-top: 8px;
