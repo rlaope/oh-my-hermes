@@ -2486,6 +2486,10 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "may be shared; read-only, names no remote, and never runs against anything but the "
         "dispatching repo or the unit worktree it just created"
     ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("ls-tree",)): (
+        "Local, read-only git ls-tree -l verifies the mode, size and blob id of one literal deliverable "
+        "path at the recorded commit. No replacement objects, working tree writes or remote operation."
+    ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "rev-parse", "HEAD")): (
         "`git -c core.fsmonitor=false --no-optional-locks rev-parse HEAD` in the Kanban lifecycle "
         "verifier and completion gate, run through the minimal-environment `run_verification_command` "
