@@ -2671,12 +2671,12 @@ gate requires a completed paired run on the intended execution surface.
 
 ## Measured: open-weight local-main calibration A/B (2026-12-15, Nous Portal)
 
-Claim boundary: one seed (104729), six tasks per model (three for
-`nemotron-3-super`), condition `baseline`, edit surface `patch`, isolated
-control/candidate Hermes homes with `local_profile`/`local_middleware: on`.
-Request dumps confirmed the candidate text in 21/21 candidate records and 0/21
-control records. Medians are `statistics.median` over each arm's raw records
-(the mean of the two middle values for six tasks). This is a non-regression
+Claim boundary: one seed (104729), six tasks per model, condition `baseline`,
+edit surface `patch`, isolated control/candidate Hermes homes with
+`local_profile`/`local_middleware: on`. Request dumps confirmed the candidate
+text in 24/24 candidate records and 0/24 control records. Medians are
+`statistics.median` over each arm's raw records (the mean of the two middle
+values for six tasks). This is a non-regression
 check, not statistical evidence of improvement.
 
 | model (effort) | arm | pass | median tokens | cost | median wall s | failures |
@@ -2687,11 +2687,13 @@ check, not statistical evidence of improvement.
 | `mimo-v2.6-flash` (high) | candidate | 6/6 | 62292 | $0.00931 | 63.8 | — |
 | `nemotron-3-nano` (high) | control | 5/6 | 74460 | $0.01702 | 36.4 | E-PREDICATE (search FN/FP) |
 | `nemotron-3-nano` (high) | candidate | 5/6 | 73828 | $0.02078 | 36.4 | E-REFERENCES (`invalid_final_json`, search FN/FP) |
-| `nemotron-3-super` (medium) | control | 2/3 | 119524 | $0.03363 | 31.4 | E-REFERENCES (`invalid_final_json`) |
-| `nemotron-3-super` (medium) | candidate | 2/3 | 103831 | $0.02435 | 29.2 | E-REFERENCES (`invalid_final_json`) |
+| `nemotron-3-super` (medium) | control | 4/6 | 110369.5 | $0.05299 | 76.3 | E-REFERENCES, E-PREDICATE (`invalid_final_json`, search FN/FP) |
+| `nemotron-3-super` (medium) | candidate | 4/6 | 84699 | $0.04029 | 75.0 | E-REFERENCES, E-PREDICATE (`invalid_final_json`, search FN/FP) |
 
-`nemotron-3-super` ran only E-RENAME, E-BUGFIX and E-REFERENCES; the run
-stopped at $0.1434 so as not to cross the $0.15 cap. Total spend about $0.1441.
+The first run stopped `nemotron-3-super` after E-RENAME, E-BUGFIX and
+E-REFERENCES at the $0.15 cap; a follow-up run with the same candidate text,
+seed and isolation added E-PREDICATE, E-SCALE and E-EXPLICIT. Total spend
+about $0.1794.
 
 What shipped from it:
 
@@ -2704,7 +2706,10 @@ What shipped from it:
   E-PREDICATE failure, so this run does not show the rule fixes it.
 - **`nemotron-3` (Super and Nano):** not applied. The candidate rule targeted
   `invalid_final_json`, and the candidate arm still failed E-REFERENCES with
-  exactly that on both models, so there is no measured gain.
+  exactly that on both models (Super also on E-PREDICATE, same as control), so
+  there is no measured gain. Super's candidate used fewer median tokens
+  (110369.5 -> 84699) at the same pass count; one seed does not separate that
+  from run-to-run noise.
 
 ## Measured: the product, not the prompt prefix
 
