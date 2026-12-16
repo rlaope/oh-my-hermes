@@ -184,7 +184,7 @@ class PreLlmCallTests(unittest.TestCase):
     session = "console-choices-session"
 
     def context(self, message: str, *, platform: str, first: bool, history: list[dict[str, object]] | None = None,
-                **patches: object) -> str:
+                tool_names: list[str] | None = None, **patches: object) -> str:
         # A fresh home and fresh in-process claims, so no run spends another's route hint or candidate line.
         llm_hooks._reset_awareness_section_state()
         reset_candidate_line_state()
@@ -192,7 +192,7 @@ class PreLlmCallTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, mock.patch.multiple(llm_hooks, **patches) if patches else nullcontext():
             payload = llm_hooks.pre_llm_call(
                 omh_home=tmp, hermes_home=tmp, session_id=self.session, user_message=message,
-                is_first_turn=first, platform=platform,
+                is_first_turn=first, platform=platform, tool_names=tool_names,
                 conversation_history=history if history is not None else [{"role": "user", "content": message}],
             ) or {}
         return str(payload.get("context", ""))
@@ -209,6 +209,42 @@ class PreLlmCallTests(unittest.TestCase):
         context = self.context("뭐해", platform="tui", first=False, history=TIMED_OUT_HISTORY)
         self.assertIn(TIMED_OUT_LINE, context)
         self.assertNotIn(CONSOLE_CHOICES_LINE, context)
+
+    def test_lean_file_only_first_turn_omits_only_the_unavailable_picker(self) -> None:
+        files = ["patch", "read_file", "search_files", "write_file"]
+        message = "rename the export button"
+        with mock.patch.dict("os.environ", OMH_LOCAL_PROFILE="on", OMH_LOCAL_TOOLSET="lean",
+                             OMH_LOCAL_MIDDLEWARE="auto"):
+            actual = self.context(message, platform="cli", first=True, tool_names=files)
+            expected = self.context(message, platform="cli", first=True, tool_names=files,
+                                    console_choices_line=lambda *args, **kwargs: "")
+            self.assertEqual(actual, expected)
+            self.assertNotIn(HEAD, actual)
+            self.assertNotIn(HEAD, self.context(message, platform="cli", first=True,
+                                                tool_names=["read_file", "patch"]))
+            with mock.patch.object(llm_hooks, "read_local_runtime_posture", side_effect=OSError):
+                self.assertIn(CONSOLE_CHOICES_LINE, self.context(message, platform="cli", first=True,
+                                                                 tool_names=files))
+            for tools in (None, [], [*files, "clarify"], [*files, "tool_search"], [*files, "terminal"]):
+                with self.subTest(tools=tools):
+                    self.assertIn(CONSOLE_CHOICES_LINE, self.context(message, platform="cli", first=True,
+                                                                     tool_names=tools))
+            for overrides in ({"OMH_LOCAL_PROFILE": "off"}, {"OMH_LOCAL_TOOLSET": "full"},
+                              {"OMH_LOCAL_MIDDLEWARE": "off"}):
+                with self.subTest(overrides=overrides), mock.patch.dict("os.environ", overrides):
+                    self.assertIn(CONSOLE_CHOICES_LINE, self.context(message, platform="cli", first=True,
+                                                                     tool_names=files))
+
+    def test_lean_file_only_turn_keeps_timeout_and_replay_recovery(self) -> None:
+        files = ["patch", "read_file", "search_files", "write_file"]
+        with mock.patch.dict("os.environ", OMH_LOCAL_PROFILE="on", OMH_LOCAL_TOOLSET="lean",
+                             OMH_LOCAL_MIDDLEWARE="auto"):
+            for first in (True, False):
+                self.assertIn(TIMED_OUT_LINE, self.context("뭐해", platform="tui", first=first,
+                                                           tool_names=files, history=TIMED_OUT_HISTORY))
+            dropped = [{"role": "user", "content": "resume", "api_content": "resume"}]
+            self.assertIn(CONSOLE_CHOICES_LINE, self.context("resume", platform="cli", first=False,
+                                                             tool_names=files, history=dropped))
 
     def test_an_unattended_cli_run_gets_nothing_through_the_hook(self) -> None:
         for env in ({"HERMES_SINGLE_QUERY_SESSION": "1"}, {"HERMES_KANBAN_TASK": "t_1"}):

@@ -13,6 +13,7 @@ import re
 from typing import Any
 
 from .local_deliverable import instruction_lines
+from .local_linked_edits import linked_edit, may_link, missing_edits, scope_hint
 
 
 def _tool(name: str, description: str, required: list[str], properties: dict) -> dict:
@@ -285,6 +286,10 @@ _CHANGE = re.compile(
     r"move|patch|prepend|refactor|remove|rename|replace|set|swap|switch|update)\b"
     r"|(?:수정|변경|교체|추가|삭제|고쳐|바꿔)(?:해)?\s*(?:줘|주세요|하세요)", re.I,
 )
+_NAMED_CHANGE = re.compile(
+    r"(?:^|[.!]\s+)(?:please\s+)?(?:in \x60?[\w./-]{1,150}\.[\w-]{1,16}\x60?,?\s+)?"
+    r"(?:(?:shorten|convert)\b|use\b[^\n.!]{1,96}\bby (?:changing|editing|replacing|updating)\b)", re.I,
+)
 _REVIEW = re.compile(
     r"[?？]|\b(?:read[- ]?only|dry[- ]?run|explain|review|plan only|without (?:editing|changing)|"
     r"(?:do not|don't|never|no)\s+(?:edit|write|patch|modify|apply|change))"
@@ -292,43 +297,47 @@ _REVIEW = re.compile(
 )
 
 
-def _edit_turn(messages: list) -> bool:
+def _edit_request(messages: list) -> str:
     # Bound the backwards walk and avoid treating tool output or a previous
     # user's turn as the task. No stored prompt or session state.
     for row in reversed(messages[-24:]):
         if not isinstance(row, dict):
-            return False
+            return ""
         if row.get("role") != "user":
             continue
         raw = row.get("content")
         if not isinstance(raw, str) or len(raw) > 8192:
-            return False
+            return ""
         text = " ".join(instruction_lines(raw.partition("<omh-context>")[0])).strip()
         # A requested API shape can be read-only. Keep independent
         # instructions to inspect without editing in force.
         text = re.sub(r"\b(as|to) a read-only (property|attribute|field)\b", r"\1 a \2", text, flags=re.I)
-        return bool(_CHANGE.search(text) and not _REVIEW.search(text))
-    return False
+        edit = _CHANGE.search(text) or (re.search(r"\b[\w-]+\.[a-z]{1,10}\b", text, re.I)
+                                        and _NAMED_CHANGE.search(text))
+        return text if edit and not _REVIEW.search(text) else ""
+    return ""
 
 
-def _clean_result(name: str, text: object) -> bool:
+def _clean_result(name: str, text: object) -> dict | None:
     if not isinstance(text, str) or len(text) > 16384:
-        return False
+        return None
     try:
         result = json.loads(text)
     except (ValueError, RecursionError):
-        return False
+        return None
     if not isinstance(result, dict) or result.get("error") or result.get("_warning"):
-        return False
+        return None
     if name == "read_file":
-        return (isinstance(result.get("content"), str) and result.get("success") is not False
-                and all(result.get(k) is False for k in ("truncated", "is_binary", "is_image", "not_found")))
-    return (result.get("success") is True and not result.get("no_change")
-            and isinstance(result.get("diff"), str) and bool(result["diff"].strip())
-            and result.get("lint") == {"status": "ok", "output": ""})
+        valid = (isinstance(result.get("content"), str) and result.get("success") is not False
+                 and all(result.get(k) is False for k in ("truncated", "is_binary", "is_image", "not_found")))
+    else:
+        valid = (result.get("success") is True and not result.get("no_change")
+                 and isinstance(result.get("diff"), str) and bool(result["diff"].strip())
+                 and result.get("lint") == {"status": "ok", "output": ""})
+    return result if valid else None
 
 
-def _complete_batch(messages: list) -> str:
+def _complete_batch(messages: list, items: list[tuple[object, dict]]) -> str:
     """Only a complete, homogeneous group of successful reads or patches earns a hint."""
     results = {}
     for row in reversed(messages[-9:]):
@@ -354,8 +363,12 @@ def _complete_batch(messages: list) -> str:
             return ""
         if not name:
             name = fn.get("name")
-        if name not in ("read_file", "patch") or fn.get("name") != name or not _clean_result(name, results.pop(ident)):
+        if name not in ("read_file", "patch") or fn.get("name") != name:
             return ""
+        result = _clean_result(name, results.pop(ident))
+        if result is None:
+            return ""
+        items.append((fn.get("arguments"), result))
     return name
 
 
@@ -376,10 +389,35 @@ def file_step_hint(request: dict, compact: list, messages: list) -> str:
         return ""
     tail = messages[-1]
     text = tail.get("content")
-    if not isinstance(text, str) or not text or text.endswith((_READ, _EDIT, _CHECK)) or not _edit_turn(messages):
+    if not isinstance(text, str) or not text or text.endswith((_READ, _EDIT, _CHECK)):
+        return ""
+    instruction = _edit_request(messages)
+    if not instruction:
         return ""
     if tail.get("role") == "user":
         return _READ
     if tail.get("role") != "tool":
         return ""
-    return {"read_file": _EDIT, "patch": _CHECK}.get(_complete_batch(messages), "")
+    items: list[tuple[object, dict]] = []
+    batch = _complete_batch(messages, items)
+    if batch == "read_file":
+        link = linked_edit(instruction, items)
+        hint = link.hint if link else scope_hint(instruction, items)
+        return "[OMH] " + hint if hint else _EDIT
+    if batch != "patch":
+        return ""
+    if not may_link(instruction):
+        return _CHECK
+    # Reconcile only a first patch following complete reads. A diff is
+    # evidence for its own hunks, never for the rest of the workspace.
+    before = messages[-(len(items) + 11):-(len(items) + 1)]
+    reads: list[tuple[object, dict]] = []
+    if (_complete_batch(before, reads) == "read_file" and len(before) >= len(reads) + 2
+            and isinstance(before[-len(reads) - 2], dict) and before[-len(reads) - 2].get("role") == "user"):
+        link = linked_edit(instruction, reads)
+        if link:
+            missing = missing_edits(link, items)
+            if missing:
+                return ("[OMH] The diff does not show " + " or ".join(missing)
+                        + ". Check both sides of the requested edit before finishing.")
+    return _CHECK
