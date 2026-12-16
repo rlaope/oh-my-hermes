@@ -712,6 +712,10 @@ let calls = [];
 // What the bridge would hand Hermes' prompt.submit (the text after the reply-target block is added).
 let submits = [];
 let stagedAttachments = new Map(); // attachment_id -> bot name (single-use, main chat only)
+// Pictures a person sent, as Hermes keeps them in the profile cache: path -> { bot, name, bytes }. A saved user row
+// names them (Msg.files, as the bridge's split_user_images reads Hermes' row) and media.read serves them.
+let stagedPictures = new Map(); // attachment_id -> { name, bytes }
+let userPictures = new Map();
 let bots, history, models, profiles, turns, pending, idSeq, queues, avatars, folders, runs, cliRuns, cliTitles, peers, peerBots;
 // Automations and plugins: what the pages read and change (reset with everything else).
 let automations, automationsProof, plugins, inspected, offlineWrites;
@@ -1382,6 +1386,8 @@ function reset() {
   calls = [];
   submits = [];
   stagedAttachments = new Map();
+  stagedPictures = new Map();
+  userPictures = new Map();
   peers = new Map(); // SSH peer id -> { label, host }
   peerBots = null; // the mock other computer's bots (null: PEER_BOTS_SEED)
 }
@@ -2050,6 +2056,17 @@ const OPS = {
       }
       for (const aid of p.attachment_ids) stagedAttachments.delete(aid);
     }
+    // the pictures this send carries, where Hermes keeps them (the bridge reads them back from the saved row)
+    const files = (p.attachment_ids ?? []).flatMap((aid) => {
+      const pic = stagedPictures.get(aid);
+      stagedPictures.delete(aid);
+      if (!pic) return [];
+      const path = `/h/profiles/${b.name}/cache/documents/native-inputs/${aid}/${pic.name}`;
+      userPictures.set(path, { bot: b.name, name: pic.name, bytes: pic.bytes });
+      return [{ name: pic.name, kind: "image", path }];
+    });
+    // the saved row as the bridge shows it: the typed words, without the attach call's stand-in line
+    const shownText = files.length ? text.split("\n").filter((l) => !/^\[User attached image: [^\]]*\]$/.test(l.trim())).join("\n").trim() : text;
     // Same as the real bridge: a reply_to session adds one context block for the bot. Nothing is posted.
     let submitted = text;
     let reply_to = null;
@@ -2101,7 +2118,7 @@ const OPS = {
       return { input_id, paused: true };
     }
     const rowId = nextId("u");
-    history[b.name].push({ id: rowId, role: "user", text, ts: now(), ...(reply_to ? { reply_to } : {}) });
+    history[b.name].push({ id: rowId, role: "user", text: shownText, ts: now(), ...(reply_to ? { reply_to } : {}), ...(files.length ? { files } : {}) });
     // the bridge's split_asked: the words, Hermes' row id and the input id, for the turn that answers this message
     const said = !text.trimStart().startsWith("/") ? { text: text.trim(), id: rowId, input: input_id } : null;
     if (turns[b.name]) {
@@ -2881,6 +2898,12 @@ const OPS = {
     const said = (rows) => (rows ?? []).some((m) => m.role === "assistant" && mediaLines(m.text).includes(path));
     const named = said(history[b.name]) || mediaNamed.has(`${b.name}\u0000${path}`) ||
       [...folders.entries()].some(([id, f]) => f.thread && f.bot === b.name && said(threadHistory.get(id)));
+    // a picture the person sent in this bot's chat (the bridge's user_picture): its bytes as Hermes kept them
+    const mine = userPictures.get(path);
+    if (mine && mine.bot === b.name) {
+      const out = { path, name: mine.name, mime: MEDIA_TYPES[mine.name.split(".").pop()] ?? "application/octet-stream", size: mine.bytes.length };
+      return p.info === true ? out : { ...out, data_base64: mine.bytes.toString("base64") };
+    }
     const name = path.split("/").pop();
     const file = join(MEDIA_DIR, name);
     let size;
@@ -2907,6 +2930,7 @@ const OPS = {
     if (kind === "image") {
       const attachment_id = `att-${++idSeq}`;
       stagedAttachments.set(attachment_id, b.name);
+      stagedPictures.set(attachment_id, { name, bytes: Buffer.from(data, "base64") });
       return { kind, name, text: `[User attached image: ${name}]`, ref_text: "", bytes, attachment_id };
     }
     if (kind === "pdf") return { kind, name, text: `[User attached PDF: ${name} (1 page(s))]`, ref_text: "", bytes };

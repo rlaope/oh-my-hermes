@@ -129,6 +129,7 @@ export const Bubble = memo(function Bubble({
   streaming,
   passive: previewOnly,
   bot,
+  chatKey,
   face,
   faceEl,
   live,
@@ -150,6 +151,8 @@ export const Bubble = memo(function Bubble({
   passive?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
+  /** A user bubble's chat (its key): the pictures Hermes saved with it are read in that chat's bot. */
+  chatKey?: string;
   face?: boolean;
   /** Drawn in the face column instead of the bot's picture (a SESSIONS chat's agent mark). */
   faceEl?: ReactNode;
@@ -252,7 +255,7 @@ export const Bubble = memo(function Bubble({
               {copy}
             </div>
           ))}
-        {item.files?.length ? <SentFiles files={item.files} /> : null}
+        {item.files?.length ? <SentFiles files={item.files} chatKey={chatKey} /> : null}
         {item.reply && (
           <div className="msg-reply" data-testid="bubble-reply">
             {t("bub.replyTarget")} <SourceIcon source={item.reply.source} size={11} /> {item.reply.label}

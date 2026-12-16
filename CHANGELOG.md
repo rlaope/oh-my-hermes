@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a picture sent while the bot works goes to Hermes at once, and pictures come back after a reload.**
+  A picture sent mid-turn is now attached and handed to Hermes' own queue right away (`chat.send` with `queued`
+  and its `attachment_ids`) instead of waiting in the app for the turn's end, so it can no longer sit "waiting" for
+  good; only a message the app itself holds ahead of it (a `/` command typed mid-turn) still keeps it in order.
+  After a reload the person's bubble shows what they typed plus the pictures Hermes saved with it: the bridge reads
+  Hermes' `typed_ask` or its picture layout, drops the `[Image attached at: …]`, `[screenshot]` and injected-context
+  text (such as a `<reply-language>` note) the model saw, and returns the pictures as `Msg.files`; `media.read`
+  serves such a picture only when a user row of the bot's own chats names it and it lies under the profile's
+  `cache/` or `attachments/` folder (BOUNDARY rule 13). A picture that can no longer be read shows as a quiet chip
+  with its name.
 - **Kanban DAG guard holds the final review handoff too (#3649).** With
   `OMH_KANBAN_DAG_GUARD=on`, a dispatched worker whose own DAG still has an
   unsettled verify node is now refused at `kanban_request_review` as well as at

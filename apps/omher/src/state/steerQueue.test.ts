@@ -662,7 +662,7 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     expect(f.sends()).toEqual([text]);
   });
 
-  it("streams without rereading a queued attachment and sends it once at the end", async () => {
+  it("streams without rereading an attachment sent mid-turn: it went to Hermes' queue once, at once", async () => {
     const ss = stubSessionStorage();
     cleanup = ss.restore;
     const { f, a, chat } = await busyPersisted();
@@ -670,7 +670,9 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     await a.sendWithFiles("later", [{
       get name() { reads++; return "photo.png"; }, size: 10, kind: "image", attach: "image", url: "blob:photo", read: async () => "AA==",
     }]);
-    expect(readSavedHeldQueues().kami[0]).toMatchObject({ text: "later", files: [{ name: "photo.png" }] });
+    // out before the turn ends, into Hermes' own queue; nothing kept for a reload
+    expect(f.sends()).toHaveLength(1);
+    expect(readSavedHeldQueues()).toEqual({});
     reads = 0;
     for (const text of ["one", "two", "three"]) {
       f.emit({ event: "thinking", bot: "kami" });
@@ -678,11 +680,9 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     }
     expect(chat().turn?.streaming).toBe("onetwothree");
     expect(reads).toBe(0);
-    expect(f.sends()).toEqual([]);
     await turn(f);
     expect(f.count("chat.attach")).toBe(1);
     expect(f.sends()).toHaveLength(1);
-    expect(readSavedHeldQueues()).toEqual({});
   });
 
   it("restores queued messages into the timeline across reload while turn is still running, then sends on turn.end without a phantom chime", async () => {
@@ -841,10 +841,13 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     cleanup = ss.restore;
 
     const { a, chat } = await busyPersisted();
+    // a message the app holds (its steer refused) waits ahead, so the picture behind it is held by the app too
+    await a.send("first");
+    await tick();
     await a.sendWithFiles("wiper photo", [{ name: "wiper.png", size: 10, kind: "image", attach: "image", url: "blob:w", read: async () => "AA==" }]);
-    expect(heldIds(chat())).toHaveLength(1);
+    expect(heldIds(chat())).toHaveLength(2);
     // no bytes and no blob URL are saved: only what the bubble needs to say what was lost
-    expect(readSavedHeldQueues().kami).toEqual([expect.objectContaining({ text: "wiper photo", files: [{ name: "wiper.png", size: 10, kind: "image" }] })]);
+    expect(readSavedHeldQueues().kami[1]).toEqual(expect.objectContaining({ text: "wiper photo", files: [{ name: "wiper.png", size: 10, kind: "image" }] }));
 
     // reload while the turn still runs
     const f2 = fake();
@@ -856,9 +859,9 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     // never silently text-only: the file row stays (no picture: its bytes are gone) and it says why it was not sent
     expect(row).toMatchObject({ files: [{ name: "wiper.png", size: 10, kind: "image", url: null }], error: "files were not kept across the reload, attach them again" });
     expect(row).not.toHaveProperty("held");
-    // and it is never sent without its picture, not even after the turn
+    // and it is never sent without its picture, not even after the turn (the text held ahead of it goes)
     await turn(f2);
-    expect(f2.sends()).toEqual([]);
+    expect(f2.sends()).toEqual(["first"]);
     expect(readSavedHeldQueues()).toEqual({});
   });
 

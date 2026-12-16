@@ -9,7 +9,7 @@ import { isMac } from "../../app/shortcuts";
 import { PlusIcon } from "../../ui";
 import { attachKind, badgeFor, limitReason, previewKind } from "./attachFiles";
 import { fileSize, mediaKind } from "./mediaLines";
-import { FileRow, gridOf, ImageTile } from "./Media";
+import { FileRow, gridOf, ImageTile, MissingPicture, SavedPicture } from "./Media";
 import { t } from "../../i18n";
 
 export interface Chip extends OutFile {
@@ -406,12 +406,15 @@ export function useDropZone(anchor: React.RefObject<HTMLElement | null>, enabled
     : null;
 }
 
-/** Files in the person's own bubble, from the local copies made when they were picked. */
-export function SentFiles({ files }: { files: SentFile[] }) {
+/** Files in the person's own bubble, from the local copies made when they were picked, or (a chat read back) the
+ *  pictures Hermes saved with the row, read through `media.read` in `chatKey`'s bot. */
+export function SentFiles({ files, chatKey }: { files: SentFile[]; chatKey?: string }) {
   return (
-    <div className="media att-sent" data-testid="sent-files" data-grid={gridOf(files.map((f) => (f.url ? f.kind : "file")))}>
+    <div className="media att-sent" data-testid="sent-files" data-grid={gridOf(files.map((f) => (f.url || f.path ? f.kind : "file")))}>
       {files.map((f, i) =>
-        f.url && f.kind === "image" ? (
+        !f.url && f.path ? (
+          chatKey ? <SavedPicture key={i} bot={chatKey} path={f.path} name={f.name} /> : <MissingPicture key={i} name={f.name} />
+        ) : f.url && f.kind === "image" ? (
           <ImageTile key={i} url={f.url} name={f.name} />
         ) : f.url && f.kind === "video" ? (
           <video key={i} className="media-video" src={f.url} controls preload="metadata" />
