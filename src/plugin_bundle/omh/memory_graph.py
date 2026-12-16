@@ -33,13 +33,14 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 import errno
+from functools import lru_cache
 import hashlib
 import os
 from pathlib import Path
 import re
 import sqlite3
 import stat
-from typing import Any
+from typing import Any, NamedTuple
 
 from .hermes_memory import _parse_expires_at
 from .memory_governance import contains_credential_like_material
@@ -150,109 +151,97 @@ _KOREAN_STOPWORDS = frozenset(
 )
 
 # Deterministic English & Korean relation extraction rules.
-_SWITCH_FROM_TO_RE = re.compile(
-    rf"(?i)\b(?:switched|migrated|moved)\s+(?P<src>{_ENTITY_TOKEN})\s+from\s+(?P<old>{_ENTITY_TOKEN})\s+to\s+(?P<new>{_ENTITY_TOKEN})"
-)
-_REPLACE_WITH_RE = re.compile(
-    rf"(?i)\b(?:replace|replaced|replacing)\s+(?P<old>{_ENTITY_TOKEN})\s+(?:with|by)\s+(?P<new>{_ENTITY_TOKEN})"
-)
-_OWNER_ACTIVE_RE = re.compile(
-    rf"(?i)(?P<owner>{_ENTITY_TOKEN})\s+(?:owns|maintains|manages)\s+(?P<src>{_ENTITY_TOKEN})"
-)
-
-_DIRECT_RELATION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+_DIRECT_RELATION_SOURCES: tuple[tuple[str, str], ...] = (
     (
         "replaced_with",
-        re.compile(
-            rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:was\s+|is\s+|has\s+been\s+)?(?:replaced\s+(?:with|by)|superseded\s+by)\s+(?P<dst>{_ENTITY_TOKEN})"
-        ),
+        rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:was\s+|is\s+|has\s+been\s+)?(?:replaced\s+(?:with|by)|superseded\s+by)\s+(?P<dst>{_ENTITY_TOKEN})",
     ),
     (
         "replaced_with",
-        re.compile(
-            rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:으로|로)?\s*(?:교체|대체|마이그레이션)"
-        ),
+        rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:으로|로)?\s*(?:교체|대체|마이그레이션)",
     ),
     (
         "uses",
-        re.compile(
-            rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:now\s+)?(?:uses|using|runs\s+on|built\s+with|switched\s+to|migrated\s+to|moved\s+to)\s+(?P<dst>{_ENTITY_TOKEN})"
-        ),
+        rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:now\s+)?(?:uses|using|runs\s+on|built\s+with|switched\s+to|migrated\s+to|moved\s+to)\s+(?P<dst>{_ENTITY_TOKEN})",
     ),
     (
         "uses",
-        re.compile(
-            rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:을|를|으로|로)?\s*(?:사용|채택|적용|전환|쓴다|씁니다)"
-        ),
+        rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:을|를|으로|로)?\s*(?:사용|채택|적용|전환|쓴다|씁니다)",
     ),
     (
         "depends_on",
-        re.compile(
-            rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:depends\s+on|requires|calls|reads\s+from|writes\s+to|connects\s+to|integrates\s+with|backed\s+by)\s+(?P<dst>{_ENTITY_TOKEN})"
-        ),
+        rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:depends\s+on|requires|calls|reads\s+from|writes\s+to|connects\s+to|integrates\s+with|backed\s+by)\s+(?P<dst>{_ENTITY_TOKEN})",
     ),
     (
         "depends_on",
-        re.compile(
-            rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:에|을|를)?\s*(?:의존|연동|연결)"
-        ),
+        rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:에|을|를)?\s*(?:의존|연동|연결)",
     ),
     (
         "owned_by",
-        re.compile(
-            rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:is\s+|now\s+)?(?:owned\s+by|maintained\s+by|managed\s+by|led\s+by)\s+(?P<dst>{_ENTITY_TOKEN})"
-        ),
+        rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:is\s+|now\s+)?(?:owned\s+by|maintained\s+by|managed\s+by|led\s+by)\s+(?P<dst>{_ENTITY_TOKEN})",
     ),
     (
         "owned_by",
-        re.compile(
-            rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:이|가)?\s*(?:담당|관리|소유)"
-        ),
+        rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:이|가)?\s*(?:담당|관리|소유)",
     ),
     (
         "deployed_to",
-        re.compile(
-            rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:is\s+|gets\s+|now\s+)?(?:deployed\s+to|hosted\s+on|running\s+on|runs\s+in|ships\s+to)\s+(?P<dst>{_ENTITY_TOKEN})"
-        ),
+        rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:is\s+|gets\s+|now\s+)?(?:deployed\s+to|hosted\s+on|running\s+on|runs\s+in|ships\s+to)\s+(?P<dst>{_ENTITY_TOKEN})",
     ),
     (
         "deployed_to",
-        re.compile(
-            rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:에|으로|로)?\s*(?:배포|호스팅|운영)"
-        ),
+        rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:에|으로|로)?\s*(?:배포|호스팅|운영)",
     ),
     (
         "configured_as",
-        re.compile(
-            rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:is\s+|now\s+)?(?:configured\s+as|configured\s+to|set\s+to|defaults\s+to|pinned\s+to)\s+(?P<dst>{_ENTITY_TOKEN})"
-        ),
+        rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:is\s+|now\s+)?(?:configured\s+as|configured\s+to|set\s+to|defaults\s+to|pinned\s+to)\s+(?P<dst>{_ENTITY_TOKEN})",
     ),
     (
         "configured_as",
-        re.compile(
-            rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:으로|로)?\s*(?:설정|고정|지정)"
-        ),
+        rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:으로|로)?\s*(?:설정|고정|지정)",
     ),
     (
         "decided",
-        re.compile(
-            rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:decided\s+(?:on|to\s+use)|chose|selected|standardized\s+on)\s+(?P<dst>{_ENTITY_TOKEN})"
-        ),
+        rf"(?i)(?P<src>{_ENTITY_TOKEN})\s+(?:decided\s+(?:on|to\s+use)|chose|selected|standardized\s+on)\s+(?P<dst>{_ENTITY_TOKEN})",
     ),
     (
         "decided",
-        re.compile(
-            rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:으로|로)?\s*(?:결정|확정)"
-        ),
+        rf"(?P<src>{_ENTITY_TOKEN})\s+(?P<dst>{_ENTITY_TOKEN})(?:으로|로)?\s*(?:결정|확정)",
     ),
 )
 
 _KV_CONFIG_RE = re.compile(
     r"(?<![A-Za-z0-9_./:-])(?P<src>[A-Za-z][A-Za-z0-9_.-]{2,48})\s*=\s*(?P<dst>[A-Za-z0-9_.:/-]{1,48})(?![A-Za-z0-9_./:-])"
 )
-_DECIDED_BARE_RE = re.compile(
-    rf"(?i)\b(?:decided|decision|chose|agreed)\s+(?:to\s+)?(?:use\s+|adopt\s+|keep\s+)?(?P<dst>{_ENTITY_TOKEN})"
-)
+
+
+class _RelationPatterns(NamedTuple):
+    switch_from_to: re.Pattern[str]
+    replace_with: re.Pattern[str]
+    owner_active: re.Pattern[str]
+    direct: tuple[tuple[str, re.Pattern[str]], ...]
+    decided_bare: re.Pattern[str]
+
+
+@lru_cache(maxsize=1)
+def _relation_patterns() -> _RelationPatterns:
+    # Compiling case-insensitive ranges spanning Hangul and CJK dominates
+    # graph import. Only text extraction needs them, never plugin registration.
+    return _RelationPatterns(
+        switch_from_to=re.compile(
+            rf"(?i)\b(?:switched|migrated|moved)\s+(?P<src>{_ENTITY_TOKEN})\s+from\s+(?P<old>{_ENTITY_TOKEN})\s+to\s+(?P<new>{_ENTITY_TOKEN})"
+        ),
+        replace_with=re.compile(
+            rf"(?i)\b(?:replace|replaced|replacing)\s+(?P<old>{_ENTITY_TOKEN})\s+(?:with|by)\s+(?P<new>{_ENTITY_TOKEN})"
+        ),
+        owner_active=re.compile(
+            rf"(?i)(?P<owner>{_ENTITY_TOKEN})\s+(?:owns|maintains|manages)\s+(?P<src>{_ENTITY_TOKEN})"
+        ),
+        direct=tuple((relation, re.compile(source)) for relation, source in _DIRECT_RELATION_SOURCES),
+        decided_bare=re.compile(
+            rf"(?i)\b(?:decided|decision|chose|agreed)\s+(?:to\s+)?(?:use\s+|adopt\s+|keep\s+)?(?P<dst>{_ENTITY_TOKEN})"
+        ),
+    )
 
 
 def graph_db_path(memory_dir: Path | str) -> Path:
@@ -483,18 +472,21 @@ def extract_relations_from_text(
         if not is_credential_like_token(word.strip(",.;:()[]{}\"'"))
     ]
     safe_text = " ".join(safe_words)
+    if not safe_text:
+        return results
 
-    for match in _SWITCH_FROM_TO_RE.finditer(safe_text):
+    patterns = _relation_patterns()
+    for match in patterns.switch_from_to.finditer(safe_text):
         _emit(match.group("src"), "uses", match.group("new"))
         _emit(match.group("old"), "replaced_with", match.group("new"))
 
-    for match in _REPLACE_WITH_RE.finditer(safe_text):
+    for match in patterns.replace_with.finditer(safe_text):
         _emit(match.group("old"), "replaced_with", match.group("new"))
 
-    for match in _OWNER_ACTIVE_RE.finditer(safe_text):
+    for match in patterns.owner_active.finditer(safe_text):
         _emit(match.group("src"), "owned_by", match.group("owner"))
 
-    for relation, pattern in _DIRECT_RELATION_PATTERNS:
+    for relation, pattern in patterns.direct:
         for match in pattern.finditer(safe_text):
             _emit(match.group("src"), relation, match.group("dst"))
 
@@ -507,7 +499,7 @@ def extract_relations_from_text(
 
     if not results:
         subject_norm = normalize_entity_name(subject)
-        for match in _DECIDED_BARE_RE.finditer(safe_text):
+        for match in patterns.decided_bare.finditer(safe_text):
             anchor = subject_norm or "project-decision"
             _emit(anchor, "decided", match.group("dst"))
 

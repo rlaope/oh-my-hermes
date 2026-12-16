@@ -31,6 +31,26 @@ or `plugins.entries.omh.settings.local_profile`):
      or patches. Failed, partial and mixed batches get no such hint. Explicit
      tool restrictions, structured output and existing recovery guidance
      take precedence. The hint runs no tools and declares no task complete.
+   - For some English Python requests, the same hint can connect an import
+     to its use, a property to a typed caller, or a named regex capture to
+     its lookup. It uses at most four complete, numbered reads of named
+     files, each at most 256 lines. A first successful patch batch can
+     trigger a reminder about a missing side. The check looks at added
+     statements in the diff. It cannot prove runtime behavior or verify
+     a whole repository. Ambiguous imports and partial syntax fall back
+     to ordinary guidance.
+   - Scope hints can distinguish an aliased member from a string, an outer
+     dictionary key from a variable and repeated return lines in different
+     functions. For a directly imported public class, an explicit rename
+     can identify the declaration, export, import and constructor together.
+     A named keyword for a nested call can get a placement reminder. When
+     the request excludes another file, that reminder requires a complete
+     read of the one named target and leaves the exclusion in force.
+     A file name such as `schedule.py` alone no longer selects
+     a scheduling hint. An explicit scheduling request still works.
+   - With local middleware enabled in lean mode and a known file-only tool
+     list, the first turn omits instructions for an unavailable choice
+     picker. Timeout recovery and unknown tool inventories stay unchanged.
    - Strips unsupported `reasoning_effort` on non-thinking models (e.g., Gemma
      2/3, Codestral, Devstral, Qwen3-Coder, Nemotron-3-Nano) while keeping
      reasoning enabled on thinking local models (Qwen4-35B-A3B, Gemma 4,
@@ -352,6 +372,11 @@ keeps warm, cold and return trials separate. It checks that the same model
 artifact, runtime, permissions and task were used before comparing results.
 The included single-machine screen is exploratory. It does not change
 the setup heuristic or establish a preferred local profile.
+
+The memory graph now compiles relation patterns on the first extraction
+that needs them. When measuring startup, include that first use if a
+workload extracts relations. Measure gateway startup separately from
+prompt submission in an already prepared session.
 
 ## Measured Local Model Tiers (2026-12-14, Nous Portal)
 
