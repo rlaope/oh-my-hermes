@@ -1,7 +1,10 @@
 // A thread's own model: it starts on its bot's model (thread.create / thread.open say which) and a pick in the
 // thread's header changes that thread only (chat.set_model with its `session`). The bot's row, its main chat, the
 // main chat's picker state (`models[bot]`) and the bot's other threads keep theirs.
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import ModelPicker from "../chat/model/ModelPicker.slot";
 import { createStore, initialState, reduce, type Action, type AppState, type BridgeLike } from "./store";
 import { threadKey } from "../threads/types";
 import type { BridgeEvent, ModelOptions } from "../lib/protocol";
@@ -157,6 +160,146 @@ function fake(setModel: (params: Record<string, unknown>) => unknown) {
     emit: (ev: BridgeEvent) => eventH?.(ev),
   };
 }
+
+describe("deferred model decisions", () => {
+  const target = { model: "gpt-6-sol", provider: "openai-codex" };
+  const queued = (id: string) => ({
+    ...OPTIONS.current, reasoning_levels: COMPAT, status: "deferred" as const,
+    request_id: id, target_model: target.model, target_provider: target.provider,
+  });
+  const applied = (id: string) => ({
+    ...queued(id), ...target, bot: "kami", event: "model.outcome" as const, status: "applied" as const, reasoning_levels: CODEX,
+  });
+  const picker = (s: AppState, thread?: string) => renderToStaticMarkup(createElement(ModelPicker, {
+    bot: s.bots.find((b) => b.name === "kami")!, chat: s.chats[thread ? threadKey("kami", thread) : "kami"], thread,
+  }));
+
+  it.each([undefined, TH])("keeps a pending pick and its decision in the originating chat (%s)", async (session) => {
+    const f = fake(() => queued("mine"));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    await store.actions.openThread("kami", TH);
+    const key = session ? threadKey("kami", session) : "kami";
+    const other = session ? undefined : TH;
+    const chat = () => store.getState().chats[key]!;
+    f.emit({ event: "turn.start", bot: "kami", session });
+    if (session) await store.actions.threadSetModel("kami", session, target);
+    else await store.actions.setModel(target);
+    expect(chat().model).toBe(OPTIONS.current.model);
+    expect(picker(store.getState(), session)).toContain("Pending");
+    expect(picker(store.getState(), session)).toContain("GPT-6 Sol");
+    expect(picker(store.getState(), other)).not.toContain("model-decision");
+
+    f.emit({ ...applied("mine"), session: other });
+    f.emit({ ...applied("stale"), session });
+    f.emit({ ...applied("mine"), target_model: "another", session });
+    f.emit({ ...applied("mine"), target_provider: "another", session });
+    f.emit({ event: "turn.end", bot: "kami", session, outcome: "done" });
+    await store.actions.loadModels("kami");
+    expect(chat().modelDecision?.status).toBe("deferred");
+
+    const status = session ? "confirmation_required" : "refused";
+    const message = session ? "Confirm the new cost" : "Model unavailable";
+    f.emit({ ...queued("mine"), event: "model.outcome", bot: "kami", session, status, message, provider: "", reasoning_levels: CODEX });
+    await store.actions.loadModels("kami");
+    expect(chat()).toMatchObject({
+      model: OPTIONS.current.model, provider: OPTIONS.current.provider, modelDecision: { status, message },
+    });
+    expect(session ? chat().reasoningLevels : store.getState().models.kami!.reasoning_levels).toEqual(COMPAT);
+    expect(picker(store.getState(), session)).toContain(session ? "Confirm in Hermes" : "Refused");
+    expect(picker(store.getState(), session)).toContain(message);
+    expect(picker(store.getState(), other)).not.toContain("model-decision");
+    expect(store.getState().lastError).toBeNull();
+    f.emit({ ...applied("mine"), session });
+    expect(chat().model).toBe(OPTIONS.current.model);
+    expect(f.ops("chat.set_model")).toEqual([{ bot: "kami", ...(session ? { session } : {}), ...target }]);
+  });
+
+  it("ignores a superseded pick of the same target and a stale chat read after the actual route arrives", async () => {
+    let seq = 0;
+    const f = fake(() => queued(String(++seq)));
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    await store.actions.openThread("kami", TH);
+    await store.actions.setModel(target);
+    await store.actions.setModel(target);
+    f.emit(applied("1"));
+    expect(store.getState().chats.kami!.modelDecision?.request_id).toBe("2");
+    f.emit({ ...applied("2"), model: "actual-route" });
+    store.dispatch({ type: "chat.opened", bot: "kami", now: T0 + 1, since: T0 - 1,
+      res: opened(OPTIONS.current.model, OPTIONS.current.provider, { session_id: "s-kami" }) } as Action);
+    const s = store.getState();
+    expect(s.chats.kami!.model).toBe("actual-route");
+    expect(s.models.kami).toMatchObject({ current: { model: "actual-route" }, reasoning_levels: CODEX });
+    expect(s.chats[threadKey("kami", TH)]!.model).toBe(OPTIONS.current.model);
+    expect(picker(s)).not.toContain("model-decision");
+    expect(f.ops("chat.set_model")).toHaveLength(2);
+  });
+
+  it("keeps the queued model across a reasoning-only edit and its refusal preserves that edit", async () => {
+    const f = fake((params) => params.model ? queued("mine") : { ...OPTIONS.current, reasoning: "low", reasoning_wire: "low" });
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    await store.actions.setModel(target);
+    await store.actions.setModel({ reasoning: "low" });
+    expect(store.getState().chats.kami!.modelDecision?.request_id).toBe("mine");
+    f.emit({
+      event: "model.outcome", bot: "kami", request_id: "mine", status: "refused",
+      target_model: target.model, target_provider: target.provider, model: "", provider: "", reasoning_levels: [],
+    });
+    expect(store.getState().chats.kami).toMatchObject({
+      model: OPTIONS.current.model, provider: OPTIONS.current.provider, reasoning: "low", reasoningWire: "low",
+      modelDecision: { status: "refused" },
+    });
+    expect(f.ops("chat.set_model")).toHaveLength(2);
+  });
+
+  it("matches an early decision before the deferred reply without replaying the request", async () => {
+    let finish!: (v: unknown) => void;
+    const f = fake(() => new Promise((resolve) => { finish = resolve; }));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    await store.actions.openThread("kami", TH);
+    const pending = store.actions.threadSetModel("kami", TH, target);
+    f.emit({ ...applied("mine"), session: TH });
+    f.emit({ ...applied("stale"), session: TH, status: "refused" });
+    finish(queued("mine"));
+    await pending;
+    const s = store.getState();
+    expect(s.chats[threadKey("kami", TH)]).toMatchObject({ ...target, reasoningLevels: CODEX });
+    expect(s.chats.kami!.model).toBe(OPTIONS.current.model);
+    expect(picker(s, TH)).not.toContain("model-decision");
+    expect(f.ops("chat.set_model")).toHaveLength(1);
+  });
+
+  it("does not reopen a removed thread when its model request returns", async () => {
+    let finish!: (v: unknown) => void;
+    const f = fake(() => new Promise((resolve) => { finish = resolve; }));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    await store.actions.openThread("kami", TH);
+    const pending = store.actions.threadSetModel("kami", TH, target);
+    await store.actions.removeThread("kami", TH);
+    finish(queued("mine"));
+    await pending;
+    expect(store.getState().chats[threadKey("kami", TH)]).toBeUndefined();
+    f.emit({ ...applied("mine"), session: TH });
+    expect(store.getState().chats[threadKey("kami", TH)]).toBeUndefined();
+  });
+
+  it.each(["restart", "disconnect", "reset"])("drops a late decision after %s", async (boundary) => {
+    const f = fake(() => queued("mine"));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    await store.actions.setModel(target);
+    if (boundary === "restart") f.emit({ event: "bot.restarted", bot: "kami", ok: true } as BridgeEvent);
+    else if (boundary === "disconnect") f.status("closed");
+    else f.emit({ event: "chat.reset", bot: "kami" });
+    f.emit(applied("mine"));
+    expect(store.getState().chats.kami!.modelDecision).toBeUndefined();
+    expect(store.getState().chats.kami!.model).toBe(OPTIONS.current.model);
+  });
+});
 
 describe("a thread's own model (threadSetModel)", () => {
   it("sends chat.set_model with the thread as session and updates only that thread", async () => {

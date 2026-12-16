@@ -4975,6 +4975,18 @@ class MidTurnCommands(unittest.TestCase):
         self.assertIn("const RUN_NOW = /^\\/(usage|status|model)(?=\\s|$)(.*)$/is;", store)
         self.assertEqual(store.count('bridge.request("chat.command"'), 1)
 
+    def test_deferred_model_outcomes_are_reports_only(self) -> None:
+        self.assertIn("Only a matching `session.updated` for that chat's latest queued target produces a `model.outcome`",
+                      DOC.read_text(encoding="utf-8"))
+        src, tree, _ = _bridge_ast()
+        self.assertIn('"status": "deferred"', self._fn(src, tree, "op_set_model"))
+        outcome = self._fn(src, tree, "_model_updated")
+        self.assertIn('self._chat_emit(conn, chat, "model.outcome"', outcome)
+        self.assertIn('p.get("session_id")', outcome)
+        self.assertIn("target.pending_model", outcome)
+        for forbidden in ('"confirm"', "session.mutate", "self._call(", "op_set_model("):
+            self.assertNotIn(forbidden, outcome)
+
     def test_a_threads_model_pick_reaches_that_thread_alone(self) -> None:
         doc = DOC.read_text(encoding="utf-8")
         self.assertIn(
