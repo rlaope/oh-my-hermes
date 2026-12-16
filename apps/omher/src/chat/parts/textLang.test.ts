@@ -26,6 +26,14 @@ describe("koText", () => {
     expect(koText("Run `echo 안녕하세요` in the shell.")).toBeUndefined();
     expect(koText("See https://ko.wikipedia.org/wiki/한국어 for more.")).toBeUndefined();
   });
+  it("ignores tilde fences, including incomplete and nested examples, but counts the surrounding prose", () => {
+    const greeting = "print('안녕하세요 여러분 반갑습니다')";
+    expect(koText(`Print a greeting:\n\n~~~python\n${greeting}\n~~~\n\nThat prints it.`)).toBeUndefined();
+    expect(koText(`Example:\n  ~~~~python\n~~~\n${greeting}`)).toBeUndefined();
+    expect(koText(["Example:", "~~~~", "```", greeting, "```", "~~~~~", "End."].join("\n"))).toBeUndefined();
+    expect(koText("~~~python\nprint('hello')\n~~~\n안녕하세요 여러분 반갑습니다")).toBe("ko");
+    expect(koText("Good~~~안녕하세요 여러분 반갑습니다")).toBe("ko");
+  });
   it("counts kana letters only: the middle dot and the long mark are shared punctuation", () => {
     expect(koText("한국어・일본어")).toBe("ko");
     expect(koText("한국어ー일본어")).toBe("ko");

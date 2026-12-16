@@ -257,6 +257,39 @@ test("reduced motion: no glyph animates", async ({ page }) => {
   expect(counts.every((n) => n === 0)).toBe(true);
 });
 
+for (const running of [true, false]) {
+  test(`archive confirmation keeps keyboard focus for a ${running ? "running" : "quiet"} thread`, async ({ page }) => {
+    const { threads: [id] } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Release notes", ago: 60 }] });
+    await setup(page);
+    const row = page.getByTestId(`thread-row-${id}`);
+    await expect(row).toBeVisible();
+    if (running) {
+      await mock("mock.emit", { events: [{ event: "turn.start", bot: "kami", session: id }] });
+      await expect(row).toHaveAttribute("data-state", "running");
+    }
+    const trigger = row.getByTestId("thread-x");
+    await row.hover();
+    await trigger.click();
+    await expect(page.getByTestId("thread-cancel")).toBeFocused();
+    await page.keyboard.press("Tab");
+    const remove = page.getByTestId("thread-confirm-remove");
+    await expect(remove).toHaveText(running ? "Stop and remove" : "Remove");
+    await expect(remove).toBeFocused();
+    if (running) {
+      const counter = row.getByTestId("thread-sub");
+      for (let i = 0; i < 2; i++) {
+        const before = await counter.innerText();
+        await expect(counter).not.toHaveText(before);
+        await expect(remove).toBeFocused();
+      }
+    }
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("thread-confirm")).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    expect(await calls("thread.remove")).toEqual([]);
+  });
+}
+
 test("x -> confirm removes the row (stop + archive); Cancel keeps it and sends nothing", async ({ page }) => {
   await setup(page);
   const ids = await seed(page);

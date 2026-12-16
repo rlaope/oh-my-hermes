@@ -1,3 +1,5 @@
+import { fencedRanges } from "./skillTokens";
+
 /** `"ko"` when a text is written in Korean, for the `lang` of the element that shows it; otherwise undefined.
  *  Only Korean keeps words whole (`[lang="ko"]` in theme/base.css sets `word-break: keep-all`), and that rule follows
  *  the UI language. A bot's Korean reply in an English, Japanese or Chinese window would break between any two
@@ -16,7 +18,13 @@ const LATIN_WORD = /[A-Za-z]+/g;
 
 export function koText(text: string | undefined): "ko" | undefined {
   if (!text) return undefined;
-  const prose = text.replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ").replace(/\b(?:https?|file):\/\/\S+/g, " ");
+  let from = 0;
+  let outside = "";
+  for (const [start, end] of fencedRanges(text)) {
+    outside += text.slice(from, start) + " ";
+    from = end;
+  }
+  const prose = (outside + text.slice(from)).replace(/`[^`\n]*`/g, " ").replace(/\b(?:https?|file):\/\/\S+/g, " ");
   const n = (re: RegExp) => prose.match(re)?.length ?? 0;
   const hangul = n(HANGUL);
   if (!hangul) return undefined;
