@@ -215,6 +215,9 @@ export interface Msg {
   /** user rows: still in Hermes' queue, not started and not in the transcript yet (behind a turn it lost). Its id is
    *  `q-<admission id>`; once it runs, the transcript has it under its own row id. */
   queued?: boolean;
+  /** user rows: the pictures the person sent with it, as Hermes saved them (absolute paths, in order). The page reads
+   *  each through `media.read`; a picture the app still has from this send shows from there instead. */
+  files?: { name: string; kind: "image"; path: string }[];
   /** A row that is no message of the person's or answer of the bot (BOUNDARY rule 59): a bot's `message_agent` call
    *  (`bot_ask`), its delivery's wake (`bot_reply`), a teammate's message to this bot (`bot_in`) or another background
    *  process that finished (`process_done`). Its `text` is empty; the field of the same name holds what it shows. */

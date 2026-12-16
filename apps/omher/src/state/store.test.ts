@@ -1000,6 +1000,21 @@ describe("store", () => {
     });
   });
 
+  it("a reopened chat shows the pictures Hermes saved with a user row (Msg.files), read by path", async () => {
+    const f = fakeBridge();
+    f.setHistory([
+      { id: "h1", role: "user", text: "여기 잘림", ts: T0 / 1000 - 10, files: [{ name: "upload_7f.png", kind: "image", path: "C:\\h\\cache\\upload_7f.png" }] },
+      { id: "h2", role: "user", text: "", ts: T0 / 1000 - 5, files: [{ name: "only.png", kind: "image", path: "/h/cache/only.png" }] },
+    ] as never);
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    const items = store.getState().chats.kami.items.filter((i) => i.kind === "user") as MessageItem[];
+    expect(items.map((i) => [i.text, i.files])).toEqual([
+      ["여기 잘림", [{ name: "upload_7f.png", size: 0, kind: "image", url: null, path: "C:\\h\\cache\\upload_7f.png" }]],
+      ["", [{ name: "only.png", size: 0, kind: "image", url: null, path: "/h/cache/only.png" }]],
+    ]);
+  });
+
   it("reconnect keeps state and re-reads the chat without duplicating it", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0 });

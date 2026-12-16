@@ -265,6 +265,8 @@ export interface SentFile {
   size: number;
   kind: "image" | "video" | "file";
   url: string | null;
+  /** A picture Hermes saved with the row (a chat read back): no bytes here, they come through `media.read`. */
+  path?: string;
 }
 
 /** One file to send: the Hermes attach call it takes, its bytes, and how the bubble shows it. */
@@ -1412,6 +1414,10 @@ function routeLevels(chat: Chat, said: { model: string; provider: string; reason
   return chat.model === said.model && chat.provider === said.provider ? chat.reasoningLevels : undefined;
 }
 
+/** What a send with files reads as in the history: the typed words, without the attach calls' stand-in lines. */
+const typedOf = (sent: string) =>
+  sent.split("\n").filter((l) => !/^\[User attached image: [^\n\]]*\]$/.test(l.trim())).join("\n").trim();
+
 function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: string, since = Infinity): Chat {
   // rows that are no message (rule 59: a teammate card, its reply line, a teammate's message, a finished process)
   // take their place among the messages and nothing else below reads them
@@ -1425,6 +1431,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     ...(m.watch ? { watch: m.watch } : {}),
     ...(m.steered && m.role === "user" ? { steered: true, ...(m.steer_reply ? { steerReply: m.steer_reply } : {}) } : {}),
     ...(m.queued && m.role === "user" ? { waiting: true } : {}),
+    ...(m.files?.length && m.role === "user" ? { files: m.files.map((f) => ({ name: f.name, size: 0, kind: f.kind, url: null, path: f.path })) } : {}),
   }));
   // a reopened chat: a row of the person's with any bot row after it reached the bot (read at that row's time; a
   // steer at the time of the bot's first words after it); in a turn still running, its last row did too
@@ -1496,7 +1503,9 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     }
     if (i.id.startsWith("local-")) {
       const sent = i.sent ?? i.text;
-      const twin = server.find((s) => s.kind === "user" && s.text === sent && s.ts >= i.ts - 120);
+      // a send with pictures: the history shows it as typed (the bridge drops Hermes' picture lines and the
+      // `[User attached image: …]` stand-in), with the pictures it saved
+      const twin = server.find((s) => s.kind === "user" && (s.text === sent || (!!i.files?.length && !!s.files?.length && s.text === typedOf(sent))) && s.ts >= i.ts - 120);
       // what this app already saw (the send went through) stays read until the history says when
       if (twin && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
       // keep the local pictures, and the text as typed with its skill tokens (they go out hoisted)
@@ -1515,7 +1524,8 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
       // moment Hermes took the message from its queue
       if (i.files || i.sent || i.skills) {
         const sent = i.sent ?? i.text;
-        const twin = server.find((s) => s.kind === "user" && !s.files && (s.text === sent || s.text === i.text) && s.ts >= i.ts - 120);
+        // not a row that already took another one's pictures (the history's own picture paths may be there)
+        const twin = server.find((s) => s.kind === "user" && !s.files?.some((f) => !f.path) && (s.text === sent || s.text === i.text || (!!s.files?.length && s.text === typedOf(sent))) && s.ts >= i.ts - 120);
         if (twin) Object.assign(twin, { text: i.text, ...(i.sent ? { sent: i.sent } : {}), ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
       }
       return false;

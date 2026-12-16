@@ -155,6 +155,28 @@ function MediaItem({ bot, path }: { bot: string; path: string }) {
   return <FileCard file={file} />;
 }
 
+/** A picture the person sent, read back from Hermes' copy (a chat read again, a reload): its bytes come through
+ *  `media.read` as a bot's picture's do (useMedia). One the bridge does not serve (gone, moved, refused) is a quiet
+ *  chip with its name: never an error line or a toast. */
+export function SavedPicture({ bot, path, name }: { bot: string; path: string; name: string }) {
+  const m = useMedia(bot, path, "image");
+  if (m.state === "loading") return <div className="media-skel media-skel-image" data-testid="media-loading" aria-label={t("md.loading")} />;
+  if (m.state === "ready" && m.url) return <ImageTile url={m.url} name={name} />;
+  return <MissingPicture name={name} />;
+}
+
+/** A picture this page cannot show any more: its name only, quiet. */
+export function MissingPicture({ name }: { name: string }) {
+  return (
+    <div className="media-file" data-testid="sent-missing" title={t("md.failed")}>
+      <FileIcon />
+      <span className="media-name" data-testid="media-file-name">
+        {name}
+      </span>
+    </div>
+  );
+}
+
 /** Open a file the bot sent (or show it in Finder / Explorer); a refusal shows on the app's error line. */
 async function openFile(path: string, reveal: boolean): Promise<void> {
   try {

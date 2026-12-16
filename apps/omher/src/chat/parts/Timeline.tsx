@@ -178,6 +178,7 @@ const Transcript = memo(function Transcript({
         return (
           <Bubble
             item={it}
+            chatKey={bot.name}
             onEdit={it === lastUser && !it.error && !it.wait && !it.held ? onEditLast : undefined}
             editKeepsFiles={it === lastUser && keptFiles}
             heldWhy={it.held && chat?.stale ? t("sq.heldReread") : undefined}
