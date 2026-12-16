@@ -47,7 +47,7 @@ export function BotDesktopCard({ bot }: { bot: Bot }) {
   if (!status) return null;
 
   return (
-    <div className="pn-card" style={{ marginTop: 10 }} data-testid="bot-desktop-card">
+    <div className="pn-card" data-testid="bot-desktop-card">
       <div className="pn-head-row">
         <span className="pn-h">{t("desk.title")}</span>
         {status.supported && status.running && (

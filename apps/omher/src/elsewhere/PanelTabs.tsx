@@ -211,7 +211,8 @@ function rowEdge(row: HTMLElement): number {
 }
 function freeBox(row: HTMLElement): Box | null {
   const b = row.getBoundingClientRect();
-  const rest = [...row.querySelectorAll("button:not(.pn-tab)")].map((t) => t.getBoundingClientRect().left);
+  // the row's right-end buttons (maximise, close); the back-to-Overview chevron sits left of the tabs, not past them
+  const rest = [...row.querySelectorAll("button:not(.pn-tab):not(.pn-back-ov)")].map((t) => t.getBoundingClientRect().left);
   const x0 = rowEdge(row);
   // the row's own buttons sit past the window's edge while the panel grows: only what the window shows counts
   const x1 = Math.min(rest.length ? Math.min(...rest) : b.right, window.innerWidth);

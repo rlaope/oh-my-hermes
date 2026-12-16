@@ -2,6 +2,7 @@
 // bridge. Each step's result line is what the bridge said; a failure shows git's own words; a protected branch offers
 // no Push.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -29,6 +30,7 @@ async function openDiff(page: Page, path: string) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-diff").click();
   await expect(page.getByTestId("panel-diff-patch")).toBeVisible();
   await page.getByTestId("panel-diff-pick").selectOption(path);

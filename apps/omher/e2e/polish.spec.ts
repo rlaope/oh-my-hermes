@@ -1,6 +1,7 @@
 // The v0.2 polish pass: what each fix promises, measured. (The sidebar split is in sessions.spec.ts, the graph in
 // runs.spec.ts.)
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -130,7 +131,7 @@ test("the bridge goes away: the composer says so and waits, then comes back by i
 test("one divider across the window: the side panel's tab bar ends where the chat header ends", async ({ page }) => {
   await open(page);
   await page.getByTestId("places").click();
-  await expect(page.getByTestId("details-panel")).toBeVisible();
+  await dockPanel(page);
   const [head, tabs] = await page.evaluate(() => [
     document.querySelector(".head")!.getBoundingClientRect().bottom,
     document.querySelector(".details .details-h")!.getBoundingClientRect().bottom,
@@ -142,6 +143,7 @@ test("a narrow chat column: a bubble may use the column, instead of a sentence i
   await page.setViewportSize({ width: 1100, height: 760 });
   await open(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   // the tabs slide in with the panel: press one once it has stopped
   await motionDone(page);
   await page.getByTestId("panel-tab-terminal").click();
@@ -407,6 +409,7 @@ test("side panel tabs: a hovered tab never looks selected (no fill), only the se
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
   await page.getByTestId("who").click();
+  await dockPanel(page);
   // the click on Terminal widens the panel, which slides another tab under the pointer
   await page.getByTestId("panel-tab-terminal").click();
   await page.getByTestId("panel-tab-diff").hover();

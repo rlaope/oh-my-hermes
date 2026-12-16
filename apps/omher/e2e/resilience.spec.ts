@@ -1,5 +1,6 @@
 // Inputs the closing verify broke (D2–D4): an offline bot, a blank away label, the bridge dying mid-turn.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 
 async function open(page: Page) {
   await page.goto("/");
@@ -48,6 +49,7 @@ test("an away session with a blank label still gets a title", async ({ page }) =
   });
   await open(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   const titles = await page.getByTestId("details-panel").locator("[data-testid=where-row] .t1").allTextContents();
   expect(titles.length).toBeGreaterThan(0);
   for (const t of titles) expect(t.trim()).not.toBe("");

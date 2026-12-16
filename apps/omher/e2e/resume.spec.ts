@@ -2,6 +2,7 @@
 // stands in for the updater (as in update.spec.ts), and a reload stands in for omher restarting (the page loads
 // again with the same storage, and the mock session host starts empty, as the shell does after a restart).
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -206,6 +207,7 @@ test("after a restart: the bot, its draft and the open panel come back", async (
   await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("composer").fill("unsent line\nand a second");
   await page.getByTestId("who").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-schedule").click();
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
   // another bot's draft is kept too

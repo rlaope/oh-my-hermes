@@ -3,6 +3,7 @@
 // Settings switch, stand still under reduced motion, and act out a node failing, being retried and finishing as the
 // mock's plan steps through those states.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { blobPlan, BLOB_BOT, BLOB_RUN, type PlanNode } from "./blob-plan";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -36,6 +37,7 @@ async function openPlans(page: Page) {
   await page.getByTestId(`bot-${BLOB_BOT}`).click();
   await page.keyboard.press(`${await mod(page)}+Period`);
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+  await dockPanel(page);
   await page.getByTestId("panel-tab-runs").click();
   await expect(page.locator(`[data-testid="run-graph-box"][data-run="${BLOB_RUN}"]`)).toBeVisible();
 }
@@ -133,6 +135,7 @@ test("Settings › General › Blobs in Plans turns it off, remembered with the 
   await page.goto("/");
   await page.getByTestId(`bot-${BLOB_BOT}`).click();
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.keyboard.press(`${await mod(page)}+Period`);
+  await dockPanel(page);
   await page.getByTestId("panel-tab-runs").click();
   await expect(page.locator(`[data-testid="run-graph-box"][data-run="${BLOB_RUN}"]`)).toBeVisible();
   await expect(scene(page)).toHaveCount(0);

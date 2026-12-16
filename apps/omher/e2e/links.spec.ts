@@ -2,6 +2,7 @@
 // their channel when the bot knows it), a link with its own text keeps it after the mark, a lookalike host
 // stays a plain link, clicks go through the opener, and a chip never makes its line taller.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import LINKS from "./fixtures/links.json" with { type: "json" };
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -282,6 +283,7 @@ test("a markdown link with its own text keeps that text, with the mark before it
 test("the plan node drawer lists the handoff's links as a Links block of chips", async ({ page }) => {
   await open(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-runs").click();
   const t = page.getByTestId("run-list-toggle");
   await expect(t).toBeVisible();
