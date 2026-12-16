@@ -131,6 +131,7 @@ export function Composer({
 }) {
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
+  const textRevision = useRef(0);
   useEffect(() => setDraft(bot.name, text), [bot.name, text]);
   const [chips, setChips] = useState<Chip[]>([]);
   const [sending, setSending] = useState(false);
@@ -156,6 +157,7 @@ export function Composer({
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
+    textRevision.current++;
     recall.current = null;
     setErr(null); // a refusal shown under the box (a skill or ./thread with a file) is about the old text
     setText(next);
@@ -257,6 +259,7 @@ export function Composer({
   /** A recalled prompt (or the draft back) fills the box, caret at the end; a picker its text would open stays shut,
    *  so the next arrow keeps walking. */
   const showRecalled = (el: HTMLTextAreaElement, step: Step) => {
+    textRevision.current++;
     recall.current = step.recall;
     const next = step.text;
     const f = fragmentAt(next, next.length);
@@ -477,13 +480,16 @@ export function Composer({
       edit("");
       return;
     }
+    // A new draft can have the same text and filenames as the one still uploading.
+    const submittedRevision = textRevision.current;
+    const submittedChips = new Set(good.map((c) => c.id));
     setSending(true);
     setErr(null);
     if (sentDesign.length > 0) clearDesignElements(bot.name);
     try {
       await onSendFiles(outText, good);
-      edit("");
-      setChips((cur) => cur.filter((c) => c.reason)); // red chips stay: they were never sent
+      if (textRevision.current === submittedRevision) edit("");
+      setChips((cur) => cur.filter((c) => !submittedChips.has(c.id)));
     } catch (e) {
       if (sentDesign.length > 0) restoreDesignElements(bot.name, sentDesign);
       setErr(e instanceof Error ? e.message : String(e));
@@ -772,7 +778,7 @@ export function Composer({
           <div className="composer-left">
             {onSendFiles && (
               <AttachButton
-                disabled={offline || sending}
+                disabled={offline}
                 onFiles={add}
                 plugins={pluginsOn ? readPlugins : undefined}
                 onPlugin={addPlugin}
