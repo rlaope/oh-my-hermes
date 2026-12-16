@@ -2543,12 +2543,12 @@ const OPS = {
       context: structuredClone(r.context),
       routing_modes: ["everyone", "auto", "lead"],
       driver_status: r.driver_status,
-      member_activity: [],
+      member_activity: structuredClone(r.member_activity ?? []),
       max_rounds: 6,
       max_continues: 3,
       last_error: null,
-      pending_actions_count: 0,
-      pending_actions: [],
+      pending_actions_count: (r.pending_actions ?? []).length,
+      pending_actions: structuredClone(r.pending_actions ?? []),
       change_events: false,
     };
   },
@@ -3745,6 +3745,8 @@ const OPS = {
       driver_status: typeof p.driver_status === "string" ? p.driver_status : "idle",
       members,
       context: { purpose: "", notes: "", routing: "everyone", lead_member_id: "" },
+      member_activity: Array.isArray(p.member_activity) ? structuredClone(p.member_activity) : [],
+      pending_actions: Array.isArray(p.pending_actions) ? structuredClone(p.pending_actions) : [],
       events: Array.isArray(p.events) ? structuredClone(p.events) : [],
     });
     if (typeof p.can_edit_members === "boolean") mockRoomsCanEdit = p.can_edit_members;

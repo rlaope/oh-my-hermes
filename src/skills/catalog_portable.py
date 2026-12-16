@@ -579,6 +579,8 @@ PORTABLE_REFERENCE_PATHS = frozenset({
 
 # Reviewed companion paths, independent of Markdown references and Hermes runtime.
 PORTABLE_SUPPORT_PATHS = frozenset({
+    'verification-gate/toolkit/README.md',
+    'verification-gate/toolkit/scripts/witness.py',
     'ai-job-search/toolkit/README.md',
     'ai-job-search/toolkit/scripts/job_state.py',
     'ai-job-search/toolkit/examples/synthetic-captures.json',

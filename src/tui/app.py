@@ -14013,7 +14013,8 @@ class App(ModesMixin, AgentViewMixin):
         if self.proofread_review is not None:
             say = proofread.KEYS
         elif self.slot is not None:
-            # A framed clarify question says its keys on its own row, under its bottom rule (`PromptSlot.framed`),
+            # A framed clarify question says its keys on its own row, immediately inside its bottom rule
+            # (`PromptSlot.framed`),
             # when the slot has the rows for it; on a shorter one the info line says them, as for any question.
             framed_keys = self.slot.framed and self._slot_cap(cols, self.size[1]) >= FRAMED_FOOTER_MIN_ROWS
             say = "" if framed_keys else self.slot.keys_while(self._busy())

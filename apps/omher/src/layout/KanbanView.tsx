@@ -1,7 +1,8 @@
 // Live 3-column Kanban board (Working / Needs you / Done) for Shape by Asking (`view: "kanban"`).
-// Built from real store bots/threads/asks via `buildOverview` so clicking any card jumps straight to that chat.
-import { useMemo, useState } from "react";
-import { askText, selectAsks, selectSidebarBots, useStore } from "../state/store";
+// Built from real store bots/threads/asks via `buildOverview`, and from the hosted Rooms' own state
+// (`rooms.state`), so clicking any card jumps straight to that chat or room.
+import { useEffect, useMemo, useState } from "react";
+import { askText, getStore, pickRoomHost, selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { buildOverview, folderLeaf } from "../threads/overviewModel";
 import { StatusGlyph } from "../threads/StatusGlyph";
 import type { ThreadStatus } from "../threads/status";
@@ -11,20 +12,35 @@ import { plain } from "../sidebar/BotRow";
 import { Avatar } from "../ui";
 import { t, type Key } from "../i18n";
 import type { KanbanColumn, LayoutConfig } from "./layoutConfig";
+import { watchKanbanRooms, type RoomSummary } from "./kanbanRooms";
 
-interface KanbanCardItem {
+interface BaseCardItem {
   id: string;
   column: KanbanColumn;
   status: ThreadStatus;
+  title: string;
+  subtitle: string;
+  ts: number;
+}
+
+interface BotCardItem extends BaseCardItem {
+  kind: "bot";
   botName: string;
   botDisplay: string;
   threadId: string | null;
-  title: string;
-  subtitle: string;
-  isAsk: boolean;
   folder: string;
-  ts: number;
 }
+
+interface RoomCardItem extends BaseCardItem {
+  kind: "room";
+  roomId: string;
+  members: string[];
+}
+
+type KanbanCardItem = BotCardItem | RoomCardItem;
+
+/** An idle room older than this stays off the board, so old group chats do not pile up under Done. */
+const ROOM_DONE_WINDOW_S = 24 * 60 * 60;
 
 const COLUMN_LABEL: Record<KanbanColumn, Key> = {
   working: "layout.kanbanColWorking",
@@ -41,12 +57,36 @@ function statusToColumn(st: ThreadStatus): KanbanColumn {
 interface KanbanViewProps {
   config: LayoutConfig;
   onOpenCard: (botName: string, threadId: string | null) => void;
+  onOpenRoom: (roomId: string) => void;
   onSwitchDefault: () => void;
 }
 
-export function KanbanView({ config, onOpenCard, onSwitchDefault }: KanbanViewProps) {
+export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: KanbanViewProps) {
   const s = useStore();
   const [query, setQuery] = useState("");
+  const host = useMemo(() => pickRoomHost(s.bots), [s.bots]);
+  const hostName = s.conn === "open" && host?.status === "online" ? host.name : null;
+  const [roomStates, setRoomStates] = useState<Map<string, RoomSummary>>(() => new Map());
+
+  // The Spaces tab does not mount the sidebar's RoomsSection, which normally loads the room list.
+  useEffect(() => {
+    if (hostName && config.sidebar.mode === "spaces-agents" && !s.roomsLoaded) {
+      void getStore().actions.loadRooms(hostName, { quiet: true });
+    }
+  }, [hostName, config.sidebar.mode, s.roomsLoaded]);
+
+  useEffect(() => {
+    setRoomStates(new Map());
+    if (!hostName || !s.rooms.length) return;
+    const store = getStore();
+    return watchKanbanRooms(hostName, s.rooms.map((r) => r.room_id), store.actions, () => store.getState().bots,
+      (id, summary) => setRoomStates((old) => {
+        const next = new Map(old);
+        if (summary) next.set(id, summary);
+        else next.delete(id);
+        return next;
+      }));
+  }, [hostName, s.rooms]);
 
   const columns = config.kanban.columns.length > 0 ? config.kanban.columns : (["working", "needs_you", "done"] as KanbanColumn[]);
 
@@ -73,6 +113,7 @@ export function KanbanView({ config, onOpenCard, onSwitchDefault }: KanbanViewPr
               ? entry.liveStep
               : entry.previewText;
         out[col].push({
+          kind: "bot",
           id: entry.key,
           column: col,
           status: entry.status,
@@ -81,7 +122,6 @@ export function KanbanView({ config, onOpenCard, onSwitchDefault }: KanbanViewPr
           threadId: entry.row.thread,
           title: entry.row.title || t("thread.untitled"),
           subtitle,
-          isAsk: entry.status === "needs_you",
           folder: folderLeaf(entry.row.cwd),
           ts: entry.previewTs,
         });
@@ -127,6 +167,7 @@ export function KanbanView({ config, onOpenCard, onSwitchDefault }: KanbanViewPr
 
       const col = statusToColumn(status);
       out[col].push({
+        kind: "bot",
         id: `bot:${bot.name}`,
         column: col,
         status,
@@ -135,9 +176,39 @@ export function KanbanView({ config, onOpenCard, onSwitchDefault }: KanbanViewPr
         threadId: null,
         title: botDisplay,
         subtitle,
-        isAsk: status === "needs_you",
         folder: "",
         ts: lastItem?.ts ?? 0,
+      });
+    }
+
+    // 3. Hosted Multi-Bot Rooms: each room is one card in its own state (working / waiting on a person / idle).
+    const nowSec = Date.now() / 1000;
+    for (const r of s.rooms) {
+      const st = roomStates.get(r.room_id);
+      if (!st || r.disbanded) continue;
+      const { status } = st;
+      if (status === "done" && typeof r.updated_at === "number" && nowSec - r.updated_at > ROOM_DONE_WINDOW_S) continue;
+      const roomTitle = st.name || r.name;
+      const members = st.members.length > 0 ? st.members : r.members;
+      const subtitle = status === "needs_you"
+        ? st.action || t("rooms.blockedIdle")
+        : st.member
+          ? `${st.member} · ${t("rooms.statusWorking")}`
+          : status === "done"
+            ? t("rooms.statusReady")
+            : t("rooms.statusWorking");
+      if (needle && !matchesSearch(needle, roomTitle, subtitle)) continue;
+      const col = statusToColumn(status);
+      out[col].push({
+        kind: "room",
+        id: `room:${r.room_id}`,
+        column: col,
+        status,
+        roomId: r.room_id,
+        members,
+        title: roomTitle,
+        subtitle,
+        ts: typeof r.updated_at === "number" ? r.updated_at : 0,
       });
     }
 
@@ -146,7 +217,7 @@ export function KanbanView({ config, onOpenCard, onSwitchDefault }: KanbanViewPr
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s.bots, s.ui.roster, s.threads, s.chats, s.unread, query]);
+  }, [s.bots, s.ui.roster, s.threads, s.chats, s.unread, query, s.rooms, roomStates, s.ui.lang]);
 
   return (
     <section className="kb" data-testid="kanban-view">
@@ -196,19 +267,32 @@ export function KanbanView({ config, onOpenCard, onSwitchDefault }: KanbanViewPr
                         type="button"
                         className="kb-card"
                         data-col={col}
+                        data-kind={card.kind}
                         data-testid={`kanban-card-${card.id}`}
-                        onClick={() => onOpenCard(card.botName, card.threadId)}
+                        onClick={() =>
+                          card.kind === "room" ? onOpenRoom(card.roomId) : onOpenCard(card.botName, card.threadId)
+                        }
                       >
                         <div className="kb-card-top">
                           <StatusGlyph status={card.status} />
                           <span className="kb-card-title">{card.title}</span>
                           {card.ts > 0 && <span className="kb-card-time">{shortTime(card.ts)}</span>}
                         </div>
-                        <div className={`kb-card-sub${card.isAsk ? " ask" : ""}`}>{card.subtitle}</div>
+                        <div className={`kb-card-sub${card.status === "needs_you" ? " ask" : ""}`}>{card.subtitle}</div>
                         <div className="kb-card-foot">
-                          <Avatar bot={card.botName} size={15} />
-                          <span className="kb-card-bot">{card.botDisplay}</span>
-                          {card.folder && <span className="kb-card-folder">{card.folder}</span>}
+                          {card.kind === "room" ? (
+                            <>
+                              <Avatar bot={card.members[0] ?? ""} size={15} />
+                              <span className="kb-card-bot">{t("layout.kanbanRoomMembers", { n: card.members.length })}</span>
+                              <span className="kb-card-folder">{t("layout.kanbanRoomTag")}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Avatar bot={card.botName} size={15} />
+                              <span className="kb-card-bot">{card.botDisplay}</span>
+                              {card.folder && <span className="kb-card-folder">{card.folder}</span>}
+                            </>
+                          )}
                         </div>
                       </button>
                     </li>

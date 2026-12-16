@@ -123,6 +123,9 @@ test("1B: Multi-Bot Rooms live member editing preserves history and appends syst
   // Open Room Settings popover and add a 3rd bot (default)
   await page.getByTestId("room-settings-btn").click();
   await expect(page.getByTestId("room-members-edit")).toBeVisible();
+  // The popover sits inside .rm-top (a window drag region), so its inputs must opt out of it or a
+  // mouse drag over the name/context boxes moves the window instead of selecting text.
+  await expect(page.getByTestId("room-settings-pop")).toHaveCSS("-webkit-app-region", "no-drag");
   await page.getByTestId("room-member-toggle-default").click();
   await page.getByTestId("room-settings-save").click();
 

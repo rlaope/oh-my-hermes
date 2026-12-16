@@ -273,7 +273,7 @@ class DistributionParityTests(unittest.TestCase):
             paths = OmhPaths(root / "omh", root / "hermes")
             with patch("subprocess.Popen", side_effect=AssertionError("hidden execution")), patch("socket.socket", side_effect=AssertionError("hidden socket")):
                 manifest = install_skill_pack(paths)
-            from omh.skills.catalog import omh_skill_install_path
+            from omh.skills.catalog import CORE_PROFILE_SKILLS, omh_skill_install_path
             expected = {omh_skill_install_path(t.skill_name)+"/"+t.relative_path: hashlib.sha256(t.content.encode()).hexdigest() for t in builtin_skill_support_templates()}
             self.assertEqual(manifest.get("support_files"), expected)
             sample = paths.skills_dir / "operator/omh-show-reel/toolkit/scripts/timeline.py"
@@ -305,7 +305,12 @@ class DistributionParityTests(unittest.TestCase):
             self.assertNotEqual(build_guidance_projection_status(paths.skills_dir, legacy, registered=True, host_observed=False)["projection"], "fresh")
             core = OmhPaths(root / "core", root / "core-hermes")
             manifest = install_skill_pack(core, profile="core")
-            self.assertFalse(manifest.get("support_files"))
+            core_roots = tuple(f"{omh_skill_install_path(name)}/" for name in CORE_PROFILE_SKILLS)
+            self.assertEqual(
+                manifest["support_files"],
+                {rel: digest for rel, digest in expected.items() if rel.startswith(core_roots)},
+            )
+            self.assertFalse((core.skills_dir / omh_skill_install_path("show-reel")).exists())
             self.assertEqual(build_guidance_projection_status(core.skills_dir, manifest, registered=True, host_observed=False)["projection"], "fresh")
 
 

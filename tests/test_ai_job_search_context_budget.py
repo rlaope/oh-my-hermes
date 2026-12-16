@@ -666,7 +666,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Re-derived after editorial and research pointers and the shorter search opening.
         # Re-derived for the dedicated interaction checks pointer on participating roles.
         # Re-derived for the plan, ralplan and research evidence rules.
-        self.assertEqual(_digest(legacy_hashes), 'bcf01ca22b77e0c5355d82ca9ea4a21bbf4c9bb053468fc9bb9cdb75a0427290')
+        # Re-derived for the verification-gate regression witness pointer.
+        self.assertEqual(_digest(legacy_hashes), 'f5adad287b1d76746b9b6f3c274cd72d07bdc4f1a89b4c581849ed7b9f53ee67')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

@@ -12,7 +12,7 @@ import { liveVerb } from "../chat/activity/verbs";
 import { liveStepLabel } from "../chat/activity/groups";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume";
-import { getDraft } from "../app/drafts";
+import { getDraft, roomDraftKey, setDraft, takeRoomDraft } from "../app/drafts";
 import { remoteOnly } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
@@ -5737,17 +5737,30 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(sinceSeq !== undefined ? { since_seq: sinceSeq } : {}),
         ...(limit !== undefined ? { limit } : {}),
       }),
-    roomsSend: (bot, roomId, text, opts) =>
-      bridge.request("rooms.send", {
-        bot,
-        room_id: roomId,
-        text,
-        ...(opts?.threadId ? { thread_id: opts.threadId } : {}),
-        ...(opts?.attachments && opts.attachments.length > 0 ? { attachments: opts.attachments } : {}),
-      }),
+    roomsSend: async (bot, roomId, text, opts) => {
+      const settle = takeRoomDraft(roomId, text);
+      let accepted = false;
+      try {
+        const result = await bridge.request("rooms.send", {
+          bot,
+          room_id: roomId,
+          text,
+          ...(opts?.threadId ? { thread_id: opts.threadId } : {}),
+          ...(opts?.attachments && opts.attachments.length > 0 ? { attachments: opts.attachments } : {}),
+        });
+        accepted = result.accepted;
+        return result;
+      } finally {
+        settle(accepted);
+      }
+    },
     roomsStop: (bot, roomId) => bridge.request("rooms.stop", { bot, room_id: roomId }),
     roomsRename: (bot, roomId, name) => bridge.request("rooms.rename", { bot, room_id: roomId, name }),
-    roomsDisband: (bot, roomId) => bridge.request("rooms.disband", { bot, room_id: roomId }),
+    roomsDisband: async (bot, roomId) => {
+      const result = await bridge.request("rooms.disband", { bot, room_id: roomId });
+      if (result.disbanded) setDraft(roomDraftKey(roomId), "");
+      return result;
+    },
     roomsContext: (bot, roomId, patch) => bridge.request("rooms.context", { bot, room_id: roomId, ...patch }),
     roomsContinue: (bot, roomId, discussionEventId) =>
       bridge.request("rooms.continue", { bot, room_id: roomId, discussion_event_id: discussionEventId }),

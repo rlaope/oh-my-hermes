@@ -1094,7 +1094,7 @@ wake pipe on real Windows pipes.
   stands between two rules, as Claude Code's own question dialog does: the
   context Hermes wrote dim (its first rows), the question itself bold, a
   choice written `label — description` as its label with the description
-  under it, and its keys on a row of their own under the bottom rule, with
+  under it, and its keys on a row of their own immediately inside the bottom rule, with
   how long it has waited once that is a minute (Hermes gives up after an
   hour). It numbers its choices: a digit, or Up and Down
   then Enter, picks one. One that takes several says `(choose one or more)` and

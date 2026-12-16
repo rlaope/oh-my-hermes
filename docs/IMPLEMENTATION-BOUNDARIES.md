@@ -164,6 +164,13 @@ check-then-use window remains under the per-user temp root.
   only for loopback hosts (tests). Config, cursors, exit codes and the install
   command are in its `README.md`; `tests/test_channel_watch_toolkit.py` runs it
   against a fake API on 127.0.0.1.
+- **Regression witness** (`src/skills/verification_gate_toolkit/scripts/witness.py`):
+  inert package data, never imported or run by OMH. An operator explicitly runs
+  it on trusted revisions. Local Git reads commits and test blobs and manages
+  temporary detached worktrees. Only the operator's test command runs through
+  a shell with the operator's permissions. The script writes a JSON receipt
+  under the Git common directory by default. Process and Git permissions are
+  pinned by `PROCESS_SPAWN_ALLOWLIST` and `GIT_ARGV_ALLOWLIST`.
 - **PR watch monitor and event guard**: `src/skills/pr_watch_toolkit/scripts/pr_watch.py`
   and `pr_event_guard.py` ship as inert package data under `github-event-ops`'
   `toolkit/` (owner-approved scoped integration, 2026-11-23). OMH core,
