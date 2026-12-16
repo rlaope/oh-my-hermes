@@ -279,9 +279,10 @@ _CHECK = (
 # A cue to offer a shorter workflow, never permission to edit. Scope this to
 # direct requests. Questions, examples and review turns keep the host prompt.
 _CHANGE = re.compile(
-    r"(?:^|[.!]\s+)(?:please\s+)?(?:in [^\n,]{1,160},\s*)?"
-    r"(?:add|adjust|apply|change|correct|edit|fix|implement|make|modify|move|patch|"
-    r"refactor|remove|rename|replace|set|swap|update)\b"
+    r"(?:^|[.!]\s+)(?:please\s+)?"
+    r"(?:in [^\n,]{1,160},\s*|in \x60?[\w./-]{1,150}\.[\w-]{1,16}\x60?\s+)?"
+    r"(?:add|adjust|append|apply|change|correct|edit|extend|fix|implement|insert|make|modify|"
+    r"move|patch|prepend|refactor|remove|rename|replace|set|swap|switch|update)\b"
     r"|(?:수정|변경|교체|추가|삭제|고쳐|바꿔)(?:해)?\s*(?:줘|주세요|하세요)", re.I,
 )
 _REVIEW = re.compile(

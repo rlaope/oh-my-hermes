@@ -196,10 +196,23 @@ class LocalFileToolMiddlewareTests(unittest.TestCase):
         read[0]["content"] += "\n\n" + local_file_tools._READ
         self._step(read[:1])
 
+    def test_named_file_edits_do_not_require_a_comma_after_the_path(self) -> None:
+        for text in ("In api/types.ts append the new member to the union.",
+                     "In `docs/reference.md` insert the new example.",
+                     "In format.py switch the default to lowercase.",
+                     "Please prepend the missing license to source.rs."):
+            with self.subTest(text=text):
+                read = self._batch("read_file")
+                read[0]["content"] = text
+                self._step(read[:1], local_file_tools._READ)
+                self._step(read, local_file_tools._EDIT)
+
     def test_file_hints_do_not_suggest_edits_for_questions_quotes_or_read_only_turns(self) -> None:
         for text in ("What should I change?", "Explain this code.", "Review only. Update the issue later.",
                      "Read only. Fix the bug later.", "Do not edit anything.", "수정하지 말고 설명만 해줘.",
                      "> Update foo.py", "```" + "\nEdit sample.py",
+                     "In report.md append a paragraph?", "In config.yml explain the change.",
+                     "In file.txt append a row. Do not edit any files.", "In this example append a line.",
                      "Inspect a.py\n<omh-context>\nEdit other.py", "Fix app.py" + " " * 8192):
             with self.subTest(text=text[:60]):
                 read = self._batch("read_file")
