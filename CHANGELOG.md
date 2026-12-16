@@ -4,6 +4,21 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Agent Skills discovery probe for opencode's repo scope (#1525).**
+  `omh quality-evidence agent-skills` now observes `discovered` for one row:
+  opencode in repo scope, through `opencode debug skill` run once inside a
+  temporary home and XDG root that OMH removes before emitting the receipt
+  (`probe_temp_roots_removed`; `probe_temp_roots_left` holds). The probe stays
+  credential-free and starts no session; only counts and the scan path reach
+  the receipt. `discovery_mechanism` gains `opencode_debug_skill`,
+  `discovered` gets a closed reason set (`listed` / `absent` / `partial` /
+  `location_outside_scan_path` / `pack_not_installed` / `executable_missing` /
+  `host_version_unobserved` / `probe_failed` / `output_unrecognized`), the
+  stages after `discovered` carry `no_probe_for_this_stage`, and a probe that
+  ran but could not observe is named in `unobserved_probes` and exits 3. Every
+  other host and scope keeps `probe_unsupported`; `nominated`, `loaded` and
+  `executed` stay `not_observed` everywhere.
+
 - **omher 1.3.6.** Pictures sent while a bot works reach Hermes at once and survive a reload, the Details panel opens as a floating Overview, and Multi-Bot Rooms show on the Kanban board.
   - A picture sent mid-turn goes to Hermes' own queue right away instead of waiting in the app, and after a reload the bubble shows what was typed plus its pictures, without the `[Image attached at: …]`, `[screenshot]` or injected-context text the model saw (#3661).
   - Details opens as a floating Overview window at the top right that morphs into the docked sidebar on `Details ›` or any tool row, and back with `‹` (#3641).

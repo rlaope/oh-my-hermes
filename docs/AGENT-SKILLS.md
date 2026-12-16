@@ -516,12 +516,20 @@ Antigravity applies a context-budget cap and excludes overflow skills from the
 prompt listing. This establishes discovery for Antigravity CLI 1.5.16, not
 workflow execution or a guarantee about other versions.
 
+**Observed discovery, 2026-12-17 (opencode 1.19.0, repo scope):** `opencode debug skill`,
+run in a temporary project with the pack installed at `.agents/skills/`, lists every pack
+skill with a `location` under that path and exits 0 without credentials. The
+`omh quality-evidence agent-skills` probe records that listing as `discovered` for
+opencode's repo scope. It is a listing, not nomination, loading or execution, and it
+holds only for the host version the receipt records. User scope is not probed:
+opencode still resolves the real home and writes its config, log and state there.
+
 | Host | Repo scan path | User installation | Discovery and caveats | Evidence class |
 | --- | --- | --- | --- | --- |
 | Claude Code | `.claude/skills/` mirror (observed 2.1.270) | `~/.claude/skills/` mirror | Repo `.agents/skills/` not discovered in two isolated runs; `.claude/skills/` discovery observed | `installed` read by OMH; later stages `probe_unsupported` (a model session lists them; no verified credential-free command) |
 | Codex | `.agents/skills/` | `~/.agents/skills/` | Model-selected progressive disclosure; standard-path contract | `installed` read by OMH; later stages `probe_unsupported` (a model session lists them; no verified credential-free command) |
 | Cursor | `.agents/skills/` | `~/.agents/skills/` | Standard-path support; user-scope scanning not independently verified | `installed` read by OMH; later stages `probe_unsupported` (no verified credential-free command) |
-| opencode | `.agents/skills/` | `~/.agents/skills/` | Permission-gated `skill` tool, implicit nomination; description must be 1-1024 characters | `installed` read by OMH; later stages `probe_unsupported` (a model session lists them; no verified credential-free command) |
+| opencode | `.agents/skills/` | `~/.agents/skills/` | Permission-gated `skill` tool, implicit nomination; description must be 1-1024 characters | `installed` read by OMH; repo-scope `discovered` observed by the `opencode debug skill` probe (1.19.0, 2026-12-17); user scope `probe_unsupported`; later stages never observed |
 | OpenClaw | `.agents/skills/` | `~/.agents/skills/` with default state root | Implicit and `/skill <name>`/`$name`; workspace `skills/` can outrank this pack | `installed` read by OMH; later stages `probe_unsupported` (no verified credential-free command) |
 | pi | `.agents/skills/` | `~/.agents/skills/` | Trusted projects only; implicit and `/skill:name`; first duplicate name wins | `installed` read by OMH; later stages `probe_unsupported` (no verified credential-free command) |
 | Antigravity | `.agents/skills/` (observed 1.5.16) | `~/.agents/skills/` (observed 1.5.16) | Progressive disclosure (`read_file` on `SKILL.md`) and `/<name>` listing; large combined skill catalogs are subject to host context-budget exclusion | `installed` read by OMH; later stages `probe_unsupported` (no verified credential-free command) |
@@ -550,8 +558,9 @@ omh quality-evidence agent-skills --receipts earlier-evidence.json [--scope repo
 It reports five evidence stages for every row of the host support matrix in
 both scopes: `installed`, `discovered`, `nominated`, `loaded`, and `executed`.
 No stage is inferred from another. OMH starts no host session and makes no
-model call; the only host process the command runs is the version probe
-described below.
+model call; host processes are the version probe described below and, for a
+row whose descriptor names a discovery mechanism, that one probe inside its
+own temporary roots.
 
 - **installed** is observed by OMH itself. It reads the host's scan path, repo
   scope under `--project-root` and user scope under `--user-home` (default:
@@ -567,15 +576,40 @@ described below.
   differ), `symlink` (a symlink in the scan path, which the installers refuse
   to write through), or `unreadable`. Files beside the pack, including ones a
   newer pack retired, are not checked.
-- **discovered, nominated, loaded, executed** stay `not_observed` for every
-  host, with that host's `probe_unsupported` reason. OMH has verified no
-  credential-free, non-interactive host command that lists the skills a host
-  discovered. Claude Code, Codex, and opencode can list them in a model
-  session (`claude -p`, `codex exec`, `opencode run`), which needs provider
-  credentials, and OMH makes no model call. `probe_unsupported` is not a claim
-  that a host cannot discover Agent Skills, nor that no such command exists.
-  The 2026-09-13 Claude Code observation above was a manual model-session run,
-  not a receipt of this layer.
+- **discovered** is observed only where a descriptor names a discovery
+  mechanism: today opencode's repo scope, through `opencode debug skill`. The
+  probe runs once, with `cwd` at the project root and its whole environment
+  replaced by `PATH`, the system variables Windows needs, and `HOME`,
+  `USERPROFILE`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
+  `XDG_CACHE_HOME` and `TMPDIR`/`TEMP`/`TMP` all under a fresh temporary
+  directory; no credential or proxy variable is passed. opencode writes its
+  config, log, database and locks there, and OMH removes that directory
+  before emitting the receipt (`cleanup`: `probe_temp_roots_removed`;
+  `probe_temp_roots_left` is a `hold`). Output is bounded (2 MiB, 30 s) and
+  parsed as a JSON list of objects with string `name` and `location`. A pack
+  skill counts as listed only when a listed `name` equals it and a `location`
+  for that name ends with `<scan path>/<name>/SKILL.md`; the receipt keeps
+  counts and the scan path, never a location. The closed `reason` set is
+  `listed` (`observed`, every pack skill listed), `absent` (`not_observed`,
+  none listed), `partial` (`hold`, some listed), `location_outside_scan_path`
+  (`hold`, a name is listed but from another path), `pack_not_installed`,
+  `executable_missing` and `host_version_unobserved` (`not_observed`: no probe
+  ran, and the detail says why), and `probe_failed` / `output_unrecognized`
+  (`hold`: the probe ran and could not observe). A probe does not run when the
+  pack is not installed or the host version is not observed, and the host
+  version is checked first.
+- **nominated, loaded, executed** stay `not_observed` for every row: with
+  `probe_unsupported` (that host's reason) on a row without a probe, and with
+  `no_probe_for_this_stage` on a row whose discovery probe ran. The opencode
+  probe lists skills; it observes nothing about nomination, loading or
+  execution. OMH has verified no credential-free, non-interactive host command
+  that lists the skills a host discovered for the other hosts. Claude Code,
+  Codex, and opencode can list them in a model session (`claude -p`,
+  `codex exec`, `opencode run`), which needs provider credentials, and OMH
+  makes no model call. `probe_unsupported` is not a claim that a host cannot
+  discover Agent Skills, nor that no such command exists. The 2026-09-13
+  Claude Code observation above was a manual model-session run, not a receipt
+  of this layer.
 - **Host version** comes only from the readiness module's approved
   `<cli> --version` probe, for a CLI in that probe's set
   (`version_probed_agent_clis()` in `src/coding/executor_readiness.py`). The
@@ -590,20 +624,25 @@ described below.
 Each `omh_agent_skills_discovery/v1` receipt records the host, scope, operating
 system, scan path relative to its root, adapter schema version, transform, the
 pack inventory's `source_digest`, the pack `catalog_revision`, the host version
-and its status, the version command, `credential_required` (OMH's conservative
-assumption that discovery would need credentials, `true` for every host),
-`probe_unsupported`, observation timestamps, cleanup (`nothing_created`: OMH
-creates nothing), and exactly the five stages in order, each with an outcome,
-a reason, and a detail. A receipt this command produces carries no absolute
-path and no host output beyond the version token. The parser rejects unknown
-or missing fields, values outside each enumeration, a `credential_required`
-that is not a JSON boolean, a host version that disagrees with its status, a
-version probe for a CLI outside the approved set, missing or reordered stages,
-a reason that does not fit its outcome, any stage after `installed` that is
-not `not_observed`, and credential-like text. The command builds every receipt
-through that parser. The parser does not compare free-text details with the
-disk or the descriptor table, so a hand-edited receipt can still claim what no
-run observed.
+and its status, the version command, `credential_required` (`false` for the
+probed row: `opencode debug skill` needs no credential; `true` for every row
+without a probe, where it is OMH's conservative assumption that discovery
+would need credentials), `probe_unsupported` (the reason this row's stages
+after its highest probed one are not probed), observation timestamps, cleanup
+(`nothing_created` when no probe ran, `probe_temp_roots_removed` when the
+probe removed its temporary roots), and exactly the five stages in order, each
+with an outcome, a reason, and a detail. A receipt this command produces
+carries no absolute path and no host output beyond the version token and
+counts. The parser rejects unknown or missing fields, values outside each
+enumeration, a `credential_required` that is not a JSON boolean, a host
+version that disagrees with its status, a version probe for a CLI outside the
+approved set, a discovery mechanism on any host or scope but the one it
+belongs to, missing or reordered stages, a reason that does not fit its
+outcome, any stage a probe does not observe that is not `not_observed`, a
+cleanup value that contradicts the `discovered` reason, and credential-like
+text. The command builds every receipt through that parser. The parser does
+not compare free-text details with the disk or the descriptor table, so a
+hand-edited receipt can still claim what no run observed.
 
 The matrix has one row per host and scope, sorted by host and then scope. A
 row's `evidence_class` is `observed_through_<stage>`, `hold`, `not_observed`,
@@ -618,11 +657,15 @@ redirect wrote it) and compares its receipts with the current pack and the
 host versions observed now. A receipt that fails validation is an error, never
 a row.
 
-Exit status: 0 when every scan path the run had to read was read, whatever it
-found; 3 when a scan path could not be read (`unread_scan_paths` names it, and
-the matrix is still printed); 2 for an error, such as a `--project-root` or
-`--user-home` that is not a directory (refused rather than reported as an
-absent pack) or a receipts file that fails validation.
+Exit status: 0 when everything the run set out to observe was observed,
+whatever it found, including a host binary that is not on PATH; 3 when
+something could not be observed -- a scan path that could not be read
+(`unread_scan_paths` names it), or a discovery probe that ran but could not
+observe (`unobserved_probes` names it, for `probe_failed` and
+`output_unrecognized`; the matrix is still printed in both cases); 2 for an
+error, such as a `--project-root` or `--user-home` that is not a directory
+(refused rather than reported as an absent pack) or a receipts file that fails
+validation.
 
 No receipt corpus is checked in. A receipt describes one machine's
 installation and host versions at one time, and does not hold for a later host
