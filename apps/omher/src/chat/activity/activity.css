@@ -392,6 +392,11 @@
 .act .act-step[role="button"]:not(.fail) .k {
   color: var(--body);
 }
+.act-grp,
+.act .act-step:has(.act-file-cue) {
+  justify-self: start;
+  max-width: 100%;
+}
 .act-grp:hover,
 .act .act-step[role="button"]:hover {
   background: var(--hover);
@@ -405,6 +410,35 @@
   min-height: 24px;
   padding-block: 2px;
 }
+/* Keep the nested guide under the group's file icon, with names aligned
+   under its label. Long paths appear on request outside the clickable row. */
+.act-grp-in:has(.act-file) {
+  margin-left: 11px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.act-folder {
+  color: var(--quiet);
+  font-size: 11px;
+}
+.act-file-cue {
+  display: inline-flex;
+  align-self: center;
+  color: var(--quiet);
+}
+[aria-expanded="true"] > .act-file-cue {
+  transform: rotate(90deg);
+}
+@media (hover: hover) {
+  .act-step:not(:hover, :focus-visible, .open) > .act-file-cue { visibility: hidden; }
+}
+.act .act-det code.act-path {
+  color: var(--muted);
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.act .act-grp-in code.act-path { padding-left: 4px; }
 
 /* the step running now: the brand's breathing dot in front of it */
 .act-pulse {

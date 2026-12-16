@@ -74,6 +74,7 @@ describe("open approval card", () => {
     expect(html).toContain('<pre class="card-cmd">rm -rf ./build</pre>');
     expect(html).toContain("apps/omher");
     expect(html).toContain("Deletes files and folders");
+    expect(text(html)).toContain("DenyAllow once");
   });
 
   it("names a plugin tool and keeps the rule's reason as text without inventing a shell command", () => {
@@ -84,11 +85,13 @@ describe("open approval card", () => {
     expect(html).toContain("Print `printf ready` once.\nAsked by the OMH toolcall rule &lt;check&gt;.");
     expect(html).not.toContain("card-shell");
     expect(html).not.toContain("plugin approval rule");
-    expect(html.match(/data-choice="[^"]+"/g)).toEqual(['data-choice="deny"', 'data-choice="once"', 'data-choice="session"']);
-    expect(text(render({ command, title, resolved: "once" }))).toBe("✓Allowed once · Plugin rule · terminal");
+    expect(text(html)).toContain("Allow onceDeny");
+    expect(html).toContain('aria-label="More approval options"');
+    expect(html).not.toContain("Allow for session");
+    expect(text(render({ command, title, resolved: "once" }))).toBe("✓Allowed once · terminal");
     setLang("ko");
     expect(render({ command, title })).toContain(">terminal 도구 실행을 허용할까요?<");
-    expect(text(render({ command, title, resolved: "deny" }))).toBe("✕거부함 · 플러그인 규칙 · terminal");
+    expect(text(render({ command, title, resolved: "deny" }))).toBe("✕거부함 · terminal");
   });
 
   it("keeps commands resembling plugin targets in the shell block with their risk warnings", () => {
@@ -98,11 +101,25 @@ describe("open approval card", () => {
     expect(html).toContain("Deletes files and folders");
   });
 
-  it("limits the keys to offered choices in deny-first order, without renumbering them", () => {
+  it("moves only a recognized plugin attribution into more options and keeps the reason", () => {
+    const title = "Please check this output.\nAsked by the OMH toolcall rule 'review-1'.";
+    const html = render({ title, command: "<terminal> (plugin approval rule)" });
+    expect(text(html)).toContain("Please check this output.");
+    expect(text(html)).not.toContain("Asked by");
+    expect(html).toContain('aria-label="More approval options"');
+    const escaped = title.replaceAll("'", "&#x27;");
+    expect(text(render({ title }))).toContain(escaped);
+    expect(text(render({ title: title + "\nDo not skip this.", command: "<terminal> (plugin approval rule)" }))).toContain(escaped + "\nDo not skip this.");
+  });
+
+  it("limits shortcuts to offered choices, keeping a session grant behind more options", () => {
     const html = render({ choices: ["always", "session", "deny"] });
     expect(html).toContain('aria-keyshortcuts="1 3"');
-    expect(html.match(/data-choice="[^"]+"/g)).toEqual(['data-choice="deny"', 'data-choice="session"']);
-    expect(html.match(/data-key="[^"]+"/g)).toEqual(['data-key="1"', 'data-key="3"']);
+    expect(html).toContain('aria-expanded="false"');
+    expect(text(html)).toContain("Deny");
+    expect(text(html)).not.toContain("Allow ");
+    expect(render()).not.toContain("More approval options");
+    expect(render()).toContain('aria-keyshortcuts="1 2"');
   });
 
   it("preserves the plan, the asking subagent and non-command requests", () => {

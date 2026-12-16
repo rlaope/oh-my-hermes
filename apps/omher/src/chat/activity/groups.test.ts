@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../../i18n";
 import type { BridgeEvent } from "../../lib/protocol";
 import { initialState, liveLabel, reduce, type Action, type AppState, type Step } from "../../state/store";
-import { commandRows, completedAction, failedSteps, groupSteps, groupTitle, liveAction, liveStepLabel, recentActions, recovery, totalSteps, whyLine } from "./groups";
+import { commandRows, completedAction, failedSteps, fileLabels, groupSteps, groupTitle, liveAction, liveStepLabel, recentActions, recovery, showsClippedCommand, totalSteps, whyLine } from "./groups";
 import { liveVerb, stepVerb } from "./verbs";
 
 const T0 = 1_800_000_000_000;
@@ -55,6 +55,48 @@ describe("the step rows", () => {
       st("e", "terminal", { ok: false, label: "Building" }),
       st("f", "terminal", { label: "No preview", detail: "" }), st("g", "terminal", { ok: false }),
     ]))).toEqual(["a", "e"]);
+  });
+
+  it("only adds a folder for distinct files sharing a name across the turn", () => {
+    const a = st("a", "read_file", { detail: "~/work/app/package.json" });
+    const again = st("b", "read_file", { detail: a.detail });
+    const other = st("c", "patch", { detail: "~/work/docs/package.json" });
+    const sameParent = st("d", "write_file", { detail: "~/mirror/app/package.json" });
+    expect([...fileLabels([a, again]).values()]).toEqual([{ name: "package.json" }, { name: "package.json" }]);
+    const labels = fileLabels([a, st("x", "terminal"), again, other, sameParent]);
+    expect(labels.get(a)).toEqual({ name: "package.json", folder: "~/work/app/" });
+    expect(labels.get(again)).toEqual(labels.get(a));
+    expect(labels.get(other)).toEqual({ name: "package.json", folder: "docs/" });
+    expect(labels.get(sameParent)).toEqual({ name: "package.json", folder: "~/mirror/app/" });
+    expect(fileLabels([a, st("e", "read_file", { detail: "package.json" })]).get(a)?.folder).toBe("app/");
+  });
+
+  it("leaves clipped paths, queries, commands, diffs and URLs intact", () => {
+    const path = "C:\\프로젝트\\문서\\설명 파일.md";
+    const file = st("a", "read_file", { detail: path });
+    const labels = fileLabels([
+      file,
+      st("b", "search_files", { detail: path }),
+      st("c", "terminal", { detail: "cat src/test.ts" }),
+      st("d", "read_file", { detail: "https://example.com/read.md" }),
+      st("e", "read_file", { detail: "/work/a/dir…" }),
+      st("f", "read_file", { detail: "/work/a/" }),
+      st("g", "patch", { detail: "src/a.ts +1, src/b.ts +1",
+        diff: ["src/a.ts", "src/b.ts"].map((path) => ({ path, kind: "update", lines: ["+ok"], added: 1, removed: 0 })) }),
+    ]);
+    expect([...labels.entries()]).toEqual([[file, { name: "설명 파일.md" }]]);
+  });
+
+  it("mentions the preview limit only for a visible clipped command", () => {
+    const full = st("a", "terminal", { detail: "printf ready" });
+    const clipped = st("b", "terminal", { detail: "printf a…" });
+    const titled = { ...clipped, label: "Checking" };
+    expect(showsClippedCommand(groupSteps([full, st("c", "read_file", { detail: "a…" })]), new Map())).toBe(false);
+    expect(showsClippedCommand(groupSteps([clipped]), new Map())).toBe(true);
+    expect(showsClippedCommand(groupSteps([titled]), new Map())).toBe(false);
+    expect(showsClippedCommand(groupSteps([titled]), new Map([["b", true]]))).toBe(true);
+    expect(showsClippedCommand(groupSteps([full, clipped]), new Map())).toBe(false);
+    expect(showsClippedCommand(groupSteps([full, clipped]), new Map([["a", true]]))).toBe(true);
   });
 
   it("uses the latest ongoing action and keeps tool arguments out of the headline", () => {

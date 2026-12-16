@@ -1709,7 +1709,7 @@ export const ko: Record<Key, string> = {
   "card.deny": "거부",
   "card.runCommand": "이 명령을 실행할까요?",
   "card.allowTool": "{tool} 도구 실행을 허용할까요?",
-  "card.pluginTool": "플러그인 규칙 · {tool}",
+  "card.moreApproval": "승인 옵션 더 보기",
   "card.allowOnce": "이번만 허용",
   "card.allowSession": "이 세션 동안 허용",
   "card.approvalNeeded": "승인이 필요해요",

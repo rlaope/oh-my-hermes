@@ -1712,7 +1712,7 @@ export const en = {
   "card.deny": "Deny",
   "card.runCommand": "Run this command?",
   "card.allowTool": "Allow “{tool}” to run?",
-  "card.pluginTool": "Plugin rule · {tool}",
+  "card.moreApproval": "More approval options",
   "card.allowOnce": "Allow once",
   "card.allowSession": "Allow for session",
   "card.approvalNeeded": "Approval needed",

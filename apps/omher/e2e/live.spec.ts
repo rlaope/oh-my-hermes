@@ -364,7 +364,7 @@ test("chat: an approval card replaces the typing bubble while the bot waits on y
   await emit(ev("kami", "turn.end", { outcome: "interrupted" }));
 });
 
-test("chat: while an ask waits on the person, the activity line shows the needs dot and the face's ring stops", async ({ page }) => {
+test("chat: a pending approval has one sidebar attention mark and stops the face ring", async ({ page }) => {
   await open(page);
   const tl = page.getByTestId("timeline");
   await emit(ev("kami", "turn.start"), ev("kami", "tool.start", { tool_id: "w1", name: "terminal", detail: "ls" }));
@@ -382,11 +382,9 @@ test("chat: while an ask waits on the person, the activity line shows the needs 
   await expect(act.getByTestId("activity-now")).toHaveCount(0);
   await expect(act.locator(".ui-spin")).toHaveCount(0);
   await expect(tl.locator("[data-testid=face-ring], [data-testid=typing-ring]")).toHaveCount(0);
-  const [dot, row] = await Promise.all([
-    tl.getByTestId("card-approval").locator(".card-title").evaluate((e) => getComputedStyle(e, "::before").backgroundColor),
-    page.getByTestId("bot-kami").getByTestId("needs").evaluate((e) => getComputedStyle(e).backgroundColor),
-  ]);
-  expect(dot).toBe(row);
+  // The sidebar carries the attention dot. The chat presents the request itself.
+  await expect(tl.getByTestId("card-approval").getByRole("button", { name: "Allow once" })).toBeVisible();
+  await expect(page.getByTestId("bot-kami").getByTestId("needs")).toBeVisible();
   // answered: the turn works again, the ring comes back (and still no spinner on the line)
   await emit(ev("kami", "prompt.expired", { request_id: "ap-w", reason: "timeout" }));
   await expect(act.getByTestId("activity-waiting")).toHaveCount(0);

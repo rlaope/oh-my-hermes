@@ -1709,7 +1709,7 @@ export const zh: Record<Key, string> = {
   "card.deny": "拒绝",
   "card.runCommand": "要执行此命令吗？",
   "card.allowTool": "允许使用“{tool}”工具吗？",
-  "card.pluginTool": "插件规则 · {tool}",
+  "card.moreApproval": "更多审批选项",
   "card.allowOnce": "允许一次",
   "card.allowSession": "本会话内允许",
   "card.approvalNeeded": "需要批准",

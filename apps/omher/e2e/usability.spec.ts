@@ -165,7 +165,8 @@ test("a risky command gets a warning line; the buttons stay the same", async ({ 
   await expect(card.getByTestId("card-risk")).toHaveText(/Deletes files and folders/);
   await expect(card).toHaveClass(/\brisky\b/);
   const order = await card.getByRole("button").allTextContents();
-  expect(order.slice(0, 3)).toEqual(["Deny", "Allow once", "Allow for session"]);
+  expect(order.slice(0, 2)).toEqual(["Deny", "Allow once"]);
+  await expect(card.getByRole("button", { name: "More approval options" })).toBeVisible();
 });
 
 test("Automations and Plugins are pages now, not Soon", async ({ page }) => {
