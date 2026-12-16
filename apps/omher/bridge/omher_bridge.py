@@ -35,6 +35,7 @@ import errno
 import hashlib
 import heapq
 import hmac
+import importlib
 import inspect
 import io
 import json
@@ -21816,7 +21817,12 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="omher-bridge %(levelname)s %(message)s")
     root = Path(args.hermes_root) if args.hermes_root else DEFAULT_HERMES_ROOT
     ensure_hermes_on_path(root)
-    activate_hermes_dependencies(root)
+    activated = activate_hermes_dependencies(root)
+    missing = missing_bridge_dependencies()
+    if missing:
+        for line in bridge_dependency_error(missing, root, activated, sys.executable):
+            print(line, file=sys.stderr)
+        return 2
     return asyncio.run(amain(args))
 
 
@@ -21833,18 +21839,64 @@ def ensure_hermes_on_path(root: Path, path: list | None = None) -> None:
         path.insert(0, str(root))
 
 
-def activate_hermes_dependencies(root: Path) -> None:
+def activate_hermes_dependencies(root: Path) -> bool:
     """Boot Hermes' PM-committed dependency environment, as Hermes' own entry points do.
 
     A PM-managed install runs on its store Python, which owns no packages: the committed
     generation's site-packages must be selected before any third-party import (`websockets`,
     `yaml`). Installs without PM (a plain venv) have no `pm` package and keep their own path.
+    Returns True when Hermes' PM environment was activated, False when this Python has no `pm`
+    to activate; `missing_bridge_dependencies` is the startup check that names what is absent.
     """
     try:
         from pm.environments import activate_dependencies
     except ImportError:
-        return
+        return False
     activate_dependencies(root)
+    return True
+
+
+# What the bridge imports from third-party packages once it runs: websockets' asyncio client and server (the
+# gateway connections and the loopback server) and yaml (Hermes profile configs).
+BRIDGE_IMPORTS = ("websockets.asyncio.client", "websockets.asyncio.server", "yaml")
+
+
+def missing_bridge_dependencies() -> list[str]:
+    """The top-level packages among BRIDGE_IMPORTS this interpreter cannot import, sorted; empty when the bridge
+    has everything it needs. Checked once in main() so a missing package is named at startup instead of surfacing
+    later as an ImportError inside the first gateway connection."""
+    missing: set[str] = set()
+    for module in BRIDGE_IMPORTS:
+        try:
+            importlib.import_module(module)
+        except ImportError:
+            missing.add(module.split(".", 1)[0])
+    return sorted(missing)
+
+
+def bridge_dependency_error(missing: list[str], root: Path, activated: bool, interpreter: str) -> list[str]:
+    """stderr lines for `missing` packages: which interpreter cannot import them, whether Hermes' PM environment
+    was activated, and what to do. The last line stands on its own: the omher shell shows only the bridge's last
+    stderr line in its error (`the bridge exited before it was ready: <last>`)."""
+    names = ", ".join(missing)
+    state = "activated" if activated else "failed"
+    root_ok = root.is_dir()
+    if not root_ok:
+        why = f"Hermes root is missing or not a directory (a dangling link after a Hermes update?): {root}"
+    elif activated:
+        why = "Hermes' PM environment was activated but did not provide them"
+    else:
+        why = f"no pm.environments module was found under Hermes root {root} to activate its dependency environment"
+    where = f"root missing: {root}" if not root_ok else f"Hermes root: {root}"
+    action = "repair the Hermes root and retry" if not root_ok else "reinstall Hermes or install deps into that Python"
+    return [
+        f"omher-bridge: this Python ({interpreter}) cannot import {names}",
+        f"  {where}",
+        f"  {why}",
+        f'  Reinstall Hermes, or install the missing packages into that Python: "{interpreter}" -m pip install {names}',
+        f"omher-bridge: missing Python modules: {names} (interpreter: {interpreter}, PM activation: {state}, "
+        f"{where}) - {action}",
+    ]
 
 
 if __name__ == "__main__":
