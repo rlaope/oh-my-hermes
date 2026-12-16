@@ -2,7 +2,7 @@
 
 Two rules across the width frame it; the asked sentence is bold and the
 context before it dim; a `label — description` choice shows its description
-dim under its label; its keys are on its own row under the bottom rule. The
+dim under its label; its keys are on its own row immediately inside the bottom rule. The
 picker's own words are English whatever language the question is in; only the
 model's question and choices keep theirs. What a pick sends back is Hermes'
 own choice string, whatever the row shows.
@@ -65,8 +65,8 @@ class FrameTests(unittest.TestCase):
         drawn = text(KOREAN, waited="14m 42s")
         rule = prompts.FRAME_RULE * 150
         self.assertEqual(drawn[0], rule)
-        self.assertEqual(drawn[-2], rule)
-        self.assertEqual(drawn[-1], "  Enter to select · ↑↓ to navigate · Esc to cancel · 14m 42s")
+        self.assertEqual(drawn[-1], rule)
+        self.assertEqual(drawn[-2], "  Enter to select · ↑↓ to navigate · Esc to cancel · 14m 42s")
         self.assertEqual(drawn[-9:-2], [
             "▌ ",
             "▌ ❯ 1. 지금 머지 (Recommended)",
@@ -90,7 +90,8 @@ class FrameTests(unittest.TestCase):
             "▌      keep the bar as registered",
             "▌   3. Type something.",
         ])
-        self.assertEqual(drawn[-1], "  Enter to select · ↑↓ to navigate · Esc to cancel")
+        self.assertEqual(drawn[-2], "  Enter to select · ↑↓ to navigate · Esc to cancel")
+        self.assertEqual(drawn[-1], prompts.FRAME_RULE * 150)
 
     def test_the_asked_sentence_is_bold_and_the_context_dim(self) -> None:
         rows = slot(ENGLISH).lines(150, DEFAULT_THEME, 30)
@@ -120,17 +121,19 @@ class FrameTests(unittest.TestCase):
                               (40, "  Enter to tick · Esc to cancel"), (24, "  Esc to cancel")):
             with self.subTest(width=width):
                 drawn = lines_text(question.lines(width, DEFAULT_THEME, 30))
-                self.assertEqual(drawn[-1], footer)
+                self.assertEqual(drawn[-2], footer)
+                self.assertEqual(drawn[-1], prompts.FRAME_RULE * width)
                 self.assertIn("▌          Submit", drawn)
                 self.assertTrue(all(cell_width(row) <= width for row in drawn), drawn)
         for _ in range(9):
             question.handle_key(Key(DOWN))  # the list stops at Submit, whose key row says Enter sends
-        self.assertEqual(lines_text(question.lines(40, DEFAULT_THEME, 30))[-1], "  Enter to send · Esc to cancel")
+        self.assertEqual(lines_text(question.lines(40, DEFAULT_THEME, 30))[-2], "  Enter to send · Esc to cancel")
 
     def test_a_narrow_terminal_wraps_and_shortens_the_key_row(self) -> None:
         drawn = text(KOREAN, width=60)
         self.assertEqual(drawn[0], prompts.FRAME_RULE * 60)
-        self.assertEqual(drawn[-1], "  Enter to select · ↑↓ to navigate · Esc to cancel")
+        self.assertEqual(drawn[-2], "  Enter to select · ↑↓ to navigate · Esc to cancel")
+        self.assertEqual(drawn[-1], prompts.FRAME_RULE * 60)
         for row in drawn:
             self.assertLessEqual(cell_width(row), 60, row)
         self.assertIn("▌ ❯ 1. 지금 머지 (Recommended)", drawn)
@@ -178,15 +181,15 @@ class FrameTests(unittest.TestCase):
     def test_the_key_row_follows_the_state(self) -> None:
         clarify = slot(KOREAN)
         clarify.handle_key(Key(CHAR, "x"))  # opens the text field
-        self.assertEqual(lines_text(clarify.lines(150, DEFAULT_THEME, 30))[-1], "  Enter to send · ↑↓ back to the choices · Esc to cancel")
+        self.assertEqual(lines_text(clarify.lines(150, DEFAULT_THEME, 30))[-2], "  Enter to send · ↑↓ back to the choices · Esc to cancel")
         multi = {"questions": [{**ENGLISH["questions"][0], "multi_select": True}]}
         drawn = text(multi)
-        self.assertEqual(drawn[-1],
-                         "  Enter to tick · Enter on Submit to send · ↑↓ to navigate · Esc to cancel")
+        self.assertEqual(drawn[-2],
+                          "  Enter to tick · Enter on Submit to send · ↑↓ to navigate · Esc to cancel")
         self.assertIn("▌          Submit", drawn)
         self.assertIn("▌ Merge the alternative anyway? (choose one or more)", drawn)
         closed = {"questions": [{**ENGLISH["questions"][0], prompts.CLOSED_CHOICES: True}]}
-        self.assertEqual(text(closed)[-1], "  Enter to select · ↑↓ to navigate · Esc to cancel")
+        self.assertEqual(text(closed)[-2], "  Enter to select · ↑↓ to navigate · Esc to cancel")
         self.assertNotIn("▌   3. Type something.", text(closed))
 
     def test_a_framed_question_leaves_the_info_line_to_its_own_key_row(self) -> None:
@@ -261,10 +264,10 @@ class AppTests(unittest.TestCase):
         app, now = self.open(KOREAN)
         tail = [line_text(row) for row in app._tail(150)]
         self.assertFalse([row for row in tail if WAITING_ANSWER in row], tail)
-        footer = line_text(app._slot_lines(150, 30)[-1])
+        footer = line_text(app._slot_lines(150, 30)[-2])
         self.assertEqual(footer, "  Enter to select · ↑↓ to navigate · Esc to cancel")
         now[0] += 14 * 60 + 42
-        self.assertEqual(line_text(app._slot_lines(150, 30)[-1]), footer + " · 14m 42s")
+        self.assertEqual(line_text(app._slot_lines(150, 30)[-2]), footer + " · 14m 42s")
         self.assertNotIn("Esc", line_text(app._info_line(150)))
 
     def test_an_approval_keeps_its_waiting_row_and_info_line_keys(self) -> None:

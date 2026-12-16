@@ -781,10 +781,10 @@ class MultiSelectTests(unittest.TestCase):
             clarify.handle_key(Key(DOWN))
         self.assertIsNone(clarify.handle_key(SPACE))  # Space never sends
         self.assertEqual(clarify.selected, 4)
-        self.assertEqual(lines_text(clarify.lines(80, DEFAULT_THEME, 12))[-1],
+        self.assertEqual(lines_text(clarify.lines(80, DEFAULT_THEME, 12))[-2],
                          "  Enter to skip · ↑↓ to navigate · Esc to cancel")  # nothing ticked or typed: "" is skipped
         clarify.draft_sent = "pineapple"
-        self.assertEqual(lines_text(clarify.lines(80, DEFAULT_THEME, 12))[-1],
+        self.assertEqual(lines_text(clarify.lines(80, DEFAULT_THEME, 12))[-2],
                          "  Enter to send · ↑↓ to navigate · Esc to cancel")
         clarify.draft = clarify.draft_sent = " "
         clarify.handle_key(Key(DOWN))  # the list stops at Submit

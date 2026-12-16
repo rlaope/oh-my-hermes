@@ -408,7 +408,8 @@ in its mark's glyph and colour as the dag view draws it (running blue `○`, don
 green `●`, failed red `✗`), its name in its tool family's hue at 4.5:1 on dark
 and light, consecutive skill loads and tool-detail reads folded into one row,
 consecutive calls of one other tool folded into one row over their commands,
-and the composer between two full-width rules with no side edges; none of it
+the composer between two full-width rules with no side edges, and a framed
+clarify question's key row immediately inside its lower rule; none of it
 changes what the TUI sends or answers.
 
 Every escape sequence in text is still removed before it reaches the terminal

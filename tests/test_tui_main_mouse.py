@@ -753,7 +753,7 @@ class SlotAndViewTests(unittest.TestCase):
 
 
 class FramedPickerTests(unittest.TestCase):
-    """#2573's clarify picker, framed like Claude Code's question: rules above and under it, a key row under them."""
+    """#2573's clarify picker, framed like Claude Code's question, with its key row inside the lower rule."""
 
     QUESTION = {"session_id": "s", "questions": [
         {"qid": "q0", "question": "Which color do you prefer?", "choices": ["red (Recommended)", "blue"],
@@ -771,9 +771,10 @@ class FramedPickerTests(unittest.TestCase):
         top = next(index for index, line in enumerate(screen) if "Which color" in line)  # the rule is the row above
         keys = next(index for index, line in enumerate(screen) if "Enter to select" in line) + 1
         self.assertTrue(screen[top - 1].startswith("─"))
-        drag(app, (1, top), (60, keys))  # from the top rule through the key row
+        self.assertTrue(screen[keys].startswith("─"))
+        drag(app, (1, top), (60, keys))  # from the top rule through the lower rule
         self.assertEqual(osc52(app), ["Which color do you prefer?\n\n1. red (Recommended)\n2. blue\n3. Type something."])
-        highlighted = [reversed_columns(app, row + 1) for row in (top - 1, keys - 2, keys - 1)]
+        highlighted = [reversed_columns(app, row + 1) for row in (top - 1, keys - 1, keys)]
         self.assertEqual(highlighted, [[], [], []])  # the rules and the key row are never highlighted
 
     def test_its_frame_paints_the_bytes_it_did_before_it_was_a_gutter(self) -> None:

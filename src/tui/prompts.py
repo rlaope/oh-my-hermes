@@ -33,7 +33,7 @@ the width, its asked sentence bold under the context Hermes wrote before it
 description dim under it, a last row that opens a text field for an answer of
 the person's own ("Type something."; while that field is open the composer
 takes its keys undrawn, and what it holds shows on that row with the caret
-there, `inline_field`), and its keys on its own row under the bottom rule rather than on
+there, `inline_field`), and its keys on its own row immediately inside the bottom rule rather than on
 the info line. The picker's own words (the keys, "Type something.", Hermes'
 "(Recommended)") are English whatever language the question is in, as in
 Claude Code. What a pick sends back is Hermes' own string. Every other slot row hangs
@@ -130,7 +130,7 @@ LEAD_ROWS = 3
 # A framed question keeps its key row from this many slot rows on; below that the info line says its keys
 # (`PromptSlot.keys_while`), since a question with choices always has two rows of its own to keep.
 FRAMED_FOOTER_MIN_ROWS = 3
-# The framed question's own key row, under its bottom rule, for what the keys do now, in Claude Code's terse
+# The framed question's own key row, immediately inside its bottom rule, for what the keys do now, in Claude Code's terse
 # wording: longest form that fits first. Digits and typing still pick and answer; the row names the three keys
 # every question takes. The info line says nothing then (`framed`).
 CLARIFY_FOOTERS = {
@@ -299,7 +299,7 @@ class PromptSlot:
     @property
     def framed(self) -> bool:
         """Whether the slot draws a clarify question with choices between two rules, with its keys on its own row
-        under them (`_framed_lines`), so the info line says none."""
+        immediately inside the lower one (`_framed_lines`), so the info line says none."""
         return self.method == "clarify" and bool(self._current_choices())
 
     @property
@@ -938,7 +938,7 @@ class PromptSlot:
         self, width: int, theme: Theme, max_rows: int, queued: Line, whole: bool, waited: str,
     ) -> list[Line]:
         """A clarify question with choices, as Claude Code draws AskUserQuestion: a rule across the width, the
-        question, its choices, a rule, and a row saying the keys.
+        question, its choices, a row saying the keys, and a rule.
 
         The question's asked sentence is bold, and the context Hermes wrote
         before it dim above it, at most `LEAD_ROWS` rows unless `whole`
@@ -1015,7 +1015,6 @@ class PromptSlot:
         rule: Line = (Span(FRAME_RULE * width, _framing(theme.faint)),)
         fitted = self._fit(head, [], choice_rows, room, inner, theme)
         body = [_barred(row, bar, width) for row in fitted]
-        rows = [rule, *body, rule] if ruled else body
         # The caret stands on the field's row, where the person types (the composer takes the keys, undrawn).
         at = next((index for index, row in enumerate(fitted) if row is field_row), None) if field_row else None
         self.caret = None if at is None else (at + ruled, len(SLOT_BAR) + caret_col)
@@ -1026,8 +1025,8 @@ class PromptSlot:
             said = [f"{form} · {waited}" for form in forms] + list(forms) if waited else list(forms)
             indent = " " * len(SLOT_BAR)
             fits = [form for form in said if cell_width(indent + form) <= width]
-            rows.append(truncate_line((Span(indent + (fits[0] if fits else said[-1]), _framing(theme.hint)),), width))
-        return rows
+            body.append(truncate_line((Span(indent + (fits[0] if fits else said[-1]), _framing(theme.hint)),), width))
+        return [rule, *body, rule] if ruled else body
 
     def _field_row(self, lead: str, width: int, theme: Theme) -> tuple[Line, int]:
         """The open text field's row on the list, in `Type something.`'s place: the `❯` mark and its number, then what
