@@ -4,16 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
-- **omher: a picture sent while the bot works goes to Hermes at once, and pictures come back after a reload.**
-  A picture sent mid-turn is now attached and handed to Hermes' own queue right away (`chat.send` with `queued`
-  and its `attachment_ids`) instead of waiting in the app for the turn's end, so it can no longer sit "waiting" for
-  good; only a message the app itself holds ahead of it (a `/` command typed mid-turn) still keeps it in order.
-  After a reload the person's bubble shows what they typed plus the pictures Hermes saved with it: the bridge reads
-  Hermes' `typed_ask` or its picture layout, drops the `[Image attached at: …]`, `[screenshot]` and injected-context
-  text (such as a `<reply-language>` note) the model saw, and returns the pictures as `Msg.files`; `media.read`
-  serves such a picture only when a user row of the bot's own chats names it and it lies under the profile's
-  `cache/` or `attachments/` folder (BOUNDARY rule 13). A picture that can no longer be read shows as a quiet chip
-  with its name.
+- **omher 1.3.6.** Pictures sent while a bot works reach Hermes at once and survive a reload, the Details panel opens as a floating Overview, and Multi-Bot Rooms show on the Kanban board.
+  - A picture sent mid-turn goes to Hermes' own queue right away instead of waiting in the app, and after a reload the bubble shows what was typed plus its pictures, without the `[Image attached at: …]`, `[screenshot]` or injected-context text the model saw (#3661).
+  - Details opens as a floating Overview window at the top right that morphs into the docked sidebar on `Details ›` or any tool row, and back with `‹` (#3641).
+  - Multi-Bot Rooms appear on the Kanban board (#3658).
+  - Each room keeps its unsent composer text as a draft across switches and reloads (#3657).
+  - The room settings popover no longer sits inside the window drag region, so its controls take clicks (#3656).
+  - A thread the bot opens inherits the model pick confirmed in the main chat (#3640).
 - **Kanban DAG guard holds the final review handoff too (#3649).** With
   `OMH_KANBAN_DAG_GUARD=on`, a dispatched worker whose own DAG still has an
   unsettled verify node is now refused at `kanban_request_review` as well as at
@@ -31,9 +28,6 @@ All notable changes will be documented here.
 
 - **Verification gate.** Run `toolkit/scripts/witness.py` to check a regression
   test against a fix and its base in temporary worktrees and save a JSON receipt.
-
-- **omher: Antigravity-style standalone floating Overview window that FLIP-morphs into the docked Details sidebar.**
-  Opening Details now starts as a clean, standalone floating Overview window at the top-right without shrinking the chat column (showing Review, Files, Terminal, Plugins, Needs you when waiting, Pull Requests, Subagents, Background Tasks, Artifacts, tools under a `⋮` menu, and a bottom `Details ›` entry). Clicking `Details ›` or any tool row FLIP-morphs the same panel container smoothly into the full-height docked right sidebar (respecting `prefers-reduced-motion`, preserving docked state across reloads and bot switches, keeping zero nested card boxes or repeated horizontal dividers inside the sidebar, and aligning inline tool cards cleanly inside the drawer). A back chevron (`‹`) on the tab row morphs back to the floating Overview window, and `Escape` closes it.
 
 ## 5.0.7 - 2026-12-15
 
