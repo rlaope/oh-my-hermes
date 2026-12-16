@@ -19,7 +19,7 @@ sys.path.insert(0, str(HERE.parent))
 import omher_bridge as ob  # noqa: E402
 from test_bridge import BridgeCase, Env  # noqa: E402
 
-WIN = r"C:\Users\jrdo\AppData\Local\hermes\cache\documents\native-inputs\a65f\upload_7f31ecj4.png"
+WIN = r"C:\Users\demo\AppData\Local\hermes\cache\documents\native-inputs\a65f\upload_7f31ecj4.png"
 REPLY_LANGUAGE = ("<reply-language>\n[System note from the reply-language plugin, not the person's words]\n"
                   "Reply in Korean.\n</reply-language>")
 
