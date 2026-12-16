@@ -29,6 +29,14 @@ All notable changes will be documented here.
 - **Verification gate.** Run `toolkit/scripts/witness.py` to check a regression
   test against a fix and its base in temporary worktrees and save a JSON receipt.
 
+- **Spec-based local routing recipes.** `docs/LOCAL-MODELS.md` now maps machine
+  memory (16 GB, 24–32 GB, 64 GB, 96–128 GB, server) to one `omh model-chains
+  preset` command each, with the measured basis per row, and `omh-docs` routes
+  "which local models fit my machine" questions (English and Korean) to that
+  section. `model-chains preset` now clamps an unsupported effort to the nearest
+  allowed rung below it, so Nemotron 3 Super heavy lanes get `medium` instead of
+  `none` (reasoning off).
+
 ## 5.0.7 - 2026-12-15
 
 - **OMH Celestials for Hermes Desktop.** Explore the night valley of Elysium, the moonlit

@@ -10,6 +10,18 @@ For published behavior, read the current `MODEL_OPTI.md`, `docs/FANOUT.md`,
 disclosed official ref. Treat documented defaults as versioned product facts,
 not proof that this machine uses them.
 
+## Local Model Recommendations by Machine Spec
+
+When the user asks which local or open-weight models to put on which
+categories for their hardware, read `docs/LOCAL-MODELS.md` on the disclosed
+ref, section "Spec-based routing recipes". Match the stated memory (unified
+memory or VRAM) to one row, quote its `omh model-chains preset ...` command
+and its measured basis, and point to `--dry-run --json` before applying. If
+the stated spec falls between rows, offer the lower row. Do not recommend a
+model the section does not list, and do not quote a score the measured tier
+tables do not carry. Applying a preset is a mutation: route it to
+`omh-model-setup`.
+
 ## Passive Local Commands
 
 Prefer these before opening files:
