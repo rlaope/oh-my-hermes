@@ -308,6 +308,11 @@
   margin-bottom: -18px;
 }
 .thread > .row-activity.awaiting-approval:has(.act:empty) > .ui-ring-w { top: 0; }
+/* Keep the last decision clear of the composer's raised edge even when a
+   newly expanded file list scrolls this request to the viewport bottom. */
+.thread > .row-approval:has(+ .tl-anchor-bottom) .card-approval {
+  padding-bottom: 20px;
+}
 
 /* bubbles: filled both sides, no border, 10px radius */
 .msg {
