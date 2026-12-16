@@ -154,11 +154,10 @@ def first_stop_note(
             if regressions:
                 issues += regressions
                 notes.append(hint)
-    if turn.deliverable:
-        report = local_deliverable.inspect_deliverable(turn.deliverable, root, net)
-        if report:
-            issues += report
-            notes.append(local_deliverable.explain(report))
+    report = local_deliverable.inspect_deliverable(turn.deliverable, root, net) if turn.deliverable else ()
+    if report:
+        issues += report
+        notes.append(local_deliverable.explain(report))
     if turn.limits:
         locations: list[str] = []
         scope = local_change_scope.inspect_scope(
@@ -174,11 +173,17 @@ def first_stop_note(
             if locations:
                 notes.append("Review these protected lines: " + ", ".join(locations) + ".")
     if issues and turn.deliverable and turn.deliverable.changed_paths:
-        # A missing report needs an explicit tool action. Never fill in an
-        # inventory from paths known only to the host's stop notification.
         instruction = ""
-        if ("deliverable_unobserved" in issues and root and turn.guard and turn.guard.inventory
-                and (tracked := turn.guard.inventory.net_paths(root)) is not None and tracked == net):
+        if not report and "stale_python_reference" in issues:
+            # The current inventory is accurate only until the next caller edit.
+            instruction = (
+                "Finish the reference edits first. Once they succeed, call write_file again as your last tool action "
+                "to update the requested JSON file. Include earlier edits and any callers you fix in changed_paths. "
+                "Exclude the report and reverted files. Keep other required fields. A chat reply cannot update the file."
+            )
+        # Never fill in an inventory from paths known only to the host's stop notification.
+        elif ("deliverable_unobserved" in issues and root and turn.guard and turn.guard.inventory
+              and (tracked := turn.guard.inventory.net_paths(root)) is not None and tracked == net):
             instruction = turn.guard.report_hint(tracked)
         notes.append(instruction or "After the fixes, update changed_paths with all earlier and later edits "
                      "that still differ. Exclude the report and any reverted files.")

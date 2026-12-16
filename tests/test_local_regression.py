@@ -70,9 +70,18 @@ class LocalRegressionTests(unittest.TestCase):
         self.assertEqual(codes, ("lookup_factor_removed",))
         self.assertIn("src/size.py:4", note)
         self.assertIn("original line 1", note)
+        self.assertIn("only that key", note)
+        self.assertIn("multiplier = expected output / input", note)
         self.assertNotIn(str(self.root), note)
         self.assertNotIn("packet", note)
         self.assertNotIn("FACTORS", note)
+
+    def test_floor_division_does_not_suggest_a_multiplier(self):
+        self.edit("convert.py", _SCALE.replace(" * ", " // "), _SCALE.replace(" * FACTORS[kind]", ""))
+        codes, note = self.check()
+        self.assertEqual(codes, ("lookup_factor_removed",))
+        self.assertIn("divisor", note)
+        self.assertNotIn("multiplier", note)
 
     def test_reversed_multiplication_and_division_are_bounded_to_one_hint(self):
         self.edit("alpha.py", _SCALE.replace("int(amount) * FACTORS[kind]", "FACTORS[kind] * int(amount)"),

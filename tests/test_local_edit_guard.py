@@ -220,15 +220,37 @@ class LocalEditGuardTests(unittest.TestCase):
         self.assertIn("changed_paths = []", hint)
         self.assertNotIn("original bytes", self.write("fees.py", old))
 
-    def test_first_report_exposes_missed_callers_before_the_single_verification_stop(self):
+    def leave_stale_caller(self):
         self.start(_RENAME + " " + _REPORT)
         (self.root / "fees.py").write_bytes(b"def cost(): return 1\n")
         (self.root / "caller.py").write_bytes(b"from fees import cost\ncharge = cost()\n")
         self.write("fees.py", "def price(): return 1\n")
-        report = '{"changed_paths":["fees.py"]}'
+
+    def test_first_report_exposes_missed_callers_before_the_single_verification_stop(self):
+        self.leave_stale_caller()
+        report = '{"changed_paths":["fees.py"],"note":"keep"}'
         self.assertIn("caller.py:2", self.write("report.json", report))
         self.assertNotIn("caller.py", self.write("report.json", report))
-        self.assertIn("caller.py:2", self.stop(["fees.py", "report.json"]))
+        note = self.stop(["fees.py", "report.json"])
+        self.assertIn("caller.py:2", note)
+        self.assertIn("call write_file again as your last tool action", note)
+        self.assertNotIn("report.json", note)
+        self.assertNotIn('["fees.py"]', note)
+        consistency_trigger.discard_snapshots(self.ids["session_id"])
+        self.write("caller.py", "from fees import price\ncharge = price()\n")
+        self.assertEqual((self.root / "report.json").read_text(), report)
+        self.write("report.json", report)
+        self.assertEqual(json.loads((self.root / "report.json").read_text()),
+                         {"changed_paths": ["caller.py", "fees.py"], "note": "keep"})
+        self.assertEqual(self.stop(["fees.py", "caller.py", "report.json"]), "")
+
+    def test_unmatched_report_with_stale_caller_keeps_scope_guidance(self):
+        self.leave_stale_caller()
+        self.write("report.json", '{"changed_paths":["external.py"]}')
+        note = self.stop(["fees.py", "report.json"])
+        self.assertIn("caller.py:2", note)
+        self.assertIn("List every file you changed", note)
+        self.assertNotIn("call write_file again", note)
 
     def test_ordinary_report_does_not_spend_an_early_reference_scan(self):
         self.start(_REPORT)

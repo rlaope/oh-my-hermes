@@ -188,13 +188,12 @@ def inspect_regression(
                 line, table, multiplied = dropped
                 if lookup_paths is not None:
                     lookup_paths.add(path)
-                rule = ("A multiplier is expected output divided by nonzero input. " if multiplied
+                rule = ("For a nonzero input, multiplier = expected output / input. " if multiplied
                         else "Check the divisor and any rounding. ")
-                notes.setdefault("lookup_factor_removed", f"{path}:{line} dropped a scaling lookup. "
-                                 f"Keep the original return expression for other inputs. Check the table at "
-                                 f"original line {table}. {rule}"
-                                 "For an identity conversion the factor is 1. Check the affected entry, add the "
-                                 "requested regression test and preserve existing cases.")
+                notes.setdefault("lookup_factor_removed", f"{path}:{line} dropped a scaling lookup for every key. "
+                                 "If only one key is wrong, restore the original return expression and edit "
+                                 f"only that key in the table at original line {table}. {rule}"
+                                 "Cover the affected key in a regression test and check a different key too.")
             if classes := _dataclasses(after):
                 module = path.removeprefix("src/").removesuffix(".py").replace("/", ".")
                 counts = _binding_counts(after)
