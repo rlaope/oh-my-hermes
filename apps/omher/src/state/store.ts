@@ -4434,13 +4434,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (pending !== undefined) return pending;
     }
     const seq = (modelsSeq[b] = (modelsSeq[b] ?? 0) + 1);
+    const routeAtStart = state.models[b]?.current;
     let run!: Promise<void>;
     run = (async () => {
       try {
         const options = await bridge.request("models.options", { bot: b });
         if (modelsSeq[b] === seq) {
           modelsLoadedAt[b] = now();
-          dispatch({ type: "models", bot: b, options });
+          // A main-chat pick or decision can overtake this read. Its route and levels are newer,
+          // but the catalog's provider list is still useful.
+          const latest = state.models[b];
+          const refreshed = latest && latest.current !== routeAtStart
+            ? { ...options, current: latest.current, reasoning_levels: latest.reasoning_levels }
+            : options;
+          dispatch({ type: "models", bot: b, options: refreshed });
         }
       } catch (e) {
         if (modelsSeq[b] === seq) fail(e);

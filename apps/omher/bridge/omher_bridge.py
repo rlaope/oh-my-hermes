@@ -18154,10 +18154,11 @@ class Bridge:
         if conn.main_id:
             with contextlib.suppress(Exception):
                 snap = await self._call(conn, "session.resume", session_id=conn.main_id, omit_messages=True)
+                # A model event may have overtaken this picker refresh.
                 if type(snap.get("revision")) is int:
-                    conn.revision = snap["revision"]
+                    conn.revision = max(conn.revision or 0, snap["revision"])
                 if type(snap.get("execution_generation")) is int:
-                    conn.generation = snap["execution_generation"]
+                    conn.generation = max(conn.generation or 0, snap["execution_generation"])
                 info = snap.get("info") or {}
                 reasoning = str(info.get("reasoning_effort") or reasoning)
                 # The level the route actually sends (Hermes clamps `ultra` to `max` on most routes): the pick itself

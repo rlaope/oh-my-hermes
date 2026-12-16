@@ -660,6 +660,7 @@ class Threads(BridgeCase):
             c.rpc = rpc
             [out] = [e for e in s.events if e["event"] == "model.outcome"]
             self.assertEqual((out["request_id"], out["status"]), (queued["request_id"], "applied"))
+            ok(await s.req("models.options", bot="kami"))  # another stale readback must not undo the decision
             ok(await s.req("chat.set_model", bot="kami", reasoning="low"))
             mutation = c.find("session.mutate")[-1]
             self.assertEqual((mutation["expected_revision"], mutation["expected_generation"]), (8, 4))
@@ -678,8 +679,12 @@ class Threads(BridgeCase):
             self.assertEqual(c.find("session.create")[-1]["model"], "astra")  # previous committed pick
             receipt = {"operation": "model", "model": "sol", "provider": "openai-codex",
                        "session_id": test_bridge.MAIN_RUNTIME, "revision": 8, "execution_generation": 4}
-            c.push("session.updated", dict(receipt, revision=7, execution_generation=3, model="old"))
+            c.push("session.updated", dict(receipt, model="old"))
+            c.push("session.updated", dict(receipt, revision=7, execution_generation=3))
             c.push("session.updated", {"operation": "rename", "revision": 10})
+            c.push("status.update", {"text": "before commit"})
+            await s.until(lambda ev: any(e.get("text") == "before commit" for e in ev))
+            self.assertNotIn("model.outcome", s.kinds())
             c.push("session.updated", receipt)
             c.push("status.update", {"text": "pick committed"})
             await s.until(lambda ev: any(e.get("text") == "pick committed" for e in ev))

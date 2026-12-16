@@ -119,7 +119,7 @@ describe("a thread's own model (reducer)", () => {
   });
 });
 
-function fake(setModel: (params: Record<string, unknown>) => unknown) {
+function fake(setModel: (params: Record<string, unknown>) => unknown, getOptions = () => OPTIONS) {
   let statusH: ((s: BridgeStatus) => void) | null = null;
   let eventH: ((ev: BridgeEvent) => void) | null = null;
   const calls: { op: string; params: Record<string, unknown> }[] = [];
@@ -137,7 +137,7 @@ function fake(setModel: (params: Record<string, unknown>) => unknown) {
         case "chat.open":
           return opened("claude-opus-5-5", "claude-proxy", { session_id: "s-kami", reasoning_wire: "high" });
         case "models.options":
-          return OPTIONS;
+          return getOptions();
         case "thread.list":
           return { threads: [{ thread: TH, title: "one", cwd: "", started_at: 1, running: false, needs: false, message_count: 0 }] };
         case "thread.open":
@@ -234,6 +234,24 @@ describe("deferred model decisions", () => {
     expect(s.chats[threadKey("kami", TH)]!.model).toBe(OPTIONS.current.model);
     expect(picker(s)).not.toContain("model-decision");
     expect(f.ops("chat.set_model")).toHaveLength(2);
+  });
+
+  it("keeps a deferred decision that overtook a catalog refresh and still takes the new provider list", async () => {
+    let catalog = OPTIONS;
+    const f = fake(() => queued("mine"), () => catalog);
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    await store.actions.setModel(target);
+    const providers = [...OPTIONS.providers, { slug: "new", name: "New provider", models: ["available"] }];
+    catalog = { ...OPTIONS, providers };
+    const refresh = store.actions.loadModels("kami");
+    f.emit(applied("mine"));
+    await refresh;
+    expect(store.getState().models.kami).toMatchObject({ current: target, reasoning_levels: CODEX, providers });
+
+    // A read started after the decision is authoritative again.
+    await store.actions.loadModels("kami");
+    expect(store.getState().models.kami).toEqual(catalog);
   });
 
   it("keeps the queued model across a reasoning-only edit and its refusal preserves that edit", async () => {
