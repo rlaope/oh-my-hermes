@@ -352,7 +352,7 @@
   min-width: 16px;
   height: 16px;
   border-radius: 9999px;
-  background: var(--g-accent);
+  background: var(--accent-fill);
   color: var(--on-accent);
   font-size: 10px;
   font-weight: 700;
@@ -589,10 +589,11 @@
   font-weight: 600;
   white-space: nowrap;
   color: var(--on-accent);
-  background: var(--g-accent);
+  background: var(--accent-fill);
 }
 button.upd:hover {
-  filter: brightness(1.08);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .upd-busy {
   color: var(--muted);
@@ -600,7 +601,7 @@ button.upd:hover {
   font-variant-numeric: tabular-nums;
 }
 .upd:focus-visible {
-  outline: 2px solid var(--line-strong);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 /* A restart that did not happen: a small card on its own line under "You" (the row wraps), inside the sidebar and
@@ -695,7 +696,7 @@ button.upd:hover {
   color: var(--bg);
 }
 .upd-dlg-btn:focus-visible {
-  outline: 2px solid var(--line-strong);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 @keyframes upd-fade {
@@ -762,7 +763,7 @@ button.upd:hover {
   color: var(--ink);
 }
 .upd-link:focus-visible {
-  outline: 2px solid var(--line-strong);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: 2px;
 }
@@ -1697,7 +1698,7 @@ body.row-dragging .bot-w .bot-new {
   animation: pop 0.14s ease both;
 }
 .rs-act:focus-visible {
-  outline: 1px solid var(--line-strong);
+  outline: 1px solid var(--focus-ring);
   outline-offset: 1px;
 }
 .rs-wait {
@@ -1920,7 +1921,7 @@ body.row-dragging .bot-w .bot-new {
   background: var(--hover);
 }
 .work-sum:focus-visible {
-  outline: 2px solid var(--line-strong);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 .work-sum-dot {

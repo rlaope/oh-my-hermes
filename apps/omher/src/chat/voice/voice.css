@@ -140,12 +140,14 @@
   color: var(--ink);
 }
 .voice-btn.primary {
-  background: var(--g-accent);
+  background: var(--accent-fill);
   border-color: transparent;
   color: var(--on-accent);
 }
 .voice-btn.primary:not(:disabled):hover {
-  filter: brightness(1.06);
+  background: var(--accent-fill);
+  text-decoration: underline;
+  text-underline-offset: 2px;
   color: var(--on-accent);
 }
 .voice-btn:disabled,

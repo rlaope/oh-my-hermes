@@ -1264,8 +1264,8 @@ body.split-dragging .xterm {
   padding: 0 24px;
   border: 0;
   border-radius: 999px;
-  background: var(--g-accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font: inherit;
   font-size: 13.5px;
   font-weight: 600;
@@ -1274,13 +1274,14 @@ body.split-dragging .xterm {
   transition: filter 0.12s, transform 0.1s;
 }
 .ss-resume-btn:hover {
-  filter: brightness(1.08);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .ss-resume-btn:active {
   transform: scale(0.98);
 }
 [data-palette="hermes"] .ss-resume-btn {
-  background: var(--accent);
+  background: var(--a1);
 }
 .ss-paused-hint {
   font-size: 11.5px;
@@ -1663,8 +1664,8 @@ body.split-dragging .xterm {
   height: 30px;
   padding: 0 10px;
   border-radius: var(--r);
-  background: var(--g-accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: 12px;
   font-weight: 560;
   flex: none;
@@ -1675,7 +1676,8 @@ body.split-dragging .xterm {
   color: var(--quiet);
 }
 .ss-go:not(:disabled):hover {
-  filter: brightness(1.08);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* "1 still running in the background" (or "1 waiting in the background"): a quiet label after the status, never a

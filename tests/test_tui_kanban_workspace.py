@@ -20,6 +20,7 @@ from omh.tui.prompts import CHOICE_MARK
 from omh.tui.style import Span
 
 from fixtures.kanban_full.build_fixture import build_kanban_full_fixture
+from test_tui_choice_ui import armed
 from test_tui_kanban_actions import (
     READY,
     FixtureBoard,
@@ -205,7 +206,7 @@ class KanbanWorkspaceTests(unittest.TestCase):
         self.assertFalse(client.writes)
 
         # Answering approval does NOT auto-steal focus back; info line offers /kanban resume
-        app.slot_opened_at -= 10.0
+        armed(app)
         key(app, ENTER)
         self.assertIsNone(app.kanban_focus)
         self.assertIs(app.kanban_suspended, view)
@@ -243,15 +244,17 @@ class KanbanWorkspaceTests(unittest.TestCase):
         client.tickets.reverse()
         view.request_refresh()
         settled(view, wake)
-        app.size = (40, 12)
+        app.terminal.screen.resize(12, 40)
+        app._take_size()
         drawn(app)
         app._on_server_request(ServerRequest("srq-draft", "approval", {"command": "echo hi"}))
         self.assertIs(app.kanban_suspended, view)
         self.assertIsNone(app.kanban_focus)
-        app.slot_opened_at -= 10.0
+        armed(app)
         key(app, ENTER)
         self.assertIsNone(app.kanban_focus)
-        app.size = (80, 24)
+        app.terminal.screen.resize(24, 80)
+        app._take_size()
         app._kanban("resume")
         self.assertIs(app.kanban_focus, view)
         self.assertEqual(view.target().ref, target)

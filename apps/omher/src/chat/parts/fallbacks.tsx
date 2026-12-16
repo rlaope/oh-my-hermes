@@ -20,7 +20,7 @@ export function ActivityFallback({ item, live }: ActivitySlotProps) {
   else if (t.outcome === "interrupted") text = tr("act.stopped", { t: elapsed(ms) });
   else if (t.outcome === "ended") text = tr("act.ended", { t: elapsed(ms) });
   else if (t.outcome === "error") text = `${tr("act.failed")}${t.error ? ` · ${t.error}` : ""}`;
-  else text = t.steps.length === 1 ? tr("act.worked1", { t: elapsed(ms) }) : tr("act.worked", { t: elapsed(ms), n: t.steps.length });
+  else text = tr("act.history");
   return (
     <div className="line" data-testid="activity-fallback">
       {live ? <Spinner /> : <span className="line-ic">✓</span>}
@@ -32,6 +32,7 @@ export function ActivityFallback({ item, live }: ActivitySlotProps) {
 
 export function CardFallback({ item }: CardsSlotProps) {
   const text =
+    item.kind === "receipt" ? tr(item.resolved === "deny" ? "fb.denied" : "fb.allowed") :
     item.kind === "approval"
       ? item.resolved
         ? `${item.title} · ${item.resolved === "deny" ? tr("fb.denied") : tr("fb.allowed")}`

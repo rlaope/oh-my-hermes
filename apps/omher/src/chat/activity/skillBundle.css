@@ -2,10 +2,11 @@
 .act-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   min-width: 0;
   max-width: 100%;
-  align-self: flex-start;
+  align-self: stretch;
 }
 .act-head > .act-h { max-width: 100%; }
 .act-skills { display: inline-flex; flex: none; }
@@ -13,18 +14,18 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
+  min-height: 24px;
   padding: 0 6px;
-  border: 1px solid color-mix(in srgb, var(--w1) 30%, transparent);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--w1) 12%, transparent);
-  color: var(--body);
-  font-size: 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--raise);
+  color: var(--muted);
+  font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
 }
-.act-skills-count svg { color: var(--w1); }
-.act-skills-count:focus-visible { outline: 2px solid var(--w1); outline-offset: 2px; }
+.act-skills-count:hover, .act-skills-count[aria-expanded="true"] { color: var(--ink); background: var(--hover); }
+.act-skills-count:focus-visible { outline: 2px solid var(--quiet); outline-offset: 2px; }
 .act-skills-pop {
   overflow: auto;
   overscroll-behavior: contain;

@@ -402,7 +402,8 @@ class ChatStep(unittest.TestCase):
         asyncio.run(bridge._main_event(conn, "tool.complete", {}, {
             "tool_id": "t1", "name": "computer_use", "args": args, "image_path": "/tmp/shot.png",
             "result": {"image": "data:image/png;base64," + "A" * 5000, "text": "hunter2"}}))
-        self.assertEqual(sent[0], ("tool.start", {"tool_id": "t1", "name": "computer_use", "detail": "Notes", "action": "type"}))
+        self.assertEqual(sent[0], ("tool.start", {"tool_id": "t1", "name": "computer_use", "detail": "Notes",
+                                                   "action": "type", "work_key": ob._work_hash("t1")[:24]}))
         self.assertEqual(sent[1], ("tool.end", {"tool_id": "t1", "name": "computer_use", "ok": True, "ms": 0}))
         self.assertNotIn("hunter2", json.dumps(sent))
         self.assertNotIn("base64", json.dumps(sent))

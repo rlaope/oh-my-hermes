@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../../i18n";
 import type { BridgeEvent } from "../../lib/protocol";
 import { initialState, liveLabel, reduce, type Action, type AppState, type Step } from "../../state/store";
-import { failedSteps, groupSteps, groupTitle, hiddenRaw, liveStepLabel, recovery, whyLine } from "./groups";
+import { commandRows, completedAction, failedSteps, groupSteps, groupTitle, liveAction, liveStepLabel, recentActions, recovery, totalSteps, whyLine } from "./groups";
 import { liveVerb, stepVerb } from "./verbs";
 
 const T0 = 1_800_000_000_000;
@@ -16,19 +16,26 @@ describe("the step rows", () => {
     const steps = [st("a", "terminal"), st("b", "terminal"), st("c", "terminal"), st("d", "terminal", { ok: false }), st("e", "read_file"), st("f", "terminal", { endedAt: undefined })];
     const rows = groupSteps(steps);
     expect(rows.map((r) => (r.kind === "group" ? r.steps.map((s) => s.id).join("") : r.step.id))).toEqual(["abc", "d", "e", "f"]);
-    expect(hiddenRaw(rows)).toBe(3);
+    expect(commandRows(rows)).toEqual(["a"]);
     expect(failedSteps(steps)).toBe(1);
     expect(failedSteps([st("s", "terminal", { ok: false, stopped: true })])).toBe(0);
+  });
+
+  it("counts the same failed delegate rows as the details list", () => {
+    const dag = [{ run: "r", node: "a" }, { run: "r", node: "b" }];
+    const steps = [st("d", "delegate_task", { dag, ok: false }), st("x", "read_file")];
+    expect(totalSteps(steps)).toBe(3);
+    expect(failedSteps(steps)).toBe(2);
   });
 
   it("a labelled command starts a run its label names; a browser or delegate step never folds", () => {
     const rows = groupSteps([st("a", "terminal", { label: "Checking the environment" }), st("b", "terminal"), st("c", "terminal", { label: "Building" }), st("d", "browser_exec"), st("e", "browser_exec")]);
     expect(rows.map((r) => (r.kind === "group" ? `${r.label}:${r.steps.length}` : r.step.id))).toEqual(["Checking the environment:2", "c", "d", "e"]);
-    expect(groupTitle("terminal", 6, "Checking the environment")).toBe("Checking the environment — 6 commands");
-    expect(groupTitle("terminal", 6)).toBe("Ran 6 commands");
+    expect(groupTitle("terminal", "Checking the environment")).toBe("Checking the environment");
+    expect(groupTitle("terminal")).toBe("Commands");
     setLang("ko");
-    expect(groupTitle("terminal", 6, "환경 확인")).toBe("환경 확인 — 명령 6개");
-    expect(groupTitle("read_file", 3)).toBe("파일 3개 읽음");
+    expect(groupTitle("terminal", "환경 확인")).toBe("환경 확인");
+    expect(groupTitle("read_file")).toBe("파일 읽기");
   });
 
   it("the running line names the work: the label, or which command of the run it is, never the shell line", () => {
@@ -38,6 +45,55 @@ describe("the step rows", () => {
     expect(liveStepLabel([st("a", "read_file", { endedAt: undefined })])).toBeNull();
     setLang("ko");
     expect(liveStepLabel([st("a", "terminal"), st("b", "terminal"), st("c", "terminal", { endedAt: undefined })])).toBe("명령 실행 중 · 3번째");
+  });
+
+  it("exposes only command previews to the bulk control, by the first id of a run", () => {
+    const first = st("a", "terminal", { label: "Checking" });
+    expect(commandRows(groupSteps([first]))).toEqual(["a"]);
+    expect(commandRows(groupSteps([
+      first, st("b", "terminal"), st("c", "read_file"), st("d", "read_file"),
+      st("e", "terminal", { ok: false, label: "Building" }),
+      st("f", "terminal", { label: "No preview", detail: "" }), st("g", "terminal", { ok: false }),
+    ]))).toEqual(["a", "e"]);
+  });
+
+  it("uses the latest ongoing action and keeps tool arguments out of the headline", () => {
+    const active = (name: string, label?: string) => st("live", name, { endedAt: undefined, detail: "/private/secret", label });
+    expect(liveAction([active("read_file"), st("short", "web_search")])).toBe("Reading");
+    expect(liveAction([active("web_search")])).toBe("Searching the web");
+    expect(liveAction([active("delegate_task")])).toBe("Asking");
+    expect(liveAction([st("a", "terminal", { label: "Checking" }), active("terminal")])).toBe("Checking");
+    expect(liveAction([st("a", "terminal", { ok: false, label: "Checking" }), active("terminal")])).toBe("Running a command");
+    expect(liveAction([active("terminal", "Check /Users/example/src")])).toBe("Running a command");
+    expect(liveAction([active("terminal", "git status")])).toBe("Running a command");
+    expect(liveAction([st("done", "terminal")])).toBeNull();
+  });
+
+  it("summarizes coherent finished work and uses a neutral disclosure for a mixed turn", () => {
+    const build = st("a", "terminal", { label: "Building" });
+    const commands = [build, st("b", "terminal")];
+    const reads = [st("c", "read_file"), st("d", "read_file")];
+    expect(completedAction([build])).toBe("Building");
+    expect(completedAction(commands)).toBe("Building");
+    expect(completedAction([...commands, ...reads])).toBeNull();
+    expect(completedAction([...commands, st("x", "terminal", { label: "Tests" }), st("y", "terminal")])).toBeNull();
+    expect(completedAction([...commands, reads[0]])).toBeNull();
+    expect(completedAction([st("f", "terminal", { ok: false, label: "Failed" })])).toBeNull();
+    expect(completedAction([st("a", "terminal", { label: "Open /tmp/a" })])).toBeNull();
+  });
+
+  it("bounds the live trail by action, never echoing the current task, tool arguments or a failed action", () => {
+    const live = st("x", "terminal", { label: "Testing", endedAt: undefined });
+    const steps = [st("a", "web_search"), st("b", "read_file"), st("c", "read_file"),
+      st("d", "terminal", { label: "Building" }), st("e", "terminal"),
+      st("f", "patch", { ok: false }), st("g", "delegate_task"), live];
+    expect(recentActions(steps, "Testing")).toEqual([
+      { id: "b", name: "read_file", title: "Read files" },
+      { id: "d", name: "terminal", title: "Building" },
+    ]);
+    expect(recentActions(steps, "Testing", 1).map((s) => s.title)).toEqual(["Building"]);
+    expect(recentActions([st("a", "terminal", { label: "Testing" }), live], "Testing")).toEqual([]);
+    expect(recentActions([st("a", "terminal", { label: "git status" })], "Working")[0].title).toBe("Commands");
   });
 
   it("the sidebar and the header read the same label from the store", () => {

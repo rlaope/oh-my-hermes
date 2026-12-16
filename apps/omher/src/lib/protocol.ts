@@ -196,9 +196,17 @@ export interface SlashCommand {
   prefix?: string;
 }
 
+/** Read-only completed work. No tool payloads, pending prompts or response handles. */
+export interface WorkLog {
+  steps: { id: string; name: string; detail: string; label?: string; command_at?: number; action?: string; ok?: boolean }[];
+  approvals: { choice: ApprovalChoice; command: string; receipt_key?: string }[];
+}
+
 /** One row of a bot's main chat. `ts` is seconds since epoch (float). */
 export interface Msg {
   id: string;
+  /** An owned user row's opaque admission match, also returned on chat.send. */
+  admission_key?: string;
   role: "user" | "assistant";
   text: string;
   ts: number;
@@ -206,6 +214,8 @@ export interface Msg {
   reply_to?: ReplyRef | null;
   /** assistant rows: the answer to an automation's delivered result (its inbound row is not sent). */
   watch?: WatchTag;
+  /** The finished work owned by this assistant answer, when Hermes has a transcript. */
+  work_log?: WorkLog;
   /** user rows: steered into a running turn (Hermes' mid-turn steer), shown with its "Sent to …" line. */
   steered?: boolean;
   /** steered rows: when the turn read it (the bot's next row's time, unix s), when there is such a row. */
@@ -1012,6 +1022,9 @@ export interface ChatOpenResult {
   session_id: string;
   messages: Msg[];
   running: boolean;
+  /** Completed work in the running turn only. A label is a hint, never a step or a verdict. */
+  active_work?: WorkLog;
+  active_label?: string;
   /** Running notify/watch background processes still owned by this session (BOUNDARY rule 100). */
   bg_waiting?: number;
   /** Turns of this chat Hermes lost in a restart: the chat is paused until they are discarded. */
@@ -1080,7 +1093,7 @@ export interface OpMap {
       /** False disables automatic `omher-thread` / `omher-thread-route` splitting for this main-chat send (default true). */
       auto_thread?: boolean;
     };
-    result: { input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string };
+    result: { input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string };
   };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Acknowledge the chat's lost turns (Hermes' `prompt.resolve_unknown`): never re-run, and what waits behind runs. */
@@ -1947,6 +1960,10 @@ export type BridgeEvent =
   | (EventBase & {
       event: "tool.start";
       tool_id: string;
+      /** Stable within this turn, also used as the stored work step's id. */
+      work_key?: string;
+      /** Code point offset of the body following an actual leading comment, in the masked detail. */
+      command_at?: number;
       name: string;
       detail: string;
       /** delegate_task only: the `[dag:<run>/<node>]` parts it hands out. */
@@ -2037,6 +2054,8 @@ export type BridgeEvent =
   | (EventBase & {
       event: "approval.request";
       request_id: string;
+      /** Non-actionable digest for matching this prompt's eventual historical decision. */
+      receipt_key?: string;
       title: string;
       command: string;
       choices: ApprovalChoice[];
@@ -2067,6 +2086,8 @@ export type BridgeEvent =
   | (EventBase & {
       event: "turn.end";
       outcome: "done" | "interrupted" | "ended" | "error";
+      /** The persisted final assistant row even when the gateway delivered the answer entirely by streaming. */
+      answer_id?: string;
       error?: string;
       /** A turn a background completion opened ended on Hermes' silence token: it said nothing new. */
       quiet?: boolean;

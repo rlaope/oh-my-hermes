@@ -8,7 +8,7 @@ import { Bubble } from "./Bubble";
 import type { MessageItem } from "../../state/store";
 import { lastItem, quoteFor } from "./answers";
 import { LiveFace, TypingRow, awaitingFirstToken } from "./Typing";
-import { liveFaceRow, orderTimeline, progressShowsFace } from "./liveFace";
+import { foldApprovalReceipts, isAnswerLog, liveFaceRow, orderTimeline, progressShowsFace } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
@@ -85,14 +85,20 @@ const Transcript = memo(function Transcript({
   language,
   today,
 }: TimelineProps & { chat?: Chat; writing: string; retryMessage: Actions["retryMessage"]; language: string; today: string }) {
-  const items = useMemo(() => orderTimeline(chat?.items ?? []), [chat?.items]);
+  // Main chat and threads pass their owning bot. SESSIONS agents can send many separate text
+  // blocks per turn and keep the activity at its original position.
+  const botChat = !!speak;
+  const { items, receipts } = useMemo(() => {
+    const ordered = orderTimeline(chat?.items ?? [], botChat);
+    return botChat && slots.activity && slots.cards ? foldApprovalReceipts(ordered) : { items: ordered, receipts: undefined };
+  }, [chat?.items, botChat]);
   const notReady = useBotReady(bot.name).status === "not";
   const writingItem = useMemo(() => ({ kind: "assistant" as const, text: writing }), [writing]);
   const typing = awaitingFirstToken(chat, writing);
   // the one row of the live run that carries the bot's ringed face
   const faceRow = liveFaceRow(items, chat?.turn, typing, writing);
   // an approval or a question waits on the person: the turn is blocked, not busy, so the face's ring stops
-  const asking = !!chat?.turn && items.some((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(chat.items, i));
+  const asking = chat?.turn && chat.items.find((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(chat.items, i));
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const lastTop = useRef(0);
@@ -108,7 +114,7 @@ const Transcript = memo(function Transcript({
   const keptFiles =
     lastUserAt >= 0 && items.slice(lastUserAt + 1).some((i) => i.kind === "activity" && i.turn.steps.some((st) => st.diff?.length));
 
-  // What the person just clicked open or shut ("Worked for …", a step, a card's details, a raw/plain switch): for a
+  // What the person just clicked open or shut (the work log, a step, a card's details, a raw/plain switch): for a
   // moment the stick-to-bottom pull leaves the view alone while rows change size, and when rows ABOVE the clicked
   // control grow or shrink the view follows by that much, so the control stays under the pointer. A scroll that moves
   // nothing above it (a diff bringing itself into view: DiffView) is left as it is.
@@ -172,7 +178,7 @@ const Transcript = memo(function Transcript({
     el.classList.add("lit");
   }, []);
 
-  const render = (it: TimelineItem, prev?: TimelineItem, at = -1): ReactNode => {
+  const render = (it: TimelineItem, prev?: TimelineItem, at = -1, approvalAdjacent = false): ReactNode => {
     switch (it.kind) {
       case "user": {
         return (
@@ -227,8 +233,14 @@ const Transcript = memo(function Transcript({
         );
       case "activity": {
         const C = slots.activity ?? ActivityFallback;
-        return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} />;
+        const Card = slots.cards;
+        return (
+          <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} botChat={botChat} approvalAdjacent={approvalAdjacent}
+            receipts={Card && receipts?.get(it.turn.id)?.map((approval) => <Card key={approval.id} bot={bot.name} item={approval} />)}
+          />
+        );
       }
+      case "receipt":
       case "approval":
       case "clarify": {
         const C = slots.cards ?? CardFallback;
@@ -331,7 +343,9 @@ const Transcript = memo(function Transcript({
       tabIndex={-1}
       onClickCapture={(e) => {
         const el = ref.current;
-        const x = (e.target as HTMLElement).closest<HTMLElement>("[aria-expanded], [aria-pressed]");
+        // A jump may open a long log before focusing a step. Give its explicit scroll
+        // the same hold as a disclosure so the row observer cannot pull it back down.
+        const x = (e.target as HTMLElement).closest<HTMLElement>("[aria-expanded], [aria-pressed], [data-timeline-anchor]");
         if (!el || !x || !el.contains(x)) return;
         const top = x.getBoundingClientRect().top - el.getBoundingClientRect().top;
         const hold = { el: x, top, off: top + el.scrollTop, until: performance.now() + HOLD_MS, missed: false };
@@ -425,11 +439,18 @@ const Transcript = memo(function Transcript({
       {rows(items, (it, i) => {
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
         if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return [];
-        const label = divider(items[i - 1], it);
+        const log = botChat && isAnswerLog(items, i);
+        const previous = botChat && isAnswerLog(items, i - 1) ? items[i - 2] : items[i - 1];
+        const label = log ? null : divider(previous, it);
         // the live activity line holds the face between the typing bubble and the answer, and keeps the typing
         // bubble's height until the turn ends, so neither hand-over moves it
         const liveLine = it.kind === "activity" && chat?.turn?.id === it.turn.id && (faceRow === "activity" || faceRow === "streaming");
         const liveFace = liveLine && faceRow === "activity";
+        // Only an adjacent, open command card can stand in for the live waiting line.
+        const awaitingApproval = botChat && liveFace && !!slots.cards && asking?.kind === "approval" &&
+          !asking.plan && !!asking.command?.trim() && items[i + 1] === asking;
+        const rowKind = it.kind === "progress" ? "assistant" : it.kind === "receipt" ? "approval" : it.kind;
+        const rowClass = `row row-${rowKind}${liveLine ? " live-line" : ""}${log ? " after-answer" : ""}${awaitingApproval ? " awaiting-approval" : ""}`;
         const out: ReactNode[] = [];
         if (it.id === slotId && writingRow) out.push(writingRow);
         if (it.id === slotId && !aboveLine && typingRow) out.push(typingRow);
@@ -443,9 +464,9 @@ const Transcript = memo(function Transcript({
         if (aboveLine && it.id === liveId && typingRow) out.push(typingRow);
         out.push(
           <div key={it.id} ref={it.kind === "assistant" || it.kind === "progress" || it.kind === "activity" ? watchRow : undefined}
-            className={`row row-${it.kind === "progress" ? "assistant" : it.kind}${liveLine ? " live-line" : ""}`} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
+            className={rowClass} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
             {liveFace && <LiveFace bot={bot.name} face={face} on={!asking} />}
-            {render(it, label ? undefined : items[i - 1], i)}
+            {render(it, label ? undefined : items[i - 1], i, awaitingApproval)}
           </div>,
         );
         return out;

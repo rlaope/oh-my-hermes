@@ -255,8 +255,16 @@
 .row-away + .row-away,
 .row-away + .row-assistant,
 .row-assistant + .row-away,
-.row-activity + .row-assistant {
+.row-activity + .row-assistant,
+.thread > .row-activity.after-answer {
   margin-top: -12px;
+}
+
+/* Opening the latest log holds its heading under the pointer. Leave room for
+   the first few rows above the composer, filled by the details as they open.
+   The next message takes that space back. */
+.thread > .row-activity.after-answer:has(+ .tl-anchor-bottom):has(.act-h[aria-expanded]) {
+  min-height: clamp(72px, 14vh, 112px);
 }
 
 /* the activity line and approval/question cards start at the bot bubbles' text column, not at the
@@ -266,17 +274,40 @@
 .thread > .row-clarify {
   padding-left: calc(28px + 10px);
 }
+.thread > .row-activity {
+  --act-trail-row: 29px;
+}
 /* while the bot works, the live line has the typing bubble's height (26px line + 2px margins inside), so its text
    takes the dots' place and nothing moves; until the answer starts it carries the ringed face in that column */
 .thread > .row-activity.live-line {
   position: relative;
   padding-block: calc((var(--fs-msg) * var(--lh-msg) + 20px - 30px) / 2);
 }
+/* The face follows the current action. A worker summary can occupy the last of the two trail rows. */
+.thread > .row-activity.live-line:has(> .act > :is(.act-recent, .act-agents) + .act-head) {
+  --act-trail-count: 1;
+}
+.thread > .row-activity.live-line:has(> .act > .act-recent + :is(.act-recent, .act-agents) + .act-head) {
+  --act-trail-count: 2;
+}
 .thread > .row-activity.live-line > .ui-ring-w {
   position: absolute;
   left: 0;
-  top: calc((var(--fs-msg) * var(--lh-msg) + 20px - 28px) / 2);
+  top: calc((var(--fs-msg) * var(--lh-msg) + 20px - 28px) / 2 + var(--act-trail-count, 0) * var(--act-trail-row));
 }
+
+/* An adjacent command card owns the waiting state. Keep the log accessible
+   if tools have already run, or just align the face with the card title. */
+.thread > .row-activity.awaiting-approval {
+  padding-block: 0;
+  margin-bottom: -12px;
+}
+.thread > .row-activity.awaiting-approval > .ui-ring-w { top: 1px; }
+.thread > .row-activity.awaiting-approval:has(.act:empty) {
+  height: 0;
+  margin-bottom: -18px;
+}
+.thread > .row-activity.awaiting-approval:has(.act:empty) > .ui-ring-w { top: 13px; }
 
 /* bubbles: filled both sides, no border, 10px radius */
 .msg {
@@ -357,12 +388,12 @@
 
 /* bubble styles (Settings > Appearance) */
 [data-bubbles="solid"] .msg.u .b {
-  background: var(--g-accent);
+  background: var(--accent-fill);
   border-color: transparent;
   color: var(--on-accent);
 }
 [data-bubbles="solid"] .msg.u .b code {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--accent-code);
   color: inherit;
 }
 [data-bubbles="open"] .msg.a .b {
@@ -1192,7 +1223,7 @@
   width: 30px;
   height: 30px;
   border-radius: 9999px;
-  background: var(--g-accent);
+  background: var(--accent-fill);
   color: var(--on-accent);
   display: grid;
   place-items: center;

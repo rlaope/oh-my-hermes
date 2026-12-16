@@ -161,7 +161,7 @@ Protocol version 1: 152 ops, 59 events. `?` marks an optional param. Types are T
 | `chat.interrupt` | `bot`, `session?` | `Record<string, never>` |
 | `chat.open` | `bot`, `existing_only?` | `ChatOpenResult` |
 | `chat.reset` | `bot`, `session?` | `{ session_id: string; target_session_id: string; previous_target_session_id: string }` |
-| `chat.send` | `bot`, `text`, `session?`, `reply_to?`, `queued?`, `attachment_ids?`, `voice_turn?`, `surface?`, `voice_context?`, `interrupted?`, `auto_thread?` | `{ input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }` |
+| `chat.send` | `bot`, `text`, `session?`, `reply_to?`, `queued?`, `attachment_ids?`, `voice_turn?`, `surface?`, `voice_context?`, `interrupted?`, `auto_thread?` | `{ input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }` |
 | `chat.set_model` | `bot`, `model?`, `provider?`, `reasoning?`, `session?` | `ModelCurrent & { reasoning_levels?: string[] } & ({ status?: never } \| { status: "deferred"; request_id: string; target_model: string; target_provider: string })` |
 | `chat.steer` | `bot`, `text`, `session?`, `auto_thread?` | `{ status: "queued" \| "rejected" \| "uncertain" }` |
 | `clarify.respond` | `bot`, `request_id`, `answer?`, `answers?`, `session?` | `Record<string, never>` |
@@ -276,7 +276,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | event | fields |
 |---|---|
 | `accounts.update` | none |
-| `approval.request` | `request_id`, `title`, `command`, `choices`, `subagent?`, `cwd?`, `timeout_s?`, `plan?` |
+| `approval.request` | `request_id`, `receipt_key?`, `title`, `command`, `choices`, `subagent?`, `cwd?`, `timeout_s?`, `plan?` |
 | `bot.incoming` | `delivery_id`, `from_name`, `from_handle`, `from_bot?`, `text`, `expects_reply`, `expecting?`, `retry?` |
 | `bot.reply` | `delivery_id`, `status`, `reply?`, `reason?` |
 | `bot.restarted` | `ok` |
@@ -324,8 +324,8 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `tool.diff` | `tool_id`, `files` |
 | `tool.end` | `tool_id`, `name`, `ok`, `ms`, `error?`, `error_cut?` |
 | `tool.shot` | `tool_id`, `mime`, `data_base64` |
-| `tool.start` | `tool_id`, `name`, `detail`, `dag?`, `action?`, `label?`, `bot_ask?` |
-| `turn.end` | `outcome`, `error?`, `quiet?`, `suggestion?`, `bg_waiting?` |
+| `tool.start` | `tool_id`, `work_key?`, `command_at?`, `name`, `detail`, `dag?`, `action?`, `label?`, `bot_ask?` |
+| `turn.end` | `outcome`, `answer_id?`, `error?`, `quiet?`, `suggestion?`, `bg_waiting?` |
 | `turn.start` | none |
 | `voice.stt.error` | `stream_id`, `message` |
 | `voice.stt.final` | `stream_id`, `transcript`, `provider` |

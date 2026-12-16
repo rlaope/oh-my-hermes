@@ -28,7 +28,7 @@ const liveText = (status: string | undefined) => (status && status !== WORKING ?
 /** One-line preview: the live step while running, else the last assistant text. */
 export function preview(bot: Bot, chat: Chat | undefined): { text: string; live: boolean; ts: number | null } {
   if (bot.status === "offline") return { text: t("row.offline"), live: false, ts: null };
-  if (chat?.turn) return { text: liveText(chat.turn.status), live: true, ts: chat.turn.startedAt / 1000 };
+  if (chat?.turn) return { text: liveText(chat.turn.status), live: true, ts: chat.turn.resumed ? null : chat.turn.startedAt / 1000 };
   const items = chat?.items ?? [];
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const it = items[i];
@@ -346,7 +346,7 @@ export function BotRow({
               <span className="bot-t quiet" data-testid="bot-time">
                 <span data-testid="bot-stalled">{t("work.quiet", { m: quietMinutes(chat, now) })}</span>
               </span>
-            ) : busySince !== null ? (
+            ) : busySince !== null && !chat?.turn?.resumed ? (
               <span className="bot-t busy" data-testid="bot-time">
                 {liveSpan((now - busySince) / 1000)}
               </span>

@@ -43,6 +43,7 @@ class QuestionKeyTests(unittest.TestCase):
             with self.subTest(method=request.method):
                 app, _client = make_app(busy=True)
                 app._on_server_request(request)
+                app._render()  # the measured card decides whether the info line can offer Enter
                 if request.method == "clarify":
                     # A framed question says its keys immediately inside its bottom rule, not on the info line.
                     self.assertIn(keys, [line_text(row).strip() for row in app._slot_lines(100, 24)])
@@ -57,6 +58,7 @@ class QuestionKeyTests(unittest.TestCase):
         # A subagent that outlived the turn can still ask; nothing would be interrupted then.
         app, client = make_app(busy=False)
         app._on_server_request(APPROVAL)
+        app._render()
         self.assertIn("↑↓ pick · enter confirms · d or esc denies", mode_row(app))
         self.assertNotIn("stops", mode_row(app))
         app.turn_pending = True

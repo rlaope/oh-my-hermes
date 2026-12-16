@@ -279,7 +279,8 @@ class ApprovalTests(unittest.TestCase):
                         marked = [unbarred(line_text(row)) for row in rows if unbarred(line_text(row)).startswith("❯")]
                         self.assertEqual(len(marked), 1, marked)
                         shown = without_marker(marked[0])[4:].rstrip("…")  # past the mark and the icon
-                        self.assertTrue(shown and label.startswith(shown), marked)
+                        compact = ("deny", "Once", "Session")[selected]
+                        self.assertTrue(shown and (label.startswith(shown) or compact.startswith(shown)), marked)
 
     def test_every_row_hangs_off_a_warn_bar_and_the_command_reads_as_code(self) -> None:
         approval = slot("approval", {**APPROVAL, "command": "one\ntwo"})
@@ -695,11 +696,23 @@ class WrappedChoiceTests(unittest.TestCase):
         self.assertEqual(text[:2], ["Which rollout?", "❯ 1. Blue/green with a full"])  # the question is whole
         self.assertTrue(text[2].startswith("     traffic") and text[2].endswith(" … ctrl+o"), text)
 
-    def test_an_approval_choice_wraps_at_a_narrow_width_instead_of_being_cut(self) -> None:
+    def test_narrow_approval_choices_lead_with_the_scope(self) -> None:
         approval = slot("approval", {**APPROVAL, "command": "ls"})
         approval.selected = 2
         text = [unbarred(row) for row in lines_text(approval.lines(16, DEFAULT_THEME, 12))]
-        self.assertEqual(text[-3:], ["❯ ✓ allow this", "    session", "  … ctrl+o"])  # always and tell are cut below
+        self.assertEqual(text[-3:], ["  ✓ Once", "❯ ✓ Session", "  … ctrl+o"])  # always and tell are cut below
+
+    def test_the_cut_marker_never_truncates_a_visible_grant_scope(self) -> None:
+        approval = slot("approval", {**APPROVAL, "command": "ls", "description": "List files"})
+        for selected, scope in ((1, "once"), (2, "session")):
+            approval.selected = selected
+            for width in range(20, 34):
+                with self.subTest(scope=scope, width=width):
+                    text = lines_text(approval.lines(width, DEFAULT_THEME, 4))
+                    self.assertTrue(approval.approval_readable)
+                    self.assertIn(scope, next(row.lower() for row in text if "❯" in row))
+                    self.assertIn("  ls", "\n".join(text))
+                    self.assertIn("ctrl+o", "\n".join(text))
 
 
 # Hermes 6c61c3e27d's wire shape for a multi-select question (`server._clarify_block`).

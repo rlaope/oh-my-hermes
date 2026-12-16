@@ -178,6 +178,15 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   bubble, with no buttons, and go out after the turn in order (`e2e/steer-queue.spec.ts`). A CLI turn's unread steer
   is recovered from its committed receipt and sent after that turn; a failed or uncertain plain-text delivery shows
   Send again in the same chat. No unconfirmed message is re-sent automatically (`e2e/leftover-steer.spec.ts`).
+- **Work log** in Bot Chat and threads reopens under the answer after a restart. It uses the tool calls and
+  results already in the visible Hermes history, up to 500 completed steps. From this version on, omher also
+  keeps up to 2,048 confirmed approval choices on this computer in `~/.omher/approval-history.json`. An old
+  command with no recorded choice shows the step alone. The file contains no command text or usable permissions.
+  Reopening a receipt never reruns a command or accepts a request ([rule 101](../../docs/OMHER-BOUNDARY.md)).
+- **Quitting during work.** If the Hermes gateway stays up, it keeps running the turn. Reopening Bot Chat
+  or a thread shows the completed steps it can match to that turn. A request still waiting on you returns
+  with its original choices and deadline. After the answer, omher checks that conversation once for work
+  finished while it was away. If the gateway itself stopped, a lost turn stays paused for your review.
 - **Voice** (`src/chat/voice/`, `e2e/voice.spec.ts`): in a bot's main chat and its threads the composer has a
   microphone. Press it to record in omher's own window (a dot and the time show while it records), press it again or
   Enter to stop, Cancel or Escape to throw the recording away; it stops by itself after 3 minutes or 20 MB. The bot's

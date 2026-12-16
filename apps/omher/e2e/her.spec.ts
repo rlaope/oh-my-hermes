@@ -73,6 +73,26 @@ test("her tab has its own icon in the panel's row: the character on top, the sma
   await expect(page.getByTestId("her-dock")).toBeVisible();
 });
 
+test("an IME commit in oh-my-her keeps the draft until a separate Enter", async ({ page }) => {
+  await openHer(page);
+  const input = page.getByTestId("her-input");
+  await input.fill("반가워요");
+  await input.evaluate((el) => {
+    el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    // WebKit reports 229 with isComposing already false in the same task.
+    const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    Object.defineProperty(event, "keyCode", { value: 229 });
+    el.dispatchEvent(event);
+  });
+  await expect(input).toHaveValue("반가워요");
+  await input.press("Shift+Enter");
+  await expect(input).toHaveValue("반가워요\n");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(page.locator('[data-testid="her-msg"][data-role="user"]').last()).toHaveText("반가워요");
+});
+
 test("a line said in oh-my-her stays in its own separate chat and never goes to the bot's main chat", async ({ page }) => {
   await openHer(page);
   const dock = page.getByTestId("her-dock");

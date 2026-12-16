@@ -6,9 +6,9 @@
 //
 // The shell renders a slot only when one is registered, else a plain fallback. Nobody edits this
 // file after the shell node: add a slot file instead. Slot components may also call useStore().
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { Bot } from "./lib/protocol";
-import type { ActivityItem, ApprovalItem, Chat, ClarifyItem, RoutineItem } from "./state/store";
+import type { ActivityItem, ApprovalItem, Chat, ClarifyItem, ReceiptItem, RoutineItem } from "./state/store";
 
 export type SlotName =
   | "activity"
@@ -25,11 +25,15 @@ export interface ActivitySlotProps {
   bot: string;
   item: ActivityItem;
   live: boolean;
+  /** The bot transcript can condense history and defer to the adjacent command card. */
+  botChat?: boolean;
+  approvalAdjacent?: boolean;
+  receipts?: ReactNode;
 }
 /** Timeline: an approval or clarify request (switch on `item.kind`). */
 export interface CardsSlotProps {
   bot: string;
-  item: ApprovalItem | ClarifyItem;
+  item: ApprovalItem | ClarifyItem | ReceiptItem;
 }
 /** Timeline: one line for a `routine.ran` row. */
 export interface RoutineLineSlotProps {
