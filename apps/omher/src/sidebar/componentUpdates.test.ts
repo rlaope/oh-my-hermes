@@ -19,7 +19,27 @@ function memory() {
 }
 
 describe("installation update notices", () => {
-  it("inspects locally by default and reuses the last check only for the matching installation", async () => {
+  it("leaves a fresh chat alone and restores only an opted-in or cached component", async () => {
+    const store = memory();
+    const request = vi.fn().mockResolvedValue(inspected);
+    const fresh = createComponentUpdates(request, store);
+    await fresh.inspect("omh", "sidebar");
+    await fresh.inspect("hermes", "sidebar");
+    await fresh.tick("omh");
+    expect(request).not.toHaveBeenCalled();
+    store.setItem("omher.components.v1.omh", JSON.stringify({ background: true }));
+    const optedIn = createComponentUpdates(request, store);
+    request.mockResolvedValueOnce(inspected).mockResolvedValueOnce(omh);
+    await optedIn.inspect("omh", "sidebar");
+    await optedIn.inspect("hermes", "sidebar");
+    expect(request.mock.calls).toEqual([
+      [{ component: "omh", mode: "inspect" }],
+      [{ component: "omh", mode: "background" }],
+    ]);
+    expect(optedIn.get().omh.visible).toBe(true);
+  });
+
+  it("inspects on opening Settings and reuses the last check only for the matching installation", async () => {
     const store = memory();
     const request = vi.fn().mockResolvedValue(inspected);
     const ctl = createComponentUpdates(request, store, () => 100);
@@ -30,7 +50,7 @@ describe("installation update notices", () => {
     expect(ctl.get().omh).toMatchObject({ checkedAt: 100, visible: true, stale: false });
     const next = createComponentUpdates(request, store, () => 500);
     expect(next.get().omh.visible).toBe(false);
-    await next.inspect("omh");
+    await next.inspect("omh", "sidebar");
     expect(next.get().omh).toMatchObject({ checkedAt: 100, visible: true, stale: false });
     request.mockResolvedValueOnce({ ...inspected, installed: "5.0.2" });
     await next.inspect("omh");

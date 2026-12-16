@@ -9,6 +9,7 @@ export const components = ["omh", "hermes"] as const;
 export type ComponentId = (typeof components)[number];
 type Request = OpMap["updates.component"]["params"];
 type Mode = Request["mode"];
+type Surface = "sidebar" | "settings";
 type Success = ComponentUpdate & { checkedAt: number };
 type Cache = { background: boolean; dismissed?: string; last?: Success; failed?: boolean };
 export type ComponentRow = ComponentUpdate & {
@@ -119,7 +120,9 @@ export function createComponentUpdates(request: (params: Request) => Promise<Com
       return () => { listeners.delete(listener); };
     },
     get: () => rows,
-    async inspect(id: ComponentId) {
+    async inspect(id: ComponentId, surface: Surface = "settings") {
+      // A fresh chat has no notice to restore. Defer even the local inspection until General is opened.
+      if (surface === "sidebar" && !cache[id].background && !cache[id].last) return;
       await run(id, "inspect");
       await tick(id);
     },
@@ -151,31 +154,20 @@ export const checkComponent = (id: ComponentId) => controller().check(id);
 export const dismissComponent = (id: ComponentId) => controller().dismiss(id);
 export const setBackground = (id: ComponentId, enabled: boolean) => controller().background(id, enabled);
 
-let readers = 0;
-let stop: (() => void) | undefined;
-function monitor() {
-  if (++readers === 1) {
-    const store = getStore();
-    let connected = false;
-    const sync = () => {
-      const was = connected;
-      connected = store.getState().conn === "open" && !remoteOnly();
-      if (connected && !was) for (const id of components) void controller().inspect(id);
-    };
-    const off = store.subscribe(sync);
-    sync();
-    const timer = setInterval(() => {
-      if (connected && !remoteOnly()) for (const id of components) void controller().tick(id);
-    }, HOUR);
-    stop = () => { off(); clearInterval(timer); };
-  }
-  return () => { if (--readers === 0) stop?.(); };
-}
-
-export function useComponentUpdates() {
+export function useComponentUpdates(surface: Surface = "sidebar") {
   const local = useServerMode().mode === "local";
   const ctl = controller();
-  useEffect(() => local ? monitor() : undefined, [local]);
+  const store = getStore();
+  const connected = useSyncExternalStore(store.subscribe, () => store.getState().conn === "open", () => false);
+  useEffect(() => {
+    if (!local || !connected) return;
+    for (const id of components) void ctl.inspect(id, surface);
+    if (surface !== "sidebar") return;
+    const timer = setInterval(() => {
+      if (!remoteOnly()) for (const id of components) void ctl.tick(id);
+    }, HOUR);
+    return () => clearInterval(timer);
+  }, [local, connected, ctl, surface]);
   const rows = useSyncExternalStore(ctl.subscribe, ctl.get, ctl.get);
   return local ? rows : initial;
 }

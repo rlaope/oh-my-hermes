@@ -773,7 +773,7 @@ function GeneralPage() {
   const s = useStore();
   const h = s.hello;
   const remote = useServerMode().mode === "remote";
-  const local = useComponentUpdates();
+  const local = useComponentUpdates("settings");
   return (
     <div className="st-page">
       <div className="st-gh st-gh0">{t("set.appearance")}</div>
