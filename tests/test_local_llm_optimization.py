@@ -812,6 +812,17 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
         non_reason_cloud = build_local_preset_overrides("hybrid-saver", local_model="qwen4:35b-a3b", cloud_model="codestral-2508")
         self.assertEqual(non_reason_cloud["architect"][0], {"model": "codestral-2508"})
 
+        # A model that caps below `high` keeps its strongest allowed rung on heavy
+        # lanes instead of falling to the first listed rung (`none` = reasoning off).
+        capped = build_local_preset_overrides("local-only", local_model="nemotron-3-super:120b")
+        self.assertEqual(capped["ultrabrain"], [{"model": "nemotron-3-super:120b", "reasoning_effort": "medium"}])
+        self.assertEqual(capped["quick"], [{"model": "nemotron-3-super:120b", "reasoning_effort": "low"}])
+        # `low` on a ladder without `low`-or-below takes the weakest rung above it.
+        from omh.commands.model_chains import _clamp_preset_effort
+        self.assertEqual(_clamp_preset_effort("low", ("high", "max")), "high")
+        self.assertEqual(_clamp_preset_effort("xhigh", ("low", "high", "max")), "high")
+        self.assertEqual(_clamp_preset_effort("medium", ("off", "low", "high", "xhigh")), "low")
+
         # local-only rejects --cloud-model; trailing :effort rejected.
         with self.assertRaises(ValueError):
             build_local_preset_overrides("local-only", local_model="qwen4:35b-a3b", cloud_model="claude-opus-5-5")
