@@ -62,7 +62,11 @@ class KanbanDagGuardTests(unittest.TestCase):
         self.assertIn("check", directive["message"])
         self.assertEqual(path.read_bytes(), before)
         self.assertIsNone(self.complete("kanban_block"))
-        self.assertIsNone(self.complete("kanban_request_review"))
+        review = self.complete("kanban_request_review")
+        self.assertEqual(review["action"], "block")
+        self.assertIn("OMH blocked kanban_request_review", review["message"])
+        self.assertIn("OMH blocked kanban_complete", directive["message"])
+        self.assertEqual(path.read_bytes(), before)
 
     def test_only_accepted_verification_lifts_the_guard(self):
         self.define(local=False)
@@ -124,3 +128,36 @@ class KanbanDagGuardTests(unittest.TestCase):
         self.assertEqual(self.complete()["action"], "block")
         self.assertEqual(call(action="cancel", run="feature")["status"], "ok")
         self.assertIsNone(self.complete(summary="cancelled"))
+
+
+    def test_final_review_handoff_is_held_like_completion(self):
+        """#3649: pending, accepted, superseded, cancelled, unrelated run and guard-off."""
+        review = "kanban_request_review"
+        self.assertIsNone(self.complete(review, summary="no dag"))
+        self.define(local=False)
+        self.accept("api")
+        self.accept("ui")
+        held = self.complete(review)
+        self.assertEqual(held["action"], "block")
+        self.assertIn("kanban_request_review", held["message"])
+        self.assertIn("check", held["message"])
+        with patch.dict(os.environ, {"OMH_KANBAN_DAG_GUARD": "off"}):
+            self.assertIsNone(self.complete(review, summary="guard off"))
+        self.assertIsNone(self.complete(review, session="unrelated"))
+        self.assertIsNone(self.complete(review, task_id="t_87654321"))
+        failed = call(action="settle", run="feature", node="check", outcome="failed")
+        self.assertEqual(failed["status"], "ok", failed)
+        self.assertEqual(self.complete(review)["action"], "block")
+        repaired = call(action="repair", run="feature", node="check", nodes=[node("fix", scope=("api.py",))])
+        self.assertEqual(repaired["status"], "ok", repaired)
+        self.accept("fix")
+        self.assertEqual(self.complete(review)["action"], "block")
+        self.accept("check")
+        self.assertIsNone(self.complete(review))
+        self.assertIsNone(self.complete())
+
+    def test_review_handoff_passes_once_the_verifier_run_is_cancelled(self):
+        self.define(local=False)
+        self.assertEqual(self.complete("kanban_request_review")["action"], "block")
+        self.assertEqual(call(action="cancel", run="feature")["status"], "ok")
+        self.assertIsNone(self.complete("kanban_request_review", summary="cancelled"))
