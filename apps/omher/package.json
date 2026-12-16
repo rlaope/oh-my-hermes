@@ -2,7 +2,7 @@
   "name": "omher",
   "private": true,
   "license": "MIT",
-  "version": "1.3.5",
+  "version": "1.3.6",
   "type": "module",
   "scripts": {
     "dev": "vite",
