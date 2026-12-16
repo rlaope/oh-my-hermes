@@ -44,6 +44,57 @@ class ReferenceTests(unittest.TestCase):
     def check(self):
         return refs.inspect_references(self.sid, str(self.root))
 
+    def preview(self, source=None, path="src/shop/cost.py"):
+        text = self.before if source is None else source
+        self.write(path, text)
+        return refs.preview_rename(str(self.root), path, text, ("rate", "total"))
+
+    def test_preview_traces_reexport_alias_and_f_string_before_any_edit(self):
+        self.write("src/shop/public.py", "from .cost import rate\n__all__ = ['rate']\n")
+        self.write("src/shop/cart.py", "from shop.cost import rate as charge\namount = charge(3)\n")
+        self.write("src/shop/view.py", "from shop import cost\nlabel = f'private={cost.rate(5)}'\n"
+                   "# cost.rate(5)\nwarning = 'rate failed'\n")
+        self.write("tests/test_view.py", "from shop.public import rate\nassert rate(2) == 4\n"
+                   "assert Catalog().rate() == 3\n")
+        source = self.before + "\nclass Catalog:\n    def rate(self): return 3\n"
+        note = self.preview(source)
+        self.assertTrue(note.startswith("Before editing"))
+        for site in ("src/shop/public.py:1 import", "src/shop/public.py:2 __all__", "src/shop/cart.py:1 import",
+                     "src/shop/view.py:2 attribute", "tests/test_view.py:1 import", "tests/test_view.py:2 use",
+                     "explicit aliases", "unrelated methods"):
+            self.assertIn(site, note)
+        for item in ("cart.py:2", "view.py:3", "view.py:4", "private=", "rate failed", "Catalog",
+                     "charge", "changed_paths", str(self.root)):
+            self.assertNotIn(item, note)
+        self.assertEqual(self.check(), ((), ""))
+        self.assertEqual((self.root / "src/shop/cost.py").read_text(), source)
+
+    def test_preview_skips_ambiguous_or_unknown_bindings_before_walking(self):
+        for source in (
+            self.before * 2, self.before + self.after, self.before + "rate = other\n",
+            "class Account:\n    def rate(self): pass\n", "@wrapped\n" + self.before,
+            "if enabled:\n    def rate(x): return x\n", self.before + "from another import *\n",
+            self.before + "def __getattr__(name): pass\n", "def rate():\n    global rate\n    rate = other\n",
+            "def rate(", self.before + "#" * 65_537,
+        ):
+            with self.subTest(source=source[:80]), patch.object(trigger, "_walk") as walk:
+                self.assertEqual(self.preview(source), "")
+                walk.assert_not_called()
+        with patch.object(refs, "_MAX_SECONDS", 0), patch.object(trigger, "_walk") as walk:
+            self.assertEqual(self.preview(), "")
+            walk.assert_not_called()
+
+    def test_preview_filters_sensitive_consumers_and_obeys_trace_bounds(self):
+        text = "from shop.cost import rate\n"
+        for path in ("secret.py", "ghp_abc.py", "sk-abc.py", "src/auth.py", ".hidden.py", "a" * 40 + ".py"):
+            self.write(path, text)
+        self.assertEqual(self.preview(), "")
+        for index in range(20):
+            self.write(f"view{index}.py", text)
+        self.assertEqual(self.preview().count(":1 import"), refs._MAX_ROWS)
+        self.write("shop/cost.py", self.before)
+        self.assertEqual(self.preview(), "")
+
     def test_names_untouched_public_facade_and_consumer_but_not_method_or_string(self):
         legacy = "\nclass Legacy:\n    def rate(self): return 0\n"
         self.rename(self.before + legacy, self.after + legacy)

@@ -124,6 +124,11 @@ def prepare_edit(name: str, args: dict, **context: Any) -> tuple[dict, str] | No
     return guard.prepare(name, args, context) if guard else None
 
 
+def correction_hint(**context: Any) -> str:
+    guard = _guard(context)
+    return guard.correction_hint(context) if guard else ""
+
+
 def first_stop_note(
     session_id: str, changed_paths: object, root: str | None, answer: object, *, hermes_home: object = None,
 ) -> str:
@@ -344,7 +349,12 @@ def record_tool(**kwargs: Any) -> str | None:
         written = result.get("bytes_written")
         success = (result.get("success") is True and not result.get("no_change") if name == "patch"
                    else type(written) is int and written >= 0)
-        hint = guard.result(kwargs, ok and success)
+        with _lock:
+            turn = _turns.get(key)
+            correcting = bool(turn and turn.guard is guard and turn.checked)
+        hint = guard.result(kwargs, ok and success, correcting=correcting)
+    elif name == "read_file" and ok and (guard := _guard(kwargs)):
+        hint = guard.read_hint(kwargs, result.get("content"))
     with _lock:
         current = _sessions.get(key)
         if current is None:
@@ -359,7 +369,7 @@ def record_tool(**kwargs: Any) -> str | None:
         if name == "read_file":
             if "content" in result:
                 current.last_successful_file_tool = name
-            return
+            return hint or None
         if name == "lsp_rename" and not (result.get("applied") is True and result.get("ok") is True):
             return
         if name == "patch" and (result.get("success") is not True or result.get("no_change")):

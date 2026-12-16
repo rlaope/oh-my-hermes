@@ -7,7 +7,7 @@ from _local_package import load_local_package
 load_local_package()
 
 from omh.plugin_bundle.omh.local_preservation import (  # noqa: E402
-    parse_rename, preservation_flags, protect_arguments,
+    parse_rename, preservation_flags, protect_arguments, rename_target,
 )
 
 
@@ -65,6 +65,30 @@ class RenameInstructionTests(unittest.TestCase):
         ):
             with self.subTest(text=str(text)[:80]):
                 self.assertIsNone(parse_rename(text))
+
+    def test_preview_requires_one_explicit_module_function_and_source(self):
+        request = "Rename the module-level function load in src/users.py to fetch."
+        self.assertEqual(rename_target(request), "src/users.py")
+        self.assertEqual(rename_target(
+            "> Rename load to save.\nPlease rename module level FUNCTION `load` in `./src/users.py` "
+            "to `fetch` everywhere it is referenced, without changing behaviour. Preserve comments."
+        ), "src/users.py")
+        for text in (
+            request.replace("module-level ", ""), request.replace("function", "method"),
+            request.replace(" in src/users.py", ""), request.replace("fetch", "class"),
+            request + " Rename load to store.", request + " " + request.replace("users", "other"),
+            "함수 load를 fetch로 변경해 주세요.", "> " + request, "~~~\n" + request + "\n~~~",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(rename_target(text))
+
+    def test_preview_declines_unsafe_sources_without_changing_rename_parsing(self):
+        for path in ("src/users.pyi", "/users.py", "src/../users.py", "src//users.py", ".vault/users.py",
+                     "src/.users.py", "src/secrets.py", "src/api_key.py"):
+            text = f"Rename the module-level function load in {path} to fetch."
+            with self.subTest(path=path):
+                self.assertEqual(parse_rename(text), ("load", "fetch"))
+                self.assertIsNone(rename_target(text))
 
 
 class ProposedRenameTests(unittest.TestCase):

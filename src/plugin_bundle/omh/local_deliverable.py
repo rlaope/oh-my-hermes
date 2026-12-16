@@ -14,6 +14,8 @@ import os
 import re
 import stat
 
+from .host_observation import PLUGIN_HOST_SENSITIVE_PATTERNS
+
 _MAX_BYTES = 65_536
 _MAX_PATHS = 256
 _SENSITIVE = re.compile(
@@ -60,6 +62,22 @@ def _readable(name: str) -> bool:
     return (name.lower().endswith((".py", ".pyi", ".json"))
             and not any(s.startswith(".") for s in name.split("/")[:-1])
             and not _SENSITIVE.search(name))
+
+
+def safe_hint_path(path: str, *, requested_report: bool = False) -> bool:
+    """Limit file names repeated in model guidance to ordinary public paths."""
+    try:
+        _relative(path)
+    except ValueError:
+        return False
+    # The user may explicitly request a dotfile for the report. Never
+    # discover or advertise hidden source files by walking the project.
+    leaf = path.split("/")[-1]
+    allowed = not leaf.startswith(".") or (requested_report and leaf.endswith(".json") and not leaf.startswith(".."))
+    return bool(_readable(path) and allowed
+                and re.fullmatch(r"[\w./-]{1,140}", path, re.ASCII)
+                and not re.search(r"sk-|hf_|github_pat_|[a-zA-Z0-9]{40,}", path, re.I)
+                and not any(word in path.casefold() for word in PLUGIN_HOST_SENSITIVE_PATTERNS))
 
 
 def instruction_lines(text: str) -> Iterator[str]:

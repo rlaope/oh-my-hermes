@@ -13,16 +13,16 @@ import keyword
 import re
 import tokenize
 
-from .local_deliverable import instruction_lines
+from .local_deliverable import instruction_lines, safe_hint_path
 
 
 _IDENT = r"[A-Za-z_][A-Za-z_0-9]{0,127}"
 _OLD = rf"(?P<oq>\x60?)(?P<old>{_IDENT})(?P=oq)"
 _NEW = rf"(?P<nq>\x60?)(?P<new>{_IDENT})(?P=nq)"
 _EN = re.compile(
-    r"(?:please +)?rename +(?:(?:the +)?(?:module[- ]level +)?"
-    r"(?:function|method|class|symbol|variable|constant) +)?" + _OLD +
-    r"(?: +in +(?P<pq>\x60?)[\w./-]{1,256}\.pyi?(?P=pq))? +to +" + _NEW +
+    r"(?:please +)?rename +(?:(?:the +)?(?P<level>module[- ]level +)?"
+    r"(?P<kind>function|method|class|symbol|variable|constant) +)?" + _OLD +
+    r"(?: +in +(?P<pq>\x60?)(?P<path>[\w./-]{1,256}\.pyi?)(?P=pq))? +to +" + _NEW +
     r"(?: +everywhere(?: +it +is +referenced)?)?(?:,? +without +changing +behaviou?r)?", re.I | re.ASCII,
 )
 _KO = re.compile(
@@ -68,8 +68,7 @@ def preservation_flags(text: str) -> tuple[bool, bool]:
     return comments, strings
 
 
-def parse_rename(text: object) -> tuple[str, str] | None:
-    """Retain only a single unambiguous imperative and two plain identifiers."""
+def _rename_request(text: object) -> re.Match[str] | None:
     if not isinstance(text, str) or len(text) > 32768:
         return None
     found = None
@@ -80,8 +79,24 @@ def parse_rename(text: object) -> tuple[str, str] | None:
                 old, new = match["old"], match["new"]
                 if found or old == new or keyword.iskeyword(old) or keyword.iskeyword(new):
                     return None
-                found = old, new
+                found = match
     return found
+
+
+def parse_rename(text: object) -> tuple[str, str] | None:
+    """Retain only a single unambiguous imperative and two plain identifiers."""
+    match = _rename_request(text)
+    return (match["old"], match["new"]) if match else None
+
+
+def rename_target(text: str) -> str | None:
+    """Require an explicit module-level function and a single workspace source for a preview."""
+    match = _rename_request(text)
+    if not (match and match.re is _EN and match["level"] and match["kind"].lower() == "function"
+            and match["path"]):
+        return None
+    path = match["path"].removeprefix("./")
+    return path if path.endswith(".py") and safe_hint_path(path) else None
 
 
 def _exports(tree: ast.Module):
