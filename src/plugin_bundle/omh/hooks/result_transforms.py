@@ -145,7 +145,7 @@ def transform_tool_result(**kwargs: Any) -> str | None:
         return out
     # Last: the recovery appendix is plain text after the host JSON, so every JSON-parsing pass runs first.
     final = out if out is not None else kwargs.get("result")
-    if patch_outcome in ("success", "mismatch"):
+    if patch_outcome in ("success", "mismatch", "ambiguous"):
         recovered = augment_patch_failure(
             session_id, name, args, final, context=kwargs, outcome=patch_outcome,
         )

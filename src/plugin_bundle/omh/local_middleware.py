@@ -40,6 +40,7 @@ from typing import Any, Final
 from urllib.parse import urlsplit
 
 from . import local_session_status
+from .local_file_tools import compact_file_tools, file_step_hint
 from .local_long_horizon import (
     CHARS_PER_TOKEN,
     CONTEXT_PRESSURE_RATIO,
@@ -387,6 +388,12 @@ def local_llm_request_middleware(
     thinking_on = _normalize_efforts(updated, profile, changes)
     extra = _mapping(updated.get("extra_body"))
     chat = eff_api_mode in _CHAT_COMPLETIONS_MODES
+    compact = None
+    if chat and posture["active"] and posture["toolset_mode"] == "lean" and updated.get("tools"):
+        compact = compact_file_tools(updated["tools"])
+        if compact is not None:
+            updated["tools"] = compact
+            changes.append("compact_file_tools")
     ollama = chat and _is_ollama_endpoint(
         eff_provider or str(posture.get("provider") or ""),
         eff_base_url or str(posture.get("base_url") or ""),
@@ -431,7 +438,7 @@ def local_llm_request_middleware(
             if _default_chat_option(updated, "options", "num_ctx", context_limit):
                 changes.append(f"ollama_num_ctx:{context_limit}")
 
-    # Keep healthy prompts byte-identical. An explicit Ollama request window
+    # Count the tool definitions actually sent. An explicit Ollama request window
     # also governs the pressure estimate, even when smaller than config.yaml.
     messages = updated.get("messages")
     if session_id and isinstance(messages, list):
@@ -455,6 +462,11 @@ def local_llm_request_middleware(
             if note:
                 guidance = f"{guidance}\n{note}" if guidance else note
                 changes.append("refresh_changed_paths")
+        if (not guidance and compact is not None and profile.get("family") == "qwen"
+                and not profile.get("supports_reasoning_effort")):
+            guidance = file_step_hint(request, compact, messages)
+            if guidance:
+                changes.append("local_file_step")
         if guidance:
             updated["messages"] = _append_guidance(messages, guidance)
 

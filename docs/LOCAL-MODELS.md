@@ -21,6 +21,16 @@ or `plugins.entries.omh.settings.local_profile`):
    the full eager schema list, protecting small context windows and KV prefill
    latency.
 2. **Wire-safety and tool-call repair middleware (`local_middleware.py`):**
+   - In lean local chat requests, shortens descriptions for recognized stock
+     Hermes `read_file`, `search_files`, `patch` and `write_file` declarations.
+     Tool order, validation rules and customized declarations stay intact.
+   - For direct edit requests on non-thinking Qwen profiles with only those
+     stock tools available (including read and patch), a short request hint
+     suggests reading named files together, using a unique patch and checking
+     the diff. Follow-up hints require a complete batch of successful reads
+     or patches. Failed, partial and mixed batches get no such hint. Explicit
+     tool restrictions, structured output and existing recovery guidance
+     take precedence. The hint runs no tools and declares no task complete.
    - Strips unsupported `reasoning_effort` on non-thinking models (e.g., Gemma
      2/3, Codestral, Devstral, Qwen3-Coder, Nemotron-3-Nano) while keeping
      reasoning enabled on thinking local models (Qwen4-35B-A3B, Gemma 4,
@@ -80,6 +90,9 @@ or `plugins.entries.omh.settings.local_profile`):
    file in the confirmed local task workspace. OMH skips remote or uncertain
    locations, links and files outside the bounded workspace reader's policy.
    A second mismatch can suggest a targeted `read_file(path, offset, limit)`.
+   When Hermes reports multiple exact or approximate matches, OMH keeps the
+   error and asks for unique surrounding text without reading the file again
+   or choosing a match for the model.
 7. **Optional `omh_local` context engine:** below 65% utilization, automatic
    masking leaves the history alone. Under pressure it first checks whether
    replacing older exact copies of a tool result will free enough space.
