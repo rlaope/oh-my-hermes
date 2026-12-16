@@ -1,5 +1,5 @@
 {
-  "catalog_revision": "863481cca0b14f706a1568894306e55db763c50a77b4ee27e2e0d1239cc4ea6f",
+  "catalog_revision": "3398cfc70766e4a61c58ed8fdd2a6fd8070038dacddbadadc6889d5f9f301614",
   "files": {
     "omh-accessibility-audit/SKILL.md": "e3e15e3d5fed827e6643aa5739a1ebabaea1cf1b2f5a4e27fc6776129a74997a",
     "omh-accessibility-audit/references/a11y-rules.md": "615cc9eaa24ee36089d395b215cc25b2d9b0d2549f228a5f81df0553f45d2f75",
@@ -363,8 +363,8 @@
     "omh-verification-gate/references/generated-artifact-provenance.md": "91a818c86eb8311e39f7e1e0f1dca2bed5066551acff83a656aeb78e947f2fad",
     "omh-verification-gate/references/requirement-coverage-map.md": "91b86c41bdee5e4336c92a15875f8691fb929e75377b3c18187d6bc8eb184a19",
     "omh-verification-gate/references/test-authoring.md": "84f74c11afaa954ea4ba3237781561f5bcd56b32151dcd4a19180bfedf297aad",
-    "omh-verification-gate/toolkit/README.md": "a6ceb33a5edaa47d77b2df0b0e3cbefcfd91902c4e318f7fd92aa8dc4dea22b6",
-    "omh-verification-gate/toolkit/scripts/witness.py": "351422fe54a878ac2c8a4b25d988dd29280b5cb744d8f68272c1e5dfa603c5d8",
+    "omh-verification-gate/toolkit/README.md": "47109310a3431ca3aa9707898f7e9161c8915f9349f2efb3a3d558e1dbb92e87",
+    "omh-verification-gate/toolkit/scripts/witness.py": "81c1873e84855bc8b22e07bb85297ed3327a0d1f56d1e04001747580b111bb34",
     "omh-visual-qa/SKILL.md": "e834b1166fc1c5827ae877364c5de84d9cdad7b664f9dbb05031f9a5c2fcb0dc",
     "omh-visual-qa/references/design-study.md": "465fcac2ff2ffa34e5fab2d3971c1348c031dfc10969a6861b39c8e3ef5fdeb0",
     "omh-visual-qa/references/details.md": "16ba6bfb437b9b065bc803f26881fdc4d63b1bea34b2a65cf69694c86215cfe2",

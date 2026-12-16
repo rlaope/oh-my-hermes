@@ -133,6 +133,55 @@ class WitnessTests(unittest.TestCase):
         self.commit({"test_value.py": "assert True\n"})
         self.invoke(1)
 
+    def test_zero_tests_on_either_side_cannot_count_as_green(self):
+        for value, side in ((1, "base"), (2, "fix")):
+            with self.subTest(side=side):
+                # TextTestRunner reproduces the zero exit of an empty suite on Python 3.11.
+                self.commit({"value.py": "value = 2\n", "test_value.py": (
+                    'from value import value\nimport unittest\n'
+                    f'if value == {value}:\n'
+                    '    unittest.TextTestRunner().run(unittest.TestSuite())\n'
+                    'else:\n'
+                    '    assert value == 2, "wrong value"\n'
+                )})
+                receipt = self.invoke(2, "--base", self.base, "--expect", "wrong value")
+                self.assertEqual(receipt[side + "_reason"], "no_tests_ran")
+                self.assertEqual(receipt[side + "_exit"], 0)
+
+    def test_skipping_the_regression_on_the_fix_is_not_a_witness(self):
+        self.commit({"value.py": "value = 2\n", "test_value.py": (
+            'from value import value\nimport unittest\n'
+            'class Check(unittest.TestCase):\n'
+            '    @unittest.skipIf(value == 2, "unavailable")\n'
+            '    def test_value(self): self.assertEqual(value, 2, "wrong value")\n'
+            'unittest.main()\n'
+        )})
+        receipt = self.invoke(2, "--expect", "wrong value")
+        self.assertEqual(receipt["fix_exit"], 0)
+        self.assertEqual(receipt["fix_reason"], "all_tests_skipped")
+
+    def test_mixed_skips_and_an_earlier_quoted_summary_still_run_the_regression(self):
+        self.commit({"value.py": "value = 2\n", "test_value.py": (
+            'from value import value\nimport unittest\n'
+            'print("Ran 0 tests in 0.001s\\n\\nOK", flush=True)\n'
+            'class Check(unittest.TestCase):\n'
+            '    def test_other(self): self.skipTest("unavailable")\n'
+            '    def test_value(self): self.assertEqual(value, 2, "wrong value")\n'
+            'unittest.main()\n'
+        )})
+        self.invoke(0, "--expect", "wrong value")
+
+    def test_pytest_summaries_distinguish_a_skip_only_run_from_partial_skips(self):
+        for summary, expected in (
+            ("no tests ran in 0.01s", "no_tests_ran"),
+            ("==== 2 skipped in 0.02s ====", "all_tests_skipped"),
+            ("1 passed, 1 skipped in 0.02s", None),
+        ):
+            with self.subTest(summary=summary):
+                self.commit({"value.py": "value = 2\n", "test_value.py": TEST + f'print({summary!r})\n'})
+                receipt = self.invoke(2 if expected else 0, "--base", self.base)
+                self.assertEqual(receipt.get("fix_reason"), expected)
+
     def test_import_error_is_not_a_witness(self):
         self.commit({"value.py": "added = 2\n", "test_value.py": "from value import added\n"})
         self.invoke(2, "--expect", "ImportError")

@@ -6,7 +6,7 @@ Usage: witness.py FIX_REF --cmd 'python -m unittest' [--base REF]
        [--receipt-dir PATH] [--timeout SECONDS]
 
 Exit 0 witnessed (base red, fix green), 1 first_run_pass (both green),
-2 not_a_witness (infrastructure failure or missing symptom), 3 fix_still_red,
+2 not_a_witness (empty run, infrastructure failure or missing symptom), 3 fix_still_red,
 4 usage or setup error. Print a JSON receipt after both runs.
 
 Only use trusted revisions and commands. The caller's command runs through
@@ -36,8 +36,8 @@ BLOB_LIMIT = 8 << 20
 OVERLAY_LIMIT = 32 << 20
 
 INFRA = re.compile(
-    r"ModuleNotFoundError|ImportError|Cannot find module|no tests (?:ran|found|collected)|"
-    r"Ran 0 tests|SyntaxError|IndentationError|syntax error|compil(?:e|ation) (?:error|failed)|"
+    r"ModuleNotFoundError|ImportError|Cannot find module|no tests (?:found|collected)|"
+    r"SyntaxError|IndentationError|syntax error|compil(?:e|ation) (?:error|failed)|"
     r"failed to compile|compileerror|error collecting|collection errors?|errors? during collection|"
     r"failed to import test module|no module named|test suite failed to run|no tests to run|"
     r"command not found|: not found|is not recognized as an internal or external command",
@@ -171,12 +171,37 @@ def overlay(repo, root, fix, paths):
         target.write_bytes(data)
 
 
+def empty_run_reason(output):
+    # Python 3.11 can exit zero with an empty suite. A suite with only skips
+    # also exits zero. Read the runner's final summary, not quoted diagnostics.
+    tail = re.sub(r"\x1b\[[0-9;]*m", "", output).rstrip()
+    summary = re.search(
+        r"^Ran ([0-9]+) tests? in [0-9.]+s\r?\n\r?\n"
+        r"(?:OK(?: \(skipped=([0-9]+)\))?|NO TESTS RAN|FAILED(?: \([^\r\n]+\))?)\Z",
+        tail, re.MULTILINE,
+    )
+    if summary:
+        total, skipped = summary.groups()
+        if total == "0":
+            return "no_tests_ran"
+        if total == skipped:
+            return "all_tests_skipped"
+    # pytest's terse summary and its default banner carry the same counts.
+    last = tail.rsplit("\n", 1)[-1].strip("= ")
+    if re.fullmatch(r"no tests ran(?: in [0-9.]+s)?", last, re.IGNORECASE):
+        return "no_tests_ran"
+    if re.fullmatch(r"[0-9]+ skipped(?:, [0-9]+ warnings?)? in [0-9.]+s", last):
+        return "all_tests_skipped"
+    return None
+
+
 def run_test(cmd, cwd, timeout):
     try:
         code, output, _, infra = capture(cmd, cwd, timeout, shell=True)
     except subprocess.TimeoutExpired:
-        return 124, "", True, False
-    return code, output.decode(errors="replace"), False, infra
+        return 124, "", "timeout", False
+    text = output.decode(errors="replace")
+    return code, text, empty_run_reason(text), infra
 
 
 def check_directory(directory):
@@ -202,12 +227,14 @@ def matches_expect(expect, output):
 
 
 def verdict(before, after, expect):
-    code, output, timed_out, infra = before
+    code, output, reason, infra = before
     if after[0]:
         return "fix_still_red", 3
+    if reason or after[2]:
+        return "not_a_witness", 2
     if code == 0:
         return "first_run_pass", 1
-    if timed_out or code in (126, 127) or infra or (expect and not matches_expect(expect, output)):
+    if code in (126, 127) or infra or (expect and not matches_expect(expect, output)):
         return "not_a_witness", 2
     return "witnessed", 0
 
@@ -244,7 +271,7 @@ def check(args):
         }
         for label, run in (("base", before), ("fix", after)):
             if run[2]:
-                receipt[label + "_reason"] = "timeout"
+                receipt[label + "_reason"] = run[2]
         payload = json.dumps(receipt, sort_keys=True) + "\n"
         check_directory(directory)
         directory.mkdir(parents=True, exist_ok=True)

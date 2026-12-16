@@ -25,9 +25,15 @@ timeout cleanup. On Windows, process tree termination is best-effort.
 | --- | --- | --- |
 | 0 | witnessed | Base failed and fix passed |
 | 1 | first_run_pass | Both passed |
-| 2 | not_a_witness | Base failed during setup, timed out or missed the expected symptom |
+| 2 | not_a_witness | Empty or fully skipped run, base setup failure, base timeout or missing symptom |
 | 3 | fix_still_red | Fix failed or timed out |
 | 4 | usage error | Invalid input or setup failure |
+
+A successful exit with no tests run cannot establish a witness. The checker
+recognizes final unittest and pytest summaries for empty or fully skipped
+runs on either revision. The receipt marks that side with `no_tests_ran`
+or `all_tests_skipped`. A nonzero fix exit still takes precedence. If a runner
+hides its summary, confirm the intended test ran before citing the receipt.
 
 The checker scans the full combined base output for infrastructure errors.
 `--expect REGEX` searches only the last 1 MiB for the bug's symptom. On POSIX,
