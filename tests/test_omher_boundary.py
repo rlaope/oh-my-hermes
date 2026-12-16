@@ -1246,6 +1246,11 @@ RULES = (
     # rule 13 names the one other file the page shows: a step's screenshot, under rule 53
     "or when Hermes names it as the screenshot of a browser or computer step under rule 53's limits; the desktop app"
     " opens only a file the bridge just served through `media.read`.",
+    # rule 13: a picture the person sent, served back only from the bot's own chats' user rows and profile folders
+    "A picture the person sent shows again in their own bubble after a reload only when a user row of the bot's"
+    " main chat or of a thread or folder chat omher made names it",
+    "lies under the bot's profile `cache/` or `attachments/` folder; a workspace `.hermes/attachments` folder is not"
+    " served.",
     # rule 53: a browser step's label, method or action only; a step's capture read once, bounded, from Hermes' own
     # capture folders, in the page's memory only; no live view
     "A `browser_exec` step shows only the label the bot wrote for it: the first line of its `code` when that line is a"
@@ -2487,6 +2492,19 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertIn("ro_uri(db)", named)
         self.assertIn("role = 'assistant'", named)
         self.assertIn("media_named(profile_dir, path)", ast.unparse(fns["read_media"]))
+        # a picture the person sent: a user row of the bot's own chats names it, under the profile's cache/attachments
+        self.assertIn("real = user_picture(profile_dir, path)", ast.unparse(fns["read_media"]))
+        user_named = ast.unparse(fns["media_user_named"])
+        self.assertIn("ro_uri(db)", user_named)
+        self.assertIn("role = 'user'", user_named)
+        self.assertIn("_USER_MEDIA_SESSIONS", user_named)
+        for write in ("INSERT", "UPDATE", "DELETE", "commit"):
+            self.assertNotIn(write, user_named, write)
+        picture = ast.unparse(fns["user_picture"])
+        self.assertIn("media_file(path)", picture)
+        self.assertIn("USER_IMAGE_EXTS", picture)
+        self.assertIn("os.path.commonpath([root, real]) == root", picture)
+        self.assertIn("USER_MEDIA_ROOTS = ('cache', 'attachments')", ast.unparse(self.tree))
         lib = (ROOT / "apps" / "omher" / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
         self.assertIn("media_target(&path, |p| shell.bridge.served_media(p))", lib)
 

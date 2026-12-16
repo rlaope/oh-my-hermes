@@ -1569,11 +1569,62 @@ def media_file(path: str) -> str | None:
     return real if os.path.isfile(real) else None
 
 
+# The bot's main chat and the threads and folder chats omher made (never an elsewhere, subagent or one-shot session):
+# where a picture the person sent is shown again.
+_USER_MEDIA_SESSIONS = "(s.title = ? OR (instr(s.title, ?) = 1 AND s.source NOT IN (?, ?)))"
+USER_MEDIA_ROOTS = ("cache", "attachments")  # where Hermes keeps the pictures a person sent (native-inputs, staging)
+
+
+def media_user_named(profile_dir: Path, path: str) -> bool:
+    """True when a user row of the bot's main chat or one of its omher threads or folder chats names *path* as a
+    picture it was sent with (`split_user_images`: an `[Image attached at: …]` line or an `@image:` ref). state.db is
+    opened read-only."""
+    import sqlite3
+    db = profile_dir / "state.db"
+    if not path or not db.is_file():
+        return False
+    sql = ("SELECT m.content FROM messages m JOIN sessions s ON s.id = m.session_id"
+           f" WHERE m.role = 'user' AND instr(m.content, ?) > 0 AND {_USER_MEDIA_SESSIONS}{{recent}}"
+           " ORDER BY m.id DESC LIMIT ?")
+    args = (path, BOT_CHAT_TITLE, THREAD_PREFIX, "subagent", "oneshot")
+    hit = lambda rows: any(isinstance(c, str) and path in [f["path"] for f in split_user_images(c)[1]] for (c,) in rows)
+    try:
+        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
+        try:
+            if hit(con.execute(sql.format(recent=" AND m.id > (SELECT MAX(id) FROM messages) - ?"),
+                               (*args, MEDIA_RECENT, MEDIA_SCAN)).fetchall()):
+                return True
+            rows = con.execute(sql.format(recent=""), (*args, MEDIA_SCAN)).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return False
+    return hit(rows)
+
+
+def user_picture(profile_dir: Path, path: str) -> str | None:
+    """The real file of a picture the person sent, or None: a path with a picture's extension whose real file (no
+    symlink out of its folder, `media_file`) lies under the profile's `cache/` or `attachments/`, and that a user row
+    of the bot's own chats named (`media_user_named`)."""
+    ext = lambda p: p.rsplit(".", 1)[-1].lower() if "." in os.path.basename(p) else ""
+    real = media_file(path) if path and ext(path) in USER_IMAGE_EXTS else None
+    if real is None or ext(real) not in USER_IMAGE_EXTS:
+        return None
+    roots = [os.path.realpath(profile_dir / d) for d in USER_MEDIA_ROOTS]
+    try:
+        inside = any(os.path.commonpath([root, real]) == root for root in roots)
+    except ValueError:  # another drive on Windows
+        inside = False
+    return real if inside and media_user_named(profile_dir, path) else None
+
+
 def read_media(profile_dir: Path, path: str, info: bool = False) -> dict:
-    """`media.read`: one file the bot itself named, base64, up to MEDIA_MAX (`info`: name, type and size
-    only, for a file card). Anything else is `not_found`."""
+    """`media.read`: one file the bot itself named, or a picture the person sent in its chats (`user_picture`),
+    base64, up to MEDIA_MAX (`info`: name, type and size only, for a file card). Anything else is `not_found`."""
     import base64
     real = media_file(path) if media_named(profile_dir, path) else None
+    if real is None:
+        real = user_picture(profile_dir, path)
     if real is None:
         raise BridgeError("not_found", "not a file this bot sent")
     ext = real.rsplit(".", 1)[-1].lower() if "." in os.path.basename(real) else ""

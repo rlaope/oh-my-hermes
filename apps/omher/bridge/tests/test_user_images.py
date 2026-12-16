@@ -121,5 +121,54 @@ class ThreadRowsDisplayMetadata(unittest.TestCase):
             self.assertEqual((m["text"], m["files"][0]["path"]), ("x", "/p/a.png"))
 
 
+class UserPictureMedia(BridgeCase):
+    def _db(self, prof: Path, rows):
+        con = sqlite3.connect(prof / "state.db")
+        con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT)")
+        con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT)")
+        con.executemany("INSERT INTO sessions VALUES (?, ?, ?)",
+                        [("main", "tui", ob.BOT_CHAT_TITLE), ("sl", "slack", None), ("sub", "subagent", None)])
+        con.executemany("INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)", rows)
+        con.commit()
+        con.close()
+
+    async def test_serves_a_picture_the_person_sent_and_nothing_else(self):
+        async with Env() as env:
+            prof = env.home / "profiles" / "kami"
+            store = prof / "cache" / "documents" / "native-inputs" / "a65f"
+            store.mkdir(parents=True)
+            pic, att = store / "upload_1.png", prof / "attachments" / "u2.jpg"
+            att.parent.mkdir()
+            outside, secret = env.home / "outside.png", env.home / "secret.png"
+            for f in (pic, att, outside, secret, store / "notes.txt", store / "never.png", store / "slack.png",
+                      store / "bot.png"):
+                f.write_bytes(b"\x89PNG-ish")
+            (store / "link.png").symlink_to(secret)
+            hint = lambda p: f"[Image attached at: {p}]"
+            self._db(prof, [
+                ("main", "user", f"look\n\n{hint(pic)}\n{hint(outside)}\n{hint(store / 'link.png')}\n"
+                                 f"{hint(store / 'notes.txt')}\n[screenshot]\n\n{REPLY_LANGUAGE}"),
+                ("main", "user", f"@image:{att}"),
+                ("sl", "user", f"x\n\n{hint(store / 'slack.png')}"),
+                ("main", "assistant", f"x\n\n{hint(store / 'bot.png')}"),
+            ])
+            s = await self.open(env)
+            r = await s.req("media.read", bot="kami", path=str(pic))
+            self.assertTrue(r["ok"], r)
+            self.assertEqual((r["result"]["name"], r["result"]["mime"]), ("upload_1.png", "image/png"))
+            self.assertEqual(base64.b64decode(r["result"]["data_base64"]), b"\x89PNG-ish")
+            self.assertTrue((await s.req("media.read", bot="kami", path=str(att)))["ok"], "attachments, @image: ref")
+            for path, why in [(outside, "outside the profile"), (store / "link.png", "symlink escape"),
+                              (store / "notes.txt", "not a picture"), (store / "never.png", "no row named it"),
+                              (store / "slack.png", "an elsewhere session's user row"),
+                              (store / "bot.png", "an assistant row's hint line")]:
+                r = await s.req("media.read", bot="kami", path=str(path))
+                self.assertFalse(r["ok"], why)
+                self.assertEqual(r["error"]["code"], "not_found", why)
+            before = (prof / "state.db").stat().st_mtime_ns
+            await s.req("media.read", bot="kami", path=str(pic))
+            self.assertEqual((prof / "state.db").stat().st_mtime_ns, before)
+
+
 if __name__ == "__main__":
     unittest.main()
