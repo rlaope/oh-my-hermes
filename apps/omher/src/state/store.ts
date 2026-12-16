@@ -4092,12 +4092,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   let lastSavedHeldJson = pendingRestoredQueues.size ? JSON.stringify(initialSavedHeld) : "";
   let restoringQueue = false;
   const threadCache = opts.threadCache;
+  // Creating a thread requests navigation now, before the bridge answers. Explicit
+  // selections (even a click back into the same chat) and later creates supersede it.
+  let navigation = 0;
   const dispatch = (a: Action) => {
     if (a.type === "thread.gone") modelWrites.delete(threadKey(a.bot, a.thread));
     if (a.type === "chat.forget") modelWrites.delete(a.bot);
     const next = reduce(state, a);
     if (next === state) return;
     const was = state;
+    if (a.type === "select" || a.type === "ui.thread" || a.type === "ui.session" || a.type === "ui.rooms" || was.ui.view !== next.ui.view) navigation++;
     state = next;
     // the rows a reload draws first: each bot's list saved when it changes (the store batches the write)
     if (threadCache && was.threads !== next.threads && a.type !== "threads.cached")
@@ -5088,6 +5092,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // One thread.create, its row and chat opened; null (and a line where the person acted) when it is refused. A
   // `title` (a task's) names the thread until Hermes gives it one.
   const createThread = async (bot: string, title?: string): Promise<string | null> => {
+    const intent = ++navigation;
     try {
       const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
       const r = await threadReq("thread.create", title === undefined ? { bot, key } : { bot, key, title });
@@ -5095,11 +5100,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "thread.upsert", bot, row: { ...row, ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 } });
       const ck = threadRoute(bot, row.thread);
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
-      dispatch({ type: "ui.thread", bot, thread: row.thread });
+      if (intent === navigation) dispatch({ type: "ui.thread", bot, thread: row.thread });
       return row.thread;
     } catch (e) {
       fail(e);
-      threadNote(bot, tr("thread.newFailed", { error: errText(e) }));
+      threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation);
       return null;
     }
   };
@@ -5109,11 +5114,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const newThreads = new Map<string, Promise<string | null>>();
   // A thread action that failed says so where the person acted: the open chat of that bot (its main chat or the open
   // thread); from anywhere else the bot's chat opens with the line, since the sidebar + gives no room for one.
-  const threadNote = (bot: string, text: string) => {
+  const threadNote = (bot: string, text: string, mayNavigate = true) => {
     const here = state.selectedBot === bot && state.ui.view === "chat";
     const key = here && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
     const note = () => dispatch({ type: "system.note", bot: key, text, now: now() });
-    if (here) note();
+    if (here || !mayNavigate) note();
     else void selectBot(bot).then(note, note); // the chat's own read must not wipe the line
   };
 
