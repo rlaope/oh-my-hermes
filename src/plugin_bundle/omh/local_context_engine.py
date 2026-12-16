@@ -10,8 +10,8 @@ without patching Hermes core and with ZERO extra LLM summarization calls:
    masks verbose ``role == "tool"`` outputs older than ``protect_last_n`` turns
    (and strictly before ``turn_start``) in ONE batch epoch (preserving
    assistant reasoning, tool calls, stopping signals, exit codes, and
-   spill-file pointers). Prefer replacing only older exact duplicates when
-   that is enough to return below the triggering threshold.
+   spill-file pointers). Prefer exact duplicate removal and run-length
+   folding of repeated diagnostic blocks if those alone relieve pressure.
 2. **Zero-LLM Emergency Trim:** Only if masked messages still exceed
    ``FALLBACK_COMPRESS_RATIO`` (0.85) or on explicit ``force=True``, trims
    oldest non-protected middle turns into a deterministic ``[OMH context digest]``
@@ -99,6 +99,25 @@ def _middle_indices(
     return indices[first:end] if first < end else []
 
 
+def _fold_repeated_prefix(text: str) -> str | None:
+    """Keep one exact copy of a repeated diagnostic block and the entire differing tail."""
+    # Only consider long, unstructured output. A short period often means
+    # indentation or padding. Never parse or rewrite a JSON result here.
+    if text[:64].lstrip().startswith(("{", "[")):
+        return None
+    width = text.find(text[:32], 1, min(len(text) // 3, 1024) + 32)
+    if width < 32 or not text[width - 1].isspace():
+        return None
+    block = text[:width]
+    copies = 1
+    while text.startswith(block, copies * width):
+        copies += 1
+    end = copies * width
+    if copies < 3 or end - width < DEFAULT_MIN_MASK_CHARS or end < len(text) // 2:
+        return None
+    return f"[OMH ×{copies}]\n{block}[/×]\n{text[end:]}"
+
+
 def mask_old_tool_observations(
     messages: list[dict[str, Any]],
     *,
@@ -108,7 +127,7 @@ def mask_old_tool_observations(
     turn_start: int | None = None,
     reclaim_chars: int = 0,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Prefer exact duplicates if they alone relieve pressure. Never edit source rows."""
+    """Condense exact repeats before masking unique results. Never edit source rows."""
     if turn_start is not None and not (
         type(turn_start) is int and 0 <= turn_start < len(messages)
         and isinstance(messages[turn_start], dict) and messages[turn_start].get("role") == "user"
@@ -122,8 +141,8 @@ def mask_old_tool_observations(
     end = middle[-1] + 1 if turn_start is None else min(turn_start, middle[-1] + 1)
     candidates: list[int] = []
     seen: dict[tuple[str, int, str], str] = {}
-    duplicates: list[int] = []
-    duplicate_note = f"{MASKED_PREFIX} exact copy of a later tool result]"
+    condensed: dict[int, str] = {}
+    duplicate_note = f"{MASKED_PREFIX} duplicated below]"
     # Newer observations, including protected ones, can prove an older copy
     # redundant. Only the eligible middle can ever be rewritten.
     check_duplicates = reclaim_chars > 0
@@ -148,16 +167,21 @@ def mask_old_tool_observations(
                 key = name, len(content), content
                 newer = seen.get(key)
             if idx < end and newer is not None and len(content) > len(duplicate_note):
-                duplicates.append(idx)
+                condensed[idx] = duplicate_note
                 reclaim_chars -= len(content) - len(duplicate_note)
             else:
                 seen[key] = content
+                if idx < end and len(content) >= 2 * DEFAULT_MIN_MASK_CHARS:
+                    folded = _fold_repeated_prefix(content)
+                    if folded is not None:
+                        condensed[idx] = folded
+                        reclaim_chars -= len(content) - len(folded)
 
-    if duplicates and reclaim_chars <= 0:
+    if condensed and reclaim_chars <= 0:
         result = messages.copy()
-        for old in duplicates:
-            result[old] = {**messages[old], "content": duplicate_note}
-        return result, len(duplicates)
+        for old, replacement in condensed.items():
+            result[old] = {**messages[old], "content": replacement}
+        return result, len(condensed)
 
     result = messages
     masked = 0
@@ -202,7 +226,7 @@ def trim_middle_messages_deterministically(
             tname = str(msg.get("name") or "tool")
             tool_counts[tname] = tool_counts.get(tname, 0) + 1
     tools_note = (
-        "; tools used: " + ", ".join(f"{k}x{v}" for k, v in sorted(tool_counts.items())[:10])
+        "; " + ", ".join(f"{k}×{v}" for k, v in sorted(tool_counts.items())[:10])
         if tool_counts
         else ""
     )
@@ -210,10 +234,7 @@ def trim_middle_messages_deterministically(
     digest_msg = {
         # Never make the digest look like a newer request than the user's.
         "role": "assistant" if 0 <= latest_user < dropped_indices[0] else "user",
-        "content": (
-            f"[OMH context digest: {len(dropped_indices)} earlier messages compacted without extra LLM call"
-            f"{tools_note}{focus_note}. Continue from the recent turns below.]"
-        ),
+        "content": f"[OMH context digest: {len(dropped_indices)} omitted{tools_note}{focus_note}]",
     }
 
     dropped = [messages[i] for i in dropped_indices]

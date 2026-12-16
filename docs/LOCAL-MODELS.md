@@ -83,6 +83,8 @@ or `plugins.entries.omh.settings.local_profile`):
 7. **Optional `omh_local` context engine:** below 65% utilization, automatic
    masking leaves the history alone. Under pressure it first checks whether
    replacing older exact copies of a tool result will free enough space.
+   In long plain-text results, a repeated leading block can be shown once
+   with its repeat count and the complete remainder, including any error.
    Emergency trimming preserves the latest user request and keeps parallel
    tool calls with their results at both boundaries. It skips a digest that
    would not reduce the estimated token count. Neither step calls a model.

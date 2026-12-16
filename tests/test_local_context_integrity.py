@@ -185,6 +185,41 @@ class LocalContextIntegrityTests(unittest.TestCase):
         self.assertIs(self.engine.compress(rows, current_tokens=self.engine.threshold_tokens - 1), rows)
         self.assertLess(len(self.engine.compress(rows, current_tokens=self.engine.threshold_tokens)), len(rows))
 
+    def test_fold_retains_the_first_different_byte_and_everything_after_it(self):
+        block = "Preparing build directory…\nWaiting for a build agent.\r\n"
+        suffix = "Preparing build directory…\nError at line 78.\n" + block * 2
+        original = block * 40 + suffix
+        rows = [_request("head")] * 3 + [_call("a"), _reply("a", original)] + [_request("tail")] * 6
+        result, count = self.engine.prune_tool_results_only(rows, current_tokens=2700)
+        self.assertEqual(count, 1)
+        self.assertEqual(result[4]["content"], f"[OMH ×40]\n{block}[/×]\n{suffix}")
+        self.assertEqual(result[4]["tool_call_id"], "a")
+        self.assertEqual(rows[4]["content"], original)
+        self.assertLess(context.estimate_messages_tokens(result), context.estimate_messages_tokens(rows))
+        self.assertIs(self.engine.compress(rows, current_tokens=1700), rows)
+
+    def test_fold_never_loses_a_unique_tail_or_touches_the_active_turn(self):
+        block = "Waiting for tests. The queue is still empty.\n"
+        body = block * 40
+        rows = [_request("head")] * 3
+        for key in ("a", "b", "a2"):
+            rows += [_call(key), _reply(key, body + ("PASS" if key == "b" else "FAIL"))]
+        anchor = len(rows)
+        rows += [_request("live"), _call("c"), _reply("c", body + "Pending")] + [_request("tail")] * 6
+        result, count = self.engine.prune_tool_results_only(rows, current_tokens=2700, turn_start=anchor)
+        self.assertEqual(count, 3)
+        self.assertTrue(result[4]["content"].startswith(context.MASKED_PREFIX))
+        self.assertTrue(result[6]["content"].endswith("PASS"))
+        self.assertTrue(result[8]["content"].endswith("FAIL"))
+        self.assertEqual(result[anchor:], rows[anchor:])
+
+    def test_lookalike_lines_and_structured_data_are_not_folded(self):
+        block = "Starting a new job in the verification worker. "
+        for text in (block * 2 + "x" * 1600, "  [" + block * 50, '{"log":"' + block * 50 + '"}',
+                     " "*2000, "".join(block + str(i) + "\n" for i in range(100))):
+            with self.subTest(start=text[:20]):
+                self.assertIsNone(context._fold_repeated_prefix(text))
+
     def test_deep_json_does_not_block_masking_other_outputs_or_lose_failure_status(self):
         deep = '{"n":' * 1500 + "0" + "}" * 1500
         failure = '  {"output":"' + "x" * 800 + '","exit_code":2,"status":"failed"}'
