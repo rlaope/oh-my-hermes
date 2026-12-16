@@ -48,6 +48,7 @@ class EditGuard:
         self.report = report if report and report.changed_paths else None
         self.inventory = NetInventory() if self.report or (limits and limits.add_regression) else None
         self._reported = False
+        self._matched_report = False
         self._lookup_path: str | None = None
         self._stale: set[frozenset[str]] = set()
         self._warnings: set[str] = set()
@@ -152,6 +153,8 @@ class EditGuard:
             with self._lock:
                 first_report = not self._reported and path == self.report.path
                 self._reported |= path == self.report.path
+                if path == self.report.path:
+                    self._matched_report = False
                 reported = self._reported
                 lost_lookup = self._lookup_path == path
             # The first report often ends a batch. Check here while a missed
@@ -169,16 +172,25 @@ class EditGuard:
                     notes.append("Ensure the requested regression test covers the fix, then write the JSON report.")
             if reported and net is not None:
                 issues = local_deliverable.inspect_deliverable(self.report, root, net | {self.report.path})
+                # A report that claimed unobserved edits was never accurate.
+                # A concrete replacement could turn that claim into a lost edit.
+                if not issues and path == self.report.path:
+                    with self._lock:
+                        self._matched_report = True
                 # Several tools can run in one model response. Only the last
                 # inventory in that batch reflects all of its successful edits.
                 if "scope_mismatch" in issues:
                     with self._lock:
                         warn = net not in self._stale and len(self._stale) < 3
+                        refresh = self._matched_report
                         if warn:
                             self._stale.add(net)
-                    if warn:
+                    if warn and refresh:
                         instruction = self.report_hint(net) or "Update it after the last edit."
                         notes.append("The requested JSON changed_paths list is stale. " + instruction)
+                    elif warn:
+                        notes.append("The reported changed_paths differ from observed edits. Check for unfinished "
+                                     "edits before revising the report. Verify every listed file.")
         return " ".join(notes)
 
     def observed_paths(self, root: str | None, paths: list | tuple) -> object:

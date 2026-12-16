@@ -161,6 +161,17 @@ class LocalEditGuardTests(unittest.TestCase):
         self.assertNotIn("sk-abcdefgh", sensitive)
         self.assertNotIn('{"changed_paths":', sensitive)
 
+    def test_unobserved_claim_is_not_treated_as_a_previous_matching_report(self):
+        self.start(_REPORT)
+        self.write("fees.py", _CHANGED)
+        self.write("report.json", '{"changed_paths":["fees.py"]}')
+        raw = '{"changed_paths":["fees.py","pending.py"]}'
+        for hint in [self.write("report.json", raw), self.write("caller.py", "value = 1")]:
+            self.assertIn("unfinished edits", hint)
+            for value in ("write_file", "changed_paths =", "fees.py", "pending.py", "caller.py", "report.json"):
+                self.assertNotIn(value, hint)
+        self.assertEqual((self.root / "report.json").read_text(), raw)
+
     def test_missing_report_feedback_uses_only_known_non_sensitive_paths(self):
         self.start(_REPORT)
         self.write("fees.py", _CHANGED)
