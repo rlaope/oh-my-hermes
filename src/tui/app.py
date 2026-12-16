@@ -14047,7 +14047,10 @@ class App(ModesMixin, AgentViewMixin):
             framed_keys = self.slot.framed and self._slot_cap(cols, self.size[1]) >= FRAMED_FOOTER_MIN_ROWS
             say = "" if framed_keys else self.slot.keys_while(self._busy())
             if self.slot.method == "approval" and not self.slot.approval_readable:
-                say = ("resize to allow · ctrl+o shows all · esc denies", "resize to allow · esc denies", "resize to allow", "resize")
+                if self.slot.has_approval_target():
+                    say = ("resize to allow · ctrl+o shows all · esc denies", "resize to allow · esc denies", "resize to allow", "resize")
+                else:
+                    say = ("no target provided · esc denies", "esc denies")
         elif self._picker_cards():
             say = ""  # the `/resume` cards wrap their keys under the list, as Claude Code's picker does
         elif picker_keys:

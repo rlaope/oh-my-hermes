@@ -74,7 +74,7 @@ from .keys import CHAR, ENTER, ESCAPE, LEFT, RIGHT, Key, Paste, list_nav_step
 from .markdown import wrap_prefixed
 from .style import Line, Span, Style, fill, is_fill
 from .theme import CATCH_MARK, Theme
-from .width import cell_width, line_width, truncate, truncate_left, truncate_line, wrap_line
+from .width import cell_width, char_width, line_width, truncate, truncate_left, truncate_line, wrap_line
 
 # The order is the distance from safe: deny first, then the narrowest allow
 # (selected as the slot opens, `APPROVAL_DEFAULT`), then the broadest. `always` is Hermes' permanent allow:
@@ -331,6 +331,13 @@ class PromptSlot:
         return _decline(self.request_id, self.method)
 
     # -- approval ---------------------------------------------------------------------------
+
+    def has_approval_target(self) -> bool:
+        """A real command or, for non-command requests, a description supplied by Hermes."""
+        target = self.params.get("command")
+        if target is None or target == "":
+            target = self.params.get("description")
+        return isinstance(target, str) and any(not ch.isspace() and char_width(ch) > 0 for ch in target)
 
     def approval_choices(self) -> tuple[str, ...]:
         offered = self.params.get("choices")
@@ -623,7 +630,7 @@ class PromptSlot:
         if self.method == "approval":
             rows, target_shown = self._approval_lines(inner, theme, max_rows, queued, whole)
             if not whole:
-                self.approval_readable = target_shown
+                self.approval_readable = target_shown and self.has_approval_target()
         elif self.method == "clarify":
             rows = self._clarify_lines(inner, theme, max_rows, queued)
         else:
@@ -852,11 +859,11 @@ class PromptSlot:
             drawn, kept = self._fitted(head, body, choices, max_rows, width, theme)
             score = scored(kinds, kept, False)
             if score is not None and (best is None or score > best[0]):
-                best = (score, drawn, kept > 0 or not command)
+                best = (score, drawn, kept > 0 if command else drawn[:len(head)] == head)
         if best is not None:
             return best[1], best[2]
         drawn, kept = self._fitted(head, built[-1][0], choices, max_rows, width, theme)
-        return drawn, kept > 0 or not command
+        return drawn, kept > 0 if command else drawn[:len(head)] == head
 
     def _command_bodies(self, found: list[command_risk.Segment], width: int, theme: Theme,
                         folds: int) -> Iterator[tuple[list[Line], list[tuple[str, int]]]]:

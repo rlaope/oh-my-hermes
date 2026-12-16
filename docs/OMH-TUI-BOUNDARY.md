@@ -245,8 +245,10 @@ last row, "no, and tell Hermes what to do instead", sends the explicit deny at
 once, interrupts nothing, and then opens the composer for what the person tells
 Hermes instead; Esc there sends nothing more.
 
-A grant requires a readable command preview and the current approval scope on
-screen. The quiet interval for granting starts with the first readable frame
+A grant requires a readable command preview (or the supplied description for
+a non-command request) and the current approval scope on screen. Empty or
+invisible targets can be denied but cannot be granted.
+The quiet interval for granting starts with the first readable frame
 after opening or resizing. An earlier Enter cannot carry over into that frame.
 The denial keys retain their original timing.
 

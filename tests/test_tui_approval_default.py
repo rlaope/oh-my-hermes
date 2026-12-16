@@ -139,6 +139,33 @@ class ArmingWindowTests(unittest.TestCase):
                 self.assertEqual(app.size, (80, 1))
                 self.assertIsNotNone(app.redraw_at)
 
+    def test_an_empty_or_invisible_target_can_be_denied_but_not_granted(self) -> None:
+        for params in ({}, {"description": "   "}, {"command": "\u200d", "description": "Run command"}):
+            with self.subTest(params=params):
+                now = [100.0]
+                app, client = make_app(busy=True, clock=lambda: now[0])
+                app._on_server_request(ServerRequest("srq-1", "approval", params))
+                app._render()
+                self.assertIn("no target provided", "\n".join(app.terminal.screen.lines()))
+                now[0] += 1
+                app._on_input(Key(ENTER))
+                self.assertEqual(client.answers, [])
+                app._on_input(Key(ESCAPE))
+                self.assertEqual(client.answers, [("srq-1", DENY)])
+
+    def test_a_non_command_approval_needs_the_description_on_screen(self) -> None:
+        for cols, rows, visible in ((80, 24, True), (20, 6, False)):
+            with self.subTest(cols=cols, rows=rows):
+                now = [100.0]
+                app, client = make_app(busy=True, cols=cols, rows=rows, clock=lambda: now[0])
+                params = {"description": "Update the shared project settings"}
+                app._on_server_request(ServerRequest("srq-1", "approval", params))
+                app._render()
+                self.assertEqual("project settings" in "\n".join(app.terminal.screen.lines()), visible)
+                now[0] += 1
+                app._on_input(Key(ENTER))
+                self.assertEqual(client.answers, [("srq-1", ONCE)] if visible else [])
+
     def test_missing_command_in_a_tiny_split_blocks_allow_and_keeps_the_scopes_distinct(self) -> None:
         for cols, rows in ((19, 24), (16, 24), (80, 5), (80, 1)):
             with self.subTest(cols=cols, rows=rows):
