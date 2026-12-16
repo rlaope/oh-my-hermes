@@ -983,13 +983,12 @@ describe("store", () => {
       attachment_ids: ["att-2"],
     });
 
-    // held while a turn is running: flushed sendHeld attaches and forwards attachment_ids + reply_to too
+    // while a turn is running: attached and sent into Hermes' own queue at once (`queued`), before the turn ends,
+    // with attachment_ids + reply_to too; never held in the app
     store.actions.setReplyTo({ session_id: "away-1", source: "discord", place: "#eng", kind: "channel" });
     f.emit({ event: "turn.start", bot: "kami" });
     await store.actions.sendWithFiles("follow up", [file("second.png", "image")]);
     expect(store.getState().replyTo.kami).toBeNull();
-    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
-    await new Promise((r) => setTimeout(r, 0));
     const send3 = f.calls.filter((c) => c.op === "chat.send").at(-1)!;
     expect(send3.params).toEqual({
       bot: "kami",
@@ -998,6 +997,45 @@ describe("store", () => {
       attachment_ids: ["att-3"],
       queued: true,
     });
+    expect(store.getState().chats.kami.queue ?? []).toEqual([]);
+    const row = store.getState().chats.kami.items.find((i) => i.kind === "user" && i.text === "follow up") as MessageItem;
+    expect(row).toMatchObject({ waiting: true });
+    expect(row.held).toBeUndefined();
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await new Promise((r) => setTimeout(r, 0));
+    // nothing goes out a second time when the turn ends
+    expect(f.calls.filter((c) => c.op === "chat.send").length).toBe(3);
+  });
+
+  it("a picture sent mid-turn goes to Hermes' queue before turn.end; held text ahead of it keeps it held", async () => {
+    const f = fakeBridge();
+    f.bridge.request = ((orig) =>
+      (async (op: string, params: Record<string, unknown>) => {
+        if (op === "chat.attach") {
+          f.calls.push({ op, params });
+          return { kind: "image", name: params.name, text: `[User attached image: ${params.name}]`, ref_text: "", attachment_id: `att-${params.name}` };
+        }
+        return orig(op as never, params as never);
+      }) as typeof f.bridge.request)(f.bridge.request);
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    const pic = (name: string) => ({ name, size: 3, kind: "image" as const, url: null, attach: "image" as const, read: async () => "QUJD" });
+    const sends = () => f.calls.filter((c) => c.op === "chat.send");
+    f.emit({ event: "turn.start", bot: "kami" });
+    await store.actions.sendWithFiles("", [pic("shot.png")]);
+    // out at once, while the turn still runs
+    expect(sends().at(-1)!.params).toEqual({ bot: "kami", text: "[User attached image: shot.png]", attachment_ids: ["att-shot.png"], queued: true });
+    expect(store.getState().chats.kami.turn).toBeTruthy();
+
+    // a `/` command typed mid-turn is held by the app (not steered): a picture after it waits behind it, in order
+    const before = sends().length;
+    await store.actions.send("/help");
+    await store.actions.sendWithFiles("after it", [pic("later.png")]);
+    expect(sends().length).toBe(before);
+    expect(store.getState().chats.kami.queue?.length).toBe(2);
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sends().at(-1)!.params).toMatchObject({ text: "/help", queued: true });
   });
 
   it("a reopened chat shows the pictures Hermes saved with a user row (Msg.files), read by path", async () => {

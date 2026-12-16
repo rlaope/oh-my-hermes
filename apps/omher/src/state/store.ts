@@ -1630,6 +1630,8 @@ export type Action =
       steer?: boolean;
       /** Restored from sessionStorage after reload: skip the send chime. */
       silent?: boolean;
+      /** Sent into Hermes' queue behind the running turn: that turn's answer stays above it, as for a held one. */
+      queued?: boolean;
     }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | { type: "suggestion.drop"; bot: string }
@@ -2532,7 +2534,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         // the running turn's answer stays above this message (answerSlot) when it is held (it goes out after the
         // turn, so the answer never covers it) or typed once the answer already shows; one steered in joins the
         // turn, so the answer and the live dots come under it, as in a messenger
-        const c = c0.turn && !c0.turn.before && !a.steer && (a.held || answerSoFar(c0.turn)) ? patchTurn(c0, (t) => ({ ...t, before: a.id })) : c0;
+        const c = c0.turn && !c0.turn.before && !a.steer && (a.held || a.queued || answerSoFar(c0.turn)) ? patchTurn(c0, (t) => ({ ...t, before: a.id })) : c0;
         const next = withItems(c, [
           ...c.items,
           {
@@ -3153,6 +3155,15 @@ function backOf(ui: Ui): Ui["back"] {
 
 /** Hermes' run states that mean a routine failed (the bridge's FAILED_RUN). */
 const FAILED_ROUTINE = new Set(["error", "failed", "failure", "delivery_failed", "blocked_config"]);
+
+/** Files sent in `bot`'s chat go to Hermes' own queue at once (`chat.send` with `queued`) instead of the app's: a turn
+ *  runs there, the bridge is up, the chat was read since it came back, and nothing the app holds waits ahead of them
+ *  (a row being steered into the turn does not wait: the files run after that turn either way). */
+export function toHermesQueue(state: AppState, bot: string): boolean {
+  const c = state.chats[bot];
+  if (!c?.turn || state.conn !== "open" || !c.loaded || c.stale || c.pendingTurn) return false;
+  return (c.queue ?? []).every((q) => c.items.some((i) => i.kind === "user" && i.id === q && i.autoSteer));
+}
 
 export function mustHold(state: AppState, bot: string): boolean {
   const c = state.chats[bot];
@@ -4019,7 +4030,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // list refreshed under an open box can still slip past it), so the text goes as typed and no skill is recorded
     const chip = state.replyTo[key] ?? null;
     const reply = chip ? { source: chip.source, label: chip.place } : undefined;
-    if (mustHold(state, key)) {
+    // a turn runs and nothing the app holds waits ahead: Hermes takes the files now and runs them after that turn in
+    // its own FIFO (`queued`), so the picture never waits on this app seeing the turn end
+    const queueNow = toHermesQueue(state, key);
+    if (!queueNow && mustHold(state, key)) {
       // held with its files: they are attached when it goes out (an attach stages for the very next send)
       const id = `local-${++localSeq}`;
       const t = text.trim();
@@ -4049,7 +4063,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const sent = promptText(text, results);
     const id = `local-${++localSeq}`;
     const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
-    dispatch({ type: "local.user", bot: key, id, text: text.trim(), now: now(), reply, files: shown, sent });
+    dispatch({ type: "local.user", bot: key, id, text: text.trim(), now: now(), reply, files: shown, sent, ...(queueNow ? { queued: true } : {}) });
     if (chip) dispatch({ type: "reply.set", bot: key, chip: null });
     try {
       const pick = modelWrites.get(key)?.tail;
@@ -4060,8 +4074,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(chip ? { reply_to: chip.session_id } : {}),
         ...(attachment_ids.length ? { attachment_ids } : {}),
         ...(!to.session && state.ui.threadModeOff.includes(to.bot) ? { auto_thread: false } : {}),
+        ...(queueNow ? { queued: true } : {}),
       });
-      dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+      // queued behind the running turn: it waits in Hermes' queue (not read yet) until its own turn starts
+      dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused || (queueNow && !!state.chats[key]?.turn), inputId: r?.input_id });
     } catch (e) {
       dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
     }

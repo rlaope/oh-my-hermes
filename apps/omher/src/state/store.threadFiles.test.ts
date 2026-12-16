@@ -108,7 +108,7 @@ it("a $skill with a file goes out as typed, never as /skill with attachment_ids"
   expect(row && row.kind === "user" && [row.text, row.sent ?? row.text, row.skills]).toEqual(["fix this $plan now", sent.text, undefined]);
 });
 
-it("the same held behind a thread's running turn: as typed, the row and the wire agree", async () => {
+it("the same sent during a thread's running turn: into Hermes' queue at once, as typed, the row and the wire agree", async () => {
   const f = fixture();
   await f.store.actions.init();
   await settle();
@@ -117,9 +117,11 @@ it("the same held behind a thread's running turn: as typed, the row and the wire
   f.emit({ event: "turn.start", bot: "kami", session: "th1" } as BridgeEvent);
   await settle();
   await f.store.actions.threadSendWithFiles("kami", "th1", "fix this $plan now", [png]);
-  expect(f.calls("chat.send")).toEqual([]); // held behind the turn
+  // not held in the app: Hermes' own queue takes it behind the running turn
+  expect(f.calls("chat.send")).toEqual([expect.objectContaining({ session: "th1", attachment_ids: ["aid-1"], queued: true })]);
   f.emit({ event: "turn.end", bot: "kami", session: "th1", outcome: "done" } as BridgeEvent);
   await settle();
+  expect(f.calls("chat.send")).toHaveLength(1); // nothing goes out again at the turn's end
   const sent = f.calls("chat.send").at(-1);
   expect(sent).toMatchObject({ bot: "kami", session: "th1", attachment_ids: ["aid-1"] });
   expect(sent.text.trimStart().startsWith("/")).toBe(false);
