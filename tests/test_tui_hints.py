@@ -44,7 +44,7 @@ class QuestionKeyTests(unittest.TestCase):
                 app, _client = make_app(busy=True)
                 app._on_server_request(request)
                 if request.method == "clarify":
-                    # A framed question says its keys on its own row under its bottom rule, not on the info line.
+                    # A framed question says its keys immediately inside its bottom rule, not on the info line.
                     self.assertIn(keys, [line_text(row).strip() for row in app._slot_lines(100, 24)])
                     self.assertNotIn("esc", mode_row(app).casefold())
                 else:
@@ -208,7 +208,7 @@ class NarrowSayTests(unittest.TestCase):
         row = line_text(app._info_line(40))
         self.assertTrue(row.startswith(INFO_INSET + "⏵⏵") and "⏸" in row, row)
         # The way out is on the question's own key row, which keeps it at forty columns.
-        self.assertTrue(line_text(app._slot_lines(40, 24)[-1]).rstrip().endswith("Esc to cancel"))
+        self.assertTrue(line_text(app._slot_lines(40, 24)[-2]).rstrip().endswith("Esc to cancel"))
 
     def test_the_right_side_gives_way_before_the_count_or_the_steered_agents_name(self) -> None:
         row = self.steer_row(100, effort="high")
