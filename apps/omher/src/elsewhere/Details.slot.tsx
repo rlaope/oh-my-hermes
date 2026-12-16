@@ -366,6 +366,30 @@ function DetailsTab({
         </button>
       </div>
       <div className="ew-scroll">
+        {/* the docked sidebar reaches the same tools as the floating Overview's ⋮ menu, as one plain row */}
+        <div className="ov-sec ov-tools-row">
+          <div className="pn-actions" data-testid="details-tools">
+            {(
+              [
+                ["session", tr("ctx.btw")],
+                ["rollback", tr("pn.rollback")],
+                ["subagents", tr("pn.subagents")],
+                ["desktop", tr("desk.title")],
+              ] as const
+            ).map(([kind, label]) => (
+              <button
+                key={kind}
+                type="button"
+                className={`pn-btn${tool === kind ? " on" : ""}`}
+                aria-expanded={tool === kind}
+                onClick={() => setTool((cur) => (cur === kind ? null : kind))}
+                data-testid={`details-tool-${kind}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
         {toolDrawer && <div className="ov-sec ov-tool-slot">{toolDrawer}</div>}
         <div className="ov-sec">
           <div className="ov-head ov-title" data-testid="where-sec">
