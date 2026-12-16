@@ -1,0 +1,24 @@
+{
+  "environment": {
+    "hardware": "Apple Silicon 48GiB",
+    "model": "Qwen3-4B-Instruct-2507",
+    "model_sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+    "quant": "Q4_K_M",
+    "engine": "b11960-8642541b2",
+    "template": "c979e0e71a3e21b8f208e6ab120d5cb29327885f29d2a8b18fda67a723798e18",
+    "temp": 0.2,
+    "top_p": 0.9,
+    "configured_context": 16384,
+    "effective_context": 16384,
+    "slots": 1,
+    "hermes": "3158e0779add50282a6fa69e16e4eb2a26a9a623",
+    "omh_base": "d0a7e7be7f246a811fa6b6fd30af716176894e94",
+    "plugin_digest": "62c4d46221be8d55039954395dbc0bdecdf154a8f8ad669972718ca80f1d0c73",
+    "controller": "48b9237393120cbcb2a856bcbbe19b4b2607230373b932b7a3234fcce5afb708"
+  },
+  "permissions": [
+    "patch",
+    "read_file",
+    "write_file"
+  ]
+}

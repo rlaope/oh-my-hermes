@@ -256,6 +256,11 @@ def build_long_horizon_guidance(
     return f"{GUARD_PREFIX} " + " ".join(notes)
 
 
+def claims_completion(text: str) -> bool:
+    """Does the answer claim completion without acknowledging a blocker?"""
+    return bool(_COMPLETION_CLAIM_RE.search(text) and not _ACKNOWLEDGE_RE.search(text))
+
+
 def check_false_completion(
     session_id: str,
     assistant_text: str,
@@ -280,8 +285,7 @@ def check_false_completion(
         edited = state.edited_since_last_test
     if not last_failed:
         return None
-    text = assistant_text or ""
-    if not _COMPLETION_CLAIM_RE.search(text) or _ACKNOWLEDGE_RE.search(text):
+    if not claims_completion(assistant_text or ""):
         return None
     if edited:
         detail = "files were edited after the last failed test run, but the tests were not re-run"

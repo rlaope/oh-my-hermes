@@ -4,7 +4,7 @@ Probes the default loopback endpoints of Ollama, llama.cpp, LM Studio and
 vLLM/MLX with a short timeout, enriches each discovered model with the shared
 local serving profile (`local_model_profiles`), and builds one plan:
 
-* the strongest discovered model (or the one named with `--model`),
+* the model with the largest estimated parameter count (or the one named with `--model`),
 * a `local-only` or `hybrid-saver` mixture chain preset
   (`model_chains.build_local_preset_overrides`, the same writer
   `omh model-chains preset` uses),
@@ -182,16 +182,16 @@ def discover_local_models(
     return models
 
 
-def _strength(record: dict[str, Any]) -> float:
+def _estimated_size(record: dict[str, Any]) -> float:
     return float(record.get("params_b") or 0.0)
 
 
 def _auto_preset(record: dict[str, Any]) -> str:
-    return "local-only" if _strength(record) >= TIER1_MIN_PARAMS_B else "hybrid-saver"
+    return "local-only" if _estimated_size(record) >= TIER1_MIN_PARAMS_B else "hybrid-saver"
 
 
-def _apply_command(preset: str, model: str) -> str:
-    return f"omh local-setup --apply --preset {preset} --model {model}"
+def _apply_command(preset: str, model: str | None) -> str:
+    return f"omh local-setup --apply --preset {preset}" + (f" --model {model}" if model else "")
 
 
 def build_local_setup_plan(
@@ -217,15 +217,21 @@ def build_local_setup_plan(
         )
         return plan
 
+    # The automatic choice keeps the first on ties. A named model always uses
+    # the first match, even when a later engine reports a larger size.
     if selected_model:
         wanted = selected_model.strip().casefold()
-        matches = [m for m in discovered if m["model"].casefold() == wanted]
-        if not matches:
+        chosen = next((m for m in discovered if m["model"].casefold() == wanted), None)
+        if chosen is None:
             plan.update(status="model_not_found", error=f"--model {selected_model!r} was not discovered on any local runtime")
             return plan
-        chosen = matches[0]
     else:
-        chosen = max(discovered, key=_strength)  # max keeps the first on ties: discovery order
+        chosen = max(discovered, key=_estimated_size)
+    matching_engines = list(dict.fromkeys(
+        m["engine"] for m in discovered if m["model"].casefold() == chosen["model"].casefold()
+    ))
+    model_basis = "largest_estimated_params" if _estimated_size(chosen) else "discovery_order"
+    preset_basis = "estimated_params" if _estimated_size(chosen) else "unknown_size_fallback"
 
     effective_preset = _auto_preset(chosen) if preset == "auto" else preset
     try:
@@ -235,18 +241,20 @@ def build_local_setup_plan(
         return plan
 
     warnings: list[str] = plan["warnings"]
+    if len(matching_engines) > 1:
+        labels = ", ".join(_ENGINE_LABELS.get(engine, engine) for engine in matching_engines)
+        warnings.append(f"{chosen['model']} is listed by {labels}. Selected {chosen['engine_label']} for this plan.")
     num_ctx, recommended = chosen.get("num_ctx"), int(chosen.get("recommended_ctx") or 0)
     if num_ctx is not None and recommended and num_ctx < recommended:
         warnings.append(
-            f"{chosen['model']} serves num_ctx={num_ctx}, below the recommended {recommended}; "
+            f"{chosen['model']} reports num_ctx={num_ctx}, below the recommended {recommended}; "
             f"raise it ({chosen['launch_recipe']})."
         )
     elif num_ctx is None and chosen["engine"] == "ollama":
         warnings.append(
-            f"{chosen['model']} has no num_ctx set in its Modelfile; Ollama's default context is "
-            f"likely below the recommended {recommended}. Set PARAMETER num_ctx {recommended}."
+            f"Ollama reported no num_ctx for {chosen['model']}. Check PARAMETER num_ctx against the recommended {recommended}."
         )
-    if effective_preset == "local-only" and _strength(chosen) < TIER1_MIN_PARAMS_B:
+    if effective_preset == "local-only" and 0 < _estimated_size(chosen) < TIER1_MIN_PARAMS_B:
         warnings.append(f"{chosen['model']} looks smaller than {TIER1_MIN_PARAMS_B:g}B; local-only may struggle on heavy lanes.")
 
     hermes_delta = {"model.provider": "custom", "model.default": chosen["model"], "model.base_url": chosen["base_url"]}
@@ -256,11 +264,24 @@ def build_local_setup_plan(
         preset=effective_preset,
         preset_requested=preset,
         model=chosen,
+        selection={
+            "model_basis": "explicit" if selected_model else model_basis,
+            "preset_basis": preset_basis if preset == "auto" else "explicit",
+            "threshold_params_b": TIER1_MIN_PARAMS_B if preset == "auto" else None,
+            "matching_engines": matching_engines,
+        },
+        verification={
+            "active_model": "not_observed",
+            "effective_context": "not_observed",
+            "tool_use": "not_observed",
+            "post_edit_tests": "not_observed",
+        },
         hermes_config_delta=hermes_delta,
         hermes_commands=[f"hermes config set {key} {value}" for key, value in hermes_delta.items()],
         omh_plugin_settings=omh_settings,
         model_chains={"preset": effective_preset, "category_count": len(categories), "categories": categories},
-        apply_command=_apply_command(effective_preset, chosen["model"]),
+        # Repeating --model would silently pick the first engine on a collision.
+        apply_command=_apply_command(effective_preset, chosen["model"] if chosen["engine"] == matching_engines[0] else None),
     )
     return plan
 
@@ -321,13 +342,29 @@ def _print_summary(plan: dict[str, Any], engines: list[dict[str, Any]], applied:
             print("Available: " + ", ".join(plan["available_models"]), file=sys.stderr)
         return
     model = plan["model"]
+    selection = plan["selection"]
+    model_reason = {
+        "explicit": "selected by --model",
+        "largest_estimated_params": "largest estimated parameter count",
+        "discovery_order": "first discovered model, sizes unknown",
+    }[selection["model_basis"]]
+    preset_reason = {
+        "explicit": "selected by --preset",
+        "estimated_params": f"estimated size, {TIER1_MIN_PARAMS_B:g}B threshold",
+        "unknown_size_fallback": "fallback for unknown model size",
+    }[selection["preset_basis"]]
     size = f"{model['params_b']:g}B" if model["params_b"] else "size unknown"
     print(f"Model:  {model['model']} on {model['engine_label']} ({size}, family {model['family']}, {model['base_url']})")
-    print(f"Preset: {plan['preset']} ({plan['model_chains']['category_count']} categories)")
+    print(f"Choice: {model_reason}")
+    print(f"Preset: {plan['preset']} ({preset_reason}, {plan['model_chains']['category_count']} categories)")
+    if plan["preset"] == "hybrid-saver":
+        print("Hybrid chains include cloud models. Use --preset local-only for local chains.")
+    context = f"{model['num_ctx']} tokens" if model["num_ctx"] else "unknown"
+    print(f"Reported context: {context}. Active model, effective context, tool use and post-edit tests remain unverified.")
     print("OMH settings: " + ", ".join(f"{k}={v}" for k, v in plan["omh_plugin_settings"].items()))
     for warning in plan["warnings"]:
         print(f"Warning: {warning}")
-    print("Point Hermes at the model:")
+    print("Hermes model settings stay unchanged by --apply. To switch Hermes, run:")
     for command in plan["hermes_commands"]:
         print(f"  {command}")
     if applied is None:
@@ -378,7 +415,7 @@ def _add_local_setup_commands(sub) -> None:
     mode.add_argument("--dry-run", action="store_true", help="Print the plan without writing anything (default).")
     mode.add_argument("--apply", action="store_true", help="Write the model-chains preset and OMH plugin settings.")
     parser.add_argument("--preset", choices=PRESET_CHOICES, default="auto", help="auto (default), local-only, or hybrid-saver.")
-    parser.add_argument("--model", default=None, help="Use this discovered model id instead of the strongest one.")
+    parser.add_argument("--model", default=None, help="Use the first match for this id instead of the largest estimated model.")
     parser.add_argument("--timeout", type=float, default=0.8, help="Per-endpoint probe timeout in seconds (default 0.8).")
     parser.add_argument("--json", action="store_true", help="Print the machine-readable plan payload.")
     parser.set_defaults(func=cmd_local_setup)

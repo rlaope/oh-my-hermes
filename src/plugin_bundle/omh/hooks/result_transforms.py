@@ -99,6 +99,7 @@ from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
 from .. import runtime_paths
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
+from .. import local_session_status
 from ..local_long_horizon import check_false_completion, record_local_tool_outcome
 from ..local_middleware import is_local_session_active
 from ..local_patch_recovery import augment_patch_failure
@@ -122,6 +123,7 @@ def transform_tool_result(**kwargs: Any) -> str | None:
     local = is_local_session_active(session_id)
     if local:
         # Long-horizon guard state reads the host's own result, before any pass rewrites it.
+        local_session_status.record_tool(**kwargs)
         raw_result = kwargs.get("result")
         record_local_tool_outcome(
             session_id,
