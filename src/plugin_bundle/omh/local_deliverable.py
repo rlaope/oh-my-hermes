@@ -13,6 +13,7 @@ import json
 import os
 import re
 import stat
+from typing import BinaryIO, NamedTuple
 
 from .host_observation import PLUGIN_HOST_SENSITIVE_PATTERNS
 
@@ -48,7 +49,8 @@ class Deliverable:
     changed_paths: bool
 
 
-def _relative(name: str) -> str:
+def _relative(name: object) -> str:
+    """Validate an unambiguous relative path without expanding or normalizing it."""
     if (not isinstance(name, str) or not name or len(name) > 512 or not name.isprintable()
             or any(c in name for c in "\\:%") or name.startswith("~")):
         raise ValueError("unsupported path")
@@ -56,6 +58,14 @@ def _relative(name: str) -> str:
     if len(parts) > 24 or any(not s or s.endswith((".", " ")) or s.startswith(" ") for s in parts):
         raise ValueError("ambiguous path")
     return name
+
+
+def validate_workspace_relative(name: object) -> str:
+    """Reject references to repository metadata in a declared output."""
+    path = _relative(name)
+    if ".git" in path.casefold().split("/"):
+        raise ValueError("unsupported deliverable path")
+    return path
 
 
 def _readable(name: str) -> bool:
@@ -149,17 +159,48 @@ def _check_file(info: os.stat_result) -> None:
         raise ValueError("not a single regular file")
 
 
+class WorkspaceFileStamp(NamedTuple):
+    device: int
+    inode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+
+def workspace_file_stamp(root: str, relative: str) -> WorkspaceFileStamp:
+    """Identify a regular file through its current workspace name without following links."""
+    with _parent(root, relative) as (directory, leaf):
+        info = os.stat(leaf, dir_fd=directory, follow_symlinks=False)
+        return _file_stamp(info)
+
+
+def _file_stamp(info: os.stat_result) -> WorkspaceFileStamp:
+    _check_file(info)
+    return WorkspaceFileStamp(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+@contextmanager
+def open_workspace_file(root: str, relative: str, stamp: WorkspaceFileStamp) -> Iterator[BinaryIO]:
+    """Reject replacement of a file or any ancestor link before or during a read."""
+    with _parent(root, relative) as (directory, leaf):
+        if _file_stamp(os.stat(leaf, dir_fd=directory, follow_symlinks=False)) != stamp:
+            raise ValueError("workspace file changed")
+        fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, "rb") as stream:
+        if _file_stamp(os.fstat(fd)) != stamp:
+            raise ValueError("workspace file changed")
+        yield stream
+        if _file_stamp(os.fstat(fd)) != stamp or workspace_file_stamp(root, relative) != stamp:
+            raise ValueError("workspace file changed")
+
+
 def read_workspace_text(root: str, relative: str) -> str:
     """Bounded UTF-8 read of a named workspace source or report. Never scan."""
     if not _readable(_relative(relative)):
         raise ValueError("unsupported workspace file")
-    with _parent(root, relative) as (directory, leaf):
-        _check_file(os.stat(leaf, dir_fd=directory, follow_symlinks=False))
-        fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(fd)
-        _check_file(info)
-        if info.st_size > _MAX_BYTES:
+    stamp = workspace_file_stamp(root, relative)
+    with open_workspace_file(root, relative, stamp) as stream:
+        if stamp.size > _MAX_BYTES:
             raise ValueError("oversize workspace file")
         data = stream.read(_MAX_BYTES + 1)
         if len(data) > _MAX_BYTES:

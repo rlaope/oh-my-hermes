@@ -262,6 +262,40 @@ Each observed operation records only its own fact: `create`, `link`,
 not dispatch proof. `complete` proves the completion call landed; it implies
 no review approval, CI result, or merge.
 
+### Identify a verified deliverable
+
+An operator can declare one file on a node's `verify_commands` entry when
+registering a DAG with `omh coding compile-dag --register`. The same field
+works in a direct `register_task_contract` call. For example, this integration
+check requires the worker to commit `dist/result.bin` before verification.
+
+```json
+{
+  "check_id": "result",
+  "tier": "integration",
+  "argv": ["git", "ls-files", "--error-unmatch", "dist/result.bin"],
+  "deliverable": "dist/result.bin"
+}
+```
+
+Run `omh coding verify-task --board <board> --task-id <id> --json` in the
+normal task lifecycle. On success, the check's `artifact_refs` contains one
+object with the workspace-relative `path`, `size_bytes` and lowercase hex
+`sha256` of the file. A check without a declaration keeps its empty list.
+The path is part of the checks digest and stays out of native create
+arguments. The receipt also identifies the task, run and `commit_sha`.
+After workspace cleanup, a parent with access to the commit can read the
+blob at that path and compare its byte count and SHA-256. OMH stores no
+copy, uploads nothing and adds no file contents to prompts.
+
+Use a literal slash-separated path within the task workspace. Verification
+requires a singly linked regular file with exactly the committed bytes.
+Missing files, links, traversal, ignored untracked files, checkout filters
+that change the bytes and replacements during checks fail verification.
+The host must support descriptor-relative opens without following links.
+Completion and review recheck the output against the recorded reference.
+A new claim requires fresh verification.
+
 ### Require a worker's DAG verification before completion
 
 To opt in, set `OMH_KANBAN_DAG_GUARD=on` in the worker environment before
