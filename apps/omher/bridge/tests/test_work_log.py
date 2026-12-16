@@ -30,6 +30,26 @@ def turn(path):
 
 
 class WorkLog(unittest.TestCase):
+    def test_only_owned_admissions_receive_an_opaque_key(self):
+        rows = turn("admission-A")
+        self.assertNotIn("admission_key", ob.chat_messages(rows)[0])
+        owned = ob.chat_messages(rows, work_receipts={})
+        self.assertEqual(owned[0]["admission_key"], ob._work_hash("admission-A")[:24])
+        self.assertNotIn("admission_key", owned[-1])
+        self.assertNotIn("admission-A", owned[0].values())
+        self.assertEqual(ob._admission_key(None), {})
+        self.assertEqual(ob._admission_key("x" * 513), {})
+
+    def test_command_boundary_only_for_a_verified_leading_comment(self):
+        def command(text):
+            return ob._work_step("step", {"name": "terminal", "arguments": {"command": text}}, {})
+
+        step = command("# 검사 🎯 token=private\r\nprintf ready")
+        self.assertNotIn("private", str(step))
+        self.assertEqual(step["detail"][step["command_at"]:], "printf ready")
+        for raw in ("# just a comment", "#!/bin/sh\nprintf ready", "#" + "z" * 200 + "\ncmd", "printf ok"):
+            self.assertNotIn("command_at", command(raw))
+
     def test_resumed_work_requires_the_exact_started_visible_turn(self):
         current = {"admission_id": "current", "status": "started", "execution_generation": 8}
         rows = turn("previous") + turn("current")[:-1] + [
@@ -84,7 +104,8 @@ class WorkLog(unittest.TestCase):
         self.assertEqual([{k: v for k, v in s.items() if k != "id"} for s in work["steps"]], [
             {"name": "read_file", "detail": "one", "ok": True},
             {"name": "read_file", "detail": "two"},
-            {"name": "terminal", "detail": "# Checking versions printf ready", "label": "Checking versions", "ok": True},
+            {"name": "terminal", "detail": "# Checking versions printf ready", "label": "Checking versions",
+             "command_at": len("# Checking versions "), "ok": True},
             {"name": "terminal", "detail": "false", "ok": False},
         ])
 

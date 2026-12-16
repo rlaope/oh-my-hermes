@@ -24,6 +24,9 @@
   --a2: var(--l2);
   --a3: var(--l3);
   --g-accent: linear-gradient(120deg, var(--a1), var(--a2) 55%, var(--a3));
+  /* White labels need a solid fill on sets whose decorative gradient has bright stops. */
+  --accent-fill: var(--g-accent);
+  --accent-code: rgba(0, 0, 0, 0.18);
   --on-accent: #ffffff;
   --spin: var(--w1);
   --term-run: var(--w1);
@@ -53,6 +56,7 @@
   --muted: #9ca0ab;
   /* 4.5:1 or more on --side and --bg: it carries 11px text (row times, date dividers) */
   --quiet: #888d99;
+  --focus-ring: var(--quiet);
   --ok: #5ed49b;
   /* --ok as small text (the sidebar's and NowLine's "✓ 4m 12s"): 4.5:1 or more on --side and --bg */
   --ok-text: var(--ok);
@@ -276,6 +280,7 @@
   --g-mark: linear-gradient(135deg, #727986 0%, #565c67 55%, #414650 100%);
 }
 [data-palette="ocean"] {
+  --accent-fill: var(--a1);
   --a1: #2457c9;
   --a2: #2f6fe4;
   --a3: #3a7fe0;
@@ -288,6 +293,7 @@
   --g-mark: linear-gradient(135deg, #2457c9 0%, #2f6fe4 55%, #3a8ae8 100%);
 }
 [data-palette="forest"] {
+  --accent-fill: var(--a1);
   --a1: #157a51;
   --a2: #1d9160;
   --a3: #3c9d58;
@@ -300,6 +306,7 @@
   --g-mark: linear-gradient(135deg, #157a51 0%, #1d9160 55%, #35a064 100%);
 }
 [data-palette="sunset"] {
+  --accent-fill: #bd431c;
   --a1: #d2461f;
   --a2: #df6430;
   --a3: #e5873a;
@@ -312,6 +319,7 @@
   --g-mark: linear-gradient(135deg, #c9401a 0%, #df6430 55%, #e5873a 100%);
 }
 [data-palette="rose"] {
+  --accent-fill: var(--a1);
   --a1: #c42f66;
   --a2: #d6477c;
   --a3: #de6390;
@@ -337,6 +345,7 @@
   --g-mark: linear-gradient(135deg, #525864 0%, #3d434d 55%, #2e333c 100%);
 }
 [data-theme="light"][data-palette="ocean"] {
+  --accent-fill: var(--g-accent);
   --a1: #1a47b0;
   --a2: #2159c8;
   --a3: #1d6bc2;
@@ -349,6 +358,7 @@
   --g-mark: linear-gradient(135deg, #1a47b0 0%, #2159c8 55%, #1274a8 100%);
 }
 [data-theme="light"][data-palette="forest"] {
+  --accent-fill: var(--g-accent);
   --a1: #106341;
   --a2: #15784e;
   --a3: #2a8046;
@@ -361,6 +371,7 @@
   --g-mark: linear-gradient(135deg, #106341 0%, #15784e 55%, #2a8046 100%);
 }
 [data-theme="light"][data-palette="sunset"] {
+  --accent-fill: var(--a1);
   --a1: #ad3412;
   --a2: #be4a1c;
   --a3: #c4651c;
@@ -373,6 +384,7 @@
   --g-mark: linear-gradient(135deg, #ad3412 0%, #be4a1c 55%, #c4651c 100%);
 }
 [data-theme="light"][data-palette="rose"] {
+  --accent-fill: var(--g-accent);
   --a1: #a12051;
   --a2: #b52d62;
   --a3: #bd3c6e;

@@ -32,6 +32,19 @@ async function longAnswer(page: Page, theme: "dark" | "light" = "dark") {
   await expect(page.getByTestId("stop")).toHaveCount(0);
 }
 
+test("keyboard navigation counts late messages and End clears the count", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await longAnswer(page);
+  await tl(page).focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  const pill = page.getByTestId("jump-bottom");
+  await expect(pill).toBeVisible();
+  await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: "late-key", text: "New reply." }] });
+  await expect(pill).toHaveText("Jump to bottom · 1 new");
+  await page.keyboard.press("End");
+  await expect(pill).toHaveCount(0);
+});
+
 test("scrolled up: the pill shows, counts new messages, and a click goes back to the bottom and sticks again", async ({ page }) => {
   await longAnswer(page);
   // at the bottom: no pill

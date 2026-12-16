@@ -765,7 +765,7 @@
   font-size: 11px;
   line-height: 18px;
   color: var(--on-accent);
-  background: var(--g-accent);
+  background: var(--accent-fill);
 }
 .ap-pv-dot {
   width: 8px;
@@ -781,7 +781,7 @@
   display: grid;
   place-items: center;
   color: var(--on-accent);
-  background: var(--g-accent);
+  background: var(--accent-fill);
   font-size: 13px;
 }
 .st-row.ap-row-col {

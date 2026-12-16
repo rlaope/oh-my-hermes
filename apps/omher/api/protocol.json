@@ -1199,6 +1199,10 @@
           "optional": true,
           "type": "BotAsk"
         },
+        "command_at": {
+          "optional": true,
+          "type": "number"
+        },
         "dag": {
           "optional": true,
           "type": "{ run: string; node: string }[]"
@@ -1221,6 +1225,10 @@
         },
         "tool_id": {
           "optional": false,
+          "type": "string"
+        },
+        "work_key": {
+          "optional": true,
           "type": "string"
         }
       }
@@ -2078,7 +2086,7 @@
           "type": "boolean"
         }
       },
-      "result": "{ input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }"
+      "result": "{ input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }"
     },
     "chat.set_model": {
       "params": {

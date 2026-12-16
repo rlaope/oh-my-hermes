@@ -198,13 +198,15 @@ export interface SlashCommand {
 
 /** Read-only completed work. No tool payloads, pending prompts or response handles. */
 export interface WorkLog {
-  steps: { id: string; name: string; detail: string; label?: string; action?: string; ok?: boolean }[];
+  steps: { id: string; name: string; detail: string; label?: string; command_at?: number; action?: string; ok?: boolean }[];
   approvals: { choice: ApprovalChoice; command: string; receipt_key?: string }[];
 }
 
 /** One row of a bot's main chat. `ts` is seconds since epoch (float). */
 export interface Msg {
   id: string;
+  /** An owned user row's opaque admission match, also returned on chat.send. */
+  admission_key?: string;
   role: "user" | "assistant";
   text: string;
   ts: number;
@@ -1091,7 +1093,7 @@ export interface OpMap {
       /** False disables automatic `omher-thread` / `omher-thread-route` splitting for this main-chat send (default true). */
       auto_thread?: boolean;
     };
-    result: { input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string };
+    result: { input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string };
   };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Acknowledge the chat's lost turns (Hermes' `prompt.resolve_unknown`): never re-run, and what waits behind runs. */
@@ -1955,6 +1957,10 @@ export type BridgeEvent =
   | (EventBase & {
       event: "tool.start";
       tool_id: string;
+      /** Stable within this turn, also used as the stored work step's id. */
+      work_key?: string;
+      /** Code point offset of the body following an actual leading comment, in the masked detail. */
+      command_at?: number;
       name: string;
       detail: string;
       /** delegate_task only: the `[dag:<run>/<node>]` parts it hands out. */

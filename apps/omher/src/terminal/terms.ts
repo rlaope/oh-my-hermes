@@ -24,7 +24,7 @@ import { termEnd } from "../sessions/agents";
 import { keyOrPaste, writePty, type Writer } from "../sessions/inputTrace";
 import { passiveReport } from "../sessions/termDeliver";
 import { forgetHistory, restoredText, trackHistory } from "../sessions/term/history";
-import { sizeSender, type SizeSender } from "./resizeHold";
+import { panelSizeSender } from "./resizeHold";
 
 /** Program Resume's line is typed once the shell is ready, as a TERMINALS Shell row's (sessions.ts): its output
  *  stopped this long, or this long after a prompt mark (OSC 133 `A`) with nothing printed since. */
@@ -59,9 +59,7 @@ interface PanelTerm {
   /** files dropped on it were saved (removed with the pane) */
   saved: boolean;
   /** its size to its shell: after a resize drag ends, or once a resize has settled (resizeHold.ts) */
-  size: SizeSender;
-  /** the size xterm last took, what `size` sends */
-  want: { cols: number; rows: number } | null;
+  size: ReturnType<typeof panelSizeSender>;
   undo: () => void;
   /** the CLI in its shell's foreground (`session-fg`), null while the shell itself is in front */
   fg: string | null;
@@ -107,10 +105,7 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
       if (p.id === null || p.ended) return;
       void writePty(host, p.id, d, panelTrace(() => (passiveReport(d) ? "report" : keyOrPaste()))).catch(() => undefined);
     });
-    term.onResize(({ cols, rows }) => {
-      p.want = { cols, rows };
-      p.size.changed();
-    });
+    term.onResize(({ cols, rows }) => p.size.resized(cols, rows));
     // The bell, and the notification escapes agents send instead (OSC 9 with a message, not a `9;<n>` report such as
     // the 9;4 progress bar; OSC 777 `notify`), ring as a TERMINALS terminal's do (sessions.ts): the tab's dot. Their
     // text is never shown or kept.
@@ -153,15 +148,12 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
     typed: false,
     saved: false,
     fg: null,
-    // made just below, once there is a pane for it to tell
-    size: null as unknown as SizeSender,
-    want: null,
+    size: panelSizeSender((cols, rows) => {
+      if (p.id !== null && !p.ended) void host.resize(p.id, cols, rows).catch(() => undefined);
+    }),
     undo: () => undefined,
   };
   terms.set(key, p);
-  p.size = sizeSender(() => {
-    if (p.id !== null && !p.ended && p.want) void host.resize(p.id, p.want.cols, p.want.rows).catch(() => undefined);
-  });
   // Shift+Enter makes a new line in the agent in front (engine-input.ts shiftEnterBytes)
   setTermAgent(el, () => (p.ended ? null : p.fg));
   // file paths in its output (rule 60)
@@ -188,7 +180,7 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
   // a tab put back after a restart shows what it showed before first, dimmed, under a divider
   if (restored) {
     const back = await restoredText(getHost(), histKey(key));
-    if (!terms.has(key)) return;
+    if (terms.get(key) !== p) return;
     if (back) feed(p.term, back);
   }
   p.hist = trackHistory(getHost(), histKey(key), () => (terms.get(key) === p && !isParked(p.raw) ? p.term : null));
@@ -196,10 +188,12 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
   // kept under the pane's own key (the id it comes back under after a restart); a pane put back brings that program
   // back once as its shell starts, as a resumed TERMINALS Shell row does. A gh sign-in tab is never told it may ask.
   const prog = readTermSettings().programResume ? restored : undefined;
+  const { cols, rows } = p.term;
   const begin = (onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void) =>
-    gh ? host.startGhLogin(gh.host, p.term.cols, p.term.rows, onData, onExit) : host.start(want, p.term.cols, p.term.rows, onData, onExit, undefined, undefined, prog, prog === undefined ? undefined : histKey(key));
+    gh ? host.startGhLogin(gh.host, cols, rows, onData, onExit) : host.start(want, cols, rows, onData, onExit, undefined, undefined, prog, prog === undefined ? undefined : histKey(key));
   void begin(
       (d) => {
+        if (terms.get(key) !== p) return;
         // acknowledged once drawn, in order: the shell reads no further ahead of the page than its credit
         const bytes = typeof d === "string" ? utf8.encode(d).length : d.byteLength;
         feed(p.term, d, () => {
@@ -210,6 +204,7 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
         p.waiting?.();
       },
       (code) => {
+        if (terms.get(key) !== p) return;
         p.ended = true;
         p.fg = null;
         setPaneFg(key, null);
@@ -222,12 +217,13 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
     )
     .then(
       (started) => {
-        if (!terms.has(key)) {
+        if (terms.get(key) !== p) {
           // the tab closed while the shell started
           void host.close(started.id).catch(() => undefined);
           return;
         }
         p.id = started.id;
+        p.size.started(cols, rows);
         // the tab's mark follows the CLI in the shell's foreground
         p.fgOff = onSessionFg(started.id, (agent) => {
           p.fg = agent;
@@ -240,6 +236,7 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
         if (started.resumeLine) typeResume(key, p, started.id, started.resumeLine);
       },
       (e) => {
+        if (terms.get(key) !== p) return;
         p.ended = true;
         feed(p.term, `\x1b[31m${t("termpanel.couldNotStart", { error: e instanceof Error ? e.message : String(e) })}\x1b[0m\r\n`);
       },

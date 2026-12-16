@@ -95,7 +95,7 @@ import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import { fromCache, localThreadCache, type ThreadCache } from "../threads/listCache";
-import { doneOf, lastHeard, sleptFor, STALL_MS, type LastDone } from "./workStatus";
+import { doneOf, lastHeard, openAskKind, sleptFor, STALL_MS, type LastDone } from "./workStatus";
 import { clearPendingDeviceAuthorizesForBot, handleDeviceBridgeEvent, syncUserDeviceDeclaration } from "../lib/userDevice";
 
 export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
@@ -104,6 +104,8 @@ export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "di
 
 export interface Step {
   id: string;
+  /** Opaque identity shared by the live call and its saved result. */
+  workKey?: string;
   name: string;
   detail: string;
   startedAt: number; // ms
@@ -119,6 +121,8 @@ export interface Step {
   action?: string;
   /** terminal: the `# comment` its command starts with, as the bridge read it (masked, one line): the step's title. */
   label?: string;
+  /** Code point offset of the command after its verified first-line comment. */
+  commandAt?: number;
   /** A file edit's change, per file (SESSIONS agents), for the step's diff view. */
   diff?: DiffFile[];
   /** Read back from a record with no later timestamp (a child's session): its length is unknown, none is shown. */
@@ -141,6 +145,8 @@ export interface Turn {
   status: string;
   /** The status came from a tool. Its text can outlive that step or a change of language. */
   toolStatus?: boolean;
+  /** Only a prompt-owned status may be cleared when the person answers it. */
+  waitingFor?: "approval" | "clarify";
   steps: Step[];
   skills: string[];
   /** Answer text streamed so far (cleared when the final `message` lands). */
@@ -247,6 +253,8 @@ export type MessageItem = {
   steerLeftover?: boolean;
   /** user rows only: the input id `chat.send` answered for it (a split task card names its message by this id). */
   inputId?: string;
+  /** Same opaque admission on the send acknowledgment, queue and saved user row. */
+  admissionKey?: string;
   /** user rows only: the bot has it (chat.send went through, its turn started, or Hermes queued the steer), at this
    *  time (ms); 0 when the time is not known. Messenger-style "Read" under the person's last message. A send that
    *  failed, a refused or uncertain steer, or one the turn dropped unread never carries it. */
@@ -628,6 +636,11 @@ function withItemAtSlot(c: Chat, item: ChatItem): Chat {
   return withItems(c, [...c.items.slice(0, slot), item, ...c.items.slice(slot)]);
 }
 
+interface UnobservedEnd {
+  at: number;
+  answerId?: string;
+}
+
 export interface Chat {
   /** user / assistant / activity / approval / clarify / routine rows in arrival order. */
   items: ChatItem[];
@@ -636,7 +649,7 @@ export interface Chat {
   turn: Turn | null;
   lastTurn: Turn | null;
   /** A final event can beat the first open reply, before there is a local turn to finish. */
-  unobservedEndAt?: number;
+  unobservedEnd?: UnobservedEnd;
   /** Live tools can arrive between a cold snapshot and its reply. Never start a turn from these alone. */
   earlySteps?: Step[];
   model: string;
@@ -1179,15 +1192,20 @@ export const fallbackNotice = (text: string, now: number, n: number): SystemItem
   notice: "fallback",
 });
 
+function waitingStatus(waitingFor: NonNullable<Turn["waitingFor"]>, language = lang()) {
+  return { waitingFor, status: tr(waitingFor === "approval" ? "live.waitApproval" : "live.waitAnswer", undefined, language), toolStatus: false };
+}
+
 /** The person answered a card: the running turn's "Waiting for approval / your answer" goes back to what the turn
  *  was doing (its latest step), or to the plain working line, unless another card still waits. */
 function doneWaiting(c: Chat): Chat {
   const t = c.turn;
-  if (!t || (t.status !== tr("live.waitApproval") && t.status !== tr("live.waitAnswer"))) return c;
-  if (c.items.some((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(c.items, i))) return c;
+  if (!t?.waitingFor) return c;
+  const remaining = openAskKind(c);
+  if (remaining) return patchTurn(c, (x) => ({ ...x, ...waitingStatus(remaining) }));
   const last = t.steps[t.steps.length - 1];
   const toolStatus = !!last && last.endedAt === undefined;
-  return patchTurn(c, (x) => ({ ...x, status: toolStatus ? stepStatus(t.steps) : t.resumed ? tr("live.continuing") : "", toolStatus }));
+  return patchTurn(c, (x) => ({ ...x, waitingFor: undefined, status: toolStatus ? stepStatus(t.steps) : t.resumed ? tr("live.continuing") : "", toolStatus }));
 }
 
 /** The agent took back the person's last message: it and everything after it leave the chat. */
@@ -1447,10 +1465,45 @@ function routeLevels(chat: Chat, said: { model: string; provider: string; reason
 const typedOf = (sent: string) =>
   sent.split("\n").filter((l) => !/^\[User attached image: [^\n\]]*\]$/.test(l.trim())).join("\n").trim();
 
+/** Resolve each saved row at most once. Reserve stable identities before matching older bridges' text,
+ *  or a new send with the same caption can take an older row's picture and read receipt. */
+function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, MessageItem>): Map<MessageItem, MessageItem> {
+  const matched = new Map<MessageItem, MessageItem>();
+  const sent = items.filter((i): i is MessageItem => i.kind === "user" && !i.held);
+  if (!sent.length) return matched;
+  const available = new Set(server.filter((s) => s.kind === "user"));
+  const admissions = new Map<string, MessageItem>();
+  for (const row of available) if (row.admissionKey) admissions.set(row.admissionKey, row);
+  const claim = (i: MessageItem, s: MessageItem | undefined) => {
+    if (!s || (i.admissionKey && s.admissionKey && i.admissionKey !== s.admissionKey)) return;
+    if (available.delete(s)) matched.set(i, s);
+  };
+  for (const i of sent) claim(i, byId.get(i.id));
+  for (const i of sent) {
+    if (matched.has(i)) continue;
+    if (i.admissionKey) claim(i, admissions.get(i.admissionKey));
+    if (!matched.has(i) && i.id.startsWith("q-")) claim(i, byId.get("s-" + i.id.slice(2)));
+  }
+  for (const i of sent) {
+    if (matched.has(i) || i.error || !(i.id.startsWith("local-") || i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) continue;
+    const wire = i.sent ?? i.text;
+    const typed = i.files?.length ? typedOf(wire) : undefined;
+    let closest: MessageItem | undefined;
+    for (const row of available) {
+      if ((i.admissionKey && row.admissionKey) || row.ts < i.ts - 120) continue;
+      if (row.text !== wire && !(row.files?.length && row.text === typed)) continue;
+      if (!closest || Math.abs(row.ts - i.ts) < Math.abs(closest.ts - i.ts)) closest = row;
+    }
+    claim(i, closest);
+  }
+  return matched;
+}
+
 /** History carries only confirmed completions. The anchor is not a measured start or duration. */
 function savedSteps(log: WorkLog, at: number): Step[] {
   return log.steps.map((s) => ({
-    id: s.id, name: s.name, detail: s.name === "terminal" ? terminalPreview(s.detail, 160) : s.detail,
+    id: s.id, workKey: s.id, name: s.name, detail: s.name === "terminal" ? terminalPreview(s.detail, 160) : s.detail,
+    ...(s.command_at && s.command_at > 0 ? { commandAt: s.command_at } : {}),
     startedAt: at, endedAt: at, untimed: true,
     ...(s.label ? { label: terminalPreview(s.label, 60) } : {}),
     ...(s.action ? { action: s.action } : {}),
@@ -1506,12 +1559,14 @@ function streamedAnswers(items: ChatItem[], server: Pick<MessageItem, "kind" | "
 
 /** Only update the reply to this resumed turn. A normal reopen could also replace a newer
  *  prompt, mark a new turn finished, or change what the user has typed since the read began. */
-function resumedAnswer(chat: Chat, turn: Turn, messages: Msg[]): Chat {
-  const at = chat.items.findIndex((i) => i.kind === "activity" && i.turn === turn);
-  if (at < 0 || !turn.answerId) return chat;
+function resumedAnswer(chat: Chat, turn: Turn | UnobservedEnd, messages: Msg[]): Chat {
+  if (!turn.answerId) return chat;
+  const crossed = "at" in turn;
+  const at = crossed ? -1 : chat.items.findIndex((i) => i.kind === "activity" && i.turn === turn);
+  if (crossed ? chat.unobservedEnd !== turn || chat.stale : at < 0) return chat;
   const replies = messages.filter((m) => m.role === "assistant" && !m.kind);
   let id = turn.answerId;
-  if (id === `${turn.id}-a`) {
+  if (!crossed && id === `${turn.id}-a`) {
     const ids = streamedAnswers(chat.items, replies.map((m) => ({ kind: m.role, id: m.id, text: m.text })));
     id = ids.get(id) ?? id;
   }
@@ -1525,13 +1580,14 @@ function resumedAnswer(chat: Chat, turn: Turn, messages: Msg[]): Chat {
   const items = chat.items.slice();
   const prior = items.findIndex((i) => i.kind === "assistant" && i.id === turn.answerId);
   if (prior >= 0) items[prior] = reply;
+  else if (crossed) return withItems(chat, mergeByTs(items, [reply]));
   else {
     // The final text was delivered while the app was closed. Keep later turns and held rows below it.
     const next = items.findIndex((i, k) => k > at && (i.kind === "activity" || (i.kind === "user" && !i.steered && !i.autoSteer)));
     items.splice(next < 0 ? items.length : next, 0, reply);
   }
   const updated = withItems(chat, items);
-  return id === turn.answerId ? updated : patchTurnById(updated, turn.id, (t) => ({ ...t, answerId: id }));
+  return crossed || id === turn.answerId ? updated : patchTurnById(updated, turn.id, (t) => ({ ...t, answerId: id }));
 }
 
 function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: string, since = Infinity, botChat = true): Chat {
@@ -1548,6 +1604,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     ...(m.watch ? { watch: m.watch } : {}),
     ...(m.steered && m.role === "user" ? { steered: true, ...(m.steer_reply ? { steerReply: m.steer_reply } : {}) } : {}),
     ...(m.queued && m.role === "user" ? { waiting: true } : {}),
+    ...(m.admission_key && m.role === "user" ? { admissionKey: m.admission_key } : {}),
     ...(m.files?.length && m.role === "user" ? { files: m.files.map((f) => ({ name: f.name, size: 0, kind: f.kind, url: null, path: f.path })) } : {}),
   }));
   // a reopened chat: a row of the person's with any bot row after it reached the bot (read at that row's time; a
@@ -1583,6 +1640,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   const transcript = server.filter((m) => !(m.kind === "user" && m.waiting));
   const lastServerTs = transcript.length ? transcript[transcript.length - 1].ts : 0;
   const streamed = streamedAnswers(chat.items, server);
+  const sends = matchSends(chat.items, server, byId);
   // A reply already confirmed by a snapshot fell outside the window or was rolled back. Drop
   // its retained display rows too. This says nothing about live turns or still-pending requests.
   const removed = new Set(chat.items.flatMap((i) => i.kind === "assistant" && i.workLog && !byId.has(i.id) ? [i.id] : []));
@@ -1603,13 +1661,15 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     }
     if (i.kind !== "user" && i.kind !== "assistant") return true;
     if (i.kind === "user" && i.held) return true; // never sent: no server row can be its twin
-    const twin = byId.get(i.id);
+    const twin = i.kind === "user" ? sends.get(i) : byId.get(i.id);
     if (twin) {
       if (i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
       // a row the last read already matched to the person's send keeps what only this app has: its pictures, and the
       // text as typed with its skill tokens. History carries neither, so every later read used to drop them and the
       // picture the person sent vanished from the chat on the next re-read (a background notice, a reconnect)
       if (i.kind === "user" && i.steerPending) twin.steerPending = true;
+      if (i.kind === "user" && i.inputId) twin.inputId = i.inputId;
+      if (i.kind === "user" && i.admissionKey) twin.admissionKey = i.admissionKey;
       if (i.kind === "user" && (i.files || i.sent || i.skills))
         Object.assign(twin, { text: i.text, ...(i.sent ? { sent: i.sent } : {}), ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
       return false;
@@ -1623,39 +1683,15 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     // a streamed turn's answer the app kept at turn.end (`<turn>-a`, Hermes sent no final message): once the history
     // has the saved row with the same words, that row is the answer and the local copy goes (it was drawn twice)
     if (i.kind === "assistant" && (i.workLog || streamed.has(i.id))) return false;
-    if (i.id.startsWith("local-")) {
-      const sent = i.sent ?? i.text;
-      // a send with pictures: the history shows it as typed (the bridge drops Hermes' picture lines and the
-      // `[User attached image: …]` stand-in), with the pictures it saved
-      const twin = server.find((s) => s.kind === "user" && (s.text === sent || (!!i.files?.length && !!s.files?.length && s.text === typedOf(sent))) && s.ts >= i.ts - 120);
-      // what this app already saw (the send went through) stays read until the history says when
-      if (twin && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
-      // keep the local pictures, and the text as typed with its skill tokens (they go out hoisted)
-      if (twin && (i.files || i.sent || i.skills || i.steerPending))
-        Object.assign(twin, { text: i.text, sent, ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}), ...(i.steerPending ? { steerPending: true } : {}) });
-      if (twin && i.inputId && twin.kind === "user" && !twin.inputId) twin.inputId = i.inputId;
-      return !twin;
-    }
-    // a row of Hermes' queue as the last read showed it (`q-<admission>`, or still waiting): this read says it again
-    // (still waiting, or run and now in the transcript under its own id), so the old copy goes, even when its turn
-    // already started and it reads "Read"
-    // `s-<admission>`: the person's message of the turn that had just started, before Hermes saved it; the same holds
-    if (i.kind === "user" && (i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) {
-      // what only this app has (the pictures sent with it, the text as typed) moves to the row this read shows for
-      // it: the next `s-` row once its turn starts, or the saved one. Dropped here, the picture left the bubble the
-      // moment Hermes took the message from its queue
-      if (i.files || i.sent || i.skills) {
-        const sent = i.sent ?? i.text;
-        // not a row that already took another one's pictures (the history's own picture paths may be there)
-        const twin = server.find((s) => s.kind === "user" && !s.files?.some((f) => !f.path) && (s.text === sent || s.text === i.text || (!!s.files?.length && s.text === typedOf(sent))) && s.ts >= i.ts - 120);
-        if (twin) Object.assign(twin, { text: i.text, ...(i.sent ? { sent: i.sent } : {}), ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
-      }
-      return false;
-    }
+    if (i.id.startsWith("local-") || (i.kind === "user" && i.error)) return true;
+    // A pending admission not listed by this read has left the queue. Its saved row, when present,
+    // already took the local picture and input id through matchSends.
+    if (i.kind === "user" && (i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) return false;
     return i.ts >= lastServerTs;
   });
   let next: Chat = {
     ...withItems(chat, foldQuietWakes(mergeByTs(serverAll, keep))),
+    unobservedEnd: chat.unobservedEnd && chat.unobservedEnd.at >= since ? chat.unobservedEnd : undefined,
     ...(chat.lastTurn && removedTurns.has(chat.lastTurn.id) ? { lastTurn: null, lastDone: undefined } : {}),
     model: res.model,
     provider: res.provider,
@@ -1677,7 +1713,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   }
   // A cold read and this chat's first live events can cross. Never attach the snapshot to
   // a different run or replace a turn that was already being observed when we asked.
-  const sameTurn = Math.max(next.lastTurn?.endedAt ?? -Infinity, next.unobservedEndAt ?? -Infinity) < since;
+  const sameTurn = Math.max(next.lastTurn?.endedAt ?? -Infinity, next.unobservedEnd?.at ?? -Infinity) < since;
   const overlap = !chat.loaded && next.turn && (since === Infinity || next.turn.startedAt >= since);
   if (res.running && sameTurn && (!next.turn || (botChat && overlap))) {
     // a turn found running on a read (a reconnect, a reopen). Only when the turn the outage cut off had a tool step
@@ -1702,18 +1738,27 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     if (botChat) {
       const work = res.active_work;
       const early = chat.earlySteps?.filter((s) => since === Infinity || s.startedAt >= since) ?? [];
+      const waiting = openAskKind(next);
       next = patchTurn(next, (t) => {
         const live = [...early, ...t.steps];
-        const liveIds = new Set(live.map((s) => s.id));
-        const status = earlyAsks.some((i) => !i.resolved) ? tr("live.waitApproval") : overlap ? t.status
+        const status = overlap ? t.status
           : chat.early && chat.early.at >= Math.max(since, early.at(-1)?.startedAt ?? 0) ? chat.early.text : "";
-        const label = !live.length && !status && res.active_label ? headline(terminalPreview(res.active_label, 60)) : undefined;
+        const label = !waiting && !live.length && !status && res.active_label ? headline(terminalPreview(res.active_label, 60)) : undefined;
         const prior = work ? savedSteps(work, now) : [];
+        const observed = new Map(live.map((step) => [step.workKey ?? step.id, step]));
+        const steps = prior.map((s) => {
+          const match = observed.get(s.id);
+          if (!match) return s;
+          observed.delete(s.id);
+          // A completed snapshot can cross a late live start. Never make a confirmed result run again.
+          return match.endedAt !== undefined ? match : { ...s, id: match.id };
+        });
         return {
           ...t,
           status: status || (live.length ? stepStatus(live) : label || tr("live.continuing")),
           toolStatus: status ? t.toolStatus : !!live.length,
-          steps: [...prior.filter((s) => !liveIds.has(s.id)), ...live],
+          ...(waiting ? waitingStatus(waiting) : {}),
+          steps: [...steps, ...observed.values()],
           resumed: { label, receipts: work ? savedReceipts(work, t.id, t.id, now / 1000) : [] },
         };
       });
@@ -1781,7 +1826,7 @@ export type Action =
   | { type: "bots"; bots: Bot[] }
   | { type: "select"; bot: string; keepView?: boolean }
   | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean }
-  | { type: "chat.resumedAnswer"; bot: string; turn: Turn; messages: Msg[] }
+  | { type: "chat.resumedAnswer"; bot: string; turn: Turn | UnobservedEnd; messages: Msg[] }
   /** Automation answers that came in while omher was closed (or not attached): `count` more unread. */
   | { type: "watch.missed"; bot: string; count: number }
   | {
@@ -1809,7 +1854,7 @@ export type Action =
   | { type: "send.failed"; bot: string; id: string; error: string }
   | { type: "send.retry"; bot: string; id: string }
   /** chat.send went through: the bot has the message (its "Read" mark). */
-  | { type: "send.ok"; bot: string; id: string; now: number; paused?: boolean; inputId?: string }
+  | { type: "send.ok"; bot: string; id: string; now: number; paused?: boolean; inputId?: string; admissionKey?: string }
   /** A chat's lost turns are now these (a folder chat after its Discard, which is not read again). */
   | { type: "chat.lost"; bot: string; lost: LostTurn[] }
   | { type: "event"; ev: BridgeEvent; now: number }
@@ -2016,7 +2061,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       // the agent's own retry of this turn: the line says which try, in the person's language
       const text = ev.retry ? tr("live.retrying", { n: ev.retry.attempt, max: ev.retry.max }) : ev.text;
       return touchChat(state, bot, (c) => {
-        const shown = c.turn ? patchTurn(c, (t) => ({ ...t, status: text, toolStatus: false })) : { ...c, early: { text, at: now } };
+        const shown = c.turn ? patchTurn(c, (t) => ({ ...t, status: text, waitingFor: undefined, toolStatus: false })) : { ...c, early: { text, at: now } };
         // Hermes switched to a backup model: a lasting row where it happened (each switch down the chain adds its
         // own), besides the passing status line
         return ev.fallback ? withItems(shown, [...shown.items, fallbackNotice(ev.text, now, shown.items.length)]) : shown;
@@ -2034,7 +2079,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "plan":
       return touchChat(state, bot, (c) => patchTurn(c, (t) => ({ ...t, plan: parsePlan(ev.items) })));
     case "rewound":
-      return touchChat(state, bot, (c) => {
+      return touchChat(state, bot, (chat) => {
+        const c = { ...chat, unobservedEnd: undefined };
         if (typeof ev.turns === "number" && ev.turns > 0) {
           const heldItems = c.items.filter((i) => i.kind === "user" && i.held);
           let baseItems = c.items.filter((i) => !(i.kind === "user" && i.held));
@@ -2070,6 +2116,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const label = typeof ev.label === "string" ? ev.label.trim() : "";
         const step: Step = {
           id: ev.tool_id,
+          ...(ev.work_key ? { workKey: ev.work_key } : {}),
+          ...(ev.command_at && ev.command_at > 0 ? { commandAt: ev.command_at } : {}),
           name: ev.name,
           detail: terminal ? terminalPreview(typeof ev.detail === "string" ? ev.detail : "", 160) : ev.detail,
           startedAt: now,
@@ -2104,6 +2152,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           return {
             ...t,
             status: stepStatus(steps),
+            waitingFor: undefined,
             toolStatus: true,
             ...(ask ? { askNote: preface || undefined } : {}),
             lastProgress: undefined,
@@ -2271,6 +2320,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           ]),
           turn: null,
           lastTurn: null,
+          unobservedEnd: undefined,
           early: null,
           pendingTurn: null,
           lost: [],
@@ -2321,7 +2371,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const c = reasked(c0, "approval", ev.request_id);
         // chat.open replays asks that are still waiting; the card is already there.
         if (c.items.some((i) => i.kind === "approval" && i.request_id === ev.request_id)) return c;
-        const base = patchTurn(c, (t) => ({ ...t, status: tr("live.waitApproval"), toolStatus: false }));
+        const base = patchTurn(c, (t) => ({ ...t, ...waitingStatus("approval") }));
         const item: ApprovalItem = {
           kind: "approval",
           ...(ev.receipt_key ? { receiptKey: ev.receipt_key } : {}),
@@ -2349,7 +2399,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // A question asked again after an outage keeps the context it had (its old row went with its old card).
         const before = c === c0 ? undefined : c0.items.find((i) => i.kind === "assistant" && i.id === `clarify-note-${ev.request_id}`);
         const note = c.turn?.askNote || (before?.kind === "assistant" ? before.text : "");
-        const asked = patchTurn(c, (t) => ({ ...t, status: tr("live.waitAnswer"), toolStatus: false }));
+        const asked = patchTurn(c, (t) => ({ ...t, ...waitingStatus("clarify") }));
         const qs = (ev.questions ?? []).filter((q) => q && typeof q.question === "string" && q.question.trim());
         const item: ClarifyItem = {
           kind: "clarify",
@@ -2382,7 +2432,9 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       );
     case "turn.end":
       return touchChat(state, bot, (c) => {
-        let base = c.turn ? c : { ...c, unobservedEndAt: now, earlySteps: undefined };
+        let base = c.turn ? c : { ...c, unobservedEnd: {
+          at: now, answerId: ev.outcome === "done" && !ev.quiet ? ev.answer_id : undefined,
+        }, earlySteps: undefined };
         const bgWaiting = Math.max(0, ev.bg_waiting ?? 0);
         // rule 59: a turn a background completion opened ended on Hermes' silence token (`quiet`): what it streamed was
         // that token, so nothing is kept, and its line says already reported
@@ -2753,8 +2805,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => ({ ...c, lost: a.lost })) : state;
     case "send.ok": {
       // the input id the bridge sent it with: a split task card that quotes this message names it by that id
-      const stamped = a.inputId && state.chats[a.bot]
-        ? touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, inputId: a.inputId } : i))))
+      const stamped = (a.inputId || a.admissionKey) && state.chats[a.bot]
+        ? touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, inputId: a.inputId, admissionKey: a.admissionKey } : i))))
         : state;
       // behind a turn Hermes lost: it waits in Hermes' queue (not read) until that turn is discarded
       if (a.paused && stamped.chats[a.bot])
@@ -2904,8 +2956,14 @@ function reduceAction(state: AppState, a: Action): AppState {
         },
       };
     }
-    case "ui.lang":
-      return { ...state, ui: { ...state.ui, lang: a.lang } };
+    case "ui.lang": {
+      const chats = { ...state.chats };
+      for (const [key, chat] of Object.entries(chats)) {
+        const waiting = chat.turn?.waitingFor;
+        if (waiting) chats[key] = patchTurn(chat, (t) => ({ ...t, ...waitingStatus(waiting, a.lang) }));
+      }
+      return { ...state, chats, ui: { ...state.ui, lang: a.lang } };
+    }
     case "models":
       if (state.models[a.bot] && JSON.stringify(state.models[a.bot]) === JSON.stringify(a.options)) return state;
       return { ...state, models: { ...state.models, [a.bot]: a.options } };
@@ -4210,7 +4268,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           ...(!to.session && state.ui.threadModeOff.includes(to.bot) ? { auto_thread: false } : {}),
           queued: true,
         });
-        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
         if (r?.reset || r?.rewound) held.delete(id);
         else idleLater(bot, id);
       } catch (e) {
@@ -4278,7 +4336,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(queueNow ? { queued: true } : {}),
       });
       // queued behind the running turn: it waits in Hermes' queue (not read yet) until its own turn starts
-      dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused || (queueNow && !!state.chats[key]?.turn), inputId: r?.input_id });
+      dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused || (queueNow && !!state.chats[key]?.turn), inputId: r?.input_id, admissionKey: r?.admission_key });
     } catch (e) {
       dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
     }
@@ -4476,6 +4534,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const loadChat = async (bot: string, current: () => boolean = () => true) => {
     let res: ChatOpenResult;
     const since = now();
+    const previous = state.chats[bot];
     try {
       res = await bridge.request("chat.open", { bot });
     } catch (e) {
@@ -4486,6 +4545,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (!current()) return;
     catchUpWatch(bot, res.messages);
     dispatch({ type: "chat.opened", bot, res, now: now(), since });
+    reconcileCrossedEnd(bot, undefined, previous, res);
     restoreHeldQueue(bot);
   };
   /** A bot outside the sidebar list: ask its existing Bot Chat for the prompts waiting on the person. The bridge
@@ -4757,15 +4817,32 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     (bridge.request as unknown as (op: string, p: unknown) => Promise<ThreadOps[K]["result"]>)(op, params);
   /** A tool that started while the app was away has no local start. Read its completed record once,
    *  without relisting the bot, opening other threads or turning an optional read failure into a chat error. */
-  const refreshResumed = async (bot: string, thread: string | undefined, turn: Turn) => {
+  const refreshResumed = async (bot: string, thread: string | undefined, turn: Turn | UnobservedEnd) => {
+    const key = thread ? threadKey(bot, thread) : bot;
+    const session = state.chats[key]?.sessionId;
     try {
       const res = thread
         ? await threadReq("thread.open", { bot, thread })
         : await bridge.request("chat.open", { bot, existing_only: true });
-      dispatch({ type: "chat.resumedAnswer", bot: thread ? threadKey(bot, thread) : bot, turn, messages: res.messages });
+      if (state.chats[key]?.sessionId !== session || (!thread && session && res.session_id !== session)) return;
+      dispatch({ type: "chat.resumedAnswer", bot: key, turn, messages: res.messages });
     } catch {
       // The live reply and any already confirmed work stay visible. A normal reopen can still fill the gap.
     }
+  };
+  // The gateway can finish writing an answer while its earlier running snapshot is still in flight.
+  // Wait for the read to land before asking again, so the bridge cannot coalesce the two requests.
+  const reconcileCrossedEnd = (bot: string, thread: string | undefined, previous: Chat | undefined, res: Pick<ChatOpenResult, "running" | "messages">) => {
+    const chat = state.chats[thread ? threadKey(bot, thread) : bot];
+    if (!res.running || !chat) return;
+    // A live start might also have crossed the first read. In that case the local turn
+    // already exists, but it was still missing its resumed flag at the time of completion.
+    const ended = chat.lastTurn;
+    const end = chat.unobservedEnd !== previous?.unobservedEnd ? chat.unobservedEnd :
+      !previous?.loaded && ended !== previous?.lastTurn && ended?.outcome === "done" && !ended.resumed ? ended : null;
+    if (!end?.answerId) return;
+    if (res.messages.some((m) => m.role === "assistant" && m.id === end.answerId && m.work_log)) return;
+    void refreshResumed(bot, thread, end);
   };
   const threadRoute = (bot: string, thread: string) => {
     const key = threadKey(bot, thread);
@@ -4920,10 +4997,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const loadThread = async (bot: string, thread: string, current: () => boolean = () => true) => {
     const key = threadRoute(bot, thread);
     const since = now();
+    const previous = state.chats[key];
     try {
       const res = await threadReq("thread.open", { bot, thread });
       if (!current()) return;
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since, thread: true });
+      reconcileCrossedEnd(bot, thread, previous, res);
       restoreHeldQueue(key);
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
@@ -5254,7 +5333,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           ...(state.ui.threadModeOff.includes(bot) ? { auto_thread: false } : {}),
           ...(voice ?? {}),
         });
-        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
         if (r?.reset || r?.rewound) held.delete(id);
       } catch (e) {
         dispatch({ type: "send.failed", bot, id, error: errText(e) });
@@ -5803,7 +5882,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const pick = modelWrites.get(key)?.tail;
         if (pick) await pick;
         const r = await bridge.request("chat.send", { bot, session: thread, text: wire, ...(voice ?? {}) });
-        dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+        dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
       } catch (e) {
         dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
       }
@@ -5847,7 +5926,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: t });
       try {
         const r = await bridge.request("chat.send", { bot, session, text: t });
-        dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+        dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
         return true;
       } catch (e) {
         if ((e as { code?: string })?.code === "not_found") {
@@ -5859,7 +5938,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
                 dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: t });
               }
               const r = await bridge.request("chat.send", { bot, session: fresh, text: t });
-              dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+              dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
               return true;
             } catch (retryErr) {
               dispatch({ type: "send.failed", bot: key, id, error: errText(retryErr) });

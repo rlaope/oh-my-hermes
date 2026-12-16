@@ -447,7 +447,7 @@ class BotsAndChat(BridgeCase):
             self.assertEqual(sub[0]["session_id"], MAIN_RUNTIME)
             self.assertEqual(sub[0]["text"], "hello there")
             self.assertRegex(sub[0]["input_id"], r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-            self.assertEqual(r["result"], {"input_id": sub[0]["input_id"]})
+            self.assertEqual(r["result"], {"input_id": sub[0]["input_id"], "admission_key": ob._work_hash("adm1")[:24]})
             # a client-supplied session_id is ignored, never forwarded
             r = await s.req("chat.send", bot="kami", text="again", session_id="20261108_235229_aaaf70c4")
             self.assertTrue(r["ok"])
@@ -1054,6 +1054,11 @@ class EventMapping(BridgeCase):
             self.assertEqual(starts[0]["label"], "Checking the environment with password=••••")
             self.assertNotIn("hunter2", starts[0]["label"])
             self.assertEqual(starts[0]["detail"], "# Checking the environment with password=•••• uname -a && node -v")
+            self.assertEqual(starts[0]["detail"][starts[0]["command_at"]:], "uname -a && node -v")
+            self.assertFalse(any("command_at" in start for start in starts[1:]))
+            saved = ob._work_step("t1", {"name": "terminal", "arguments": {"command": "uname"}}, {})
+            self.assertEqual(starts[0]["work_key"], saved["id"])
+            self.assertNotEqual(starts[1]["work_key"], saved["id"])
             self.assertNotIn("hunter2", json.dumps(starts))
             self.assertEqual(starts[1]["detail"], "ls -la")
             self.assertEqual(starts[4]["detail"], "env password=••••")
@@ -1861,7 +1866,7 @@ class GoalCommand(BridgeCase):
             self.assertEqual(c.find("slash.exec"), [{"session_id": MAIN_RUNTIME, "command": "goal search spacex"}])
             [sub] = c.find("prompt.submit")
             self.assertEqual((sub["session_id"], sub["text"]), (MAIN_RUNTIME, "search spacex"))  # the goal's first turn
-            self.assertEqual(r["result"], {"input_id": sub["input_id"]})
+            self.assertEqual(r["result"], {"input_id": sub["input_id"], "admission_key": ob._work_hash("adm1")[:24]})
             await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
             self.assertEqual(s.kinds(), ["turn.start", "message", "turn.end"])
             note = [e for e in s.events if e["event"] == "message"][0]

@@ -183,6 +183,40 @@ describe("bot work read back from Hermes", () => {
     expect(html).not.toContain("no output");
   });
 
+  it.each([true, false])("keeps retry verdicts and measured timing when the last attempt succeeds: %s", (last) => {
+    for (const keyed of [true, false]) {
+      const detail = "npm test";
+      let s = read([{ role: "user", id: "u", ts: 1, text: "test" }], initialState(), true);
+      s = event(s, { event: "tool.start", bot: "kami", name: "terminal", tool_id: "retry", detail,
+        ...(keyed ? { work_key: "second" } : {}) }, 21_000);
+      s = event(s, { event: "tool.end", bot: "kami", name: "terminal", tool_id: "retry", ok: last, ms: 300 }, 21_300);
+      s = event(s, { event: "message", bot: "kami", id: "answer", text: "Done" }, 22_000);
+      s = event(s, { event: "turn.end", bot: "kami", outcome: "done", answer_id: "answer" }, 23_000);
+      const row = reply("answer", 22, { steps: [
+        { id: "first", name: "terminal", detail, ok: !last },
+        { id: "second", name: "terminal", detail, ok: last },
+      ], approvals: [] });
+      const { items } = view(reduce(s, { type: "chat.resumedAnswer", bot: "kami",
+        turn: s.chats.kami.lastTurn!, messages: [row] }));
+      const log = items.find((i) => i.kind === "activity");
+      if (!log || log.kind !== "activity") throw new Error("missing activity");
+      expect(log.turn.steps.map((step) => step.ok)).toEqual([!last, last]);
+      if (keyed) expect(log.turn.steps[1]).toMatchObject({ id: "retry", startedAt: 21_000 });
+      expect(renderToStaticMarkup(<Activity item={log} bot="kami" live={false} botChat />)).toContain("1 of 2 steps failed");
+    }
+  });
+
+  it("separates a verified multiline header, keeping old or ambiguous previews intact", () => {
+    const label = "검사 🎯";
+    const prefix = "# " + label + " ";
+    const step = { id: "test", name: "terminal", detail: prefix + "printf ready", label, startedAt: 1000 };
+    const raw = (commandAt?: number) => renderToStaticMarkup(<StepRow step={{ ...step, commandAt }} live={false} now={1500}
+      disclosure={{ preview: true, detail: false, toggle: () => { throw new Error("unexpected toggle"); } }} />);
+    expect(raw(Array.from(prefix).length)).toContain('title="printf ready">printf ready</code>');
+    expect(raw()).toContain(step.detail);
+    expect(raw(2)).toContain(step.detail);
+  });
+
   it("fills gaps around observed steps and matches repeated choices by command, in the saved order", () => {
     let s = event(initialState(), { event: "turn.start", bot: "kami" }, 1000);
     s = event(s, { event: "tool.start", bot: "kami", name: "terminal", tool_id: "measured", detail: "printf b" }, 1100);

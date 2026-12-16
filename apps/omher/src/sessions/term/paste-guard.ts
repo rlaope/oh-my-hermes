@@ -2,7 +2,7 @@
 // of several lines (or one that ends in a line break) into a shell prompt runs commands the person may not have
 // read. When the program has turned on bracketed paste (DECSET 2004) it gets the text as one marked paste and runs
 // none of it by itself, so the paste goes straight through. Otherwise the terminal's pane asks first: how many
-// lines, the first few, Paste or Cancel (Enter / Esc). Settings > Terminal "Confirm multi-line paste", on by default.
+// lines, a preview that can show the whole paste, Paste or Cancel. Settings > Terminal "Confirm multi-line paste".
 //
 // Every paste path goes through here: Cmd/Ctrl+V and the Edit menu's Paste arrive as a `paste` event on xterm's
 // textarea (taken on the terminal's element, in the capture phase, ahead of xterm), and the right-click paste
@@ -10,6 +10,7 @@
 import type { Terminal } from "@xterm/xterm";
 import "./paste-guard.css";
 import { t } from "../../i18n";
+import { composing } from "../../lib/ime";
 import { readTermSettings } from "./settings";
 import { asPaste } from "../inputTrace";
 
@@ -17,6 +18,7 @@ const BREAK = /\r\n|\r|\n/;
 /** How many lines of the paste the confirm shows, and how much of each. */
 export const PREVIEW_LINES = 6;
 export const PREVIEW_COLS = 80;
+const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 
 /** Ask before sending `text`? Only when it holds a line break, the program has not turned bracketed paste on, and
  *  the setting is on. */
@@ -31,14 +33,24 @@ export function pasteLines(text: string): string[] {
   return lines;
 }
 
-/** The first lines of a paste as the confirm shows them, each cut to `PREVIEW_COLS` with an ellipsis. */
-export function previewOf(text: string): { lines: string[]; total: number } {
+/** Cut only at grapheme boundaries. On an older webview let the line wrap instead. */
+export function previewOf(text: string): { lines: string[]; total: number; clipped: boolean } {
   const all = pasteLines(text);
-  const cut = (l: string) => {
-    const s = l.replace(/\t/g, "  ");
-    return s.length > PREVIEW_COLS ? `${s.slice(0, PREVIEW_COLS - 1)}…` : s;
-  };
-  return { lines: all.slice(0, PREVIEW_LINES).map(cut), total: all.length };
+  let clipped = false;
+  const lines = all.slice(0, PREVIEW_LINES).map((line) => {
+    if (!graphemes || line.length <= PREVIEW_COLS) return line;
+    let count = 0;
+    let end = 0;
+    for (const { index } of graphemes.segment(line)) {
+      if (++count === PREVIEW_COLS) end = index;
+      if (count > PREVIEW_COLS) {
+        clipped = true;
+        return line.slice(0, end) + "…";
+      }
+    }
+    return line;
+  });
+  return { lines, total: all.length, clipped };
 }
 
 /** The program asked for bracketed paste and the terminal honours it. */
@@ -59,25 +71,25 @@ export const saidInto = (host: HTMLElement | undefined): void => void host?.disp
 function ask(term: Terminal, g: Guard, text: string): void {
   // a second paste while one is waiting replaces it
   g.open?.close();
-  const { lines, total } = previewOf(text);
+  const { lines, total, clipped } = previewOf(text);
   const el = document.createElement("div");
   el.className = "tpaste";
   el.setAttribute("role", "alertdialog");
-  el.setAttribute("aria-label", t("paste.label"));
   el.dataset.testid = "term-paste-confirm";
   const title = document.createElement("div");
   title.className = "tpaste-t";
   title.textContent = total === 1 ? t("paste.titleOne") : t("paste.title", { n: total });
   const hint = document.createElement("div");
   hint.className = "tpaste-h";
-  hint.textContent = t("paste.hint");
+  hint.textContent = t("paste.hint") + (total > 1 && /[\r\n]$/.test(text) ? " " + t("paste.trailing") : "");
+  el.setAttribute("aria-label", `${title.textContent} ${hint.textContent}`);
   const pre = document.createElement("pre");
   pre.className = "tpaste-p";
   pre.dataset.testid = "term-paste-preview";
+  pre.tabIndex = 0;
+  pre.setAttribute("role", "region");
+  pre.setAttribute("aria-label", t("paste.preview"));
   pre.textContent = lines.join("\n");
-  const more = document.createElement("div");
-  more.className = "tpaste-m";
-  if (total > lines.length) more.textContent = t("paste.more", { n: total - lines.length });
   const row = document.createElement("div");
   row.className = "tpaste-r";
   const btn = (label: string, id: string, primary: boolean) => {
@@ -92,7 +104,19 @@ function ask(term: Terminal, g: Guard, text: string): void {
   const ok = btn(t("paste.ok"), "term-paste-ok", true);
   row.append(cancel, ok);
   el.append(title, hint, pre);
-  if (more.textContent) el.append(more);
+  if (clipped || total > lines.length) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "tpaste-m";
+    more.dataset.testid = "term-paste-more";
+    more.textContent = total > lines.length ? t("paste.more", { n: total - lines.length }) : t("paste.full");
+    more.addEventListener("click", () => {
+      pre.textContent = text;
+      more.remove();
+      pre.focus();
+    });
+    el.append(more);
+  }
   el.append(row);
 
   const close = () => {
@@ -101,6 +125,7 @@ function ask(term: Terminal, g: Guard, text: string): void {
     el.remove();
   };
   const done = (send: boolean) => {
+    if (g.open?.el !== el) return;
     close();
     term.focus();
     // xterm brackets it if the program turned bracketed paste on meanwhile, and makes every line break a CR
@@ -113,14 +138,18 @@ function ask(term: Terminal, g: Guard, text: string): void {
   // the keys stay with the confirm: nothing reaches the program, the find shortcut or the app behind it
   el.addEventListener("keydown", (e) => {
     e.stopPropagation();
-    if (e.isComposing) return;
-    // Enter pastes, wherever the focus is in the confirm (Space still presses the button that has it)
-    if (e.key === "Enter") {
+    // Enter and Space use the focused button's native activation, including Cancel.
+    if (composing(e) || (e.repeat && (e.key === "Enter" || e.key === " " || e.key === "Escape"))) {
       e.preventDefault();
-      done(true);
     } else if (e.key === "Escape") {
       e.preventDefault();
       done(false);
+    } else if (e.key === "Tab") {
+      // WebKit can skip buttons in its default tab order. Keep the terminal out of the cycle.
+      e.preventDefault();
+      const stops = [pre, ...el.querySelectorAll("button")];
+      const at = stops.findIndex((item) => item === e.target);
+      stops[(at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
     }
   });
   el.addEventListener("mousedown", (e) => e.stopPropagation());

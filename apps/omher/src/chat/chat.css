@@ -378,12 +378,12 @@
 
 /* bubble styles (Settings > Appearance) */
 [data-bubbles="solid"] .msg.u .b {
-  background: var(--g-accent);
+  background: var(--accent-fill);
   border-color: transparent;
   color: var(--on-accent);
 }
 [data-bubbles="solid"] .msg.u .b code {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--accent-code);
   color: inherit;
 }
 [data-bubbles="open"] .msg.a .b {
@@ -1213,7 +1213,7 @@
   width: 30px;
   height: 30px;
   border-radius: 9999px;
-  background: var(--g-accent);
+  background: var(--accent-fill);
   color: var(--on-accent);
   display: grid;
   place-items: center;

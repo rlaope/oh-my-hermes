@@ -29,6 +29,13 @@ describe("multi-line paste guard", () => {
     expect(p.lines[1]).toHaveLength(PREVIEW_COLS);
     expect(p.lines[1].endsWith("…")).toBe(true);
     expect(p.lines[2]).toBe("echo 3");
-    expect(previewOf("a\nb")).toEqual({ lines: ["a", "b"], total: 2 });
+    expect(p.clipped).toBe(true);
+    expect(previewOf("a\nb")).toEqual({ lines: ["a", "b"], total: 2, clipped: false });
+  });
+
+  it.each(["🚀", "👩‍🏫", "한", "🇰🇷", "e\u0301"])("keeps the whole grapheme at the preview edge: %s", (glyph) => {
+    const prefix = "x".repeat(PREVIEW_COLS - 2) + glyph;
+    expect(previewOf(prefix + "yz\n").lines).toEqual([prefix + "…"]);
+    expect(previewOf(prefix + "y\n")).toEqual({ lines: [prefix + "y"], total: 1, clipped: false });
   });
 });

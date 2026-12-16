@@ -42,22 +42,21 @@ export function orderTimeline(items: TimelineItem[], botChat = true): TimelineIt
 
 /** Preserve the transcript's order, using each richer observed row at most once. A live-only
  *  step (e.g. an unrecorded tool) must survive even when the transcript window is shorter. */
-function mergeWork<T>(saved: T[], observed: T[], key: (item: T) => string, identity?: (item: T) => string | undefined): T[] {
+function mergeWork<T>(saved: T[], observed: T[], key: (item: T) => string, identity: (item: T) => string | undefined,
+  legacyMatch?: (saved: T, observed: T) => T): T[] {
   if (!observed.length) return saved;
   if (!saved.length) return observed;
   const used = new Set<T>();
   const exact = new Map<T, T>();
-  if (identity) {
-    // Reserve exact decisions first. A missing caption is normal for a denial. Two different
-    // receipt digests must never match even when their command previews happen to be identical.
-    const byId = new Map(observed.map((row) => [identity(row), row]));
-    for (const row of saved) {
-      const id = identity(row);
-      const seen = id && byId.get(id);
-      if (!seen || used.has(seen)) continue;
-      exact.set(row, seen);
-      used.add(seen);
-    }
+  // Reserve exact matches before considering previews. A retry can have an identical
+  // preview and an opposite result. Different known keys must never match.
+  const byId = new Map(observed.map((row) => [identity(row), row]));
+  for (const row of saved) {
+    const id = identity(row);
+    const seen = id && byId.get(id);
+    if (!seen || used.has(seen)) continue;
+    exact.set(row, seen);
+    used.add(seen);
   }
   const matches = new Map<string, T[]>();
   for (let i = observed.length - 1; i >= 0; i--) {
@@ -72,11 +71,11 @@ function mergeWork<T>(saved: T[], observed: T[], key: (item: T) => string, ident
     const group = matches.get(key(row));
     if (!group?.length) return row;
     let index = group.length - 1;
-    if (identity?.(row)) while (index >= 0 && identity(group[index])) index--;
+    if (identity(row)) while (index >= 0 && identity(group[index])) index--;
     if (index < 0) return row;
     const [seen] = group.splice(index, 1);
     used.add(seen);
-    return seen;
+    return legacyMatch ? legacyMatch(row, seen) : seen;
   });
   for (const row of observed) if (!used.has(row)) merged.push(row);
   return merged.length === observed.length && merged.every((row, i) => row === observed[i]) ? observed : merged;
@@ -118,7 +117,12 @@ function withSavedWork(items: TimelineItem[]): TimelineItem[] {
     const block: TimelineItem[] = [...receipts, item];
     if (seen) {
       replaced.add(seen);
-      const steps = mergeWork(log?.turn.steps ?? [], seen.turn.steps, (s) => s.name + ":" + terminalPreview(s.detail, 160));
+      const steps = mergeWork(
+        log?.turn.steps ?? [], seen.turn.steps,
+        (s) => s.name + ":" + terminalPreview(s.detail, 160), (s) => s.workKey,
+        // An older peer can lack a key. Never let an ambiguous preview erase a recorded result.
+        (saved, live) => saved.ok !== undefined && saved.ok !== live.ok ? saved : live,
+      );
       block.push(steps === seen.turn.steps ? seen : { ...seen, turn: { ...seen.turn, steps } });
     } else if (log) block.push(log);
     blocks.set(item, block);

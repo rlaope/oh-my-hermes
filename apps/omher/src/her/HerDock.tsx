@@ -4,6 +4,7 @@
 // a machine with no WebGL, leaves a quiet line in her place and the chat and the app as they were.
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Bot } from "../lib/protocol";
+import { composing } from "../lib/ime";
 import { folderKey, selectAsks, useStore, type MessageItem } from "../state/store";
 import { t } from "../i18n";
 import { ChevronDown, GearIcon } from "../ui";
@@ -542,7 +543,7 @@ function MiniChat({ bot, open }: { bot: Bot; open: boolean }) {
           }}
           onKeyDown={(e) => {
             // Enter sends; Shift+Enter breaks the line; an Enter that ends an IME composition is the IME's
-            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+            if (e.key !== "Enter" || e.shiftKey || composing(e)) return;
             e.preventDefault();
             send();
           }}

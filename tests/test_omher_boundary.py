@@ -5079,7 +5079,8 @@ class BotThreads(unittest.TestCase):
         self.assertIn('key.strip_prefix("panel-").is_some_and(|d| (1..=9).contains(&d.len()) && !d.starts_with(\'0\') && d.bytes().all(|b| b.is_ascii_digit()))', pr)
         # a gh sign-in tab never asks; a panel shell asks only with the setting on
         terms = (self.APP / "src" / "terminal" / "terms.ts").read_text(encoding="utf-8")
-        self.assertIn("gh ? host.startGhLogin(gh.host, p.term.cols, p.term.rows, onData, onExit) : host.start(want,", terms)
+        self.assertIn("const { cols, rows } = p.term;", terms)
+        self.assertIn("gh ? host.startGhLogin(gh.host, cols, rows, onData, onExit) : host.start(want, cols, rows,", terms)
         self.assertIn("const prog = readTermSettings().programResume ? restored : undefined;", terms)
         rs = (self.APP / "src-tauri" / "src" / "sessions.rs").read_text(encoding="utf-8")
         self.assertIn("pub fn shells_available<E, X>(env: &E, etc_shells: &str, is_program: X, os: Os) -> Vec<ShellEntry>", rs)
@@ -9873,6 +9874,16 @@ class WorkLogHistoryIsRule101(unittest.TestCase):
             body = ast.unparse(fns[name])
             for forbidden in ("approval.respond", "prompt.submit", "_call(", "request_id", "execution_generation"):
                 self.assertNotIn(forbidden, body)
+
+    def test_reconciliation_keys_are_opaque_and_read_only(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        _, _, fns = _bridge_ast()
+        for field in ("admission_key", "work_key", "command_at"):
+            self.assertIn(f"`{field}`", doc)
+        for name, value in (("_admission_key", "aid"), ("_work_step", "cid"), ("_main_event", "tool_id")):
+            self.assertIn(f"_work_hash({value})[:24]", ast.unparse(fns[name]))
+        self.assertIn("_admission_key(aid)", ast.unparse(fns["op_chat_send"]))
+        self.assertIn("Enter and Space activate the focused button. Cancel and Escape send nothing.", doc)
 
     def test_live_progress_never_replays_an_action_or_an_approval(self) -> None:
         _, _, fns = _bridge_ast()

@@ -147,3 +147,35 @@ export function sizeSender(send: () => void, hold: ResizeHold = resizeHold, sett
     cancel,
   };
 }
+
+/** The bottom panel may finish fitting while the shell is still starting. Keep that size even
+ *  after the settle timer fires, then reconcile it with the dimensions used to start the shell. */
+export function panelSizeSender(send: (cols: number, rows: number) => void, hold: ResizeHold = resizeHold, timers: Timers = realTimers) {
+  type Size = { cols: number; rows: number };
+  let wanted: Size | undefined;
+  let told: Size | undefined;
+  const deliver = () => {
+    if (!told || !wanted || (told.cols === wanted.cols && told.rows === wanted.rows)) return;
+    told = wanted;
+    send(told.cols, told.rows);
+  };
+  const size = sizeSender(deliver, hold, RESIZE_SETTLE_MS, timers);
+  return {
+    resized(cols: number, rows: number) {
+      wanted = { cols, rows };
+      size.changed();
+    },
+    started(cols: number, rows: number) {
+      told = { cols, rows };
+      if (!wanted) return;
+      if (hold.held()) size.changed();
+      else if (!size.pending()) deliver();
+    },
+    flush: size.flush,
+    pending: size.pending,
+    cancel() {
+      size.cancel();
+      wanted = undefined;
+    },
+  };
+}

@@ -161,7 +161,7 @@ Protocol version 1: 152 ops, 58 events. `?` marks an optional param. Types are T
 | `chat.interrupt` | `bot`, `session?` | `Record<string, never>` |
 | `chat.open` | `bot`, `existing_only?` | `ChatOpenResult` |
 | `chat.reset` | `bot`, `session?` | `{ session_id: string; target_session_id: string; previous_target_session_id: string }` |
-| `chat.send` | `bot`, `text`, `session?`, `reply_to?`, `queued?`, `attachment_ids?`, `voice_turn?`, `surface?`, `voice_context?`, `interrupted?`, `auto_thread?` | `{ input_id: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }` |
+| `chat.send` | `bot`, `text`, `session?`, `reply_to?`, `queued?`, `attachment_ids?`, `voice_turn?`, `surface?`, `voice_context?`, `interrupted?`, `auto_thread?` | `{ input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }` |
 | `chat.set_model` | `bot`, `model?`, `provider?`, `reasoning?`, `session?` | `ModelCurrent & { reasoning_levels?: string[] }` |
 | `chat.steer` | `bot`, `text`, `session?`, `auto_thread?` | `{ status: "queued" \| "rejected" \| "uncertain" }` |
 | `clarify.respond` | `bot`, `request_id`, `answer?`, `answers?`, `session?` | `Record<string, never>` |
@@ -323,7 +323,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `tool.diff` | `tool_id`, `files` |
 | `tool.end` | `tool_id`, `name`, `ok`, `ms`, `error?`, `error_cut?` |
 | `tool.shot` | `tool_id`, `mime`, `data_base64` |
-| `tool.start` | `tool_id`, `name`, `detail`, `dag?`, `action?`, `label?`, `bot_ask?` |
+| `tool.start` | `tool_id`, `work_key?`, `command_at?`, `name`, `detail`, `dag?`, `action?`, `label?`, `bot_ask?` |
 | `turn.end` | `outcome`, `answer_id?`, `error?`, `quiet?`, `suggestion?`, `bg_waiting?` |
 | `turn.start` | none |
 | `voice.stt.error` | `stream_id`, `message` |

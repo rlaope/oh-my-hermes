@@ -24,6 +24,8 @@ type Opts = {
 type Held = {
   running: boolean;
   messages: Msg[];
+  /** Inject events after the bridge has taken the history snapshot but before it hands it back. */
+  beforeReply?: () => void;
   active_work?: WorkLog;
   active_label?: string;
   unavailable?: boolean;
@@ -77,7 +79,9 @@ function fixture(o: Opts = {}) {
       if (op === "chat.open") {
         if (hermes[B].unavailable) throw { code: "gateway_error", message: "history unavailable" };
         replay(B);
-        return { session_id: "s-kami", messages: hermes[B].messages, running: hermes[B].running, active_work: hermes[B].active_work, active_label: hermes[B].active_label, lost: hermes[B].lost ?? [], model: "m", provider: "p", reasoning: "high" };
+        const h = hermes[B];
+        h.beforeReply?.();
+        return { session_id: "s-kami", messages: h.messages, running: h.running, active_work: h.active_work, active_label: h.active_label, lost: h.lost ?? [], model: "m", provider: "p", reasoning: "high" };
       }
       if (op === "thread.list") {
         await new Promise((r) => setTimeout(r, 20)); // Hermes' session.list takes a moment
@@ -97,6 +101,7 @@ function fixture(o: Opts = {}) {
         opens.now -= 1;
         replay(B, t);
         const h = hermes[t];
+        h.beforeReply?.();
         return { thread: t, session_id: t, title: "Build", cwd: "/w", messages: h.messages, running: h.running, active_work: h.active_work, active_label: h.active_label, lost: h.lost ?? [], model: "m", provider: "p", reasoning: "" };
       }
       if (op === "chat.send") {
@@ -138,6 +143,59 @@ const reply: Msg = {
     approvals: [{ choice: "once", command: "printf ready", receipt_key: "prior" }],
   },
 };
+
+const user: Msg = { id: "1", role: "user", text: "Check output", ts: 20 };
+for (const thread of [false, true]) for (const before of [true, false]) for (const message of [false, true]) {
+  it(`${thread ? "thread" : "main"} completion ${before ? "before" : "after"} open, message=${message}, reconciles only the saved final id`, async () => {
+    const f = fixture(thread ? { thread: { running: true, needs: false } } : {});
+    const name = thread ? "th1" : "kami";
+    const where = { bot: "kami", ...(thread ? { session: name } : {}) };
+    const finish = () => {
+      f.hermes[name] = { running: false, messages: [user, reply, { ...reply, id: "other", text: "Another reply" }] };
+      if (message) f.event({ ...where, event: "message", id: reply.id, text: reply.text });
+      f.event({ ...where, event: "turn.end", outcome: "done", answer_id: reply.id });
+    };
+    f.hermes[name] = { running: true, messages: [user], beforeReply: before ? finish : undefined };
+    await f.store.actions.init();
+    if (thread) await f.store.actions.openThread("kami", name);
+    if (!before) finish();
+    await settle(20);
+    const chat = f.store.getState().chats[thread ? TH : name];
+    expect(chat.turn).toBeNull();
+    expect(chat.messages.map((m) => m.id)).toEqual(["1", "9"]);
+    const view = foldApprovalReceipts(orderTimeline(chat.items));
+    expect(view.items.filter((i) => i.kind === "activity")).toMatchObject([{ turn: { steps: [{ id: "seen" }, { id: "missed" }] } }]);
+    expect([...view.receipts.values()].flat()).toMatchObject([{ resolved: "once", command: "printf ready" }]);
+    expect(selectAsks(f.store.getState())).toEqual([]);
+    const reads = f.calls.filter((c) => c.op === (thread ? "thread.open" : "chat.open"));
+    expect(reads).toHaveLength(2);
+    expect(reads.at(-1)?.params).toEqual(thread ? { bot: "kami", thread: name } : { bot: "kami", existing_only: true });
+    expect(f.calls.filter((c) => c.op === "approval.respond" || c.op === "chat.send")).toHaveLength(0);
+  });
+}
+
+it("a reset during the cold reconciliation invalidates the old answer and its work", async () => {
+  const f = fixture();
+  f.hermes.kami = { running: true, messages: [user], beforeReply: () => {
+    f.hermes.kami = { running: false, messages: [user, reply], beforeReply: () => {
+      f.event({ bot: "kami", event: "chat.reset", target_session_id: "next" });
+    } };
+    f.event({ bot: "kami", event: "turn.end", outcome: "done", answer_id: reply.id });
+  } };
+  await f.store.actions.init();
+  expect(f.calls.filter((c) => c.op === "chat.open")).toHaveLength(2);
+  expect(f.store.getState().chats.kami.messages).toEqual([]);
+});
+
+it("an interrupted cold turn does not ask for a final record or restart the turn", async () => {
+  const f = fixture();
+  f.hermes.kami = { running: true, messages: [user], beforeReply: () => {
+    f.event({ bot: "kami", event: "turn.end", outcome: "interrupted" });
+  } };
+  await f.store.actions.init();
+  expect(f.calls.filter((c) => c.op === "chat.open")).toHaveLength(1);
+  expect(f.store.getState().chats.kami.turn).toBeNull();
+});
 
 it("a resumed thread keeps confirmed work and reads just its own final log without disturbing a newer turn", async () => {
   const f = fixture({ thread: { running: true, needs: false }, openMs: 10, threads: 2 });

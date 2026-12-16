@@ -190,7 +190,18 @@ export function StepRow({
   const dropped = failed && !error && !!step.errorDropped;
   // a labelled command: the label is the title, the command itself is what the row opens to
   const labelled = !!step.label && step.name === "terminal" && !grouped;
-  const command = labelled && step.detail ? step.detail : null;
+  // Only a bridge that saw the original newline can distinguish a header from a
+  // one-line comment. Never strip text based on the label alone or an unchecked offset.
+  let preview = step.detail;
+  if (step.name === "terminal" && step.label && step.commandAt && Number.isInteger(step.commandAt)) {
+    const chars = Array.from(preview);
+    const at = step.commandAt;
+    if (at > 0 && at < chars.length && chars[at - 1] === " " && chars[0] === "#" &&
+        chars.slice(0, at).join("").replace(/^#+/, "").trim() === step.label) {
+      preview = chars.slice(at).join("");
+    }
+  }
+  const command = labelled && preview ? preview : null;
   const why = failed && !dropped && !step.untimed ? (error ? whyLine(error) : "") || tr("act.noOutput") : null;
   const hasDetail = !!diff || !!io || !!error || dropped;
   const opens = hasDetail || !!command;
@@ -242,8 +253,8 @@ export function StepRow({
           ? stopped && <span className="v prose">{step.label}</span>
           : step.detail &&
         (isCode(step.name) ? (
-          <code className="v" data-testid={grouped && step.label ? "activity-step-raw" : undefined} title={step.detail}>
-            {step.detail}
+          <code className="v" data-testid={grouped && step.label ? "activity-step-raw" : undefined} title={preview}>
+            {preview}
           </code>
         ) : (
           <span className="v prose" title={step.detail}>
@@ -474,7 +485,7 @@ export default function Activity({ bot, item, live, botChat, approvalAdjacent, r
   const word = waiting
     ? tr(waiting === "approval" ? "live.waitApproval" : "live.waitAnswer")
     : action === WORKING ? tr("ui.working") : action === THINKING ? tr("row.thinking") : action;
-  const recent = botChat && live && !waiting ? recentActions(t.steps, word, showAgents ? 1 : 2) : [];
+  const recent = botChat && live && !waiting && !open ? recentActions(t.steps, word, showAgents ? 1 : 2) : [];
   const scan = botChat && live && !waiting && !isStalled(chat, now) && !parseOmhRecallStatus(word);
   const tip = live && !waiting && !(t.toolStatus && last?.endedAt !== undefined) ? shownLabel(liveLabel(t)) : null;
   const title = state === "done" && !warn ? completedAction(t.steps) : null;

@@ -199,8 +199,11 @@ test("the live trail is bounded, stable on expansion and still under reduced mot
   const y = (await title.boundingBox())!.y;
   await title.click();
   await expect(act.getByTestId("activity-details")).toContainText("private-argument");
+  await expect(act.getByTestId("activity-recent")).toHaveCount(0);
   await expect.poll(async () => Math.abs((await title.boundingBox())!.y - y)).toBeLessThanOrEqual(2);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(act.locator(".act-scan")).toHaveCSS("animation-name", "none");
   await expect(title).toContainText("Checking the layout");
+  await title.click();
+  await expect(act.getByTestId("activity-recent")).toHaveText(["Read files", "Edit files"]);
 });

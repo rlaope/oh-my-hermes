@@ -11527,6 +11527,19 @@ def _terminal_preview(value, n: int) -> str:
     return _one_line(mask_secrets(_platform_text(value, len(value))), n)
 
 
+def _labelled_command(command: str, label: str, detail: str) -> dict:
+    """Mark the first real line break only when masking preserved the whole comment.
+
+    Keep the preview byte-for-byte compatible with existing receipt hashes. An older
+    client can still show it intact. No part of a raw command travels separately.
+    """
+    first = command.lstrip().splitlines()[0]
+    prefix = _terminal_preview(first, TOOL_DETAIL_MAX) + " "
+    if detail.startswith(prefix) and len(prefix) < len(detail) and not label.endswith("…"):
+        return {"label": label, "command_at": len(prefix)}
+    return {"label": label}
+
+
 def tool_detail(tool: str, args: dict, context: str, n: int = TOOL_DETAIL_MAX) -> str:
     """One readable line for a tool call: the masked command preview / path / query when the args carry it.
     For computer_use only the app (computer_step), never what it types nor Hermes' preview; for a browser tool
@@ -12820,7 +12833,7 @@ def _work_step(cid: str, fn: dict, result: dict) -> dict | None:
         return None
     args = _work_object(fn.get("arguments"))
     # Even a stored call's id is opaque. Only a stable, bounded key for the disclosure leaves the bridge.
-    step = {"id": hashlib.sha256(cid.encode("utf-8", "replace")).hexdigest()[:24], "name": tool, "detail": ""}
+    step = {"id": _work_hash(cid)[:24], "name": tool, "detail": ""}
     if tool == COMPUTER_TOOL:
         if isinstance(args.get("action"), str):
             action, app = computer_step(args)
@@ -12835,9 +12848,9 @@ def _work_step(cid: str, fn: dict, result: dict) -> dict | None:
         # Clean and mask before clipping even when a token crosses the preview boundary.
         detail = tool_detail(tool, args, "", WORK_LOG_JSON)
         step["detail"] = _terminal_preview(detail, TOOL_DETAIL_MAX)
-        if tool == "terminal" and (label := browser_label(args.get("command"))):
-            step["label"] = _ns_unimage(label)
     step["detail"] = _ns_unimage(step["detail"])
+    if tool == "terminal" and (label := browser_label(args.get("command"))):
+        step.update(_labelled_command(args["command"], _ns_unimage(label), step["detail"]))
     if type(result.get("is_error")) is bool:
         step["ok"] = not result["is_error"]
     elif tool == "terminal":
@@ -13051,6 +13064,8 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
         if watch and row["role"] == "assistant":
             m["watch"], watch = watch, None
         if work_receipts is not None:
+            if m["role"] == "user":
+                m.update(_admission_key(row.get("message_id") or row.get("platform_message_id")))
             work_rows.append((i, m))  # Same message window as _open_window, with each original transcript index.
         out.append(m)
     window = _open_window(out)
@@ -13154,7 +13169,7 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
         elif (status == "started" and (text or files) and not name and not _machine_input(row)
               and _started_unsaved(snap, row, text)):
             keep.add(aid)
-            m = {"id": f"s-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now)}
+            m = {"id": f"s-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now), **_admission_key(aid)}
             if reply:
                 m["reply_to"] = reply
             if files:
@@ -13162,7 +13177,8 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
             queued.append(m)
         elif status == "queued" and not row.get("steering") and (text or files) and not name and not _machine_input(row):
             keep.add(aid)
-            m = {"id": f"q-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now), "queued": True}
+            m = {"id": f"q-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now), "queued": True,
+                 **_admission_key(aid)}
             if reply:
                 m["reply_to"] = reply
             if files:
@@ -14164,6 +14180,11 @@ _WORK_TOOL = re.compile(r"<([A-Za-z_][A-Za-z0-9_-]{0,63})> \(plugin approval rul
 
 def _work_hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _admission_key(aid) -> dict:
+    """Join a send to its own queue and transcript rows, without disclosing stored identifiers."""
+    return {"admission_key": _work_hash(aid)[:24]} if isinstance(aid, str) and 0 < len(aid) <= 512 else {}
 
 
 def _work_receipt(profile, stored, admission, pid, command) -> dict | None:
@@ -15643,6 +15664,9 @@ class Bridge:
             context = p.get("context") if isinstance(p.get("context"), str) else ""
             args = p.get("args") if isinstance(p.get("args"), dict) else {}
             extra = {}
+            detail = tool_detail(tool, args, context)
+            if tool_id and len(tool_id) <= 512 and (chat is None or chat.kind == "thread"):
+                extra["work_key"] = _work_hash(tool_id)[:24]
             if tool == "delegate_task":
                 parts = dag_parts(args)
                 if parts:
@@ -15654,7 +15678,7 @@ class Bridge:
             elif tool == "terminal" and (label := browser_label(args.get("command"))):
                 # the step's title: the `# comment` the command starts with, by browser_exec's own label rule (one line,
                 # masked, at most 60 characters); its detail is a separate masked preview
-                extra["label"] = label
+                extra.update(_labelled_command(args["command"], label, detail))
             elif tool == BOT_TOOL:  # rule 59: whom it is to and what it says, no other argument
                 ask = bot_ask(args, await asyncio.to_thread(self._bot_names))
                 if ask:
@@ -15662,7 +15686,7 @@ class Bridge:
                     t.carded[tool_id] = None
                     while len(t.carded) > BOT_ACKED_MAX:
                         t.carded.pop(next(iter(t.carded)))
-            await out("tool.start", tool_id=tool_id, name=tool, detail=tool_detail(tool, args, context), **extra)
+            await out("tool.start", tool_id=tool_id, name=tool, detail=detail, **extra)
             if tool in ("skill_view", "skill_use"):
                 args = p.get("args") if isinstance(p.get("args"), dict) else {}
                 skill = str(args.get("name") or context).strip()
@@ -16390,6 +16414,7 @@ class Bridge:
         if kick is not None:  # /goal ran through slash.exec: what goes now is the goal's first turn, if it has one
             text = kick
         attachments = _take_staged_attachments(conn, main, attachment_ids)
+        aid = None
         if text:
             # the person's send waits for the turn that answers it (`_split_start`); listed before the submit, since
             # the turn's start can beat its reply
@@ -16431,7 +16456,7 @@ class Bridge:
             await self._name_thread(conn, chat, p["text"])
         # behind a turn Hermes lost in a restart: Hermes keeps it in its queue and runs it only after that turn is
         # discarded (chat.discard), so the page shows it waiting, not read
-        return {"input_id": input_id, **({"paused": True} if (chat or conn).lost_turns else {})}
+        return {"input_id": input_id, **_admission_key(aid), **({"paused": True} if (chat or conn).lost_turns else {})}
 
     async def op_chat_command(self, p) -> dict:
         """A read command typed while the chat's turn runs (``RUN_NOW_COMMANDS``: ``/usage``, ``/status``), run at once
@@ -21937,8 +21962,13 @@ class Bridge:
             # An older bridge can send unmasked previews. Pass only the terminal step's display fields.
             fields = {k: v for k, v in fields.items() if k in ("session", "tool_id", "name")}
             fields["detail"] = _terminal_preview(f.get("detail"), TOOL_DETAIL_MAX)
+            if isinstance(f.get("work_key"), str) and re.fullmatch(r"[0-9a-f]{24}", f["work_key"]):
+                fields["work_key"] = f["work_key"]
             if label := _terminal_preview(f.get("label"), BROWSER_LABEL_MAX):
                 fields["label"] = label
+                offset = f.get("command_at")
+                if type(offset) is int and 0 < offset < len(fields["detail"]) and fields["detail"] == f.get("detail"):
+                    fields["command_at"] = offset
         elif event == "subagent" and fields.get("tool") == "terminal" and "step" in fields:
             fields["step"] = _terminal_preview(fields["step"], SUBAGENT_STEP)
         elif event == "tool.end":  # rule 57: a failed step's error text, clipped and masked again here
