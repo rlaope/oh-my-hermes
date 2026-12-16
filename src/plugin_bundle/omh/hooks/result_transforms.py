@@ -121,9 +121,10 @@ def transform_tool_result(**kwargs: Any) -> str | None:
     """Return the transformed result string, or ``None`` to leave it alone."""
     session_id = str(kwargs.get("session_id", "") or "")
     local = is_local_session_active(session_id)
+    hint = None
     if local:
         # Long-horizon guard state reads the host's own result, before any pass rewrites it.
-        local_session_status.record_tool(**kwargs)
+        hint = local_session_status.record_tool(**kwargs)
         raw_result = kwargs.get("result")
         record_local_tool_outcome(
             session_id,
@@ -137,6 +138,8 @@ def transform_tool_result(**kwargs: Any) -> str | None:
         return out
     # Last: the recovery appendix is plain text after the host JSON, so every JSON-parsing pass runs first.
     final = out if out is not None else kwargs.get("result")
+    if hint and isinstance(final, str):
+        return f"{final}\n\nOMH edit check: {hint}"
     recovered_patch = augment_patch_failure(
         session_id,
         str(kwargs.get("tool_name") or ""),

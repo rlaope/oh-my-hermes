@@ -166,8 +166,9 @@ def inspect_regression(session_id: str, root: str | None) -> tuple[tuple[str, ..
             if dropped := _removed_factor(before, after):
                 line, table = dropped
                 notes.setdefault("lookup_factor_removed", f"{path}:{line} dropped a scaling lookup. "
-                                 f"Preserve the original calculation for other inputs. Check the individual "
-                                 f"factors at original line {table} and rerun existing tests.")
+                                 f"Keep the original lookup for other inputs. For a single wrong conversion, "
+                                 f"derive the affected factor from the expected result and input. Edit that "
+                                 f"entry at original line {table} and test both old and new cases.")
             if classes := _dataclasses(after):
                 module = path.removeprefix("src/").removesuffix(".py").replace("/", ".")
                 counts = _binding_counts(after)
@@ -181,6 +182,7 @@ def inspect_regression(session_id: str, root: str | None) -> tuple[tuple[str, ..
     for path, tree, types in tests:
         if line := _copied_result_type(tree, types, returns):
             notes["duplicate_test_dataclass"] = (f"{path}:{line} compares different dataclass types. "
-                                                "Import the implementation's class or compare fields instead.")
+                                                "Remove the duplicate test class. Import the implementation's class "
+                                                "alongside the function or compare fields instead.")
             break
     return tuple(notes), " ".join(notes.values())

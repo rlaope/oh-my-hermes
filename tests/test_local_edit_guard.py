@@ -1,0 +1,174 @@
+"""Local file-tool proposals and observed results through the registered plugin."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from _local_package import load_local_package
+from _platform_support import requires_secure_dir_io, requires_symlinks
+from test_local_session_status import _Host
+
+load_local_package()
+
+from omh.plugin_bundle.omh import consistency_trigger, local_session_status, register  # noqa: E402
+
+_REPORT = "Return JSON with changed_paths. Write JSON to report.json."
+_RENAME = "Rename cost to price. Preserve comments and string literals."
+_SOURCE = '# cost\nmsg = "cost"\nvalue = cost()\n'
+_CHANGED = _SOURCE.replace("cost", "price")
+
+
+@requires_secure_dir_io
+class LocalEditGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home = self.root / "hermes"
+        self.home.mkdir()
+        (self.home / "config.yaml").write_text("model:\n  provider: ollama\n", encoding="utf-8")
+        self.enterContext(patch.dict(os.environ, {
+            "HERMES_HOME": str(self.home), "OMH_HOME": str(self.root / "omh"),
+            "OMH_LOCAL_MIDDLEWARE": "auto", "OMH_LOCAL_PROFILE": "auto",
+            "TERMINAL_CWD": str(self.root),
+        }))
+        self.backend = SimpleNamespace(
+            _resolve_base_dir=lambda task, container_paths: self.root,
+            _terminal_env_type_for_task=lambda task: "local", _uses_container_paths=lambda task: False,
+        )
+        self.enterContext(patch.dict(sys.modules, {"tools.file_tools_paths": self.backend}))
+        self.enterContext(patch.object(consistency_trigger, "_workspace_root", return_value=str(self.root)))
+        self.host = _Host()
+        register(self.host)
+        self.ids = {"session_id": "local-guard", "turn_id": "edit", "task_id": "guard"}
+        self.addCleanup(self.host.hooks["on_session_finalize"], **self.ids)
+        self.addCleanup(consistency_trigger.discard_snapshots, self.ids["session_id"])
+        (self.root / "fees.py").write_text(_SOURCE, encoding="utf-8")
+
+    def start(self, text, *, provider="ollama", **options):
+        self.host.hooks["pre_llm_call"](**self.ids, user_message=text, **{"platform": "cli", **options})
+        self.host.middleware["llm_request"](
+            **self.ids, request={"model": "x", "messages": []}, model="x", provider=provider,
+        )
+
+    def propose(self, name, args, **options):
+        return self.host.middleware["tool_request"](tool_name=name, args=args, **{**self.ids, **options})
+
+    def write(self, path, content):
+        args = {"path": path, "content": content}
+        proposal = self.propose("write_file", args)
+        effective = proposal["args"] if proposal else args
+        self.assertEqual(args["content"], content)
+        self.assertEqual(effective["path"], path)
+        consistency_trigger.snapshot_before_edit({**self.ids, "tool_name": "write_file"}, effective)
+        size = (self.root / path).write_bytes(effective["content"].encode())
+        hint = self.host.hooks["transform_tool_result"](
+            **self.ids, tool_name="write_file", args=effective, result=json.dumps({"bytes_written": size}), status="ok",
+        )
+        return hint or ""
+
+    def stop(self, files):
+        return local_session_status.first_stop_note(self.ids["session_id"], files, str(self.root), "Done.")
+
+    def test_rename_repair_precedes_approval_and_does_not_write(self):
+        self.start(_RENAME)
+        proposed = self.propose("patch", {"file_path": "fees.py", "old_str": _SOURCE, "new_str": _CHANGED})
+        self.assertIn("preserve_python_text", proposed["reason"])
+        self.assertEqual(proposed["args"], {
+            "path": "fees.py", "old_string": _SOURCE, "new_string": _SOURCE.replace("cost()", "price()"),
+        })
+        self.assertEqual((self.root / "fees.py").read_bytes(), _SOURCE.encode())
+        self.assertEqual(self.stop(["fees.py"]), "")
+
+    def test_no_repair_for_other_turn_profile_or_child(self):
+        args = {"path": "fees.py", "content": _CHANGED}
+        self.start(_RENAME)
+        for option in [{"turn_id": "other"}, {"hermes_home": str(self.root / "another")}, {"session_id": "unknown"}]:
+            self.assertIsNone(self.propose("write_file", args, **option))
+        for option in [{"platform": "subagent"}, {"parent_session_id": "parent"}, {"provider": "openai"}]:
+            self.start(_RENAME, **option)
+            self.assertIsNone(self.propose("write_file", args))
+        self.start("Rename cost to price.")
+        self.assertIsNone(self.propose("write_file", args))
+        self.start(_RENAME)
+        self.host.hooks["on_session_reset"](**self.ids)
+        self.assertIsNone(self.propose("write_file", args))
+
+    def test_host_must_confirm_a_local_filesystem_before_any_repair(self):
+        args = {"path": "fees.py", "content": _CHANGED}
+        self.start(_RENAME + " " + _REPORT)
+        for name in ("ssh", "device", "docker", "unknown"):
+            self.backend._terminal_env_type_for_task = lambda task: name
+            self.assertIsNone(self.propose("write_file", args))
+        self.backend._terminal_env_type_for_task = lambda task: "local"
+        self.backend._uses_container_paths = lambda task: True
+        self.assertIsNone(self.propose("write_file", args))
+        with patch.dict(sys.modules, {"tools.file_tools_paths": None}):
+            self.assertIsNone(self.propose("write_file", args))
+
+    def test_repair_requires_confirmed_observation_and_known_claims(self):
+        self.start(_REPORT)
+        raw = {"path": "report.json", "content": '{"changed_paths":[]}'}
+        self.assertIsNone(self.propose("write_file", raw))
+        self.host.hooks["transform_tool_result"](
+            **self.ids, tool_name="write_file", args=raw, result='{"error":"denied"}', status="error",
+        )
+        self.write("fees.py", _CHANGED)
+        untracked = '{"changed_paths":["external.py"]}'
+        self.write("report.json", untracked)
+        self.assertEqual((self.root / "report.json").read_text(), untracked)
+        self.assertIn("changed_paths", self.stop(["fees.py", "report.json"]))
+
+    def test_later_restoration_invalidates_the_report_and_correction_excludes_the_file(self):
+        self.start(_REPORT)
+        self.write("fees.py", _CHANGED)
+        self.write("other.py", "")
+        self.write("report.json", '{"changed_paths":["fees.py","other.py"]}')
+        paths = ["report.json", "other.py", "fees.py"]
+        self.assertEqual(self.stop(paths), "")
+        consistency_trigger.discard_snapshots(self.ids["session_id"])
+        hint = self.write("fees.py", _SOURCE)
+        self.assertIn("stale", hint)
+        self.write("report.json", '{"note":"ok", "changed_paths":["fees.py", "other.py"]}')
+        self.assertEqual((self.root / "report.json").read_text(), '{"note":"ok", "changed_paths":["other.py"]}')
+        status = local_session_status.snapshot(**self.ids)["first_stop_check"]
+        self.assertEqual(status, {"observed_path_count": 3, "findings": [], "edited_since": True})
+
+    def test_restored_test_does_not_satisfy_request_and_restored_writes_still_count_for_scope(self):
+        self.start("Add a regression test. Only edit `fees.py`. " + _REPORT)
+        (self.root / "test_fees.py").write_bytes(b"")
+        self.write("test_fees.py", "def test_cost(): assert price() == 2\n")
+        self.write("test_fees.py", "")
+        self.write("report.json", '{"changed_paths":["test_fees.py"]}')
+        self.assertEqual(json.loads((self.root / "report.json").read_text()), {"changed_paths": []})
+        self.stop(["test_fees.py", "report.json"])
+        status = local_session_status.snapshot(**self.ids)["first_stop_check"]
+        self.assertCountEqual(status["findings"], ["outside_requested_paths", "regression_test_edit_missing"])
+
+    def test_other_mutators_disable_automatic_inventory_repair(self):
+        for name, args in [("terminal", {"command": "build"}), ("other_tool", {}), ("patch", {"patch": "unknown"})]:
+            self.start(_REPORT)
+            self.write("fees.py", _CHANGED)
+            self.propose(name, args)
+            self.assertIsNone(self.propose("write_file", {"path": "report.json", "content": '{"changed_paths":[]}'}))
+
+    @requires_symlinks
+    def test_unsafe_report_target_is_never_repaired(self):
+        self.start(_REPORT)
+        self.write("fees.py", _CHANGED)
+        (self.root / "report.json").symlink_to(self.root / "fees.py")
+        self.assertIsNone(self.propose("write_file", {"path": "report.json", "content": '{"changed_paths":[]}'}))
+
+    def test_warns_once_per_regression_risk_after_observed_write(self):
+        old = "rates = {1: 3, 2: 9}\ndef cost(q, unit): return q * rates[unit]\n"
+        (self.root / "fees.py").write_text(old)
+        self.start("Add regression tests.")
+        changed = old.replace(" * rates[unit]", "")
+        self.assertIn("scaling lookup", self.write("fees.py", changed))
+        self.assertNotIn("scaling lookup", self.write("fees.py", changed + "\n"))
+        self.assertIn("scaling lookup", self.stop(["fees.py"]))

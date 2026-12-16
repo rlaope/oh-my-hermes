@@ -115,7 +115,7 @@ _NOTES = {
 
 def inspect_scope(
     spec: Scope, session_id: str, changed_paths: object, *, deliverable: str | None = None,
-    locations: list[str] | None = None,
+    locations: list[str] | None = None, net_paths: object = None,
 ) -> tuple[str, ...]:
     """Compare only the host's observed edits. Never expand the user's file list into reads."""
     root = consistency_trigger.turn_root(session_id)
@@ -130,8 +130,11 @@ def inspect_scope(
     issues = set()
     if spec.only_paths and not paths.issubset(spec.only_paths):
         issues.add("outside_requested_paths")
+    # A restored test is not a new regression case. The allowed-file check
+    # above still counts all observed edits, including restored ones.
+    retained = paths.intersection(net_paths) if isinstance(net_paths, frozenset) else paths
     if spec.add_regression and not any(_is_test_file(p, None) or ".test." in p or ".spec." in p
-                                       or p.endswith("_test.go") for p in paths):
+                                       or p.endswith("_test.go") for p in retained):
         issues.add("regression_test_edit_missing")
     if spec.keep_comments or spec.keep_strings:
         snapshots = consistency_trigger.turn_snapshots(session_id)

@@ -1,0 +1,140 @@
+"""Narrow repairs to a local model's proposed arguments, before host approval.
+
+This module never writes a file. A later tool result, not a proposal, supplies
+the evidence of a write. Each guard is bound to one interactive turn.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from typing import Any
+
+from . import local_deliverable, local_preservation, local_regression
+from .local_change_scope import Scope
+from .local_inventory import NetInventory, repair_report
+
+_READ_ONLY = frozenset({"read_file", "search_files", "lsp_definition", "lsp_references",
+                        "lsp_diagnostics", "omh_status", "web_search", "web_extract"})
+
+
+def _root(context: dict[str, Any]) -> str:
+    """A local model can be editing a different machine's files."""
+    try:
+        from tools.file_tools_paths import _resolve_base_dir, _terminal_env_type_for_task, _uses_container_paths
+
+        task = str(context.get("task_id") or "default")
+        if _terminal_env_type_for_task(task) != "local" or _uses_container_paths(task):
+            raise ValueError("non-local workspace")
+        root = os.fspath(_resolve_base_dir(task, container_paths=False))
+    except (ImportError, AttributeError, TypeError, RuntimeError) as exc:
+        raise ValueError("workspace not confirmed") from exc
+    if not isinstance(root, str) or not os.path.isabs(root):
+        raise ValueError("invalid workspace")
+    return root
+
+
+class EditGuard:
+    def __init__(self, text: str, limits: Scope | None, report: local_deliverable.Deliverable | None,
+                 turn_id: str) -> None:
+        self.turn_id = turn_id
+        self.limits = limits
+        self.rename = (local_preservation.parse_rename(text)
+                       if limits and (limits.keep_comments or limits.keep_strings) else None)
+        self.comments, self.strings = local_preservation.preservation_flags(text) if self.rename else (False, False)
+        self.report = report if report and report.changed_paths else None
+        self.inventory = NetInventory() if self.report or (limits and limits.add_regression) else None
+        self._reported = False
+        self._warnings: set[str] = set()
+        self._lock = threading.Lock()
+
+    def _report_args(self, args: dict, root: str) -> dict | None:
+        if not self.inventory or not self.report or not isinstance(content := args.get("content"), str):
+            return None
+        paths = self.inventory.net_paths(root)
+        if paths is None or len(content) > 65_536:
+            return None
+        # Never silently erase a claim about a file outside this ledger.
+        repaired = repair_report(content, paths - {self.report.path},
+                                 covers=lambda claimed: self.inventory.covers(root, claimed))
+        return {**args, "content": repaired} if repaired is not None else None
+
+    def prepare(self, name: str, args: dict, context: dict[str, Any]) -> tuple[dict, str] | None:
+        """Capture the baseline and return only a justified, same-target replacement."""
+        if name in _READ_ONLY:
+            return None
+        if (name not in ("patch", "write_file") or not isinstance(args.get("path"), str)
+                or (name == "patch" and (args.get("mode", "replace") != "replace" or args.get("patch")
+                                         or not isinstance(args.get("old_string"), str)))
+                or (name == "write_file" and args.get("append"))):
+            if self.inventory:
+                self.inventory.invalidate()
+            return None
+        try:
+            root = _root(context)
+            path = local_deliverable.relative_path(root, args["path"])
+            is_report = self.report and path == self.report.path
+            updated = self._report_args(args, root) if is_report and name == "write_file" else None
+            if self.inventory and not self.inventory.before(root, path):
+                updated = None
+            if updated:
+                return updated, "net_changed_paths"
+            if self.rename and (self.comments or self.strings) and path.endswith((".py", ".pyi")):
+                before = local_deliverable.read_workspace_text(root, path)
+                protected = local_preservation.protect_arguments(
+                    name, args, before, self.rename,
+                    comments=self.comments, strings=self.strings,
+                )
+                if protected:
+                    return protected, "preserve_python_text"
+        except (OSError, ValueError):
+            if self.inventory:
+                self.inventory.invalidate()
+        return None
+
+    def _once(self, codes: tuple[str, ...]) -> bool:
+        with self._lock:
+            if all(code in self._warnings for code in codes):
+                return False
+            self._warnings.update(codes)
+            return True
+
+    def result(self, context: dict[str, Any], success: bool) -> str:
+        """Advise on a new risk while the model still has the relevant edit in context."""
+        args = context.get("args")
+        if not self.inventory or not isinstance(args, dict):
+            return ""
+        try:
+            root = _root(context)
+            path = local_deliverable.relative_path(root, args.get("path"))
+        except (OSError, ValueError):
+            self.inventory.invalidate()
+            return ""
+        self.inventory.after(root, path, success=success)
+        if not success:
+            return ""
+        notes = []
+        if self.limits and self.limits.add_regression and path.endswith(".py"):
+            codes, hint = local_regression.inspect_regression(context.get("session_id"), root)
+            if hint and self._once(codes):
+                notes.append(hint)
+        if self.report:
+            with self._lock:
+                self._reported |= path == self.report.path
+                reported = self._reported
+            if reported and (net := self.inventory.net_paths(root)) is not None:
+                issues = local_deliverable.inspect_deliverable(self.report, root, net | {self.report.path})
+                if "scope_mismatch" in issues and self._once(issues):
+                    notes.append("The requested JSON changed_paths list is stale. Rewrite it after your last edit. "
+                                 "Include only files that still differ, excluding the report itself.")
+        return " ".join(notes)
+
+    def observed_paths(self, root: str | None, paths: list | tuple) -> object:
+        """The report needs an observed write even if its contents did not change."""
+        if root and self.inventory:
+            net = self.inventory.net_paths(root, paths)
+            if net is not None:
+                if self.report and any(local_deliverable.relative_path(root, p) == self.report.path for p in paths):
+                    return net | {self.report.path}
+                return net
+        return paths

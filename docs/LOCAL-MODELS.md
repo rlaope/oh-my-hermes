@@ -87,6 +87,39 @@ switch within a local chat does not relabel the previous edit.
   status cannot certify work performed in another process. Reading status
   triggers no extra inference or server probe.
 
+### Editing with explicit constraints
+
+For a detected local model and a matching interactive turn, Hermes'
+`tool_request` middleware can narrow a proposed edit before the host's
+guards, approval and execution. The host retains the original arguments
+and a reason for the change. OMH never issues a second write.
+
+- “Rename cost to price. Preserve comments and string literals.” enables
+  protection for a plain Python identifier rename. A whole-file
+  `write_file` or a unique exact `patch` replacement can keep the original
+  words in comments and literal text while changing executable references,
+  including f-string expressions and explicit exports. The middleware
+  leaves ambiguous instructions, mixed edits and unsupported syntax to
+  the advisory check. A replacement containing only protected text can
+  become a no-op.
+- “Return JSON with changed_paths. Write JSON to report.json.” lets a
+  whole-file write reconcile an existing top-level path array. The turn
+  remembers pre-edit digests for up to 32 files. It compares current bytes
+  after successful edits, including corrections after the first stop.
+  Restoring a file removes it from the net list. An empty file differs
+  from an absent file. The report excludes itself. An unobserved claimed
+  file, an outstanding edit, or a tool outside the tracked file operations
+  can prevent automatic reconciliation. If a later edit makes the report
+  stale, the model gets a reminder to update it.
+
+These adjustments require a confirmed local file backend and secure
+workspace reads of regular UTF-8 Python, stub or JSON files up to 64 KiB
+each. They do not cover arbitrary shell edits, another session's changes,
+or a repository-wide diff. With middleware off, neither adjustment runs.
+A requested regression test also enables an early advisory on a newly
+observed regression risk in a Python edit. Only a real test run can
+establish whether the change works.
+
 ### What the first stop checks
 
 For an interactive local coding turn with observed file edits, the Hermes
@@ -99,10 +132,12 @@ undetected local runtimes and sessions with local middleware disabled.
 - An explicit request such as “Write JSON to `report.json`.” requires a
   newly observed write and a non-empty JSON object. Adding “Return JSON
   with changed_paths.” requires a list of workspace-relative file names
-  matching the host's observed edits, once each, excluding the report.
+  matching the host's observed edits, once each, excluding the report
+  and any files proven to have returned to their pre-edit bytes.
   A pre-existing file alone cannot satisfy the request.
 - “Only edit `src/a.py`, `tests/test_a.py`.” limits the expected file set.
-  A request to add regression tests checks for a test-file edit. An explicit
+  The restriction still counts a later-reverted edit. A request to add
+  regression tests checks for a retained test-file edit. An explicit
   request to preserve Python comments or string literals checks the available
   before and after snapshots, allowing changes to export declarations.
   Missing snapshots, unsafe paths and unsupported secure file reads can

@@ -17,9 +17,9 @@ calls, no Hermes core patching). Consumes Hermes' official
    structured ``tool_calls``. Never executes JSON embedded in prose, requires
    explicit ``arguments``/``parameters``, never mutates JSON string literals,
    and assigns unique per-repair ``tool_call_id``s.
-3. ``tool_request``: unwraps accidental markdown backticks/quotes on file path
-   arguments and coerces known scalar flags/ints strictly on built-in file/LSP
-   tools where the schema type is known.
+3. ``tool_request``: normalizes built-in path and scalar arguments. For explicit
+   local requests it can also constrain a Python rename and reconcile an
+   existing JSON changed_paths array before host guards and approval.
 
 In default ``auto`` mode, every middleware is a zero-cost no-op unless the
 request targets a local runtime/model (``local_runtime.read_local_runtime_posture``).
@@ -830,9 +830,11 @@ def local_tool_request_middleware(
 ) -> dict[str, Any] | None:
     """``tool_request`` middleware: normalize known path/scalar glitches on built-in file/LSP tools."""
     name = str(tool_name or "").strip()
-    if not name or not isinstance(args, dict) or not args:
+    if not name or not isinstance(args, dict):
         return None
-    if name not in _KNOWN_PATH_TOOLS and name not in _KNOWN_INT_ARGS and name not in _KNOWN_BOOL_ARGS:
+    if not args or (name not in _KNOWN_PATH_TOOLS and name not in _KNOWN_INT_ARGS and name not in _KNOWN_BOOL_ARGS):
+        if is_local_session_active(_kwargs.get("session_id")):
+            local_session_status.prepare_edit(name, args, hermes_home=hermes_home, **_kwargs)
         return None
     active, _posture = _middleware_active(
         hermes_home=hermes_home,
@@ -892,6 +894,10 @@ def local_tool_request_middleware(
             updated[key] = stripped.casefold() == "true"
             changes.append(f"bool:{key}")
 
+    repair = local_session_status.prepare_edit(name, updated, hermes_home=hermes_home, **_kwargs)
+    if repair:
+        updated, reason = repair
+        changes.append(reason)
     if not changes:
         return None
     return {
