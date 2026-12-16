@@ -24,6 +24,7 @@ import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
 import { NowLine } from "./NowLine";
 import { timelineRowRef } from "./timelineRowRef";
 import { FallbackNotice } from "./FallbackNotice";
+import { getScroll, saveScroll } from "./scrollMemory";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
@@ -103,12 +104,17 @@ const Transcript = memo(function Transcript({
   const pinned = useRef(true);
   const lastTop = useRef(0);
   const lastBot = useRef<string | null>(null);
+  // a reading position still to be restored once the returned-to chat has its rows laid out
+  const pendingRestore = useRef<{ key: string; top: number } | null>(null);
+  // the newest own message id, to tell a message the person just sent from the rows already there
+  const lastTail = useRef<string | null>(null);
   // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
   const lastUser = onEditLast ? lastItem(items, (i) => i.kind === "user") : undefined;
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
   const lastSent = lastItem(items, (i) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown)?.id;
+  const tailOwnId = items.length > 0 && items[items.length - 1].kind === "user" ? items[items.length - 1].id : null;
   // the way back: the Jump to bottom pill and the pinned own message (TimelineJump.tsx)
   const nav = useTimelineNav(ref, items, bot.name, pinned);
   const keptFiles =
@@ -139,18 +145,52 @@ const Transcript = memo(function Transcript({
     return true;
   };
 
-  // Stick to the bottom unless the person scrolled up; jump to the bottom on bot switch.
+  // Stick to the bottom unless the person scrolled up; jump to the bottom on bot switch. A chat left while the
+  // person was reading older messages (not pinned) comes back at that reading position instead (scrollMemory.ts).
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (lastBot.current !== bot.name) {
       held.current = null;
-      el.scrollTop = el.scrollHeight;
+      const saved = getScroll(bot.name);
+      if (saved && !saved.pinned) {
+        pendingRestore.current = { key: bot.name, top: saved.top };
+        pinned.current = false;
+        nav.letGo(true);
+      } else {
+        pendingRestore.current = null;
+        pinned.current = true;
+        el.scrollTop = el.scrollHeight;
+        lastTop.current = el.scrollTop;
+      }
+      lastTail.current = tailOwnId;
     } else if (keepHeld()) held.current!.missed = true;
     else if (pinned.current) el.scrollTop = el.scrollHeight;
+    else if (tailOwnId && tailOwnId !== lastTail.current) {
+      // the person sent from a reading position: follow their message and the answer down
+      held.current = null;
+      pendingRestore.current = null;
+      pinned.current = true;
+      el.scrollTop = el.scrollHeight;
+      lastTop.current = el.scrollTop;
+      nav.letGo(false);
+    }
+    lastTail.current = tailOwnId;
+    const pending = pendingRestore.current;
+    if (pending?.key === bot.name) {
+      const max = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (max > 0 || items.length > 0) {
+        el.scrollTop = Math.max(0, Math.min(pending.top, max));
+        lastTop.current = el.scrollTop;
+        pendingRestore.current = null;
+      }
+    }
+    if (!pendingRestore.current || pendingRestore.current.key !== bot.name) {
+      saveScroll(bot.name, { top: el.scrollTop, pinned: pinned.current });
+    }
     lastBot.current = bot.name;
     nav.measure();
-  }, [bot.name, items, writing, typing, nav.measure]);
+  }, [bot.name, items, writing, typing, nav.measure, tailOwnId]);
 
   // Files and fan-out cards can grow after a row is drawn. Keep observing those rows across streamed chunks.
   const watchRow = useMemo(
@@ -388,6 +428,8 @@ const Transcript = memo(function Transcript({
       }}
       onScroll={(e) => {
         const el = e.currentTarget;
+        // a scroll before the pending restore is laid out is the person's own: follow it instead
+        if (pendingRestore.current?.key === bot.name) pendingRestore.current = null;
         // the person (or a scroll of the page's own) moved the view while a click holds: that move is theirs, so the
         // hold measures from here on
         const h = held.current;
@@ -402,6 +444,7 @@ const Transcript = memo(function Transcript({
         else if (el.scrollTop < lastTop.current) pinned.current = false;
         lastTop.current = el.scrollTop;
         if (was !== pinned.current) nav.letGo(!pinned.current);
+        saveScroll(bot.name, { top: el.scrollTop, pinned: pinned.current });
         nav.measure();
       }}
     >
