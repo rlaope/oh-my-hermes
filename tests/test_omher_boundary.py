@@ -1768,7 +1768,8 @@ class DocPins(unittest.TestCase):
         # 100: rule 100 (read-only process.list count `bg_waiting` for running notify/watch background processes; never
         # commands/output/PIDs/ids or process.kill/stop; waiting state suppresses done check).
         # 101: restore completed work from the owned transcript and show acknowledged decisions as inert receipts.
-        self.assertTrue(6 <= len(rules) <= 101, len(rules))
+        # 102: fixed, optional local release metadata reads, independent of the signed omher updater.
+        self.assertTrue(6 <= len(rules) <= 102, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -2573,6 +2574,22 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             users = [f.name for f in fns.values() if any(isinstance(c, ast.Constant) and c.value == name for c in ast.walk(f))]
             self.assertEqual(users, [] if name == "image.attach" else ["op_chat_attach"], name)
 
+    def test_component_updates_are_fixed_local_metadata_reads(self) -> None:
+        feeds = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "_COMPONENT_FEEDS")
+        self.assertEqual(ast.literal_eval(feeds), {
+            "omh": ("registry.npmjs.org", "/oh-my-hermes/latest"),
+            "hermes": ("api.github.com", "/repos/NousResearch/hermes-agent/releases/latest"),
+        })
+        fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        body = ast.unparse(fns["component_release_request"])
+        for fixed in ("host, path = _COMPONENT_FEEDS[component]", "HTTPSConnection(host, timeout=5)",
+                      "conn.request('GET', path,", "response.read(512 * 1024 + 1)", "response.status != 200"):
+            self.assertIn(fixed, body)
+        self.assertEqual([n for n, f in fns.items() if any(
+            isinstance(c, ast.Name) and c.id == "component_release_request" for c in ast.walk(f))], ["component_update"])
+        self.assertIn('"updates.component": { send: "never"', (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8"))
+        self.assertIn("102. On this computer only, `updates.component`", (UI_SRC.parents[2] / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8"))
+
     def test_bridge_has_no_http_or_llm_client(self) -> None:
         """Rule 5 and rule 54: no LLM client and no HTTP library; the bridge's HTTP uses are `voice_request` (plain
         HTTP to the bot's own gateway's loopback origin, on Hermes' two audio routes only) and `discord_emoji_request`
@@ -2592,6 +2609,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             [
                 ("http.client", "acp_registry_request"),
                 ("http.client", "cloud_request"),
+                ("http.client", "component_release_request"),
                 ("http.client", "discord_emoji_request"),
                 ("http.client", "voice_request"),
             ],
@@ -2603,6 +2621,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             [
                 ("acp_registry_request", "http.client.HTTPSConnection"),
                 ("cloud_request", "http.client.HTTPConnection"),
+                ("component_release_request", "http.client.HTTPSConnection"),
                 ("discord_emoji_request", "http.client.HTTPSConnection"),
                 ("voice_request", "http.client.HTTPConnection"),
             ],

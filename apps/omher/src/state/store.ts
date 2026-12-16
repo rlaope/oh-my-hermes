@@ -3705,6 +3705,7 @@ export interface Actions {
   mcpReload(bot: string, confirm?: boolean): Promise<OpMap["mcp.reload"]["result"]>;
   /** Hermes Cloud machines via the local default Hermes gateway (Hermes 1.0.0+, rule 88). */
   loadCloud(opts?: { refresh?: boolean; accountId?: string; quiet?: boolean }): Promise<CloudMachinesResult | null>;
+  componentUpdate(params: OpMap["updates.component"]["params"]): Promise<OpMap["updates.component"]["result"]>;
   cloudStart(agentId: string, accountId?: string): Promise<OpMap["cloud.start"]["result"]>;
   cloudConnect(agentId: string, accountId?: string): Promise<OpMap["cloud.connect"]["result"]>;
   /** The official ACP registry (BOUNDARY rule 94), read by this computer's bridge: its day-old cache or one pinned
@@ -5640,6 +5641,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         return null;
       }
     },
+    componentUpdate: (params) => bridge.request("updates.component", params),
     cloudStart: (agentId, accountId) =>
       bridge.request("cloud.start", accountId ? { agent_id: agentId, account_id: accountId } : { agent_id: agentId }),
     cloudConnect: (agentId, accountId) =>

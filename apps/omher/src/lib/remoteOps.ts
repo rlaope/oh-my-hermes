@@ -43,6 +43,7 @@ const ROUTES: Key = "wr.offRemote";
 /** The audit: each op, the field that could carry this computer, and whether it goes to a server. */
 export const REMOTE_OPS: Record<PageOp, OpRule> = {
   hello: ok("no fields"),
+  "updates.component": { send: "never", key: HERE, why: "the installation on this computer only" },
   "bots.list": ok("no fields"),
   "chat.open": ok("bot name only"),
   "chat.send": ok("text the person typed; reply_to is a session id the server listed"),

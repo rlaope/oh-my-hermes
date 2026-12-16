@@ -1012,6 +1012,13 @@ export interface ModelOptions {
 
 // ---- requests -------------------------------------------------------------------------------
 
+export interface ComponentUpdate {
+  installed: string | null;
+  available: string | null;
+  source: "installer" | "npm" | "source" | "bundled" | "unknown";
+  status: "missing" | "unsupported" | "disabled" | "failed" | "unchecked" | "current" | "available";
+}
+
 export interface HelloResult {
   bridge: "real" | "mock";
   version: string;
@@ -1072,6 +1079,7 @@ export interface HerOpenResult extends ChatOpenResult {
  *  own request id, so no op takes a param named `id` (accounts use `account`). */
 export interface OpMap {
   hello: { params: Record<string, never>; result: HelloResult };
+  "updates.component": { params: { component: "omh" | "hermes"; mode: "inspect" | "manual" | "background" }; result: ComponentUpdate };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };
   /** `reply_to` = an elsewhere session id: the bridge adds that thread as context for the bot.

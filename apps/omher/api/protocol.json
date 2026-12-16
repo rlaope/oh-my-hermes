@@ -3429,6 +3429,19 @@
       },
       "result": "{ state: FolderGitState | null; later?: boolean }"
     },
+    "updates.component": {
+      "params": {
+        "component": {
+          "optional": false,
+          "type": "\"omh\" | \"hermes\""
+        },
+        "mode": {
+          "optional": false,
+          "type": "\"inspect\" | \"manual\" | \"background\""
+        }
+      },
+      "result": "ComponentUpdate"
+    },
     "usage.read": {
       "params": {
         "sources": {

@@ -53,10 +53,13 @@ export type UpdState = {
   dismissed: string | null;
   /** This omher's own version, once the host said it. */
   current: string | null;
+  checkedAt: number | null;
+  lastAvailable: string | null;
+  stale: boolean;
   mode: UpdateMode;
 };
 
-export const START: UpdState = { main: { k: "none" }, note: { k: "none" }, dismissed: null, current: null, mode: "full" };
+export const START: UpdState = { main: { k: "none" }, note: { k: "none" }, dismissed: null, current: null, checkedAt: null, lastAvailable: null, stale: false, mode: "full" };
 
 export type UpdEvent =
   | { t: "version"; version: string }
@@ -251,6 +254,11 @@ export function createUpdates(deps: UpdateDeps) {
 
   const set = (e: UpdEvent) => {
     const was = st.note;
+    if (e.t === "checked" && !busy(st.main)) {
+      st = { ...st, checkedAt: Date.now(), lastAvailable: e.update?.version ?? null, stale: false };
+    } else if (e.t === "checkFailed") {
+      st = { ...st, stale: st.checkedAt !== null };
+    }
     st = step(st, e);
     if (st.note !== was) {
       clearTimeout(noteTimer);
@@ -310,7 +318,8 @@ export function createUpdates(deps: UpdateDeps) {
     }
     held = await ask(() => host.held(), null);
     if (users === 0 || stopWatch) return;
-    stopWatch = watchForUpdates(host, (u) => checked(u, false), () => busy(st.main));
+    stopWatch = watchForUpdates(host, (u) => checked(u, false), () => busy(st.main),
+      () => set({ t: "checkFailed", manual: false, error: "" }));
   };
 
   const api = {
