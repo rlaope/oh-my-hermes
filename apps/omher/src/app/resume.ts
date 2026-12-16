@@ -4,6 +4,7 @@
 // folder, account, view, the agent's own conversation id, whether it was running, and the last messages of its
 // chat, which omher draws itself). These functions are pure; resumeBoot.ts reads, writes and applies them.
 import type { PanelTabId } from "../state/store";
+import { isRoomDraftKey } from "./drafts";
 import { continues, isAgentId, isShell, type AgentId } from "../sessions/agents";
 import { isLinkId } from "../sessions/termLink";
 import { cleanShellId } from "../sessions/term/settings";
@@ -99,7 +100,7 @@ export interface ResumeSnap {
   panelTab: PanelTabId;
   runsFull: boolean;
   runId: string | null;
-  /** Unsent composer text by chat key (a bot's name, a session chat's `agent:<id>`, or a room's `room:<id>`). */
+  /** Unsent composer text by chat key (a bot's name, a session chat's `agent:<id>`, or a room's `room/<id>`). */
   drafts: Record<string, string>;
   sessions: SavedSession[];
 }
@@ -207,12 +208,6 @@ function isBotDraftKey(k: string, bots: readonly string[]): boolean {
   if (bots.includes(k)) return true;
   if (!k.startsWith("fold:")) return false;
   return bots.some((b) => k.startsWith(`fold:${b}:`) && k.length > b.length + 6);
-}
-
-/** True for a Multi-Bot Room's composer draft (`room:<room_id>`). The room list is not read at restore time,
- *  so these keys are kept as they are and only shown when the person opens that room again. */
-function isRoomDraftKey(k: string): boolean {
-  return k.startsWith("room:") && k.length > "room:".length;
 }
 
 /** What the store restores once the bot list is known: a bot that is gone takes its panel, Plans view and

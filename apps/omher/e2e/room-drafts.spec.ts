@@ -1,4 +1,4 @@
-// A Multi-Bot Room's message box keeps its unsent text per room (drafts.ts `room:<id>`), like a bot chat:
+// A Multi-Bot Room's message box keeps its unsent text per room (drafts.ts `room/<id>`), like a bot chat:
 // switching rooms or leaving Rooms for another chat and coming back leaves the draft where it was typed,
 // and one room's draft never shows up in another room's box.
 import { expect, test, type Page } from "@playwright/test";
