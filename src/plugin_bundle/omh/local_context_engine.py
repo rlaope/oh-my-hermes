@@ -99,23 +99,40 @@ def _middle_indices(
     return indices[first:end] if first < end else []
 
 
-def _fold_repeated_prefix(text: str) -> str | None:
-    """Keep one exact copy of a repeated diagnostic block and the entire differing tail."""
-    # Only consider long, unstructured output. A short period often means
-    # indentation or padding. Never parse or rewrite a JSON result here.
-    if text[:64].lstrip().startswith(("{", "[")):
+def _fold_repeated_blocks(text: str) -> str | None:
+    """Fold consecutive diagnostic blocks, keeping all differing text verbatim."""
+    # Leave structured results and ambiguous whitespace prefixes alone.
+    prefix = text[:64].lstrip()
+    if not prefix or prefix.startswith(("{", "[")):
         return None
-    width = text.find(text[:32], 1, min(len(text) // 3, 1024) + 32)
-    if width < 32 or not text[width - 1].isspace():
+    # Look at a bounded number of line starts, even for multi-megabyte logs.
+    # A short period often means indentation. A prefix hit alone is never
+    # evidence: compare every full block before replacing any of them.
+    parts: list[str] = []
+    cursor = start = 0
+    for _ in range(8):
+        if len(text) - start < DEFAULT_MIN_MASK_CHARS:
+            break
+        match = text.find(text[start:start + 32], start + 1, start + 1024 + 32)
+        width = match - start
+        if width >= 32 and text[match - 1].isspace():
+            block = text[start:match]
+            end = match
+            while text.startswith(block, end):
+                end += width
+            copies = (end - start) // width
+            if copies >= 3 and end - match >= DEFAULT_MIN_MASK_CHARS:
+                parts.extend((text[cursor:start], f"[OMH ×{copies}]\n{block}[/×]\n"))
+                cursor = start = end
+                continue
+        newline = text.find("\n", start, start + 1024)
+        if newline < 0:
+            break
+        start = newline + 1
+    if not parts:
         return None
-    block = text[:width]
-    copies = 1
-    while text.startswith(block, copies * width):
-        copies += 1
-    end = copies * width
-    if copies < 3 or end - width < DEFAULT_MIN_MASK_CHARS or end < len(text) // 2:
-        return None
-    return f"[OMH ×{copies}]\n{block}[/×]\n{text[end:]}"
+    parts.append(text[cursor:])
+    return "".join(parts)
 
 
 def mask_old_tool_observations(
@@ -172,7 +189,7 @@ def mask_old_tool_observations(
             else:
                 seen[key] = content
                 if idx < end and len(content) >= 2 * DEFAULT_MIN_MASK_CHARS:
-                    folded = _fold_repeated_prefix(content)
+                    folded = _fold_repeated_blocks(content)
                     if folded is not None:
                         condensed[idx] = folded
                         reclaim_chars -= len(content) - len(folded)
@@ -214,7 +231,8 @@ def trim_middle_messages_deterministically(
          if isinstance(messages[i], dict) and messages[i].get("role") == "user"),
         -1,
     )
-    if dropped_indices[0] <= latest_user <= dropped_indices[-1]:
+    rescued_request = dropped_indices[0] <= latest_user <= dropped_indices[-1]
+    if rescued_request:
         dropped_indices.remove(latest_user)
         if not dropped_indices:
             return messages
@@ -226,15 +244,24 @@ def trim_middle_messages_deterministically(
             tname = str(msg.get("name") or "tool")
             tool_counts[tname] = tool_counts.get(tname, 0) + 1
     tools_note = (
-        "; " + ", ".join(f"{k}×{v}" for k, v in sorted(tool_counts.items())[:10])
+        "; tools used: " + ", ".join(f"{k}x{v}" for k, v in sorted(tool_counts.items())[:10])
         if tool_counts
         else ""
     )
     focus_note = f"; focus={focus_topic.strip()[:80]}" if isinstance(focus_topic, str) and focus_topic.strip() else ""
+    # Preserve the existing prompt format when the recent tail already
+    # includes the request. Use a compact marker when we retain that row
+    # separately, so the added instruction has room in the window.
+    digest = (
+        f"[OMH context digest: {len(dropped_indices)} omitted{tools_note}{focus_note}]"
+        if rescued_request else
+        f"[OMH context digest: {len(dropped_indices)} earlier messages compacted without extra LLM call"
+        f"{tools_note}{focus_note}. Continue from the recent turns below.]"
+    )
     digest_msg = {
         # Never make the digest look like a newer request than the user's.
         "role": "assistant" if 0 <= latest_user < dropped_indices[0] else "user",
-        "content": f"[OMH context digest: {len(dropped_indices)} omitted{tools_note}{focus_note}]",
+        "content": digest,
     }
 
     dropped = [messages[i] for i in dropped_indices]

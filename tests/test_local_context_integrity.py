@@ -216,9 +216,28 @@ class LocalContextIntegrityTests(unittest.TestCase):
     def test_lookalike_lines_and_structured_data_are_not_folded(self):
         block = "Starting a new job in the verification worker. "
         for text in (block * 2 + "x" * 1600, "  [" + block * 50, '{"log":"' + block * 50 + '"}',
-                     " "*2000, "".join(block + str(i) + "\n" for i in range(100))):
+                     " "*2000, (" " * 31 + "\n") * 41 + '{"exit_code":3}',
+                     "".join(block + str(i) + "\n" for i in range(100))):
             with self.subTest(start=text[:20]):
-                self.assertIsNone(context._fold_repeated_prefix(text))
+                self.assertIsNone(context._fold_repeated_blocks(text))
+
+    def test_progress_restarts_after_an_error_do_not_hide_the_error(self):
+        block = "Checking the pending queue for the next available worker.\n"
+        header, error, end = "Build 73\n", "Worker lost: retrying\n", "Completed in 2 attempts."
+        text = header + block * 22 + error + block * 19 + end
+        self.assertEqual(context._fold_repeated_blocks(text),
+                         f"{header}[OMH ×22]\n{block}[/×]\n{error}[OMH ×19]\n{block}[/×]\n{end}")
+
+    def test_unaffected_recent_request_keeps_the_existing_digest(self):
+        rows = [_request("start")] * 3 + [_request("discard " * 150)]
+        rows += [_call("first"), _reply("first", "short")] + [_request("keep")] * 6
+        result = self.engine.compress(rows, current_tokens=4000)
+        self.assertEqual(result[3], {
+            "role": "user",
+            "content": "[OMH context digest: 3 earlier messages compacted without extra LLM call"
+                       "; tools used: read_filex1. Continue from the recent turns below.]",
+        })
+        self.assertEqual(result[-6:], rows[-6:])
 
     def test_deep_json_does_not_block_masking_other_outputs_or_lose_failure_status(self):
         deep = '{"n":' * 1500 + "0" + "}" * 1500
