@@ -98,6 +98,7 @@ describe("Settings search: only what is shown is offered", () => {
 
   it("links to the local component rows or the remote server's version, never both", () => {
     expect(titles("Hermes Agent")).toContain("Hermes Agent · General");
+    expect(titles("version")).toContain("Hermes Agent · General");
     expect(titles("OMH")).toContain("OMH · General");
     const remote = settingsEntries(ctx({ remote: true })).map((entry) => entry.title);
     expect(remote).toContain("Hermes version");

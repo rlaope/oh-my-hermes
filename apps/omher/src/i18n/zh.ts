@@ -3048,7 +3048,7 @@ export const zh: Record<Key, string> = {
   "upd.row": "更新",
   "upd.rowAlias": "omher update updates upgrade new version release check 新版本 检查",
   "upd.omh": "OMH",
-  "upd.hermes": "Hermes Agent",
+  "upd.hermes": "Hermes 智能体",
   "upd.omhAlias": "oh-my-hermes update version release 更新 版本 检查",
   "upd.hermesAlias": "hermes agent update version release 更新 版本 检查",
   "upd.one": "{name} 有可用更新",

@@ -50,9 +50,10 @@ test("English: type, arrow through the results, Enter opens the page and lights 
 
   // a row further down another page is scrolled to
   await field.fill("version");
-  await results(page).filter({ hasText: "Hermes version" }).click();
+  await results(page).filter({ hasText: "Hermes Agent" }).click();
   await expect(page.getByTestId("settings-page-general")).toBeVisible();
-  await expect(page.locator("[data-search-hit]")).toContainText("Hermes version");
+  await expect(page.locator("[data-search-hit]")).toContainText("Hermes Agent");
+  await expect(page.locator("[data-search-hit]")).toContainText("Installed 0.20.0");
   await expect(page.locator("[data-search-hit]")).toBeInViewport();
 
   // Escape in the list clears the query and the list comes back
