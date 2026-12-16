@@ -14,6 +14,7 @@ nothing here claims live execution or overrides explicit user settings.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Final
 
 from .calibration import _calibration_family
@@ -329,6 +330,19 @@ _LOCAL_FAMILY_PROFILES: Final[dict[str, dict[str, Any]]] = {
 }
 
 
+# Limit release overrides to known weights and packaging suffixes. A custom
+# fine-tune may use another template even when it shares the release prefix.
+_WEIGHT_SUFFIX: Final = (
+    r"(?:(?:-gguf)?[-:.](?:bf16|f(?:16|32)|fp(?:8|16|32)|[2-8]bit|q[1-8](?:_[01]|_k(?:_[sml])?)?))?"
+    r"(?:[.-]gguf)?"
+)
+_QWEN3_INSTRUCT_2507: Final = re.compile(
+    r"qwen3[-:](?:4b|30b-a3b|235b-a22b)-instruct-2507" + _WEIGHT_SUFFIX
+    + r"|qwen3:(?:4b|30b|235b)-instruct"
+)
+_MINISTRAL3_INSTRUCT_2512: Final = re.compile(r"ministral-3-(?:3|8|14)b-instruct-2512" + _WEIGHT_SUFFIX)
+
+
 def _is_qwen4_hybrid(model_key: str) -> bool:
     return model_key.startswith("qwen4") and "coder" not in model_key
 
@@ -348,6 +362,21 @@ def local_model_profile(model: object) -> dict[str, Any]:
     """Return the local serving/wire profile dict for ``model`` (always returns a copy)."""
     key = _unqualified_model_alias(model)
     family = _calibration_family(str(model or ""))
+    if family == "qwen" and _QWEN3_INSTRUCT_2507.fullmatch(key):
+        # The Instruct-2507 template has no reasoning mode and uses Hermes tool calls.
+        return {
+            **_LOCAL_FAMILY_PROFILES["qwen"],
+            "recommended_sampling": {"non_thinking": {"temperature": 0.7, "top_p": 0.8, "top_k": 20}},
+            "tool_parsers": {"vllm": "hermes", "llama_cpp": "--jinja", "ollama": "native"},
+            "notes": "Qwen3 Instruct-2507 supports non-thinking mode only. Omit reasoning_effort.",
+        }
+    if _MINISTRAL3_INSTRUCT_2512.fullmatch(key):
+        # Mistral recommends a temperature below 0.1 for production Instruct use.
+        return {
+            **_LOCAL_FAMILY_PROFILES["mistral"],
+            "recommended_sampling": {"non_thinking": {"temperature": 0.05, "top_p": 0.95}},
+            "notes": "Ministral 3 Instruct-2512 uses Mistral tool calls. Omit reasoning_effort.",
+        }
     if family == "qwen" and _is_qwen4_hybrid(key):
         profile = _LOCAL_FAMILY_PROFILES["qwen4-hybrid"]
     elif family == "qwen" and _is_qwen_hybrid(key):
