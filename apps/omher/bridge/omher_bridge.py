@@ -14386,6 +14386,13 @@ def _clean_bg_waiting(row: dict) -> dict:
     return {k: v for k, v in row.items() if k != "bg_waiting"}
 
 
+class PromptReply:
+    """A single reply in flight. The gateway can settle the prompt before answering its RPC."""
+
+    def __init__(self):
+        self.settled_at: float | None = None
+
+
 class DeferredModel:
     """One chat's latest queued model. The application event has no original request id, so match
     Hermes' target and queue-time fences, then echo our own id to the picker that made this choice."""
@@ -14420,6 +14427,7 @@ class FolderChat:
         self.turn_seen = -1e9  # bridge clock when this chat's turn last started or ended (what it made: _maker)
         self.last_thinking = -1e9
         self.prompts: dict[str, int | None] = {}
+        self.replying: dict[str, PromptReply] = {}
         self.prompt_replay: dict[tuple[str, str], int | None] = {}  # only until the open reply is written
         self.resume_admission: str | None = None
         self.approval_targets: dict[str, dict] = {}  # rule 101: hashes of observed prompts, held until settled
@@ -14478,6 +14486,7 @@ class Conn:
         self.last_elsewhere_emit = -1e9
         self.elsewhere_sig = None
         self.prompts: dict[str, int | None] = {}  # open prompt_id -> execution_generation
+        self.replying: dict[str, PromptReply] = {}
         self.prompt_replay: dict[tuple[str, str], int | None] = {}
         self.resume_admission: str | None = None
         self.approval_targets: dict[str, dict] = {}
@@ -15181,11 +15190,14 @@ class Bridge:
         conn.split_mine, conn.split_allowed, conn.split_aid, conn.split_unasked = False, True, None, set()
         conn.hint_sig, conn.hint_saw_split = None, False
         conn.prompts.clear()
+        conn.replying.clear()
         conn.prompt_replay.clear()
         conn.resume_admission = None
         conn.approval_targets.clear()
         folders = list(conn.folders.values())
         conn.folders.clear()
+        for f in folders:
+            f.replying.clear()
         conn.asked.clear()
         conn.batches.clear()
         conn.clarify_batch = None
@@ -15210,6 +15222,7 @@ class Bridge:
                                 **({"session": session_tag} if session_tag else {}))
             for f in folders:
                 if f.in_turn:
+                    f.in_turn = False
                     await self.emit("turn.end", conn.name, session=f.id, outcome="error", error=reason or "gateway disconnected")
                 elif f.bg_waiting > 0:
                     await self.emit("chat.bg", conn.name, session=f.id, bg_waiting=0)
@@ -15470,8 +15483,9 @@ class Bridge:
         if not t.in_turn:
             t.in_turn = True
             t.next.reset()  # rule 96: a new turn's reply streams from nothing
+            client = conn.client
             await self._chat_emit(conn, chat, "turn.start")
-            if chat is None:
+            if chat is None and conn.client is client:
                 await self.emit("bot.status", conn.name, status="online", running=True)
 
     async def _session_bg_waiting(self, conn: Conn, session_id: str | None) -> int | None:
@@ -15538,7 +15552,6 @@ class Bridge:
                         quiet: bool = False, suggestion: dict | None = None, answer_id: int | None = None) -> None:
         """``suggestion``: the next prompt a turn that ended complete offers the composer (rule 96), or None."""
         t = chat or conn
-        t.in_turn = False
         t.waking = False
         t.next.reset()
         t.turn_seen = self.clock()
@@ -15549,17 +15562,19 @@ class Bridge:
             # a later turn this bridge does not see start is nobody's (its blocks open nothing)
             conn.split_turn, conn.split_mine, conn.split_allowed, conn.split_aid = [], False, True, None
         t.prompts.clear()
+        t.replying.clear()
         t.prompt_replay.clear()
         t.resume_admission = None
         t.approval_targets.clear()
         t.asked.clear()
         t.batches.clear()
         sid = chat.runtime_id if chat else conn.main_id
-        was_connected = conn.connected
-        bg_res = await self._session_bg_waiting(conn, sid) if was_connected else None
-        # If probing process.list tripped _drop, _drop already emitted turn.end(error) and bot.status(offline).
-        if was_connected and not conn.connected:
-            return
+        # Leave the turn open through the probe so _drop can end it on a lost connection.
+        client = conn.client
+        bg_res = await self._session_bg_waiting(conn, sid) if client is not None else None
+        if conn.client is not client:
+            return  # _drop owns the error end, even if a new gateway is already attached
+        t.in_turn = False
         bg_waiting = bg_res or 0
         t.bg_waiting = bg_waiting
         fields: dict = {"outcome": outcome}
@@ -15576,7 +15591,7 @@ class Bridge:
         await self._chat_emit(conn, chat, "turn.end", **fields)
         if bg_waiting > 0:
             self._ensure_bg_watch(conn)
-        if chat is None:
+        if chat is None and conn.client is client:
             await self.emit("bot.status", conn.name, status="online", running=False)
 
     async def _leftover_steer(self, conn: Conn, chat: FolderChat | None, payload: dict) -> None:
@@ -15877,25 +15892,23 @@ class Bridge:
                 t.resume_admission = None
                 await self._next_segment_end(conn, chat, final=False)  # rule 96: what was held back is still shown
                 await self._end_turn(conn, "error", str(p.get("message") or "error"), chat=chat)
-        elif typ == "approval.request":
+        elif typ in ("approval.request", "clarify.request"):
             pid = str(p.get("prompt_id") or p.get("request_id") or "")
             if pid:
                 t.prompt_replay.pop(("prompt", pid), None)
-                t.prompts[pid] = p.get("execution_generation", params.get("execution_generation"))
-                await self._emit_approval(conn, pid, p, chat, admission=params.get("admission_id"))
-        elif typ == "clarify.request":
-            pid = str(p.get("prompt_id") or p.get("request_id") or "")
-            if pid:
-                t.prompt_replay.pop(("prompt", pid), None)
-                t.prompts[pid] = p.get("execution_generation", params.get("execution_generation"))
-                await self._emit_clarify(conn, pid, p, chat)
+                self._track_prompt(t, pid, p.get("execution_generation", params.get("execution_generation")))
+                if typ == "approval.request":
+                    await self._emit_approval(conn, pid, p, chat, admission=params.get("admission_id"))
+                else:
+                    await self._emit_clarify(conn, pid, p, chat)
         elif typ in ("approval.settled", "clarify.settled"):
-            # The wait ended without omher's answer: the gateway timed it out, or it was answered elsewhere.
             pid = str(p.get("prompt_id") or "")
             if pid in t.prompts:
-                t.prompts.pop(pid, None)
-                t.approval_targets.pop(pid, None)
-                await self._emit_expired(conn, pid, None, chat)
+                reply = t.replying.get(pid)
+                if reply is None:
+                    await self._settle_prompt(conn, chat, pid, self.clock())
+                elif reply.settled_at is None:
+                    reply.settled_at = self.clock()  # could be our own answer, wait for the RPC
         elif typ == "request.cancel":
             rid = str(p.get("id") or "")
             t.prompt_replay.pop(("batch", rid), None)
@@ -16026,6 +16039,15 @@ class Bridge:
             if st and st["bound"] and not st["shown"]:
                 await self._draw_incoming(conn, st)
 
+    @staticmethod
+    def _track_prompt(t: Conn | FolderChat, pid: str, generation: int | None) -> None:
+        if pid in t.prompts and t.prompts[pid] != generation:
+            # The same id in a later generation has its own deadline and reply.
+            t.replying.pop(pid, None)
+            t.asked.pop(pid, None)
+            t.approval_targets.pop(pid, None)
+        t.prompts[pid] = generation
+
     def _timeout(self, conn: Conn, pid: str, p: dict, chat: FolderChat | None = None) -> dict:
         t = p.get("timeout_s")
         t = float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) and t > 0 else None
@@ -16091,13 +16113,18 @@ class Bridge:
             fields["questions"] = questions
         await self._chat_emit(conn, chat, "clarify.request", **fields, **self._timeout(conn, rid, params, chat))
 
-    async def _emit_expired(self, conn: Conn, pid: str, reason: str | None, chat: FolderChat | None = None) -> None:
-        asked_at, timeout = (chat or conn).asked.pop(pid, (None, None))
-        if reason is None:  # a settled prompt says no more: past its known deadline it timed out
-            if asked_at is None or timeout is None:
-                reason = "cancelled"
-            else:
-                reason = "timeout" if self.clock() - asked_at >= timeout - 1.0 else "resolved"
+    async def _settle_prompt(self, conn: Conn, chat: FolderChat | None, pid: str, settled_at: float) -> None:
+        t = chat or conn
+        t.prompts.pop(pid, None)
+        t.approval_targets.pop(pid, None)
+        asked_at, timeout = t.asked.get(pid, (None, None))
+        reason = "cancelled"
+        if asked_at is not None and timeout is not None:
+            reason = "timeout" if settled_at - asked_at >= timeout - 1.0 else "resolved"
+        await self._emit_expired(conn, pid, reason, chat)
+
+    async def _emit_expired(self, conn: Conn, pid: str, reason: str, chat: FolderChat | None = None) -> None:
+        (chat or conn).asked.pop(pid, None)
         await self._chat_emit(conn, chat, "prompt.expired", request_id=pid, reason=reason)
 
     async def _watch_tag(self, conn: Conn, turn: dict) -> dict | None:
@@ -16241,7 +16268,7 @@ class Bridge:
                 if kind == "batch":
                     await self._batch_clarify(conn, x)
                 else:
-                    t.prompts[pid] = gen
+                    self._track_prompt(t, pid, gen)
                     if x.get("kind") == "clarify":
                         await self._emit_clarify(conn, pid, x, chat)
                     else:
@@ -16602,6 +16629,7 @@ class Bridge:
             chat.last_at = 0.0
         t.in_turn = False
         t.prompts.clear()
+        t.replying.clear()
         t.prompt_replay.clear()
         t.resume_admission = None
         t.approval_targets.clear()
@@ -17069,10 +17097,13 @@ class Bridge:
             await self._chat_emit(conn, chat, "command.output", id=uuid.uuid4().hex, text=text, command=aside)
             return
         opened = not (chat or conn).in_turn
+        client = conn.client
         if opened:
             await self._begin_turn(conn, chat)
+            if conn.client is not client:
+                return
         await self._chat_emit(conn, chat, "message", id=uuid.uuid4().hex, text=text)
-        if opened:
+        if opened and conn.client is client:
             await self._end_turn(conn, "done", chat=chat)
 
     async def _probe_clarify_batch(self, conn: Conn) -> None:
@@ -17261,24 +17292,48 @@ class Bridge:
         took.append(None)
         return {"status": "uncertain"}
 
+    async def _reply_prompt(self, conn: Conn, main: str, chat: FolderChat | None, rid: str, send):
+        """Keep an ask live until a single reply succeeds. A failed attempt alone never retires it."""
+        t = chat or conn
+        if rid in t.replying:
+            raise BridgeError("busy", "A reply to this request is already pending.")
+        reply = t.replying[rid] = PromptReply()
+        try:
+            gen = t.prompts.get(rid)
+            result = await send(gen if gen is not None else await self._generation(conn, main, chat))
+        except BaseException:
+            if t.replying.get(rid) is reply and reply.settled_at is not None:
+                await self._settle_prompt(conn, chat, rid, reply.settled_at)
+            raise
+        else:
+            if t.replying.get(rid) is reply:
+                t.prompts.pop(rid, None)
+                t.asked.pop(rid, None)
+                t.approval_targets.pop(rid, None)
+                if (isinstance(result, dict) and result.get("status") in ("resolved", "already_resolved")
+                        and result.get("prompt_id", rid) == rid):
+                    t.prompt_replay.pop(("prompt", rid), None)
+            return result
+        finally:
+            if t.replying.get(rid) is reply:
+                del t.replying[rid]
+
     async def op_approval_respond(self, p) -> dict:
         choice, rid = p.get("choice"), p.get("request_id")
         if choice not in ("once", "session", "always", "deny") or not isinstance(rid, str) or not rid:
             raise BridgeError("bad_request", "need request_id and choice once|session|always|deny")
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
-        t = chat or conn
-        gen = t.prompts.pop(rid, None)
-        t.asked.pop(rid, None)
-        target = t.approval_targets.get(rid)
-        result = await self._call(conn, "approval.respond", session_id=main, prompt_id=rid, choice=choice,
-                                  execution_generation=gen if gen is not None else await self._generation(conn, main, chat))
-        if (isinstance(result, dict) and result.get("status") in ("resolved", "already_resolved")
-                and result.get("prompt_id", rid) == rid):
-            t.prompt_replay.pop(("prompt", rid), None)
-        t.approval_targets.pop(rid, None)
+        target = (chat or conn).approval_targets.get(rid)
+
+        async def send(gen):
+            return await self._call(conn, "approval.respond", session_id=main, prompt_id=rid, choice=choice,
+                                    execution_generation=gen)
+
+        result = await self._reply_prompt(conn, main, chat, rid, send)
         if isinstance(result, dict) and result.get("status") == "already_resolved":
-            await self._emit_expired(conn, rid, "resolved", chat)
+            if rid not in (chat or conn).prompts:  # a replacement ask can reuse this id
+                await self._emit_expired(conn, rid, "resolved", chat)
             raise BridgeError("already_resolved", "This request is no longer pending.")
         if (target and isinstance(result, dict) and result.get("status") == "resolved"
                 and result.get("prompt_id") == rid):
@@ -17308,13 +17363,12 @@ class Bridge:
             return {}
         if answer is None:  # one gateway card per question: only the first answer applies
             answer = next((v for v in answers.values() if v is not None), "")
-        gen = t.prompts.pop(rid, None)
-        t.asked.pop(rid, None)
-        result = await self._call(conn, "clarify.respond", session_id=main, prompt_id=rid, answer=answer,
-                                  execution_generation=gen if gen is not None else await self._generation(conn, main, chat))
-        if (isinstance(result, dict) and result.get("status") in ("resolved", "already_resolved")
-                and result.get("prompt_id", rid) == rid):
-            t.prompt_replay.pop(("prompt", rid), None)
+
+        async def send(gen):
+            return await self._call(conn, "clarify.respond", session_id=main, prompt_id=rid, answer=answer,
+                                    execution_generation=gen)
+
+        await self._reply_prompt(conn, main, chat, rid, send)
         return {}
 
     # ------------------------------------------------------------ reverse user_device bridge (rule 92)
@@ -17681,7 +17735,7 @@ class Bridge:
         async def replay():
             for x in prompts:
                 pid = str(x["prompt_id"])
-                chat.prompts[pid] = x.get("execution_generation")
+                self._track_prompt(chat, pid, x.get("execution_generation"))
                 await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x, chat)
             for x in asks:
                 await self._batch_clarify(conn, x)
@@ -18238,7 +18292,7 @@ class Bridge:
             async def replay():
                 for x in prompts:
                     pid = str(x["prompt_id"])
-                    chat.prompts[pid] = x.get("execution_generation")
+                    self._track_prompt(chat, pid, x.get("execution_generation"))
                     await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x, chat)
                 for x in asks:
                     await self._batch_clarify(conn, x)
@@ -18505,6 +18559,7 @@ class Bridge:
             for pid in [*chat.prompts, *chat.batches]:
                 await self._chat_emit(conn, chat, "prompt.expired", request_id=pid, reason="cancelled")
             chat.prompts.clear()
+            chat.replying.clear()
             chat.prompt_replay.clear()
             chat.resume_admission = None
             chat.batches.clear()

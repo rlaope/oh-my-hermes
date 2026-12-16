@@ -98,3 +98,54 @@ test("room cards follow the room's own state and clicking one opens that room", 
   await page.getByTestId("page-back").click();
   await expect(page.getByTestId("kanban-view")).toBeVisible();
 });
+
+for (const approval of [true, false]) {
+  for (const success of [true, false]) {
+    test(`room ${approval ? "approvals" : "recovery actions"} lock all tasks until the first decision ${success ? "succeeds" : "fails"}`, async ({ page }) => {
+      const seed = (label: string) => mock("mock.roomSeed", {
+        room_id: "room-need", name: "Docs Review", members: ["kami", "friren"], driver_status: "blocked",
+        pending_actions: ["kami", "friren"].map((member_id, i) => ({
+          kind: "blocked", member_id, display_name: member_id, task_id: `task-${i}`, execution_generation: i + 1,
+          description: `${label} for ${member_id}`, ...(approval ? { request_id: `request-${i}` } : {}),
+        })),
+      });
+      await seed("Waiting");
+      const decisions: { op: string; task_id: string; choice?: string }[] = [];
+      let release: () => void;
+      await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((raw) => {
+          const msg = JSON.parse(String(raw));
+          if (!["rooms.approve", "rooms.retry", "rooms.discard"].includes(msg.op)) return server.send(raw);
+          decisions.push(msg);
+          const done = () => ws.send(JSON.stringify(success || msg.task_id !== "task-0"
+            ? { id: msg.id, ok: true, result: {} }
+            : { id: msg.id, ok: false, error: { code: "failed", message: "Action refused" } }));
+          if (msg.task_id === "task-0") release = done;
+          else done();
+        });
+      });
+      await page.goto("/");
+      await page.getByTestId("side-room-room-need").click();
+      const stack = page.getByTestId("room-pending-actions");
+      const first = page.getByTestId(approval ? "room-approve-once" : "room-retry-btn").first();
+      const second = page.getByTestId(approval ? "room-approve-deny" : "room-discard-btn").last();
+      await first.click();
+      await expect.poll(() => decisions.length).toBe(1);
+      expect(decisions[0]).toMatchObject({ task_id: "task-0", ...(approval ? { op: "rooms.approve", choice: "once" } : { op: "rooms.retry" }) });
+      await expect(stack.locator("button:disabled")).toHaveCount(4);
+      await second.click({ force: true });
+      await seed("Refreshed");
+      await expect(stack).toContainText("Refreshed for friren");
+      await expect(second).toBeDisabled();
+      release!();
+      await expect(second).toBeEnabled();
+      expect(decisions).toHaveLength(1);
+      await second.click();
+      await expect.poll(() => decisions.length).toBe(2);
+      await expect(second).toBeEnabled();
+      expect(decisions).toHaveLength(2);
+      expect(decisions[1]).toMatchObject({ task_id: "task-1", ...(approval ? { op: "rooms.approve", choice: "deny" } : { op: "rooms.discard" }) });
+    });
+  }
+}

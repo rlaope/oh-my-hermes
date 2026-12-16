@@ -163,6 +163,46 @@ test("no New thread line under a bot: the tree holds only its threads; the row's
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 });
 
+for (const draft of ["", "unsent text  "]) {
+  test(`a late New thread leaves typing in the selected chat ${draft ? "with a draft" : "without a draft"}`, async ({ page }) => {
+    const held: (() => void)[] = [];
+    await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+      const server = ws.connectToServer();
+      let createId: string | null = null;
+      ws.onMessage((raw) => {
+        const msg = JSON.parse(String(raw));
+        if (msg.op === "thread.create") createId = msg.id;
+        server.send(raw);
+      });
+      server.onMessage((raw) => {
+        const msg = JSON.parse(String(raw));
+        if (msg.event === "thread.added" || (createId !== null && msg.id === createId)) held.push(() => ws.send(raw));
+        else ws.send(raw);
+      });
+    });
+    await setup(page);
+    await page.getByTestId("bot-row-kami").hover();
+    await page.getByTestId("bot-new-kami").click();
+    await expect.poll(() => held.length).toBe(2);
+    const selected = page.getByTestId("bot-friren");
+    await selected.click();
+    await expect(selected).toHaveAttribute("aria-current", "true");
+    const box = page.getByTestId("composer");
+    await expect(box).toBeEnabled();
+    await box.click();
+    if (draft) await page.keyboard.type(draft);
+    await expect(box).toBeFocused();
+    for (const release of held) release();
+    await expect(page.getByTestId("threads-kami").getByRole("treeitem")).toHaveCount(1);
+    await expect(selected).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("thread-chat")).toHaveCount(0);
+    await expect(box).toBeFocused();
+    await page.keyboard.type("x");
+    await expect(box).toHaveValue(draft + "x");
+    expect(await calls("chat.send")).toEqual([]);
+  });
+}
+
 test("the row's + opens a new thread; an offline bot has no + and no New thread in its menu", async ({ page }) => {
   await setup(page);
   await page.getByTestId("bot-row-friren").hover();
