@@ -95,6 +95,16 @@ def _message_chars(messages: list[Any]) -> int:
     return total
 
 
+def _tools_chars(tools: Any) -> int:
+    """Serialized size of the request's ``tools`` schema (0 when absent)."""
+    if not tools:
+        return 0
+    try:
+        return len(json.dumps(tools, ensure_ascii=False, default=str))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _append_guidance(messages: list[Any], guidance: str) -> list[Any]:
     """Append ``guidance`` at the tail so the cached prompt prefix stays byte-identical."""
     updated = list(messages)
@@ -368,7 +378,8 @@ def local_llm_request_middleware(
         api_call_count = _kwargs.get("api_call_count")
         guidance = build_long_horizon_guidance(
             session_id,
-            estimated_prompt_chars=_message_chars(messages),
+            # The tools schema rides every request and fills the window too.
+            estimated_prompt_chars=_message_chars(messages) + _tools_chars(updated.get("tools")),
             context_limit_tokens=context_limit,
             # First request of a turn: a loop recorded in an earlier turn is stale.
             turn_calls=0 if isinstance(api_call_count, int) and api_call_count <= 1 else None,
@@ -815,6 +826,11 @@ def local_tool_request_middleware(
         provider=provider,
         base_url=base_url,
     )
+    if active:
+        # A tool call can reach us before this process saw the session's LLM request
+        # (a restart between the reply and its tool calls); mark it so the result hooks
+        # still apply the local guards. Never unmark here: tool hooks carry no model.
+        _mark_session(str(_kwargs.get("session_id") or ""), True)
     if not active:
         return None
 
