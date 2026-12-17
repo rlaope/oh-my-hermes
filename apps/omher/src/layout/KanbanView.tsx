@@ -10,7 +10,7 @@ import { shortTime } from "../app/time";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { plain } from "../sidebar/BotRow";
 import { resolveRoomBot } from "../sidebar/RoomsSection";
-import { Avatar } from "../ui";
+import { Avatar, LiveRing } from "../ui";
 import { t, type Key } from "../i18n";
 import type { KanbanColumn, LayoutConfig } from "./layoutConfig";
 import { watchKanbanRooms, type RoomSummary } from "./kanbanRooms";
@@ -286,11 +286,14 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
                         <div className="kb-card-foot">
                           {card.kind === "room" ? (
                             <>
-                              <span className="kb-avatars" data-testid="kb-card-avatars" aria-hidden="true">
-                                {card.members.slice(0, ROOM_CARD_AVATARS).map((m, idx) => (
-                                  <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, s.bots)} size={15} />
-                                ))}
-                              </span>
+                              {/* a working room spins the same LiveRing as a bot's face in the sidebar, around its member stack */}
+                              <LiveRing on={card.status === "running"} size={15} gap={2} testId="kb-room-ring" seed={card.roomId}>
+                                <span className="kb-avatars" data-testid="kb-card-avatars" aria-hidden="true">
+                                  {card.members.slice(0, ROOM_CARD_AVATARS).map((m, idx) => (
+                                    <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, s.bots)} size={15} />
+                                  ))}
+                                </span>
+                              </LiveRing>
                               {card.members.length > ROOM_CARD_AVATARS && (
                                 <span className="kb-av-more">+{card.members.length - ROOM_CARD_AVATARS}</span>
                               )}

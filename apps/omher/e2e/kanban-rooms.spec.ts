@@ -101,10 +101,13 @@ test("room cards follow the room's own state and clicking one opens that room", 
   await expect(work).toContainText("Release Triage");
   await expect(work).toContainText("2 members");
   await expect(work.getByTestId("kb-card-avatars").locator("img")).toHaveCount(2);
+  // a working room spins the shared LiveRing around its member stack; a room waiting on the person does not
+  await expect(work.getByTestId("kb-room-ring")).toHaveClass(/ui-ring/);
 
   const need = page.getByTestId("kanban-card-room:room-need");
   await expect(page.getByTestId("kanban-col-needs_you").getByTestId("kanban-card-room:room-need")).toBeVisible();
   await expect(need).toContainText("Approve the release note");
+  await expect(need.getByTestId("kb-room-ring")).toHaveCount(0);
 
   await expect(page.getByTestId("kanban-col-done").getByTestId("kanban-card-room:room-idle")).toBeVisible();
   await expect(page.getByTestId("kanban-card-room:room-old")).toHaveCount(0);
