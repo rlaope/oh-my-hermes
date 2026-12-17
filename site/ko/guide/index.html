@@ -190,6 +190,9 @@ h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-
 .g-step p{margin:0 0 24px;color:var(--ink-2);font-size:16.5px;font-weight:300;min-height:3.2em}
 .g-step .cmd{width:100%}
 .g-step .cmd > div{flex:1;padding:14px 16px;font-size:14px}
+.install-help{display:flex;flex-wrap:wrap;gap:8px 26px;margin:24px 0 0}
+.install-help a{color:var(--ink-2);font:500 14px/1.6 var(--sans);text-decoration:underline;text-decoration-color:var(--pink);text-underline-offset:4px;padding:4px 0}
+.install-help a:is(:hover,:focus-visible){color:var(--pink)}
 details.g-det{margin-top:28px;border:1px solid var(--line);border-radius:18px;padding:0 26px;background:rgba(17,14,24,.5)}
 details.g-det summary{cursor:pointer;list-style:none;padding:22px 0;font:500 16px var(--sans);color:var(--ink-2)}
 details.g-det summary::-webkit-details-marker{display:none}
@@ -506,6 +509,11 @@ kbd{margin:0 2px}
     <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.install.s2.t">Hermes에 연결</h3><p data-i18n="guide.install.s2.d">skill을 설치하고 OMH를 Hermes에 등록합니다.</p><div class="cmd"><div><span class="p">$</span><code>omh setup</code></div><button class="copy" type="button" data-copy-text="omh setup" data-i18n="hero.copy">복사</button></div></div>
     <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.install.s3.t">model 고르기</h3><p data-i18n="guide.install.s3.d">category마다 한 줄씩 나오는 피커가 열립니다. 화살표 키로 model과 effort를 바꿉니다.</p><div class="cmd"><div><span class="p">$</span><code>omh model</code></div><button class="copy" type="button" data-copy-text="omh model" data-i18n="hero.copy">복사</button></div></div>
   </div>
+  <p class="install-help">
+    <a href="/ko/faq/#first-task" data-locale-fixed="">Hermes에게 처음에는 무엇을 요청하면 좋을까요?</a>
+    <a href="/ko/faq/#setup-check" data-locale-fixed="">Hermes에서 OMH가 보이지 않나요?</a>
+    <a href="/ko/faq/#model-usage" data-locale-fixed="">다른 모델이 표시되는 이유는 무엇인가요?</a>
+  </p>
   <details class="g-det rv">
     <summary data-i18n="guide.install.more">Windows, 또는 Hermes·OMH·데스크톱 앱 한 번에</summary>
     <div class="g-det__body">

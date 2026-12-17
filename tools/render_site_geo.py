@@ -37,15 +37,14 @@ SKILLS = ROOT / "skills"
 ORIGIN = "https://omher.app"
 
 DEFINITION = (
-    "Oh My Hermes (OMH) is an open-source (MIT) plugin for Hermes Agent by Nous Research. "
-    "It gives each kind of work its own model chain, runs subagents in parallel as a task "
-    "graph (/dag-ulw), loads the right one of its expert skills on its own, and reports work "
-    "as verified only after a test, review or CI gate passed. omher is its desktop app: your "
-    "Hermes bots and coding agents in one window, on macOS, Windows and Linux."
+    "Oh My Hermes (OMH) is an independent, MIT-licensed plugin for Hermes Agent. "
+    "Describe the result you want in a chat with Hermes. OMH helps Hermes select skills, "
+    "split work into tasks and check the results. "
+    "omher is the desktop app for your Hermes bots on macOS, Windows and Linux."
 )
 INSTALL = (
     "OMH (macOS, Linux): `curl -fsSL https://omher.app/install | sh`, then `omh setup`.",
-    "OMH (Windows PowerShell): `irm https://omher.app/install.ps1 | iex`.",
+    "OMH (Windows PowerShell): `irm https://omher.app/install.ps1 | iex`, then `omh setup`.",
     "omher desktop app (macOS, Linux): `curl -fsSL https://omher.app/omher | sh`; "
     "Windows: `irm https://omher.app/omher.ps1 | iex`.",
 )
@@ -183,6 +182,14 @@ class _Page(HTMLParser):
             self._in_main += 1
         if tag in self.BLOCK:
             self._emit("\n")
+            # Keep a direct source link with each answer, including in translated
+            # full text. Only canonical pages get a top-level URL: record.
+            if tag == "section" and not self._drop and "faq-page__item" in values.get("class", "").split():
+                anchor = values.get("id", "")
+                if re.fullmatch(r"[a-z0-9-]+", anchor) and self.canonical in {
+                    f"{ORIGIN}/{prefix}faq/" for prefix in ("", "ko/", "ja/", "zh/")
+                }:
+                    self._emit(f"<{self.canonical}#{anchor}>")
             if tag in ("h1", "h2", "h3", "h4"):
                 self._emit("#" * int(tag[1]) + " ")
             elif tag == "li":

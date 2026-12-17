@@ -300,6 +300,44 @@ class DataBoundaryTests(unittest.TestCase):
             mod.bake_runtime(source, {**values, "evil()": "x"}, 149)
 
 
+class CentralFAQTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = renderer()
+        self.source = (ROOT / 'site/faq/index.html').read_text(encoding='utf-8')
+
+    def entry(self, locale):
+        catalog = ROOT / 'tools/site_locales' / locale / 'catalog.json'
+        return json.loads(catalog.read_text(encoding='utf-8'))['pages']['/faq/']
+
+    def test_reordered_translations_preserve_question_anchors_and_navigation(self):
+        for locale in ('ko', 'ja', 'zh'):
+            with self.subTest(locale=locale):
+                entry = self.entry(locale)
+                render = self.mod.partial_main
+                original = render(ROOT, locale, '/faq/', entry, self.source)
+                entry['faq'].reverse()
+                self.assertEqual(original, render(ROOT, locale, '/faq/', entry, self.source))
+                doc = self.mod.Document(original)
+                links = {n.attrs['href']: doc.text(n) for n in doc.select('#faq-topics a')}
+                self.assertEqual(links, {'#' + f['id']: f['question'] for f in entry['faq']})
+
+    def test_invalid_ids_and_answer_drift_fail_closed(self):
+        for field, before, after, reason in [
+            ('id', 'setup-check', 'install', 'translation ID'),
+            ('id', 'setup-check', 'missing', 'translation ID'),
+            ('id', 'setup-check', '', 'translation ID'),
+            ('answer_html', 'omh doctor', 'omh update', 'commands'),
+            ('answer_html', 'href="', 'href="/changed', 'links'),
+            ('answer_html', 'v5.0.7', 'v0.0.1', 'releases'),
+        ]:
+            with self.subTest(reason=reason, after=after):
+                entry = self.entry('ko')
+                row = next(f for f in entry['faq'] if before in f[field])
+                row[field] = row[field].replace(before, after, 1)
+                with self.assertRaisesRegex(self.mod.LocaleError, reason):
+                    self.mod.partial_main(ROOT, 'ko', '/faq/', entry, self.source)
+
+
 class BuildFixtureTests(unittest.TestCase):
     def setUp(self):
         self.mod = renderer()
@@ -328,8 +366,8 @@ class BuildFixtureTests(unittest.TestCase):
         for path in self.mod.PATHS:
             faq = '<section id="faq"><h2>Questions</h2><h3>Source question?</h3><p>Source answer.</p></section>' if path not in ['/', '/guide/', '/features/'] else ''
             if path == '/faq/':
-                faq = '<section class="faq-page__item" id="question-one"><h2>Source question?</h2><p>Source answer.</p></section>'
-            source = '<!doctype html><html lang="en"><head><title>Source title</title><meta name="description" content="Source description for the fixture, with enough characters."><link rel="canonical" href="https://omher.app' + path + '"><meta property="og:url" content="https://omher.app' + path + '"><script type="application/ld+json">' + json.dumps({'@graph': [{'@type': 'WebPage', 'description': 'Source description.'}, *([{'@type': 'FAQPage', 'mainEntity': [{'@type': 'Question', 'name': 'Source question?', 'acceptedAnswer': {'@type': 'Answer', 'text': 'Source answer.'}}]}] if faq else [])]}) + '</script><style>p{mask:url(#svg)}</style></head><body><header><a href="/">Home</a></header><main id="content" class="docs-shell" tabindex="-1"><h1 data-i18n="heading">Source heading</h1><p>A source claim.</p><code>omh setup</code><a href="/features/#target">Features</a><a href="/english-only/">English</a><a href="/install">Install</a><div id="target"></div><svg><defs><mask id="svg"></mask></defs></svg>' + faq + '</main><footer>Docs</footer></body></html>'
+                faq = '<section class="faq-page__item" id="setup-check"><h2>Source question?</h2><p>Source answer.</p></section>'
+            source = '<!doctype html><html lang="en"><head><title>Source title</title><meta name="description" content="Source description for the fixture, with enough characters."><link rel="canonical" href="https://omher.app' + path + '"><meta property="og:url" content="https://omher.app' + path + '"><script type="application/ld+json">' + json.dumps({'@graph': [{'@type': 'WebPage', 'description': 'Source description.'}, *([{'@type': 'FAQPage', 'mainEntity': [{'@type': 'Question', 'name': 'Source question?', 'url': 'https://omher.app' + path + '#setup-check', 'acceptedAnswer': {'@type': 'Answer', 'text': 'Source answer.'}}]}] if faq else [])]}) + '</script><style>p{mask:url(#svg)}</style></head><body><header><a href="/">Home</a></header><main id="content" class="docs-shell" tabindex="-1"><h1 data-i18n="heading">Source heading</h1><p>A source claim.</p><code>omh setup</code><a href="/features/#target">Features</a><a href="/english-only/">English</a><a href="/install">Install</a><div id="target"></div><svg><defs><mask id="svg"></mask></defs></svg>' + faq + '</main><footer>Docs</footer></body></html>'
             if path in ['/', '/guide/']:
                 source = source.replace('</body>', '<script src="/i18n.js"></script>' + ('<script src="/guide/guide-i18n.js"></script>' if path == '/guide/' else '') + '<script src="/app.js"></script></body>')
             if path == '/':
@@ -381,7 +419,9 @@ class BuildFixtureTests(unittest.TestCase):
                     if path != '/features/':
                         entry['faq'] = [{'question': '시험 질문?', 'answer_html': '<p>시험 답변. <code>omh setup</code></p>'}]
                         if path == '/faq/':
-                            main = main[:main.index('<section class="faq-page__item"')] + '<!-- locale:faq --></main>'
+                            entry['faq'] = [{'id': 'setup-check', 'question': '시험 질문?', 'answer_html': '<p>시험 답변.</p>'}]
+                            entry['labels'] = {'topics': ['주제'] * 5, 'shortcuts': ['확인'] * 4, 'quick': '바로가기', 'nav': '목차'}
+                            main = main[:main.index('<section class="faq-page__item"')] + '<!-- locale:faq-nav --><!-- locale:faq --></main>'
                         else:
                             main = main.replace('<h3>Source question?</h3><p>Source answer.</p>', '<!-- locale:faq -->')
                     partial = folder / rel
@@ -421,7 +461,7 @@ class BuildFixtureTests(unittest.TestCase):
         geo.build(self.site, root=self.root)
         self.mod.verify_build(self.site)
         faq = self.mod.Document((self.site / 'ko/faq/index.html').read_text(encoding='utf-8'))
-        self.assertEqual(faq.text(faq.one('#question-one h2')), '시험 질문?')
+        self.assertEqual(faq.text(faq.one('#setup-check h2')), '시험 질문?')
         self.assertNotIn('<details', faq.source)
         self.assertEqual(faq.one('html').attrs['lang'], 'ko')
         self.assertIn('hreflang="en"', faq.source)
@@ -543,6 +583,16 @@ class BuildFixtureTests(unittest.TestCase):
             with self.assertRaises(self.mod.LocaleError):
                 self.mod.render_all(self.root, self.site)
         file.write_text(original, encoding='utf-8')
+
+    def test_final_verification_rejects_wrong_faq_source_in_full_text(self):
+        import render_site_geo as geo
+        self.mod.write_outputs(self.site, self.mod.render_all(self.root, self.site))
+        geo.build(self.site, root=self.root)
+        file = self.site / 'ko/llms-full.txt'
+        body = file.read_text(encoding='utf-8')
+        file.write_text(body.replace('/ko/faq/#setup-check>', '/ko/faq/#wrong>'), encoding='utf-8')
+        with self.assertRaisesRegex(self.mod.LocaleError, 'inconsistent FAQ'):
+            self.mod.verify_build(self.site)
 
     def test_final_verification_rejects_broken_cross_page_anchor_and_faq(self):
         output = self.mod.render_all(self.root, self.site)
@@ -693,6 +743,34 @@ class FixtureEncodingTests(unittest.TestCase):
 
 
 class RuntimeAndGeoTests(unittest.TestCase):
+    def test_language_picker_tracks_the_latest_question_and_back_navigation(self):
+        script = r'''
+const fs = require('fs'), vm = require('vm');
+const events = {};
+const link = {href: '/ja/faq/', getAttribute() { return this.href; }};
+const button = {setAttribute() {}, addEventListener() {}};
+const menu = {querySelectorAll() { return [link]; }};
+const picker = {querySelector(tag) { return tag === 'button' ? button : menu; }, addEventListener() {}};
+function listen(name, callback) { events[name] = callback; }
+const location = new URL('https://omher.app/ko/faq/?src=guide#setup-check');
+const window = {location, addEventListener: listen};
+const document = {addEventListener: listen, querySelectorAll() { return [picker]; }};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {URL, window, document});
+events.DOMContentLoaded();
+const observed = [link.href];
+for (const hash of ['#resume-work', '#setup-check', '']) {
+  location.hash = hash;
+  events.hashchange();
+  observed.push(link.href);
+}
+console.log(JSON.stringify(observed));
+'''
+        result = subprocess.run(['node', '-e', script, str(ROOT / 'site/locale-runtime.js')],
+                                text=True, capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout), [
+            '/ja/faq/?src=guide' + hash_value for hash_value in ('#setup-check', '#resume-work', '#setup-check', '')
+        ])
+
     def test_url_language_query_compatibility_and_no_storage_redirect(self):
         node = shutil.which('node')
         self.assertIsNotNone(node, 'Node is required to exercise the existing site JavaScript')

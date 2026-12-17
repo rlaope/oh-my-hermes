@@ -43,6 +43,7 @@ uv run python -m omh.cli docs chain-table --check                 # byte gate
 uv run python -m omh.cli docs navigation --check                  # docs structure gate
 uv run python -m omh.cli docs skill-sources --check               # watch-closure gate
 uv run python -m omh.cli docs claims --check --json               # selected claims (local only)
+uv run python tools/render_site_faq.py --check                   # FAQ answers and source links
 uv run python tools/render_skill_pack.py --check                  # tap pack (unit tests in CI)
 uv run --group lint ruff check src tests tools packaging          # static analysis, as CI runs it
 git diff --check origin/main...HEAD                               # whitespace, as CI runs it
@@ -67,6 +68,7 @@ changed source.
 | `examples/desktop-plugins/omh-celestials/src/` and `assets/omh-logo.png` | `src/install/desktop/omh-celestials/plugin.js` | `node examples/desktop-plugins/omh-celestials/build.mjs` | same command with `--check` and `tests/test_celestials_release.py` |
 | `src/skills/skill_record.py` (`SkillRecord` over the catalog/render producers) plus the closed `builtin_skill_support_templates()` inventory and canonical toolkit resources | `skills/*/SKILL.md`, `skills/*/references/*.md`, declared `skills/omh-*/toolkit/**` | `uv run python tools/render_skill_pack.py --write` | `tools/render_skill_pack.py --check`; tap-skills byte gate in `docs workflows --check` |
 | Canonical show-reel toolkit resources + `provenance_manifest()` | `src/skills/show_reel_toolkit/upstream-manifest.json` (self-hash excluded) | `uv run python tools/render_skill_pack.py --write --refresh-provenance` (show-reel only; the domain toolkits' provenance is producer-validated) | producer digest validation and the support/distribution tests |
+| Authored sections in `site/faq/index.html`, `tools/site_faq/{navigation.py,sources.json}` and `tools/render_site_faq.py` | Marked `faq:nav` and `faq:schema` regions in the English FAQ | `uv run python tools/render_site_faq.py --write` before pinning the reviewed English commit for translations | `uv run python tools/render_site_faq.py --check`, `tests/test_site_faq.py` |
 | Same catalog data | `docs/WORKFLOWS.md` | `uv run python -m omh.cli docs workflows --output docs/WORKFLOWS.md` | `docs workflows --check` |
 | `roles_reference_markdown()` in `src/catalogs/roles.py` | `docs/ROLES.md` | `uv run python -m omh.cli docs roles --output docs/ROLES.md` | `docs roles --check` |
 | `agent_skill_files()` / `agent_skills_manifest()` over the catalog, portable and reviewed support producers | `agent-skills/**`, `agent-skills/.omh-agent-skills-manifest.json`, the host adapters (`manifest.json` and installers under `.claude/`, `.codex/`, `.cursor/` and the other host directories) | `uv run python -m omh.cli docs agent-skills` | `docs agent-skills --check`; never copy digest maps into an adapter |
