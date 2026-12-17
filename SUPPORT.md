@@ -1,5 +1,13 @@
 # Support
 
+## Where to ask
+
+For questions, early ideas, and sharing workflows, join the [Oh-My-Hermes Community on Discord](https://discord.gg/SuwJxE84j).
+
+For concrete bugs, feature proposals, or documentation problems, use the [GitHub issue chooser](https://github.com/rlaope/oh-my-hermes/issues/new/choose). Before posting diagnostic output, remove credentials, personal file paths, and unrelated output.
+
+For security vulnerabilities, follow the [private reporting instructions](SECURITY.md) instead of opening a public issue.
+
 Use GitHub issues for bugs, feature requests, and documentation gaps.
 
 Before opening an issue:
