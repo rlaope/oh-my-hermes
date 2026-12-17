@@ -180,10 +180,20 @@ _GIT_LOCAL: Final = frozenset({
     "stripspace", "switch", "symbolic-ref", "tag", "unpack-file", "update-index", "update-ref", "var",
     "verify-commit", "verify-pack", "verify-tag", "version", "whatchanged", "worktree", "write-tree",
 })
-_GIT_CONFIG_READS: Final = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "get",
-                                      "list"})
+_GIT_CONFIG_READ_SUBCOMMANDS: Final = frozenset({"get", "list"})
+_GIT_CONFIG_WRITE_SUBCOMMANDS: Final = frozenset({"set", "unset"})
+_GIT_CONFIG_READ_FLAGS: Final = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list",
+                                           "--get-color", "--get-colorbool"})
+_GIT_CONFIG_WRITE_FLAGS: Final = frozenset({"--add", "--replace-all", "--unset", "--unset-all", "--all"})
+_GIT_CONFIG_BOOL_FLAGS: Final = frozenset({
+    "--local", "--global", "--worktree", "--system", "--name-only", "--show-origin", "--show-scope",
+    "--includes", "--no-includes", "-z", "--null", "--bool", "--int", "--bool-or-int", "--bool-or-str",
+    "--path", "--expiry-date", "--fixed-value", "--no-type", "--append",
+})
+_GIT_CONFIG_VALUE_FLAGS: Final = frozenset({"-t", "--type", "--default", "--value", "--comment"})
+_GIT_CONFIG_FILE_FLAGS: Final = frozenset({"-f", "--file", "--blob"})
 _GIT_CONFIG_SAFE_KEYS: Final = frozenset({"user.name", "user.email"})
-_GIT_REMOTE_READS: Final = frozenset({"", "-v", "--verbose", "show", "get-url"})
+_GIT_REMOTE_READ_VERBS: Final = frozenset({"show", "get-url"})
 _PUSH_LONG_BOOL: Final = frozenset({
     "--set-upstream", "--quiet", "--verbose", "--progress", "--no-progress", "--no-verify", "--verify",
     "--atomic", "--no-atomic", "--porcelain", "--thin", "--no-thin", "--ipv4", "--ipv6", "--no-signed",
@@ -744,7 +754,7 @@ def _classify_git(args: list[str], context: _Context, depth: int) -> str:
     if subcommand == "config":
         return _classify_git_config(rest)
     if subcommand == "remote":
-        return LOCAL if (rest[0] if rest else "") in _GIT_REMOTE_READS else UNCLASSIFIED
+        return _classify_git_remote(rest)
     if subcommand == "submodule" and "foreach" in rest:
         return _nested(rest[rest.index("foreach") + 1:], context, depth)
     if subcommand == "bisect" and rest[:1] == ["run"]:
@@ -758,11 +768,48 @@ def _classify_git(args: list[str], context: _Context, depth: int) -> str:
     return LOCAL if subcommand in _GIT_LOCAL else UNCLASSIFIED
 
 
+def _classify_git_remote(rest: list[str]) -> str:
+    index = 0
+    while index < len(rest) and (rest[index] == "--verbose" or (rest[index].startswith("-") and set(rest[index][1:]) == {"v"})):
+        index += 1
+    return LOCAL if index >= len(rest) or rest[index] in _GIT_REMOTE_READ_VERBS else UNCLASSIFIED
+
+
 def _classify_git_config(rest: list[str]) -> str:
-    if any(word in _GIT_CONFIG_READS for word in rest):
-        return LOCAL
-    keys = [word for word in rest if not word.startswith("-") and word != "set"]
-    if keys and keys[0].lower() in _GIT_CONFIG_SAFE_KEYS:
+    if not rest or rest[0] in _GIT_CONFIG_READ_SUBCOMMANDS:
+        return LOCAL if rest else UNCLASSIFIED
+    index = 1 if rest[0] in _GIT_CONFIG_WRITE_SUBCOMMANDS else 0
+    saw_read, saw_write, saw_file = False, index == 1, False
+    positionals: list[str] = []
+    while index < len(rest):
+        token = rest[index]
+        index += 1
+        if token == "--":
+            positionals.extend(rest[index:])
+            break
+        if not token.startswith("-") or token == "-":
+            positionals.append(token)
+            continue
+        if token.startswith(("-f", "-t")):
+            option, has_value = token[:2], token[2:]  # short options also accept attached values
+        else:
+            option, has_value, _ = token.partition("=")
+        if option in _GIT_CONFIG_READ_FLAGS and not has_value:
+            # Git can treat a flag after a legacy key as its value. Only a leading
+            # flag establishes a read, even on versions that reorder options.
+            if not positionals:
+                saw_read = True
+        elif option in _GIT_CONFIG_WRITE_FLAGS and not has_value:
+            saw_write = True
+        elif option in _GIT_CONFIG_BOOL_FLAGS and not has_value:
+            continue
+        elif option in _GIT_CONFIG_VALUE_FLAGS or option in _GIT_CONFIG_FILE_FLAGS:
+            saw_file = saw_file or option in _GIT_CONFIG_FILE_FLAGS
+            if not has_value:
+                index += 1
+        else:
+            return UNCLASSIFIED
+    if (saw_read and not saw_write) or (not saw_file and positionals and positionals[0].lower() in _GIT_CONFIG_SAFE_KEYS):
         return LOCAL
     # A write to any other key can run a program or redirect a remote
     # (`core.sshCommand`, `core.hooksPath`, `url.*.pushInsteadOf`, `alias.*`).
