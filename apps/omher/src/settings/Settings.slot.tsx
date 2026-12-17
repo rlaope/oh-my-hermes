@@ -12,7 +12,7 @@ import { getStore, notifyEnabled, notifyErrorsEnabled, selectUnlisted, setNotify
 import { addAllToList, addToList } from "../addbot/bots";
 import { listable } from "../addbot/list";
 import { openExternal } from "../lib/openExternal";
-import { appSounds, setSoundsEnabled, soundsEnabled } from "../lib/sounds";
+import { appSounds, setSoundsEnabled, setSoundsVolume, soundsEnabled, soundsVolume } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import { Avatar, GridIcon, ModelIcon, SourceIcon } from "../ui";
 import { Seg } from "../chat/model/Seg";
@@ -612,8 +612,41 @@ function NotifyErrorsSeg() {
 
 function SoundsSeg() {
   const [on, setOn] = useState(soundsEnabled());
+  const [vol, setVol] = useState(soundsVolume());
+  // the slider saves as it moves (React's onChange is the input event); the preview plays when it is let go: the
+  // native change event, which a range fires on release (and per key step), not while dragging
+  const range = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const el = range.current;
+    if (!el) return;
+    const preview = () => void appSounds().preview();
+    el.addEventListener("change", preview);
+    return () => el.removeEventListener("change", preview);
+  }, []);
   return (
     <span className="st-pair">
+      <input
+        ref={range}
+        type="range"
+        className="st-range"
+        min={0}
+        max={100}
+        step={5}
+        value={vol}
+        disabled={!on}
+        aria-label={t("sounds.volume")}
+        aria-valuetext={`${vol}%`}
+        title={`${t("sounds.volume")} ${vol}%`}
+        onChange={(e) => {
+          const v = Number(e.currentTarget.value);
+          setVol(v);
+          setSoundsVolume(v);
+        }}
+        data-testid="sounds-volume"
+      />
+      <span className="st-range-n" aria-hidden="true" data-testid="sounds-volume-n">
+        {vol}%
+      </span>
       <button type="button" className="st-btn" disabled={!on} onClick={() => appSounds().preview()} data-testid="sounds-play">
         {t("sounds.play")}
       </button>

@@ -144,6 +144,7 @@ export const ja: Record<Key, string> = {
   "sounds.hint": "送信、ボットの回答や質問、エラーのときに小さな音",
   "sounds.play": "再生",
   "sounds.on": "オン",
+  "sounds.volume": "音量",
   "sounds.off": "オフ",
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "{version} にアップデートしますか？",

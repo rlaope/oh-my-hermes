@@ -145,6 +145,7 @@ export const en = {
   "sounds.hint": "Quiet sounds when you send, a bot answers or asks, or a turn fails",
   "sounds.play": "Play",
   "sounds.on": "On",
+  "sounds.volume": "Volume",
   "sounds.off": "Off",
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "Update to {version}?",

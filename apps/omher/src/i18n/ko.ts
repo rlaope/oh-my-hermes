@@ -144,6 +144,7 @@ export const ko: Record<Key, string> = {
   "sounds.hint": "보낼 때, 봇이 답하거나 물을 때, 오류가 날 때 작은 소리",
   "sounds.play": "재생",
   "sounds.on": "켬",
+  "sounds.volume": "음량",
   "sounds.off": "끔",
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "{version} 업데이트를 설치할까요?",

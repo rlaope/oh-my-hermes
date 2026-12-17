@@ -144,6 +144,7 @@ export const zh: Record<Key, string> = {
   "sounds.hint": "发送、机器人回复或提问、出错时的轻声提示。",
   "sounds.play": "试听",
   "sounds.on": "开",
+  "sounds.volume": "音量",
   "sounds.off": "关",
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "更新到 {version}？",
