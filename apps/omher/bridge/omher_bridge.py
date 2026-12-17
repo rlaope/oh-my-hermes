@@ -366,7 +366,7 @@ GUARDED_READ_OPS = frozenset({
     "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get",
     "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
     "display.thumbnail", "memory.summary", "kanban.list", "kanban.show", "voice.info", "voice.live_status",
-    "computer.status",
+    "computer.status", "machines.list",
     "cloud.machines", "acp.registry", "acp.icon", "term.git_status", "term.git_stamps", "cli.title",
     "subagents.roster", "delegation.status", "apps.list",
 })
@@ -5384,9 +5384,9 @@ def run_hermes_profile_delete(hermes: str, name: str, home: Path, timeout: float
 def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int | None, str]:
     """Run one pinned Hermes argv and return (exit code, its output); the code is None for a run stopped at *timeout*
     (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_profile_create,
-    run_hermes_profile_delete, run_hermes_computer, run_hermes_fallback, run_hermes_routes_get and run_hermes_routes_set
-    call it, each with its own checked argv (mcp_argv, profile_create_argv, profile_delete_argv, computer_argv,
-    fallback_argv, routes_get_argv, routes_set_argv). No shell, nothing on stdin (so Hermes asks nothing:
+    run_hermes_profile_delete, run_hermes_computer, run_hermes_machines, run_hermes_fallback, run_hermes_routes_get
+    and run_hermes_routes_set call it, each with its own checked argv (mcp_argv, profile_create_argv, profile_delete_argv, computer_argv,
+    machines_argv, fallback_argv, routes_get_argv, routes_set_argv). No shell, nothing on stdin (so Hermes asks nothing:
     a value it needs is refused in its own words), the Hermes root as HERMES_HOME, none of the gateway's own markers
     and no TUI gateway address (so Hermes acts here, not through a gateway the address names), and UTF-8 output on
     every system. The output goes to a temporary file, not a pipe, so a helper Hermes left running (a browser it
@@ -6156,6 +6156,105 @@ def computer_argv(hermes: str, verb: str, bot: str = "default") -> list[str]:
 def run_hermes_computer(hermes: str, verb: str, bot: str, home: Path, timeout: float) -> tuple[int | None, str]:
     """Rule 52: one computer-use command (computer_argv) through `_run_hermes_argv`."""
     return _run_hermes_argv(computer_argv(hermes, verb, bot), home, timeout)
+
+
+# ---------------------------------------------------------------- Hermes named machines (BOUNDARY rule 105)
+# Hermes 1.0.5 keeps the machines its agent may run tools on (`device="<id>"`) in its shared machine registry
+# at the Hermes root, changed and listed only through its own `hermes machines` command. omher never opens that
+# registry (nor the tokens file beside it): it reads the list through `hermes -p default machines list --json` and changes one SSH machine only
+# through `machines add <label> <[user@]host[:port]> [--key <path>] --no-test`, `machines allow <label>` and
+# `machines deny <label>`, each a fixed argv built here from a checked label, host, port and key path.
+# `machines --help` failing means a Hermes older than 1.0.5: the page then shows the switch off with why.
+MACHINES_VERBS = ("help", "list", "add", "allow", "deny")
+MACHINES_TIMEOUT = {"help": 20.0, "list": 20.0, "add": 30.0, "allow": 20.0, "deny": 20.0}
+MACHINES_ROWS = 64          # machines kept from one list
+MACHINE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
+
+
+def machines_label_ok(label) -> bool:
+    """1 to 40 characters as a peer's label (rule 31), no control character, no surrounding space, and no leading
+    dash, so Hermes' argument parser never reads it as an option."""
+    return (isinstance(label, str) and 1 <= len(label) <= 40 and label == label.strip()
+            and not label.startswith("-") and not any(ord(c) < 32 or ord(c) == 127 for c in label))
+
+
+def machines_key_ok(key) -> bool:
+    """An absolute path to an SSH key, no control character and no leading dash."""
+    return (isinstance(key, str) and 1 <= len(key) <= 1024 and os.path.isabs(key) and not key.startswith("-")
+            and not any(ord(c) < 32 or ord(c) == 127 for c in key))
+
+
+def machines_argv(hermes: str, verb: str, label: str = "", host: str = "", port: int | None = None,
+                  key: str = "") -> list[str]:
+    """One of Hermes' own `machines` commands as a fixed argv, through the main profile (`-p default`: the registry
+    is the whole computer's, and without `-p` Hermes follows its sticky `active_profile`). Only the label, host, port
+    and key path vary, each checked here and each one argv element."""
+    if verb not in MACHINES_VERBS:
+        raise ValueError(f"not a machines command omher runs: {verb!r}")
+    base = [hermes, "-p", "default", "machines"]
+    if verb == "help":
+        return [*base, "--help"]
+    if verb == "list":
+        return [*base, "list", "--json"]
+    if not machines_label_ok(label):
+        raise ValueError(f"not a machine label: {label!r}")
+    if verb in ("allow", "deny"):
+        return [*base, verb, label]
+    if not isinstance(host, str) or not PEER_HOST.fullmatch(host):
+        raise ValueError(f"not a host: {host!r}")
+    if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535):
+        raise ValueError(f"not a port: {port!r}")
+    if key and not machines_key_ok(key):
+        raise ValueError("not a key path")
+    target = host if port is None else f"{host}:{port}"
+    return [*base, "add", label, target, *(["--key", key] if key else []), "--no-test"]
+
+
+def run_hermes_machines(hermes: str, verb: str, home: Path, timeout: float, label: str = "", host: str = "",
+                        port: int | None = None, key: str = "") -> tuple[int | None, str]:
+    """Rule 105: one machines command (machines_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(machines_argv(hermes, verb, label, host, port, key), home, timeout)
+
+
+def _machine_row(m) -> dict | None:
+    """One SSH machine of Hermes' list, kept field by field: id, label, target and whether the agent may run tools
+    there (`agent_exec`, true only when Hermes printed true). Any other kind is left out."""
+    if not isinstance(m, dict) or m.get("kind") != "ssh":
+        return None
+    mid, label, target = m.get("id"), m.get("label"), m.get("target")
+    if not isinstance(mid, str) or not MACHINE_ID.fullmatch(mid) or not isinstance(label, str):
+        return None
+    label = "".join(c for c in label if ord(c) >= 32 and ord(c) != 127).strip()[:80]
+    if not label:
+        return None
+    target = "".join(c for c in target if ord(c) >= 32 and ord(c) != 127)[:300] if isinstance(target, str) else ""
+    return {"id": mid, "label": label, "target": target, "agent_exec": m.get("agent_exec") is True}
+
+
+def machines_rows(output: str) -> list[dict] | None:
+    """The SSH machines in what `machines list --json` printed (the object with a `machines` list, found at the start
+    of a line: a start-up note may come first), or None when the output holds none."""
+    text = output or ""
+    decoder = json.JSONDecoder()
+    at = 0
+    while at < len(text):
+        if text.startswith("{", at):
+            with contextlib.suppress(ValueError):
+                got, _ = decoder.raw_decode(text, at)
+                if isinstance(got, dict) and isinstance(got.get("machines"), list):
+                    rows = (_machine_row(m) for m in got["machines"][:MACHINES_ROWS])
+                    return [r for r in rows if r is not None]
+        nl = text.find("\n", at)
+        if nl < 0:
+            return None
+        at = nl + 1
+    return None
+
+
+def machine_for(rows: list[dict], label: str) -> dict | None:
+    """The machine Hermes would resolve `label` to by name (its `label_key`: trimmed, lower case)."""
+    key = label.strip().lower()
+    return next((r for r in rows if r["label"].strip().lower() == key), None)
 
 
 def _json_payload(output: str) -> dict | None:
@@ -15077,6 +15176,7 @@ class Bridge:
             "computer.status": self.op_computer_status, "computer.bot": self.op_computer_bot,
             "computer.toggle": self.op_computer_toggle, "computer.install": self.op_computer_install,
             "computer.grant": self.op_computer_grant,
+            "machines.list": self.op_machines_list, "machines.set": self.op_machines_set,
             "voice.info": self.op_voice_info, "voice.transcribe": self.op_voice_transcribe,
             "voice.speak": self.op_voice_speak,
             "voice.live_status": self.op_voice_live_status, "voice.live_session": self.op_voice_live_session,
@@ -15103,6 +15203,8 @@ class Bridge:
         self._restarting: set[str] = set()      # bots whose restart command runs now
         self._apps_busy: set[str] = set()       # bots whose `hermes mcp` run (rule 41) runs now
         self._computer_busy = False             # a computer-use command (rule 52) runs now
+        self._machines_busy = False             # a `hermes machines` change (rule 105) runs now
+        self._machines_ok = False               # `hermes machines --help` worked once (Hermes 1.0.5+)
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
         self._models_inflight: dict[str, asyncio.Future] = {}  # bot -> in-flight models.options future (coalesces concurrent picker opens)
@@ -21309,6 +21411,96 @@ class Bridge:
         if sys.platform != "darwin":
             raise BridgeError("bad_request", "Only macOS asks for computer-use permissions.")
         return await self._computer_driver("grant")
+
+    # ------------------------------------------------------------ Hermes named machines (BOUNDARY rule 105)
+    # Read: Hermes' own `machines list --json` (after one `machines --help` that says Hermes has the command). A press
+    # sends one SSH machine's label, host and port and on or off; the bridge runs `add` (when Hermes does not have the
+    # machine yet) then `allow`, or `deny`, and reads the list back: the switch shows what Hermes stored.
+
+    async def _machines_run(self, hermes: str, verb: str, **kw) -> tuple[int | None, str]:
+        return await asyncio.to_thread(run_hermes_machines, hermes, verb, self.home, MACHINES_TIMEOUT[verb], **kw)
+
+    async def _machines_read(self, hermes: str) -> dict:
+        """`supported` false with why `old` when `machines --help` fails (a Hermes before 1.0.5); why `unread` when
+        Hermes did not answer or printed no list."""
+        if not self._machines_ok:
+            code, _out = await self._machines_run(hermes, "help")
+            if code is None:
+                return {"supported": False, "why": "unread", "machines": []}
+            if code != 0:
+                return {"supported": False, "why": "old", "machines": []}
+            self._machines_ok = True
+        code, out = await self._machines_run(hermes, "list")
+        rows = machines_rows(out) if code == 0 else None
+        if rows is None:
+            return {"supported": True, "why": "unread", "machines": [],
+                    "line": hermes_said(out) or "Hermes printed no machine list."}
+        return {"supported": True, "why": "", "machines": rows}
+
+    async def op_machines_list(self, p) -> dict:
+        if set(p) - {"id", "op"}:
+            raise BridgeError("bad_request", "machines.list takes no fields")
+        hermes = hermes_path()
+        if not hermes:
+            return {"supported": False, "why": "missing", "machines": []}
+        return await self._machines_read(hermes)
+
+    async def op_machines_set(self, p) -> dict:
+        """Let the bot run tools on one SSH machine, or stop it: `add` + `allow`, or `deny`, then the list read back."""
+        if set(p) - {"id", "op", "label", "host", "port", "key", "on"}:
+            raise BridgeError("bad_request", "machines.set takes label, host, port, key and on")
+        label, host, port, key, on = (p.get(k) for k in ("label", "host", "port", "key", "on"))
+        label = label.strip() if isinstance(label, str) else label
+        if not machines_label_ok(label):
+            raise BridgeError("bad_request", "label must be 1 to 40 characters and not start with -")
+        if not isinstance(host, str) or not PEER_HOST.fullmatch(host):
+            raise BridgeError("bad_request", "host must be an ssh alias or user@host")
+        if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535):
+            raise BridgeError("bad_request", "port must be 1 to 65535")
+        if key is not None and not machines_key_ok(key):
+            raise BridgeError("bad_request", "key must be an absolute path")
+        if not isinstance(on, bool):
+            raise BridgeError("bad_request", "on is true or false")
+        if self._machines_busy:
+            raise BridgeError("busy", "omher is still changing a machine in Hermes")
+        hermes = hermes_path()
+        if not hermes:
+            raise BridgeError("no_hermes", "Hermes is not on this computer.")
+        self._machines_busy = True
+        try:
+            before = await self._machines_read(hermes)
+            if not before["supported"]:
+                raise BridgeError("old_hermes" if before["why"] == "old" else "cannot_tell",
+                                  "Needs Hermes 1.0.5 or newer." if before["why"] == "old"
+                                  else "omher could not read Hermes' machines, so it changes nothing.")
+            if before["why"]:
+                raise BridgeError("cannot_tell", "omher could not read Hermes' machines, so it changes nothing.")
+            had = machine_for(before["machines"], label)
+            steps: list[tuple[str, dict]] = []
+            if on and had is None:
+                steps.append(("add", {"label": label, "host": host, "port": port, "key": key or ""}))
+            if on:
+                steps.append(("allow", {"label": label}))
+            elif had is not None:
+                steps.append(("deny", {"label": had["label"]}))
+            code, out, verb = 0, "", ""
+            for verb, kw in steps:
+                code, out = await self._machines_run(hermes, verb, **kw)
+                if code != 0:
+                    break
+            after = await self._machines_read(hermes)
+        finally:
+            self._machines_busy = False
+        row = machine_for(after["machines"], label)
+        state = bool(row and row["agent_exec"])
+        if state == on and not after["why"]:
+            return {"outcome": "ok", "on": state, **after}
+        said = hermes_said(out)
+        if code is None:
+            line = f"Hermes did not finish in {int(MACHINES_TIMEOUT[verb])} seconds." + (f"\n{said}" if said else "")
+        else:
+            line = said or (f"Hermes exited with code {code}." if code else "Hermes left the machine as it was.")
+        return {**after, "outcome": "failed", "on": state, "line": line}
 
     # ------------------------------------------------------------ a bot's backup model (BOUNDARY rule 71)
     # Read: the profile's `fallback_providers` from its config.yaml, provider and model only. A press runs one fixed

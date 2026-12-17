@@ -3742,6 +3742,9 @@ export interface Actions {
   computerBot(bot: string): Promise<OpMap["computer.bot"]["result"]>;
   computerToggle(bot: string, on: boolean): Promise<ComputerToggle>;
   computerDriver(verb: "install" | "grant"): Promise<ComputerDriverRun>;
+  /** Hermes named machines (BOUNDARY rule 105): Hermes' own list, and one SSH machine's bot switch. */
+  machinesList(): Promise<OpMap["machines.list"]["result"]>;
+  machinesSet(params: OpMap["machines.set"]["params"]): Promise<OpMap["machines.set"]["result"]>;
   /** Voice (BOUNDARY rule 54 & rule 99): speech config, batch/streaming STT & TTS, leases, mode, and GPT-Live WebRTC. */
   voiceInfo(bot: string): Promise<VoiceInfo>;
   voiceTranscribe(bot: string, data_base64: string, mime: string): Promise<{ transcript: string; provider: string }>;
@@ -5686,6 +5689,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     computerBot: (bot) => bridge.request("computer.bot", { bot }),
     computerToggle: (bot, on) => bridge.request("computer.toggle", { bot, on }),
     computerDriver: (verb) => (verb === "install" ? bridge.request("computer.install", {}) : bridge.request("computer.grant", {})),
+    machinesList: () => bridge.request("machines.list", {}),
+    machinesSet: (params) => bridge.request("machines.set", params),
     voiceInfo: (bot) => bridge.request("voice.info", { bot }),
     voiceTranscribe: (bot, data_base64, mime) => bridge.request("voice.transcribe", { bot, data_base64, mime }),
     voiceSpeak: (bot, text, part) => bridge.request("voice.speak", { bot, text, part }),

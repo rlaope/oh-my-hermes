@@ -2514,6 +2514,35 @@
       },
       "result": "{ places: LinkPlaces }"
     },
+    "machines.list": {
+      "params": {},
+      "result": "HermesMachines"
+    },
+    "machines.set": {
+      "params": {
+        "host": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": true,
+          "type": "string"
+        },
+        "label": {
+          "optional": false,
+          "type": "string"
+        },
+        "on": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "port": {
+          "optional": true,
+          "type": "number"
+        }
+      },
+      "result": "HermesMachineSet"
+    },
     "mcp.reload": {
       "params": {
         "bot": {

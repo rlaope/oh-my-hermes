@@ -132,6 +132,8 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "computer.toggle": { send: "never", key: SCREEN, why: "turns on computer use on the server's screen" },
   "computer.install": { send: "never", key: SCREEN, why: "installs a screen driver on the server" },
   "computer.grant": { send: "never", key: SCREEN, why: "asks the server's macOS for screen permissions" },
+  "machines.list": { send: "never", key: HERE, why: "the Hermes machines list of this computer" },
+  "machines.set": { send: "never", key: HERE, why: "registers an SSH machine of this computer with its Hermes" },
   // rule 54 & rule 99: voice is built for a bot's Hermes on this computer only; a recording here would go to the server
   "voice.info": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
   "voice.transcribe": { send: "never", key: VOICE, why: "data_base64 is a recording made on this computer" },
