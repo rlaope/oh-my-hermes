@@ -3,7 +3,7 @@ import type { KanbanBoard, KanbanBoardRead, KanbanTask } from "../lib/kanbanBoar
 import type { AgentRunSummary, RunNode } from "../lib/runs";
 import fixture from "../lib/__fixtures__/kanban-board.json";
 import { BOARD_COLUMNS, BOARD_TTL_MS, blockedAsks, boardColumns, boardNow, boardWaitLine, columnOf, doneEvidence, readBoard, resetBoard, sideOf, waitsOnPerson } from "./board";
-import { planCard, planDetail, planRuns } from "./plans";
+import { planCard, planCriteria, planDetail, planRuns } from "./plans";
 
 const base: KanbanTask = {
   id: "t_00000001",
@@ -213,5 +213,33 @@ describe("This bot › Plans: run cards", () => {
       { number: 13, repo: "o/r" }, // the state named another number: not laid over
     ]);
     expect(planDetail({ nodes: [] }).criteria).toEqual([]);
+  });
+  it("shows the latest criteria even with an unchanged count, retaining a newer detail or an older peer's only copy", () => {
+    const first = { id: "api", text: "API works", status: "met" as const };
+    const second = { id: "docs", text: "Docs match", status: "unchecked" as const };
+    const old = { updated: 1, criteria: [first, second] };
+    const retry = { updated: 2, criteria: [{ ...first, status: "unchecked" as const }, { ...second, status: "met" as const }] };
+    expect(planCriteria(retry, old)).toEqual(retry.criteria);
+    expect(planCriteria(old, retry)).toEqual(retry.criteria);
+    expect(planCriteria({ updated: 3 }, retry)).toEqual(retry.criteria);
+    expect(planCriteria({ ...retry, updated: 1 }, old)).toEqual(retry.criteria);
+  });
+  it("a card says the criteria count the bridge sent, and Done means keeps each criterion's recorded status", () => {
+    const summary = (over: Partial<AgentRunSummary>): AgentRunSummary => ({
+      id: "dag:s/r", kind: "dag", owner: { type: "bot", id: "kami" }, title: "r", state: "done", started: 1, updated: 2,
+      counts: { nodes: 2, done: 2, running: 0, failed: 0 }, ...over,
+    });
+    // a done run with one criterion unmet reads differently from a fully met one, without opening it
+    expect(planCard(summary({ criteriaCount: { met: 1, total: 2 } })).criteriaCount).toEqual({ met: 1, total: 2 });
+    expect(planCard(summary({ criteriaCount: { met: 2, total: 2 } })).criteriaCount).toEqual({ met: 2, total: 2 });
+    // no criteria, or an older bridge that sends them without a count: the card is as it was
+    expect("criteriaCount" in planCard(summary({}))).toBe(false);
+    expect("criteriaCount" in planCard(summary({ criteria: [{ id: "c1", text: "The tool is opt-in" }] }))).toBe(false);
+    expect(planCard(summary({}))).toEqual({ id: "dag:s/r", title: "r", state: "done", stateKey: "graph.run.done", done: 2, total: 2 });
+    const criteria = [
+      { id: "c1", text: "The tool is opt-in", status: "met" as const, node: "check", attempt: 2 },
+      { id: "c2", text: "The A/B gate passes", status: "unchecked" as const },
+    ];
+    expect(planDetail({ nodes: [], criteria }).criteria).toEqual(criteria);
   });
 });

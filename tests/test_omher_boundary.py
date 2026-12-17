@@ -699,6 +699,21 @@ RULES = (
     "omher shows a file from disk only when the bot named it in a `MEDIA:` line of its own answer,",
     "omher reads OMH dag run records (`<omh home>/runtime/dag/*/*.json`) and their handoff files only for runs whose\n    session is in the bot's own `state.db`",
     "never settles, retries or cancels a run; the Plans tab (these runs, listed as plans) is read-only.",
+    "an opened card shows the run's goal criteria (OMH's `criteria`, each an id and one clipped line with token-like text"
+    " masked) and its nodes' pull requests through the same `runs.get` and `runs.prs`",
+    # rule 14: each criterion's recorded status (the verify node's own words, OMH's rule; no verdict, no receipt)
+    "From those same records omher also reads what each verify node's attempts recorded for the run's criteria (an"
+    " attempt's `criteria`: the status words `met`, `unmet` and `unobserved`, never the evidence text or anything else of"
+    " the handoff).",
+    "Each criterion shows the status of the newest read naming it, by OMH's own rule (`criteria_view`: only the last"
+    " attempt of a verify node that is not superseded counts, whatever its outcome), with the verify node and the attempt"
+    " number it was read from, or `unchecked` with neither when no verify attempt was read;",
+    "the plan card and the run's header in the Plans tab add how many are met (`2/3 criteria met`), and a verify node's"
+    " drawer lists what its last attempt read.",
+    "These are the words the run's verify node reported: omher shows them as that, never as CI, review or merge evidence,"
+    " derives no goal verdict from them and reads no runner receipt.",
+    "A bridge that sends no status (an older one on another computer) leaves the criteria as plain lines; the page never"
+    " makes one up.",
     "For the Plans graph omher also reads, never writes, Hermes' delegate_task folders",
     "and uses only the records written by the bot's own sessions.",
     "The bridge passes on the `subagent.*` events Hermes sends on the bot's own chat",
@@ -1804,6 +1819,106 @@ class DocPins(unittest.TestCase):
         self.assertIn("**Elsewhere**:", context)
         self.assertIn("docs/OMHER-BOUNDARY.md", context)
         self.assertIn("(OMHER-BOUNDARY.md)", DOCS_INDEX.read_text(encoding="utf-8"))
+
+
+class PlanCriteriaStatus(unittest.TestCase):
+    """Rule 14: a plan's goal criteria show the status the run's verify node recorded. The bridge reads the status
+    words from the dag record alone, by OMH's own rule, and nothing else of a handoff; it derives no goal verdict; the
+    page counts nothing and makes up no status; the words claim what the verify node reported, never CI."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import importlib.util
+        import sys
+
+        cls.source, _, cls.fns = _bridge_ast()
+        spec = importlib.util.spec_from_file_location("omher_bridge_criteria", BRIDGE)
+        cls.ob = importlib.util.module_from_spec(spec)
+        sys.modules["omher_bridge_criteria"] = cls.ob
+        spec.loader.exec_module(cls.ob)
+
+    def _body(self, name: str) -> str:
+        return ast.get_source_segment(self.source, self.fns[name])
+
+    def _code(self, name: str) -> str:
+        """The function's statements without its docstring and comments."""
+        fn = self.fns[name]
+        return "\n".join(ast.unparse(stmt) for stmt in fn.body[1 if ast.get_docstring(fn) is not None else 0:])
+
+    def test_only_the_status_words_of_a_verify_attempt_leave_the_record(self) -> None:
+        import json
+
+        ob = self.ob
+        self.assertEqual(ob.DAG_CRITERION_STATUSES, ("met", "unmet", "unobserved"))
+        record = {"run": "r", "session_id": "s", "criteria": [{"id": "api", "text": "The API answers"},
+                                                               {"id": "docs", "text": "The docs name it"}],
+                  "nodes": [{"id": "check", "label": "Check", "role": "verify", "attempts": [{
+                      "n": 1, "outcome": "failed", "settled_at": 2.0, "token": "ab12cd",
+                      "criteria": {"api": "met", "docs": "met - curl printed the page", "gone": "met"},
+                      "observed_criteria": {"api": {"status": "passed", "check": "make test"}},
+                      "handoff_unread": "", "child_tools": ["terminal"]}]}]}
+        run = ob.dag_to_run(record, "kami")
+        self.assertEqual(run["criteria"], [
+            {"id": "api", "text": "The API answers", "status": "met", "node": "check", "attempt": 1},
+            {"id": "docs", "text": "The docs name it", "status": "unchecked"}])  # a word with evidence is no status
+        self.assertEqual(run["criteriaCount"], {"met": 1, "total": 2})
+        (attempt,) = run["nodes"][0]["attempts"]
+        self.assertEqual(attempt, {"n": 1, "outcome": "failed", "ended": 2.0, "criteria": [{"id": "api", "status": "met"}]})
+        sent = json.dumps(run)
+        for kept_out in ("curl", "ab12cd", "make test", "observed", "passed", "terminal"):
+            self.assertNotIn(kept_out, sent)  # no evidence text, attempt token or runner receipt
+
+    def test_the_bridge_reads_an_attempts_criteria_in_two_places_and_only_for_a_verify_node(self) -> None:
+        # the one read OMH's rule needs (`dag_criterion_reads`) and the attempt's own list (`dag_to_run`)
+        readers = sorted(name for name, fn in self.fns.items()
+                         if re.search(r"\b(last|a)(\[\"criteria\"\]|\.get\(\"criteria\"\))", ast.get_source_segment(self.source, fn)))
+        self.assertEqual(readers, ["dag_criterion_reads", "dag_to_run"])
+        reads = self._body("dag_criterion_reads")
+        self.assertIn("not _dag_verifies(n)", reads)
+        self.assertIn('n["id"] in superseded', reads)
+        self.assertIn("_dag_last_attempt(n)", reads)  # never an earlier attempt
+        self.assertIn("in DAG_CRITERION_STATUSES", reads)
+        self.assertIn('isinstance(a.get("criteria"), dict) and _dag_verifies(n)', self._body("dag_to_run"))
+        for name in ("dag_criterion_reads", "_dag_verifies", "_dag_last_attempt"):
+            self.assertNotRegex(self._code(name), r"\bopen\(|read_text|read_bytes|Path\(|subprocess|_call\(", name)  # the record only
+
+    def test_no_goal_verdict_is_read_or_derived(self) -> None:
+        # the verdict (`verified`, `unverified`, `verify_failed`) and runner receipts are not part of this rule
+        code = "\n".join(self._code(name) for name in ("dag_to_run", "dag_criterion_reads", "run_summary"))
+        self.assertNotRegex(code, r"verdict|verified|verify_failed|observed_criteria|receipt")
+        for path in [BRIDGE, *sorted(UI_SRC.rglob("*.ts")), *sorted(UI_SRC.rglob("*.tsx"))]:
+            text = path.read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"goal_verdict|verify_failed|verdict_reasons", path.name)
+
+    def test_the_page_shows_the_bridges_words_and_makes_none_up(self) -> None:
+        runs = (UI_SRC / "lib" / "runs.ts").read_text(encoding="utf-8")
+        adapter = re.sub(r"//.*", "", runs.split("export function fromDag(", 1)[1].split("\n}\n", 1)[0])
+        self.assertNotRegex(adapter, r"status|criteriaCount|unchecked")  # the page's own adapter derives no status
+        count = runs.split("export function criteriaCount(", 1)[1].split("\n}\n", 1)[0]
+        self.assertNotRegex(count, r"\.criteria\b|filter\(|reduce\(")  # the count is read, never counted here
+        self.assertIn("CRITERION_STATUSES.find((s) => s === c?.status)", runs)  # an unknown word is no status
+        line = (UI_SRC / "runs" / "criteria.tsx").read_text(encoding="utf-8")
+        self.assertIn("if (!status) return <li>{criterion.text}</li>;", line)  # no status: the plain line, as before
+        self.assertIn('<i aria-hidden="true">{CRITERION_MARK[status]}</i>', line)
+        self.assertIn("{t(CRITERION_KEY[status])}", line)  # a mark never stands without its word
+        # the plan card, the run's header and the drawer take the count and the read as sent
+        self.assertIn("const count = criteriaCount(r);", (UI_SRC / "items" / "plans.ts").read_text(encoding="utf-8"))
+        self.assertIn("const criteria = criteriaCount(summary);", (UI_SRC / "runs" / "PlanHeader.tsx").read_text(encoding="utf-8"))
+        self.assertIn("(last?.criteria ?? [])", (UI_SRC / "runs" / "NodeDrawer.tsx").read_text(encoding="utf-8"))
+
+    def test_the_words_say_the_verify_node_reported_them_never_ci(self) -> None:
+        en = (UI_SRC / "i18n" / "en.ts").read_text(encoding="utf-8")
+        words = dict(re.findall(r'^  "(crit\.[A-Za-z]+)": "(.*)",$', en, re.M))
+        self.assertEqual([words[f"crit.{s}"] for s in ("met", "unmet", "unobserved", "unchecked")],
+                         ["met", "unmet", "unobserved", "unchecked"])  # OMH's own status words
+        self.assertEqual(words["crit.count"], "{met}/{total} criteria met")  # OMH's `criteria_count`
+        self.assertEqual(words["crit.reported"], "Status as the verify node reported it. Not CI, review or merge evidence.")
+        for key, text in words.items():
+            if key != "crit.reported":
+                self.assertNotRegex(text, r"\bCI\b|[Vv]erified|passed|proven", key)
+        css = (UI_SRC / "runs" / "criteria.css").read_text(encoding="utf-8")
+        green = re.findall(r"([^{}]+)\{[^}]*--ok[^}]*\}", css)
+        self.assertEqual([sel.strip().splitlines()[-1] for sel in green], [".crit-st.s-met"])  # nothing else is green
 
 
 class SignedSelfUpdateFromOneAddress(unittest.TestCase):

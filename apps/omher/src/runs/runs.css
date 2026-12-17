@@ -1069,6 +1069,25 @@
   font-size: 11px;
   color: var(--quiet);
 }
+/* a verify node: the criteria its last attempt reported, each with its status (criteria.tsx) */
+.rn-crit {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+.rn-crit-h {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.rn-crit ul {
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--body);
+}
 .rn-sum,
 .rn-md {
   margin: 10px 0 0;

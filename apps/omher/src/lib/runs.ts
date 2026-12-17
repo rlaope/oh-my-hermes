@@ -17,6 +17,9 @@ export interface RunAttempt {
   lane?: string;
   /** The model the helper of this attempt ran on (from its delegation log). */
   model?: string;
+  /** A verify node's attempt: what it read from its handoff for the run's criteria, the status words OMH kept and
+   *  never the evidence text (bridge `dag_to_run`). Absent when the attempt recorded no read, and from an older bridge. */
+  criteria?: AttemptCriterion[];
 }
 
 export interface RunNode {
@@ -84,8 +87,12 @@ export interface AgentRun {
   updated: number;
   /** A run its record still calls running, but nothing about it changed for a day (bridge `mark_stale`): not live. */
   stale?: boolean;
-  /** A dag run's goal criteria (OMH `criteria`): what "done" means for it, each an id and one line. */
+  /** A dag run's goal criteria (OMH `criteria`): what "done" means for it, each an id and one line, with its
+   *  recorded status when the bridge sends one. */
   criteria?: RunCriterion[];
+  /** OMH's count for a run with criteria ("2/3 criteria met"), as the bridge read it from the record. Absent for a run
+   *  without criteria and from an older bridge; the page never counts for itself. */
+  criteriaCount?: { met: number; total: number };
   /** Where the run was started (bridge `origin_of`, from its parent session in state.db). */
   origin?: RunOrigin;
 }
@@ -107,9 +114,49 @@ export interface RunOrigin {
   lineage?: string[];
 }
 
+/** A goal criterion's recorded status (OMH's `criteria_view`): `met`, `unmet` or `unobserved` as the newest verify
+ *  read naming it marked it, `unchecked` when no verify attempt was read. What the run's verify node reported, never
+ *  CI, review or merge evidence. */
+export type CriterionStatus = "met" | "unmet" | "unobserved" | "unchecked";
+export const CRITERION_STATUSES: readonly CriterionStatus[] = ["met", "unmet", "unobserved", "unchecked"];
+/** Each status's word: in English OMH's own (`met`, `unmet`, `unobserved`, `unchecked`). */
+export const CRITERION_KEY: Record<CriterionStatus, Key> = {
+  met: "crit.met",
+  unmet: "crit.unmet",
+  unobserved: "crit.unobserved",
+  unchecked: "crit.unchecked",
+};
+
 export interface RunCriterion {
   id: string;
   text: string;
+  /** Absent from an older bridge (a peer on another computer): the line then shows its text alone, and the page
+   *  never makes up `unchecked` for it. */
+  status?: CriterionStatus;
+  /** The verify node whose last attempt's read gave the status, and that attempt's number; neither for `unchecked`. */
+  node?: string;
+  attempt?: number;
+}
+
+/** One criterion as a verify node's attempt read it: never `unchecked`, which is no read at all. */
+export interface AttemptCriterion {
+  id: string;
+  status: Exclude<CriterionStatus, "unchecked">;
+}
+
+/** The status a criterion (or an attempt's read) carries, when it is one this app knows. Anything else (an older
+ *  bridge's bare line, a word a newer bridge adds) is no status: the line shows as plain text. */
+export const criterionStatus = (c: { status?: unknown } | null | undefined): CriterionStatus | undefined =>
+  CRITERION_STATUSES.find((s) => s === c?.status);
+
+/** The run's criteria count as the bridge sent it, or null: no criteria, an older bridge, or numbers that cannot be
+ *  a count. Read, never derived here, so it is OMH's count for the same record. */
+export function criteriaCount(run: { criteriaCount?: unknown } | null | undefined): { met: number; total: number } | null {
+  const c = run?.criteriaCount as { met?: unknown; total?: unknown } | null | undefined;
+  if (!c || typeof c !== "object") return null;
+  const { met, total } = c;
+  if (typeof met !== "number" || typeof total !== "number" || !Number.isInteger(met) || !Number.isInteger(total)) return null;
+  return total > 0 && met >= 0 && met <= total ? { met, total } : null;
 }
 
 export interface RunCounts {
@@ -180,7 +227,8 @@ export function summary(run: Pick<AgentRun, "nodes"> | { counts: RunCounts }): s
   return parts.join(" · ");
 }
 
-// ---- dag adapter: one `omh_dag/v1` record -> AgentRun (the bridge's `dag_to_run` is the same mapping) ----
+// ---- dag adapter: one `omh_dag/v1` record -> AgentRun (the bridge's `dag_to_run` is the same mapping, and alone
+// adds what it reads from the record's verify attempts: each criterion's status, the count, an attempt's read) ----
 
 interface DagAttempt {
   n?: number;
@@ -300,7 +348,8 @@ export function fromDag(rec: DagRecord, bot: string, handoffs: Iterable<string> 
     updated: num(rec.updated_at) ?? 0,
   };
   if (rec.goal) run.goal = rec.goal;
-  // the bridge keeps each criterion as its id and one line, clipped and with token-like text masked (`dag_to_run`)
+  // the bridge keeps each criterion as its id and one line, clipped and with token-like text masked (`dag_to_run`);
+  // its status is the bridge's to read (OMH's rule, pinned against OMH there), so none is derived here
   const criteria = (rec.criteria ?? []).flatMap((c) =>
     c && typeof c.id === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(c.id) && typeof c.text === "string" && c.text.trim()
       ? [{ id: c.id, text: oneLine(c.text, 240) }]

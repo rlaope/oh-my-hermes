@@ -1,14 +1,14 @@
 // A run's header: plain text in the app's font, no card. The plan's title leads (14px, ink); under it, close by,
 // where it stands and who runs it; then, a little apart, the goal in two lines at most.
 //   Docs dark mode                                                    [⤢]
-//   ● Running · 2 of 6 done · 1 waiting · 9m · 1 needs you
+//   ● Running · 2 of 6 done · 2/3 criteria met · 1 waiting · 9m · 1 needs you
 //   [Claude] Opus 5.5 · high effort · main
 //   Ship a dark mode for the docs site: tokens, a toggle, contrast…
 // No badge, progress bar, chips or section box. A run nobody has started says so ("Starts in 0:10" when it carries
 // a start time) and offers Start now / Edit as text; like "Ask in chat" they only put a request in the message box.
 import type { ReactNode } from "react";
 import type { Bot } from "../lib/protocol";
-import { cliName, isRepaired, lengthOf, span, type AgentRun, type AgentRunSummary } from "../lib/runs";
+import { cliName, criteriaCount, isRepaired, lengthOf, span, type AgentRun, type AgentRunSummary } from "../lib/runs";
 import { getStore, selectAsks, useStore } from "../state/store";
 import { t } from "../i18n";
 import { AgentIcon, ModelIcon } from "../ui";
@@ -36,6 +36,8 @@ export function PlanHeader({
   const c = summary.counts;
   const waiting = run ? run.nodes.filter((n) => n.state === "waiting" || n.state === "parked").length : 0;
   const repaired = run ? run.nodes.filter((n) => isRepaired(n, run.nodes)).length : (c.repaired ?? 0);
+  // a run with goal criteria: how many its verify node reported met, as the bridge counted them (none without criteria)
+  const criteria = criteriaCount(summary);
   // "not started" is a running plan nobody has handed out yet; a cancelled or failed one says so instead
   const started = summary.state !== "running" || !run || run.nodes.some((n) => n.started !== undefined);
   const word = !started
@@ -73,6 +75,7 @@ export function PlanHeader({
           {stale ? t("plans.stale", { t: span(nowS - summary.updated) }) : word}
         </span>
         <span data-testid="run-progress"> · {t("graph.done", { done: c.done, total: c.nodes })}</span>
+        {criteria && <span data-testid="run-criteria-count"> · {t("crit.count", criteria)}</span>}
         {c.failed > 0 && <span className="ph-w failed"> · {t("graph.nfailed", { n: c.failed })}</span>}
         {repaired > 0 && <span className="ph-w repaired"> · {t("graph.nrepaired", { n: repaired })}</span>}
         {summary.state === "running" && !stale && waiting > 0 && <span> · {t("graph.nwaiting", { n: waiting })}</span>}

@@ -4023,11 +4023,116 @@ class Runs(unittest.TestCase):
         self.assertNotIn("sk-abcdefghijklmnopqrstuvwxyz0123", run["criteria"][1]["text"])
         self.assertEqual(len(run["criteria"]), ob.DAG_CRITERIA_MAX)
         self.assertTrue(all(len(c["text"]) <= ob.DAG_CRITERION_CHARS for c in run["criteria"]))
-        self.assertEqual(set(run["criteria"][0]), {"id", "text"})
-        self.assertNotIn("criteria", ob.dag_to_run({**rec, "criteria": []}, "kami"))
-        self.assertNotIn("criteria", ob.dag_to_run({k: v for k, v in rec.items() if k != "criteria"}, "kami"))
+        # no verify attempt was read: each one says so, and names no node
+        self.assertEqual(set(run["criteria"][0]), {"id", "text", "status"})
+        self.assertEqual({c["status"] for c in run["criteria"]}, {"unchecked"})
+        self.assertEqual(run["criteriaCount"], {"met": 0, "total": ob.DAG_CRITERIA_MAX})
+        for bare in (ob.dag_to_run({**rec, "criteria": []}, "kami"),
+                     ob.dag_to_run({k: v for k, v in rec.items() if k != "criteria"}, "kami")):
+            self.assertNotIn("criteria", bare)
+            self.assertNotIn("criteriaCount", bare)
         # the summary `runs.list` sends carries them too (only the nodes are left out)
         self.assertEqual(ob.run_summary(run)["criteria"], run["criteria"])
+        self.assertEqual(ob.run_summary(run)["criteriaCount"], run["criteriaCount"])
+
+    @staticmethod
+    def _criteria_run(nodes, criteria=("api", "docs"), **more):
+        """A dag record with `criteria` and `nodes`; a node is (id, role, attempts) and an attempt is
+        (outcome, settled_at, criteria read or None)."""
+        return {"run": "r", "session_id": "s", "criteria": [{"id": c, "text": f"The {c} holds"} for c in criteria],
+                "nodes": [{"id": i, "label": f"Node {i}", **({"role": role} if role else {}), "attempts": [
+                    {"n": k + 1, "outcome": outcome, "settled_at": at, **({"criteria": read} if read is not None else {})}
+                    for k, (outcome, at, read) in enumerate(attempts)]} for i, role, attempts in nodes], **more}
+
+    @staticmethod
+    def _said(run):
+        return {c["id"]: (c["status"], c.get("node"), c.get("attempt")) for c in run["criteria"]}
+
+    def test_each_criterion_says_what_the_verify_node_read(self):
+        """OMH's `criteria_view`, kept by `dag_criterion_reads`: `met`, `unmet`, `unobserved` as the verify node's
+        read marks them, with that node and attempt; `unchecked`, with neither, for one no read names."""
+        rec = self._criteria_run(
+            [("build", "build", [("accepted", 5.0, {"api": "met", "docs": "met", "perf": "met", "ux": "met"})]),
+             ("check", "verify", [("failed", 20.0, {"api": "met", "docs": "unmet", "perf": "unobserved", "ux": "passed",
+                                                    "gone": "met"})])],
+            criteria=("api", "docs", "perf", "ux"))
+        rec["criteria"][0]["text"] = "  The key sk-abcdefghijklmnopqrstuvwxyz0123\n stays out  " + "y" * 300
+        run = ob.dag_to_run(rec, "kami")
+        # a build node's `criteria` is no read, a word that is no status is no status, an id the run lacks is dropped
+        self.assertEqual(self._said(run), {"api": ("met", "check", 1), "docs": ("unmet", "check", 1),
+                                           "perf": ("unobserved", "check", 1), "ux": ("unchecked", None, None)})
+        self.assertEqual(set(run["criteria"][3]), {"id", "text", "status"})
+        self.assertEqual(run["criteriaCount"], {"met": 1, "total": 4})
+        # the text is still one clipped line with token-like text masked
+        self.assertNotIn("sk-abcdefghijklmnopqrstuvwxyz0123", run["criteria"][0]["text"])
+        self.assertNotIn("\n", run["criteria"][0]["text"])
+        self.assertEqual(len(run["criteria"][0]["text"]), ob.DAG_CRITERION_CHARS)
+        # the verify node's attempt carries what it read, in the criteria's order: the status words only
+        build, check = run["nodes"]
+        self.assertNotIn("criteria", build["attempts"][0])
+        self.assertEqual(check["attempts"][0]["criteria"], [{"id": "api", "status": "met"}, {"id": "docs", "status": "unmet"},
+                                                           {"id": "perf", "status": "unobserved"}])
+        # no verdict is derived: the run says nothing beyond the record's own words
+        self.assertFalse({"verdict", "goal_verdict", "verdict_reasons"} & set(run))
+
+    def test_only_a_verify_nodes_last_attempt_is_read(self):
+        # the re-run marked docs unmet: the earlier attempt's `met` is never shown
+        rec = self._criteria_run([("check", "verify", [("failed", 10.0, {"api": "met", "docs": "met"}),
+                                                       ("failed", 30.0, {"api": "met", "docs": "unmet"})])])
+        run = ob.dag_to_run(rec, "kami")
+        self.assertEqual(self._said(run), {"api": ("met", "check", 2), "docs": ("unmet", "check", 2)})
+        self.assertEqual([a.get("criteria") for a in run["nodes"][0]["attempts"]],
+                         [[{"id": "api", "status": "met"}, {"id": "docs", "status": "met"}],
+                          [{"id": "api", "status": "met"}, {"id": "docs", "status": "unmet"}]])
+        # a last attempt with no read (its handoff was not read, or it is still out) leaves nothing checked
+        for last in (("accepted", 30.0, None), ("", None, None)):
+            rec = self._criteria_run([("check", "verify", [("failed", 10.0, {"api": "met", "docs": "met"}), last])])
+            run = ob.dag_to_run(rec, "kami")
+            self.assertEqual(self._said(run), {"api": ("unchecked", None, None), "docs": ("unchecked", None, None)})
+            self.assertEqual(run["criteriaCount"], {"met": 0, "total": 2})
+
+    def test_a_superseded_check_counts_for_nothing(self):
+        # `reverify` sits in an older repair group of `build` and was not accepted: OMH calls it superseded
+        nodes = [("build", "build", [("failed", 5.0, None)]),
+                 ("reverify", "verify", [("failed", 20.0, {"api": "met", "docs": "met"})]),
+                 ("fix2", "build", [("accepted", 30.0, None)])]
+        run = ob.dag_to_run(self._criteria_run(nodes, repairs={"build": [["reverify"], ["fix2"]]}), "kami")
+        self.assertEqual(self._said(run), {"api": ("unchecked", None, None), "docs": ("unchecked", None, None)})
+        # its own attempt still says what it read (the node's drawer shows it)
+        self.assertEqual(run["nodes"][1]["attempts"][0]["criteria"], [{"id": "api", "status": "met"}, {"id": "docs", "status": "met"}])
+        # in the latest group, accepted in an older one, or under a root the record does not hold: it counts
+        for repairs in ({"build": [["reverify"]]}, {"build": [["fix2"], ["reverify"]]}, {"gone": [["reverify"], ["fix2"]]}, {}):
+            run = ob.dag_to_run(self._criteria_run(nodes, repairs=repairs), "kami")
+            self.assertEqual(self._said(run)["api"], ("met", "reverify", 1), repairs)
+        nodes[1] = ("reverify", "verify", [("accepted", 20.0, {"api": "met", "docs": "met"})])
+        run = ob.dag_to_run(self._criteria_run(nodes, repairs={"build": [["reverify"], ["fix2"]]}), "kami")
+        self.assertEqual(self._said(run)["api"], ("met", "reverify", 1))
+
+    def test_the_newest_read_naming_a_criterion_wins(self):
+        # by settle time, whatever the record's order; a read that does not name a criterion leaves the older one
+        rec = self._criteria_run([("late", "verify", [("failed", 40.0, {"api": "unmet"})]),
+                                  ("early", "verify", [("failed", 20.0, {"api": "met", "docs": "unobserved"})])])
+        self.assertEqual(self._said(ob.dag_to_run(rec, "kami")), {"api": ("unmet", "late", 1), "docs": ("unobserved", "early", 1)})
+        # the same moment (or no usable time): the later node in the record wins
+        for at in (20.0, None, True, float("nan"), float("inf")):
+            rec = self._criteria_run([("first", "verify", [("failed", at, {"api": "met"})]),
+                                      ("second", "verify", [("blocked", at, {"api": "unobserved"})])])
+            self.assertEqual(self._said(ob.dag_to_run(rec, "kami"))["api"], ("unobserved", "second", 1), at)
+
+    def test_a_node_stored_without_a_role_is_a_check_when_it_reads_like_one(self):
+        # OMH's `node_role`: a declared role stands; without one the id and label decide, a baseline word first
+        read = {"api": "met", "docs": "met"}
+        for node_id, label, role, counts in (
+                ("check", "Node check", "verify", True), ("verify-export", "Verify the export", "build", False),
+                ("verify-export", "Node x", None, True), ("t5", "Independent audit", None, True),
+                ("t5", "QA pass", "tester", True), ("t5", "Validate the docs", None, True),
+                ("baseline-audit", "Audit the baseline", None, False), ("t5", "Reverify", None, False),
+                ("check", "Node check", None, False), ("t5", "Review the diff", None, False)):
+            rec = self._criteria_run([(node_id, role, [("failed", 10.0, read)])])
+            rec["nodes"][0]["label"] = label
+            run = ob.dag_to_run(rec, "kami")
+            self.assertEqual(run["criteriaCount"]["met"], 2 if counts else 0, (node_id, label, role))
+            self.assertEqual("criteria" in run["nodes"][0]["attempts"][0], counts, (node_id, label, role))
 
     def test_symlinked_handoffs_and_folders_are_refused(self):
         with tempfile.TemporaryDirectory() as d:

@@ -24,6 +24,7 @@ import { setItemsView, useTasks } from "../tasks/state";
 import { takeItemsTarget, useItemsTarget } from "./blocked";
 import { BoardView } from "./BoardView";
 import { PlanCards, SourceTag } from "./PlanCards";
+import { refreshRuns } from "../runs/live";
 import "./items.css";
 
 /** The bridge refused because its Hermes is older than 0.21.4 (it ran nothing). */
@@ -152,7 +153,15 @@ function BotItems() {
           <ViewSwitch />
           <BotChip bots={local} bot={bot} onPick={setPick} testId="items-bot" />
           <span className="it-ro">{t("items.from")}</span>
-          <button type="button" className="tk-btn ghost" onClick={() => void load()} data-testid="items-refresh">
+          <button
+            type="button"
+            className="tk-btn ghost"
+            onClick={() => {
+              void load();
+              if (botName) void refreshRuns(botName);
+            }}
+            data-testid="items-refresh"
+          >
             {t("pn.refresh")}
           </button>
         </div>
