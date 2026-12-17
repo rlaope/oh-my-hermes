@@ -82,6 +82,14 @@ class ScopeIsEnforcedTest(_Run):
     def test_a_write_outside_the_scope_is_blocked(self) -> None:
         self.assertBlocked(self.write("child-api", "src/other.py"), "api")
 
+    def test_a_link_inside_a_scoped_directory_cannot_redirect_a_write_to_a_sibling(self) -> None:
+        link = self.workspace / "src/api/link"
+        try:
+            link.symlink_to("../ui.py")
+        except OSError:
+            self.skipTest("cannot create symlinks here")
+        self.assertBlocked(self.write("child-api", str(link)), "api")
+
     def test_a_write_into_a_sibling_nodes_scope_is_blocked(self) -> None:
         self.assertBlocked(self.write("child-api", "src/ui.py"), "api")
         self.assertBlocked(self.write("child-ui", "src/api.py"), "ui")

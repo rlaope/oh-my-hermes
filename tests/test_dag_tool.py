@@ -940,7 +940,7 @@ class RemoteBackendTests(unittest.TestCase):
                 row = next(item for item in accepted["nodes"] if item["id"] == "api")
                 self.assertEqual(row["state"], "accepted")
                 self.assertNotIn("handoff_checked", row)
-                self.assertNotIn("say", accepted)
+                self.assertIn("Workspace unobserved (remote_backend)", accepted["say"])
                 self.assertFalse(on_host)  # read only inside the terminal
                 # The home once through the parent's task id; then each read with the child's own task id, which
                 # Hermes resolves to the environment it wrote in: one bounded command each, with no cwd (the shared

@@ -12,6 +12,8 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from typing import Any, NamedTuple
 
 from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, observe_plugin_tool_call
@@ -582,7 +584,55 @@ def _has_pair(tokens: list[str], first: str, second: str) -> bool:
     return any(tokens[index : index + 2] == [first, second] for index in range(len(tokens) - 1))
 
 
-def run_verification_command(tokens: list[str], *, workdir: Path, timeout: int) -> dict[str, object]:
+def _bounded_output(tokens: list[str], workdir: Path, env: dict[str, str], timeout: float,
+                    limit: int) -> dict[str, object]:
+    """Drain both pipes concurrently under one byte budget and one deadline."""
+    if limit < 0:
+        raise ValueError("negative output limit")
+    deadline = time.monotonic() + timeout
+    stdout, stderr = bytearray(), bytearray()
+    lock = threading.Lock()
+    failure = None
+    with subprocess.Popen(tokens, cwd=str(workdir), shell=False, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, env=env) as proc:
+        def drain(stream, buffer):
+            nonlocal failure
+            try:
+                while chunk := stream.read(min(65536, limit + 1)):
+                    with lock:
+                        if failure:
+                            return
+                        if len(stdout) + len(stderr) + len(chunk) > limit:
+                            failure = "output_limit"
+                            proc.kill()
+                            return
+                        buffer.extend(chunk)
+            except (OSError, ValueError):
+                with lock:
+                    failure = failure or "read_failed"
+                proc.kill()
+
+        readers = [threading.Thread(target=drain, args=(pipe, buffer), daemon=True)
+                   for pipe, buffer in ((proc.stdout, stdout), (proc.stderr, stderr))]
+        try:
+            for reader in readers:
+                reader.start()
+            proc.wait(timeout=max(0, deadline - time.monotonic()))
+            for reader in readers:
+                reader.join(max(0, deadline - time.monotonic()))
+                if reader.is_alive():
+                    raise subprocess.TimeoutExpired(tokens, timeout)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    if failure:
+        return {"outcome": failure, "exit_code": None, "output": ""}
+    return {"outcome": "exited", "exit_code": proc.returncode, "output": os.fsdecode(bytes(stdout)) + os.fsdecode(bytes(stderr))}
+
+
+def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float,
+                             max_output_bytes: int | None = None) -> dict[str, object]:
     """Run one already-approved argv and say what happened, without judging it.
 
     The runner only: no allowlist, no metacharacter check, no pass/fail
@@ -593,7 +643,9 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: int) 
     `tools/team_tool.py` -- and each needs to tell a command that ran and
     exited non-zero apart from one that never ran, which a bare
     `passed: False` cannot. So the outcome is ``exited`` (with
-    ``exit_code``), ``not_found`` or ``timeout``.
+    ``exit_code``), ``not_found`` or ``timeout``. The DAG workspace reader
+    sets a joint stdout and stderr byte cap. Overflow or a pipe error returns
+    ``output_limit`` or ``read_failed`` without exposing partial output.
 
     ``shell=False``, no stdin, the minimal child environment, and a private
     pycache are the same for both callers. A `-m compileall` run also gets
@@ -606,6 +658,8 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: int) 
             env = _minimal_child_environment(pycache_dir)
             if _has_pair(tokens, "-m", "compileall"):
                 env["PYTHONSAFEPATH"] = "1"
+            if max_output_bytes is not None:
+                return _bounded_output(tokens, workdir, env, timeout, max_output_bytes)
             proc = subprocess.run(
                 tokens,
                 cwd=str(workdir),

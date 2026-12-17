@@ -70,7 +70,7 @@ import stat
 import time
 from typing import Any
 
-from .. import dag_run, omh_identities as _omh_identities, runtime_paths
+from .. import dag_run, dag_workspace, omh_identities as _omh_identities, runtime_paths
 from ..capability_off import default_build_owner
 from ..delegation_graph import closing_usage, run_usage_text
 from ..delegation_ledger import exit_of, oneshot_children_spawned, read_ledger, with_unjoined_stop
@@ -90,7 +90,7 @@ from ..delegation_routing import _config_path, _read_config_snapshot, read_deleg
 from ..hermes_delegation import effective_mixture_category_chains, load_model_provider_routes
 from ..host_observation import host_session_id
 from ..host_process import process_alive
-from ..kanban_dag_evidence import verify_observed_criteria as _verify_observed_criteria
+from .. import kanban_dag_evidence
 from ..kanban_dag_guard import worker_binding
 from ..named_owner_choice import turn_owners
 from .. import user_owner_ids
@@ -391,6 +391,9 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                 unmarked = {**record, "cancelled_at": None}
                 live = dag_run.running_children(unmarked, dag_run.derive(unmarked, children, now), now)
                 if record.get("cancelled_at") is None:
+                    for node in record["nodes"]:
+                        for attempt in node["attempts"]:
+                            dag_workspace.discard(record, attempt)
                     record["cancelled_at"] = now
                     record["updated_at"] = now
                     dag_run.write_run(path, record)
@@ -447,7 +450,7 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
 
                 def check_observed(rec: Mapping[str, Any], vnode: Mapping[str, Any]) -> tuple[str, list[str], dict[str, dict[str, str]]]:
                     ws = str(rec.get("workspace_root") or "") or _workspace_root(task) or os.getcwd()
-                    return _verify_observed_criteria(
+                    return kanban_dag_evidence.verify_observed_criteria(
                         rec,
                         vnode,
                         omh_home=omh_home,
@@ -459,6 +462,7 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
 
                 happened = dag_run.settle(
                     record, derived, node, args.get("outcome"), args.get("reason"), _flag(args.get("provider_error")),
+                    read_workspace=dag_workspace.reader(record, omh_home, kanban_dag_evidence),
                     read_handoff=read, now=now, handle=args.get("handle"), wake_at=args.get("wake_at"),
                     read_criteria=read_criteria,
                     verify_observed_criteria=check_observed,
@@ -1344,9 +1348,11 @@ def _ready(
     local_held = [node_id for node_id in dag_run.local_blocked(record, offered, backend) if node_id not in coding]
     # One completion per call (Hermes' default): the nodes of a category go apart where one finishing first lets
     # other work start (`dag_run.calls_for`). With a completion per node there is nothing to wait for in a call.
+    read_workspace = dag_workspace.reader(record, omh_home, kanban_dag_evidence)
     calls, held = ([], []) if waits or isolated else dag_run.calls_for(
         record, derived, free_slots=slots["free"], per_call=slots["cap"], omh_home=omh_home, now=now, skip=coding,
-        task_budget=task_budget, backend=backend, limits=limits, separate=not slots["independent_completions"])
+        task_budget=task_budget, backend=backend, limits=limits, read_workspace=read_workspace,
+        separate=not slots["independent_completions"])
     # With the one-shot budget spent, a held node never gets a child: once nothing else is out, it is the parent's.
     spent_out = task_budget is not None and held and task_budget - sum(len(call["tasks"]) for call in calls) <= 0
     mine: list[str] = []
@@ -1358,7 +1364,8 @@ def _ready(
                 "The child budget is spent; this session cannot apply a selected node's prompt and model policy.")
         for node_id in mine:
             attempt = dag_run.hand_out(nodes[node_id], derived[node_id]["state"], now,
-                                       token=dag_run.wants_token(record, nodes[node_id]), omh_home=omh_home)
+                                       token=dag_run.wants_token(record, nodes[node_id]), omh_home=omh_home,
+                                       record=record, read_workspace=read_workspace)
             attempt["lane"] = "parent"
         held = []
     # A fast run keeps its verify node for the parent (`dag_run.parent_nodes`): no child takes it, so the parent's
@@ -1390,7 +1397,8 @@ def _ready(
                 parent_waiting = candidates[len(parent_handed):]
                 for node_id in parent_handed:
                     attempt = dag_run.hand_out(nodes[node_id], derived[node_id]["state"], now,
-                                               token=dag_run.wants_token(record, nodes[node_id]), omh_home=omh_home)
+                                               token=dag_run.wants_token(record, nodes[node_id]), omh_home=omh_home,
+                                               record=record, read_workspace=read_workspace)
                     attempt["lane"] = "parent"
                 if parent_handed:
                     record["updated_at"] = now
@@ -1464,6 +1472,8 @@ def _ready(
             "session.")) if part)
     if on_parent:
         say = " ".join(part for part in (say, _fast_parent_say(record, nodes, on_parent, omh_home)) if part)
+    if any(dag_run.is_verification(nodes[node_id]) for node_id in for_parent):
+        say = " ".join(part for part in (say, dag_workspace.brief(record)) if part)
     if parent_waiting:
         first = parent_busy[0] if parent_busy else parent_handed[0]
         say = " ".join(part for part in (say, (
@@ -1506,7 +1516,7 @@ def _batch_settle(args: Mapping[str, object], record: dict[str, Any], path: Path
 
     def check_observed(rec: Mapping[str, Any], vnode: Mapping[str, Any]) -> tuple[str, list[str], dict[str, dict[str, str]]]:
         ws = str(rec.get("workspace_root") or "") or _workspace_root(task) or os.getcwd()
-        return _verify_observed_criteria(
+        return kanban_dag_evidence.verify_observed_criteria(
             rec,
             vnode,
             omh_home=omh_home,
@@ -1518,6 +1528,7 @@ def _batch_settle(args: Mapping[str, object], record: dict[str, Any], path: Path
 
     settled = dag_run.settle_many(
         record, args.get("settles"), children=children,
+        read_workspace=dag_workspace.reader(record, omh_home, kanban_dag_evidence),
         read_handoff_for=lambda node_id: read_handoff(record, omh_home, node_id, handoff_task(node_id)),
         read_criteria_for=lambda node_id: read_handoff_criteria(record, omh_home, node_id, handoff_task(node_id)),
         now=now,
@@ -1852,7 +1863,7 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
                 "goal criteria, then report the goal met or what is still open.")
         elif reasons == ["no_producers"]:
             say = say or (
-                "Every node is accepted. No node wrote files, so nothing was built for a verify node to check: "
+                "Every node is accepted. The run has no declared producers or verification node: "
                 "report what the nodes found, and the goal as unverified, not as met.")
         elif left:
             built = [str(node["id"]) for node in record["nodes"]
@@ -1900,6 +1911,14 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
             payload["limits"]["ignored"] = list(ignored)
     if extra:
         payload.update(extra)
+    if action == "settle" and extra and extra.get("settled"):
+        closed = extra["settled"]
+        for item in closed if isinstance(closed, list) else [closed]:
+            node = next(n for n in record["nodes"] if n["id"] == item["node"])
+            attempt = next(a for a in reversed(node["attempts"]) if a.get("outcome"))
+            if "workspace" in attempt:
+                message = f"{node['id']}: {dag_workspace.describe(dag_workspace.view(attempt))}"
+                say = (f"{say} {message}" if item["outcome"] == "retry" else f"{message} {say}").strip()
     if say:
         payload["say"] = say
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)

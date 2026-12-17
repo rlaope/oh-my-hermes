@@ -356,7 +356,7 @@ class ParkedSayTests(unittest.TestCase):
                 parked = call(action="settle", run="feat", node="a", outcome="parked", handle="gh pr checks 41",
                               wake_at=moment + 1800)
         self.assertEqual(parked["say"], (
-            "Node a is parked on gh pr checks 41 and is offered again at its wake_at (2027-01-15 08:30 UTC) at the "
+            "a: Workspace unobserved (no_workspace). Node a is parked on gh pr checks 41 and is offered again at its wake_at (2027-01-15 08:30 UTC) at the "
             "latest. Nothing wakes this session by itself, and OMH starts no timer: arm the wait now with terminal "
             "(background=true, notify=true) on a command that exits when that work ends (a CI run: `gh pr checks "
             "<number> --watch` or `gh run watch <id>`; anything else: `sleep 1800`). When its notice opens a turn, or the "
@@ -391,7 +391,7 @@ class ParkedSayTests(unittest.TestCase):
                 call(action="define", run="feat", nodes=[node("a"), node("b", depends_on=("a",))])
                 parked = call(action="settle", run="feat", node="a", outcome="parked", handle="proc:7",
                               wake_at=moment + 1800)
-        self.assertEqual(parked["say"], "Node a is parked on proc:7 and is offered again at its wake_at "
+        self.assertEqual(parked["say"], "a: Workspace unobserved (no_workspace). Node a is parked on proc:7 and is offered again at its wake_at "
                                         "(2027-01-15 08:30 UTC) at the latest.")
 
 

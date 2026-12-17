@@ -2526,6 +2526,24 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "on stock Hermes. Read-only local ancestry query, not the forbidden `merge` verb; names no "
         "remote, writes nothing, and OMH never merges branches itself"
     ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "config")): (
+        "Local read-only filter name lookup before DAG status, lazy fetch and fsmonitor disabled"
+    ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "ls-files")): (
+        "Read-only local attribute lookup to refuse bound filter helpers, no lazy fetch or fsmonitor"
+    ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "rev-parse")): (
+        "Read-only workspace prefix for repository-relative paths, no lazy fetch or fsmonitor"
+    ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "status", ".")): (
+        "Local porcelain v2 branch, index and worktree metadata, no optional locks, fsmonitor or lazy fetch"
+    ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "ls-tree")): (
+        "Read-only local names in an initial commit, no lazy fetch or fsmonitor"
+    ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "diff")): (
+        "Local names between two validated object IDs, no external diff, textconv, fsmonitor or lazy fetch"
+    ),
     ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("rev-parse",)): (
         "`git rev-parse --is-inside-work-tree` / `--show-toplevel` in the Kanban DAG observed-criteria "
         "evidence binder, run through `run_verification_command`: finds whether the probed workspace is "

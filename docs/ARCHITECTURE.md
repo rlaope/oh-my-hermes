@@ -293,8 +293,43 @@ for `write_file` and `patch` inside the workspace `omh_dag define` pinned
 with no scope, and a settled node or cancelled run are not held. A node defined
 `read_only` (refused at define beside a `write_scope`) is held tighter: its
 child's `write_file` and `patch` inside that workspace are blocked except its
-own handoff report, where it writes its findings instead. A shell
-command appending to the same file is not judged. An unknown `[omh-role:...]` marker in a delegate goal is warned in
+own handoff report, where it writes its findings instead.
+
+The hook does not parse shell commands. On the shared native lane,
+`dag_workspace.py` compares the pinned local workspace at hand-out and
+settle, including repairs and parent checks in fast runs or after the child
+budget runs out. Scopes match workspace entry names lexically. A scoped link
+covers the link itself. Its target needs its own coverage. The structured
+write guard still resolves links. Git observations
+cover index, worktree, non-ignored untracked paths and the tree difference
+between commits. The verification runner caps each Git read at 2 MiB across
+stdout and stderr together and stops the process on overflow or timeout.
+Other directories use the Kanban evidence walk exclusions
+and limits. The run keeps relative paths and digests for open windows and
+a count and up to eight names per settled observation. To fit the 256 KiB
+record limit, OMH can omit sample names while keeping changed counts and
+verdict evidence. If it must release a shared baseline, every attempt using
+it reports `unobserved` with `record_limit`. The runtime directory
+and handoffs are excluded. Docker, SSH, missing baselines, failed reads and
+exceeded limits report `unobserved` with a reason. Reported child tools
+without shell capability skip the second read (`not_needed`).
+
+A path counts outside the union of all scopes that overlapped the attempt.
+Every change counts during a read-only window. Only a sole attempt with
+Hermes-reported shell use can be refused acceptance, and only for a tracked
+path or one covered by a declared scope. Settle failed and repair, or settle
+blocked. Missing history, parent checks and overlapping attempts never
+identify a writer. Settle, status, TUI step evidence and Desktop attempt
+details report the observation. The next verify brief names outstanding
+changes. The verdict carries `workspace_changes_unverified` until an accepted
+verify attempt with a checked handoff follows the window.
+
+This observes endpoint differences only. A person or another process may
+have changed the files. Edits reverted in the window and writes outside the
+workspace are invisible. OMH never rolls back files. Fanout, carry-forward
+and Kanban receipt checks retain their own contracts.
+
+An unknown `[omh-role:...]` marker in a delegate goal is warned in
 the child's own turn by `pre_llm_call`, since Hermes reads only `action` from a
 `pre_tool_call` result. A `[omh-identity:name]` marker in the person's request
 or a delegated child's goal adds that user-defined identity's prompt to the

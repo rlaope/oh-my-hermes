@@ -54,6 +54,7 @@ class StepEvidence:
     attempt_criteria: tuple[tuple[str, str], ...]
     receipt_status: str
     handoff: str
+    workspace: str = ""
 
 
 def selected_node(
@@ -195,7 +196,13 @@ def read_step_evidence(
     handoff_checked: bool | None = None
     handoff_unread = ""
     attempt_criteria: list[tuple[str, str]] = []
+    workspace = ""
     if isinstance(latest, Mapping):
+        from ..plugin_bundle.omh import dag_workspace
+
+        if (not record.get("kanban_dispatch") and latest.get("outcome") and latest["outcome"] != "carried"
+                and latest.get("lane") != "fanout"):
+            workspace = dag_workspace.describe(dag_workspace.view(latest))
         n_val = latest.get("n")
         attempt_n = n_val if isinstance(n_val, int) and not isinstance(n_val, bool) and n_val >= 1 else 0
         valid_n = attempt_n >= 1
@@ -220,6 +227,7 @@ def read_step_evidence(
         owner_session_id=target,
         run_id=run,
         node_id=node,
+        workspace=workspace,
         attempt_count=attempt_count,
         attempt_n=attempt_n,
         outcome=outcome,
@@ -286,6 +294,8 @@ def evidence(
         if step.reason:
             attempt_line += f" · reason={_safe_field(step.reason, 200)}"
         sections.append(f"- Attempt: {attempt_line}")
+        if step.workspace:
+            sections.append(f"- {_safe_field(step.workspace, 1024)}")
     else:
         owner_g = _safe_field(node.get("owner_session_id"), 64)
         run_g = _safe_field(node.get("dag_run"), 40)

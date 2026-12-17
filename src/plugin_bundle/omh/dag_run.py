@@ -119,7 +119,7 @@ import time
 from typing import Any, Final
 import unicodedata
 
-from . import dag_core
+from . import dag_core, dag_workspace
 from .awareness_delivery import _awareness_delivery_lock, _with_windows_retry
 from .delegation_ledger import ledger_key
 from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS, MIXTURE_CATEGORY_ALIASES
@@ -513,8 +513,11 @@ def _record_shape_ok(raw: object) -> bool:
     ) and isinstance(extends, list) and all(isinstance(group, list) and set(group) <= known for group in extends)
 
 
-def write_run(path: Path, record: Mapping[str, Any]) -> None:
+def write_run(path: Path, record: dict[str, Any]) -> None:
     data = json.dumps(record, sort_keys=True).encode("utf-8")
+    if len(data) > MAX_RECORD_BYTES:
+        dag_workspace.make_room(record, len(data) - MAX_RECORD_BYTES)
+        data = json.dumps(record, sort_keys=True).encode("utf-8")
     if len(data) > MAX_RECORD_BYTES:
         raise DagRefusal("record_too_large", "This run's plan is too large to keep; use fewer or shorter nodes.")
     if path.is_symlink():
@@ -1757,6 +1760,10 @@ def goal_verdict(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, A
     """
     verdict, reasons = _checks_verdict(record, derived)
     missing = criteria_reasons(record, derived) if verdict != "verify_failed" else []
+    if dag_workspace.pending(record):
+        reasons.append("workspace_changes_unverified")
+        if verdict == "verified":
+            verdict = "unverified"
     return ("unverified", [*reasons, *missing]) if missing else (verdict, reasons)
 
 
@@ -2142,6 +2149,7 @@ def resume(record: dict[str, Any], children: Sequence[Mapping[str, Any]], now: f
         if info["state"] == STOPPED or idle:
             _ask_stop(last, [str(child["subagent_id"]) for child in bound.get(node_id, []) if child.get("subagent_id")],
                       now)
+            dag_workspace.discard(record, last)
             last.update(settled_at=now, outcome=STOPPED, reason=STOPPED_REASON, provider_error=False)
             redo.append((node_id, int(last.get("n") or len(attempts))))
         elif info["state"] == "running":
@@ -2304,7 +2312,8 @@ def _barred_children(attempts: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool = False, token: bool = False,
-             omh_home: Path | None = None) -> dict[str, Any]:
+             omh_home: Path | None = None, record: dict[str, Any] | None = None,
+             read_workspace: dag_workspace.Reader | None = None) -> dict[str, Any]:
     """Write-ahead: the attempt exists before its goal leaves this tool, so a marker always finds it.
 
     ``lost``: the attempt is offered again because a restart ended its child, which the attempt counts.
@@ -2340,6 +2349,8 @@ def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool
     if selected is not None:
         attempt.update(identity=selected["reference"], identity_digest=selected["fingerprint"]["digest"])
     attempts.append(attempt)
+    if record is not None and read_workspace is not None:
+        dag_workspace.begin(record, node, attempt, read_workspace)
     return attempt
 
 
@@ -2385,7 +2396,7 @@ def _producer_focus(record: Mapping[str, Any], node: Mapping[str, Any], precedin
 
 def _producer_scopes(record: Mapping[str, Any], node: Mapping[str, Any], preceding: set[str]) -> str:
     """``id: path, path; ...`` for the producers a verify node follows (and their repairs, and its own), cut at
-    `SCOPE_MAP_CHARS` on whole paths and producers. Attribution by declared scope only: no write is observed."""
+    `SCOPE_MAP_CHARS` on whole paths and producers. A scope never identifies the actual writer."""
     holders = preceding | {str(node["id"])}
     rows = []
     for item in record["nodes"]:
@@ -2583,6 +2594,8 @@ def task_for(
         if scopes:
             lines.append("In the handoff, name for each failing check the producer whose declared write_scope holds "
                          f"its failing path, or `unattributed`: by declared scope, not proven cause. Scopes: {scopes}")
+        if warning := dag_workspace.brief(record):
+            lines.append(warning)
     if node.get("repairs") and node["write_scope"]:
         lines.append(_leftovers_line(record, node))
     if can_escalate(node):
@@ -2709,6 +2722,7 @@ def calls_for(
     record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], *, free_slots: int, per_call: int,
     omh_home: Path, now: float, skip: Iterable[str] = (), task_budget: int | None = None,
     backend: Mapping[str, Any] | None = None, limits: Limits = DEFAULT_LIMITS, separate: bool = False,
+    read_workspace: dag_workspace.Reader | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Ready nodes as `delegate_task` calls, one per category (and route fallback), at most ``free_slots`` calls.
 
@@ -2791,7 +2805,7 @@ def calls_for(
             for node_id in chunk:
                 attempt = hand_out(nodes[node_id], derived[node_id]["state"], now,
                                    lost=bool(derived[node_id].get("lost")), token=wants_token(record, nodes[node_id]),
-                                   omh_home=omh_home)
+                                   omh_home=omh_home, record=record, read_workspace=read_workspace)
                 if "backend" in route:
                     attempt.update(backend=route["backend"], option=option)
             tasks = [task_for(record, nodes[node_id], omh_home, derived, hand_back=task_budget is None)
@@ -2900,6 +2914,7 @@ def settle(
     provider_error: bool, *, read_handoff: Callable[[], tuple[bool, str]], now: float,
     handle: object = None, wake_at: object = None,
     read_criteria: Callable[[], tuple[bool, str, list[str]]] | None = None,
+    read_workspace: dag_workspace.Reader | None = None,
     verify_observed_criteria: Callable[[Mapping[str, Any], Mapping[str, Any]], tuple[str, list[str], dict[str, dict[str, str]]]] | None = None,
 ) -> str:
     """Close the node's open attempt. Returns what happened: the outcome, or ``retry`` (a provider error's one retry).
@@ -2953,7 +2968,9 @@ def settle(
             raise DagRefusal("invalid_handle", "parked needs a nonempty handle of at most 120 characters on one line.")
         wake_at = _park_deadline(wake_at, now)
     if outcome == "escalated":
-        return _escalate(nodes[node_id], reason, now)
+        result = _escalate(nodes[node_id], reason, now)
+        dag_workspace.finish(record, nodes[node_id], outcome, child_tools(info["child"]), read_workspace)
+        return result
     child = info["child"]
     waiting = info.get("waiting_resume")
     if isinstance(waiting, Mapping) and isinstance(child, Mapping):
@@ -3079,6 +3096,7 @@ def settle(
             )
     attempt = nodes[node_id]["attempts"][-1]
     note = _plain(reason, MAX_REASON_CHARS, "invalid_reason", "The reason is one short line.") if reason else ""
+    dag_workspace.finish(record, nodes[node_id], outcome, tools, read_workspace)
     attempt.update(settled_at=now, stage="settled", reason=note, provider_error=bool(provider_error))
     if ended is not None:
         # How the child ended, as Hermes reported it: the settled outcome is the parent's judgement beside it.
@@ -3106,6 +3124,7 @@ def settle_many(
     record: dict[str, Any], items: object, *, children: Sequence[Mapping[str, Any]],
     read_handoff_for: Callable[[str], tuple[bool, str]],
     read_criteria_for: Callable[[str], tuple[bool, str, list[str]]], now: float,
+    read_workspace: dag_workspace.Reader | None = None,
     verify_observed_criteria: Callable[[Mapping[str, Any], Mapping[str, Any]], tuple[str, list[str], dict[str, dict[str, str]]]] | None = None,
 ) -> list[dict[str, str]]:
     """Close several nodes' open attempts in one call, all of them or none (``settles``).
@@ -3152,7 +3171,7 @@ def settle_many(
                 working, derive(working, children, now), node_id, outcome, reason, provider_error,
                 read_handoff=lambda node=node_id: read_handoff_for(node), now=now,
                 read_criteria=lambda node=node_id: read_criteria_for(node),
-                verify_observed_criteria=verify_observed_criteria)
+                read_workspace=read_workspace, verify_observed_criteria=verify_observed_criteria)
         except DagRefusal as refusal:
             raise DagRefusal(
                 refusal.reason,
@@ -3465,6 +3484,12 @@ def node_rows(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]
             row["found_by"] = node["found_by"]
         if node.get("identity"):
             row["identity"] = node["identity"]
+        if (attempts and info["state"] != CARRIED and not record.get("kanban_dispatch")
+                and attempts[-1].get("lane") != "fanout"):
+            row["workspace"] = dag_workspace.view(attempts[-1])
+            previous = [dag_workspace.view(a) for a in attempts[:-1] if "workspace" in a]
+            if previous:
+                row["previous_workspaces"] = previous
         if attempts and attempts[-1].get("reason"):
             row["reason"] = attempts[-1]["reason"]
         if info["state"] == CARRIED and isinstance(attempts[-1].get("carried_from"), Mapping):
