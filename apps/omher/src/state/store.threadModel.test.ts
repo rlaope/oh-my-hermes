@@ -1,5 +1,5 @@
 // A thread's own model: it starts on its bot's model (thread.create / thread.open say which) and a pick in the
-// thread's header changes that thread only (chat.set_model with its `session`). The bot's row, its main chat, the
+// thread's composer changes that thread only (chat.set_model with its `session`). The bot's row, its main chat, the
 // main chat's picker state (`models[bot]`) and the bot's other threads keep theirs.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -50,6 +50,23 @@ function seeded(): AppState {
     } as Action);
   return s;
 }
+
+const picker = (s: AppState, thread?: string) => renderToStaticMarkup(createElement(ModelPicker, {
+  bot: s.bots.find((b) => b.name === "kami")!, chat: s.chats[thread ? threadKey("kami", thread) : "kami"], thread,
+}));
+
+it("describes new thread defaults separately from the current thread's effective effort", () => {
+  const s = reduce(seeded(), {
+    type: "thread.model",
+    bot: "kami",
+    thread: TH,
+    current: { ...OPTIONS.current, reasoning: "ultra", reasoning_wire: "max" },
+  });
+  const html = picker(s, TH);
+  expect(html).toContain('data-testid="reasoning-label">max</span>');
+  expect(html).toContain('aria-description="New threads can use the Bot Chat model. Reasoning starts from the profile setting, not the Bot Chat override."');
+  expect(picker(s)).not.toContain("New threads");
+});
 
 describe("a thread's own model (reducer)", () => {
   it("thread.open's levels land on the thread's chat; the main chat keeps none of its own", () => {
@@ -170,10 +187,6 @@ describe("deferred model decisions", () => {
   const applied = (id: string) => ({
     ...queued(id), ...target, bot: "kami", event: "model.outcome" as const, status: "applied" as const, reasoning_levels: CODEX,
   });
-  const picker = (s: AppState, thread?: string) => renderToStaticMarkup(createElement(ModelPicker, {
-    bot: s.bots.find((b) => b.name === "kami")!, chat: s.chats[thread ? threadKey("kami", thread) : "kami"], thread,
-  }));
-
   it.each([undefined, TH])("keeps a pending pick and its decision in the originating chat (%s)", async (session) => {
     const f = fake(() => queued("mine"));
     const store = createStore(f.bridge);

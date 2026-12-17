@@ -191,6 +191,10 @@
   padding: 4px;
   margin: 0 -4px;
 }
+/* Reserve room for the new-thread explanation below the effort choices. */
+.mp-thread .mp-list {
+  max-height: 240px;
+}
 /* a list with more rows past an edge fades there (`data-more`, set by the picker): the row the box cuts never sits
    in full ink against the Reasoning heading or the search field */
 .mp-list[data-more="below"] {

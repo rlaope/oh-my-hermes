@@ -1768,6 +1768,7 @@ export const zh: Record<Key, string> = {
   "mp.inHermes": "目前请在 Hermes 中更改",
   "mp.appliesChat": "仅对此聊天生效 · {link}",
   "mp.appliesNext": "从此聊天的下一轮起生效，当前一轮不变 · {link}",
+  "mp.threadDefaults": "新线程可以沿用 Bot Chat 的模型。初始推理强度取自配置档设置，不沿用 Bot Chat 中单独设置的值。",
   "mp.appliesThread": "仅对此线程生效 · {link}",
   "mp.appliesThreadNext": "从此线程的下一轮起生效，当前一轮不变 · {link}",
   "mp.botSettings": "机器人设置",

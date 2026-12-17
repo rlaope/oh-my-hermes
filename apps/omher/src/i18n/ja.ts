@@ -1768,6 +1768,7 @@ export const ja: Record<Key, string> = {
   "mp.inHermes": "現在は Hermes で変更してください",
   "mp.appliesChat": "このチャットに適用 · {link}",
   "mp.appliesNext": "このチャットの次のターンから適用、今のターンはそのまま · {link}",
+  "mp.threadDefaults": "新しいスレッドは Bot Chat のモデルを引き継げます。推論の初期値には Bot Chat での変更ではなく、プロファイルの設定を使います。",
   "mp.appliesThread": "このスレッドにのみ適用 · {link}",
   "mp.appliesThreadNext": "このスレッドの次のターンから適用、今のターンはそのまま · {link}",
   "mp.botSettings": "ボット設定",

@@ -1771,6 +1771,7 @@ export const en = {
   "mp.inHermes": "Change it in Hermes for now",
   "mp.appliesChat": "Applies to this chat · {link}",
   "mp.appliesNext": "Applies from this chat's next turn; the running one keeps its model · {link}",
+  "mp.threadDefaults": "New threads can use the Bot Chat model. Reasoning starts from the profile setting, not the Bot Chat override.",
   "mp.appliesThread": "Applies to this thread only · {link}",
   "mp.appliesThreadNext": "Applies from this thread's next turn; the running one keeps its model · {link}",
   "mp.botSettings": "Bot settings",
