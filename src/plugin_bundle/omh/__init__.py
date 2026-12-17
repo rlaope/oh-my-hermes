@@ -705,7 +705,6 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "transform_tool_result", transform_tool_result)
     _register_optional_hook(ctx, "transform_llm_output", transform_llm_output)
     _register_optional_hook(ctx, "pre_gateway_dispatch", pre_gateway_dispatch)
-    from .delegation_provider import OmhDelegationProvider
     from .hooks.ecosystem_hooks import (
         bind_ecosystem_context,
         kanban_task_blocked,
@@ -723,6 +722,8 @@ def register(ctx: _PluginContext) -> None:
     # Direct `ctx.register_delegation_provider(...)` call for Hermes' provider
     # discovery (`delegation.backend: omh`).
     if not secondary_collector and callable(getattr(ctx, "register_delegation_provider", None)):
+        from .delegation_provider import OmhDelegationProvider
+
         try:
             ctx.register_delegation_provider(OmhDelegationProvider())  # type: ignore[attr-defined]
         except (TypeError, ValueError):

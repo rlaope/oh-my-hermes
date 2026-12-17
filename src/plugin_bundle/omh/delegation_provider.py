@@ -46,7 +46,8 @@ _DEFAULT_ROLE_TIERS: dict[str, str] = {
 
 def _load_hermes_delegation_types() -> tuple[type, type[ValueError], frozenset[str]]:
     try:
-        from agent import delegation_provider as mod  # type: ignore[import-not-found]
+        # Older hosts ship the agent package without this optional submodule.
+        import agent.delegation_provider as mod  # type: ignore[import-not-found]
     except ModuleNotFoundError as exc:
         if exc.name not in {"agent", "agent.delegation_provider"}:
             raise

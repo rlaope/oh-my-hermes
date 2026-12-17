@@ -7,7 +7,10 @@ import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from types import ModuleType
 import unittest
+
+from _module_patch import patch_module_stubs
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -20,6 +23,7 @@ from omh.plugin_bundle.omh.delegation_provider import (
     OMH_TIERS,
     DelegationRouteError,
     OmhDelegationProvider,
+    _load_hermes_delegation_types,
 )
 from omh.plugin_bundle.omh.hooks.ecosystem_hooks import (
     bind_ecosystem_context,
@@ -114,6 +118,42 @@ class _FakeFullHermesCtx:
 
 
 class DelegationProviderTests(unittest.TestCase):
+    @staticmethod
+    def _host_types(source: str | None):
+        # A real package search distinguishes an absent provider from a
+        # dependency that fails while executing an installed provider.
+        with TemporaryDirectory() as root:
+            agent = ModuleType("agent")
+            agent.__path__ = [root]
+            if source is not None:
+                (Path(root) / "delegation_provider.py").write_text(source, encoding="utf-8")
+            with patch_module_stubs({"agent": agent, "agent.delegation_provider": None}):
+                del sys.modules["agent.delegation_provider"]
+                return _load_hermes_delegation_types()
+
+    def test_older_agent_package_without_a_delegation_module_uses_fallback(self) -> None:
+        base, error, keys = self._host_types(None)
+        self.assertTrue(base().is_available())
+        self.assertTrue(issubclass(error, ValueError))
+        self.assertIn("model", keys)
+
+    def test_native_types_and_route_keys_come_from_the_installed_module(self) -> None:
+        base, error, keys = self._host_types(
+            "class DelegationProvider: pass\n"
+            "class DelegationRouteError(ValueError): pass\n"
+            "ROUTE_KEYS = ('model', 'native_flag')\n"
+        )
+        self.assertEqual(base.__module__, "agent.delegation_provider")
+        self.assertEqual(error.__module__, "agent.delegation_provider")
+        self.assertEqual(keys, frozenset({"model", "native_flag"}))
+
+    def test_broken_installed_provider_does_not_silently_use_fallback(self) -> None:
+        with self.assertRaisesRegex(ImportError, "broken provider"):
+            self._host_types("raise ImportError('broken provider')\n")
+        with self.assertRaises(ModuleNotFoundError) as failure:
+            self._host_types("import _missing_omh_provider_dependency\n")
+        self.assertEqual(failure.exception.name, "_missing_omh_provider_dependency")
+
     def test_task_parameters_are_deterministic_and_non_reserved(self) -> None:
         provider = OmhDelegationProvider()
         self.assertEqual(provider.name, OMH_DELEGATION_BACKEND_NAME)
@@ -305,6 +345,18 @@ class NativeSurfacesTests(unittest.TestCase):
 
 
 class FullRegisterIntegrationTests(unittest.TestCase):
+    def test_host_without_registration_capability_does_not_import_delegation(self) -> None:
+        from omh.plugin_bundle.omh import register
+
+        ctx = _FakeFullHermesCtx()
+        ctx.register_delegation_provider = None
+        with patch_module_stubs({"omh.plugin_bundle.omh.delegation_provider": None}):
+            register(ctx)
+        self.addCleanup(ctx.unload_callbacks[0])
+        self.assertEqual(ctx.delegation_providers, [])
+        self.assertIn("pre_llm_call", ctx.hooks)
+        self.assertIn("plugin.omh.status", ctx.rpcs)
+
     def test_register_wires_track_b_surfaces_and_unload_resets_state(self) -> None:
         from omh.plugin_bundle.omh import register
 
@@ -349,6 +401,9 @@ class FullRegisterIntegrationTests(unittest.TestCase):
             def register_memory_provider(self, provider: object) -> None:
                 self.memory_providers.append(provider)
 
+            def register_delegation_provider(self, provider: object) -> None:
+                raise AssertionError("secondary collector must not register delegation")
+
             def register_rpc(self, name: str, handler: object) -> None:
                 self.rpcs[name] = handler
 
@@ -356,7 +411,8 @@ class FullRegisterIntegrationTests(unittest.TestCase):
                 self.commands[name] = handler
 
         collector = _FakeMemoryCollector(_FakeManager())
-        register(collector)  # type: ignore[arg-type]
+        with patch_module_stubs({"omh.plugin_bundle.omh.delegation_provider": None}):
+            register(collector)  # type: ignore[arg-type]
         self.assertEqual(len(collector.memory_providers), 1)
         self.assertEqual(collector.rpcs, {})
         self.assertEqual(collector.commands, {})
