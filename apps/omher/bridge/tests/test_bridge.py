@@ -924,6 +924,37 @@ class GatewayRequests(unittest.IsolatedAsyncioTestCase):
                     "jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "Method not found"},
                 })
 
+    async def test_pending_decline_does_not_consume_a_second_connections_request(self):
+        # Gateway IDs are connection-local. Force a reply on the second
+        # connection to finish before the first one, without sleeps.
+        other = ob.Conn({"name": "second"})
+        other_send = mock.AsyncMock()
+        other.client = types.SimpleNamespace(send_response=other_send)
+        self.bridge.conns.update({self.conn.name: self.conn, other.name: other})
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def blocked_send(frame):
+            entered.set()
+            await release.wait()
+
+        self.send.side_effect = blocked_send
+        request = {"jsonrpc": "2.0", "method": "plugin.request", "id": 0}
+        reply = {"jsonrpc": "2.0", "id": 0, "error": {"code": -32601, "message": "Method not found"}}
+        async with asyncio.timeout(5):
+            pending = asyncio.create_task(self.bridge._on_frame(self.conn, request.copy()))
+            try:
+                await entered.wait()
+                await self.bridge._on_frame(other, {"jsonrpc": "2.0", "method": "plugin.request"})
+                other_send.assert_not_awaited()
+                await self.bridge._on_frame(other, request.copy())
+                other_send.assert_awaited_once_with(reply)
+                self.assertFalse(pending.done())
+            finally:
+                release.set()
+                await pending
+        self.send.assert_awaited_once_with(reply)
+        other_send.assert_awaited_once_with(reply)
+
     async def test_only_requests_with_valid_ids_get_a_reply(self):
         await self.bridge._on_frame(self.conn, {"jsonrpc": "2.0", "method": "plugin.request", "params": {}})
         await self.bridge._on_frame(self.conn, {"jsonrpc": "2.0", "id": "probe-1", "result": {}})

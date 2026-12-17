@@ -111,6 +111,17 @@ UNGUARDED: dict[tuple[str, str], tuple[int, str]] = {
 }
 
 
+def _self_check_history(module: Any, stamp: str) -> object:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "history.json"
+        path.write_text(json.dumps({
+            "schema_version": "omh_self_check_history/v1",
+            "runs": [{"observed_at": stamp, "omh_version": "1.0.0", "platform": "linux",
+                      "seed": 0, "trials": 1, "checks": {}}],
+        }), encoding="utf-8")
+        return module._prior(path)
+
+
 def _explicit_identity(module: Any, stamp: str) -> str:
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "project-identity.json"
@@ -182,6 +193,8 @@ def _stale_override(module: Any, *, deadline: str, expires: str) -> dict[str, ob
 # Each case maps a stamp to the site's observable result.
 Case = Callable[[Any], Callable[[str], object]]
 SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
+    ("src/quality/self_check_history.py", "_prior"): (
+        "omh.quality.self_check_history", [lambda m: lambda s: _self_check_history(m, s)]),
     ("src/workflows/recurring_intent_reconcile.py", "_instant"): (
         "omh.workflows.recurring_intent_reconcile", [lambda m: m._instant]),
     ("src/coding/action_gate.py", "_stamp_age_seconds._parse"): (

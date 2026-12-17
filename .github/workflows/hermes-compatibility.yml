@@ -7,7 +7,7 @@ name: Hermes compatibility
 # OMH stable/candidate x Hermes stable/main.  There is no stub host and no
 # skipped leg here: `tools/check_hermes_compatibility.py` loads the built
 # plugin bundle through Hermes' own PluginManager in a disposable home, runs a
-# harmless tool handler and hook, and fails the job when any observation is
+# harmless tool handler, hook and cross-session plan recovery, and fails when any observation is
 # missing.
 
 on:
@@ -164,7 +164,7 @@ jobs:
       - name: Record the host identity receipt
         run: |
           set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/ci-evidence/home"
+          mkdir -p "$RUNNER_TEMP/probe-home" "$GITHUB_WORKSPACE/ci-evidence"
           {
             echo "omh_sha=$OMH_SHA"
             echo "host_ref=${{ matrix.host }}"
@@ -186,7 +186,8 @@ jobs:
             --omh-bundle "$OMH_BUNDLE" \
             --omh-source-root "$GITHUB_WORKSPACE/bundle-source" \
             --omh-sha "$OMH_SHA" \
-            --home "$GITHUB_WORKSPACE/ci-evidence/home" \
+            --resume-check "${{ matrix.omh }}" \
+            --home "$RUNNER_TEMP/probe-home" \
             --json-out "$GITHUB_WORKSPACE/ci-evidence/receipt.json" | tee "$GITHUB_WORKSPACE/ci-evidence/gate-stdout.json"
       - name: Upload the observed receipt
         if: always()
@@ -202,7 +203,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         omh: [stable, candidate]
         host: [stable, main]
@@ -318,7 +319,7 @@ jobs:
       - name: Record the host identity receipt
         run: |
           set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/ci-evidence/home"
+          mkdir -p "$RUNNER_TEMP/probe-home" "$GITHUB_WORKSPACE/ci-evidence"
           {
             echo "omh_sha=$OMH_SHA"
             echo "host_ref=${{ matrix.host }}"
@@ -340,7 +341,8 @@ jobs:
             --omh-bundle "$OMH_BUNDLE" \
             --omh-source-root "$GITHUB_WORKSPACE/bundle-source" \
             --omh-sha "$OMH_SHA" \
-            --home "$GITHUB_WORKSPACE/ci-evidence/home" \
+            --resume-check "${{ matrix.omh }}" \
+            --home "$RUNNER_TEMP/probe-home" \
             --json-out "$GITHUB_WORKSPACE/ci-evidence/receipt.json" | tee "$GITHUB_WORKSPACE/ci-evidence/gate-stdout.json"
       - name: Upload the observed receipt
         if: always()

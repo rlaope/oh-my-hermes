@@ -55,6 +55,7 @@ from ..quality.memory_evidence import (
 )
 from ..quality.session_usage import SessionUsageError, build_session_usage, format_session_usage_summary
 from .common import _paths, _print_json, _wants_json
+from .self_check import add_self_check
 
 
 def cmd_quality_evidence_prepare(args: argparse.Namespace) -> int:
@@ -481,13 +482,14 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
     """Register the operator-only quality evidence control-plane commands."""
     quality = sub.add_parser(
         "quality-evidence",
-        help="Prepare or assess source-bound quality evidence (operator/backend; no execution).",
+        help="Prepare or assess quality evidence and run local self-checks (operator/backend).",
         description=(
             "Operator/backend commands for prepared quality evidence. Preparation and assessment "
             "do not run tests, review, CI, merge, or any runtime dispatch."
         ),
     )
     commands = quality.add_subparsers(dest="quality_evidence_command", required=True)
+    add_self_check(commands)
     prepare = commands.add_parser(
         "prepare",
         help="Create a prepared_not_observed package from source and JSON requirements.",

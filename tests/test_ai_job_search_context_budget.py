@@ -672,7 +672,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Re-derived for the verification-gate regression witness pointer.
         # Re-derived for the omh-docs spec-based local recipe pointer; only product-docs moved,
         # the pin before it was f5adad28...ee67.
-        self.assertEqual(_digest(legacy_hashes), '54bf711c622ee216333ad0c928fe8343aaa109504822417140aaaccd3db90601')
+        # Only agent-debug gained self-check guidance. Restoring its prior body reproduces 54bf711c...0601.
+        self.assertEqual(_digest(legacy_hashes), '4adc2a62deb430e3919f4541615a3ebc7761e0deb96f90f54a41f45339ac7b5e')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

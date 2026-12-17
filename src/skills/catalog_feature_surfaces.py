@@ -2303,6 +2303,10 @@ _FEATURE_SURFACE_SKILLS = (
         extra_quality_bar=(
             "Hold at least two competing failure hypotheses at once, each with observed evidence for and against; a diagnosis that never named a rival hypothesis is a guess.",
             HermesReferenceLine(
+                "For an OMH self-check, run `omh quality-evidence self-check --json` in disposable homes. "
+                "This synthetic check needs no session ID. Use `--local-signals` only with consent to inspect this profile. "
+                "Keep suspects and missing observations separate from reproduced failures. Replay the saved JSON with "
+                "`--replay <report>` on a candidate, compare existing issues and PRs, and keep drafts local pending approval. "
                 "Before reading a Hermes session store, a session record, or a delegated child's transcript, load `references/session-forensics.md`: intake first, read-only and length-bounded reads, who actually wrote each row, and only numbers computed from the session.",
                 "references/session-forensics.md",
             ),
