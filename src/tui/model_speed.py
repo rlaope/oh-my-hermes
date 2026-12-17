@@ -39,7 +39,10 @@ def speed_path(omh_home: Path) -> Path:
 def _positive_finite(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:  # an int too large for a float is not a usable measurement
+        return None
     return number if math.isfinite(number) and number > 0 else None
 
 

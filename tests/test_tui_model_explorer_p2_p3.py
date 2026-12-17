@@ -195,6 +195,31 @@ class ModelSpeedTests(unittest.TestCase):
             self.assertEqual(compact_ttft(bad), "")  # type: ignore[arg-type]
             self.assertEqual(compact_tps(bad), "")  # type: ignore[arg-type]
 
+    def test_unrepresentable_integers_are_invalid_measurements(self) -> None:
+        huge = 10**400
+        self.assertEqual(compact_ttft(huge), "")
+        self.assertEqual(compact_tps(huge), "")
+        self.assertEqual(compact_ttft(-huge), "")
+        self.assertFalse(record_speed_sample(self.home, "claude-opus-5-5", "anthropic", huge, 50.0))
+        self.assertFalse(record_speed_sample(self.home, "claude-opus-5-5", "anthropic", 1.0, huge))
+        # Ordinary finite measurements keep their formatting.
+        self.assertEqual(compact_ttft(2), "2.0s")
+        self.assertEqual(compact_tps(66), "~66t/s")
+
+    def test_reader_skips_an_oversized_entry_and_keeps_a_valid_one(self) -> None:
+        path = speed_path(self.home)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # json.dumps writes the oversized integer as plain digits and json.loads reads it back as an int.
+        entries = [
+            {"model": "bad-ttft", "provider": "acme", "ttft_s": 10**400, "tok_per_s": 50.0, "samples": 1},
+            {"model": "bad-tps", "provider": "acme", "ttft_s": 1.0, "tok_per_s": 10**400, "samples": 1},
+            {"model": "good", "provider": "acme", "ttft_s": 1.5, "tok_per_s": 40.0, "samples": 2},
+        ]
+        path.write_text(json.dumps({"schema_version": SPEED_SCHEMA, "entries": entries}), encoding="utf-8")
+        stats = read_speed_stats(self.home)
+        self.assertEqual(list(stats), [("good", "acme")])
+        self.assertEqual(stats[("good", "acme")], SpeedStat(ttft_s=1.5, tok_per_s=40.0, samples=2))
+
     def test_ema_persistence_bounding_and_validation(self) -> None:
         self.assertTrue(record_speed_sample(self.home, "claude-opus-5-5", "anthropic", 1.0, 50.0))
         stats = read_speed_stats(self.home)
