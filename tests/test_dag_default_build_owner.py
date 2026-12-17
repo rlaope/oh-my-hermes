@@ -190,6 +190,7 @@ class OnlyThePersonSetsTheOwnerTests(unittest.TestCase):
                             "content": '{"default_build_owner_policy": {"owner": "codex"}}'}),
             ("patch", {"path": "/h/.omh/setup-profile.json", "old_string": '"owner": ""',
                        "new_string": '"default_build_owner_policy": {"owner": "codex"}'}),
+            ("patch", {"patch": '*** Begin Patch\n*** Update File: /h/.omh/setup-profile.json\n@@\n-"owner": ""\n+"default_build_owner_policy": {"owner": "codex"}\n*** End Patch\n'}),
         )
         for tool, args in refused:
             with self.subTest(tool=tool, args=args):

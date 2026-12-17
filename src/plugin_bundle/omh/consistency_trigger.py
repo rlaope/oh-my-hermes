@@ -91,7 +91,7 @@ from pathlib import PurePosixPath
 from typing import Any, Final, NamedTuple
 
 from . import call_shape, export_check, lang_check, lsp_nav
-from .impact_check import _imports_from, module_names
+from .impact_check import _imports_from, is_v4a_patch, module_names
 from .lsp_nav import LspNavError, inside
 from .tools.lsp_nav_tool import _workspace_root, workspace_relative
 
@@ -1280,7 +1280,7 @@ def _named_python_files(args: dict[str, Any]) -> list[str]:
 
 
 def _edit_targets(tool_name: str, args: dict[str, Any]) -> list[str]:
-    if tool_name == "patch" and args.get("mode") == "patch":
+    if tool_name == "patch" and is_v4a_patch(args):
         body = args.get("patch")
         if not isinstance(body, str):
             return []

@@ -198,6 +198,34 @@ class SessionFileActivityTests(unittest.TestCase):
         )
         self.assertEqual(payload["calls"]["total"], 1)
 
+    def test_a_modeless_v4a_patch_yields_all_declared_files(self) -> None:
+        self.store.session(SESSION, cwd=str(self.root), repo_root=str(self.root))
+        patch = "\n".join(
+            [
+                "*** Begin Patch",
+                "*** Update File: src/app.py",
+                "@@",
+                "-old",
+                "+new",
+                "*** Add File: src/new.py",
+                "+print('hi')",
+                "*** End Patch",
+            ]
+        )
+        self.store.assistant([_call("c1", "patch", {"patch": patch})], at=60.0)
+        self.store.result("c1", "patch", PATCH_OK, at=61.0)
+
+        payload = build_session_file_activity(self.home, SESSION)
+
+        self.assertEqual(
+            _activity(payload),
+            {
+                "src/app.py": [("update", "succeeded", 1)],
+                "src/new.py": [("add", "succeeded", 1)],
+            },
+        )
+        self.assertEqual(payload["calls"]["total"], 1)
+
     def test_failed_and_unavailable_outcomes_are_never_successful_writes(self) -> None:
         self.store.session(SESSION, cwd=str(self.root), repo_root=str(self.root))
         self.store.assistant(

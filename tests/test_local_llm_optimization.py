@@ -472,6 +472,17 @@ class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
         self.assertIn("Python SyntaxError", data[syntax_check.SYNTAX_CHECK_KEY])
         self.assertNotIn("SECRET_TOKEN", data[syntax_check.SYNTAX_CHECK_KEY])
 
+        # Mode-less V4A patch (Hermes' advertised V4A shape) is syntax-checked too.
+        v4a_out = syntax_check.annotate_edit_syntax_error(
+            tool_name="patch",
+            args={"patch": "*** Begin Patch\n*** Update File: broken.py\n@@\n-pass\n+def oops(:\n*** End Patch\n"},
+            result=json.dumps({"status": "ok"}),
+            workspace_root=str(self.workspace),
+            hermes_home=str(self.home),
+        )
+        self.assertIsNotNone(v4a_out)
+        self.assertIn("Python SyntaxError", json.loads(v4a_out or "{}")[syntax_check.SYNTAX_CHECK_KEY])
+
         # Path traversal outside workspace is rejected.
         outside = self.root / "outside.py"
         outside.write_text("def bad(:\n", encoding="utf-8")

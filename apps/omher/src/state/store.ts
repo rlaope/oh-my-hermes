@@ -391,6 +391,15 @@ export type SystemItem = { kind: "system"; id: string; ts: number; text: string;
 type ProgressItem = { kind: "progress"; id: string; ts: number; text: string; turnId: string; clarifyContext?: boolean };
 /** "→ thread: <title>" under a main-chat answer: the bot opened `thread` (or the person sent a message there). */
 export type ThreadLinkItem = { kind: "threadLink"; id: string; ts: number; bot: string; thread: string; title: string };
+/** Result of loading a thread without opening it in the main column; `error` is the open failure. */
+export type ThreadPeekResult = { ok: true } | { ok: false; error: string };
+/** What `threadSend` observed: a confirmed send, a held queue row, an immediate command, or the failure. */
+export type ThreadSendResult =
+  | { status: "sent" }
+  | { status: "queued" }
+  | { status: "ran" }
+  | { status: "open-failed"; error: string }
+  | { status: "failed"; error: string };
 /** "Send this to <title>?" under a main-chat answer whose bot thought the person's message belongs in `thread`.
  *  `text` is that message; nothing is sent until Send there. `done`: what the person chose. `error`: the send was
  *  refused; `openError`: the thread could not be opened first, so nothing was sent (Send there tries again). */
@@ -3894,10 +3903,10 @@ export interface Actions {
   newThreadWith(bot: string, first: string): Promise<string | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
   openThread(bot: string, thread: string | null): Promise<void>;
-  /** Load `thread`'s messages into the store without switching away from the main chat (inline answer preview). */
-  peekThread(bot: string, thread: string): Promise<void>;
-  /** Send in a thread; the first message names it. */
-  threadSend(bot: string, thread: string, text: string, voice?: VoiceSendOptions): Promise<void>;
+  /** Load `thread`'s messages into the store without switching away from the main chat (inline preview and link reply). */
+  peekThread(bot: string, thread: string): Promise<ThreadPeekResult>;
+  /** Send in a thread; the first message names it. Returns the observed outcome instead of resolving silently on error. */
+  threadSend(bot: string, thread: string, text: string, voice?: VoiceSendOptions): Promise<ThreadSendResult>;
   /** Open or resume `bot`'s dedicated separate oh-my-her KakaoTalk companion chat. */
   openHer(bot: string): Promise<string | null>;
   /** Send a message in oh-my-her's separate KakaoTalk chat (never touches the bot's main chat). Returns false if open failed. */
@@ -4960,7 +4969,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         state.bots.find((b) => b.name === bot)?.display_name ?? bot
       }`,
       open: () => void actions.openThread(bot, thread),
-      send: (text) => actions.threadSend(bot, thread, text),
+      send: async (text) => { await actions.threadSend(bot, thread, text); },
       interrupt: () => actions.threadInterrupt(bot, thread),
       approve: async (request_id, choice) => {
         await bridge.request("approval.respond", { bot, session: thread, request_id, choice });
@@ -5474,7 +5483,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return sendFiles(bot, { bot }, text, files);
     },
     async threadSendWithFiles(bot, thread, text, files) {
-      if (!files.length) return actions.threadSend(bot, thread, text);
+      if (!files.length) {
+        await actions.threadSend(bot, thread, text);
+        return;
+      }
       const key = threadRoute(bot, thread);
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       // the row reads the first words at once, as a typed first message does; Hermes' own title replaces them
@@ -5983,13 +5995,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!c?.loaded || c.openError) await openOnce(bot, thread);
     },
     async peekThread(bot, thread) {
+      const key = threadKey(bot, thread);
+      const done = (): ThreadPeekResult => {
+        const c = state.chats[key];
+        return c?.loaded && !c.openError ? { ok: true } : { ok: false, error: c?.openError || READ_LOST };
+      };
       if (cachedThread(bot, thread)) {
         await loadThreads(bot);
         // Selection or the busy-thread pass may already have opened this preview.
-        if (!threadKeys.has(threadKey(bot, thread)) || state.chats[threadKey(bot, thread)]?.loaded) return;
+        if (!threadKeys.has(key) || state.chats[key]?.loaded) return done();
       }
-      const c = state.chats[threadKey(bot, thread)];
+      const c = state.chats[key];
       if (!c?.loaded || c.openError) await openOnce(bot, thread);
+      return done();
     },
     async threadSend(bot, thread, text, voice) {
       const key = threadRoute(bot, thread);
@@ -5999,9 +6017,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const wire = toWire(t, skillNames.get(bot) ?? []);
       const skills = tokenNames(t, bot);
       // /usage and /status during the thread's turn: at once, nothing queued (runNow)
-      if (!voice && runNow(key, bot, t, thread)) return;
+      if (!voice && runNow(key, bot, t, thread)) return { status: "ran" };
       // typed while the thread's turn runs: the same steer queue as the main chat (held, sent in order)
-      if (!voice && holdIfBusy(key, id, { text: t, wire }, { type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills })) return;
+      if (!voice && holdIfBusy(key, id, { text: t, wire }, { type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills })) return { status: "queued" };
       dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills });
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       // the row reads the first words at once; Hermes' own title replaces them when it lands (never for /new or /undo)
@@ -6012,8 +6030,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (pick) await pick;
         const r = await bridge.request("chat.send", { bot, session: thread, text: wire, ...(voice ?? {}) });
         dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
+        return { status: "sent" };
       } catch (e) {
-        dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
+        const error = errText(e);
+        dispatch({ type: "send.failed", bot: key, id, error });
+        return { status: "failed", error };
       }
     },
     async openHer(bot) {

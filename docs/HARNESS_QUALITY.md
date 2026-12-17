@@ -445,6 +445,125 @@ The `workspace-file-operator`, `maestro` (coding handoff), and `code-review`
 workflows cite this receipt as file lineage: which workspace files a session
 named and the outcome Hermes recorded, under the same boundary.
 
+## OMH self-check for maintainers and Hermes operators
+
+Ask Hermes to use agent debug to check OMH itself. A synthetic run needs no
+session ID, account, model, running gateway or coding partner. It uses the
+installed package and disposable OMH and Hermes homes. To save a receipt
+and replay a reproduced failure on a candidate, use the operator commands below.
+
+```sh
+omh quality-evidence self-check --seed 17 --trials 16 --json > before.json
+# On the candidate, only when before.json contains a reproduced failure
+omh quality-evidence self-check --replay before.json --json
+```
+
+The `omh_self_check/v1` receipt includes package version, available build
+revision and dirty state, platform, time, rules, observations and replay inputs.
+An unstamped wheel can have no revision. CI binds the artifact name to its SHA.
+The checks cover plan recovery across session schema changes, isolation from
+other work, parent acceptance and bounded recovery after reloading a saved
+graph, approved memory across a setup refresh and execution versus delivery of
+scheduled work. Recovery simulates lost workers at the record boundary. It
+cannot prove exactly-once delivery of external effects.
+
+The order check varies pause, resume, sibling completion and reload with an
+unsigned 32-bit seed and 1–256 trials. It removes steps while the same failure
+persists. A first failure triggers a second run in fresh homes. Only matching
+observations are `reproduced`. Differences are `unstable`. An unavailable
+probe is `unobserved`. Replay takes bounded parameters and expected outcomes
+from a report, never commands. A matching contract must pass twice along with
+the controls. A replay does not authenticate the old report or prove the cause.
+
+The normal exit codes are 0 for passed synthetic checks, 1 for a reproduced
+failure and 2 for invalid input, a changed expectation, incomplete coverage of
+synthetic checks or instability. Incomplete checks take priority. Local symptoms
+are separate. Review `signals` and `field_status` even on exit 0.
+
+### Optional field observations and daily checks
+
+With the profile owner's agreement, add `--local-signals` to read one selected
+profile. Use the global `--hermes-home` and `--omh-home` options before
+`quality-evidence` to specify its stores. The reader checks bounded tails of
+state.db, cron/executions.db and the OMH hook journal. It compares tool calls
+in memory and checks completed turns, ownership loss, failed or duplicated
+scheduled work, delivery and blocked hooks. It discards session identifiers,
+arguments, bodies, errors and paths. The response time signal compares the
+median timestamp gaps of the latest three direct replies against the preceding
+five in the same session. It flags at least ten seconds and at least three
+times the earlier median. Persistence timestamps are a proxy. Verify platform,
+provider and session length before attributing a slowdown.
+
+A suspect count measures affected samples. A passed count measures eligible
+samples. Missing sources, unsafe reads and insufficient samples have separate
+codes. Explicit cancellation, policy and provider outcomes are excluded where
+the ledger identifies them. Repeated polling can be intentional. A suspect
+alone cannot justify an automatic retry, fix or public issue.
+
+`--record` keeps up to 90 windows under the selected OMH home's `self-check/`
+directory, separated by a hash of the Hermes home. Grouping uses the rule and
+expected and actual codes. Overlapping windows do not count as independent bugs.
+Missing observations cannot establish recovery. The latest reproducible
+synthetic receipt for that profile is saved as `*.last-failure.json` for replay.
+With `--record --alerts-only`, new symptoms, recurrences and lost coverage
+produce text. A first unused source and unchanged findings stay quiet.
+Reproduced findings use exit 0 in this mode so the scheduler can deliver the
+alert once. A broken synthetic check still exits 2.
+
+For an opt-in daily local check on a Bash host, first run the
+[script](../tools/omh-self-check.sh) manually with the intended profile and a
+trusted installed `omh` on the scheduler's PATH. Put it in the profile's
+`scripts/` directory under an unused name. Check for existing jobs before
+registering it with [Hermes script-only cron](https://hermesagent.com/docs/guides/cron-script-only).
+
+```sh
+hermes cron list
+hermes cron create "0 6 * * *" --no-agent --script omh-self-check.sh --deliver local --name omh-self-check
+hermes cron status
+```
+
+The script uses a daily UTC seed. Hermes owns the schedule and needs a running
+scheduler. Verify the first run and its delivery separately. Use
+`hermes cron remove <job-id>` to stop it. Installing OMH creates no job.
+
+### Triage and regression maintenance
+
+The [self-check workflow](../.github/workflows/self-check.yml) runs an installed
+wheel outside the checkout on relevant PRs. Daily Linux and Windows runs vary
+the seed. Only scheduled upstream runs request recent issue and PR titles.
+The [real-host matrix](../.github/workflows/hermes-compatibility.yml) also
+exercises direct and normalized plan recovery through registered tools. A
+missing plan in the historical comparison arm is recorded as a comparison
+failure. The candidate must recover the plan. Missing measurements and
+isolation failures fail both arms. The desktop bridge tests cover request
+correlation independently of these package checks.
+
+For local duplicate hints, the optional [read-only helper](../tools/self-check-index.sh)
+uses the operator's GitHub CLI to obtain the most recently updated issues
+and PRs, open and closed. The core command itself reads only local files.
+
+```sh
+bash tools/self-check-index.sh > index.json
+omh quality-evidence self-check --issue-index index.json --json
+```
+
+An index is an array of objects with `number`, `title`, `state` (open or
+closed) and `kind` (issue or pr). Check the suggested numbers and search
+older records before filing. A title match is only a lead. Drafts contain
+investigation guidance and, for reproduced failures, a reproduction command,
+regression target and proposed PR summary. No code is patched or published.
+Review each case and obtain approval before posting externally.
+
+For a reviewed failing receipt, run `uv run python tools/promote_self_check.py before.json`
+in the fixed checkout. Add `--write` to save the bounded regression data after
+two successful runs. The tool refuses to overwrite a case. Commit that fixture
+with the fix and a direct test of the faulty behavior. The normal suite replays
+all cases in [the corpus](../tests/fixtures/self_check/). Use
+`uv run python tools/score_self_check.py cases.json` with a frozen, human-reviewed
+cohort in the [documented input shape](../tools/score_self_check.py). Include
+human-only defects. Compare first observation times and review effort, keeping
+historical replay, unknown outcomes, duplicate reports and new discoveries separate.
+
 ## Agent Debug Report
 
 Audience: people ask Hermes why a run went wrong; agents and operators run the
