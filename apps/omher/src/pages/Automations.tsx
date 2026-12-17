@@ -2,7 +2,7 @@
 // panel for the one picked, and the "say it in words" box that hands a request to a bot's chat. The only changes
 // this page makes itself go through the bot's own `cron.manage` (add, pause, resume, remove); Run now and Edit are
 // chat messages, because cron.manage has neither (BOUNDARY rule 24).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Automation, Bot } from "../lib/protocol";
 import { useStore } from "../state/store";
 import { t } from "../i18n";
@@ -559,6 +559,7 @@ function Detail({
 /** "+ New": a job through the bot's own `cron.manage add`. Hermes reads the schedule and says so when it can't. */
 function NewForm({ bots, initial, onDone }: { bots: Bot[]; initial?: string; onDone: () => void }) {
   const s = useStore();
+  const scheduleHintId = useId();
   const [botName, setBotName] = useState(initial ?? bots[0]?.name ?? "");
   const [name, setName] = useState("");
   const [schedule, setSchedule] = useState("");
@@ -609,9 +610,9 @@ function NewForm({ bots, initial, onDone }: { bots: Bot[]; initial?: string; onD
       </label>
       <label className="au-f">
         <span>{t("auto.form.schedule")}</span>
-        <input value={schedule} onChange={(e) => setSchedule(e.target.value)} placeholder={t("auto.form.schedulePh")} maxLength={200} data-testid="form-schedule" />
+        <input value={schedule} onChange={(e) => setSchedule(e.target.value)} placeholder={t("auto.form.schedulePh")} maxLength={200} aria-describedby={scheduleHintId} data-testid="form-schedule" />
       </label>
-      <p className="au-f-hint" data-testid="form-schedule-hint">
+      <p id={scheduleHintId} className="au-f-hint" data-testid="form-schedule-hint">
         {t("auto.form.hint")}
       </p>
       <label className="au-f">
