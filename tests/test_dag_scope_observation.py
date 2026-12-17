@@ -351,7 +351,7 @@ class WorkspaceTests(unittest.TestCase):
             checkout(root)
             record = {"workspace_root": str(root), "session_id": PARENT}
             runner = bounds._evidence_tool.run_verification_command
-            with patch.object(bounds, "_MAX_FILE_BYTES", 32), patch.object(
+            with patch.object(dag_workspace, "_MAX_FILE_BYTES", 32), patch.object(
                     bounds._evidence_tool, "run_verification_command", wraps=runner) as run:
                 self.assertEqual(dag_workspace.reader(record, home.omh, bounds)(""), {"reason": "git_limit"})
                 self.assertEqual(run.call_args.kwargs["max_output_bytes"], 32)
@@ -386,6 +386,20 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(saved["nodes"][0]["prompt"], item["prompt"])
             self.assertEqual(dag_workspace.pending(saved)[0]["count"], 8)
             self.assertIn("omitted", dag_workspace.brief(saved))
+
+    def test_exact_record_limit_includes_the_final_newline(self):
+        import json
+        with homes() as home:
+            record = dag_run.new_record(PARENT, "window", "", "", [node("a")], 1)
+            attempt = dag_run.hand_out(record["nodes"][0], "ready", 2)
+            attempt.update(outcome="failed", settled_at=3, workspace_end=1,
+                           workspace=dict(state="changed", count=1, paths=["a" * 120]))
+            limit = len(json.dumps(record).encode())
+            path = home.omh.parent / "run.json"
+            with patch.object(dag_run, "MAX_RECORD_BYTES", limit):
+                dag_run.write_run(path, record)
+                self.assertLessEqual(path.stat().st_size, limit)
+                self.assertEqual(dag_run.read_run(path)["nodes"][0]["id"], "a")
 
     def test_record_limit_needs_both_baseline_eviction_and_sample_trimming(self):
         from omh.plugin_bundle.omh import dag_workspace

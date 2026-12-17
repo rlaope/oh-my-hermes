@@ -514,10 +514,10 @@ def _record_shape_ok(raw: object) -> bool:
 
 
 def write_run(path: Path, record: dict[str, Any]) -> None:
-    data = json.dumps(record, sort_keys=True).encode("utf-8")
+    data = json.dumps(record, sort_keys=True).encode("utf-8") + b"\n"
     if len(data) > MAX_RECORD_BYTES:
         dag_workspace.make_room(record, len(data) - MAX_RECORD_BYTES)
-        data = json.dumps(record, sort_keys=True).encode("utf-8")
+        data = json.dumps(record, sort_keys=True).encode("utf-8") + b"\n"
     if len(data) > MAX_RECORD_BYTES:
         raise DagRefusal("record_too_large", "This run's plan is too large to keep; use fewer or shorter nodes.")
     if path.is_symlink():
@@ -527,7 +527,7 @@ def write_run(path: Path, record: dict[str, Any]) -> None:
         # Created 0600: the record holds the node prompts, so it is never readable to others, not even briefly.
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data + b"\n")
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         # Windows denies the replace while another settle or ready transiently has the record open (WinError 5/32):

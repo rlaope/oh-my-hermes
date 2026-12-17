@@ -20,6 +20,7 @@ Reader = Callable[[str], dict[str, Any]]
 _SHELL = frozenset({"terminal", "execute_code"})
 _OID = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 _PATH_LIMIT = 8
+_MAX_FILE_BYTES = 2 * 1024 * 1024
 _FILTERS = r"^filter\..*\.(clean|process)$"
 
 
@@ -189,7 +190,7 @@ def reader(record: Mapping[str, Any], home: Path, bounds) -> Reader:
             if remaining <= 0:
                 raise _Unavailable("timeout")
             result = bounds._evidence_tool.run_verification_command(
-                argv, workdir=root, timeout=remaining, max_output_bytes=bounds._MAX_FILE_BYTES)
+                argv, workdir=root, timeout=remaining, max_output_bytes=_MAX_FILE_BYTES)
             if result.get("outcome") == "output_limit":
                 raise _Unavailable("git_limit")
             code, output = bounds._git_output(result)
@@ -224,7 +225,7 @@ def reader(record: Mapping[str, Any], home: Path, bounds) -> Reader:
             # A staged deletion beside a new untracked replacement has two porcelain rows.
             if name in files and not index:
                 continue
-            files[name] = ("t" if index else "u") + _digest(path, bounds._MAX_FILE_BYTES, index)
+            files[name] = ("t" if index else "u") + _digest(path, _MAX_FILE_BYTES, index)
             if time.monotonic() > deadline:
                 raise _Unavailable("timeout")
         if len(committed) > bounds._MAX_WALK_FILES:
@@ -360,7 +361,7 @@ def make_room(record: dict[str, Any], excess: int) -> None:
                 attempt["workspace"] = unobserved("record_limit")
         if not bases:
             record.pop("workspace_bases")
-        remaining = len(json.dumps(record)) - dag_run.MAX_RECORD_BYTES
+        remaining = len(json.dumps(record)) + 1 - dag_run.MAX_RECORD_BYTES  # trailing newline
         if remaining <= 0:
             return
         if not bases and reductions:
