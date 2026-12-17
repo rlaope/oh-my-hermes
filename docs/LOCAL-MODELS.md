@@ -398,6 +398,10 @@ and scheduled jobs, so report its timings separately. Keep client
 format and the presence of installation bytecode consistent across
 versions.
 
+The [fresh gateway measurements](../benchmarks/local-machine/fresh-gateway.md)
+stop at the first provider request. They isolate host startup and
+message size. Compare completed edits separately with a live model.
+
 ## Measured Local Model Tiers (2026-12-14, Nous Portal)
 
 Claim boundary: numbers below were measured on 2026-12-14 against Nous Portal
