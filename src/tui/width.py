@@ -374,7 +374,7 @@ def truncate_left(text: str, cells: int, ellipsis: str = "…") -> str:
     if cell_width(text) <= cells:
         return text
     if cells <= cell_width(ellipsis):
-        return ellipsis[:cells] if cells > 0 else ""
+        return _items_text(_fit(_text_items(ellipsis), cells)[0]) if cells > 0 else ""
     kept = ""
     for cluster in reversed(clusters(text)):
         if cell_width(ellipsis + cluster + kept) > cells:
