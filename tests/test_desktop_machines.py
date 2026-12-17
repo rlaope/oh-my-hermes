@@ -340,6 +340,131 @@ for (const fn of disposers) fn()
 console.log(JSON.stringify({ assertions: 'saved offline source is selected explicitly without prior history or guessed requests' }))
 """)
 
+    def test_initial_machine_choice_never_substitutes_another_owner(self):
+        self._run_script(REVIEW_BOOT + r"""
+globalThis.__omh.owner = { connectionId: 'removed', profile: 'research' }
+await mod.refreshMachines()
+assert.deepEqual(mod.machineSelection(), globalThis.__omh.owner)
+assert.match(JSON.stringify(page.render()), /removed/)
+const leave = mod.subscribeRuns(() => {})
+await flush()
+assert.equal(calls.length, 0)
+leave()
+for (const fn of disposers) fn()
+console.log(JSON.stringify({ assertions: 'initial missing machine cannot be replaced by another machine' }))
+""")
+
+    def test_a_missing_link_does_not_open_another_run_in_the_same_chat(self):
+        self._run_script(REVIEW_BOOT + r"""
+await mod.refreshMachines()
+const rows = [{ key: 'k', run: 'other', title: 'Other project', state: 'running', session: 'chat' }]
+mod.noteRuns({ runs: rows }, null)
+mod.openDagPage({ session: 'chat', run: 'missing' })
+const missing = page.render()
+assert.match(JSON.stringify(missing), /no longer in the list/)
+assert.equal(walk(missing).filter(x => x.props?.['aria-current']).length, 0)
+assert.equal(walk(missing).filter(x => x.props?.className === 'omh-pane-page-name').length, 0)
+mod.noteRuns({ runs: rows, truncated: true }, null)
+mod.setPagePick({ key: 'known-key', run: 'older' })
+page.render()
+const query = globalThis.__omh.lastQuery
+assert.deepEqual(query.queryKey.slice(0, 4), ['omh', 'run', 'known-key', 'older'])
+assert.equal(query.enabled, true)
+await query.queryFn()
+assert.equal(calls.at(-1).path, '/run?key=known-key&run=older')
+globalThis.__omh.query = { data: { run: { ...rows[0], title: 'Stale detail' }, nodes: [] } }
+const stale = JSON.stringify(page.render())
+assert.ok(!stale.includes('Stale detail'))
+assert.match(stale, /The run changed/)
+mod.setPagePick({})
+page.render()
+assert.equal(globalThis.__omh.lastQuery.queryKey[3], 'other')
+for (const fn of disposers) fn()
+console.log(JSON.stringify({ assertions: 'only exact run keys may reach an unlisted detail' }))
+""")
+
+    def test_original_chat_opens_on_the_run_owner_and_preserves_the_selection(self):
+        self._run_script(REVIEW_BOOT + r"""
+await mod.refreshMachines()
+mod.selectMachine('studio', 'research')
+const opens = []
+host.openSession = async (...args) => opens.push(args)
+const run = { key: 'record', run: 'first', title: 'First', session: 'recorded-parent', state: 'running' }
+mod.noteRuns({ runs: [run] }, null)
+globalThis.__omh.query = { data: { run, nodes: [{ id: 'n', state: 'running', child_session: 'child' }] } }
+const original = () => walk(page.render()).find(x => x.type === 'button' && x.props.children === 'Open original session')
+const parent = original()
+assert.ok(parent)
+await parent.props.onClick()
+assert.equal(opens[0][0], 'recorded-parent')
+assert.equal(opens[0][1].route.connectionId, 'studio')
+assert.equal(opens[0][1].route.profile, 'research')
+assert.equal(opens[0][1].expectHistory, true)
+assert.equal(opens[0][1].awaitHydration, true)
+mod.noteRuns({ runs: [{ ...run, key: 'other', run: 'newer' }, run] }, null)
+page.render()
+assert.equal(globalThis.__omh.lastQuery.queryKey[3], 'first', 'a newer run must not steal selection on return')
+const stale = original()
+const routes = host.profileRoutes
+host.profileRoutes = async () => (await routes()).map(route => ({ ...route, targetProfile: 'changed' }))
+await stale.props.onClick()
+assert.equal(opens.length, 1)
+assert.match(globalThis.__omh.notified.at(-1).message, /unavailable/)
+host.profileRoutes = routes
+mod.selectMachine('local')
+await stale.props.onClick()
+assert.equal(opens.length, 1, 'the previous scoped action must not open an ambient chat')
+for (const fn of disposers) fn()
+console.log(JSON.stringify({ assertions: 'open only a current parent and pin the exact record' }))
+""")
+
+    def test_host_routed_rest_invalidates_old_owner_without_explicit_scope_feature(self):
+        self._run_script(REVIEW_BOOT + r"""
+for (const fn of disposers) fn()
+disposers.length = 0
+let owner = { connectionId: 'studio', profile: 'research' }
+let listener
+host.state.focusedSessionOwner = { get: () => owner, subscribe: fn => {
+  listener = fn
+  fn(owner)
+  return () => { listener = null }
+} }
+const opened = []
+host.openSession = async (...args) => opened.push(args)
+mod.default.register({ ...ctx, restFeatures: undefined })
+await mod.refreshMachines()
+const run = { key: 'record', run: 'same', title: 'Prior history', session: 'duplicate', state: 'running' }
+mod.noteRuns({ runs: [run] }, null)
+globalThis.__omh.query = { data: { run, nodes: [{ id: 'n', state: 'running', child_session: 'child' }] } }
+const old = page.render()
+const query = globalThis.__omh.lastQuery
+assert.deepEqual(query.queryKey.slice(4, 6), ['studio', 'research'])
+assert.match(JSON.stringify(old), /Studio · research/)
+await query.queryFn()
+assert.equal(calls.at(-1).opts, undefined, 'the host, not a scope option, routes these requests')
+const parent = walk(old).find(x => x.type === 'button' && x.props.children === 'Open original session')
+assert.ok(parent)
+await parent.props.onClick()
+assert.equal(opened[0][1].route.connectionId, 'studio')
+assert.equal(opened[0][1].route.profile, 'research')
+owner = { connectionId: 'local', profile: 'research' }
+listener(owner)
+assert.ok(!JSON.stringify(page.render()).includes('Prior history'))
+await assert.rejects(query.queryFn(), /scope changed/)
+await parent.props.onClick()
+assert.equal(opened.length, 1)
+mod.noteRuns({ runs: [run] }, null)
+page.render()
+assert.notDeepEqual(globalThis.__omh.lastQuery.queryKey, query.queryKey)
+owner = null
+listener(owner)
+assert.match(JSON.stringify(page.render()), /unresolved/)
+assert.equal(globalThis.__omh.lastQuery.enabled, false)
+for (const fn of disposers) fn()
+assert.equal(listener, null)
+console.log(JSON.stringify({ assertions: 'implicit REST follows the focused owner without leaking history' }))
+""")
+
     def _run_script(self, script):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

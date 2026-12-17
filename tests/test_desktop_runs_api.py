@@ -359,14 +359,45 @@ class MultiProfileResolutionTests(unittest.TestCase):
                 self.assertEqual(plugin_api.resolve_hermes_home(), base)
                 self.assertEqual(plugin_api.resolve_hermes_home("kami"), kami)
                 self.assertEqual(plugin_api.resolve_hermes_home("default"), base)
-                self.assertEqual(plugin_api.resolve_hermes_home("../etc"), base)
-                self.assertEqual(plugin_api.resolve_hermes_home("missing-profile"), base)
+                for invalid in ("../etc", "missing-profile", " kami ", " ", "..", "/etc", "kami/other"):
+                    with self.subTest(profile=invalid):
+                        self.assertIsNone(plugin_api.resolve_hermes_home(invalid))
             # Launch home inside `<root>/profiles/<name>` can also route to sibling profiles
             other = base / "profiles" / "friren"
             other.mkdir(parents=True)
             with patch.dict(os.environ, {"HERMES_HOME": str(kami)}, clear=False):
                 self.assertEqual(plugin_api.resolve_hermes_home("friren"), other)
                 self.assertEqual(plugin_api.resolve_hermes_home("default"), base)
+
+    def test_a_linked_profile_or_profiles_directory_is_not_an_owner(self) -> None:
+        with homes() as home:
+            profiles = home.hermes / "profiles"
+            candidate = profiles / "other"
+            candidate.mkdir(parents=True)
+            for linked in (profiles, candidate):
+                with self.subTest(link=linked), patch.object(Path, "is_symlink", lambda path: path == linked):
+                    self.assertIsNone(plugin_api.resolve_hermes_home("other"))
+
+    def test_an_unbound_sibling_cannot_read_the_launch_store(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            define("private", at=time.time())
+            other = home.hermes / "profiles" / "other"
+            other.mkdir(parents=True)
+            cfg = other / "config.yaml"
+            for value in ("", f"unrelated:\n  omh_home: {home.omh}\n", "plugins: {entries: {omh: {settings: {omh_home: /bad}}}}"):
+                cfg.write_text(value, encoding="utf-8")
+                for response in (plugin_api.hud_payload(other, PARENT), plugin_api.runs_payload(other),
+                                 plugin_api.run_payload(other, KEY, "private")):
+                    self.assertIn("unavailable", response["error"])
+                    self.assertNotIn("private", json.dumps(response))
+                    self.assertNotIn(str(home.hermes), json.dumps(response))
+            self.assertEqual(plugin_api.runs_payload(home.hermes)["runs"][0]["run"], "private")
+            cfg.write_text("plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: $HERMES_HOME/store\n",
+                           encoding="utf-8")
+            self.assertEqual(plugin_api._omh_home(BUNDLE, other)[1], (other / "store").resolve())
+            self.assertEqual(plugin_api.runs_payload(other)["runs"], [])
+            self.assertEqual(plugin_api.run_payload(other, KEY, "private")["error"], "unknown run")
 
 
 if __name__ == "__main__":
