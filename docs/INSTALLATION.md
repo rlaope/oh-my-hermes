@@ -2355,17 +2355,21 @@ default to no:
   restart interrupts first (see the gateway hint under
   [Bot profiles](#bot-profiles)).
 - An open OMH TUI that was started by `omh` from the installer-managed
-  environment notices the update within a few seconds of its finishing. It
-  shows
-  `restart to update` on its info line and asks once, between turns:
-  `OMH moved to 4.0.6 main@1a2b3c4d. Restart the TUI now to use it?`. If
-  you pick Restart the TUI, it leaves after the running turn, once the work
-  the session waits on has ended and what you typed is sent or cleared, then
-  opens again on the new version and resumes the same session, as
-  `omh --resume <id>` would. That is the update's only question: if the
-  gateway it attaches to still runs the old plugin code, the reopened TUI
-  says so in one line and names `/gateway restart`, without asking. If you
-  pick Not now, only the info line hint stays.
+  environment shows `restart to update` within a few seconds of the update
+  finishing. By default (`prompt`), it asks once between turns. Pick **Not now**
+  to keep only the hint or **Restart the TUI** to resume the same session on
+  the new version.
+
+  To restart without asking, opt into `auto` by launching the TUI with
+  `OMH_TUI_RELAUNCH_MODE=auto omh`. Use `never` to show only the hint.
+  A valid `OMH_TUI_RELAUNCH_MODE` overrides `relaunch_on_update` in
+  `<omh_home>/tui/theme.json`. If neither setting is valid, OMH uses `prompt`.
+
+  Both manual and automatic restarts wait for the turn and any work the
+  session depends on to finish, and for you to send or clear your draft.
+  Pending `/bg` and `/btw` answers do **not** delay a restart and will not
+  appear in the reopened TUI. Restarting the TUI leaves the shared gateway
+  running. If it still uses the old plugin, the TUI suggests `/gateway restart`.
 
 On a machine that never completed `omh setup`, `omh update` bootstraps OMH
 instead of skipping it: it installs the plugin bundle (which carries the

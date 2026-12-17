@@ -98,6 +98,13 @@ RELAUNCH_EXIT = 78
 # makes a 75 a fallback: a 78 from anything else is an exit code. A TUI whose environment names none (one `omh`
 # did not launch) cannot be relaunched and does not offer it.
 RELAUNCH_FILE_ENV = "OMH_TUI_RELAUNCH_FILE"
+# How the OMH TUI handles an installed update between turns: `prompt` (default), `auto`, or `never`.
+# Caller preference, not per-launch state: preserved across relaunches, while `gateway_spawn` strips every `OMH_TUI_` name.
+RELAUNCH_MODE_ENV = "OMH_TUI_RELAUNCH_MODE"
+RELAUNCH_MODE_PROMPT = "prompt"
+RELAUNCH_MODE_AUTO = "auto"
+RELAUNCH_MODE_NEVER = "never"
+RELAUNCH_MODES = (RELAUNCH_MODE_PROMPT, RELAUNCH_MODE_AUTO, RELAUNCH_MODE_NEVER)
 # Set to "1" in the relaunched `omh`'s environment: the TUI it opens started for an update, so when the shared
 # gateway it attaches to still runs the old OMH plugin code it offers `/gateway restart` once.
 UPDATED_ENV = "OMH_TUI_UPDATED"
@@ -370,6 +377,24 @@ def request_relaunch(environ: Mapping[str, str], *, plan_mode: bool = False) -> 
     except OSError:
         return False
     return True
+
+
+def relaunch_mode(environ: Mapping[str, str], omh_home: Path | None = None) -> str:
+    """How the OMH TUI handles an installed update between turns: `prompt`, `auto`, or `never`.
+
+    `OMH_TUI_RELAUNCH_MODE` wins when it names a known mode; else the saved `relaunch_on_update` choice under
+    `omh_home`, if any; else `prompt`.
+    """
+    raw = environ.get(RELAUNCH_MODE_ENV, "").strip().lower()
+    if raw in RELAUNCH_MODES:
+        return raw
+    if omh_home is not None:
+        from ..skin_pack import read_relaunch_on_update_choice
+
+        saved = read_relaunch_on_update_choice(omh_home)
+        if saved in RELAUNCH_MODES:
+            return saved
+    return RELAUNCH_MODE_PROMPT
 
 
 def fallback_reason(sentinel: Path) -> list[str]:
