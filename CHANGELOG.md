@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Codegraph now reads Python files with a UTF-8 byte order mark.**
+  `omh codegraph tests --changed` keeps tests that import a changed module
+  even when the test file starts with a BOM.
+
 - **Opt-in Agent Skills discovery for opencode's repo scope (#1525, #3697).**
   `omh quality-evidence agent-skills --probe-opencode` checks whether
   `opencode debug skill` lists the matching pack's skill definitions in an

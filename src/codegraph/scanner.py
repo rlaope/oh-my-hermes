@@ -50,7 +50,7 @@ def build_codegraph(repo: str | Path, *, generated_at: str | None = None) -> dic
             "entrypoint_tags": _entrypoint_tags(rel_path, package_script_tags.get(rel_path, [])),
         }
         try:
-            source = path.read_text(encoding="utf-8")
+            source = path.read_text(encoding="utf-8").removeprefix("\ufeff")
             tree = ast.parse(source, filename=rel_path)
         except (OSError, SyntaxError, UnicodeDecodeError) as exc:
             parse_error_count += 1
