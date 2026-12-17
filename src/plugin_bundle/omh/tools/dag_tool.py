@@ -374,7 +374,8 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
             derived = dag_run.derive(record, children, now)
             if action == "status":
                 # As `ready` would split them: a coding node the chosen owner takes is no delegate_task call.
-                offered = dag_run.offerable(record, derived, now, limits=limits)
+                handoff_ready = _lost_handoff_ready(record, derived, omh_home, task)
+                offered = dag_run.offerable(record, derived, now, limits=limits, handoff_ready=handoff_ready)
                 exports, unavailable, owner_say = _owner_exports(record, derived, offered, live)
                 coding = [node_id for entry in exports for node_id in entry["nodes"]]
                 coding.extend(unavailable)
@@ -384,7 +385,8 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                            else WORKTREE_ISOLATION_HELD)
                 say = " ".join(part for part in (say, _export_say(exports), owner_say) if part)
                 return _result(action, record, derived, shown, say=say, extra=_export_fields(exports), unavailable=unavailable,
-                               now=now, limits=limits, ignored=ignored, spent=(hermes_home, children))
+                               now=now, limits=limits, ignored=ignored, spent=(hermes_home, children),
+                               handoff_ready=handoff_ready, omh_home=omh_home)
             if action == "cancel":
                 # Derive reports a cancelled run's running nodes as `cancelled`, so the live children are
                 # read with the mark lifted: a repeated cancel names the same children the first one did.
@@ -607,9 +609,10 @@ def oneshot_budget(hermes_home: Path, segments: list[str]) -> dict[str, int] | N
 
 
 def _awaiting_dispatch(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], now: float, *,
-                       limits: dag_run.Limits = dag_run.DEFAULT_LIMITS) -> list[str]:
+                       limits: dag_run.Limits = dag_run.DEFAULT_LIMITS,
+                       handoff_ready: Collection[str] = ()) -> list[str]:
     """Nodes handed to delegate_task that no child took yet and that are not offered again: each will cost a child."""
-    offered = set(dag_run.offerable(record, derived, now, limits=limits))
+    offered = set(dag_run.offerable(record, derived, now, limits=limits, handoff_ready=handoff_ready))
     return [str(node["id"]) for node in record["nodes"]
             if derived[str(node["id"])]["state"] == "handed_out" and not derived[str(node["id"])].get("lost")
             and str(node["id"]) not in offered
@@ -618,11 +621,13 @@ def _awaiting_dispatch(record: Mapping[str, Any], derived: Mapping[str, Mapping[
 
 def _wave_budget(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],
                  budget: Mapping[str, int] | None, now: float, *,
-                 limits: dag_run.Limits = dag_run.DEFAULT_LIMITS) -> int | None:
+                 limits: dag_run.Limits = dag_run.DEFAULT_LIMITS,
+                 handoff_ready: Collection[str] = ()) -> int | None:
     """How many more children this run may hand out now: the budget left, less the calls not yet dispatched."""
     if budget is None:
         return None
-    return max(0, budget["remaining"] - len(_awaiting_dispatch(record, derived, now, limits=limits)))
+    return max(0, budget["remaining"] - len(_awaiting_dispatch(record, derived, now, limits=limits,
+                                                               handoff_ready=handoff_ready)))
 
 
 def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durable: str, segments: list[str],
@@ -1048,6 +1053,34 @@ def read_handoff(record: Mapping[str, Any], omh_home: Path, node: str, task_id: 
     return backend_handoff(str(path), task_id)
 
 
+def _lost_handoff_ready(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],
+                        omh_home: Path, task_id: str = "") -> set[str]:
+    """Lost ``handed_out`` nodes whose handoff file is already written (non-empty and not parked).
+
+    When a gateway restart kills Hermes after a child finished and wrote its handoff file but before the lead
+    settled it, `_children` marks the child ``lost``. Checking for a finished handoff prevents `ready` from
+    re-offering and re-running already-completed work.
+    """
+    ready: set[str] = set()
+    for node in record["nodes"]:
+        node_id = str(node["id"])
+        info = derived[node_id]
+        if not info.get("lost") or info["state"] != "handed_out":
+            continue
+        found, unread = read_handoff(record, omh_home, node_id, task_id)
+        if not found or unread:
+            continue
+        if not record.get("handoff_root") and record.get("backend") not in REMOTE_BACKENDS:
+            path = dag_run.handoff_path(omh_home, str(record["session_id"]), str(record["run"]), node_id)
+            try:
+                if path.stat().st_size == 0:
+                    continue
+            except OSError:
+                continue
+        ready.add(node_id)
+    return ready
+
+
 def set_aside_handoff(record: Mapping[str, Any], omh_home: Path, node: str, attempt: int) -> str:
     """Move the partial handoff a stopped attempt left out of the way, so the fresh attempt's settle cannot find it
     and call it this attempt's report; returns where it went, or ``""`` when nothing moved.
@@ -1322,10 +1355,11 @@ def _ready(
     slots = free_slots(hermes_home)
     if budget is not None:
         slots["oneshot"] = dict(budget)  # only in a one-shot session: an interactive payload is unchanged
-    task_budget = _wave_budget(record, derived, budget, now, limits=limits)
+    handoff_ready = _lost_handoff_ready(record, derived, omh_home, task)
+    task_budget = _wave_budget(record, derived, budget, now, limits=limits, handoff_ready=handoff_ready)
     nodes = {str(node["id"]): node for node in record["nodes"]}
     # Each ready coding node goes to its chosen owner's fanout, never to delegate_task; checks and readers stay native.
-    offered = dag_run.offerable(record, derived, now, limits=limits)
+    offered = dag_run.offerable(record, derived, now, limits=limits, handoff_ready=handoff_ready)
     exports, unavailable, owner_say = _owner_exports(record, derived, offered, live)
     coding = [node_id for entry in exports for node_id in entry["nodes"]]
     # A held node (its chosen owner left the operator file) goes nowhere: not to its owner, not to delegate_task.
@@ -1346,7 +1380,8 @@ def _ready(
     # other work start (`dag_run.calls_for`). With a completion per node there is nothing to wait for in a call.
     calls, held = ([], []) if waits or isolated else dag_run.calls_for(
         record, derived, free_slots=slots["free"], per_call=slots["cap"], omh_home=omh_home, now=now, skip=coding,
-        task_budget=task_budget, backend=backend, limits=limits, separate=not slots["independent_completions"])
+        task_budget=task_budget, backend=backend, limits=limits, separate=not slots["independent_completions"],
+        handoff_ready=handoff_ready)
     # With the one-shot budget spent, a held node never gets a child: once nothing else is out, it is the parent's.
     spent_out = task_budget is not None and held and task_budget - sum(len(call["tasks"]) for call in calls) <= 0
     mine: list[str] = []
@@ -1486,7 +1521,8 @@ def _ready(
             say, WORKTREE_ISOLATION_CHILDREN_HELD if on_parent else WORKTREE_ISOLATION_HELD) if part)
     say = " ".join(part for part in (say, note) if part)
     return _result(action, record, derived, shown, say=say, extra=extra, now=now, limits=limits, ignored=ignored,
-                   unavailable=unavailable, spent=(hermes_home, children))
+                   unavailable=unavailable, spent=(hermes_home, children), handoff_ready=handoff_ready,
+                   omh_home=omh_home)
 
 
 def _batch_settle(args: Mapping[str, object], record: dict[str, Any], path: Path,
@@ -1785,7 +1821,8 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
             shown: set[str] | None, *, say: str = "", extra: Mapping[str, Any] | None = None,
             now: float | None = None, limits: dag_run.Limits = dag_run.DEFAULT_LIMITS,
             unavailable: Mapping[str, str] | None = None, ignored: tuple[str, ...] = (),
-            spent: tuple[Path, list[dict[str, Any]]] | None = None) -> str:
+            spent: tuple[Path, list[dict[str, Any]]] | None = None,
+            handoff_ready: Collection[str] = (), omh_home: Path | None = None) -> str:
     """``spent`` is the Hermes home and the ledger children: with it, a finished run carries what its children
     used (`closing_usage`)."""
     now = time.time() if now is None else now
@@ -1872,7 +1909,19 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
     if state not in dag_run.FINISHED_STATES:
         # First in whatever the reply says, on every action: the person holds the run, or stopped a node of it.
         say = " ".join(part for part in (dag_run.paused_say(record, derived), say) if part)
-    lost = dag_run.lost_for_good(record, derived, limits=limits)
+    recovered = dag_run.lost_with_handoff(record, derived, handoff_ready)
+    if recovered:
+        one = len(recovered) == 1
+        paths = (
+            " (" + "; ".join(f"{nid}: {dag_run.node_handoff(record, omh_home, nid)}" for nid in recovered) + ")"
+            if omh_home is not None else ""
+        )
+        say = " ".join(part for part in (say, (
+            f"Hermes restarted after {'node' if one else 'nodes'} {', '.join(recovered)} already wrote "
+            f"{'its handoff' if one else 'their handoffs'}{paths}, so {'it is' if one else 'they are'} not "
+            f"offered again: read {'the handoff' if one else 'each handoff'} and settle {'it' if one else 'each'}."))
+            if part)
+    lost = dag_run.lost_for_good(record, derived, limits=limits, handoff_ready=handoff_ready)
     if lost:
         # Added to whatever else the reply says, on every action: nothing offers these nodes again.
         one = len(lost) == 1
@@ -2126,7 +2175,8 @@ def _export(args: Mapping[str, object], record: dict[str, Any], path: Path,
     record["updated_at"] = now
     dag_run.write_run(path, record)
     derived = dag_run.derive(record, children, now)
-    offered = dag_run.offerable(record, derived, now, limits=limits)
+    handoff_ready = _lost_handoff_ready(record, derived, omh_home)
+    offered = dag_run.offerable(record, derived, now, limits=limits, handoff_ready=handoff_ready)
     exports, unavailable, owner_say = _owner_exports(record, derived, offered, live)
     say = " ".join(part for part in (
         f"These nodes go to {owner} through the fanout bridge; run the commands it returns, then settle each node "

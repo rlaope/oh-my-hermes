@@ -37,8 +37,9 @@ through the ``[dag:<run>/<node>]`` goal marker the delegation ledger reads at
 status is a report, and a returned node waits for ``settle``. A child marked
 ``lost`` (`dag_tool` found the Hermes process it ran in gone: a restart ends
 a child and fires no stop) does not count, so its node is out with no child
-and is offered again at once, at most `MAX_LOST_REOFFERS` times per attempt;
-past that the parent settles it. A node out longer than `STUCK_AFTER_SECONDS`
+and is offered again at once, at most `MAX_LOST_REOFFERS` times per attempt
+(unless its handoff file is already written, in which case it waits for the
+parent to read and settle it); past that the parent settles it. A node out longer than `STUCK_AFTER_SECONDS`
 is named in every view (`stuck`); the profile can move that mark, the
 re-offer wait and the re-offer bound (`Limits`). A failed or blocked node blocks its
 dependents and nothing else. ``repair`` adds a group
@@ -1944,15 +1945,17 @@ def _layer_index(record: Mapping[str, Any]) -> dict[str, int]:
 
 
 def offerable(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], now: float, *,
-              limits: Limits = DEFAULT_LIMITS) -> list[str]:
+              limits: Limits = DEFAULT_LIMITS, handoff_ready: Collection[str] = ()) -> list[str]:
     """Nodes to hand out now: ready ones, ones whose child a restart ended, and ones no child ever took.
 
     None while the person holds the run (``paused_at``): every road a node leaves by (a `delegate_task` call, a
     coding owner's export, the parent lane) starts from this list, so a pause closes them all here. A node the person
-    stopped (`STOPPED`) is never in it either: only their `resume` reopens it.
+    stopped (`STOPPED`) is never in it either: only their `resume` reopens it. A lost node whose handoff file is
+    already written (``handoff_ready``) is not offered again so finished work is not repeated; the parent settles it.
     """
     if record.get("paused_at") is not None:
         return []
+    ready_handoffs = set(handoff_ready)
     order = _layer_index(record)
     nodes = []
     for node in record["nodes"]:
@@ -1971,7 +1974,7 @@ def offerable(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]
                 # from the fanout result or the parent's own work, never handed to delegate_task.
                 continue
             if derived[node_id].get("lost"):
-                if int(last.get("lost", 0)) < limits.max_lost_reoffers:
+                if node_id not in ready_handoffs and int(last.get("lost", 0)) < limits.max_lost_reoffers:
                     nodes.append(node_id)
             elif now - (_number(last.get("handed_out_at")) or 0.0) > limits.stale_after_s:
                 nodes.append(node_id)
@@ -1979,12 +1982,25 @@ def offerable(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]
 
 
 def lost_for_good(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], *,
-                  limits: Limits = DEFAULT_LIMITS) -> list[str]:
+                  limits: Limits = DEFAULT_LIMITS, handoff_ready: Collection[str] = ()) -> list[str]:
     """Nodes whose child a restart ended after ``limits.max_lost_reoffers`` offers (`MAX_LOST_REOFFERS` by default):
     not offered again; the parent settles them."""
+    ready_handoffs = set(handoff_ready)
     return [str(node["id"]) for node in record["nodes"] if derived[str(node["id"])].get("lost")
             and derived[str(node["id"])]["state"] == "handed_out"
+            and str(node["id"]) not in ready_handoffs
             and int(node["attempts"][-1].get("lost", 0)) >= limits.max_lost_reoffers]
+
+
+def lost_with_handoff(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],
+                      handoff_ready: Collection[str]) -> list[str]:
+    """Nodes whose child a restart ended after it already wrote its handoff file: not offered again; the parent
+    reads the handoff and settles them."""
+    ready_handoffs = set(handoff_ready)
+    return [str(node["id"]) for node in record["nodes"]
+            if str(node["id"]) in ready_handoffs
+            and derived[str(node["id"])].get("lost")
+            and derived[str(node["id"])]["state"] == "handed_out"]
 
 
 def stopped_nodes(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> list[str]:
@@ -2709,6 +2725,7 @@ def calls_for(
     record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], *, free_slots: int, per_call: int,
     omh_home: Path, now: float, skip: Iterable[str] = (), task_budget: int | None = None,
     backend: Mapping[str, Any] | None = None, limits: Limits = DEFAULT_LIMITS, separate: bool = False,
+    handoff_ready: Collection[str] = (),
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Ready nodes as `delegate_task` calls, one per category (and route fallback), at most ``free_slots`` calls.
 
@@ -2735,9 +2752,9 @@ def calls_for(
     # A fast run's verify node is the parent's own turn (`parent_nodes`): never in a call, whatever the caller skips.
     skipped |= set(parent_nodes(record))
     # A local node no local model can take is never handed out, whatever the caller skips.
-    skipped |= set(local_blocked(record, offerable(record, derived, now, limits=limits), backend))
+    skipped |= set(local_blocked(record, offerable(record, derived, now, limits=limits, handoff_ready=handoff_ready), backend))
     groups: dict[tuple[str, bool, int, bool, str], list[str]] = {}
-    for node_id in offerable(record, derived, now, limits=limits):
+    for node_id in offerable(record, derived, now, limits=limits, handoff_ready=handoff_ready):
         if node_id in skipped:
             continue
         node = nodes[node_id]

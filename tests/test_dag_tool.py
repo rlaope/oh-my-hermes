@@ -2308,6 +2308,43 @@ class RestartTests(unittest.TestCase):
         self.assertEqual(ready["say"], "No delegate_task slot is free; end the turn and call ready again after a "
                                        "completion.")
 
+    def test_a_lost_node_whose_handoff_exists_is_not_reoffered_and_can_be_settled(self) -> None:
+        """Regression #3732: if a child wrote its handoff before a gateway restart, ready offers only the unfinished sibling."""
+        moment = time.time()
+        with homes() as home:
+            slots_table(home)
+            with patch.object(dag_tool.time, "time", return_value=moment), patch_modules(hermes_process(1000)):
+                call(action="define", run="feat", nodes=[node("api"), node("ui")])
+                start(home, "child-api", "sa-api", "Node api [dag:feat/api]", now=moment + 1)
+                start(home, "child-ui", "sa-ui", "Node ui [dag:feat/ui]", now=moment + 1)
+            # api finishes and writes its handoff; ui does not; then the gateway restarts.
+            dag_run.handoff_path(home.omh, PARENT, "feat", "api").write_text("Built the API endpoint and ran unit tests.\n")
+            with patch.object(dag_tool.time, "time", return_value=moment + 60), patch_modules(hermes_process(5000)):
+                ready = call(action="ready", run="feat")
+                status = call(action="status", run="feat")
+                settled = call(action="settle", run="feat", node="api", outcome="accepted",
+                               reason="verified handoff written before restart")
+        self.assertEqual([c["nodes"] for c in ready["calls"]], [["ui"]])
+        self.assertIn("already wrote its handoff", ready["say"])
+        self.assertIn("api", ready["say"])
+        self.assertIn("already wrote its handoff", status["say"])
+        api_row = next(r for r in settled["nodes"] if r["id"] == "api")
+        self.assertEqual(api_row["state"], "accepted")
+        self.assertEqual(api_row["attempts"], 1)
+
+    def test_a_lost_node_with_empty_or_parked_handoff_is_still_reoffered(self) -> None:
+        """An empty file or a PARKED: handoff is not finished work, so a lost node is still offered again."""
+        for label, body in (("empty", ""), ("parked", "PARKED: waiting on CI run 123\n")):
+            with self.subTest(case=label):
+                moment = time.time()
+                with homes() as home:
+                    self.out(home, moment, probes=hermes_process(1000))
+                    dag_run.handoff_path(home.omh, PARENT, "feat", "api").write_text(body)
+                    with patch.object(dag_tool.time, "time", return_value=moment + 60), patch_modules(hermes_process(5000)):
+                        ready = call(action="ready", run="feat")
+                self.assertEqual([c["nodes"] for c in ready["calls"]], [["api"]])
+                self.assertNotIn("already wrote its handoff", ready.get("say", ""))
+
 
 def resumable_table(home, rows: list[tuple[str, str, dict]], *, expires_at: float | None = None) -> None:
     """Hermes 0.23.2's `resumable_subagents` rows: (subagent id, state, record)."""
