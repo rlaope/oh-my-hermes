@@ -43,7 +43,7 @@ from ..routing.route_question import (
     ROUTE_QUESTION_DECLINE_REASONS,
 )
 from .reported_rate import ReportedRate, format_reported_rate, reported_rate
-from .routing_log_calibration import collect_routing_records, router_source_mtime
+from .routing_log_calibration import collect_routing_records, router_source_mtime, routing_time_key
 from ..system.local_store import read_jsonl_objects
 from .routing_question_corpus import (
     answer_contradictions,
@@ -150,7 +150,7 @@ def build_route_question_shadow_report(
     # neither the route's source nor whether the answer came before or after
     # it -- `JOIN_RULES` says so in the payload.
     latest: dict[str, Mapping[str, Any]] = {}
-    for record in sorted(routes, key=lambda item: str(item.get("updated_at", ""))):
+    for record in sorted(routes, key=lambda item: routing_time_key(str(item.get("updated_at", "")))):
         digest = str(record.get("message_sha256") or "")
         if digest:
             latest[digest] = record
@@ -185,6 +185,7 @@ def collect_live_route_observations(sessions_dir: Path, *, since: str = "") -> l
     routes: list[Mapping[str, Any]] = []
     if not sessions_dir.is_dir():
         return routes
+    cutoff = routing_time_key(since) if since else ""
     for events_path in sorted(sessions_dir.glob("*/events.jsonl")):
         events, _errors = read_jsonl_objects(events_path)
         for event in events:
@@ -194,7 +195,7 @@ def collect_live_route_observations(sessions_dir: Path, *, since: str = "") -> l
             timestamp = str(event.get("timestamp") or "")
             if not isinstance(data, Mapping) or not timestamp:
                 continue
-            if since and timestamp < since:
+            if cutoff and routing_time_key(timestamp) < cutoff:
                 continue
             routes.append({**data, "updated_at": timestamp, "lane": LANE_WRAPPER_SESSION})
     return routes
@@ -235,6 +236,7 @@ def _answer_side(
     latest: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
     pairs = read_route_answer_documents(answers_dir) if answers_dir.is_dir() else []
+    cutoff = routing_time_key(since) if since else ""
     malformed = 0
     before_since = 0
     readable = 0
@@ -249,7 +251,7 @@ def _answer_side(
         if record.error:
             malformed += 1
             continue
-        if since and str(document.get("recorded_at") or "") < since:
+        if cutoff and routing_time_key(str(document.get("recorded_at") or "")) < cutoff:
             before_since += 1
             continue
         readable += 1

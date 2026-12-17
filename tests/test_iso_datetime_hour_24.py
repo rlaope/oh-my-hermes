@@ -193,6 +193,8 @@ def _stale_override(module: Any, *, deadline: str, expires: str) -> dict[str, ob
 # Each case maps a stamp to the site's observable result.
 Case = Callable[[Any], Callable[[str], object]]
 SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
+    ("src/quality/routing_log_calibration.py", "routing_time_key"): (
+        "omh.quality.routing_log_calibration", [lambda m: m.routing_time_key]),
     ("src/quality/self_check_history.py", "_prior"): (
         "omh.quality.self_check_history", [lambda m: lambda s: _self_check_history(m, s)]),
     ("src/workflows/recurring_intent_reconcile.py", "_instant"): (

@@ -44,8 +44,11 @@ from __future__ import annotations
 import json
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+
+from omh.plugin_bundle.omh.iso_datetime import strict_fromisoformat
 
 ROUTING_LOG_CALIBRATION_SCHEMA_VERSION = "omh_routing_log_calibration/v1"
 
@@ -97,14 +100,23 @@ class CalibrationCoverage:
         }
 
 
+def routing_time_key(value: str) -> str:
+    """Compare zoned timestamps at fixed UTC precision, leaving legacy text as-is."""
+    try:
+        stamp = strict_fromisoformat(value)
+        if stamp.tzinfo is None:
+            return value
+        return stamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    except (ValueError, OverflowError):
+        return value
+
+
 def router_source_mtime(repo_root: Path | None = None) -> str:
     """Return the router source's mtime as an ISO-8601 UTC timestamp, or ''.
 
     Defaulting the window to this is the point: a decision recorded by a router
     that has since changed is evidence about a router that no longer exists.
     """
-    from datetime import datetime, timezone
-
     root = repo_root if repo_root is not None else Path(__file__).resolve().parents[2]
     source = root / ROUTER_SOURCE_RELATIVE_PATH
     try:
@@ -153,6 +165,7 @@ def collect_routing_records(
     records: list[Mapping[str, Any]] = []
     if not runs_dir.exists():
         return records, coverage
+    cutoff = routing_time_key(since) if since else ""
     for run_dir in sorted(path for path in runs_dir.glob("*") if path.is_dir()):
         coverage.run_dirs_seen += 1
         routing_path = run_dir / "routing.json"
@@ -164,7 +177,7 @@ def collect_routing_records(
         if record is None:
             coverage.skipped[reason] += 1
             continue
-        if since and str(record.get("updated_at", "")) < since:
+        if cutoff and routing_time_key(str(record.get("updated_at", ""))) < cutoff:
             coverage.skipped["recorded_before_since"] += 1
             continue
         coverage.parsed += 1
