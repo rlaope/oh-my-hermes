@@ -60,6 +60,11 @@ export function planCard(r: AgentRunSummary): PlanCard {
   };
 }
 
+/** A fresh list can change which criteria passed without changing how many. An older peer may only send details. */
+export function planCriteria(summary: Pick<AgentRunSummary, "updated" | "criteria">, detail: Pick<AgentRun, "updated" | "criteria">): RunCriterion[] {
+  return summary.criteria && summary.updated >= detail.updated ? summary.criteria : detail.criteria ?? [];
+}
+
 /** What an opened card adds: Done means (the run's criteria) and its links (each node's pull request, once each, in
  *  node order, with GitHub's state from `runs.prs` laid over the number `runs.get` found). */
 export function planDetail(run: Pick<AgentRun, "nodes" | "criteria">, prs?: Record<string, NodePr> | null): { criteria: RunCriterion[]; links: NodePr[] } {

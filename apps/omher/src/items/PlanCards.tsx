@@ -6,14 +6,14 @@
 // from `runs.prs`). Reads only.
 import { useEffect, useState } from "react";
 import type { Bot } from "../lib/protocol";
-import { criterionStatus, type AgentRun, type NodePr, type RunCriterion } from "../lib/runs";
+import { criterionStatus, type AgentRun, type AgentRunSummary, type NodePr, type RunCriterion } from "../lib/runs";
 import { getStore } from "../state/store";
 import { t } from "../i18n";
 import { ChevronDown, PrIcon, Spinner } from "../ui";
 import { refreshRuns, useBotRuns } from "../runs/live";
 import { openPr, prLink, prState, prText } from "../runs/pr";
 import { CriteriaNote, CriterionLine } from "../runs/criteria";
-import { planCard, planDetail, planRuns, type PlanCard } from "./plans";
+import { planCard, planCriteria, planDetail, planRuns } from "./plans";
 
 /** Where a card comes from: Hermes' Kanban board, or an OMH plan (a dag-ulw run). */
 export function SourceTag({ kind }: { kind: "board" | "plan" }) {
@@ -37,13 +37,14 @@ export function PlanCards({ bot }: { bot: Bot }) {
         {t("kv.g.plans")} <span>{plans.length}</span>
       </div>
       {plans.map((r) => (
-        <PlanRow key={r.id} bot={bot} card={planCard(r)} />
+        <PlanRow key={`${bot.name}:${r.id}`} bot={bot} summary={r} />
       ))}
     </section>
   );
 }
 
-function PlanRow({ bot, card }: { bot: Bot; card: PlanCard }) {
+function PlanRow({ bot, summary }: { bot: Bot; summary: AgentRunSummary }) {
+  const card = planCard(summary);
   const [open, setOpen] = useState(false);
   const go = async () => {
     const a = getStore().actions;
@@ -82,7 +83,7 @@ function PlanRow({ bot, card }: { bot: Bot; card: PlanCard }) {
           <ChevronDown size={10} />
         </button>
       </div>
-      {open && <PlanMore bot={bot.name} run={card.id} />}
+      {open && <PlanMore bot={bot.name} summary={summary} />}
     </div>
   );
 }
@@ -104,20 +105,24 @@ export function PlanDoneMeans({ criteria }: { criteria: RunCriterion[] }) {
   );
 }
 
-/** Done means and links, read when the card opens. */
-function PlanMore({ bot, run }: { bot: string; run: string }) {
-  const [got, setGot] = useState<{ run: AgentRun; prs: Record<string, NodePr> | null } | null>(null);
+/** Read links on open. A new run revision retries an unsuccessful read, but a successful one is reused:
+ *  the list already carries fresh criteria, so a poll never needs another GitHub lookup. */
+function PlanMore({ bot, summary }: { bot: string; summary: AgentRunSummary }) {
+  const run = summary.id;
+  const [got, setGot] = useState<{ revision: number; run: AgentRun; prs: Record<string, NodePr> | null } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const revision = got?.revision ?? summary.updated;
   useEffect(() => {
     let live = true;
+    setErr(null);
     const a = getStore().actions;
     a.runsGet(bot, run).then(
       (d) => {
         if (!live) return;
-        setGot({ run: d.run, prs: null });
+        setGot({ revision, run: d.run, prs: null });
         if (d.run.nodes.some((n) => n.pr))
           a.runsPrs(bot, run).then(
-            (r) => live && setGot({ run: d.run, prs: r.prs }),
+            (r) => live && setGot({ revision, run: d.run, prs: r.prs }),
             () => undefined,
           );
       },
@@ -126,7 +131,7 @@ function PlanMore({ bot, run }: { bot: string; run: string }) {
     return () => {
       live = false;
     };
-  }, [bot, run]);
+  }, [bot, run, revision]);
   if (err) return <p className="tk-err it-plan-body">{t("page.failed", { error: err })}</p>;
   if (!got)
     return (
@@ -134,7 +139,8 @@ function PlanMore({ bot, run }: { bot: string; run: string }) {
         <Spinner size={12} />
       </div>
     );
-  const { criteria, links } = planDetail(got.run, got.prs);
+  const criteria = planCriteria(summary, got.run);
+  const { links } = planDetail(got.run, got.prs);
   return (
     <div className="it-plan-body" data-testid="items-plan-body">
       <div className="tk-dr-sh">{t("items.doneMeans")}</div>

@@ -226,6 +226,44 @@ test("This bot: an opened plan card shows Done means from the run's criteria and
   await shot(page, "kv-plan-open-dark.png");
 });
 
+test("an expanded plan follows new verify reads without reloading unchanged PRs", async ({ page }) => {
+  const id = "dag:20261130_101010_abcdef12/retry";
+  const setRun = (api: string, docs: string) => mock("mock.runSet", {
+    bot: "kami",
+    run: {
+      id, kind: "dag", owner: { type: "bot", id: "kami" }, title: "retry", state: "running", started: NOW - 60,
+      criteria: [{ id: "api", text: "API works", status: api }, { id: "docs", text: "Docs match", status: docs }],
+      criteriaCount: { met: [api, docs].filter((status) => status === "met").length, total: 2 },
+      nodes: [{ id: "build", label: "build", deps: [], layer: 0, state: "done", attempts: [], pr: { number: 3320 } }],
+    },
+  });
+  const refresh = async () => {
+    const count = (await calls("runs.list")).length;
+    await page.getByTestId("items-refresh").click();
+    await expect.poll(async () => (await calls("runs.list")).length).toBeGreaterThan(count);
+  };
+  const reads = async (op: string) => (await calls(op)).filter((c) => c.params.run === id).length;
+  await setRun("met", "unmet");
+  await openItems(page);
+  const card = page.getByTestId("items-group-plans").locator(`[data-run="${id}"]`);
+  await card.getByTestId("items-plan-more").click();
+  const lines = card.getByTestId("items-plan-criteria").locator("li");
+  await expect(lines).toHaveText(["✓ met API works", "✕ unmet Docs match"]);
+  await expect.poll(() => reads("runs.prs")).toBe(1);
+  await refresh(); // Unchanged poll. The next revision still has one criterion met, but a different one.
+  await setRun("unmet", "met");
+  await refresh();
+  await expect(card.getByTestId("items-plan-criteria-count")).toHaveText("1/2 criteria met");
+  await expect(lines).toHaveText(["✕ unmet API works", "✓ met Docs match"]);
+  await setRun("unchecked", "unchecked");
+  await refresh();
+  await expect(card.getByTestId("items-plan-criteria-count")).toHaveText("0/2 criteria met");
+  await expect(lines).toHaveText(["○ unchecked API works", "○ unchecked Docs match"]);
+  await expect(card.getByTestId("items-plan-more")).toHaveAttribute("aria-expanded", "true");
+  expect(await reads("runs.get")).toBe(1);
+  expect(await reads("runs.prs")).toBe(1);
+});
+
 test("This bot: Done means opens each criterion with the status its verify node reported; the card, the run header and the node's drawer say the same", async ({ page }) => {
   const id = "dag:20261130_101010_abcdef12/export-api";
   const at = (n: number, outcome: string, read: string[]) => ({
