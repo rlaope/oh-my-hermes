@@ -309,6 +309,16 @@ def _arguments(raw: Any) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _is_v4a_patch(arguments: Mapping[str, Any]) -> bool:
+    """Match Hermes ``patch_shape``: ``mode`` is unadvertised and only breaks a tie between shapes."""
+    body = arguments.get("patch")
+    if not (isinstance(body, str) and bool(body) and not body.isspace()):
+        return False
+    if bool(arguments.get("path")) or bool(arguments.get("old_string")):
+        return arguments.get("mode") == "patch"
+    return True
+
+
 def _call_targets(tool: str, arguments: Mapping[str, Any] | None) -> list[tuple[Any, str]]:
     """``(declared path, operation)`` for every file a call names; ``[]`` when it names none."""
     if arguments is None:
@@ -317,7 +327,7 @@ def _call_targets(tool: str, arguments: Mapping[str, Any] | None) -> list[tuple[
         return [(arguments.get("path"), "read")] if "path" in arguments else []
     if tool == "write_file":
         return [(arguments.get("path"), "write")] if "path" in arguments else []
-    if arguments.get("mode") == "patch":
+    if _is_v4a_patch(arguments):
         return _v4a_targets(arguments.get("patch"))
     return [(arguments.get("path"), "update")] if "path" in arguments else []
 

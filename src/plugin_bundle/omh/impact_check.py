@@ -28,6 +28,7 @@ import sys
 import threading
 import time
 from collections import Counter
+from collections.abc import Mapping
 from typing import Any, Final
 
 from . import lsp_bridge, lsp_nav, runtime_paths
@@ -117,12 +118,27 @@ def budgets() -> tuple[float, float]:
     return tuple(share if share >= _MIN_BUDGET else 0.0 for share in shares)  # type: ignore[return-value]
 
 
+def is_v4a_patch(args: Mapping[str, Any]) -> bool:
+    """Whether Hermes ``patch_shape`` dispatches ``args`` as a V4A patch.
+
+    Matches ``tools/builtin/files/v4a.py:patch_shape`` in Hermes: ``mode`` is
+    unadvertised and only breaks a tie when both a non-blank ``patch`` body
+    and replace fields (``path`` or ``old_string``) are present.
+    """
+    body = args.get("patch")
+    if not (isinstance(body, str) and bool(body) and not body.isspace()):
+        return False
+    if bool(args.get("path")) or bool(args.get("old_string")):
+        return args.get("mode") == "patch"
+    return True
+
+
 def edit_targets(tool_name: object, args: object) -> list[str]:
     """The ``.py`` paths a ``patch`` / ``write_file`` call names (``path``, or V4A ``*** Update File:`` headers)."""
     if tool_name not in _EDIT_TOOLS or not isinstance(args, dict):
         return []
     paths: list[str] = []
-    if tool_name == "patch" and args.get("mode") == "patch":
+    if tool_name == "patch" and is_v4a_patch(args):
         body = args.get("patch")
         if isinstance(body, str):
             paths = [match.group(1).strip() for match in _V4A_HEADER.finditer(body)]

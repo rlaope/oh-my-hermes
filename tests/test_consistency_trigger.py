@@ -231,6 +231,12 @@ class SnapshotStateTest(_Workspace):
         ct.snapshot_before_edit({"tool_name": "patch", "session_id": SESSION, "turn_id": "t1"}, {"mode": "patch", "patch": body})
         self.assertEqual(sorted(ct._sessions[SESSION]["before"].values()), ["", TO_CENTS])
 
+    def test_modeless_v4a_patch_headers_are_snapshotted(self):
+        self.write("src/app/units.py", TO_CENTS)
+        body = "*** Begin Patch\n*** Update File: src/app/units.py\n@@\n-x\n+y\n*** Add File: src/app/added.py\n+z\n*** End Patch\n"
+        ct.snapshot_before_edit({"tool_name": "patch", "session_id": SESSION, "turn_id": "t1"}, {"patch": body})
+        self.assertEqual(sorted(ct._sessions[SESSION]["before"].values()), ["", TO_CENTS])
+
     def test_snapshots_are_bounded_per_session_and_across_sessions(self):
         for index in range(ct.MAX_SNAPSHOT_FILES + 3):
             self.create(f"src/app/m{index}.py", "")
