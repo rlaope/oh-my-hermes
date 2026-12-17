@@ -327,8 +327,8 @@ An `omh_dag` goal criterion is `{id, text}` with an optional `check`:
 
 `check` is one plain line of at most 240 characters, without shell
 metacharacters (`; & | $ < > ( ) { }`, backticks or line breaks); any
-other key is refused with `invalid_criteria`. Runs of whitespace are
-collapsed when it is stored and compared. The tool schema still lists only
+other key is refused with `invalid_criteria`. Checks are compared by parsed
+arguments, preserving spaces inside quoted values. The tool schema still lists only
 `id` and `text`; the handler accepts `check`.
 
 On every local run, a verify handoff still needs a marked line with evidence
