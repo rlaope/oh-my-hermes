@@ -11,6 +11,9 @@ adds no runtime dependency.  Two modes:
 * `--probe`: run inside the host interpreter.  Load the staged plugin through
   Hermes' own ``PluginManager``, execute a harmless registered tool handler and
   a harmless registered hook, and check the host's tool-deferral invariant.
+  With --resume-check, persist plans and verify recovery and isolation across
+  real host sessions. Stable missing-plan behavior is a reported comparison
+  failure. Candidate failures and all missing observations block admission.
 
 A missing host, a skipped check, an unknown registration set, an import from
 outside the bound checkout, or a probe that could not observe the host all
@@ -88,7 +91,7 @@ def _checked_host_modules(root: Path) -> dict[str, str]:
     for name, module in tuple(sys.modules.items()):
         top = name.split(".")[0]
         if top not in {"hermes_cli", "agent", "tools", "pm", "hermes_constants",
-                       "hermes_bootstrap", "toolsets", "model_tools", "run_agent"}:
+                       "hermes_bootstrap", "toolsets", "model_tools", "run_agent", "persistence", "persistence_assembly"}:
             continue
         path = getattr(module, "__file__", None)
         if not _module_under_root(path, root):
@@ -315,6 +318,13 @@ def _probe(args: argparse.Namespace) -> int:
         receipt["deferral"] = deferral
         if not deferral.get("ok"):
             reasons.append(f"tool-deferral invariant is not satisfied: {deferral.get('detail')}")
+        if args.resume_check:
+            direct = _work_resume(manager, home, normalized=False)
+            receipt["direct_resume"] = direct
+            if direct["ok"]:
+                receipt["normalized_resume"] = _work_resume(manager, home, normalized=True)
+            if failure := _resume_failure(receipt, args.resume_check):
+                reasons.append(failure)
         # Check the complete imported host namespace, including mixins and helpers.
         receipt["host_module_paths"] = _checked_host_modules(root)
         receipt["staged_bundle_digest"] = bundle_digest(home / "plugins" / PLUGIN_ID)
@@ -324,6 +334,99 @@ def _probe(args: argparse.Namespace) -> int:
         reasons.append(f"{type(exc).__name__}: {exc}")
     receipt["ok"] = bool(receipt["observed"]) and not reasons
     return _emit_probe(receipt)
+
+
+def _resume_failure(probe: dict[str, Any], arm: str) -> str | None:
+    """Always require observations, direct recovery and isolation in both arms."""
+    direct = probe.get("direct_resume") or {}
+    if direct.get("ok") is not True:
+        return f"direct session recovery failed at {direct.get('stage', 'unobserved')}"
+    normalized = probe.get("normalized_resume") or {}
+    if normalized.get("ok") is True:
+        return None
+    stage = normalized.get("stage", "unobserved")
+    reason = f"normalized session recovery failed at {stage}"
+    if arm == "stable" and stage == "missing_plan" and normalized.get("automation_excluded") is True:
+        probe["comparison_failure"] = reason
+        return None
+    return reason
+
+
+def _work_resume(manager: Any, home: Path, *, normalized: bool) -> dict[str, object]:
+    """Use Hermes' own write path and registered tools, keeping only check outcomes.
+
+    Compare direct creation with a routing row written before the creator.
+    The next session must recover exactly the attended session's plan,
+    never the automation's.
+    """
+    result: dict[str, object] = {"ok": False, "stage": "host_store"}
+    try:
+        from persistence.conversation.sessions import NewSession  # noqa: PLC0415
+        from persistence_assembly import open_persistence, profile_scope  # noqa: PLC0415
+        from tools.registry import registry  # noqa: PLC0415
+
+        scope = profile_scope(home=home)
+        if scope.profile_dir != home:
+            return result
+        result["stage"] = "registration"
+        todo = registry.get_entry("omh_todo", scope=manager.scope_key).handler
+        resume = registry.get_entry("omh_resume", scope=manager.scope_key).handler
+        items = [{"text": "Read input", "state": "done"}, {"text": "Verify output", "state": "active"}]
+        prefix = "gateway" if normalized else "direct"
+        owner, reader, other = (f"compat-{prefix}-{key}" for key in ("owner", "reader", "cron"))
+        result["stage"] = "declare"
+        with open_persistence(scope) as store:
+            for sid, surface, plan in (
+                (owner, "tui", items),
+                (other, "cron", [{"text": "Private automation", "state": "active"}]),
+            ):
+                if normalized and sid == owner:
+                    store.sessions.create(NewSession(session_id=sid, source="local"))
+                store.sessions.create(NewSession(session_id=sid, source=surface))
+                saved = json.loads(todo({"action": "set", "title": "Compatibility", "items": plan},
+                                        session_id=sid))
+                if saved.get("status") != "written":
+                    return result
+            store.sessions.end(owner, "tui_shutdown")
+
+        result["stage"] = "reopen"
+        with open_persistence(scope) as store:
+            if normalized:
+                store.sessions.create(NewSession(session_id=reader, source="local"))
+            store.sessions.create(NewSession(session_id=reader, source="desktop"))
+            for sid, expected in ((owner, "tui"), (reader, "desktop")):
+                row = store.sessions.get(sid)
+                if row is None or row.source != ("local" if normalized else expected) or row.created_source != expected:
+                    return result
+        result["normalized_local"] = normalized
+        result["stage"] = "isolation"
+        denied = json.loads(resume({}, session_id=other))
+        if denied.get("status") != "unlinked_surface" or denied.get("work") != []:
+            return result
+        result["automation_excluded"] = True
+        result["stage"] = "resume"
+        restored = json.loads(resume({}, session_id=reader))
+        status = restored.get("status")
+        result["resume_status"] = status if status in ("found", "none", "unlinked_surface") else "unexpected"
+        work = restored.get("work")
+        if status in ("none", "unlinked_surface") and work == []:
+            result["stage"] = "missing_plan"
+            return result
+        if (status != "found" or restored.get("surface") != "desktop" or restored.get("realm") != "local"
+                or not isinstance(work, list) or len(work) != 1 or work[0].get("surface") != "tui"
+                or work[0].get("ended") is not True or work[0]["plan"]["items"] != items):
+            return result
+        result["plan_restored"] = True
+        result["stage"] = "archive"
+        with open_persistence(scope) as store:
+            store.sessions.set_archived(owner, True)
+        archived = json.loads(resume({}, session_id=reader))
+        if archived.get("status") != "none" or archived.get("work") != []:
+            return result
+        result.update(ok=True, stage="complete", archived_excluded=True)
+    except Exception:  # noqa: BLE001 - arbitrary host exceptions must not disclose paths or tool payloads
+        result["stage"] = f"{result['stage']}_error"
+    return result
 
 
 def _consume_tool(manager: Any, home: Path, tools: list[str]) -> dict[str, object]:
@@ -469,6 +572,8 @@ def _run_probe(args: argparse.Namespace) -> dict[str, object]:
         "--hermes-root", str(Path(args.hermes_root).resolve()),
         "--home", str(Path(args.home).resolve()),
     ]
+    if args.resume_check:
+        command.extend(["--resume-check", args.resume_check])
     done = subprocess.run(command, capture_output=True, text=True, env=env,
                           cwd=str(Path(args.hermes_root).resolve()), timeout=args.probe_timeout)
     lines = [line for line in done.stdout.splitlines() if line.strip()]
@@ -495,6 +600,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--home", required=True, help="fresh disposable HERMES_HOME for this probe")
     parser.add_argument("--omh-source-root", default=None, help="Git source checkout for honest bundle provenance")
     parser.add_argument("--omh-sha", default=None, help="require clean, digest-matching OMH source at this SHA")
+    parser.add_argument("--resume-check", choices=("candidate", "stable"),
+                        help="exercise persisted work across host sessions (stable is the pre-fix comparison arm)")
     parser.add_argument("--json-out", default=None)
     parser.add_argument("--probe-timeout", type=int, default=600)
     parser.add_argument("--probe", action="store_true", help=argparse.SUPPRESS)
@@ -539,6 +646,13 @@ def main(argv: list[str] | None = None) -> int:
         probe = _run_probe(args)
         receipt["observed"] = True
         receipt["probe"] = probe
+        if args.resume_check and probe.get("ok"):
+            if failure := _resume_failure(probe, args.resume_check):
+                reasons.append(failure)
+        if probe.get("comparison_failure"):
+            receipt["comparison_failed"] = True
+            print("::warning::Stable OMH did not restore the normalized session plan. "
+                  "See probe.normalized_resume in the compatibility receipt.", file=sys.stderr)
         if _git_sha(root) != sha:
             reasons.append("host revision changed during the probe")
         if probe.get("staged_bundle_digest") != receipt["omh"]["bundle_digest"]:

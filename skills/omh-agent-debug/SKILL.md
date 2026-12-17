@@ -47,7 +47,7 @@ Quality bar:
 
 - Hold the operator-surface family quality bar: `skill_view(name='omh-routing', file_path='references/skill-rail-operator-surface.md')`.
 - Hold at least two competing failure hypotheses at once, each with observed evidence for and against; a diagnosis that never named a rival hypothesis is a guess.
-- Before reading a Hermes session store, a session record, or a delegated child's transcript, load `references/session-forensics.md`: intake first, read-only and length-bounded reads, who actually wrote each row, and only numbers computed from the session.
+- For an OMH self-check, run `omh quality-evidence self-check --json` in disposable homes. This synthetic check needs no session ID. Use `--local-signals` only with consent to inspect this profile. Keep suspects and missing observations separate from reproduced failures. Replay the saved JSON with `--replay <report>` on a candidate, compare existing issues and PRs, and keep drafts local pending approval. Before reading a Hermes session store, a session record, or a delegated child's transcript, load `references/session-forensics.md`: intake first, read-only and length-bounded reads, who actually wrote each row, and only numbers computed from the session.
 - Order probes cheapest-discriminating-first: run the cheapest check that splits the surviving hypotheses before any expensive capture, rerun, or restart.
 - When a run that used to work now fails, bisect from last-known-good to first-bad change (prompt, config, tool, model, or environment) instead of debugging the newest symptom.
 - Name a cause only after revert-verify: remove the suspect change and observe the failure disappear, or state that causation is unproven.
