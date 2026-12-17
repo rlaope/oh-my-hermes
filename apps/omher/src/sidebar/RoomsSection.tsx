@@ -8,6 +8,8 @@ import { t } from "../i18n";
 import { Avatar, PlusIcon } from "../ui";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { quietDaysOf, quietRoomIds } from "./roomCleanup";
+import { shortTime } from "../app/time";
+import { useWakeAt } from "../elsewhere/useNow";
 
 type Room = OpMap["rooms.list"]["result"]["rooms"][number];
 
@@ -340,6 +342,23 @@ function RoomsDisbandDialog({
   );
 }
 
+function activityTime({ updated_at: ts }: Room): number | null {
+  return typeof ts === "number" && ts > 0 && Number.isFinite(new Date(ts * 1000).getTime()) ? ts : null;
+}
+
+/** One wake-up for the visible list, when the next "now" expires or the local day changes. */
+function nextRoomTimeChange(rooms: Room[], now: number): number | null {
+  let next: number | null = null;
+  for (const room of rooms) {
+    const ts = activityTime(room);
+    if (ts === null) continue;
+    next ??= new Date(now).setHours(24, 0, 0, 0);
+    const expires = Math.trunc(ts * 1000) + 60_000;
+    if (expires > now) next = Math.min(next, expires);
+  }
+  return next;
+}
+
 type RoomsProps = { needle: string; onCollapsedChange?: (collapsed: boolean) => void };
 
 /** Only the list's inputs cross the memo boundary. With a fixed list each age moves in
@@ -407,7 +426,8 @@ const RoomList = memo(function RoomList(s: ListProps) {
   // BOUNDARY rule 98: keep omher and unknown-origin rooms in the main list, in their existing order.
   const own = useMemo(() => rooms.filter((r) => r.origin !== "elsewhere"), [rooms]);
   const elsewhere = useMemo(() => rooms.filter((r) => r.origin === "elsewhere"), [rooms]);
-  const quietIds = useMemo(() => quietRoomIds(rooms), [rooms, s.quietDays]);
+  const now = Date.now();
+  const quietIds = quietRoomIds(rooms, now);
   // Only currently visible (filtered) rooms can be bulk-disbanded, so a hidden room outside a search never gets ended.
   const selectedRooms = useMemo(() => rooms.filter((r) => selectedIds.has(r.room_id)), [rooms, selectedIds]);
   const canSelect = rooms.length >= 2 || quietIds.length > 0;
@@ -420,6 +440,7 @@ const RoomList = memo(function RoomList(s: ListProps) {
     (selecting && elsewhere.some((r) => selectedIds.has(r.room_id)));
   const showElsewhere = elsewhereOpen || revealElsewhere;
   const shut = collapsed && !needle && !selecting;
+  useWakeAt(shut || !canHost ? null : nextRoomTimeChange(showElsewhere ? rooms : own, now));
 
   useEffect(() => {
     onCollapsedChange?.(shut);
@@ -672,7 +693,18 @@ const RoomList = memo(function RoomList(s: ListProps) {
     const active = inRooms && !s.roomsCreating && s.roomId === r.room_id;
     const editing = !selecting && renamingId === r.room_id;
     const checked = selecting && selectedIds.has(r.room_id);
-    const quietDays = quietDaysOf(r);
+    const quietDays = quietDaysOf(r, now);
+    const lastTime = activityTime(r);
+    const nameLine = (
+      <span className="side-room-head">
+        <span className="side-room-name">{r.name}</span>
+        {lastTime !== null && (
+          <span className="side-room-time" data-testid={`side-room-time-${r.room_id}`}>
+            {shortTime(lastTime, now)}
+          </span>
+        )}
+      </span>
+    );
     const avatars = (
       <span className="side-room-avatars" aria-hidden="true">
         {r.members.slice(0, 2).map((m, idx) => (
@@ -723,7 +755,7 @@ const RoomList = memo(function RoomList(s: ListProps) {
             </span>
             {avatars}
             <span className="side-room-meta">
-              <span className="side-room-name">{r.name}</span>
+              {nameLine}
               {subLine}
             </span>
           </button>
@@ -764,7 +796,7 @@ const RoomList = memo(function RoomList(s: ListProps) {
           >
             {avatars}
             <span className="side-room-meta">
-              <span className="side-room-name">{r.name}</span>
+              {nameLine}
               {subLine}
             </span>
           </button>
