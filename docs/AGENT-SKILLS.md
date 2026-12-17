@@ -519,7 +519,7 @@ workflow execution or a guarantee about other versions.
 **Observed discovery, 2026-12-17 (opencode 1.19.0, repo scope):** `opencode debug skill`,
 run in a temporary project with the pack installed at `.agents/skills/`, lists every pack
 skill with a `location` under that path and exits 0 without credentials. The
-`omh quality-evidence agent-skills` probe records that listing as `discovered` for
+`omh quality-evidence agent-skills --probe-opencode` probe records that listing as `discovered` for
 opencode's repo scope. It is a listing, not nomination, loading or execution, and it
 holds only for the host version the receipt records. User scope is not probed:
 opencode still resolves the real home and writes its config, log and state there.
@@ -552,15 +552,17 @@ Maintainer and operator command, not a normal user step:
 
 ```sh
 omh quality-evidence agent-skills [--scope repo|user] [--project-root DIR] [--user-home DIR] [--json]
+omh quality-evidence agent-skills --probe-opencode --scope repo [--project-root DIR] [--json]
 omh quality-evidence agent-skills --receipts earlier-evidence.json [--scope repo|user] [--json]
 ```
 
 It reports five evidence stages for every row of the host support matrix in
 both scopes: `installed`, `discovered`, `nominated`, `loaded`, and `executed`.
 No stage is inferred from another. OMH starts no host session and makes no
-model call; host processes are the version probe described below and, for a
-row whose descriptor names a discovery mechanism, that one probe inside its
-own temporary roots.
+model call. By default the only host commands are the existing version
+checks. Use `--probe-opencode` to request one additional repo discovery check.
+It requires a live repo scan and cannot be combined with `--receipts` or
+`--scope user`.
 
 - **installed** is observed by OMH itself. It reads the host's scan path, repo
   scope under `--project-root` and user scope under `--user-home` (default:
@@ -576,28 +578,32 @@ own temporary roots.
   differ), `symlink` (a symlink in the scan path, which the installers refuse
   to write through), or `unreadable`. Files beside the pack, including ones a
   newer pack retired, are not checked.
-- **discovered** is observed only where a descriptor names a discovery
-  mechanism: today opencode's repo scope, through `opencode debug skill`. The
-  probe runs once, with `cwd` at the project root and its whole environment
-  replaced by `PATH`, the system variables Windows needs, and `HOME`,
-  `USERPROFILE`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
-  `XDG_CACHE_HOME` and `TMPDIR`/`TEMP`/`TMP` all under a fresh temporary
-  directory; no credential or proxy variable is passed. opencode writes its
-  config, log, database and locks there, and OMH removes that directory
-  before emitting the receipt (`cleanup`: `probe_temp_roots_removed`;
-  `probe_temp_roots_left` is a `hold`). Output is bounded (2 MiB, 30 s) and
-  parsed as a JSON list of objects with string `name` and `location`. A pack
-  skill counts as listed only when a listed `name` equals it and a `location`
-  for that name ends with `<scan path>/<name>/SKILL.md`; the receipt keeps
-  counts and the scan path, never a location. The closed `reason` set is
-  `listed` (`observed`, every pack skill listed), `absent` (`not_observed`,
-  none listed), `partial` (`hold`, some listed), `location_outside_scan_path`
-  (`hold`, a name is listed but from another path), `pack_not_installed`,
-  `executable_missing` and `host_version_unobserved` (`not_observed`: no probe
-  ran, and the detail says why), and `probe_failed` / `output_unrecognized`
-  (`hold`: the probe ran and could not observe). A probe does not run when the
-  pack is not installed or the host version is not observed, and the host
-  version is checked first.
+- **discovered** defaults to `not_observed` (`probe_disabled` for opencode's
+  repo row). With `--probe-opencode`, OMH runs `opencode debug skill` only
+  after checking the installed bytes and observing the host version. The
+  listing tests the matching pack in a disposable repo layout. OMH stages
+  only the packaged `<name>/SKILL.md` definitions at `.agents/skills/` there.
+  It never runs the listing inside the inspected checkout. Project plugins,
+  configuration, extra skills and precedence at the actual installation
+  are outside this observation.
+  - The host gets a fresh HOME, XDG and temporary directories, no credential
+    or proxy variables, no stdin, and a network-denied OS sandbox. If the
+    sandbox is unavailable (including on unsupported platforms), the command
+    reports a hold without launching the listing. The process has 30 seconds.
+    OMH discards stderr, keeps at most 2 MiB of stdout, reaps the process tree
+    and removes the temporary project. Cleanup records
+    `probe_temp_roots_removed` or, on failure, `probe_temp_roots_left` (hold).
+  - The output must be a JSON list of objects with string `name` and
+    `location` fields. Each pack name must have a single entry at the exact
+    absolute path of its staged `SKILL.md`. A matching suffix in a different
+    directory does not count. Only counts and the relative scan path reach
+    the receipt.
+  - `listed` means all skills were found. `absent` means none were found.
+    `partial` and `location_outside_scan_path` (wrong or ambiguous location)
+    hold the result. `pack_not_installed`, `executable_missing` and
+    `host_version_unobserved` explain why a requested probe did not run.
+    A setup failure (`probe_setup_failed`), process or sandbox failure
+    (`probe_failed`) or unusable output (`output_unrecognized`) is a hold.
 - **nominated, loaded, executed** stay `not_observed` for every row: with
   `probe_unsupported` (that host's reason) on a row without a probe, and with
   `no_probe_for_this_stage` on a row whose discovery probe ran. The opencode
@@ -660,8 +666,8 @@ a row.
 Exit status: 0 when everything the run set out to observe was observed,
 whatever it found, including a host binary that is not on PATH; 3 when
 something could not be observed -- a scan path that could not be read
-(`unread_scan_paths` names it), or a discovery probe that ran but could not
-observe (`unobserved_probes` names it, for `probe_failed` and
+(`unread_scan_paths` names it), or a requested discovery probe that failed
+(`unobserved_probes` names it, for `probe_setup_failed`, `probe_failed` and
 `output_unrecognized`; the matrix is still printed in both cases); 2 for an
 error, such as a `--project-root` or `--user-home` that is not a directory
 (refused rather than reported as an absent pack) or a receipts file that fails

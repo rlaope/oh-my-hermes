@@ -140,6 +140,9 @@ and evidence obvious to a reviewer reading the PR without the chat history.
   `docs/IMPLEMENTATION-BOUNDARIES.md`; read it before touching one:
   - **Fanout dispatch bridge** (`omh coding fanout dispatch`, `omh coding run`)
     and **Fanout diagnostics** (`--diagnostics`).
+  - **Agent Skills repo discovery** (`omh quality-evidence agent-skills
+    --probe-opencode`), an explicit network-denied listing in a disposable
+    project only, with no unconfined fallback.
   - **Local proofreader** (`src/tui/proofread.py`, loopback LanguageTool).
   - **Next-prompt suggestion** (`src/plugin_bundle/omh/next_prompt.py`), opt-in
     and off by default: one `pre_llm_call` instruction in `hermes` mode, the

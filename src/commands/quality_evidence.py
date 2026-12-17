@@ -386,12 +386,8 @@ def cmd_quality_evidence_agent_skills(args: argparse.Namespace) -> int:
     """Print the Agent Skills host evidence matrix: five stages per host and scope.
 
     OMH reads each host's scan path and compares it with the pack inventory.
-    It starts no host session and makes no model call; the host processes are
-    the approved ``<cli> --version`` readiness probe, and, for a row whose
-    descriptor names a discovery probe, that one probe inside its own
-    temporary roots (removed again before the receipt is emitted). So
-    ``installed`` is observed everywhere and ``discovered`` only where a probe
-    ran. The payload is printed either way; the exit status is
+    Only --probe-opencode opts in to a local, isolated repo listing beyond
+    the usual host version checks. The payload is printed either way. See
     ``_agent_skills_evidence_exit_code``. A receipts file that fails
     validation is an error, never an empty matrix.
     """
@@ -402,6 +398,8 @@ def cmd_quality_evidence_agent_skills(args: argparse.Namespace) -> int:
         load_evidence_receipts,
     )
 
+    if args.probe_opencode and (args.receipts or args.scope == "user"):
+        raise OmhError("--probe-opencode requires a live repo scan")
     if args.receipts and (args.project_root or args.user_home):
         raise OmhError("--receipts reads no scan path; drop --project-root and --user-home")
     try:
@@ -412,6 +410,7 @@ def cmd_quality_evidence_agent_skills(args: argparse.Namespace) -> int:
             )
         else:
             payload = build_agent_skills_evidence(
+                probe_opencode=args.probe_opencode,
                 project_root=Path(args.project_root or ".").expanduser().resolve(),
                 user_home=Path(args.user_home).expanduser().resolve() if args.user_home else Path.home().resolve(),
                 scopes=(args.scope,) if args.scope else SCOPES,
@@ -430,8 +429,8 @@ def _agent_skills_evidence_exit_code(payload: Any) -> int:
 
     3 when something this run had to observe could not be observed: a scan
     path that could not be read (``unread_scan_paths``, ``hold`` /
-    ``unreadable``), or a discovery probe that ran but could not observe
-    (``unobserved_probes``, ``probe_failed`` or ``output_unrecognized``).
+    ``unreadable``), or a requested discovery probe that could not complete
+    (``unobserved_probes``, including setup, process and output failures).
     Not 0, because "not installed" read from a path nobody could read is not
     an observation; not 2, which ``main`` returns for an OmhError (a malformed
     receipts file); not 1, because nothing the command was asked to do failed
@@ -742,14 +741,17 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
         description=(
             "For every Agent Skills host adapter and scope, read the host's scan path (repo scope under "
             "--project-root, user scope under --user-home) and compare its bytes with the pack inventory "
-            "(agent-skills/.omh-agent-skills-manifest.json). OMH starts no host session and makes no model "
-            "call; the host processes are the approved `<cli> --version` readiness probe, and for a row "
-            "whose descriptor names a discovery probe, that probe inside its own temporary roots, removed "
-            "again before the receipt is emitted (today: `opencode debug skill` for opencode's repo scope, "
-            "which observes `discovered`). Nominated, loaded and executed stay not_observed with each row's "
-            "reason: `probe_unsupported` without a probe, `no_probe_for_this_stage` after one. Exit 3 when "
-            "a scan path could not be read or a discovery probe ran but could not observe. Not execution, "
-            "review, CI, or merge evidence."
+            "(agent-skills/.omh-agent-skills-manifest.json). By default the only host commands are "
+            "readiness version checks. --probe-opencode also checks discovery in an isolated project. "
+            "No host session or model call. Exit 3 for an unreadable scan path or a failed discovery "
+            "probe. Not execution, review, CI, or merge evidence."
+        ),
+    )
+    agent_skills.add_argument(
+        "--probe-opencode", action="store_true",
+        help=(
+            "Run `opencode debug skill` on matching repo skill definitions in a temporary project with "
+            "network denied. Requires a working sandbox and a live repo scan."
         ),
     )
     agent_skills.add_argument("--scope", choices=("repo", "user"), default=None, help="One scope only (default: both).")

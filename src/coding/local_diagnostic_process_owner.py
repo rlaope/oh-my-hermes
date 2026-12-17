@@ -137,6 +137,7 @@ def start_owned_process(
     env: Mapping[str, str],
     stdout: int | BinaryIO | None,
     stderr: int | BinaryIO | None,
+    stdin: int | BinaryIO | None = None,
 ) -> tuple[subprocess.Popen[bytes], ProcessTreeOwner]:
     """Start suspended on Windows, bind ownership, then allow execution."""
     windows = os.name == "nt"
@@ -144,6 +145,7 @@ def start_owned_process(
         argv,
         cwd=cwd,
         env=dict(env),
+        stdin=stdin,
         stdout=stdout,
         stderr=stderr,
         start_new_session=not windows,
