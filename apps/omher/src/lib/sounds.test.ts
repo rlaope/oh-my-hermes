@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { FLOOR, GAP_MS, RECIPES, SETTLE_MS, SoundBoard, TYPING_MS, play, soundFor, typedKey, type AudioLike, type Sound, type Tone } from "./sounds";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FLOOR, GAP_MS, RECIPES, SETTLE_MS, SoundBoard, TYPING_MS, play, setSoundsVolume, soundFor, soundsVolume, typedKey, type AudioLike, type Sound, type Tone } from "./sounds";
 import { createStore, selectAsks, soundOf, type BridgeLike } from "../state/store";
 import type { BridgeStatus } from "./bridge";
 import type { BridgeEvent } from "./protocol";
@@ -101,6 +101,31 @@ describe("sound recipes", () => {
       expect(peak, name).toBeLessThanOrEqual(0.126 * 1.01);
       expect(peak, name).toBeGreaterThan(0.05);
     }
+  });
+
+  it("volume scales every tone's peak: 100% is the recipe's own level (the -18 dBFS ceiling), never louder", () => {
+    for (const [name, tones] of all) {
+      for (const [volume, want] of [[1, 1], [0.5, 0.5], [0.25, 0.25], [1.5, 1]] as const) {
+        const a = fakeAudio();
+        play(tones, a.ctx as unknown as AudioLike, volume);
+        const peaks = a.log.ramps.filter((r) => r[0] === "lin").map((r) => r[1]);
+        expect(peaks, `${name} ${volume}`).toEqual(tones.map((n) => Math.max(FLOOR, n.gain * want)));
+        for (const p of peaks) expect(p, `${name} ${volume}`).toBeLessThanOrEqual(0.126);
+      }
+      // default (no volume given) is 100%
+      const d = fakeAudio();
+      play(tones, d.ctx as unknown as AudioLike);
+      expect(d.log.ramps.filter((r) => r[0] === "lin").map((r) => r[1])).toEqual(tones.map((n) => n.gain));
+    }
+  });
+
+  it("volume 0 schedules nothing; a tiny volume never ramps below the floor", () => {
+    const zero = fakeAudio();
+    play(RECIPES.chime, zero.ctx as unknown as AudioLike, 0);
+    expect(zero.log.started).toHaveLength(0);
+    const tiny = fakeAudio();
+    play(RECIPES.chime, tiny.ctx as unknown as AudioLike, 0.0001);
+    for (const r of tiny.log.ramps) expect(r[1]).toBeGreaterThanOrEqual(FLOOR);
   });
 
   it("play() ramps each tone back to the floor before it stops", () => {
@@ -252,6 +277,21 @@ describe("SoundBoard", () => {
     expect(x.b.offer("error")).toBe(true);
   });
 
+  it("the board plays at the volume setting it reads at play time, and 0% makes no AudioContext", () => {
+    const audio = fakeAudio();
+    let volume = 0.5;
+    const clock = { t: 1_000_000 };
+    const b = new SoundBoard({ now: () => clock.t, enabled: () => true, volume: () => volume, audio: audio.factory, onGesture: () => undefined });
+    expect(b.preview()).toBe(true);
+    expect(audio.log.ramps.filter((r) => r[0] === "lin").map((r) => r[1])).toEqual(RECIPES.chime.map((n) => n.gain * 0.5));
+    volume = 0;
+    clock.t += GAP_MS;
+    const mute = fakeAudio();
+    const m = new SoundBoard({ now: () => clock.t, enabled: () => true, volume: () => volume, audio: mute.factory, onGesture: () => undefined });
+    expect(m.preview()).toBe(false);
+    expect(mute.log.made).toBe(0);
+  });
+
   it("preview plays the chime without waiting for the first load", () => {
     const x = board();
     expect(x.b.preview()).toBe(true);
@@ -394,5 +434,32 @@ describe("sounds through the store", () => {
     l.x.clock.t += GAP_MS;
     l.store.dispatch({ type: "event", ev: ask("agent:s1", "x1"), now: l.x.clock.t });
     expect(l.x.audio.log.started).toHaveLength(2 * RECIPES.chime.length);
+  });
+});
+
+describe("soundsVolume", () => {
+  const store = new Map<string, string>();
+  const ls = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+  afterEach(() => {
+    store.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it("is 100 when never set, saves whole percents clamped to 0-100, and reads junk as 100", () => {
+    vi.stubGlobal("localStorage", ls);
+    expect(soundsVolume()).toBe(100);
+    setSoundsVolume(40);
+    expect(store.get("omher.sounds.volume")).toBe("40");
+    expect(soundsVolume()).toBe(40);
+    setSoundsVolume(0);
+    expect(soundsVolume()).toBe(0);
+    setSoundsVolume(250);
+    expect(soundsVolume()).toBe(100);
+    setSoundsVolume(-5);
+    expect(soundsVolume()).toBe(0);
+    store.set("omher.sounds.volume", "loud");
+    expect(soundsVolume()).toBe(100);
+    store.set("omher.sounds.volume", "");
+    expect(soundsVolume()).toBe(100);
   });
 });

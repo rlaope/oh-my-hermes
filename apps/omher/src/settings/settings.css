@@ -214,6 +214,25 @@
   height: 28px;
   border: 1px solid var(--line);
 }
+/* Sounds: the volume slider, gray like every other selection state */
+.st-range {
+  width: 96px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--muted);
+  cursor: pointer;
+}
+.st-range:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.st-range-n {
+  min-width: 32px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
 
 /* nav: bot rows carry their picture; "All bots" carries the count */
 .st-nav button {

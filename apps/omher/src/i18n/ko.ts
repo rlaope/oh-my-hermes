@@ -144,6 +144,7 @@ export const ko: Record<Key, string> = {
   "sounds.hint": "보낼 때, 봇이 답하거나 물을 때, 오류가 날 때 작은 소리",
   "sounds.play": "재생",
   "sounds.on": "켬",
+  "sounds.volume": "음량",
   "sounds.off": "끔",
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "{version} 업데이트를 설치할까요?",
@@ -2891,6 +2892,9 @@ export const ko: Record<Key, string> = {
   "tasks.openApps": "앱 열기",
   "tasks.barSetting": "사이드바의 작업",
   "tasks.barSettingAlias": "tasks bar issues pull requests 할 일 막대 이슈 풀 리퀘스트",
+  "set.hoverCards": "마우스를 올리면 자세히 보기",
+  "set.hoverCardsAlias": "hover popup card tooltip details usage 마우스 호버 팝업 카드 사용량",
+  "set.hoverCardsHint": "사용량 표시에 포인터를 올리면 카드가 열려요. 끄면 클릭해야 열려요.",
   "tasks.barSettingHint": "봇 목록 위에 있는 GitHub·GitLab·Linear 작업 줄.",
   "tasks.repoPhGh": "owner/repo",
   "tasks.repoPhGl": "group/project",

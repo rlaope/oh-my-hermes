@@ -147,6 +147,48 @@ const Transcript = memo(function Transcript({
     return true;
   };
 
+  // The message the person is reading while scrolled up: the first row that starts inside the view (or, when one row
+  // fills the view, the row across its top edge and how far into it the edge is), at the column width it was read at.
+  // When the width changes (the window is resized, the side panel opens or closes) every row rewraps to a new height;
+  // the browser's own scroll anchoring keeps the row across the top edge, so the row being read below it moved by
+  // that row's growth (40-100 px), and WebKit keeps nothing. holdReading puts the row back where it was.
+  const reading = useRef<{ row: HTMLElement; off: number; height: number; width: number } | null>(null);
+  const markReading = () => {
+    const el = ref.current;
+    if (!el || pinned.current || pendingRestore.current) {
+      reading.current = null;
+      return;
+    }
+    const rows = el.querySelectorAll<HTMLElement>("[data-reading-id]");
+    const box = el.getBoundingClientRect();
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (rows[mid].getBoundingClientRect().top < box.top - 1) lo = mid + 1;
+      else hi = mid;
+    }
+    const inView = rows[lo] && rows[lo].getBoundingClientRect().top < box.bottom ? rows[lo] : undefined;
+    const row = inView ?? rows[lo - 1];
+    if (!row) {
+      reading.current = null;
+      return;
+    }
+    const r = row.getBoundingClientRect();
+    reading.current = { row, off: r.top - box.top, height: r.height, width: el.clientWidth };
+  };
+  const holdReading = () => {
+    const el = ref.current;
+    const r = reading.current;
+    if (!el || !r || pinned.current || pendingRestore.current || !r.row.isConnected || el.clientWidth === r.width) return false;
+    const now = r.row.getBoundingClientRect();
+    // a row across the top edge keeps the same share of it above the edge
+    const off = r.off < 0 && r.height > 0 ? (r.off * now.height) / r.height : r.off;
+    el.scrollTop += now.top - el.getBoundingClientRect().top - off;
+    lastTop.current = el.scrollTop;
+    markReading();
+    return true;
+  };
+
   // Stick to the bottom unless the person scrolled up; jump to the bottom on bot switch. A chat left while the
   // person was reading older messages (not pinned) comes back at that reading position instead (scrollMemory.ts).
   useLayoutEffect(() => {
@@ -191,8 +233,20 @@ const Transcript = memo(function Transcript({
     }
     lastTail.current = tailOwnId;
     lastBot.current = bot.name;
+    markReading();
     nav.measure();
   }, [bot.name, items, writing, typing, nav.measure, tailOwnId, historyReady, scrollKey]);
+
+  // the column changed width: the rows rewrapped, put the message being read back where it was (before paint)
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (holdReading()) nav.measure();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [nav.measure]);
 
   // Files and fan-out cards can grow after a row is drawn. Keep observing those rows across streamed chunks.
   const watchRow = useMemo(
@@ -439,6 +493,8 @@ const Transcript = memo(function Transcript({
           h.top = h.el.getBoundingClientRect().top - el.getBoundingClientRect().top;
           h.off = h.top + el.scrollTop;
         }
+        // a width change can deliver its scroll before the resize observer: hold the reading row first
+        holdReading();
         const was = pinned.current;
         // only the person scrolling up lets go of the bottom: a reflow (the side panel opening narrows the column)
         // also fires scroll, with the bottom moved away but the position not moved up
@@ -447,6 +503,7 @@ const Transcript = memo(function Transcript({
         lastTop.current = el.scrollTop;
         if (was !== pinned.current) nav.letGo(!pinned.current);
         if (historyReady) rememberScroll(scrollKey, el, pinned.current);
+        markReading();
         nav.measure();
       }}
     >

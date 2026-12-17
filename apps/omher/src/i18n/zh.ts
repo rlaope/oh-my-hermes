@@ -144,6 +144,7 @@ export const zh: Record<Key, string> = {
   "sounds.hint": "发送、机器人回复或提问、出错时的轻声提示。",
   "sounds.play": "试听",
   "sounds.on": "开",
+  "sounds.volume": "音量",
   "sounds.off": "关",
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "更新到 {version}？",
@@ -2891,6 +2892,9 @@ export const zh: Record<Key, string> = {
   "tasks.openApps": "打开应用",
   "tasks.barSetting": "侧栏中的任务",
   "tasks.barSettingAlias": "tasks bar issues pull requests 任务 栏 议题 拉取请求",
+  "set.hoverCards": "悬停时显示详情",
+  "set.hoverCardsAlias": "hover popup card tooltip details usage 悬停 弹出 卡片 用量",
+  "set.hoverCardsHint": "指针停在用量标记上时打开卡片。关闭后需点击打开。",
   "tasks.barSettingHint": "BOTS 上方的 GitHub、GitLab、Linear 任务行。",
   "tasks.repoPhGh": "所有者/仓库",
   "tasks.repoPhGl": "群组/项目",

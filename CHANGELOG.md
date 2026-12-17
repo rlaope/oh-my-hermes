@@ -53,6 +53,16 @@ All notable changes will be documented here.
   stalls for five seconds or more (#3634), and adding a backup model no
   longer fails on a stale entry that matches the bot's own model (#3633).
 
+- **omher: sound volume, hover cards off, and a steady reading position on resize.**
+  - Settings › General › Sounds has a 0-100% volume slider. 100% (the default)
+    is the old loudness and the -18 dBFS ceiling; every tone's peak is scaled
+    by it, letting go of the slider plays the preview, and 0% plays nothing.
+  - Settings › General › Sidebar › "Show details on hover" (on by default).
+    Off, the usage meters' cards open only on a click.
+  - Reading the middle of a long chat, resizing the window or opening or
+    closing the side panel no longer moves the message being read (it slid
+    40-100 px before).
+
 ## 5.0.7 - 2026-12-15
 
 - **OMH Celestials for Hermes Desktop.** Explore the night valley of Elysium, the moonlit

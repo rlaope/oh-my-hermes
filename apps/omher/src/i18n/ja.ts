@@ -144,6 +144,7 @@ export const ja: Record<Key, string> = {
   "sounds.hint": "送信、ボットの回答や質問、エラーのときに小さな音",
   "sounds.play": "再生",
   "sounds.on": "オン",
+  "sounds.volume": "音量",
   "sounds.off": "オフ",
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "{version} にアップデートしますか？",
@@ -2891,6 +2892,9 @@ export const ja: Record<Key, string> = {
   "tasks.openApps": "アプリを開く",
   "tasks.barSetting": "サイドバーのタスク",
   "tasks.barSettingAlias": "tasks bar issues pull requests タスク バー イシュー プルリクエスト",
+  "set.hoverCards": "ホバーで詳細を表示",
+  "set.hoverCardsAlias": "hover popup card tooltip details usage ホバー ポップアップ カード 使用量",
+  "set.hoverCardsHint": "使用量のマークにポインターを置くとカードが開きます。オフにするとクリックで開きます。",
   "tasks.barSettingHint": "BOTS の上にある GitHub・GitLab・Linear のタスク行。",
   "tasks.repoPhGh": "owner/repo",
   "tasks.repoPhGl": "group/project",

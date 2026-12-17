@@ -145,6 +145,7 @@ export const en = {
   "sounds.hint": "Quiet sounds when you send, a bot answers or asks, or a turn fails",
   "sounds.play": "Play",
   "sounds.on": "On",
+  "sounds.volume": "Volume",
   "sounds.off": "Off",
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "Update to {version}?",
@@ -2895,6 +2896,9 @@ export const en = {
   "tasks.openApps": "Open Apps",
   "tasks.barSetting": "Tasks in the sidebar",
   "tasks.barSettingAlias": "tasks bar issues pull requests",
+  "set.hoverCards": "Show details on hover",
+  "set.hoverCardsAlias": "hover popup card tooltip details usage",
+  "set.hoverCardsHint": "Usage cards open when the pointer rests on a mark. Off: click to open.",
   "tasks.barSettingHint": "The Tasks row with GitHub, GitLab and Linear, above BOTS.",
   "tasks.repoPhGh": "owner/repo",
   "tasks.repoPhGl": "group/project",

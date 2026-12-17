@@ -30,7 +30,8 @@ async function fakeAudio(page: Page, sounds?: "on" | "off") {
   await page.addInitScript((pref) => {
     const w = window as any;
     w.__audio = { made: 0, started: 0 };
-    const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+    w.__peaks = [];
+    const param = { setValueAtTime() {}, linearRampToValueAtTime: (v: number) => w.__peaks.push(v), exponentialRampToValueAtTime() {} };
     class FakeAudioContext {
       state = "running";
       currentTime = 0;
@@ -94,6 +95,44 @@ test("Settings › General: Sounds is on, Play previews the chime, Off disables 
   await expect(page.getByTestId("sounds-seg").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("sounds-play")).toBeDisabled();
   expect(await audio(page)).toEqual({ made: 0, started: 0 });
+});
+
+test("Settings › General: the volume slider starts at 100%, plays the preview once on release, scaled, and stays", async ({ page }) => {
+  await fakeAudio(page);
+  await open(page);
+  await page.getByTestId("nav-settings").click();
+  const range = page.getByTestId("sounds-volume");
+  await expect(range).toHaveValue("100");
+  await expect(page.getByTestId("sounds-volume-n")).toHaveText("100%");
+  // dragging plays nothing; letting go plays the chime once
+  await range.scrollIntoViewIfNeeded();
+  const box = (await range.boundingBox())!;
+  await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
+  expect(await audio(page)).toEqual({ made: 0, started: 0 });
+  await page.mouse.up();
+  await expect.poll(() => audio(page)).toEqual({ made: 1, started: 2 });
+  const v = Number(await range.inputValue());
+  expect(v).toBeGreaterThan(20);
+  expect(v).toBeLessThan(80);
+  await expect(page.getByTestId("sounds-volume-n")).toHaveText(`${v}%`);
+  // the chime's two peaks (0.1, 0.125 at 100%), scaled by the slider
+  const peaks = await page.evaluate(() => (window as any).__peaks as number[]);
+  expect(peaks.map((p) => Math.round(p * 1e4))).toEqual([0.1, 0.125].map((g) => Math.round(g * (v / 100) * 1e4)));
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await page.getByTestId("nav-settings").click();
+  await expect(page.getByTestId("sounds-volume")).toHaveValue(String(v));
+  // switched off, the slider is disabled with Play
+  // the keyboard: each arrow step saves and previews (the release of a key step is its change event)
+  await page.getByTestId("sounds-volume").focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByTestId("sounds-volume")).toHaveValue(String(v - 5));
+  await expect.poll(async () => (await audio(page)).started).toBe(2);
+  // switched off, the slider is disabled with Play
+  await page.getByTestId("sounds-seg").getByRole("radio", { name: "Off" }).click();
+  await expect(page.getByTestId("sounds-volume")).toBeDisabled();
 });
 
 test("off: a send, a reply, an approval and an error make no AudioContext", async ({ page }) => {

@@ -12,7 +12,7 @@ import { getStore, notifyEnabled, notifyErrorsEnabled, selectUnlisted, setNotify
 import { addAllToList, addToList } from "../addbot/bots";
 import { listable } from "../addbot/list";
 import { openExternal } from "../lib/openExternal";
-import { appSounds, setSoundsEnabled, soundsEnabled } from "../lib/sounds";
+import { appSounds, setSoundsEnabled, setSoundsVolume, soundsEnabled, soundsVolume } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import { Avatar, GridIcon, ModelIcon, SourceIcon } from "../ui";
 import { Seg } from "../chat/model/Seg";
@@ -28,6 +28,7 @@ import { gateShell } from "../app/BridgeGate";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
 import { cpuWarn, setCpuWarn } from "../lib/cpu";
+import { setHoverCards, useHoverCards } from "../sidebar/hoverCards";
 import { getAutostart, setAutostart } from "../lib/autostart";
 import { Toggle } from "../pages/kit";
 import { awakeEnabled, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
@@ -612,8 +613,41 @@ function NotifyErrorsSeg() {
 
 function SoundsSeg() {
   const [on, setOn] = useState(soundsEnabled());
+  const [vol, setVol] = useState(soundsVolume());
+  // the slider saves as it moves (React's onChange is the input event); the preview plays when it is let go: the
+  // native change event, which a range fires on release (and per key step), not while dragging
+  const range = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const el = range.current;
+    if (!el) return;
+    const preview = () => void appSounds().preview();
+    el.addEventListener("change", preview);
+    return () => el.removeEventListener("change", preview);
+  }, []);
   return (
     <span className="st-pair">
+      <input
+        ref={range}
+        type="range"
+        className="st-range"
+        min={0}
+        max={100}
+        step={5}
+        value={vol}
+        disabled={!on}
+        aria-label={t("sounds.volume")}
+        aria-valuetext={`${vol}%`}
+        title={`${t("sounds.volume")} ${vol}%`}
+        onChange={(e) => {
+          const v = Number(e.currentTarget.value);
+          setVol(v);
+          setSoundsVolume(v);
+        }}
+        data-testid="sounds-volume"
+      />
+      <span className="st-range-n" aria-hidden="true" data-testid="sounds-volume-n">
+        {vol}%
+      </span>
       <button type="button" className="st-btn" disabled={!on} onClick={() => appSounds().preview()} data-testid="sounds-play">
         {t("sounds.play")}
       </button>
@@ -667,6 +701,12 @@ function CpuWarnToggle() {
       testId="set-cpu-warn"
     />
   );
+}
+
+/** Settings › General › Sidebar: the sidebar's details cards open on hover (default) or only on a click. */
+function HoverCardsToggle() {
+  const on = useHoverCards();
+  return <Toggle on={on} label={t("set.hoverCards")} onChange={setHoverCards} testId="set-hover-cards" />;
 }
 
 function TasksBarToggle() {
@@ -812,6 +852,9 @@ function GeneralPage() {
       <div className="st-grp">
         <Row title={t("tasks.barSetting")} hint={t("tasks.barSettingHint")}>
           <TasksBarToggle />
+        </Row>
+        <Row title={t("set.hoverCards")} hint={t("set.hoverCardsHint")}>
+          <HoverCardsToggle />
         </Row>
       </div>
       <div className="st-gh">{t("set.system")}</div>

@@ -1,6 +1,7 @@
 // Four short sounds, synthesized with Web Audio (no audio files): a tick when you send, a two-note pop when a
 // chat finishes out of sight, a rising chime when an approval or question arrives, and one low note when a turn
-// ends with an error. Settings › General turns them off; while off, no AudioContext is made or resumed.
+// ends with an error. Settings › General turns them off; while off, no AudioContext is made or resumed. Its volume
+// slider scales every tone's peak: 100% is the loudness below (the -18 dBFS ceiling), never louder.
 import type { BridgeEvent } from "./protocol";
 
 export type Sound = "send" | "pop" | "chime" | "error";
@@ -46,8 +47,10 @@ const START_MS = 100;
 
 export type AudioLike = Pick<AudioContext, "state" | "currentTime" | "destination" | "createOscillator" | "createGain" | "resume">;
 
-/** Schedule `tones` on `ctx`, starting now. */
-export function play(tones: Tone[], ctx: AudioLike): void {
+/** Schedule `tones` on `ctx`, starting now, each peak scaled by `volume` (0-1; 1 is the recipe's own level). */
+export function play(tones: Tone[], ctx: AudioLike, volume = 1): void {
+  const scale = Math.min(1, Math.max(0, volume));
+  if (scale <= 0) return;
   const t0 = ctx.currentTime + 0.005;
   for (const n of tones) {
     const start = t0 + n.at / 1000;
@@ -57,7 +60,8 @@ export function play(tones: Tone[], ctx: AudioLike): void {
     osc.type = n.wave;
     osc.frequency.setValueAtTime(n.freq, start);
     amp.gain.setValueAtTime(FLOOR, start);
-    amp.gain.linearRampToValueAtTime(n.gain, start + n.attack / 1000);
+    // never below the floor the envelope starts and ends at: an exponential ramp needs a positive peak
+    amp.gain.linearRampToValueAtTime(Math.max(FLOOR, n.gain * scale), start + n.attack / 1000);
     amp.gain.exponentialRampToValueAtTime(FLOOR, end);
     osc.connect(amp);
     amp.connect(ctx.destination);
@@ -86,6 +90,8 @@ export function soundFor(
 export interface SoundDeps {
   now: () => number;
   enabled: () => boolean;
+  /** The volume, 0-1 (Settings › General); 1 when not given. */
+  volume?: () => number;
   /** Make the AudioContext (called once, on the first sound that plays). */
   audio: () => AudioLike | null;
   /** Run `fn` once on the person's next click or key. */
@@ -140,20 +146,25 @@ export class SoundBoard {
     return this.sound("chime", this.deps.now());
   }
 
+  private volume(): number {
+    return this.deps.volume?.() ?? 1;
+  }
+
   private sound(s: Sound, t: number): boolean {
-    if (!this.deps.enabled() || t - this.last < GAP_MS) return false;
+    // at 0% nothing plays and no AudioContext is made, as when switched off
+    if (!this.deps.enabled() || this.volume() <= 0 || t - this.last < GAP_MS) return false;
     const ctx = (this.ctx ??= this.deps.audio());
     if (!ctx) return false;
     this.last = t;
     if (ctx.state === "running") {
-      play(RECIPES[s], ctx);
+      play(RECIPES[s], ctx, this.volume());
       return true;
     }
     // A context made a moment ago may still be starting: play if it starts at once. One the browser holds until
     // a gesture is resumed on the next one, and this sound is dropped, never queued.
     ctx.resume().then(
       () => {
-        if (this.deps.now() - t < START_MS && this.deps.enabled()) play(RECIPES[s], ctx);
+        if (this.deps.now() - t < START_MS && this.deps.enabled()) play(RECIPES[s], ctx, this.volume());
       },
       () => undefined,
     );
@@ -182,6 +193,28 @@ export function soundsEnabled(): boolean {
 export function setSoundsEnabled(on: boolean): void {
   try {
     localStorage.setItem("omher.sounds", on ? "on" : "off");
+  } catch {
+    /* no storage */
+  }
+}
+
+const VOLUME_KEY = "omher.sounds.volume";
+
+/** The sounds' volume in whole percent, 0-100 (Settings › General). 100 unless set; saved on this computer. */
+export function soundsVolume(): number {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(VOLUME_KEY);
+    const n = raw === null || raw.trim() === "" ? NaN : Number(raw);
+    return Number.isFinite(n) ? Math.round(Math.min(100, Math.max(0, n))) : 100;
+  } catch {
+    return 100;
+  }
+}
+
+export function setSoundsVolume(percent: number): void {
+  const n = Number.isFinite(percent) ? Math.round(Math.min(100, Math.max(0, percent))) : 100;
+  try {
+    localStorage.setItem(VOLUME_KEY, String(n));
   } catch {
     /* no storage */
   }
@@ -220,7 +253,13 @@ let board: SoundBoard | null = null;
 /** The app's one board; the first call starts watching for typing. */
 export function appSounds(): SoundBoard {
   if (board) return board;
-  const b = new SoundBoard({ now: Date.now, enabled: soundsEnabled, audio: browserAudio, onGesture: onNextGesture });
+  const b = new SoundBoard({
+    now: Date.now,
+    enabled: soundsEnabled,
+    volume: () => soundsVolume() / 100,
+    audio: browserAudio,
+    onGesture: onNextGesture,
+  });
   if (typeof document !== "undefined") document.addEventListener("keydown", (e) => typedKey(e) && b.typed(), true);
   return (board = b);
 }
