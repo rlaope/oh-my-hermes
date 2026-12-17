@@ -3571,6 +3571,7 @@ export function runNodeView(record) {
         state: safeText(attempt.state) || 'open',
         started: stamp(attempt.started),
         ended: stamp(attempt.ended),
+        workspace: sanitizeText(attempt.workspace).slice(0, 1024),
         summary: sanitizeText(attempt.summary).slice(0, SUMMARY_CHARS),
         parked: parkView(attempt.parked)
       }
@@ -7764,6 +7765,7 @@ function RunNode({ entry, view, lane, dag, onPick, onClose, stale }) {
               span('omh-pane-page-att-n', `#${attempt.n}`, 'n'),
               span(`omh-pane-page-att-state ${toneClass(ATTEMPT_TONES[attempt.state] || '')}`, attempt.state === 'open' ? t('pgAttemptOpen') : stateWord(attempt.state), 'state'),
               span('omh-pane-page-att-when', attemptSpan(attempt), 'when'),
+              attempt.workspace ? div('omh-pane-page-att-text', attempt.workspace, 'workspace') : null,
               attempt.summary ? div('omh-pane-page-att-text', attempt.summary, 'summary') : null,
               attempt.parked && (index || !view.parked) && parkLine(attempt.parked) ? div('omh-pane-page-att-text omh-pane-mono', parkLine(attempt.parked), 'park') : null
             ], `att-${attempt.n}`)

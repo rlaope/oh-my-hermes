@@ -1682,7 +1682,8 @@ class GoalVerdictTests(unittest.TestCase):
             handoff(home, "feat", "survey")
             done = call(action="settle", run="feat", node="survey", outcome="accepted")
         self.assertEqual((done["state"], done["verdict"], done["verdict_reasons"]), ("done", "unverified", ["no_producers"]))
-        self.assertIn("nothing was built for a verify node to check", done["say"])
+        self.assertIn("no declared producers or verification node", done["say"])
+        self.assertNotIn("No node wrote files", done["say"])
         self.assertNotIn("extend", done["say"])
 
     def test_the_graph_names_a_verdict_only_for_a_finished_run(self) -> None:

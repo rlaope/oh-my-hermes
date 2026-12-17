@@ -3882,6 +3882,7 @@ PAGE_DETAIL = {
             "c", "accepted", label="Write C", category="quick", model="openai/gpt-x", provider="openrouter",
             child_session="20261202_100500_child001", route="quick", route_why="head",
             attempts=[{"n": 1, "state": "accepted", "started": 1_000.0, "ended": 1_500.0,
+                       "workspace": "Workspace changed (writer unknown): outside.txt",
                        "summary": "opened https://github.com/acme/app/pull/42"}],
             handoff={"text": "Done.\n  the PR and docs\n", "truncated": False, "present": True},
             links=[
@@ -4129,7 +4130,9 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         # the model's own name, as the pane's rows write it; the provider has its own cell
         self.assertEqual(node["facts"], [["Role", "build"], ["Model", "gpt-x"], ["Provider", "openrouter"], ["Route", "quick · head"]])
         self.assertEqual(node["captions"], [["Attempts", "1"], ["Handoff"], ["Pull requests", "5"]])
-        self.assertEqual(node["attempts"], [["#1", "accepted", "1/1 00:16:40–1/1 00:25:00", "opened https://github.com/acme/app/pull/42"]])
+        self.assertEqual(node["attempts"], [["#1", "accepted", "1/1 00:16:40–1/1 00:25:00",
+                                            "Workspace changed (writer unknown): outside.txt",
+                                            "opened https://github.com/acme/app/pull/42"]])
         # the handoff is preformatted text, its lines and indentation as written
         self.assertEqual(node["handoff"], [{"type": "pre", "text": "Done.\n  the PR and docs\n"}])
         self.assertEqual(node["notes"], [])

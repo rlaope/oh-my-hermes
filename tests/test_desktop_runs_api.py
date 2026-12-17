@@ -176,9 +176,9 @@ class RunDetailTests(unittest.TestCase):
         self.assertEqual(parked["parked"], {"handle": "ci:run-2", "wake_at": now + 3600, "wake_asked": None,
                                             "parks_left": dag_run.MAX_PARKS - 2})
         self.assertEqual(parked["attempts"], [
-            {"n": 1, "state": "parked", "started": now, "ended": now, "summary": "",
+            {"n": 1, "state": "parked", "workspace": "Workspace unobserved (no_workspace).", "started": now, "ended": now, "summary": "",
              "parked": {"handle": "ci:run-1", "wake_at": now + 10, "wake_asked": now + 60}},
-            {"n": 2, "state": "parked", "started": now + 10, "ended": now + 10, "summary": "",
+            {"n": 2, "state": "parked", "workspace": "Workspace unobserved (no_workspace).", "started": now + 10, "ended": now + 10, "summary": "",
              "parked": {"handle": "ci:run-2", "wake_at": now + 3600, "wake_asked": None}},
         ])
         routed = nodes["c"]

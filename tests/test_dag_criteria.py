@@ -126,8 +126,9 @@ MAIN_API_CONTEXT_SHA = "5a7fb0437867817676a353739d84205c6e4b12f31f9c6b565532213b
 # Re-pinned after lifecycle `stage` on node rows (#3309); dropping `stage` alone reproduces the previous pins
 # c53744ae5ca1a204693922fbc67dc5eb8b44cc9eb6ae714ac10955ba4fd03d50 and
 # 23f7a0fbcc001ab6dc3968b0980e2ba0806fbf7aa85d0d136a3bdbff23237ec8.
-MAIN_RESULT_RUNNING_SHA = "472fc0ff143a56eb0cc647f0f5c2526421e512519b5cf1fc1fdba700bc1a6cea"
-MAIN_RESULT_DONE_SHA = "3463f825a3c37c54d9a727291fa8df4567c71f69ad3b4f8e7d4973e6c58d8e4f"
+# Re-pinned for workspace observation on attempted nodes, including legacy no_baseline rows (#3754).
+MAIN_RESULT_RUNNING_SHA = "b7eb77e5ba36fe42aaf6aa8aa849a1cbdf07f88a63a79625705203ba0bdb651e"
+MAIN_RESULT_DONE_SHA = "675d9637a63b0ef21c2384c9e62564e59d7479e576220daaa3e41eef8eb3a3f2"
 # Re-pinned after the record's lint gained `no_review_focus:api` (g62-dag) to cf1774f4..., and after lifecycle
 # `stage` on attempt records (#3309); dropping `stage` alone reproduces the previous pin
 # cf1774f43efa50d84dcfb661f99144934c38615efc51ee23406d340b04376c57.
@@ -1081,8 +1082,9 @@ def _settled_digest(home, settled: dict) -> str:
 # `stage` on attempts and node rows (#3309); dropping `stage` alone reproduces the previous pins
 # f5887e062eea59ae5b33aa1d890ce976608abc48d8e720987518696945400074 and
 # 48acf3751b456d69f27a299415f02279057d66ef7db1bb9b63c2ecae343f83f6.
-MAIN_NO_CRITERIA_FILE_SHA = "f351c2c2337a62c3c9097601cfacdfce46fedaf6292670e18488b9c07397fe43"
-MAIN_CRITERIA_SHELL_SHA = "42abc8cca0de4b4cfb5eeb714ee117a22f4f135f1f64756700913b31eb0d3c8a"
+# Re-pinned for the remote_backend observation in settle replies and records (#3754).
+MAIN_NO_CRITERIA_FILE_SHA = "a03f2255da3675df115925f47f3e21717cd6e3487a9b92e546751bf47f8618db"
+MAIN_CRITERIA_SHELL_SHA = "cb2261a847dcceff999ecd6189b22b362736ab06005e671d34a406ce758989dc"
 
 
 class ExistenceProbeTests(unittest.TestCase):
