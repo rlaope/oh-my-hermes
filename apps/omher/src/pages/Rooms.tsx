@@ -266,6 +266,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const [roomEpoch, setRoomEpoch] = useState(0);
 
   const timelineRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
   const lastScrollTop = useRef(0);
   const lastPull = useRef(0);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -296,6 +298,14 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     creating,
   });
   activeRef.current = { host: hostName, roomId: selectedId, creating };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // Bots already active in existing rooms count as primary alongside the sidebar roster so benchmark/sub-profiles stay hidden.
   const roomBotNames = useMemo(() => {
@@ -1041,9 +1051,25 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   };
 
   const copyText = useCallback((seq: number, text: string) => {
-    void navigator.clipboard?.writeText(text);
-    setCopiedSeq(seq);
-    window.setTimeout(() => setCopiedSeq((cur) => (cur === seq ? null : cur)), 1400);
+    let write: Promise<void> | undefined;
+    try {
+      write = navigator.clipboard?.writeText(text);
+    } catch {
+      return;
+    }
+    if (!write || typeof write.then !== "function") return;
+    void write.then(
+      () => {
+        if (!mountedRef.current) return;
+        setCopiedSeq(seq);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopiedSeq((cur) => (cur === seq ? null : cur));
+        }, 1400);
+      },
+      () => {},
+    );
   }, []);
 
   // The draft, live elapsed time and unrelated chat updates leave the settled transcript alone.
