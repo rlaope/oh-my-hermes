@@ -758,6 +758,17 @@ class LaunchMarkerTests(unittest.TestCase):
 
 
 class RelaunchModeTests(unittest.TestCase):
+    def test_installation_and_tui_boundary_document_the_relaunch_choices(self) -> None:
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        for name in ("INSTALLATION.md", "OMH-TUI-BOUNDARY.md"):
+            with self.subTest(name=name):
+                text = (docs / name).read_text(encoding="utf-8")
+                choices = [p for p in text.split("\n\n") if launch.RELAUNCH_MODE_ENV in p]
+                self.assertTrue(choices)
+                self.assertIn("`relaunch_on_update`", choices[0])
+                for mode in launch.RELAUNCH_MODES:
+                    self.assertIn(f"`{mode}`", choices[0])
+
     def test_auto_mode_waits_for_turn_and_draft_then_restarts_without_modal(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app, pointer, now = update_app(tmp, busy=True)

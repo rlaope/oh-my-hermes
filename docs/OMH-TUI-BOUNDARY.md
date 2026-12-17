@@ -801,7 +801,7 @@ file `omh` named in `OMH_TUI_SESSION_FILE`, in `omh`'s private 0700 launch
 directory (opened `O_NOFOLLOW`, mode 0600), holding the open session's id, the
 Hermes home it runs on and the ids of the sessions this launch had open
 before, which `omh` reads for its exit card and removes with the directory;
-the relaunch marker beside it, when the person picked a restart after an update;
+the relaunch marker beside it, when a confirmed or automatic update restart is due;
 and what OMH's own HUD reader
 and model-chain picker already write under the OMH home (the HUD fan-out cache
 and its lock, and the chains `/omh-model` saves); the models the person last
@@ -1002,17 +1002,24 @@ that link at most every 5 s (`src/tui/generation_watch.py`: one `readlink`; once
 it differs, also the update's state file; no network call, nothing written). A
 move counts only once that file names the generation active: the pointer moves
 before the update has finished, and a failed update moves it back and deletes
-that generation. Then the info line says `restart to update`, and a TUI `omh`
-launched asks once, in the slot, with Not now first, and only when a restart
-could go at once. The same check holds the question and a Restart already
-picked: a running turn, one about to start (the TUI's own `continue`, Hermes'
+that generation. Then the info line says `restart to update`.
+
+For a TUI launched by `omh`, a valid `OMH_TUI_RELAUNCH_MODE` overrides
+`relaunch_on_update` in `<omh_home>/tui/theme.json`. If neither is valid,
+`prompt` is the default. It asks once per update, with Not now first.
+`auto` skips the question and requests the same restart. With `never`, the
+launcher supplies no relaunch marker path and the TUI shows only the hint.
+
+The question and both kinds of restart wait for the same conditions to clear.
+These include a running turn, one about to start (the TUI's own `continue`, Hermes'
 queued redirect), a `/compress`, a session switch, what the session waits on
 between turns (background processes that wake it, delegated children), a `!`
 line or a slash command still out, Hermes' gateway restarting, another open
 question, an open pager or picker, and what the person typed or queued. A `/bg`
-or `/btw` answer still out does not hold it, since a task may never answer: the
-question and the farewell say that answer will not show. A pointer that moves
-back closes the question, or cancels a Restart still waiting, and says so.
+or `/btw` answer still out does not delay a restart. The farewell and, in
+`prompt` mode, the question warn that the answer will not appear after restart.
+If the pointer moves back, the TUI closes the question or cancels a pending
+restart and says so.
 
 The TUI restarts nothing itself. It creates the marker `omh` named
 (`RELAUNCH_FILE_ENV`, in `omh`'s private launch directory, opened `O_NOFOLLOW`,
