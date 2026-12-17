@@ -282,14 +282,14 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "output, time, and environment."
     ),
     "src/quality/opencode_skill_probe.py": (
-        "only `omh quality-evidence agent-skills --probe-opencode` for repo scope; "
-        "the sole host argv is opencode debug skill in an isolated temporary project, "
+        "only `omh quality-evidence agent-skills` with --probe-opencode or --probe-codex for repo scope; "
+        "only opencode debug skill, codex --version or codex app-server --listen stdio:// in a disposable project, "
         "with a mandatory network-denied write fence, bounded output and timeout, "
-        "no credentials or input, and the owned process lifecycle below."
+        "no credentials, stdin only for initialize, initialized and skills/list, and the owned lifecycle below."
     ),
     "src/coding/local_diagnostic_process_owner.py": (
         "private lifecycle boundary for `omh coding fanout dispatch --diagnostics` and "
-        "`omh quality-evidence agent-skills --probe-opencode` only; starts the same closed "
+        "`omh quality-evidence agent-skills` (--probe-opencode or --probe-codex) only; starts the same closed "
         "provider argv suspended on Windows, binds it to a kill-on-close Job Object, then resumes it."
     ),
     "src/coding/final_review_worktree.py": (
@@ -811,7 +811,7 @@ class NoHiddenProcessSpawn(unittest.TestCase):
     check came to fire on nothing at all (#1637).
     """
 
-    def test_opencode_listing_and_owned_process_have_only_their_declared_callers(self) -> None:
+    def test_skill_listings_and_owned_process_have_only_their_declared_callers(self) -> None:
         owners = {
             "opencode_skill_probe": {"src/quality/agent_skills_discovery.py"},
             "local_diagnostic_process_owner": {

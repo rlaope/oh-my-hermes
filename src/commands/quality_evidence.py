@@ -387,7 +387,7 @@ def cmd_quality_evidence_agent_skills(args: argparse.Namespace) -> int:
     """Print the Agent Skills host evidence matrix: five stages per host and scope.
 
     OMH reads each host's scan path and compares it with the pack inventory.
-    Only --probe-opencode opts in to a local, isolated repo listing beyond
+    Each of --probe-codex and --probe-opencode opts in to a local, isolated repo listing beyond
     the usual host version checks. The payload is printed either way. See
     ``_agent_skills_evidence_exit_code``. A receipts file that fails
     validation is an error, never an empty matrix.
@@ -399,6 +399,8 @@ def cmd_quality_evidence_agent_skills(args: argparse.Namespace) -> int:
         load_evidence_receipts,
     )
 
+    if args.probe_codex and (args.receipts or args.scope == "user"):
+        raise OmhError("--probe-codex requires a live repo scan")
     if args.probe_opencode and (args.receipts or args.scope == "user"):
         raise OmhError("--probe-opencode requires a live repo scan")
     if args.receipts and (args.project_root or args.user_home):
@@ -410,11 +412,17 @@ def cmd_quality_evidence_agent_skills(args: argparse.Namespace) -> int:
                 stored_receipts=load_evidence_receipts(Path(args.receipts).expanduser()),
             )
         else:
+            scope = "repo" if args.probe_codex else args.scope
+            project = Path(args.project_root or ".").expanduser().resolve()
+            home = Path(args.user_home).expanduser().resolve() if args.user_home else None
+            if home is None:
+                home = project if args.probe_codex else Path.home().resolve()
             payload = build_agent_skills_evidence(
+                probe_codex=args.probe_codex,
                 probe_opencode=args.probe_opencode,
-                project_root=Path(args.project_root or ".").expanduser().resolve(),
-                user_home=Path(args.user_home).expanduser().resolve() if args.user_home else Path.home().resolve(),
-                scopes=(args.scope,) if args.scope else SCOPES,
+                project_root=project,
+                user_home=home,
+                scopes=(scope,) if scope else SCOPES,
             )
     except (OSError, RuntimeError, ValueError) as exc:
         raise OmhError(f"Agent Skills host evidence failed: {exc}") from exc
@@ -744,10 +752,14 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
             "For every Agent Skills host adapter and scope, read the host's scan path (repo scope under "
             "--project-root, user scope under --user-home) and compare its bytes with the pack inventory "
             "(agent-skills/.omh-agent-skills-manifest.json). By default the only host commands are "
-            "readiness version checks. --probe-opencode also checks discovery in an isolated project. "
+            "readiness version checks. --probe-codex and --probe-opencode check discovery in an isolated project. "
             "No host session or model call. Exit 3 for an unreadable scan path or a failed discovery "
             "probe. Not execution, review, CI, or merge evidence."
         ),
+    )
+    agent_skills.add_argument(
+        "--probe-codex", action="store_true",
+        help="List matching repo skill definitions via Codex app-server skills/list in a network-denied temporary project.",
     )
     agent_skills.add_argument(
         "--probe-opencode", action="store_true",
@@ -756,7 +768,10 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
             "network denied. Requires a working sandbox and a live repo scan."
         ),
     )
-    agent_skills.add_argument("--scope", choices=("repo", "user"), default=None, help="One scope only (default: both).")
+    agent_skills.add_argument(
+        "--scope", choices=("repo", "user"), default=None,
+        help="One scope only (default: both, repo only with --probe-codex).",
+    )
     agent_skills.add_argument(
         "--project-root",
         default=None,

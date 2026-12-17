@@ -40,13 +40,18 @@ check-then-use window remains under the per-user temp root.
   Job Object, and resumes only after ownership succeeds; clean evidence
   requires the Job Object to report zero active processes.
 - **Agent Skills repo discovery** (`omh quality-evidence agent-skills
-  --probe-opencode`): a maintainer may opt in to one local `opencode debug
-  skill` listing after a repo install matches the packaged inventory and
-  the existing readiness probe observes a version. Only generated skill
+  --probe-codex` or `--probe-opencode`) lets a maintainer request a local
+  listing after a repo install matches the inventory and the host version
+  is observed. opencode uses its readiness version check and `opencode debug
+  skill`. Codex runs both `codex --version` and `codex app-server --listen
+  stdio://` under the mandatory fence in separate temporary roots, using
+  the same system executable. Only the app-server receives stdin, limited
+  to `initialize`, `initialized` and `skills/list` for one disposable cwd.
+  No thread, turn or model request is allowed. Only generated skill
   definitions are staged in a disposable project. The inspected checkout,
   project settings, plugins, extra skills and real home are never passed as
   inputs to that listing. The child receives a fresh HOME and XDG directories,
-  no credential variables, no stdin and no network. The diagnostic analyzer
+  no credential variables and no network. The diagnostic analyzer
   fence is mandatory. Without it, the listing is held and never runs.
   `src/quality/opencode_skill_probe.py` uses the diagnostic process owner
   and bounded stdout drainer (30 seconds, 2 MiB, stderr discarded). Only
