@@ -293,6 +293,27 @@ class TruncateLeftTests(unittest.TestCase):
         self.assertLessEqual(cell_width(cut), 9)
         self.assertEqual(truncate_left("abc", 0), "")
 
+    def test_short_budget_never_splits_the_marker(self) -> None:
+        from omh.tui.width import cell_width, truncate_left
+
+        # A wide marker does not fit one cell, so nothing is returned rather than a two-cell glyph.
+        self.assertEqual(truncate_left("abcdef", 1, "界"), "")
+        self.assertEqual(truncate_left("abcdef", 2, "界"), "界")
+        # A combining accent stays with its base letter (the cluster comes back composed).
+        self.assertEqual(truncate_left("abcdef", 1, "e\u0301"), "\u00e9")
+        # A joined emoji stays whole when it fits and is dropped when it does not.
+        family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+        self.assertEqual(truncate_left("abcdef", cell_width(family), family), family)
+        self.assertEqual(truncate_left("abcdef", 1, family), "")
+
+    def test_zero_budget_fitting_text_and_default_marker(self) -> None:
+        from omh.tui.width import truncate_left
+
+        self.assertEqual(truncate_left("abcdef", 0, "界"), "")
+        self.assertEqual(truncate_left("abcdef", 6, "界"), "abcdef")
+        self.assertEqual(truncate_left("abcdef", 1), "…")
+        self.assertEqual(truncate_left("/a/b/c/hello.py", 10), "…/hello.py")
+
 
 if __name__ == "__main__":
     unittest.main()
