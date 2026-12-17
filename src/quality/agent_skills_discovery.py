@@ -735,7 +735,7 @@ def _parse_codex_skill_list(
     try:
         replies = [
             json.loads(line.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant)
-            for line in stdout.splitlines()
+            for line in stdout[:-1].split(b"\n")
         ]
     except (ValueError, RecursionError):
         return invalid

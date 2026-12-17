@@ -791,6 +791,7 @@ class CodexDiscoveryTests(Roots):
             self.assertEqual(DISCOVERED_REASONS[parse(self.encode(frames))], "hold")
         for data in (
             b"\xff", b"[]", b"[" * 3000, self.encode(good[::-1]), self.encode(good[1:]),
+            self.encode(good + [{"id": 3, "result": {}}]).replace(b"\n", b"\r", 1),
             self.encode(good + good), self.encode(good).replace(b'"id": 1', b'"id": true'),
             self.encode(good).replace(b'"id": 2', b'"id": 0, "id": 2'),
             self.encode(good).replace(b'"userAgent"', b'"invalid": NaN, "userAgent"'),
