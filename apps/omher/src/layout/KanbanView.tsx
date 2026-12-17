@@ -9,6 +9,7 @@ import type { ThreadStatus } from "../threads/status";
 import { shortTime } from "../app/time";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { plain } from "../sidebar/BotRow";
+import { resolveRoomBot } from "../sidebar/RoomsSection";
 import { Avatar } from "../ui";
 import { t, type Key } from "../i18n";
 import type { KanbanColumn, LayoutConfig } from "./layoutConfig";
@@ -197,12 +198,14 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
           : status === "done"
             ? t("rooms.statusReady")
             : t("rooms.statusWorking");
-      // the room's members are part of what the person can look for: a profile or a member's display name
-      const memberFields = members.flatMap((m) => {
-        const bot = s.bots.find((b) => b.name === m || b.display_name.toLowerCase() === m.toLowerCase());
-        return bot ? [m, bot.name, bot.display_name] : [m];
-      });
-      if (needle && !matchesSearch(needle, roomTitle, subtitle, ...memberFields)) continue;
+      if (needle && !matchesSearch(needle, roomTitle, subtitle)) {
+        const memberMatch = members.some((member) => {
+          const profile = resolveRoomBot(member, s.bots);
+          const bot = s.bots.find((b) => b.name === profile);
+          return matchesSearch(needle, member, profile, bot?.display_name);
+        });
+        if (!memberMatch) continue;
+      }
       const col = statusToColumn(status);
       out[col].push({
         kind: "room",

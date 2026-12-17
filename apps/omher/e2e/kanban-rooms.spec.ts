@@ -76,25 +76,6 @@ test.beforeEach(async () => {
   });
 });
 
-test("board search finds rooms by their member names", async ({ page }) => {
-  await openKanban(page);
-  const work = page.getByTestId("kanban-card-room:room-work");
-  await expect(work).toBeVisible();
-  const search = page.getByTestId("kanban-search");
-  // every seeded room has kami and friren: searching a member keeps all of them
-  await search.fill("fRIrEn");
-  await expect(work).toBeVisible();
-  await expect(page.getByTestId("kanban-card-room:room-need")).toBeVisible();
-  await expect(page.getByTestId("kanban-card-room:room-idle")).toBeVisible();
-  // a title query still narrows to the matching room
-  await search.fill("triage");
-  await expect(work).toBeVisible();
-  await expect(page.getByTestId("kanban-card-room:room-need")).toHaveCount(0);
-  // a query matching neither room nor member hides the room cards
-  await search.fill("not-a-member");
-  await expect(page.getByTestId("kanban-card-room:room-work")).toHaveCount(0);
-});
-
 test("room cards follow the room's own state and clicking one opens that room", async ({ page }) => {
   await openKanban(page);
 
@@ -204,3 +185,41 @@ for (const approval of [true, false]) {
     });
   }
 }
+
+test("board search finds rooms by member profiles and display names", async ({ page }) => {
+  // The default profile is called Hermes. The OMH TUI display name belongs to omh-tui.
+  await mock("mock.roomSeed", {
+    room_id: "room-aliases",
+    name: "Weekly Sync",
+    members: ["DEFAULT", "OMH TUI"],
+    driver_status: "idle",
+    updated_at: NOW - 180,
+  });
+  await openKanban(page);
+  const work = page.getByTestId("kanban-card-room:room-work");
+  const aliases = page.getByTestId("kanban-card-room:room-aliases");
+  const search = page.getByTestId("kanban-search");
+  await expect(work).toBeVisible();
+  await expect(aliases).toBeVisible();
+
+  await search.fill("fRIrEn");
+  await expect(work).toBeVisible();
+  await expect(page.getByTestId("kanban-card-room:room-need")).toBeVisible();
+  await expect(page.getByTestId("kanban-card-room:room-idle")).toBeVisible();
+  await expect(aliases).toHaveCount(0);
+
+  await search.fill("hErMeS");
+  await expect(aliases).toBeVisible();
+  await expect(work).toHaveCount(0);
+
+  await search.fill("triage");
+  await expect(work).toBeVisible();
+  await expect(page.getByTestId("kanban-card-room:room-need")).toHaveCount(0);
+  await expect(aliases).toHaveCount(0);
+
+  await search.fill("omh-tui");
+  await expect(aliases).toBeVisible();
+  await search.fill("not-a-member");
+  await expect(aliases).toHaveCount(0);
+  await expect(work).toHaveCount(0);
+});
