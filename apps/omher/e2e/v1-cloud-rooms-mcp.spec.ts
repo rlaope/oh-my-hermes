@@ -505,3 +505,208 @@ test("1C: Unified live MCP management shows live badges, probes tools with safet
   await page.getByTestId("apps-mcp-reload").click();
   await expect(page.getByTestId("apps-mcp-note")).toContainText("2");
 });
+
+test("1B-copy: Rooms copy checkmark appears only after clipboard write succeeds", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (err) => pageErrors.push(String(err)));
+  await page.addInitScript(() => {
+    const rejections: string[] = [];
+    (window as unknown as { __unhandledRejections: string[] }).__unhandledRejections = rejections;
+    window.addEventListener("unhandledrejection", (event) => {
+      rejections.push(String(event.reason));
+    });
+  });
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const msg1Text = "First bot answer to copy";
+  const msg2Text = "Second bot answer to copy";
+  await mock("mock.roomSeed", {
+    room_id: "room-copy-feedback",
+    name: "Copy Feedback",
+    members: ["kami", "friren"],
+    events: [
+      {
+        seq: 1,
+        event_id: "ev-copy-1",
+        sender: "kami",
+        profile: "kami",
+        kind: "message.member",
+        text: msg1Text,
+        created_at: nowSec - 60,
+      },
+      {
+        seq: 2,
+        event_id: "ev-copy-2",
+        sender: "friren",
+        profile: "friren",
+        kind: "message.member",
+        text: msg2Text,
+        created_at: nowSec - 30,
+      },
+    ],
+  });
+
+  await page.goto("/");
+  await expect(page.getByTestId("side-room-room-copy-feedback")).toBeVisible();
+  await page.getByTestId("side-room-room-copy-feedback").click();
+
+  const row1 = page.getByTestId("room-msg-1");
+  const row2 = page.getByTestId("room-msg-2");
+  await expect(row1).toBeVisible();
+  await expect(row2).toBeVisible();
+
+  const copy1 = row1.locator('.rm-copy-btn[aria-label="Copy message"]');
+  const copy2 = row2.locator('.rm-copy-btn[aria-label="Copy message"]');
+  const getUnhandled = () =>
+    page.evaluate(() => (window as unknown as { __unhandledRejections: string[] }).__unhandledRejections);
+
+  // 1. Unavailable navigator.clipboard (undefined)
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+  });
+  await row1.hover();
+  await copy1.click();
+  await expect(copy1).toHaveText("Copy");
+  await expect(copy1).toBeEnabled();
+  await expect(row1).toBeVisible();
+  expect(pageErrors).toEqual([]);
+  expect(await getUnhandled()).toEqual([]);
+
+  // 2. Rejected writeText
+  await page.evaluate(() => {
+    const state = { rejectCalls: 0 };
+    (window as unknown as { __clipReject: typeof state }).__clipReject = state;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () => {
+          state.rejectCalls += 1;
+          return Promise.reject(new DOMException("denied", "NotAllowedError"));
+        },
+      },
+    });
+  });
+  await row1.hover();
+  await copy1.click();
+  await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+  expect(
+    await page.evaluate(() => (window as unknown as { __clipReject: { rejectCalls: number } }).__clipReject.rejectCalls),
+  ).toBe(1);
+  await expect(copy1).toHaveText("Copy");
+  await expect(copy1).toBeEnabled();
+  expect(pageErrors).toEqual([]);
+  expect(await getUnhandled()).toEqual([]);
+
+  // 3. Pending then resolved writeText
+  await page.evaluate(() => {
+    const state = {
+      written: [] as string[],
+      resolvePending: null as (() => void) | null,
+    };
+    (window as unknown as { __clipDeferred: typeof state }).__clipDeferred = state;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          state.written.push(text);
+          return new Promise<void>((resolve) => {
+            state.resolvePending = resolve;
+          });
+        },
+      },
+    });
+  });
+  await row1.hover();
+  await copy1.click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { __clipDeferred: { written: string[] } }).__clipDeferred.written),
+    )
+    .toEqual([msg1Text]);
+  await expect(copy1).toHaveText("Copy");
+  await page.evaluate(() =>
+    (window as unknown as { __clipDeferred: { resolvePending: (() => void) | null } }).__clipDeferred.resolvePending?.(),
+  );
+  await expect(copy1).toHaveText("✓");
+  await expect(copy2).toHaveText("Copy");
+  expect(
+    await page.evaluate(() => (window as unknown as { __clipDeferred: { written: string[] } }).__clipDeferred.written),
+  ).toEqual([msg1Text]);
+
+  // 4. Later successful attempt on message 2
+  await page.evaluate(() => {
+    const state = { written: [] as string[] };
+    (window as unknown as { __clipSuccess: typeof state }).__clipSuccess = state;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          state.written.push(text);
+          return Promise.resolve();
+        },
+      },
+    });
+  });
+  await row2.hover();
+  await copy2.click();
+  await expect(copy2).toHaveText("✓");
+  expect(
+    await page.evaluate(() => (window as unknown as { __clipSuccess: { written: string[] } }).__clipSuccess.written),
+  ).toEqual([msg2Text]);
+  expect(pageErrors).toEqual([]);
+  expect(await getUnhandled()).toEqual([]);
+});
+
+test("Rooms copy feedback belongs to the current room and latest attempt", async ({ page }) => {
+  for (const room of ["alpha", "beta"]) {
+    await mock("mock.roomSeed", {
+      room_id: room,
+      name: room,
+      events: [1, 2].map((seq) => ({
+        seq, event_id: `${room}-${seq}`, sender: "kami", profile: "kami", kind: "message.member", text: `${room} reply ${seq}`,
+      })),
+    });
+  }
+  await page.goto("/");
+  const writes = await page.evaluateHandle(() => {
+    const pending: (() => void)[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: () => new Promise<void>((resolve) => pending.push(resolve)) },
+    });
+    return pending;
+  });
+  const finish = (index: number) => writes.evaluate(async (pending, i) => {
+    pending[i]();
+    // Let the resolved promise and the following React paint settle before a negative assertion.
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  }, index);
+  const row = (seq: number) => page.getByTestId(`room-msg-${seq}`);
+  const copy = (seq: number) => row(seq).getByRole("button", { name: "Copy message" });
+  const open = async (room: string) => {
+    await page.getByTestId(`side-room-${room}`).click();
+    await expect(row(1)).toContainText(`${room} reply 1`);
+  };
+
+  await open("alpha");
+  await row(1).hover();
+  await copy(1).click();
+  await finish(0);
+  await expect(copy(1)).toHaveText("✓");
+  await open("beta");
+  await expect(copy(1)).toHaveText("Copy");
+  await row(1).hover();
+  await copy(1).click();
+  await open("alpha");
+  await finish(1);
+  await expect(copy(1)).toHaveText("Copy");
+
+  await row(1).hover();
+  await copy(1).click();
+  await row(2).hover();
+  await copy(2).click();
+  await finish(3);
+  await finish(2);
+  await expect(copy(1)).toHaveText("Copy");
+  await expect(copy(2)).toHaveText("✓");
+});

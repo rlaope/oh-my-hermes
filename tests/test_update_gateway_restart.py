@@ -434,6 +434,7 @@ class RelaunchTests(unittest.TestCase):
         hermes.write_text(
             f"#!{sys.executable}\nimport json, os, sys\n"
             f"open({str(root / 'env.json')!r}, 'w').write(json.dumps(os.environ.get({launch.RELAUNCH_FILE_ENV!r})))\n"
+            f"open({str(root / 'mode.json')!r}, 'w').write(json.dumps(os.environ.get({launch.RELAUNCH_MODE_ENV!r})))\n"
             f"{create}"
             f"open(os.environ[{launch.SESSION_FILE_ENV!r}], 'w').write(json.dumps("
             f"{{'session_id': 's-1', 'hermes_home': {str(root)!r}}}))\n"
@@ -486,6 +487,42 @@ class RelaunchTests(unittest.TestCase):
             root = Path(tmp)
             self.assertEqual(self.run_terminal(root, code=0, marker=False, installer=None), (0, []))
             self.assertIsNone(json.loads((root / "env.json").read_text()))
+
+    @unittest.skipIf(os.name == "nt", "fixture executable uses a POSIX shebang")
+    def test_never_relaunch_mode_omits_marker_even_on_installer_generation(self) -> None:
+        from omh import skin_pack
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {launch.RELAUNCH_MODE_ENV: "never"}):
+            root = Path(tmp)
+            self.assertEqual(
+                self.run_terminal(root, code=launch.RELAUNCH_EXIT, marker=False, installer=root / "omh-root"),
+                (launch.RELAUNCH_EXIT, []),
+            )
+            self.assertIsNone(json.loads((root / "env.json").read_text()))
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(launch.RELAUNCH_MODE_ENV, None)
+            root = Path(tmp)
+            skin_pack.write_relaunch_on_update_choice(root / "omh", "never")
+            self.assertEqual(self.run_terminal(root, code=0, marker=False, installer=root / "omh-root"), (0, []))
+            self.assertIsNone(json.loads((root / "env.json").read_text()))
+
+    @unittest.skipIf(os.name == "nt", "fixture executable uses a POSIX shebang")
+    def test_auto_relaunch_mode_sets_marker_and_preserves_env_across_relaunch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {launch.RELAUNCH_MODE_ENV: "auto"}):
+            root = Path(tmp)
+            code, relaunch = self.run_terminal(root, code=launch.RELAUNCH_EXIT, marker=True, installer=root / "omh-root")
+            self.assertEqual((code, relaunch), (launch.RELAUNCH_EXIT, [(root / "omh-root", launch.UPDATED_PLAIN)]))
+            self.assertTrue(json.loads((root / "env.json").read_text()).endswith("relaunch"))
+            self.assertEqual(json.loads((root / "mode.json").read_text()), "auto")
+            generation = root / "generations" / "old"
+            (generation / "venv").mkdir(parents=True)
+            with patch.object(bare_launch, "_nothing_said", return_value=False), \
+                    patch.object(bare_launch.subprocess, "Popen") as popen:
+                popen.return_value.wait.return_value = 0
+                self.assertEqual(bare_launch._relaunch_installed(bare_launch_args([]), generation, ("s-1", "/h", ())), 0)
+            (call,) = popen.call_args_list
+            self.assertEqual(call.kwargs["env"][launch.RELAUNCH_MODE_ENV], "auto")
+            self.assertEqual(call.kwargs["env"][launch.UPDATED_ENV], launch.UPDATED_PLAIN)
 
     def test_the_relaunch_resumes_the_session_on_the_current_generation_with_this_launchs_options(self) -> None:
         args = bare_launch_args(["--omh-home", "/o", "--hermes-home", "/h", "-p", "kami", "--continue"])

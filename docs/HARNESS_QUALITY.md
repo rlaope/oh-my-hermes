@@ -685,6 +685,25 @@ correlation and not a proven cause, the recovery action was not executed,
 and none of it is execution, review, CI, or merge evidence, or proof that a
 future run is fixed.
 
+## Run summary models
+
+`omh_run_summary` reads the calling session and its direct children. Its
+`tokens_used` comes from the session counters. The closing text lists
+auxiliary models, such as those used for compression or background review,
+separately because those calls do not contribute to the session counters.
+Per-turn routes such as voice chat count as main calls.
+
+In the JSON result, `models_used` keeps the distinct model names in order
+of first use. Read `model_usage` for each model's `session_id` and `role`
+(`main`, `auxiliary` or `unknown`). A model can appear in both roles.
+The list has one of three values for `models_used_scope`.
+
+- `all_observed` includes all roles recorded in the usage table.
+- `unknown` means a role could not be determined, for example on a store
+  without task labels, or that no models were found.
+- `session_bound` lists the session bindings when no model usage was
+  observed. In this case `model_usage` is empty.
+
 ## Cost Receipt
 
 Audience: people ask in chat; agents and operators read the tool payload or

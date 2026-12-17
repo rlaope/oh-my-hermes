@@ -266,6 +266,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const [roomEpoch, setRoomEpoch] = useState(0);
 
   const timelineRef = useRef<HTMLDivElement>(null);
+  const copyRef = useRef<symbol | null>(null);
+  const copyTimerRef = useRef<number | undefined>(undefined);
   const lastScrollTop = useRef(0);
   const lastPull = useRef(0);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -445,12 +447,15 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     });
   }, [hostName, selectedId, creating, loadRoomDetail]);
 
-  // Leaving the composer invalidates its batch even if we return to the same room before it finishes.
+  // Leaving the room invalidates pending actions even if we return before they finish.
   useLayoutEffect(() => {
+    setCopiedSeq(null);
     setStagedAtts([]);
     setUploading(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
     return () => {
+      copyRef.current = null;
+      window.clearTimeout(copyTimerRef.current);
       uploadRef.current = null;
       sendRef.current = null;
     };
@@ -1041,9 +1046,25 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   };
 
   const copyText = useCallback((seq: number, text: string) => {
-    void navigator.clipboard?.writeText(text);
-    setCopiedSeq(seq);
-    window.setTimeout(() => setCopiedSeq((cur) => (cur === seq ? null : cur)), 1400);
+    const request = Symbol();
+    copyRef.current = request;
+    window.clearTimeout(copyTimerRef.current);
+    setCopiedSeq(null);
+    let write: Promise<void> | undefined;
+    try {
+      write = navigator.clipboard?.writeText(text);
+    } catch {
+      return;
+    }
+    if (!write || typeof write.then !== "function") return;
+    void write.then(
+      () => {
+        if (copyRef.current !== request) return;
+        setCopiedSeq(seq);
+        copyTimerRef.current = window.setTimeout(() => setCopiedSeq(null), 1400);
+      },
+      () => {},
+    );
   }, []);
 
   // The draft, live elapsed time and unrelated chat updates leave the settled transcript alone.

@@ -30,7 +30,8 @@ def _build_state_db(home: Path, sessions: list[dict]) -> None:
         """
     )
     connection.execute(
-        "CREATE TABLE session_model_usage (session_id TEXT, model TEXT, first_seen REAL)"
+        "CREATE TABLE session_model_usage (session_id TEXT, model TEXT, first_seen REAL, "
+        "task TEXT DEFAULT '', cost_status TEXT)"
     )
     for row in sessions:
         connection.execute(
@@ -52,7 +53,7 @@ def _build_state_db(home: Path, sessions: list[dict]) -> None:
         )
         for index, model in enumerate(row.get("usage_models", [])):
             connection.execute(
-                "INSERT INTO session_model_usage VALUES (?, ?, ?)",
+                "INSERT INTO session_model_usage (session_id, model, first_seen) VALUES (?, ?, ?)",
                 (row["id"], model, (row.get("started_at") or 0.0) + index),
             )
     connection.commit()
@@ -141,6 +142,78 @@ class RunSummaryToolTest(unittest.TestCase):
         for language, text in expected.items():
             with self.subTest(language=language):
                 self.assertEqual(self._call(language=language)["summary_text"], text)
+
+    def test_roles_stay_with_each_session_without_changing_totals(self):
+        before = self._call()
+        parent, child = "20260819_100000_main01", "20260819_100200_child1"
+        with sqlite3.connect(self.home / "state.db") as db:
+            db.executemany("INSERT INTO session_model_usage VALUES (?, ?, ?, ?, ?)", [
+                (parent, "reviewer", 10, "background_review", None),
+                (parent, "reviewer", 11, "compression", None),
+                (child, "reviewer", 12, "", None),
+                (child, "compressor", 13, "compression", None),
+                (parent, "voice", 14, "voice_chat", None),
+                (child, "routed", 15, "new_route", "included"),
+                ("20260819_090000_other", "outside", 16, "compression", None),
+            ])
+        db.close()
+        result = self._call()
+        self.assertEqual(result["tokens_used"], before["tokens_used"])
+        self.assertEqual(result["breakdown"], before["breakdown"])
+        self.assertEqual(result["models_used_scope"], "all_observed")
+        self.assertEqual(result["models_used"],
+                         ["reviewer", "compressor", "voice", "routed", "gpt-5.6-sol", "glm-5.2-ultrafast"])
+        self.assertEqual([(r["session_id"], r["model"], r["role"]) for r in result["model_usage"]], [
+            (parent, "reviewer", "auxiliary"), (child, "reviewer", "main"),
+            (child, "compressor", "auxiliary"), (parent, "voice", "main"), (child, "routed", "main"),
+            (parent, "gpt-5.6-sol", "main"), (child, "glm-5.2-ultrafast", "main"),
+        ])
+        self.assertEqual(result["summary_text"].splitlines()[-2:], [
+            "Main models: reviewer, voice, routed, gpt-5.6-sol, glm-5.2-ultrafast",
+            "Auxiliary models: reviewer, compressor",
+        ])
+
+    def test_auxiliary_only_usage_never_supplies_a_main_model(self):
+        with sqlite3.connect(self.home / "state.db") as db:
+            db.execute("UPDATE session_model_usage SET task='compression', model='small'")
+        db.close()
+        for language, label in (("en", "Auxiliary models"), ("ko", "보조 모델"),
+                                ("ja", "補助モデル"), ("zh", "辅助模型")):
+            with self.subTest(language=language):
+                result = self._call(language=language)
+                self.assertEqual(result["summary_text"].splitlines()[2:], [f"{label}: small"])
+                self.assertEqual([row["role"] for row in result["model_usage"]], ["auxiliary", "auxiliary"])
+
+    def test_legacy_usage_keeps_the_models_but_marks_roles_unknown(self):
+        with sqlite3.connect(self.home / "state.db") as db:
+            db.execute("ALTER TABLE session_model_usage DROP COLUMN task")
+        db.close()
+        result = self._call(language="ko")
+        self.assertEqual(result["models_used_scope"], "unknown")
+        self.assertEqual([row["role"] for row in result["model_usage"]], ["unknown", "unknown"])
+        self.assertEqual(result["summary_text"].splitlines()[-1],
+                         "사용 모델(역할 미상): gpt-5.6-sol, glm-5.2-ultrafast")
+
+    def test_a_missing_task_value_is_not_the_empty_main_task(self):
+        with sqlite3.connect(self.home / "state.db") as db:
+            db.execute("ALTER TABLE session_model_usage DROP COLUMN cost_status")
+            db.execute("UPDATE session_model_usage SET task=NULL WHERE session_id='20260819_100200_child1'")
+        db.close()
+        result = self._call()
+        self.assertEqual(result["models_used_scope"], "unknown")
+        self.assertEqual(result["summary_text"].splitlines()[2:], [
+            "Main models: gpt-5.6-sol", "Models used (role unknown): glm-5.2-ultrafast",
+        ])
+
+    def test_session_bindings_are_not_observed_main_calls(self):
+        with sqlite3.connect(self.home / "state.db") as db:
+            db.execute("DROP TABLE session_model_usage")
+        db.close()
+        result = self._call()
+        self.assertEqual(result["models_used_scope"], "session_bound")
+        self.assertEqual(result["models_used"], ["gpt-5.6-sol", "glm-5.2-ultrafast"])
+        self.assertEqual(result["model_usage"], [])
+        self.assertIn("Session models (usage unknown):", result["summary_text"])
 
     def test_the_cache_line_shows_the_read_share_of_all_prompt_tokens(self):
         # Fixture: input 4,100,000 uncached (4,000,000 + 100,000) + 900,000 cache_read.

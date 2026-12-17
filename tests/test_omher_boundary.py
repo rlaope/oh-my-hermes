@@ -480,6 +480,8 @@ RULES = (
     "omher makes no LLM call itself, calls no provider's API and holds no API key. Every model call is Hermes'.",
     "Its one HTTP request is rule 54's, to the person's own Hermes gateway on this machine over loopback;",
     "and for voice through one HTTP request to that same gateway (rule 54).",
+    "When the gateway requests a method the bridge does not support, the bridge replies once on the same connection"
+    " with the original `id` and JSON-RPC error `-32601` (Method not found). Notifications without an `id` get no reply.",
     # rule 54: voice through Hermes' own audio routes on the bot's own gateway, loopback, a one-use ticket, no Origin
     "The bridge sends Hermes' own `POST /api/audio/transcribe` (`voice.transcribe`) and `POST"
     " /api/audio/speak` (`voice.speak`) (plus rule 99's four non-secret audio routes), and never `/api/audio/voice-config`,"
