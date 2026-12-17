@@ -22680,7 +22680,13 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="omher-bridge %(levelname)s %(message)s")
     root = Path(args.hermes_root) if args.hermes_root else DEFAULT_HERMES_ROOT
     ensure_hermes_on_path(root)
-    activated = activate_hermes_dependencies(root)
+    try:
+        activated = activate_hermes_dependencies(root)
+    except (OSError, RuntimeError, ImportError) as exc:
+        # The shell displays the last stderr line. Do not echo arbitrary exception text.
+        print(f"omher-bridge: Hermes dependency activation failed ({type(exc).__name__}) "
+              f"at {root}. Repair the Hermes installation and retry.", file=sys.stderr)
+        return 2
     missing = missing_bridge_dependencies()
     if missing:
         for line in bridge_dependency_error(missing, root, activated, sys.executable):
@@ -22707,7 +22713,7 @@ def activate_hermes_dependencies(root: Path) -> bool:
 
     A PM-managed install runs on its store Python, which owns no packages: the committed
     generation's site-packages must be selected before any third-party import (`websockets`,
-    `yaml`). Installs without PM (a plain venv) have no `pm` package and keep their own path.
+    `hermes_yaml` or `yaml`). Installs without PM (a plain venv) have no `pm` package and keep their own path.
     Returns True when Hermes' PM environment was activated, False when this Python has no `pm`
     to activate; `missing_bridge_dependencies` is the startup check that names what is absent.
     """
@@ -22719,46 +22725,37 @@ def activate_hermes_dependencies(root: Path) -> bool:
     return True
 
 
-# What the bridge imports from third-party packages once it runs: websockets' asyncio client and server (the
-# gateway connections and the loopback server) and yaml (Hermes profile configs).
-BRIDGE_IMPORTS = ("websockets.asyncio.client", "websockets.asyncio.server", "yaml")
-
-
 def missing_bridge_dependencies() -> list[str]:
-    """The top-level packages among BRIDGE_IMPORTS this interpreter cannot import, sorted; empty when the bridge
-    has everything it needs. Checked once in main() so a missing package is named at startup instead of surfacing
-    later as an ImportError inside the first gateway connection."""
-    missing: set[str] = set()
-    for module in BRIDGE_IMPORTS:
+    """Match the actual WebSocket and YAML imports used by the bridge after activation."""
+    missing = []
+    try:
+        importlib.import_module("websockets.asyncio.client")
+        importlib.import_module("websockets.asyncio.server")
+    except ImportError:
+        missing.append("websockets")
+    # Recent Hermes releases provide hermes_yaml on ruamel.yaml. Older ones use PyYAML.
+    try:
+        importlib.import_module("hermes_yaml")
+    except ImportError:
         try:
-            importlib.import_module(module)
+            importlib.import_module("yaml")
         except ImportError:
-            missing.add(module.split(".", 1)[0])
-    return sorted(missing)
+            missing.append("hermes_yaml or yaml")
+    return missing
 
 
 def bridge_dependency_error(missing: list[str], root: Path, activated: bool, interpreter: str) -> list[str]:
-    """stderr lines for `missing` packages: which interpreter cannot import them, whether Hermes' PM environment
-    was activated, and what to do. The last line stands on its own: the omher shell shows only the bridge's last
-    stderr line in its error (`the bridge exited before it was ready: <last>`)."""
+    """Keep the diagnosis and recovery on the last line, the one displayed by the desktop shell."""
     names = ", ".join(missing)
-    state = "activated" if activated else "failed"
-    root_ok = root.is_dir()
-    if not root_ok:
-        why = f"Hermes root is missing or not a directory (a dangling link after a Hermes update?): {root}"
-    elif activated:
-        why = "Hermes' PM environment was activated but did not provide them"
+    if not root.is_dir():
+        why = f"Hermes root missing: {root}"
+        action = "Repair the Hermes root and retry."
     else:
-        why = f"no pm.environments module was found under Hermes root {root} to activate its dependency environment"
-    where = f"root missing: {root}" if not root_ok else f"Hermes root: {root}"
-    action = "repair the Hermes root and retry" if not root_ok else "reinstall Hermes or install deps into that Python"
+        why = "PM activation completed" if activated else "using the interpreter environment without PM activation"
+        action = "Repair the Hermes installation or its Python environment and retry."
     return [
-        f"omher-bridge: this Python ({interpreter}) cannot import {names}",
-        f"  {where}",
-        f"  {why}",
-        f'  Reinstall Hermes, or install the missing packages into that Python: "{interpreter}" -m pip install {names}',
-        f"omher-bridge: missing Python modules: {names} (interpreter: {interpreter}, PM activation: {state}, "
-        f"{where}) - {action}",
+        f"omher-bridge: Hermes root: {root}",
+        f"omher-bridge: missing Python modules: {names} ({why}, Python: {interpreter}). {action}",
     ]
 
 

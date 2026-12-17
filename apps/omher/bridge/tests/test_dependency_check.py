@@ -25,12 +25,27 @@ class DependencyCheck(unittest.TestCase):
         def fake_import(name: str):
             if name == "websockets.asyncio.server":
                 raise ImportError("no websockets.asyncio.server")
-            if name == "yaml":
+            if name in ("yaml", "hermes_yaml"):
                 raise ImportError("No module named 'yaml'")
             return SimpleNamespace()
 
         with mock.patch.object(ob.importlib, "import_module", side_effect=fake_import):
-            self.assertEqual(ob.missing_bridge_dependencies(), ["websockets", "yaml"])
+            self.assertEqual(ob.missing_bridge_dependencies(), ["websockets", "hermes_yaml or yaml"])
+
+    def test_both_supported_yaml_environments_start_independently(self) -> None:
+        for present, absent in (("hermes_yaml", "yaml"), ("yaml", "hermes_yaml")):
+            with self.subTest(present=present), mock.patch.dict(sys.modules, {present: SimpleNamespace(), absent: None}):
+                self.assertEqual(ob.missing_bridge_dependencies(), [])
+
+    def test_broken_pm_stops_before_gateway_and_does_not_echo_exception_contents(self) -> None:
+        with mock.patch.object(ob, "activate_hermes_dependencies", side_effect=RuntimeError("private-value")), \
+                mock.patch.object(ob.asyncio, "run") as run, mock.patch("sys.stderr") as stderr:
+            self.assertEqual(ob.main(["--token", "token-value"]), 2)
+        run.assert_not_called()
+        printed = "".join(call.args[0] for call in stderr.write.call_args_list if call.args)
+        self.assertIn("dependency activation failed", printed)
+        self.assertNotIn("private-value", printed)
+        self.assertNotIn("token-value", printed)
 
     def test_activation_reports_false_without_a_pm_package(self) -> None:
         with mock.patch.dict(sys.modules, {"pm.environments": None}):
@@ -54,20 +69,19 @@ class DependencyCheck(unittest.TestCase):
         # the last line is what the omher shell puts in its error: it must stand on its own
         self.assertIn("missing Python modules: websockets", skipped[-1])
         self.assertIn(interpreter, skipped[-1])
-        self.assertIn("PM activation: failed", skipped[-1])
-        self.assertIn("reinstall Hermes or install deps into that Python", skipped[-1])
-        self.assertIn("no pm.environments module was found", "\n".join(skipped))
-        self.assertIn("PM activation: activated", activated[-1])
-        self.assertIn("activated but did not provide them", "\n".join(activated))
-        # a missing Hermes root (e.g. a dangling link after a Hermes update) is named as such
+        self.assertIn("without PM activation", skipped[-1])
+        self.assertIn("Repair the Hermes installation", skipped[-1])
+        self.assertNotIn("pip install", "\n".join(skipped))
+        self.assertIn("PM activation completed", activated[-1])
         self.assertIn("root missing:", dangling[-1])
-        self.assertIn("missing or not a directory", "\n".join(dangling))
+        self.assertIn("Repair the Hermes root", dangling[-1])
 
     def test_main_returns_2_and_prints_the_error_when_a_module_is_missing(self) -> None:
         err = mock.patch.object(ob, "missing_bridge_dependencies", return_value=["websockets"])
         act = mock.patch.object(ob, "activate_hermes_dependencies", return_value=False)
         run = mock.patch.object(ob.asyncio, "run")
-        with TemporaryDirectory() as tmp, err as missing, act as activated, run as asyncio_run,                 mock.patch("sys.stderr") as stderr:
+        with TemporaryDirectory() as tmp, err as missing, act as activated, run as asyncio_run, \
+                mock.patch("sys.stderr") as stderr:
             code = ob.main(["--token", "t", "--hermes-root", tmp])
         self.assertEqual(code, 2)
         missing.assert_called_once_with()
@@ -75,7 +89,7 @@ class DependencyCheck(unittest.TestCase):
         asyncio_run.assert_not_called()
         printed = "".join(call.args[0] for call in stderr.write.call_args_list if call.args)
         self.assertIn("missing Python modules: websockets", printed)
-        self.assertIn("PM activation: failed", printed)
+        self.assertIn("without PM activation", printed)
 
 
 if __name__ == "__main__":
