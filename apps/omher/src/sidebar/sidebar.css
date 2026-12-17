@@ -2570,7 +2570,8 @@ body.row-dragging .bot-w .bot-new {
   border: 0;
   background: transparent;
   border-radius: var(--r);
-  padding: 6px 26px 6px var(--side-x);
+  --room-menu-space: 26px;
+  padding: 6px var(--room-menu-space) 6px var(--side-x);
   display: flex;
   align-items: center;
   gap: 9px;
@@ -2695,6 +2696,7 @@ body.row-dragging .bot-w .bot-new {
   margin-left: -5px;
 }
 .side-room-meta {
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -2703,9 +2705,12 @@ body.row-dragging .bot-w .bot-new {
 .side-room-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: 6px;
   min-width: 0;
+}
+/* Let just the time share the menu gutter. The members below still stop before the button. */
+.side-room-row:not(.selecting) .side-room-head:has(.side-room-time) {
+  margin-right: calc(var(--side-x) - var(--room-menu-space));
 }
 .side-room-name {
   font-size: 12.5px;
@@ -2718,6 +2723,8 @@ body.row-dragging .bot-w .bot-new {
   min-width: 0;
 }
 .side-room-time {
+  min-width: 22px;
+  text-align: right;
   white-space: nowrap;
   color: var(--quiet);
   font-size: 11px;
@@ -2726,10 +2733,7 @@ body.row-dragging .bot-w .bot-new {
   flex: none;
   margin-left: auto;
 }
-/* hovering shows the room's ⋯ over the time slot, as a bot row swaps its time for ⋯ */
-.side-room-wrap:has(.side-room-more):hover .side-room-time,
-.side-room-wrap.menu-open .side-room-time,
-.side-room-wrap:has(.side-room-more:focus-visible) .side-room-time {
+.side-room-wrap:has(.side-room-more):is(:hover, :focus-within, .menu-open) .side-room-time {
   visibility: hidden;
 }
 .side-room-sub {

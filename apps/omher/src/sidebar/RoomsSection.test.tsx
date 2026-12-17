@@ -1,10 +1,10 @@
 // The sidebar's "Made elsewhere (N)" group (BOUNDARY rule 98) starts collapsed, but stands open while it holds the
 // selected room or a search is on, so neither hides behind a count; its toggle names the list it controls.
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialState, reduce, type AppState } from "../state/store";
 import type { Bot, OpMap } from "../lib/protocol";
-import { shortTime } from "../app/time";
+import * as clock from "../elsewhere/useNow";
 
 type Room = OpMap["rooms.list"]["result"]["rooms"][number];
 
@@ -75,15 +75,33 @@ describe("rooms made elsewhere", () => {
 });
 
 describe("room last activity time", () => {
-  it("shows the short time on the right of the row only when the room has an updated_at", () => {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const html = render("", null, [
-      room("r-now", "Fresh", "omher", nowSec - 30),
-      room("r-none", "No time", "omher"),
-    ]);
-    expect(html).toContain(`data-testid="side-room-time-r-now"`);
-    expect(html).toContain(`>${shortTime(nowSec - 30)}<`);
-    expect(html).not.toContain('data-testid="side-room-time-r-none"');
+  afterEach(() => vi.restoreAllMocks());
+
+  it("wakes once for the earliest visible expiry and uses local midnight after the first minute", () => {
+    const now = new Date(2026, 2, 7, 14, 20, 30).getTime();
+    const date = vi.spyOn(Date, "now").mockReturnValue(now);
+    const wake = vi.spyOn(clock, "useWakeAt");
+    const rows = [
+      room("new", "New", "omher", now / 1000 - 5),
+      room("older", "Older", "omher", now / 1000 - 30),
+      room("hidden", "Hidden", "elsewhere", now / 1000 - 57),
+    ];
+    expect(render("", null, rows)).toContain('data-testid="side-room-time-older">now<');
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect(wake).toHaveBeenLastCalledWith(now + 30_000);
+    date.mockReturnValue(now + 30_000);
+    expect(render("", null, rows)).toContain('data-testid="side-room-time-older">14:20<');
+    expect(wake).toHaveBeenLastCalledWith(now + 55_000);
+    date.mockReturnValue(now + 55_000);
+    render("", null, rows);
+    expect(wake).toHaveBeenLastCalledWith(new Date(2026, 2, 8).getTime());
+  });
+
+  it("omits missing and invalid times without scheduling a wake-up", () => {
+    const wake = vi.spyOn(clock, "useWakeAt");
+    const rows = [undefined, 0, -1, NaN, Infinity, Number.MAX_VALUE].map((ts, i) => room(String(i), "Ops", "omher", ts));
+    expect(render("", null, rows)).not.toContain("side-room-time");
+    expect(wake).toHaveBeenCalledWith(null);
   });
 });
 
