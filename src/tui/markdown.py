@@ -449,12 +449,17 @@ def split_table_row(line: str) -> list[str]:
     body = line.strip()
     if body.startswith("|"):
         body = body[1:]
-    if body.endswith("|"):
-        body = body[:-1]
-    if not body.strip():
-        return []
-    # `\|` is a literal pipe inside a cell, not a column edge
-    return [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", body)]
+    # Scan escapes in pairs so the final pipe follows the same rule as an interior one.
+    # An odd backslash escapes it, an even run leaves it as a column edge.
+    cells = []
+    start = 0
+    for token in re.finditer(r"\\.|[|]", body):
+        if token[0] == "|":
+            cells.append(body[start:token.start()].strip().replace("\\|", "|"))
+            start = token.end()
+    if start < len(body):
+        cells.append(body[start:].strip().replace("\\|", "|"))
+    return [] if cells == [""] else cells
 
 def opens_table(header_line: str, next_line: str) -> bool:
     """`header_line` opens a table: two or more columns, and `next_line` is a divider of as many."""

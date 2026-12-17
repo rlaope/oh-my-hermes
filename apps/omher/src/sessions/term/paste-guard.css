@@ -7,6 +7,9 @@
   transform: translateX(-50%);
   z-index: 7;
   width: min(460px, calc(100% - 24px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -28,20 +31,30 @@
 .tpaste-p {
   margin: 0;
   padding: 6px 8px;
-  max-height: 5.4em;
-  overflow: hidden;
+  min-height: 2.5em;
+  /* Six 18px lines and the vertical padding. Short panes can shrink this region and scroll it. */
+  max-height: calc(9em + 12px);
+  overflow: auto;
+  overscroll-behavior: contain;
   background: var(--raise);
   border-radius: var(--r-sm);
   font: 12px/1.5 var(--mono);
   color: var(--body);
-  white-space: pre;
-  text-overflow: ellipsis;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+  user-select: text;
 }
 .tpaste-m {
-  color: var(--muted);
+  align-self: flex-start;
+  color: var(--link);
+  min-height: 24px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .tpaste-r {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
   margin-top: 2px;
@@ -65,7 +78,9 @@
   font-weight: 600;
 }
 /* the confirm opens with Paste focused (Enter pastes): the ring says so, also when the paste came from the mouse */
-.tpaste-b:focus {
-  outline: 2px solid var(--accent);
+.tpaste-b:focus,
+.tpaste-m:focus-visible,
+.tpaste-p:focus-visible {
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }

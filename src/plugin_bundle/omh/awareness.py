@@ -5983,6 +5983,12 @@ def _awareness_route_hint_cached(
                 continue
             phrase_matches = _route_hint_phrase_matches(rule, routing_normalized)
             token_matches = [token for token in rule["tokens"] if token in tokens]
+            if rule["id"] == "scheduled_ops" and token_matches:
+                # A source basename alone says nothing about scheduling.
+                # Keep explicit phrases and any occurrence outside the path.
+                prose = re.sub(r"\b[\w-]+\.(?:[cm]?[jt]sx?|pyi?|rs|go|java|rb|php|swift|kt|cs|cpp|c|h)\b",
+                               "", routing_normalized)
+                token_matches = [token for token in token_matches if re.search(rf"\b{re.escape(token)}\b", prose)]
             if rule["id"] == "jit_learn" and jit_learn_match and not phrase_matches and not token_matches:
                 phrase_matches = ["guard:jit_learn"]
             if rule["id"] == "long_document_reading" and not phrase_matches and long_document_page_count_match:

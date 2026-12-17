@@ -2,15 +2,55 @@
 // once messages came in since the person scrolled up), and a one-line header with the person's last message while the
 // answer below it is read (that bubble scrolled off the top). Both sit in the scrolling column on 0-high sticky anchors,
 // so they take no room and never move the messages.
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { t } from "../../i18n";
-import type { TimelineItem } from "../../state/store";
+import type { MessageItem, TimelineItem } from "../../state/store";
 import { isMac } from "../../app/shortcuts";
 import { OWN_SLACK, ownTarget } from "./ownNav";
 import { lastItem } from "./answers";
 
 /** The kinds that count as a new message under the pill. */
-const counts = (it: TimelineItem) => it.kind === "user" || it.kind === "assistant";
+const counts = (it: TimelineItem): it is MessageItem => it.kind === "user" || it.kind === "assistant";
+
+/** Keep only the fields used to reconcile messages, never image data or work logs. */
+export function readingPosition(items: TimelineItem[]) {
+  return items.filter(counts).map(({ kind, id, ts, text, inputId, admissionKey }) =>
+    ({ kind, id, ts, text, inputId, admissionKey }));
+}
+
+/** Reserve known rows first. A provisional row acquiring a saved id is not a new message.
+ * An older bridge can have no keys, so consume each missing, otherwise identical row once. */
+export function newMessages(since: ReturnType<typeof readingPosition>, items: TimelineItem[]): number {
+  const seen = new Map<string, number>();
+  since.forEach((m, i) => {
+    seen.set(m.kind + ":" + m.id, i);
+    if (m.admissionKey) seen.set("admission:" + m.admissionKey, i);
+    if (m.inputId) seen.set("input:" + m.inputId, i);
+  });
+  const used = new Set<number>();
+  const pending: MessageItem[] = [];
+  for (const m of items) {
+    if (!counts(m)) continue;
+    const match = seen.get(m.kind + ":" + m.id)
+      ?? (m.admissionKey ? seen.get("admission:" + m.admissionKey) : undefined)
+      ?? (m.inputId ? seen.get("input:" + m.inputId) : undefined);
+    if (match === undefined || used.has(match)) pending.push(m);
+    else used.add(match);
+  }
+  if (!pending.length || used.size === since.length) return pending.length;
+  const fallback = new Map<string, number>();
+  const key = (m: Pick<MessageItem, "kind" | "ts" | "text">) => m.kind + ":" + m.ts + ":" + m.text;
+  since.forEach((m, i) => {
+    if (!used.has(i) && !m.inputId && !m.admissionKey) fallback.set(key(m), (fallback.get(key(m)) ?? 0) + 1);
+  });
+  let fresh = 0;
+  for (const m of pending) {
+    const n = fallback.get(key(m));
+    if (n) fallback.set(key(m), n - 1);
+    else fresh++;
+  }
+  return fresh;
+}
 
 const reduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const scrollBehavior = (): ScrollBehavior => (reduced() ? "auto" : "smooth");
@@ -42,7 +82,7 @@ export interface TimelineNav {
 export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: TimelineItem[], bot: string, pinned: { current: boolean }): TimelineNav {
   const [away, setAway] = useState(false);
   const [pin, setPin] = useState<{ id: string; text: string } | null>(null);
-  const [since, setSince] = useState<Set<string> | null>(null);
+  const [since, setSince] = useState<ReturnType<typeof readingPosition> | null>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
   // the latest own message, the only one the header carries
@@ -65,7 +105,8 @@ export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: Tim
   }, [ref, ownId, ownText]);
 
   const letGo = useCallback((off: boolean) => {
-    setSince((s) => (off ? (s ?? new Set(itemsRef.current.filter(counts).map((i) => i.id))) : null));
+    const current = itemsRef.current;
+    setSince((s) => (off ? (s ?? readingPosition(current)) : null));
   }, []);
 
   // the own message the last move went to, and when (ownNav.ts `current`)
@@ -118,6 +159,7 @@ export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: Tim
       ownAt.current = { id: row.dataset.item!, at: Date.now() };
       // the person moved away from the bottom: new messages must not pull the view back down meanwhile
       pinned.current = false;
+      letGo(true);
       row.scrollIntoView({ block: "center", behavior: scrollBehavior() });
       for (const other of el.querySelectorAll(".row-user.lit")) other.classList.remove("lit");
       // the keys go on working from here: the header's arrow that was pressed goes away once the message is in view
@@ -126,10 +168,10 @@ export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: Tim
       void row.offsetWidth;
       row.classList.add("lit");
     },
-    [ref, pinned],
+    [ref, pinned, letGo],
   );
 
-  const fresh = since ? items.filter((i) => counts(i) && !since.has(i.id)).length : 0;
+  const fresh = useMemo(() => since ? newMessages(since, items) : 0, [since, items]);
   return { away, fresh, pin, measure, letGo, jump, showPin, own: ownStep };
 }
 

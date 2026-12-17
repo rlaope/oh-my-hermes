@@ -1,4 +1,4 @@
-/* Activity line: one row per turn ("Working · 7m 12s" while it runs, the summary after), click for step details. */
+/* A bounded live trail gives way to one disclosure below the answer. */
 .act {
   position: relative;
   display: flex;
@@ -9,14 +9,13 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 26px;
+  min-height: 26px;
   max-width: 100%;
   align-self: flex-start;
-  padding: 0 4px 0 2px;
-  margin-left: -2px;
+  padding: 0 4px 0 0;
   border-radius: var(--r-sm);
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   text-align: left;
   min-width: 0;
 }
@@ -37,25 +36,49 @@
   font-size: 11px;
   flex: none;
 }
-.act-ic.done {
-  color: var(--ok);
-}
 .act-ic.interrupted,
 .act-ic.ended {
   color: var(--quiet);
   font-size: 8px;
 }
-.act-ic.error {
+.act-ic.error,
+.act-ic.warn {
   color: var(--danger);
   font-weight: 700;
 }
-/* a finished turn with failed steps: the needs amber "!", never the green check */
-.act-ic.warn {
-  color: var(--needs-text);
-  font-weight: 700;
-}
 .act-fail-n {
+  color: var(--danger);
+  font-weight: 500;
+}
+.act-jump,
+.act-raw-tog {
+  color: var(--muted);
+  font-size: 12px;
+  min-height: 24px;
+  border-radius: var(--r-sm);
+  padding: 2px 6px;
+}
+.act-jump:hover,
+.act-raw-tog:hover,
+.act-h:not(:disabled):hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.act-jump:focus-visible,
+.act-raw-tog:focus-visible,
+.act-step:focus-visible,
+.act-h:focus-visible {
+  outline: 2px solid var(--quiet);
+  outline-offset: 1px;
+}
+.act-jump {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.act-h:has(.act-ic.waiting) .act-live {
   color: var(--needs-text);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* the turn waits on the person: the sidebar row's amber dot in the spinner's place, still */
 .act-ic.waiting {
@@ -66,9 +89,77 @@
   background: var(--needs);
 }
 
-/* the live line stays short: that the bot works and for how long; the one moving mark is the face's ring */
+/* Use the same track for the last completed action, parallel workers and
+   the current line. The hairline ends at the centre of the current marker. */
+.act-recent,
+.act-agents {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  position: relative;
+  gap: 8px;
+  min-height: var(--act-trail-row);
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+.act-recent > svg { width: 15px; height: 15px; flex: none; }
+.act-recent > span,
+.act-agent-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.act-agents {
+  padding: 0 4px 0 0;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.act-agents:hover { background: var(--hover); color: var(--ink); }
+.act-agents:focus-visible { outline: 2px solid var(--quiet); outline-offset: 1px; }
+.act-marks { display: flex; flex: none; color: var(--link); }
+.act-marks svg + svg { margin-left: -2px; }
+.act-marks svg:nth-child(2) { color: var(--accent); }
+.act-marks svg:nth-child(3) { color: var(--ok-text); }
+.act-recent::after,
+.act-agents::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: calc(50% + 10px);
+  height: 9px;
+  border-left: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+.act-agents:last-child::after { display: none; }
+.act-recent + .act-head .act-h::before,
+.act-agents + .act-head .act-h::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin: 0 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted);
+}
+/* Only the letters change luminance. Selection, reduced motion, forced
+   colors and WebViews without text clipping retain plain text. */
+@keyframes act-sweep {
+  0% { background-position: 100% center; }
+  74%, 100% { background-position: 0% center; }
+}
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .act-scan {
+      background: linear-gradient(105deg, var(--muted) 37%, var(--ink) 50%, var(--muted) 63%) 100% center / 290% 100% no-repeat;
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: act-sweep 3.2s ease-in-out infinite;
+    }
+    .act-scan::selection { color: HighlightText; -webkit-text-fill-color: HighlightText; }
+  }
+}
 .act[data-state="live"] > .act-head > .act-h {
-  max-width: 340px;
+  max-width: min(100%, 480px);
 }
 .act-live {
   min-width: 0;
@@ -107,7 +198,6 @@
   color: var(--body);
   font-size: 12px;
   line-height: 16px;
-  pointer-events: none;
   visibility: hidden;
   opacity: 0;
   transition:
@@ -131,6 +221,7 @@
   font-size: 11px;
   color: var(--muted);
 }
+.act-now:hover,
 .act-head:has(.act-h:hover) ~ .act-now,
 .act-head:has(.act-h:focus-visible) ~ .act-now,
 .row-activity.live-line:has(> .ui-ring-w:hover) .act-now {
@@ -150,6 +241,7 @@
   white-space: normal;
   text-align: left;
   overflow-wrap: anywhere;
+  padding-block: 3px;
 }
 .act-el {
   color: var(--quiet);
@@ -165,20 +257,29 @@
   display: inline-flex;
   color: var(--quiet);
   flex: none;
-  transition: transform 0.2s;
+  transition: transform var(--dur-focus) var(--ease-snappy);
 }
-.act.open .act-chev {
+[aria-expanded="true"] > .act-chev {
   transform: rotate(90deg);
 }
 
-/* details: one row per step */
+/* Keep one visual spine. Nested commands have an inset, never an extra card. */
 .act-det {
   display: grid;
-  gap: 3px;
-  margin: 3px 0 2px 5px;
-  padding: 2px 0 2px 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 4px 0 6px 6px;
+  padding: 0 0 0 12px;
   border-left: 1px solid var(--line);
 }
+.act-tools {
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 20px;
+  padding-left: 26px;
+}
+.act-raw-tog { justify-self: start; }
+.act-det .card-line { padding-left: 4px; min-width: 0; }
 .act-step {
   display: flex;
   align-items: baseline;
@@ -187,9 +288,37 @@
   color: var(--muted);
   min-width: 0;
 }
-.act-step .k {
+.act .act-step {
+  min-height: 28px;
+  padding: 4px;
+  font-size: 13px;
+  line-height: 20px;
+  border-radius: var(--r-sm);
+  text-align: left;
+}
+.act-step > svg,
+.act-step > .act-chev,
+.act-failure {
   flex: none;
+  width: 14px;
+  height: 20px;
+  align-self: flex-start;
+  align-items: center;
+  justify-content: center;
+  color: var(--quiet);
+}
+.act-step > svg {
+  height: 14px;
+  margin-top: 3px;
+}
+.act-step .k {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--muted);
+}
+.act-step:has(.v) .k {
+  flex: none;
+  max-width: 42%;
 }
 .act-step .v {
   flex: 0 1 auto;
@@ -205,80 +334,112 @@
   font-family: inherit;
   font-size: 12px;
 }
+.act[data-state] .act-step code.v,
+.act .act-det code.act-raw {
+  font-size: 12px;
+  line-height: 19px;
+  color: var(--body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
 .act-step .s {
   margin-left: auto;
-  padding-left: 12px;
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--quiet);
   font-variant-numeric: tabular-nums;
 }
-.act-step.fail .k,
-.act-step.fail .v,
-.act-step.fail .s {
+.act-failure {
+  display: inline-flex;
   color: var(--danger);
+  font-weight: 700;
 }
-/* a failed step: a red edge over the details' line (rule 57 opens it to why); the first line of why sits right under
-   it, and under that whether the turn carried on */
-.act-step.fail {
-  margin-left: -15px;
-  padding-left: 13px;
+.act .act-step.fail {
+  margin-left: -13px;
+  padding-left: 15px;
   border-left: 2px solid var(--danger);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+.act .act-step.fail .k {
+  color: var(--body);
 }
 .act-why,
-.act-raw {
-  display: block;
-  min-width: 0;
-  padding-left: 12px;
-  font-family: var(--mono);
-  font-size: 11px;
-  line-height: 16px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.act-why {
-  color: var(--danger);
-}
-.act-raw {
-  color: var(--quiet);
-}
+.act-det code.act-raw,
 .act-rec {
   display: block;
-  padding-left: 12px;
-  font-size: 11px;
-  line-height: 16px;
+  padding-left: 26px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+  min-width: 0;
+}
+.act-why {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+.act-rec {
+  margin-bottom: 4px;
   color: var(--quiet);
 }
-.act-rec.unrecovered {
-  color: var(--needs-text);
-}
-/* a run of one tool's steps as one row; opened, its steps sit indented under it */
-.act-grp {
+.act-grp,
+.act .act-step[role="button"] {
   cursor: pointer;
 }
-.act-grp .act-chev {
-  align-self: center;
+.act-grp .k,
+.act .act-step[role="button"]:not(.fail) .k {
+  color: var(--body);
 }
-.act-grp.open .act-chev {
-  transform: rotate(90deg);
+.act-grp,
+.act .act-step:has(.act-file-cue) {
+  justify-self: start;
+  max-width: 100%;
+}
+.act-grp:hover,
+.act .act-step[role="button"]:hover {
+  background: var(--hover);
 }
 .act-grp-in {
   display: grid;
-  gap: 2px;
-  margin-left: 2px;
-  padding-left: 10px;
-  border-left: 1px dashed var(--line);
+  grid-template-columns: minmax(0, 1fr);
+  margin-left: 22px;
 }
-.act-raw-tog {
-  justify-self: start;
-  padding: 0;
+.act .act-grp-in .act-step {
+  min-height: 24px;
+  padding-block: 2px;
+}
+/* Keep the nested guide under the group's file icon, with names aligned
+   under its label. Long paths appear on request outside the clickable row. */
+.act-grp-in:has(.act-file) {
+  margin-left: 11px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.act-folder {
+  color: var(--quiet);
   font-size: 11px;
+}
+.act-file-cue {
+  display: inline-flex;
+  align-self: center;
   color: var(--quiet);
 }
-.act-raw-tog:hover {
-  color: var(--body);
+[aria-expanded="true"] > .act-file-cue {
+  transform: rotate(90deg);
 }
+@media (hover: hover) {
+  .act-step:not(:hover, :focus-visible, .open) > .act-file-cue { visibility: hidden; }
+}
+.act .act-det code.act-path {
+  color: var(--muted);
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.act .act-grp-in code.act-path { padding-left: 4px; }
+
 /* the step running now: the brand's breathing dot in front of it */
 .act-pulse {
   flex: none;
@@ -328,6 +489,11 @@
 .act-shot:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+.act .act-dag-open {
+  min-height: 24px;
+  max-width: 45%;
+  overflow-wrap: anywhere;
 }
 .act-step .act-ic {
   align-self: center;
@@ -747,7 +913,7 @@
   display: inline-flex;
   color: var(--quiet);
   flex: none;
-  transition: transform 0.2s;
+  transition: transform var(--dur-focus) var(--ease-snappy);
 }
 .sa-row.open .sa-top .sa-chev,
 .sa-edit.open .sa-chev {
@@ -945,14 +1111,11 @@
   border: 1px solid var(--line);
   border-radius: var(--r);
 }
-.act-tx.error {
-  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
-}
 .act-tx-h {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 22px;
+  min-height: 26px;
   padding: 0 2px 0 8px;
   font-size: 11px;
   color: var(--quiet);
@@ -961,6 +1124,7 @@
   color: var(--danger);
 }
 .act-tx-raw {
+  min-height: 24px;
   margin-left: auto;
   padding: 0 6px;
   border: 1px solid var(--line);
@@ -978,6 +1142,10 @@
   color: var(--ink);
   border-color: var(--line-strong);
   background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.act .act-tx-copy {
+  min-height: 24px;
+  min-width: 24px;
 }
 .act-tx-copy {
   opacity: 1;
@@ -1020,6 +1188,7 @@
   max-height: 320px;
 }
 .act-tx-more {
+  min-height: 24px;
   display: block;
   margin: -2px 0 4px 8px;
   padding: 0;

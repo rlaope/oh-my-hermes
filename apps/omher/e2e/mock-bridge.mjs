@@ -1828,6 +1828,12 @@ function nodeSessionOp(p) {
 }
 
 const OPS = {
+  "updates.component": ({ component, mode }) => ({
+    installed: component === "omh" ? "5.0.0" : "0.20.0",
+    available: mode === "inspect" ? null : component === "omh" ? "5.0.1" : "0.21.0",
+    source: component === "omh" ? "npm" : "source",
+    status: mode === "inspect" ? "unchecked" : "available",
+  }),
   hello: () => ({ bridge: "mock", version: "0.1.0", hermes: { home: "/mock/.hermes", version: "mock" } }),
   "bots.list": () => ({ bots: Object.values(bots).map(publicBot) }),
   "peers.probe": (p) => {

@@ -88,6 +88,15 @@ class CellWidthTests(unittest.TestCase):
 
 
 class ClusterTests(unittest.TestCase):
+    def test_only_join_pictographs_across_a_zero_width_joiner(self) -> None:
+        for before, after in (("가", "나"), ("a", "z"), ("가", "👩"), ("👩", "나")):
+            text = before + "\u200d" + after
+            self.assertEqual(clusters(text), [before + "\u200d", after])
+            self.assertEqual(cell_width(text), cell_width(before) + cell_width(after))
+        for text in ("👩🏽\u200d💻", "❤️\u200d🔥", FAMILY):
+            self.assertEqual(clusters(text), [text])
+            self.assertEqual(cell_width(text), 2)
+
     def test_clusters_keep_glyphs_whole(self) -> None:
         self.assertEqual(clusters(HANGUL_NFD), ["한", "글"])
         self.assertEqual(clusters(f"a{FAMILY}b"), ["a", FAMILY, "b"])

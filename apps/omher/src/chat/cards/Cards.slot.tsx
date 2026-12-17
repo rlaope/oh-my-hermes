@@ -6,15 +6,16 @@
 // in a field or composing) and Enter picks the focused choice or sends the text. The sidebar's Needs-you strip and ⌘J
 // scroll a card into view and focus it.
 import "./cards.css";
-import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
-import { approvalTitle, askOpen, useStore, type ApprovalItem, type AskExpiry, type ClarifyItem } from "../../state/store";
+import { approvalTitle, approvalTool, askOpen, terminalPreview, useStore, type ApprovalItem, type AskExpiry, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
 import { respond } from "./respond";
 import { choiceIndexForKey, parseChoice } from "./choices";
 import { riskOf } from "./risk";
 import { t, type Key } from "../../i18n";
+import { Popover } from "../../ui/Popover";
 import { Markdown } from "../parts/Markdown";
 import { koText } from "../parts/textLang";
 import { composing, holdImeEnter } from "../../lib/ime";
@@ -34,9 +35,7 @@ const EXPIRED_LABEL: Record<AskExpiry, Key> = {
   cancelled: "card.notAnswered",
 };
 
-/** Buttons in display order; only those the request offers are shown. All carry the same weight: the card
- *  never nudges toward allowing (a `rm -rf` must not have a bright "Allow" next to a faint "Deny"). Deny comes
- *  first so the left-most, first-tabbed answer is the safe one. `key` is its number while the card has focus. */
+/** Shortcuts are stable across layouts. A request can offer fewer choices. Never add a persistent grant. */
 const BUTTONS: { choice: ApprovalChoice; label: Key; key: string }[] = [
   { choice: "deny", label: "card.deny", key: "1" },
   { choice: "once", label: "card.allowOnce", key: "2" },
@@ -76,23 +75,31 @@ function useOpen(bot: string, item: ApprovalItem | ClarifyItem): boolean {
   return askOpen(items, item);
 }
 
+function Receipt({ choice, detail }: { choice: ApprovalChoice; detail: string }) {
+  return <Line icon={choice === "deny" ? "✕" : "✓"} text={t(ALLOW_LABEL[choice])} detail={detail} testid="card-line" />;
+}
+
 function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const s = useStore();
   const open = useOpen(bot, item);
   const [busy, setBusy] = useState<ApprovalChoice | null>(null);
+  const [more, setMore] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const panelId = useId();
   const [err, setErr] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useFocusRequest(bot, item.id, ref, open);
 
-  if (item.resolved) {
-    const denied = item.resolved === "deny";
-    return <Line icon={denied ? "✕" : "✓"} text={t(ALLOW_LABEL[item.resolved])} detail={item.command || item.title} testid="card-line" />;
-  }
-  if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={item.command || item.title} testid="card-line" />;
-  if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={item.command || item.title} testid="card-line" />;
+  const tool = approvalTool(item);
+  const receipt = tool ?? (item.command ? terminalPreview(item.command, 160) : item.title);
+  if (item.resolved) return <Receipt choice={item.resolved} detail={receipt} />;
+  if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={receipt} testid="card-line" />;
+  if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={receipt} testid="card-line" />;
 
   const pick = async (choice: ApprovalChoice) => {
     if (busy) return;
+    setMore(false);
     setBusy(choice);
     setErr(null);
     const e = await respond(bot, item.id, () => s.respondApproval(item.request_id, choice, bot));
@@ -101,7 +108,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   };
   const shown = BUTTONS.filter((b) => item.choices.includes(b.choice));
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || composing(e)) return;
     const b = shown.find((x) => x.key === e.key);
     if (!b) return;
     e.preventDefault();
@@ -109,59 +116,125 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   };
 
   const risks = riskOf(item.command || "");
-  // plan mode's end asks one thing in plain words: start on the plan below
-  // Hermes' own words in English: in another language the card says "Approval needed" (they stay in the tooltip)
-  const title = item.plan ? t("card.startPlan") : approvalTitle(item.title);
-  // that generic title says nothing of why: Hermes' own reason goes under it as one quiet line (not when they match)
-  const reason = !item.plan && item.title && item.title !== title && title === t("card.approvalNeeded") ? item.title : null;
+  // Only separate OMH's exact plugin attribution. A plugin description is prose,
+  // never a source for the command, even if it includes a shell snippet.
+  const description = item.title?.trim();
+  const source = tool && description?.match(/\r?\n(Asked by the OMH toolcall rule '[\w.:-]+'\.)$/u);
+  const title = item.plan ? t("card.startPlan")
+    : tool ? t("card.allowTool", { tool })
+    : item.command ? t("card.runCommand") : approvalTitle(description);
+  const generic = description === "Allow this command?" || (item.command && (description === "Run shell command" || description === "Run this command?"));
+  const reason = !item.plan && description && !generic && description !== title && description !== item.command ? description : null;
+  const session = shown.find((b) => b.choice === "session");
+  const inline = shown.filter((b) => b.choice !== "session");
+  // Keep the safe first tab stop for flagged commands, plans and CLI sessions.
+  const cautious = risks.length > 0 || item.plan || bot.startsWith("agent:");
+  if (!cautious) inline.reverse();
+  const button = (b: (typeof BUTTONS)[number]) => (
+    <button
+      key={b.choice}
+      type="button"
+      className="card-btn card-option"
+      data-choice={b.choice}
+      aria-keyshortcuts={b.key}
+      title={t(b.label) + " (" + b.key + ")"}
+      disabled={!!busy}
+      onClick={() => void pick(b.choice)}
+    >
+      {t(b.label)}
+    </button>
+  );
   return (
     <div
       ref={ref}
       tabIndex={-1}
-      className={`card${risks.length ? " risky" : ""}`}
+      className={`card card-approval${risks.length ? " risky" : ""}`}
       data-testid="card-approval"
       role="group"
       aria-label={title}
       aria-keyshortcuts={shown.map((b) => b.key).join(" ")}
       onKeyDown={onKey}
     >
-      <AskedBy who={item.subagent} />
-      <div className="card-title" lang={koText(title)} title={item.title && item.title !== title && !reason ? item.title : undefined}>
-        {title}
+      <div className="card-request">
+        <AskedBy who={item.subagent} />
+        <div className="card-title" lang={koText(title)} title={item.plan && item.title !== title ? item.title : undefined}>
+          {title}
+        </div>
+        {reason && (
+          <div className="card-reason" data-testid="card-reason" lang={koText(reason)}>
+            {source ? reason.slice(0, source.index) : reason}
+          </div>
+        )}
+        {risks.length > 0 && (
+          <div className="card-risk" data-testid="card-risk" role="note">
+            <span className="card-risk-ic" aria-hidden="true">!</span>
+            {risks.join(" · ")}
+          </div>
+        )}
+        {item.command && !tool && (
+          <div className="card-shell">
+            <span aria-hidden="true">›</span>
+            <pre className="card-cmd">{item.command}</pre>
+          </div>
+        )}
+        {item.plan && (
+          <div className="card-plan md" data-testid="card-plan">
+            <Markdown text={item.plan} />
+          </div>
+        )}
+        {item.cwd && (
+          <div className="card-cwd" title={t("card.inCwd", { cwd: item.cwd })} data-testid="card-cwd">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2.5 5h7l2 2.5h10V19h-19z" />
+            </svg>
+            {item.cwd}
+          </div>
+        )}
       </div>
-      {reason && (
-        <div className="card-reason" data-testid="card-reason" lang="en">
-          {reason}
-        </div>
-      )}
-      {risks.length > 0 && (
-        <div className="card-risk" data-testid="card-risk" role="note">
-          <span className="card-risk-ic" aria-hidden="true">!</span>
-          {risks.join(" · ")}
-        </div>
-      )}
-      {item.command && <pre className="card-cmd">{item.command}</pre>}
-      {/* plan mode's plan: the agent's markdown as an answer reads, whole, scrolling inside the card */}
-      {item.plan && (
-        <div className="card-plan md" data-testid="card-plan">
-          <Markdown text={item.plan} />
-        </div>
-      )}
-      {item.cwd && (
-        <div className="card-cwd" title={item.cwd} data-testid="card-cwd">
-          {t("card.inCwd", { cwd: item.cwd })}
-        </div>
-      )}
-      <div className="card-acts">
-        {shown.map((b) => (
-          <button key={b.choice} type="button" className={`card-btn soft ${b.choice}`} data-choice={b.choice} disabled={!!busy} onClick={() => void pick(b.choice)}>
-            {t(b.label)}
-          </button>
-        ))}
-        <span className="card-keys" aria-hidden="true">
-          {shown.map((b) => b.key).join(" · ")}
-        </span>
-        {err && <span className="card-err">{t("card.notSent", { error: err })}</span>}
+      <div className="card-options">
+        {inline.map(button)}
+        {(session || source) && (
+          <>
+            <button
+              ref={trigger}
+              type="button"
+              className="card-more"
+              aria-label={t("card.moreApproval")}
+              title={t("card.moreApproval")}
+              aria-expanded={more}
+              aria-controls={more ? panelId : undefined}
+              aria-haspopup="dialog"
+              disabled={!!busy}
+              onClick={() => setMore(!more)}
+            >
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+                <circle cx="3.5" cy="9" r="1.35" /><circle cx="9" cy="9" r="1.35" /><circle cx="14.5" cy="9" r="1.35" />
+              </svg>
+            </button>
+            <Popover
+              id={panelId}
+              open={more}
+              anchor={trigger}
+              initialFocus={panel}
+              width="min(232px, 100vw - 16px)"
+              label={t("card.moreApproval")}
+              className="approval-pop"
+              onClose={(why) => {
+                setMore(false);
+                if (why === "escape") trigger.current?.focus();
+              }}
+            >
+              <div ref={panel} tabIndex={-1} onBlur={(e) => {
+                // WebKit can blur to null before a pointer click on the option.
+                if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && e.relatedTarget !== trigger.current) setMore(false);
+              }}>
+                {session && button(session)}
+                {source && <div className="card-source">{source[1]}</div>}
+              </div>
+            </Popover>
+          </>
+        )}
+        {err && <span className="card-err" role="alert">{t("card.notSent", { error: err })}</span>}
       </div>
     </div>
   );
@@ -582,5 +655,9 @@ function Answered({ item }: { item: ClarifyItem }) {
 }
 
 export default function Cards({ bot, item }: SlotProps["cards"]) {
+  if (item.kind === "receipt") {
+    const tool = approvalTool(item);
+    return <Receipt choice={item.resolved} detail={tool ?? terminalPreview(item.command, 160)} />;
+  }
   return item.kind === "approval" ? <Approval bot={bot} item={item} /> : <Clarify bot={bot} item={item} />;
 }

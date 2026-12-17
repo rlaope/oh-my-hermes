@@ -9,7 +9,7 @@ import { Markdown } from "../chat/parts/Markdown";
 import { filesFromTransfer, useDropZone } from "../chat/parts/Attach";
 import "../chat/parts/attach.css";
 import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } from "../sidebar/RoomsSection";
-import { getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
+import { cancelRoomDraftRestore, getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
 import { errorLine } from "./kit";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
 import { RoomHistory } from "./RoomHistory";
@@ -254,7 +254,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const [creatingBusy, setCreatingBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [actionBusyKey, setActionBusyKey] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
   const [continuingId, setContinuingId] = useState<string | null>(null);
   const [copiedSeq, setCopiedSeq] = useState<number | null>(null);
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
@@ -802,6 +802,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       const res = await getStore().actions.roomsSend(targetHost, targetRoom, body, {
         ...(targetThread ? { threadId: targetThread } : {}),
         ...(atts.length > 0 ? { attachments: atts } : {}),
+        onRestore: () => {
+          if (sendRef.current !== request) return;
+          setStagedAtts(atts);
+          setReplyTarget(replySnapshot);
+        },
       });
       if (sendRef.current !== request) return;
       if (!res.accepted) throw new Error(t("botmsg.notSent"));
@@ -818,10 +823,6 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
         awaitingSinceRef.current = 0;
         setOptimisticText(null);
         setAwaitingStart(false);
-        if (getDraft(roomDraftKey(targetRoom)).trim() === body) {
-          setStagedAtts((current) => current.length ? current : atts);
-          setReplyTarget((current) => current ?? replySnapshot);
-        }
         setErr(errorLine(e, hostLabel));
       }
     } finally {
@@ -869,9 +870,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   }, [hostName, selectedId, continuingId, hostLabel, loadRoomDetail]);
 
   const resolvePendingApproval = async (pa: PendingAction, choice: "once" | "deny") => {
-    if (!hostName || !selectedId || !pa.request_id || actionBusyKey) return;
-    const key = `${pa.task_id}:${pa.request_id}`;
-    setActionBusyKey(key);
+    if (!hostName || !selectedId || !pa.request_id || actionBusy) return;
+    setActionBusy(true);
     setErr(null);
     try {
       await getStore().actions.roomsApprove(hostName, selectedId, {
@@ -885,14 +885,13 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     } catch (e) {
       setErr(errorLine(e, hostLabel));
     } finally {
-      setActionBusyKey(null);
+      setActionBusy(false);
     }
   };
 
   const resolvePendingTask = async (pa: PendingAction, verb: "retry" | "discard") => {
-    if (!hostName || !selectedId || actionBusyKey) return;
-    const key = `${pa.task_id}:${verb}`;
-    setActionBusyKey(key);
+    if (!hostName || !selectedId || actionBusy) return;
+    setActionBusy(true);
     setErr(null);
     try {
       const payload = {
@@ -910,12 +909,13 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     } catch (e) {
       setErr(errorLine(e, hostLabel));
     } finally {
-      setActionBusyKey(null);
+      setActionBusy(false);
     }
   };
 
   const onFilesPicked = async (files: FileList | File[] | null) => {
     if (!files || files.length === 0 || !hostName || !selectedId || creating || uploadRef.current) return;
+    cancelRoomDraftRestore(selectedId);
     const batch = Symbol();
     uploadRef.current = batch;
     setUploading(true);
@@ -973,9 +973,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     const handle = !user ? memberHandleMap.get(ev.profile || "") || memberHandleMap.get(ev.member_id || "") : undefined;
     const threadId = ev.thread_id && ev.thread_id !== "main" ? ev.thread_id : `t-${ev.seq}`;
     setReplyTarget({ seq: ev.seq, sender: ev.sender, handle, threadId });
-    if (handle) {
-      setMsgDraft((prev) => (prev.trim().startsWith(`@${handle}`) ? prev : `@${handle} ${prev}`));
-    }
+    // A reply without a mention also supersedes a pending send's draft.
+    setMsgDraft((prev) => handle && !prev.trim().startsWith(`@${handle}`) ? `@${handle} ${prev}` : prev);
     composerRef.current?.focus();
   }, [memberHandleMap, setMsgDraft]);
 
@@ -1533,7 +1532,6 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
               <div className="rm-pending-stack" data-testid="room-pending-actions">
                 {pendingActions.map((pa, i) => {
                   const isApproval = !!pa.request_id;
-                  const busy = !!actionBusyKey && actionBusyKey.startsWith(`${pa.task_id}:`);
                   return (
                     <div key={`${pa.task_id}-${pa.request_id || i}`} className="rm-pending-card">
                       <Avatar bot={resolveRoomBot(pa.member_id || pa.display_name, localBots)} size={22} />
@@ -1547,7 +1545,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                             <button
                               type="button"
                               className="pg-btn pri"
-                              disabled={busy}
+                              disabled={actionBusy}
                               onClick={() => void resolvePendingApproval(pa, "once")}
                               data-testid="room-approve-once"
                             >
@@ -1556,7 +1554,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                             <button
                               type="button"
                               className="pg-btn danger"
-                              disabled={busy}
+                              disabled={actionBusy}
                               onClick={() => void resolvePendingApproval(pa, "deny")}
                               data-testid="room-approve-deny"
                             >
@@ -1568,7 +1566,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                             <button
                               type="button"
                               className="pg-btn pri"
-                              disabled={busy}
+                              disabled={actionBusy}
                               onClick={() => void resolvePendingTask(pa, "retry")}
                               data-testid="room-retry-btn"
                             >
@@ -1578,7 +1576,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                               <button
                                 type="button"
                                 className="pg-btn"
-                                disabled={busy}
+                                disabled={actionBusy}
                                 onClick={() => void resolvePendingTask(pa, "discard")}
                                 data-testid="room-discard-btn"
                               >

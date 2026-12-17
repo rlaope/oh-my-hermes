@@ -309,7 +309,14 @@ Every interactive primitive uses semantic tokens and implements default, hover, 
 - **Status indicators:** Semantic meaning is never color-only — paired with icons/glyphs/labels (`✓`, spinner, amber attention badge for Needs you, red x/text for failed).
 - **Split terminal cards (`SplitLayoutCard.tsx`):** Edge states communicate live status (focused accent edge, flowing busy edge, dashed background-work edge, amber approval edge, red error edge) with static fallbacks under reduced motion.
 
+Use `--accent-fill` under on-accent text and reserve the original gradient for decorative surfaces when it would lower contrast. The `--focus-ring` token separates keyboard focus from neutral dialog borders. Check all eight palettes in dark and light modes.
+
 ## Motion & Interaction
+
+- **Bot chat activity.** While the bot works, connect up to two recent actions to the current line. Hide those summaries while the full list is open. Related calls share one label. Parallel agents share a disclosure while healthy, with up to three small marks. Keep blocked, failed, quiet and unfinished background workers visible. A soft 3.2s sweep changes only the current text from `--muted` to `--ink`. It stops on a request, a stall, completion, forced colors or reduced motion.
+- **Finished work.** Place the disclosure directly beneath its own answer. Use a verified action title for a coherent run and a localized work log label otherwise. Keep normal step counts out of the summary. Preserve failure counts and a direct jump to the first failure. One hairline connects 13px tool rows with 12px monospace previews and trailing times. Rotate only the activated arrow and keep click targets at least 24px tall.
+- **File details.** Lead with the filename and add a folder hint when two files share a name. Keep the full masked path available by hover, click and keyboard. Show the preview limit when a clipped command is visible.
+- **Command approval.** Start at the same text column as the work log. Put the question, command, reason, folder and any risk warning above a compact row of actions. Give ordinary bot requests a neutral Allow once button next to Deny. Keep Deny first for flagged commands, plans and CLI sessions. Place session access, when offered, and recognized OMH rule attribution under More approval options. Never turn a plugin description into a shell command. Keep focus-scoped number shortcuts and visible focus rings. Fold confirmed approvals into the completed answer’s log when the turn is known. Keep denials and expired requests visible.
 
 - **Named profiles (`tokens.css`):**
   - `--ease-snappy: cubic-bezier(0.05, 0.9, 0.1, 1)` — fast initial response, crisp deceleration (row focus, pane switches, split FLIP).

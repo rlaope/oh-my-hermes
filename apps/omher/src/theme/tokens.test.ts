@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { PALETTES } from "../state/store";
 
 const css = readFileSync(fileURLToPath(new URL("./tokens.css", import.meta.url)), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
@@ -39,6 +40,50 @@ function contrast(a: Rgb, b: Rgb): number {
 
 const MODES: Mode[] = ["dark", "light"];
 
+function resolveRgb(TOKENS: Record<Mode, Record<string, string>>) {
+  return function rgb(mode: Mode, token: string): Rgb {
+    let v = TOKENS[mode][token];
+    for (let hop = 0; hop < 8 && v?.startsWith("var("); hop++) v = TOKENS[mode][v.slice(4, -1).trim()];
+    const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v ?? "");
+    if (!m) throw new Error(`${mode} ${token} is not a hex colour: ${v}`);
+    const hex = m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1];
+    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
+  };
+}
+
+describe.each(PALETTES)("%s interactive surfaces", (name) => {
+  const p = `[data-palette="${name}"]`;
+  const accent = { ...block(p), ...maybeBlock(`:root${p}`) };
+  const tokens = {
+    dark: { ...block(":root"), ...accent, ...maybeBlock(`:root${p}:not([data-theme="light"])`) },
+    light: {
+      ...block(":root"), ...block('[data-theme="light"]'), ...accent,
+      ...maybeBlock(`[data-theme="light"]${p}`), ...maybeBlock(`:root[data-theme="light"]${p}`),
+    },
+  };
+  const rgb = resolveRgb(tokens);
+
+  it.each(MODES)("%s: the focus ring shows on both the sidebar and the dialog", (mode) => {
+    for (const bg of ["--side", "--pop", "--raise", "--raise2"]) {
+      expect(contrast(rgb(mode, "--focus-ring"), rgb(mode, bg)), bg).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it.each(MODES)("%s: badge, solid bubble and inline code text read over each fill stop", (mode) => {
+    const fg = rgb(mode, "--on-accent");
+    const fill = tokens[mode]["--accent-fill"];
+    const stops = fill === "var(--g-accent)" ? ["--a1", "--a2", "--a3"] : ["--accent-fill"];
+    const overlay = /^rgba\((\d+), (\d+), (\d+), ([.\d]+)\)$/.exec(tokens[mode]["--accent-code"]);
+    if (!overlay) throw new Error("Expected an rgba code background");
+    for (const stop of stops) {
+      const bg = rgb(mode, stop);
+      const code = mix(overlay.slice(1, 4).map(Number) as Rgb, Number(overlay[4]) * 100, bg);
+      expect(contrast(fg, bg), stop).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(fg, code), `inline code on ${stop}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
 function suite(name: string, expectedA1: string) {
   const ACCENT = block(`[data-palette="${name}"]`);
   const SHAPE = maybeBlock(`:root[data-palette="${name}"]`);
@@ -48,14 +93,7 @@ function suite(name: string, expectedA1: string) {
     dark: { ...block(":root"), ...ACCENT, ...SHAPE, ...DARK },
     light: { ...block(":root"), ...block('[data-theme="light"]'), ...ACCENT, ...SHAPE, ...LIGHT },
   };
-  function rgb(mode: Mode, token: string): Rgb {
-    let v = TOKENS[mode][token];
-    for (let hop = 0; hop < 8 && v?.startsWith("var("); hop++) v = TOKENS[mode][v.slice(4, -1).trim()];
-    const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v ?? "");
-    if (!m) throw new Error(`${name} ${mode} ${token} is not a hex colour: ${v}`);
-    const hex = m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1];
-    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
-  }
+  const rgb = resolveRgb(TOKENS);
 
   describe(`the ${name} colour set`, () => {
     it("sets every surface and text colour in both themes, so nothing of another set's shows through", () => {
@@ -119,14 +157,7 @@ describe("the default omh cool-slate colour set", () => {
     dark: { ...block(":root"), ...block('[data-palette="omh"]') },
     light: { ...block(":root"), ...block('[data-theme="light"]'), ...block('[data-palette="omh"]'), ...block('[data-theme="light"][data-palette="omh"]') },
   };
-  function rgb(mode: Mode, token: string): Rgb {
-    let v = TOKENS[mode][token];
-    for (let hop = 0; hop < 8 && v?.startsWith("var("); hop++) v = TOKENS[mode][v.slice(4, -1).trim()];
-    const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v ?? "");
-    if (!m) throw new Error(`omh ${mode} ${token} is not a hex colour: ${v}`);
-    const hex = m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1];
-    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as Rgb;
-  }
+  const rgb = resolveRgb(TOKENS);
 
   it("uses deep neutral charcoal-slate surfaces with zero purple cast (blue >= red, tightly balanced)", () => {
     for (const s of ["--page", "--bg", "--side", "--raise", "--raise2", "--active-row", "--pop", "--line", "--line-soft", "--line-strong"]) {

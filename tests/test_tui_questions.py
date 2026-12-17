@@ -364,7 +364,9 @@ class QuestionOutcomeTests(unittest.TestCase):
             "command": "rm -rf ./x", "description": "recursive delete", "choices": ["once", "session", "always", "deny"],
         }))
         self.assertIn("▌   ★ always allow recursive delete (Hermes saves it)", drawn(app))
-        press(app, Key(DOWN), Key(DOWN), Key(ENTER))  # from allow once: this session, then always
+        press(app, Key(DOWN), Key(DOWN))  # from allow once: this session, then always
+        self.assertIn("▌ ❯ ★ always allow recursive delete (Hermes saves it)", drawn(app))
+        press(app, Key(ENTER))
         self.assertEqual(client.answers, [("srq-1", {"result": {"choice": "always"}})])
         # The TUI sent the choice; that Hermes saved it is not something it saw.
         self.assertEqual(outcome_rows(app), [("always allow sent (Hermes saves it) · rm -rf ./x", NOTICE_OK)])
@@ -433,7 +435,9 @@ class WaitingTimeTests(unittest.TestCase):
         self.assertIn("1 tool", status())  # one clock: the wait's, on the working row
         self.assertNotIn("9s", status())
         armed(app)
-        press(app, Key(DOWN), Key(ENTER))
+        press(app, Key(DOWN))
+        drawn(app)  # the scope being granted must have been painted
+        press(app, Key(ENTER))
         self.assertIn("1 tool · 9s", status())
         app._on_event(Event("message.complete", SID, {"text": "done"}))
         self.assertNotIn("tool", status())  # the snapshot still says live; the turn is over
@@ -462,7 +466,9 @@ class WaitingTimeTests(unittest.TestCase):
                 app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
                 now[0] = 121.0
                 armed(app)
-                press(app, Key(DOWN), Key(ENTER))
+                press(app, Key(DOWN))
+                drawn(app)  # the scope being granted must have been painted
+                press(app, Key(ENTER))
                 now[0] = 122.0
                 self.tool(app, "complete", result="ok", **duration)
                 (row,) = [tool for block in app.transcript.blocks if isinstance(block, ToolGroup) for tool in block.tools]
@@ -490,7 +496,9 @@ class WaitingTimeTests(unittest.TestCase):
                 event("start", "across", context="c.py")
                 now[0] = 121.0
                 armed(app)
-                press(app, Key(DOWN), Key(ENTER))
+                press(app, Key(DOWN))
+                drawn(app)  # the scope being granted must have been painted
+                press(app, Key(ENTER))
                 now[0] = 122.0
                 event("complete", "asker", result="ok", **({"duration_s": 22.0} if hermes else {}))
                 now[0] = 125.0

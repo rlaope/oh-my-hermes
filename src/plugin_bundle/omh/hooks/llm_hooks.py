@@ -23,7 +23,7 @@ from ..awareness import (
     route_hint_without_engine_workflows,
     search_helper_hint,
 )
-from ..console_choices import console_choices_line
+from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line
 from ..context_brief import build_context_brief
 from ..degradation import (
     COMPONENT_CAPABILITY_POLICY_READ,
@@ -787,6 +787,24 @@ def pre_llm_call(**kwargs) -> dict[str, object] | None:
     return _with_room_instruction(payload, _next_prompt_instruction(kwargs))
 
 
+def _lean_file_only_turn(tool_names: frozenset[str] | None, kwargs: dict) -> bool:
+    """Require a known file-only tool list before consulting the local profile."""
+    if not tool_names or not tool_names <= {"read_file", "search_files", "patch", "write_file"}:
+        return False
+    try:
+        posture = read_local_runtime_posture(
+            kwargs.get("hermes_home") or None, model=kwargs.get("model"), provider=kwargs.get("provider"),
+            base_url=kwargs.get("base_url"),
+        )
+    except (runtime_paths.RuntimeBindingError, OSError, RuntimeError):
+        return False
+    return (
+        posture.get("active") is True
+        and posture.get("toolset_mode") == "lean"
+        and posture.get("local_middleware_mode") in ("auto", "on")
+    )
+
+
 def _next_prompt_instruction(kwargs: dict) -> str:
     """`next_prompt.INSTRUCTION` when this turn asks for an `omh-next` block, else "".
 
@@ -1158,13 +1176,12 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     # workflow themselves, and it reads `request_message`, so a host-written
     # notice gets none. A session is shown a given candidate set once; the
     # line comes back only when the set changes.
+    session_tools = hermes_session_tool_names(kwargs.get("tool_names")) if include_awareness else None
     if capability_off_context:
         # The person asked for work whose family this home turned off: the
         # turn says so, and lists no other skill in its place.
         context_parts.append(capability_off_context)
-    elif include_awareness and not capability_verdict and session_can_load_skills(
-        hermes_session_tool_names(kwargs.get("tool_names"))
-    ):
+    elif include_awareness and not capability_verdict and session_can_load_skills(session_tools):
         # The line tells the model to load a skill with `skill_view`. A session
         # without that tool (`-t file,terminal`, a narrowed child) spent its
         # first model call looking for it through `tool_search` and found
@@ -1315,7 +1332,12 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
                 is_first_turn=is_first_turn,
                 person_turn=bool(request_message),
             )
-            if console_choices:
+            # A lean file-only session offers neither clarify nor tool_search.
+            # Keep timeout re-asks and recovery after a later compaction intact.
+            if console_choices and not (
+                is_first_turn and console_choices == CONSOLE_CHOICES_LINE
+                and _lean_file_only_turn(session_tools, kwargs)
+            ):
                 context_parts.append(console_choices)
         budget_context = context_budget_continuation(
             omh_home, session_id, str(kwargs.get("model", "") or "")

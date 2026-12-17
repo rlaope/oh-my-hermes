@@ -64,7 +64,7 @@ describe("bot row work marks", () => {
   });
 
   it("DoneMark on a thread row carries its own test id", () => {
-    const html = renderToStaticMarkup(<DoneMark done={{ at: 0, ms: 5_000, outcome: "done" }} testId="thread-done" slotId="thread-time" className="th-time" />);
+    const html = renderToStaticMarkup(<DoneMark done={{ at: 0, ms: 5_000, outcome: "done", failedSteps: 0 }} testId="thread-done" slotId="thread-time" className="th-time" />);
     expect(html).toContain('data-testid="thread-done"');
     expect(html).toContain("th-time done ok");
   });

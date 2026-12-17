@@ -50,8 +50,8 @@ async function watchFaces(page: Page) {
       rows.forEach((r, i) => {
         if (r.classList.contains("row-user")) lastUser = i;
       });
-      // measured from the person's last bubble: the dots row under the live line makes the thread taller, and the
-      // pinned-to-bottom scroll moves every row up by it; what must not move is the face against the conversation
+      // Measure from the last bubble, excluding only the rendered trail above the current action.
+      // Its rows push earlier messages up while the face stays beside the current line.
       const base = rows[lastUser]?.getBoundingClientRect().bottom ?? 0;
       const faces: Face[] = [];
       for (const r of rows.slice(lastUser + 1))
@@ -60,7 +60,9 @@ async function watchFaces(page: Page) {
           const b = f.getBoundingClientRect();
           const img = f instanceof HTMLImageElement ? f : null;
           const ok = b.width > 0 && b.height > 0 && getComputedStyle(f).visibility !== "hidden" && (!img || (img.complete && img.naturalWidth > 0));
-          faces.push({ left: b.left, top: b.top - base, ok, ring: !!f.closest(".ui-ring-w")?.querySelector(":scope > .ui-ring") });
+          const trail = [...r.querySelectorAll(":scope > .act > :is(.act-recent, .act-agents)")]
+            .reduce((height, row) => height + row.getBoundingClientRect().height, 0);
+          faces.push({ left: b.left, top: b.top - base - trail, ok, ring: !!f.closest(".ui-ring-w")?.querySelector(":scope > .ui-ring") });
         }
       const phase = tl.querySelector("[data-kind=streaming]")
         ? "streaming"
@@ -90,7 +92,7 @@ async function expectSteadyFace(page: Page) {
   expect(bad.map((s) => `${s.phase}: ${s.faces.length} face(s) ${JSON.stringify(s.faces)}`), "a live sample without exactly one ringed face").toEqual([]);
   const lefts = new Set(live.map((s) => Math.round(s.faces[0].left * 2) / 2));
   expect([...lefts], "the face's left edge moved").toHaveLength(1);
-  // typing dots -> status line: the line takes the typing bubble's height, so the face and the rows stay put
+  // Typing dots and the current status line keep the same face offset within their own row.
   const before = live.filter((s) => s.phase !== "streaming").map((s) => s.faces[0].top);
   expect(Math.max(...before) - Math.min(...before), "the face moved up or down when the status line came").toBeLessThan(0.75);
   // the line takes the dots' place once it has something to say; within each phase it stays put
@@ -150,14 +152,15 @@ test("a bot's face stays put from send to answer: typing, a recalled-memories st
   const left = await expectSteadyFace(page);
   expect(Math.abs(left - column)).toBeLessThan(0.75);
 
-  // done: as before, the collapsed summary line, then the answer with the face beside it, no ring left
+  // Done: the answer carries the face and the collapsed log follows it, without a ring.
   await emit(
     { event: "message", bot: "kami", id: "fb-a1", text: "The idle timeout on the upstream pool is shorter than the gateway's." },
     { event: "turn.end", bot: "kami", outcome: "done" },
   );
   const act = tl.getByTestId("activity").last();
   await expect(act).toHaveAttribute("data-state", "done");
-  await expect(act.getByTestId("activity-text")).toHaveText(/^Worked for \d+s · 1 step$/);
+  await expect(act.getByTestId("activity-text")).toHaveText("Work log");
+  await expect(tl.locator(".row-assistant + .row-activity.after-answer")).toHaveCount(1);
   const answer = tl.getByTestId("bubble-bot").last();
   await expect(answer).toContainText("idle timeout");
   await expect(answer.locator("img.msg-face:not(.blank)")).toBeVisible();

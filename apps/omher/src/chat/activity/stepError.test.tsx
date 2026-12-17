@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ERRORS_KEPT, initialState, reduce, type Action, type AppState, type ActivityItem, type Step } from "../../state/store";
 import type { BridgeEvent } from "../../lib/protocol";
 import { StepRow } from "./Activity.slot";
+import { fileLabels } from "./groups";
 import { ERROR_SHOWN, StepText } from "./StepText";
 
 const T0 = 1_800_000_000_000;
@@ -79,6 +80,25 @@ describe("how many failed steps keep their text", () => {
 const step = (over: Partial<Step>): Step => ({ id: "t1", name: "terminal", detail: "make build", startedAt: T0, endedAt: T0 + 2000, ...over });
 const row = (s: Step) => renderToStaticMarkup(<StepRow step={s} live={false} now={T0 + 5000} />);
 
+it("shows the leaf first and makes the full path available separately from the clickable row", () => {
+  const file = step({ name: "read_file", detail: "~/work/my project/package.json" });
+  const render = (detail: boolean) => renderToStaticMarkup(
+    <StepRow step={file} live={false} now={T0 + 5000} file={fileLabels([file]).get(file)}
+      disclosure={{ preview: false, detail, toggle: () => { throw new Error("unexpected toggle"); } }} />,
+  );
+  const closed = render(false);
+  expect(closed).toContain('role="button"');
+  expect(closed).toContain('tabindex="0"');
+  expect(closed).toContain('aria-expanded="false"');
+  expect(closed).toContain('title="~/work/my project/package.json"');
+  expect(closed).toContain('aria-description="~/work/my project/package.json"');
+  expect(closed).toContain(">package.json</code>");
+  expect(closed).not.toContain(">~/work/my project/package.json</code>");
+  const open = render(true);
+  expect(open).toContain('aria-expanded="true"');
+  expect(open).toMatch(/<\/div><code[^>]*>~\/work\/my project\/package.json<\/code>/);
+});
+
 describe("a failed step's row", () => {
   it("has the red edge and its reason's first line under it, no chip, and opens when it knows why", () => {
     const html = row(step({ ok: false, error: "vite building...\n\x1b[31merror\x1b[39m TS2322: bad type\n  src/calc.ts:12:5" }));
@@ -101,9 +121,22 @@ describe("a failed step's row", () => {
 
   it("says softly whether the turn carried on after it", () => {
     const rec = (r: "carried" | "unrecovered") => renderToStaticMarkup(<StepRow step={step({ ok: false })} live={false} now={T0 + 5000} recover={r} />);
-    expect(rec("carried")).toContain("↳ carried on in the next step");
-    expect(rec("unrecovered")).toContain("↳ ended without recovering");
+    expect(rec("carried")).toContain("↳ Work continued");
+    expect(rec("unrecovered")).toContain("↳ No later step");
     expect(row(step({ ok: true }))).not.toContain("activity-step-recovery");
+  });
+
+  it("keeps a labelled command preview separate from its diagnostic", () => {
+    const failed = step({ ok: false, label: "Building", error: "error: failed" });
+    const render = (preview: boolean, detail: boolean) => renderToStaticMarkup(
+      <StepRow step={failed} live={false} now={T0 + 5000} disclosure={{ preview, detail, toggle: () => {} }} />,
+    );
+    expect(render(false, false)).not.toContain("make build");
+    expect(render(true, false)).toContain("make build");
+    expect(render(true, false)).not.toContain("activity-step-error-block");
+    expect(render(false, true)).toContain("activity-step-error-block");
+    expect(render(false, true)).not.toContain("make build");
+    expect(row(step({ ok: false }))).toContain('tabindex="-1"');
   });
 
   it("a step that succeeded or was stopped has no reason line", () => {

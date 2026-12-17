@@ -119,6 +119,8 @@ class ThreadClient(FakeClient):
                 out = {"archived": payload["archived"]}
             elif op == "model" and "model" in payload and set(payload) <= {"model", "provider"}:
                 # a session-level pick: that session's own route, the profile's default and the main chat untouched
+                if self.model_replies:
+                    return self.model_replies.pop(0)
                 self.thread_info[sid] = {**self.thread_info.get(sid, self.profile_info), **payload}
                 out = {}
             elif op == "reasoning" and set(payload) == {"effort"}:
@@ -540,6 +542,129 @@ class Threads(BridgeCase):
             self.assertIn("request_id", refused)
             self.assertEqual(len(store.rows), 1)
 
+    async def test_deferred_refusal_matches_only_the_latest_pick_despite_a_metadata_refresh(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            sid = test_bridge.MAIN_RUNTIME
+            c.push("message.start")
+            c.model_replies.extend([{"status": "deferred", "revision": 7, "execution_generation": 3}] * 2)
+            old = ok(await s.req("chat.set_model", bot="kami", model="old", provider="nous-portal"))
+            picked = ok(await s.req("chat.set_model", bot="kami", model="sol", provider="openai-codex"))
+            self.assertEqual((picked["status"], picked["target_model"], picked["target_provider"]),
+                             ("deferred", "sol", "openai-codex"))
+            self.assertEqual(picked["model"], c.model_info["model"])
+            self.assertNotEqual(old["request_id"], picked["request_id"])
+            refused = {"operation": "model", "session_id": sid, "status": "refused", "reason": "model_resolution_failed",
+                       "target_model": "sol", "model": c.model_info["model"], "provider": c.model_info["provider"]}
+            c.push("session.updated", dict(refused, target_model="old"))
+            c.push("session.updated", dict(refused, revision=6))
+            c.push("session.updated", dict(refused, execution_generation=2))
+            c.push("session.updated", dict(refused, session_id="unrelated"))
+            c.push("session.updated", {"operation": "rename", "session_id": sid, "revision": 11})
+            c.push("status.update", {"text": "before refusal"})
+            await s.until(lambda ev: any(e.get("text") == "before refusal" for e in ev))
+            self.assertNotIn("model.outcome", s.kinds())
+            c.push("session.updated", refused)  # Hermes' refusals need not carry a revision
+            c.push("session.updated", refused)
+            c.push("status.update", {"text": "after refusal"})
+            await s.until(lambda ev: any(e.get("text") == "after refusal" for e in ev))
+            [out] = [e for e in s.events if e["event"] == "model.outcome"]
+            self.assertNotIn("session", out)
+            self.assertEqual((out["bot"], out["request_id"], out["status"], out["target_model"]),
+                             ("kami", picked["request_id"], "refused", "sol"))
+            self.assertEqual((out["model"], out["provider"], out["message"]),
+                             (picked["model"], picked["provider"], "model_resolution_failed"))
+            self.assertEqual(len(c.find("session.mutate")), 2)
+            self.assertEqual(env.bridge.conns["kami"].revision, 11)
+
+    async def test_deferred_confirmation_is_reported_only_for_the_thread_without_replaying_or_confirming(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            tid = ok(await s.req("thread.create", bot="kami"))["thread"]
+            sid = "rt-" + tid
+            c.push("message.start", sid=sid)
+            c.model_replies.append({"status": "deferred"})
+            picked = ok(await s.req("chat.set_model", bot="kami", session=tid, model="astra", provider="nous-portal"))
+            self.assertEqual(picked["status"], "deferred")
+            ask = {"operation": "model", "session_id": sid, "status": "confirmation_required",
+                   "target_model": "astra", "target_provider": "nous-portal", "confirm_message": "Check cost first",
+                   "confirm": "private-token", "payload": {"model": "astra", "provider": "nous-portal"},
+                   "committed_model": "previous", "committed_provider": "my-provider"}
+            c.push("session.updated", ask, sid=test_bridge.MAIN_RUNTIME)
+            c.push("session.updated", dict(ask, target_provider="another-provider", payload={}), sid=sid)
+            c.push("status.update", {"text": "before confirmation"}, sid=sid)
+            await s.until(lambda ev: any(e.get("text") == "before confirmation" for e in ev))
+            self.assertNotIn("model.outcome", s.kinds())
+            c.push("session.updated", ask, sid=sid)
+            c.push("status.update", {"text": "after confirmation"}, sid=sid)
+            await s.until(lambda ev: any(e.get("text") == "after confirmation" for e in ev))
+            [out] = [e for e in s.events if e["event"] == "model.outcome"]
+            self.assertEqual((out["session"], out["request_id"], out["target_model"], out["status"]),
+                             (tid, picked["request_id"], "astra", "confirmation_required"))
+            self.assertEqual((out["message"], out["model"], out["provider"]),
+                             ("Check cost first", "previous", "my-provider"))
+            self.assertNotIn("private-token", str(out))
+            self.assertNotIn("payload", out)
+            [mutation] = [m for m in c.find("session.mutate") if m["operation"] == "model"]
+            self.assertEqual(mutation["session_id"], sid)
+            self.assertIsNone(env.bridge.conns["kami"].main_pick)
+
+    async def test_deferred_outcome_can_race_the_mutation_reply_and_an_immediate_pick_supersedes_it(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            rpc = c.rpc
+            refused = {"operation": "model", "session_id": test_bridge.MAIN_RUNTIME, "status": "refused",
+                       "target_model": "sol", "reason": "model_resolution_failed", **c.model_info}
+
+            async def early(method, **params):
+                if method == "session.mutate" and params["operation"] == "model":
+                    c.push("session.updated", refused)
+                    await asyncio.sleep(0)  # let the pump take the decision before the RPC answers
+                return await rpc(method, **params)
+
+            c.model_replies.extend([{"status": "deferred"}] * 2)
+            c.rpc = early
+            queued = ok(await s.req("chat.set_model", bot="kami", model="sol", provider="openai-codex"))
+            c.rpc = rpc
+            ok(await s.req("chat.set_model", bot="kami", model="sol", provider="openai-codex"))
+            ok(await s.req("chat.set_model", bot="kami", model="astra", provider="nous-portal"))
+            c.push("session.updated", refused)
+            c.push("status.update", {"text": "after stale refusal"})
+            await s.until(lambda ev: any(e.get("text") == "after stale refusal" for e in ev))
+            [out] = [e for e in s.events if e["event"] == "model.outcome"]
+            self.assertEqual(out["request_id"], queued["request_id"])
+            ok(await s.req("thread.create", bot="kami"))
+            self.assertEqual(c.find("session.create")[-1]["model"], "astra")
+
+    async def test_deferred_commit_overtaking_readback_keeps_its_fences(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            rpc = c.rpc
+            route = {"model": "sol", "provider": "openai-codex"}
+
+            async def delayed_readback(method, **params):
+                snap = await rpc(method, **params)
+                if method == "session.resume":
+                    c.push("session.updated", {"operation": "model", "session_id": test_bridge.MAIN_RUNTIME,
+                                               "revision": 8, "execution_generation": 4, **route})
+                    await s.until(lambda ev: any(e["event"] == "model.outcome" for e in ev))
+                return snap
+
+            c.model_replies.append({"status": "deferred"})
+            c.rpc = delayed_readback
+            queued = ok(await s.req("chat.set_model", bot="kami", **route))
+            c.rpc = rpc
+            [out] = [e for e in s.events if e["event"] == "model.outcome"]
+            self.assertEqual((out["request_id"], out["status"]), (queued["request_id"], "applied"))
+            ok(await s.req("models.options", bot="kami"))  # another stale readback must not undo the decision
+            ok(await s.req("chat.set_model", bot="kami", reasoning="low"))
+            mutation = c.find("session.mutate")[-1]
+            self.assertEqual((mutation["expected_revision"], mutation["expected_generation"]), (8, 4))
+
     async def test_resident_default_stale_profile_and_deferred_pick_are_not_inherited(self):
         async with ThreadEnv() as env:
             s = await self.open(env)
@@ -549,14 +674,24 @@ class Threads(BridgeCase):
             self.assertNotIn("model", c.find("session.create")[-1])
             ok(await s.req("chat.set_model", bot="kami", model="astra", provider="nous-portal"))
             c.model_replies.append({"status": "deferred"})
-            ok(await s.req("chat.set_model", bot="kami", model="sol", provider="openai-codex"))
+            queued = ok(await s.req("chat.set_model", bot="kami", model="sol", provider="openai-codex"))
             ok(await s.req("thread.create", bot="kami"))
             self.assertEqual(c.find("session.create")[-1]["model"], "astra")  # previous committed pick
             receipt = {"operation": "model", "model": "sol", "provider": "openai-codex",
                        "session_id": test_bridge.MAIN_RUNTIME, "revision": 8, "execution_generation": 4}
+            c.push("session.updated", dict(receipt, model="old"))
+            c.push("session.updated", dict(receipt, revision=7, execution_generation=3))
+            c.push("session.updated", {"operation": "rename", "revision": 10})
+            c.push("status.update", {"text": "before commit"})
+            await s.until(lambda ev: any(e.get("text") == "before commit" for e in ev))
+            self.assertNotIn("model.outcome", s.kinds())
             c.push("session.updated", receipt)
             c.push("status.update", {"text": "pick committed"})
             await s.until(lambda ev: any(e.get("text") == "pick committed" for e in ev))
+            [out] = [e for e in s.events if e["event"] == "model.outcome"]
+            self.assertEqual((out["status"], out["request_id"], out["model"], out["provider"]),
+                             ("applied", queued["request_id"], "sol", "openai-codex"))
+            self.assertEqual(env.bridge.conns["kami"].revision, 10)
             c.model_info.update(model="sol", provider="openai-codex")
             ok(await s.req("thread.create", bot="kami"))
             self.assertEqual(c.find("session.create")[-1]["model"], "sol")

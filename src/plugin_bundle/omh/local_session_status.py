@@ -107,8 +107,7 @@ def note_request(text: object, **kwargs: Any) -> None:
             _turns.popitem(last=False)
 
 
-def _guard(context: dict[str, Any]) -> EditGuard | None:
-    key = _key(context)
+def _guard(context: dict[str, Any], key: _Key | None) -> EditGuard | None:
     if key:
         with _lock:
             observed = _sessions.get(key)
@@ -120,12 +119,12 @@ def _guard(context: dict[str, Any]) -> EditGuard | None:
 
 
 def prepare_edit(name: str, args: dict, **context: Any) -> tuple[dict, str] | None:
-    guard = _guard(context)
+    guard = _guard(context, _key(context))
     return guard.prepare(name, args, context) if guard else None
 
 
 def correction_hint(**context: Any) -> str:
-    guard = _guard(context)
+    guard = _guard(context, _key(context))
     return guard.correction_hint(context) if guard else ""
 
 
@@ -345,7 +344,7 @@ def record_tool(**kwargs: Any) -> str | None:
     if name == "terminal" and isinstance(args, dict):
         outcome = _test_outcome(args.get("command"), result, ok)
     hint = None
-    if name in ("patch", "write_file") and (guard := _guard(kwargs)):
+    if name in ("patch", "write_file") and (guard := _guard(kwargs, key)):
         written = result.get("bytes_written")
         success = (result.get("success") is True and not result.get("no_change") if name == "patch"
                    else type(written) is int and written >= 0)
@@ -353,7 +352,7 @@ def record_tool(**kwargs: Any) -> str | None:
             turn = _turns.get(key)
             correcting = bool(turn and turn.guard is guard and turn.checked)
         hint = guard.result(kwargs, ok and success, correcting=correcting)
-    elif name == "read_file" and ok and (guard := _guard(kwargs)):
+    elif name == "read_file" and ok and (guard := _guard(kwargs, key)):
         hint = guard.read_hint(kwargs, result.get("content"))
     with _lock:
         current = _sessions.get(key)

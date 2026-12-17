@@ -136,6 +136,92 @@ async function toReady(page: Page) {
   await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
 }
 
+test("local component checks share one notice and leave the current draft focused", async ({ page }) => {
+  await stub(page, { version: null });
+  await page.goto("/");
+  await page.getByTestId("nav-settings").click();
+  const omh = page.getByTestId("set-update-omh");
+  const hermes = page.getByTestId("set-update-hermes");
+  await expect(omh).toContainText("Installed 5.0.0");
+  await expect(hermes).toContainText("Installed 0.20.0");
+  await expect(omh.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByTestId("component-updates")).toHaveCount(0);
+  await page.getByTestId("set-update-check-omh").click();
+  await expect(omh).toContainText("Available 5.0.1");
+  await expect(omh).toContainText("Last successful check");
+  const notice = page.getByTestId("component-updates");
+  await expect(notice).toHaveText("OMH update available");
+  await page.getByTestId("set-update-check-hermes").click();
+  await expect(hermes).toContainText("Available 0.21.0");
+  await expect(notice).toHaveText("2 updates available");
+  await page.getByTestId("nav-settings").click();
+  const composer = page.getByTestId("composer");
+  await composer.fill("unfinished ");
+  await notice.click();
+  await expect(composer).toBeFocused();
+  await page.keyboard.type("draft");
+  await expect(composer).toHaveValue("unfinished draft");
+  const offers = page.getByTestId("component-offers");
+  await expect(offers.locator("section")).toHaveCount(2);
+  await expect(offers.getByTestId("component-offer-omh")).toContainText("omh update");
+  await expect(offers.getByTestId("component-offer-hermes")).toContainText("hermes update");
+  await offers.getByTestId("component-dismiss-omh").click();
+  await expect(notice).toHaveText("Hermes Agent update available");
+  await expect(offers.locator("section")).toHaveCount(1);
+  await offers.getByTestId("component-dismiss-hermes").click();
+  await expect(notice).toHaveCount(0);
+  expect(await calls(page)).toEqual(["check"]);
+});
+
+test("a shared offer keeps omher download and restart controls independent", async ({ page }) => {
+  await stub(page, { version: "0.1.2", hold: true });
+  await page.addInitScript(() => localStorage.setItem("omher.components.v1.omh", JSON.stringify({ background: true })));
+  await page.goto("/");
+  const notice = page.getByTestId("component-updates");
+  await expect(notice).toHaveText("2 updates available");
+  const composer = page.getByTestId("composer");
+  await composer.click();
+  await notice.click();
+  await expect(composer).toBeFocused();
+  await expect(page.getByTestId("update-offer")).toContainText("omher 0.1.2 is available");
+  await expect(page.getByTestId("component-offer-omh")).toContainText("Available 5.0.1");
+  expect(await calls(page)).toEqual(["check"]);
+  await page.getByTestId("update-download").click();
+  await expect(page.getByTestId("update-progress")).toHaveText("Downloading 42%");
+  await expect(notice).toHaveText("OMH update available");
+  await page.evaluate(() => (window as unknown as { __updGo: () => void }).__updGo());
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+  expect(await calls(page)).toEqual(["check", "download"]);
+});
+
+test("a failed component check preserves its last result and leaves the other check available", async ({ page }) => {
+  await stub(page, { version: null });
+  let checks = 0;
+  await page.routeWebSocket((url) => url.port === (process.env.OMHER_MOCK_PORT || "5308"), (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.op === "updates.component" && msg.component === "omh" && msg.mode === "manual" && ++checks === 2) {
+        ws.send(JSON.stringify({ id: msg.id, ok: false, error: { code: "failed", message: "offline" } }));
+      } else server.send(raw);
+    });
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-settings").click();
+  const omh = page.getByTestId("set-update-omh");
+  const check = page.getByTestId("set-update-check-omh");
+  await expect(omh).toContainText("Installed 5.0.0");
+  await check.click();
+  await expect(omh).toContainText("Available 5.0.1");
+  await check.click();
+  await expect(omh).toContainText("Last known version 5.0.1");
+  await expect(omh).toContainText("The last result may be out of date.");
+  await expect(omh).not.toContainText("Up to date");
+  await expect(page.getByTestId("component-updates")).toHaveCount(0);
+  await page.getByTestId("set-update-check-hermes").click();
+  await expect(page.getByTestId("component-updates")).toHaveText("Hermes Agent update available");
+});
+
 test("no update: the user row shows no button", async ({ page }) => {
   await stub(page, { version: null });
   await page.goto("/");

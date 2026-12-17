@@ -8,13 +8,31 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { setLang } from "../../i18n";
 import type { SubagentRow } from "../../state/store";
 import { SubagentLine } from "./Subagents";
-import { QUIET_MS, doing, doingText, fewWords, isQuiet, progress, shortTitle } from "./subagentView";
+import { QUIET_MS, compactAgents, doing, doingText, fewWords, isQuiet, progress, shortTitle } from "./subagentView";
 
 const T0 = 1_800_000_000_000;
 const row = (over: Partial<SubagentRow> = {}): SubagentRow => ({ id: "sa-0", index: 0, goal: "Check the tests", state: "running", startedAt: T0, ...over });
 
 beforeEach(() => setLang("en"));
 afterEach(() => setLang("en"));
+
+describe("the compact bot activity", () => {
+  const fan = (subs: SubagentRow[]) => [{ key: "one", count: subs.length, startedAt: T0, updatedAt: T0, subs }];
+  const done = row({ state: "done", id: "finished" });
+
+  it("keeps two healthy workers together while running and after completion", () => {
+    expect(compactAgents(fan([row()]), true, T0)).toBeNull();
+    expect(compactAgents(fan([row(), done]), true, T0)?.running).toBe(true);
+    expect(compactAgents(fan([row({ state: "done" }), done]), false, T0)?.running).toBe(false);
+  });
+
+  it("keeps background, failed, cancelled and quiet workers in view", () => {
+    expect(compactAgents(fan([row(), done]), false, T0)).toBeNull();
+    expect(compactAgents(fan([row({ state: "failed" }), done]), true, T0)).toBeNull();
+    expect(compactAgents(fan([row({ state: "cancelled" }), done]), true, T0)).toBeNull();
+    expect(compactAgents(fan([row(), done]), true, T0 + QUIET_MS)).toBeNull();
+  });
+});
 
 describe("shortTitle", () => {
   it("makes a short title of a long Korean task: the aside and the rest dropped, the PR set apart", () => {

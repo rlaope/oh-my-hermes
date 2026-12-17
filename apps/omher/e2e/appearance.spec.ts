@@ -76,9 +76,10 @@ test("colour set: picking one repaints your bubble, links, accent, and top-left 
   await expect(page.getByTestId("palette-ocean")).toHaveAttribute("aria-checked", "true");
   // the selected swatch is gray-framed, never filled with the accent
   expect(await page.getByTestId("palette-ocean").evaluate((e) => getComputedStyle(e).backgroundImage)).toBe("none");
-  // preview follows
-  const send = await page.locator(".ap-pv-send").evaluate((e) => getComputedStyle(e).backgroundImage);
-  expect(send).toContain("rgb(47, 111, 228)"); // #2f6fe4
+  // The preview uses the same contrast-safe solid blue as the chat. The mark keeps its gradient.
+  const send = page.locator(".ap-pv-send");
+  await expect(send).toHaveCSS("background-image", "none");
+  await expect(send).toHaveCSS("background-color", "rgb(36, 87, 201)");
   await page.getByRole("button", { name: "Close settings" }).click();
   expect(await css(page, "bubble-user", "background-color")).not.toBe(meBefore);
   expect(await css(page, "bubble-user", "background-color")).toBe("rgb(31, 49, 80)"); // #1f3150

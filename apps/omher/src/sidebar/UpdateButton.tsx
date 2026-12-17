@@ -13,7 +13,9 @@ import { t } from "../i18n";
 import { openExternal } from "../lib/openExternal";
 import { UpdateConfirm } from "./UpdateConfirm";
 import { byHand } from "./updater";
-import { releaseUrl, sizeParts } from "./updateFlow";
+import { releaseUrl, sizeParts, type UpdState } from "./updateFlow";
+import { components, useComponentUpdates, type ComponentId, type ComponentRow } from "./componentUpdates";
+import { ComponentDetails, ComponentLinks, componentName } from "./ComponentDetails";
 import { updates, useUpdates } from "./updateApp";
 import { getSessions } from "../sessions/sessions";
 
@@ -21,6 +23,80 @@ export function UpdateButton() {
   const st = useUpdates();
   const ctl = updates();
   useEffect(() => ctl.start(), [ctl]);
+  const rows = useComponentUpdates();
+  const visible = components.filter((id) => rows[id].visible);
+  const standalone = st.main.k !== "found" || (!st.stale && !visible.length);
+  return (
+    <>
+      {standalone && <AppUpdate st={st} />}
+      {visible.length > 0 && <ComponentNotice ids={visible} rows={rows} st={st} />}
+    </>
+  );
+}
+
+// A disclosure, not a modal: a pointer click leaves the insertion point in the composer.
+// Once the signed download starts, its progress and restart control stay separate.
+function ComponentNotice({ ids, rows, st }: { ids: ComponentId[]; rows: Record<ComponentId, ComponentRow>; st: UpdState }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const dismiss = () => {
+    setOpen(false);
+    button.current?.focus();
+  };
+  const app = st.main.k === "found" && !st.stale ? st.main.update.version : null;
+  const count = ids.length + (app ? 1 : 0);
+  const label = count > 1 ? t("upd.count", { count }) : t("upd.one", { name: componentName(ids[0]) });
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="upd upd-components-btn"
+        data-testid="component-updates"
+        aria-expanded={open}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setOpen(!open)}
+        onKeyDown={(e) => {
+          if (open && e.key === "Escape") {
+            e.stopPropagation();
+            dismiss();
+          }
+        }}
+      >
+        {label}
+      </button>
+      {open && (
+        <div
+          className="upd-wait upd-components"
+          role="region"
+          aria-label={label}
+          data-testid="component-offers"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            dismiss();
+          }}
+        >
+          {app && (
+            <section data-testid="update-offer">
+              <AppOffer version={app} st={st} standalone={false} />
+            </section>
+          )}
+          {ids.map((id) => (
+            <section key={id} data-testid={`component-offer-${id}`}>
+              <p className="upd-dlg-t">{componentName(id)}</p>
+              <ComponentDetails id={id} row={rows[id]} />
+              <ComponentLinks id={id} row={rows[id]} />
+            </section>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function AppUpdate({ st }: { st: UpdState }) {
+  const ctl = updates();
   const [asking, setAsking] = useState(false);
   const [offer, setOffer] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
@@ -192,26 +268,7 @@ export function UpdateButton() {
             close();
           }}
         >
-          <p className="upd-dlg-t">{t("upd.found", { version })}</p>
-          <p className="upd-wait-b">{t(st.mode === "move" ? "upd.moveBody" : st.mode === "manual" ? "upd.manualBody" : "upd.foundBody")}</p>
-          <div className="upd-dlg-f">
-            <button type="button" className="upd-dlg-btn" data-testid="update-skip" onClick={() => ctl.skip()}>
-              {t("upd.skip")}
-            </button>
-            <button type="button" className="upd-dlg-btn" data-testid="update-later" onClick={() => ctl.later()}>
-              {t("upd.later")}
-            </button>
-            {byHand(st.mode) ? (
-              // a .deb or .rpm install, an unknown layout, or a copy that must move first: nothing to download
-              <button type="button" className="upd-dlg-btn primary" data-testid="update-releases" autoFocus onClick={() => void openExternal(releaseUrl(version))}>
-                {t("upd.releasePage")}
-              </button>
-            ) : (
-              <button type="button" className="upd-dlg-btn primary" data-testid="update-download" autoFocus onClick={() => ctl.download()}>
-                {t("upd.download")}
-              </button>
-            )}
-          </div>
+          <AppOffer version={version} st={st} standalone />
         </div>
       )}
       {asking && (
@@ -224,6 +281,35 @@ export function UpdateButton() {
           }}
         />
       )}
+    </>
+  );
+}
+
+function AppOffer({ version, st, standalone }: { version: string; st: UpdState; standalone: boolean }) {
+  const ctl = updates();
+  return (
+    <>
+      <p className="upd-dlg-t">{t("upd.found", { version })}</p>
+      {!standalone && st.current && <p className="upd-wait-b">{t("upd.installed", { version: st.current })}</p>}
+      <p className="upd-wait-b">{t(st.mode === "move" ? "upd.moveBody" : st.mode === "manual" ? "upd.manualBody" : "upd.foundBody")}</p>
+      <div className="upd-dlg-f">
+        <button type="button" className="upd-dlg-btn" data-testid="update-skip" onClick={() => ctl.skip()}>
+          {t("upd.skip")}
+        </button>
+        <button type="button" className="upd-dlg-btn" data-testid="update-later" onClick={() => ctl.later()}>
+          {t("upd.later")}
+        </button>
+        {byHand(st.mode) ? (
+          // a .deb or .rpm install, an unknown layout, or a copy that must move first: nothing to download
+          <button type="button" className="upd-dlg-btn primary" data-testid="update-releases" autoFocus={standalone} onClick={() => void openExternal(releaseUrl(version))}>
+            {t("upd.releasePage")}
+          </button>
+        ) : (
+          <button type="button" className="upd-dlg-btn primary" data-testid="update-download" autoFocus={standalone} onClick={() => ctl.download()}>
+            {t("upd.download")}
+          </button>
+        )}
+      </div>
     </>
   );
 }

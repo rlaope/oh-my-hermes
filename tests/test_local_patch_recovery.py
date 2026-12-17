@@ -140,7 +140,7 @@ class AugmentPatchFailureTests(unittest.TestCase):
         out = self._fail()
         self.assertIn("2 consecutive patch mismatches on this file", out)
         self.assertIn(f"read_file(path={str(self.path)!r}, offset=7, limit=7)", out)
-        self.assertIn("write_file", out)
+        self.assertNotIn("write_file", out)
 
     def test_success_returns_none_and_clears_streak(self) -> None:
         self._fail()

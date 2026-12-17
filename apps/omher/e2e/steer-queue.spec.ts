@@ -190,7 +190,7 @@ test("steer reply: the bot's first words after it took the steer show under it, 
   expect(r!.x + r!.width).toBeLessThanOrEqual(b!.x + b!.width + 1);
 });
 
-test("live line: a long path is cut to a glance with the full text on hover, and the line stays short", async ({ page }) => {
+test("live line: names the action without arguments, with the full path available on hover", async ({ page }) => {
   await running(page);
   // a shell line never shows on the live line: it names the work, the command stays in the details
   const cmd = "cd /Users/you/work/api-server && pnpm -s exec vitest run src/state/store.test.ts --reporter verbose";
@@ -198,8 +198,8 @@ test("live line: a long path is cut to a glance with the full text on hover, and
   const line = page.locator("[data-testid=activity][data-state=live]");
   const text = line.getByTestId("activity-now-text");
   await expect(text).toHaveText("Running a command");
-  // the line itself says only that the bot works; the step is its hover tip
-  await expect(line.getByTestId("activity-text")).toHaveText("Working");
+  await expect(line.getByTestId("activity-text")).toHaveText("Running a command");
+  await expect(line).not.toContainText(cmd);
   const long = "/Users/you/work/api-server/src/state/store.test.ts.snapshots/reporter-verbose.txt";
   await mock("mock.emit", { events: [
     { event: "tool.end", bot: "kami", tool_id: "ll0", name: "terminal", ok: true, ms: 5 },
@@ -207,10 +207,13 @@ test("live line: a long path is cut to a glance with the full text on hover, and
   ] });
   // the tip carries the whole path (cut by an ellipsis on screen); the line never grows with it
   await expect(text).toHaveText(`Reading ${long}`);
-  await expect(line.getByTestId("activity-text")).toHaveText("Working");
+  await expect(line.getByTestId("activity-text")).toHaveText("Reading");
+  await expect(line.getByTestId("activity-toggle")).not.toContainText(long);
+  await line.getByTestId("activity-toggle").hover();
+  await expect(text).toBeVisible();
   const [h, tl] = await Promise.all([line.getByTestId("activity-toggle").boundingBox(), page.getByTestId("timeline").boundingBox()]);
   expect(h!.width).toBeLessThanOrEqual(Math.min(0.4 * tl!.width, 340) + 1);
-  // the line alone says the bot works: no typing dots beside it, and it carries the one ringed face
+  // no typing dots beside it, and it carries the one ringed face
   await expect(page.getByTestId("typing")).toHaveCount(0);
   await expect(line.getByTestId("face-ring")).toHaveCount(0); // the face sits in the row's face column, beside the line
   await expect(page.locator(".row-activity.live-line [data-testid=face-ring]")).toHaveCount(1);

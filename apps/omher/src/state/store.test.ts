@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerSlot, answerSoFar, activityText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
+import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import { setDraft } from "../app/drafts";
 import type { BridgeStatus } from "../lib/bridge";
@@ -123,6 +123,44 @@ describe("reducer: a full turn", () => {
     expect(s.chats.kami.turn!.streaming).toBe("abcd");
   });
 
+  it("masks terminal labels and command previews from an older bridge before storing or showing them", () => {
+    const bot = "kami";
+    const s = run(initialState(), [
+      { event: "turn.start", bot },
+      { event: "tool.start", bot, tool_id: "t1", name: "terminal", label: " Check token=sample-label ", detail: "export GH_TOKEN=sample-command" },
+    ]);
+    const turn = s.chats[bot].turn!;
+    expect(turn.status).toBe("Check token=••••");
+    expect(turn.steps[0]).toMatchObject({ label: "Check token=••••", detail: "export GH_TOKEN=••••" });
+    expect(JSON.stringify(s.chats[bot])).not.toContain("sample-");
+  });
+
+  it("strips terminal colour sequences before recognizing assignments in older previews", () => {
+    const bot = "kami";
+    const s = run(initialState(), [
+      { event: "turn.start", bot },
+      { event: "tool.start", bot, tool_id: "ansi", name: "terminal", label: "Verify to\x1b[31mken=sample-label\x1b[0m",
+        detail: "echo pass\x1b[31mword=sample-password\x1b[0m" },
+    ]);
+    expect(s.chats[bot].turn!.steps[0]).toMatchObject({ label: "Verify token=••••", detail: "echo password=••••" });
+    expect(JSON.stringify(s.chats[bot])).not.toContain("sample-");
+  });
+
+  it("clips only after masking a multiline token and does not split a final Unicode character", () => {
+    const bot = "kami";
+    const s = run(initialState(), [
+      { event: "turn.start", bot },
+      { event: "tool.start", bot, tool_id: "long", name: "terminal", label: "가".repeat(58) + "📂ABC",
+        detail: "x".repeat(146) + "\n ghp_" + "A".repeat(36) + " --check-output" },
+    ]);
+    const { detail, label } = s.chats[bot].turn!.steps[0];
+    expect(label).toBe("가".repeat(58) + "📂…");
+    expect(detail).toContain(" •••• --check");
+    expect(detail).not.toContain("ghp_");
+    expect(detail).toHaveLength(160);
+    expect(detail.endsWith("…")).toBe(true);
+  });
+
   it("the answer being written shows a whole line at a time, never the commentary beside a tool call", () => {
     const d = (text: string) => ({ event: "delta" as const, bot: "kami", text });
     let s = run(initialState(), [{ event: "turn.start", bot: "kami" }, d("Now I'll run the tests.\n\n")]);
@@ -195,6 +233,14 @@ describe("reducer: a full turn", () => {
     s = run(s, [{ event: "turn.end", bot: key, outcome: "interrupted" }, { event: "status", bot: key, text: "(😺 OmO Native)" }], T0 + 5_000);
     expect(s.chats[key].turn).toBeNull();
     expect(s.chats[key].lastTurn!.outcome).toBe("interrupted");
+  });
+
+  it("keeps a supplied approval directory intact except for secrets and ignores malformed input", () => {
+    for (const cwd of ["/work/a  b/token=example", "", "  ", 123, undefined]) {
+      const ev = { event: "approval.request", bot: "kami", request_id: "r1", title: "Run?", command: "test", choices: ["once"], cwd } as BridgeEvent;
+      const item = run(initialState(), [ev]).chats.kami.items.find((i) => i.kind === "approval");
+      expect(item?.cwd).toBe(typeof cwd === "string" && cwd.trim() ? "/work/a  b/token=••••" : undefined);
+    }
   });
 
   it("an answered card puts the live line back to the turn's work, not \"Waiting for approval\"", () => {
@@ -340,6 +386,18 @@ describe("reducer: approvals and clarifications", () => {
     expect(s.chats.kami.turn!.status).toBe("Waiting for approval");
     s = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "ap1", choice: "deny" });
     expect(s.chats.kami.items.find((i) => i.kind === "approval")).toMatchObject({ resolved: "deny" });
+  });
+
+  it("names only exact plugin tool targets in Needs you, leaving the stored request intact", () => {
+    const command = "<read_file> (plugin approval rule)";
+    const state = run(initialState(), [{ ...approval, command }]);
+    const card = state.chats.kami.items.find((i) => i.kind === "approval")!;
+    expect(askText(card)).toBe("Allow “read_file” to run?");
+    expect(card.command).toBe(command);
+    for (const other of [command + "\n", " " + command, "<read file> (plugin approval rule)", "ls"]) {
+      expect(askText({ ...card, command: other })).toBe(`Allow \`${other}\`?`);
+    }
+    expect(askText({ ...card, plan: "A plan" })).toBe(`Allow \`${command}\`?`);
   });
 
   it("clarify card records the answer", () => {
@@ -1270,6 +1328,14 @@ describe("subagent events: one fan-out per delegate_task, one row per subagent",
     sub("sa-0", 0, g0, "done", { ...d, summary: "2026-11-11", seconds: 8.8 }),
   ];
   const fanouts = (s: AppState) => s.chats[bot].items.flatMap((i) => (i.kind === "activity" ? i.turn.fanouts ?? [] : []));
+
+  it("masks command previews before displaying or remembering a child step", () => {
+    const ev = sub("sa-1", 1, g1, "running", { ...d, tool: "terminal", step: "token=example " + "a".repeat(160) });
+    const child = fanouts(run(initialState(), [...turn.slice(0, 6), ev]))[0].subs[1];
+    expect(child.step).toMatch(/^token=•••• a+…$/);
+    expect(child.step).toHaveLength(120);
+    expect(child.steps?.[0].text).toBe(child.step);
+  });
 
   it("groups the children into one fan-out of the turn that started them, also after that turn ended", () => {
     const s = run(initialState(), turn);

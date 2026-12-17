@@ -19,9 +19,8 @@ export interface SkillToken {
 const closes = (text: string, at: number) => at >= text.length || /[\s,;:!?)]/.test(text[at]) || (text[at] === "." && !/[\w/]/.test(text[at + 1] ?? ""));
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
-/** Ranges of `text` that are code: fenced blocks (an unclosed fence runs to the end) and inline code spans
- * (a backtick run closed by the next run of the same length; an unclosed run is a literal backtick). */
-export function codeRanges(text: string): [number, number][] {
+/** Fenced blocks use matching markers. An open block runs to the end while streaming. */
+export function fencedRanges(text: string): [number, number][] {
   const fences: [number, number][] = [];
   let open: { mark: string; len: number; start: number } | null = null;
   let at = 0;
@@ -36,7 +35,13 @@ export function codeRanges(text: string): [number, number][] {
     at = end + 1;
   }
   if (open) fences.push([open.start, text.length]);
+  return fences;
+}
 
+/** Ranges of `text` that are code: fenced blocks (an unclosed fence runs to the end) and inline code spans
+ * (a backtick run closed by the next run of the same length; an unclosed run is a literal backtick). */
+export function codeRanges(text: string): [number, number][] {
+  const fences = fencedRanges(text);
   const out: [number, number][] = [...fences];
   let from = 0;
   for (const [s, e] of [...fences, [text.length, text.length] as [number, number]]) {

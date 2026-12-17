@@ -74,7 +74,7 @@ from .keys import CHAR, ENTER, ESCAPE, LEFT, RIGHT, Key, Paste, list_nav_step
 from .markdown import wrap_prefixed
 from .style import Line, Span, Style, fill, is_fill
 from .theme import CATCH_MARK, Theme
-from .width import cell_width, line_width, truncate, truncate_left, truncate_line, wrap_line
+from .width import cell_width, char_width, line_width, truncate, truncate_left, truncate_line, wrap_line
 
 # The order is the distance from safe: deny first, then the narrowest allow
 # (selected as the slot opens, `APPROVAL_DEFAULT`), then the broadest. `always` is Hermes' permanent allow:
@@ -263,6 +263,9 @@ class PromptSlot:
     # Where the open text field's caret is drawn, (row, col) within the slot's last rows (`_framed_lines`); None when
     # no field is open on a framed question's row, or its row was cut.
     caret: tuple[int, int] | None = field(default=None, init=False, repr=False, compare=False)
+    # True only for an inline layout that kept both the target and the selected scope. The app
+    # checks that the full layout was actually painted before it accepts an allow.
+    approval_readable: bool = field(default=False, init=False, repr=False, compare=False)
     # An approval's command and its `command_risk.segments`, read once instead of on every frame.
     _segments: tuple[str, list[command_risk.Segment]] | None = field(
         default=None, init=False, repr=False, compare=False,
@@ -328,6 +331,13 @@ class PromptSlot:
         return _decline(self.request_id, self.method)
 
     # -- approval ---------------------------------------------------------------------------
+
+    def has_approval_target(self) -> bool:
+        """A real command or, for non-command requests, a description supplied by Hermes."""
+        target = self.params.get("command")
+        if target is None or target == "":
+            target = self.params.get("description")
+        return isinstance(target, str) and any(not ch.isspace() and char_width(ch) > 0 for ch in target)
 
     def approval_choices(self) -> tuple[str, ...]:
         offered = self.params.get("choices")
@@ -618,7 +628,9 @@ class PromptSlot:
         if self.framed:
             return self._framed_lines(width, theme, max_rows, queued, whole, waited)
         if self.method == "approval":
-            rows = self._approval_lines(inner, theme, max_rows, queued, whole)
+            rows, target_shown = self._approval_lines(inner, theme, max_rows, queued, whole)
+            if not whole:
+                self.approval_readable = target_shown and self.has_approval_target()
         elif self.method == "clarify":
             rows = self._clarify_lines(inner, theme, max_rows, queued)
         else:
@@ -741,8 +753,12 @@ class PromptSlot:
         kept = body[: spare - 1] if len(body) > spare >= 2 else body[:spare]
         above = [head[0], *rest, *kept]
         if len(rest) == len(head) - 1 and len(kept) == len(body):
-            if unmarked:  # only choices were cut, with no row for their marker: it ends the last one listed
-                shown[-1] = _ends_with_more(shown[-1], width, theme)
+            if unmarked:  # only choices were cut, with no row for their marker
+                if self.method == "approval" and line_width(shown[-1]) + cell_width(MORE_FORMS[-1]) > width:
+                    # Preserve the full grant scope and command preview in a narrow split.
+                    above[0] = _ends_with_more(above[0], width, theme)
+                else:
+                    shown[-1] = _ends_with_more(shown[-1], width, theme)
         elif spare > len(kept):
             hidden = len(body) - len(kept)
             forms = MORE_ANY_ROWS
@@ -753,7 +769,9 @@ class PromptSlot:
             above[-1] = _ends_with_more(above[-1], width, theme)
         return [*above, *shown], len(kept)
 
-    def _approval_lines(self, width: int, theme: Theme, max_rows: int, queued: Line, whole: bool) -> list[Line]:
+    def _approval_lines(
+        self, width: int, theme: Theme, max_rows: int, queued: Line, whole: bool,
+    ) -> tuple[list[Line], bool]:
         """The header, the risks Hermes did not name, the command by command, then the choices (`_fit`).
 
         Every command is listed, its risky ones marked, when that fits; else,
@@ -800,7 +818,15 @@ class PromptSlot:
             bodies = self._command_bodies(found, width, theme, folds)
         rule: Line = (Span("  " + "─" * max(min(width - 4, RULE_CELLS), 1), theme.faint),)
         blank: Line = ()
-        choices = self._approval_choice_rows(width, theme)
+        # If the full session label and cut marker would collide, put the scope first.
+        compact = width < 22 or (max_rows == 1 and width < 22 + cell_width(MORE_FORMS[-1]))
+        choices = self._approval_choice_rows(width, theme, compact=compact)
+        if max_rows == 1:
+            # Keep the scope ahead of the hint, even in a tiny split where the command is missing.
+            row = choices[self.selected][0]
+            if line_width(row) + cell_width(MORE_FORMS[-1]) <= width:
+                row = _ends_with_more(row, width, theme)
+            return [row], False
         listed = [row for choice in choices for row in choice]
         def scored(kinds: list[tuple[str, int]], kept: int, fits: bool) -> tuple[int, int, bool, int] | None:
             shown: dict[str, set[int]] = {kind: set() for kind in (RISK_MARK, "…", "!", "", "+")}
@@ -810,7 +836,7 @@ class PromptSlot:
                 return None  # a `▲` row would go while another command's row shows
             return len(shown[RISK_MARK]), len(shown["!"]), fits, 0 if fits else -len(shown[""])
 
-        best: tuple[tuple[int, int, bool, int], list[Line]] | None = None
+        best: tuple[tuple[int, int, bool, int], list[Line], bool] | None = None
         built: list[tuple[list[Line], list[tuple[str, int]]]] = []  # the steps' bodies, built only as far as needed
         for body, kinds in bodies:
             built.append((body, kinds))
@@ -822,9 +848,9 @@ class PromptSlot:
             for framed in ([*head, blank, *body, blank, rule, blank], [*head, *body, rule], [*head, *body]):
                 score = scored(kinds, len(body), True) if len(framed) + len(listed) <= max_rows else None
                 if score is not None and (best is None or score > best[0]):
-                    best = (score, [*framed, *listed])
+                    best = (score, [*framed, *listed], bool(body) or not command)
             if best is not None and best[0] == everything:
-                return best[1]  # nothing a cut could show more of
+                return best[1], best[2]  # nothing a cut could show more of
         tried: set[tuple[tuple[str, int], ...]] = set()
         for body, kinds in built:
             if tuple(kinds) in tried:
@@ -833,8 +859,11 @@ class PromptSlot:
             drawn, kept = self._fitted(head, body, choices, max_rows, width, theme)
             score = scored(kinds, kept, False)
             if score is not None and (best is None or score > best[0]):
-                best = (score, drawn)
-        return best[1] if best else self._fit(head, built[-1][0], choices, max_rows, width, theme)
+                best = (score, drawn, kept > 0 if command else drawn[:len(head)] == head)
+        if best is not None:
+            return best[1], best[2]
+        drawn, kept = self._fitted(head, built[-1][0], choices, max_rows, width, theme)
+        return drawn, kept > 0 if command else drawn[:len(head)] == head
 
     def _command_bodies(self, found: list[command_risk.Segment], width: int, theme: Theme,
                         folds: int) -> Iterator[tuple[list[Line], list[tuple[str, int]]]]:
@@ -896,7 +925,7 @@ class PromptSlot:
                 kinds.append(("+", -1))
             yield rows, kinds
 
-    def _approval_choice_rows(self, width: int, theme: Theme) -> list[list[Line]]:
+    def _approval_choice_rows(self, width: int, theme: Theme, compact: bool = False) -> list[list[Line]]:
         """Each choice as its rows: its icon and label in its tone (`APPROVAL_TONES`), wrapped under the icon; the
         highlighted one marked `❯`, bold, on its tone's band to the right edge."""
         rows: list[list[Line]] = []
@@ -906,7 +935,10 @@ class PromptSlot:
             style = getattr(theme, f"pick_{tone}") if current else getattr(theme, tone)
             first: Line = (Span(CHOICE_MARK if current else " " * len(CHOICE_MARK), style), Span(f"{icon} ", style))
             rest: Line = (Span(" " * (len(CHOICE_MARK) + 2), style),)
-            wrapped = wrap_prefixed((Span(self.approval_label(choice), style),), first, rest, width)
+            label = self.approval_label(choice)
+            if choice in ("once", "session") and compact:
+                label = choice.capitalize()
+            wrapped = wrap_prefixed((Span(label, style),), first, rest, width)
             rows.append([(*row, fill(style)) for row in wrapped] if current and style.bg is not None else wrapped)
         return rows
 

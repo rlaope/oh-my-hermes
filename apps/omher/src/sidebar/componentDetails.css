@@ -1,0 +1,71 @@
+.upd-components-btn {
+  max-width: 100%;
+  white-space: normal;
+  min-height: 24px;
+}
+.upd-components {
+  max-height: min(52vh, 440px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.upd-components section + section {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.upd-component-detail {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.upd-component-detail span {
+  display: block;
+}
+.upd-component-detail code {
+  color: var(--ink);
+  font-family: var(--mono);
+  white-space: nowrap;
+}
+.upd-component-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-top: 4px;
+}
+.upd-component-links .upd-link,
+.st-component-actions .upd-link {
+  min-height: 24px;
+  font-size: 12px;
+}
+.st-component {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.st-component .st-k {
+  flex: 1 1 210px;
+  overflow-wrap: anywhere;
+}
+.st-component .upd-component-error,
+.upd-component-detail .upd-component-error {
+  color: var(--danger);
+}
+.st-component-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-left: auto;
+  gap: 4px;
+}
+.st-component-actions .upd-component-links {
+  flex-direction: column;
+  align-items: flex-end;
+  margin: 0;
+}
+.st-component-background {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--body);
+  font-size: 12px;
+}

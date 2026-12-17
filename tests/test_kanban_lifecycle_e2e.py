@@ -25,6 +25,7 @@ Proves that without any Hermes core patch:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -35,6 +36,7 @@ from pathlib import Path
 from unittest import mock
 
 from _local_package import load_local_package
+from _platform_support import requires_secure_dir_io
 
 load_local_package()
 
@@ -630,7 +632,9 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
         self.assertEqual(worker_lineage_context_line(omh_home=self.omh_home, hermes_home=self.hermes_home), "")
         _ = llm_hooks  # ensure module imports cleanly with kanban_lifecycle wired
 
-    def _compiled_task_without_create_hook(self, tid: str, *, break_tests: bool = False) -> Path:
+    def _compiled_task_without_create_hook(
+        self, tid: str, *, break_tests: bool = False, checks: list[dict] | None = None,
+    ) -> Path:
         """A compiled, registered node whose `kanban_create` this session never observed."""
         plan = compile_dag_plan(
             {
@@ -640,7 +644,7 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
                         "node_id": "n",
                         "title": "Build",
                         "lane_role": "builder",
-                        "verify_commands": [
+                        "verify_commands": checks or [
                             {"check_id": "u", "tier": "unit", "argv": ["python3", "-B", "-m", "unittest", "test_app.py"]}
                         ],
                     }
@@ -667,6 +671,133 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
         )
         self._exec("INSERT INTO task_runs (id, task_id, profile, status) VALUES (1, ?, 'builder', 'running')", (tid,))
         return wt
+
+    def test_reject_ambiguous_deliverables_before_registration(self) -> None:
+        for path in (None, [], "", " ", ".", "../out", "a/../out", "a/./out", "/out", "C:\\out", "a//out", ".git/config", "out\0"):
+            check = {"check_id": "build", "tier": "integration", "argv": ["git", "status"], "deliverable": path}
+            with self.subTest(path=path):
+                with self.assertRaises(ValueError):
+                    register_task_contract(omh_home=self.omh_home, board="default", task_id="t_7777aaaa", verify_commands=[check])
+                with self.assertRaises(ValueError):
+                    compile_dag_plan(
+                        {"dag_id": "d", "nodes": [{"node_id": "n", "title": "Build", "verify_commands": [check]}]},
+                        board="default", profile="builder",
+                    )
+
+    @requires_secure_dir_io
+    def test_compiled_deliverable_binds_binary_bytes_and_fresh_claims(self) -> None:
+        tid = "t_7777aaaa"
+        path = "dist/result.bin"
+        check = {"check_id": "build", "tier": "integration", "argv": ["git", "ls-files", "--error-unmatch", path]}
+        commands = [{**check, "deliverable": path}, {**check, "check_id": "legacy"}]
+        wt = self._compiled_task_without_create_hook(tid, checks=commands)
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        self.assertFalse(verify_kanban_task(**task)["ok"])
+        data = b"private binary payload\x00\xff" * 48_000
+        (wt / "dist").mkdir()
+        (wt / path).write_bytes(data)
+        _git(wt, "add", path)
+        _git(wt, "commit", "-m", "deliver")
+        code, out, err = self._run_cli(["coding", "verify-task", "--board", "default", "--task-id", tid, "--json"])
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("private binary payload", out)
+        self.assertNotIn(str(wt), out)
+        receipt = json.loads(out)
+        ref = {"path": path, "size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        self.assertEqual(receipt["checks"][0]["artifact_refs"], [ref])
+        self.assertEqual(receipt["checks"][1]["artifact_refs"], [])
+        self.assertEqual(receipt["commit_sha"], _git(wt, "rev-parse", "HEAD"))
+        self.assertEqual(receipt["run_id"], 1)
+        self.assertEqual(receipt, kanban_lifecycle.load_task_receipt(**task))
+        self.assertEqual(receipt["checks_digest"], kanban_lifecycle.compute_checks_digest(commands))
+        self.assertNotEqual(receipt["checks_digest"], kanban_lifecycle.compute_checks_digest([check, commands[1]]))
+        self.assertIsNone(self._pre("kanban_request_review", {"task_id": tid, "summary": "ready"}))
+        self._exec("INSERT INTO task_runs (id, task_id, profile, status) VALUES (2, ?, 'builder', 'running')", (tid,))
+        self._exec("UPDATE tasks SET current_run_id = 2 WHERE id = ?", (tid,))
+        self.assertEqual(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[1], "stale_receipt_run")
+        newer = verify_kanban_task(**task)
+        self.assertTrue(newer["ok"])
+        self.assertEqual(newer["run_id"], 2)
+        self.assertEqual(newer["checks"], receipt["checks"])
+        self.assertIsNone(self._pre("kanban_complete", {"task_id": tid, "summary": "done"}))
+
+    @requires_secure_dir_io
+    def test_completion_rechecks_declared_bytes_and_rejects_forged_refs(self) -> None:
+        tid = "t_7777bbbb"
+        check = {"check_id": "c", "tier": "unit", "argv": ["git", "status"], "deliverable": "app.py"}
+        wt = self._compiled_task_without_create_hook(tid, checks=[check])
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        receipt = verify_kanban_task(**task)
+        original = receipt["checks"][0]["artifact_refs"][0]
+        for refs in ([], ["app.py"], [original, original], [{**original, "path": "other"}],
+                     [{**original, "size_bytes": True}], [{**original, "sha256": "a" * 64}]):
+            forged = {**receipt, "checks": [{**receipt["checks"][0], "artifact_refs": refs}]}
+            with self.subTest(refs=refs), mock.patch.object(kanban_lifecycle, "load_task_receipt", return_value=forged):
+                self.assertFalse(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+        with self.assertRaisesRegex(ValueError, "deliverable_workspace_mismatch"):
+            verify_kanban_task(**task, workdir_override=self.repo)
+        _git(wt, "update-index", "--assume-unchanged", "app.py")
+        (wt / "app.py").write_text("VALUE = 2\n", encoding="utf-8")
+        self.assertEqual(_git(wt, "status", "--porcelain"), "")
+        for tool in ("kanban_complete", "kanban_request_review"):
+            self.assertEqual(kanban_lifecycle.evaluate_completion_gate(**task, tool_name=tool)[1], "deliverable_changed")
+        self.assertFalse(verify_kanban_task(**task)["ok"])
+
+    @requires_secure_dir_io
+    def test_missing_untracked_linked_and_special_outputs_fail_even_when_command_passes(self) -> None:
+        tid = "t_7777cccc"
+        wt = self._compiled_task_without_create_hook(tid)
+        _commit_file(wt, ".gitignore", "ignored/\n", "ignore temporary files")
+        ignored = wt / "ignored"
+        ignored.mkdir()
+        (ignored / "private").write_text("private content", encoding="utf-8")
+        (ignored / "link").symlink_to(self.repo / "app.py")
+        (ignored / "dir").symlink_to(self.repo, target_is_directory=True)
+        os.mkfifo(ignored / "pipe")
+        os.link(wt / "app.py", ignored / "hardlink")
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        for path in ("missing", "ignored", "ignored/private", "ignored/link", "ignored/dir/app.py", "ignored/pipe", "app.py"):
+            with self.subTest(path=path):
+                register_task_contract(**task, verify_commands=[
+                    {"check_id": "x", "tier": "integration", "argv": ["git", "status"], "deliverable": path},
+                ])
+                receipt = verify_kanban_task(**task)
+                self.assertFalse(receipt["ok"])
+                self.assertFalse(receipt["dirty"])
+                self.assertEqual(receipt["checks"][0]["status"], "failed")
+                self.assertEqual(receipt["checks"][0]["artifact_refs"], [])
+                self.assertNotIn("private content", json.dumps(receipt))
+
+    @requires_secure_dir_io
+    def test_deliverable_replaced_during_later_check_and_failed_command_output_are_refused(self) -> None:
+        tid = "t_7777dddd"
+        commands = [
+            {"check_id": "build", "tier": "unit", "argv": ["git", "status"], "deliverable": "app.py"},
+            {"check_id": "later", "tier": "unit", "argv": ["git", "ls-files"]},
+        ]
+        wt = self._compiled_task_without_create_hook(tid, checks=commands)
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        runner = kanban_lifecycle._evidence_tool.run_verification_command
+
+        def swap(argv, *, workdir, timeout):
+            if argv == commands[1]["argv"]:
+                replacement = wt / "replacement"
+                replacement.write_bytes((wt / "app.py").read_bytes())
+                replacement.replace(wt / "app.py")
+            return runner(argv, workdir=workdir, timeout=timeout)
+
+        with mock.patch.object(kanban_lifecycle._evidence_tool, "run_verification_command", side_effect=swap):
+            receipt = verify_kanban_task(**task)
+        self.assertFalse(receipt["ok"])
+        self.assertFalse(receipt["dirty"])
+        self.assertEqual(receipt["checks"][0]["artifact_refs"], [])
+        # A failing command can print the entire file. Keep those bytes out of the receipt.
+        register_task_contract(**task, verify_commands=[
+            {**commands[0], "argv": ["git", "diff", "--exit-code", "--no-index", "test_app.py", "app.py"]},
+        ])
+        rejected = verify_kanban_task(**task)
+        self.assertFalse(rejected["ok"])
+        self.assertNotIn("VALUE = 1", json.dumps(rejected))
 
     def test_failed_verify_run_does_not_open_gate_for_out_of_band_task(self) -> None:
         tid = "t_6666aaaa"

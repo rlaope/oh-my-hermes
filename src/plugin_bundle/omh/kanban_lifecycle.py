@@ -49,6 +49,7 @@ from .kanban_receipt_store import (
     load_lifecycle_receipt,
     load_lifecycle_recorded_head_sha,
 )
+from .local_deliverable import WorkspaceFileStamp, open_workspace_file, validate_workspace_relative, workspace_file_stamp
 from .sqlite_readonly import connect_readonly
 from .tools import evidence_tool as _evidence_tool
 
@@ -299,6 +300,8 @@ def normalize_verify_commands(raw_commands: object) -> list[dict[str, Any]]:
             if not isinstance(claim_scope, str) or not claim_scope.strip():
                 raise ValueError(f"verify_command {check_id!r} claim_scope must be a non-empty string")
             entry["claim_scope"] = claim_scope.strip()
+        if "deliverable" in raw:
+            entry["deliverable"] = validate_workspace_relative(raw["deliverable"])
         normalized.append(entry)
     if not normalized:
         raise ValueError("verify_commands must contain at least one check")
@@ -314,6 +317,7 @@ def compute_checks_digest(verify_commands: Sequence[Mapping[str, Any]]) -> str:
             "argv": [str(tok) for tok in item.get("argv", [])],
             **({"env_keys": [str(k) for k in item["env_keys"]]} if isinstance(item.get("env_keys"), list) else {}),
             **({"timeout_s": int(item["timeout_s"])} if isinstance(item.get("timeout_s"), int) and not isinstance(item.get("timeout_s"), bool) else {}),
+            **({"deliverable": item["deliverable"]} if "deliverable" in item else {}),
             **({"claim_scope": str(item["claim_scope"])} if isinstance(item.get("claim_scope"), str) and item["claim_scope"] else {}),
         }
         for item in verify_commands
@@ -365,6 +369,44 @@ def _git_read(workdir: Path, argv: list[str]) -> tuple[int | None, str]:
         return None, str(run.get("output") or "")
     code = run.get("exit_code")
     return (code if isinstance(code, int) else None), str(run.get("output") or "")
+
+
+def _deliverable_stamp(ws: Path, path: str) -> WorkspaceFileStamp | None:
+    try:
+        return workspace_file_stamp(str(ws), path)
+    except (OSError, ValueError):
+        return None
+
+
+def _deliverable_ref(ws: Path, head: str, path: str, stamp: WorkspaceFileStamp | None) -> dict[str, Any] | None:
+    """Bind the observed bytes to a regular blob retrievable from this exact commit."""
+    if stamp is None:
+        return None
+    # A clean git status alone misses ignored files and assume-unchanged entries.
+    # Ask only for tree metadata. Never pass file contents through the text runner.
+    code, listing = _git_read(ws, ["git", "--no-replace-objects", "--literal-pathspecs", "ls-tree", "-l", head, "--", path])
+    fields = listing.partition("\t")[0].split()
+    if (code != 0 or len(fields) != 4 or fields[0] not in {"100644", "100755"}
+            or fields[1] != "blob" or fields[3] != str(stamp.size)):
+        return None
+    size = stamp.size
+    blob = hashlib.sha1(f"blob {size}\0".encode("ascii"), usedforsecurity=False)
+    digest = hashlib.sha256()
+    try:
+        with open_workspace_file(str(ws), path, stamp) as stream:
+            remaining = size
+            while remaining:
+                chunk = stream.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    return None
+                remaining -= len(chunk)
+                blob.update(chunk)
+                digest.update(chunk)
+    except (OSError, ValueError):
+        return None
+    if blob.hexdigest() != fields[2]:
+        return None
+    return {"path": path, "size_bytes": size, "sha256": digest.hexdigest()}
 
 
 def _git_head_sha(workdir: Path) -> str:
@@ -758,7 +800,7 @@ def _resolve_parent_commit_sha(
             if (
                 receipt is not None
                 and target_run_id is not None
-                and _receipt_is_structurally_valid(receipt, expected_task_id=parent_id)
+                and _receipt_is_structurally_valid(receipt, expected_task_id=parent_id, contract=parent_contract)
                 and receipt.get("run_id") == target_run_id
                 and receipt.get("dirty") is False
                 and receipt.get("ok") is True
@@ -859,6 +901,12 @@ def verify_kanban_task(
     if ws is None or not ws.is_dir():
         raise ValueError(f"workspace_unavailable:{clean_tid}")
 
+    outputs = {cmd["deliverable"] for cmd in commands if "deliverable" in cmd}
+    if outputs:
+        task_root = str(snapshot.get("workspace_path") or "")
+        if not task_root or ws.is_symlink() or not ws.samefile(Path(task_root).expanduser()):
+            raise ValueError(f"deliverable_workspace_mismatch:{clean_tid}")
+        ws = ws.resolve(strict=True)
     head_before = _git_head_sha(ws)
     if not head_before:
         raise ValueError(f"git_head_unreadable:{clean_tid}")
@@ -903,6 +951,9 @@ def verify_kanban_task(
             refusal_reason=lineage_err,
         )
 
+    # Pin every declaration before any check runs. A later check may replace
+    # an earlier one's output even when git status stays clean.
+    stamps = {path: _deliverable_stamp(ws, path) for path in outputs}
     check_results: list[dict[str, Any]] = []
     all_passed = True
     for cmd in commands:
@@ -941,12 +992,27 @@ def verify_kanban_task(
             "artifact_refs": [],
         }
         if not passed:
-            entry["failure_excerpt"] = _scrub_excerpt(output or outcome)
+            entry["failure_excerpt"] = "verification_command_failed" if "deliverable" in cmd else _scrub_excerpt(output or outcome)
         check_results.append(entry)
+
+    if outputs:
+        for cmd, check in zip(commands, check_results, strict=True):
+            if "deliverable" not in cmd or check["status"] != "passed":
+                continue
+            path = cmd["deliverable"]
+            ref = _deliverable_ref(ws, head_before, path, stamps[path])
+            if ref is None:
+                check.update(status="failed", exit_code=-1, failure_excerpt="deliverable_missing_or_changed")
+                all_passed = False
+            else:
+                check["artifact_refs"] = [ref]
 
     head_after = _git_head_sha(ws)
     clean_after, clean_after_err = _git_is_clean(ws)
     dirty_final = not clean_after or head_after != head_before
+    if dirty_final and outputs:
+        for check in check_results:
+            check["artifact_refs"] = []
     final_ok = all_passed and not dirty_final and bool(check_results)
     refusal = ""
     if not clean_after:
@@ -1068,7 +1134,9 @@ def record_completed_task_head_sha(
     return head
 
 
-def _receipt_is_structurally_valid(receipt: Mapping[str, Any], *, expected_task_id: str) -> bool:
+def _receipt_is_structurally_valid(
+    receipt: Mapping[str, Any], *, expected_task_id: str, contract: Mapping[str, Any],
+) -> bool:
     if receipt.get("schema_version") != RECEIPT_SCHEMA_VERSION:
         return False
     if receipt.get("task_id") != expected_task_id:
@@ -1091,7 +1159,13 @@ def _receipt_is_structurally_valid(receipt: Mapping[str, Any], *, expected_task_
     checks = receipt.get("checks")
     if not isinstance(checks, list) or not checks:
         return False
-    for check in checks:
+    commands = contract.get("verify_commands") or []
+    if not isinstance(commands, list) or not all(isinstance(cmd, Mapping) for cmd in commands):
+        return False
+    declared = any("deliverable" in cmd for cmd in commands)
+    if declared and len(checks) != len(commands):
+        return False
+    for index, check in enumerate(checks):
         if not isinstance(check, Mapping):
             return False
         if not isinstance(check.get("check_id"), str) or not check["check_id"]:
@@ -1104,7 +1178,25 @@ def _receipt_is_structurally_valid(receipt: Mapping[str, Any], *, expected_task_
         if isinstance(code, bool) or not isinstance(code, int):
             return False
         refs = check.get("artifact_refs")
-        if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
+        if not isinstance(refs, list):
+            return False
+        if declared:
+            cmd = commands[index]
+            if check["check_id"] != cmd.get("check_id") or check["tier"] != cmd.get("tier"):
+                return False
+            if "deliverable" not in cmd and refs:
+                return False
+            if "deliverable" in cmd and (receipt["ok"] or refs):
+                if len(refs) != 1 or not isinstance(refs[0], dict):
+                    return False
+                ref = refs[0]
+                size = ref.get("size_bytes")
+                if (set(ref) != {"path", "size_bytes", "sha256"} or ref["path"] != cmd["deliverable"]
+                        or type(size) is not int or size < 0 or not isinstance(ref["sha256"], str)
+                        or not _SHA256_HEX_RE.fullmatch(ref["sha256"])):
+                    return False
+                continue
+        if not all(isinstance(r, str) for r in refs):
             return False
     return True
 
@@ -1175,7 +1267,7 @@ def evaluate_completion_gate(
             "missing_receipt",
             f"no OMH verification receipt recorded for {clean_tid}; run `omh coding verify-task --board {board_name} --task-id {clean_tid}` first",
         )
-    if not _receipt_is_structurally_valid(receipt, expected_task_id=clean_tid):
+    if not _receipt_is_structurally_valid(receipt, expected_task_id=clean_tid, contract=contract):
         return False, "malformed_receipt", f"verification receipt for {clean_tid} is malformed"
     if receipt.get("run_id") != target_run_id:
         return (
@@ -1200,6 +1292,16 @@ def evaluate_completion_gate(
         return False, "checks_failed", f"verification receipt for {clean_tid} recorded ok=False"
     if any(c.get("status") != "passed" or c.get("exit_code") != 0 for c in receipt.get("checks", [])):
         return False, "checks_failed", f"verification receipt for {clean_tid} contains a failed check"
+    for cmd, check in zip(contract.get("verify_commands") or [], receipt["checks"]):
+        if "deliverable" in cmd:
+            path = cmd["deliverable"]
+            try:
+                root = ws.resolve(strict=True)
+                ref = _deliverable_ref(root, current_head, path, _deliverable_stamp(root, path))
+            except (OSError, RuntimeError):
+                ref = None
+            if ws.is_symlink() or ref != check["artifact_refs"][0]:
+                return False, "deliverable_changed", f"a declared output for {clean_tid} is missing or changed"
     return True, "", ""
 
 

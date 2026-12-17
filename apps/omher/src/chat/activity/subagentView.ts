@@ -1,7 +1,7 @@
 // What a subagent row says, worked out from what Hermes sent and nothing else (no model call): a short title for its
 // task, its current step in plain words ("Reading bridge code") with the raw step kept for the opened row, how the
 // fan-out is coming along (one segment per subagent), and whether a subagent still out has gone quiet.
-import type { SubagentRow } from "../../state/store";
+import type { Fanout, SubagentRow } from "../../state/store";
 import { subagentEnded } from "../../state/store";
 import { t, type Key } from "../../i18n";
 
@@ -161,4 +161,14 @@ export function progress(subs: SubagentRow[], total: number, waiting: Set<string
   while (segs.length < total) segs.push("queued");
   const done = subs.filter(subagentEnded).length;
   return { segs, done, frac: total > 0 ? done / total : 0 };
+}
+
+/** Keep a healthy group of children together. A blocker, quiet child or
+ *  unfinished background run must be visible without opening anything. */
+export function compactAgents(fans: Fanout[], live: boolean, now: number) {
+  const subs = fans.flatMap((fan) => fan.subs);
+  if (subs.length < 2 || subs.some((s) => s.state === "failed" || s.state === "cancelled" || isQuiet(s, now, live, false))) return null;
+  const running = fans.some((fan) => fan.count > fan.subs.length || fan.subs.some((s) => !subagentEnded(s)));
+  if (running && !live) return null;
+  return { subs, running };
 }

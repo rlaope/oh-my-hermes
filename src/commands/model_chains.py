@@ -1131,10 +1131,29 @@ def _effort_for_preset_model(model: str, preferred_effort: str) -> str:
     if not preferred_effort:
         return ""
     if allowed and preferred_effort not in allowed:
-        if preferred_effort in {"max", "xhigh"} and "high" in allowed:
-            return "high"
-        return allowed[0]
+        return _clamp_preset_effort(preferred_effort, allowed)
     return preferred_effort
+
+
+def _preset_effort_rank(effort: str) -> int:
+    """Position on the weakest-to-strongest ladder; `none` sits with `off`."""
+    canonical = "off" if effort == "none" else effort
+    return REASONING_EFFORT_LADDER.index(canonical) if canonical in REASONING_EFFORT_LADDER else -1
+
+
+def _clamp_preset_effort(preferred_effort: str, allowed: tuple[str, ...]) -> str:
+    """Closest allowed rung at or below the preferred one, else the weakest rung above it.
+
+    Falling back to the first listed rung turned a `high` request on a model
+    that caps at `medium` (Nemotron 3 Super lists `none, low, medium`) into
+    `none`, which switched reasoning off on every heavy lane.
+    """
+    wanted = _preset_effort_rank(preferred_effort)
+    ranked = sorted((rank, effort) for effort in allowed if (rank := _preset_effort_rank(effort)) >= 0)
+    if not ranked:
+        return allowed[0]
+    at_or_below = [effort for rank, effort in ranked if rank <= wanted]
+    return at_or_below[-1] if at_or_below else ranked[0][1]
 
 
 def build_local_preset_overrides(

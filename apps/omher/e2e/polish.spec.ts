@@ -319,11 +319,11 @@ test("lines that carry information are 12px in --muted, not the 11px tertiary gr
   await page.getByTestId("bot-friren").click();
   await expect(page.getByTestId("chat-error")).toBeVisible();
   expect(await look("[data-testid=chat-error]")).toEqual([muted, "12px"]);
-  // the key hint beside an approval's buttons
+  // the quiet overflow action beside the two decision buttons
   await page.getByTestId("bot-kami").click();
   await mock("mock.ask", { bot: "kami", kind: "approval" });
   await expect(page.getByTestId("card-approval")).toBeVisible();
-  expect(await look(".card-keys")).toEqual([muted, "12px"]);
+  await expect(page.getByTestId("card-approval").getByRole("button", { name: "More approval options" })).toHaveCSS("color", muted);
 });
 
 test("question cards: a clarify's choices are the interview's chips, one control in one style", async ({ page }) => {

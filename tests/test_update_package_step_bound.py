@@ -14,6 +14,7 @@ from argparse import Namespace
 from contextlib import redirect_stdout
 import io
 import os
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -51,6 +52,39 @@ class PackageStepBoundTests(unittest.TestCase):
         self.addCleanup(environ.stop)
         for name in (TIMEOUT_ENV, "OMH_OUTPUT"):
             os.environ.pop(name, None)
+
+    def test_bun_update_uses_the_launchers_global_install_only_for_the_manager(self) -> None:
+        home = Path("service home").absolute()
+        bun = home / ".bun"
+        package = bun / "install" / "global" / "node_modules" / "oh-my-hermes"
+        args = Namespace(channel=None, package_url="", json=True)
+        done = subprocess.CompletedProcess(args=[], returncode=0)
+        for manager, root, overrides, expected in (
+            ("bun", package, {}, str(bun)),
+            ("bun", package, {"BUN_INSTALL": "custom"}, "custom"),
+            ("bun", package, {"BUN_INSTALL_GLOBAL_DIR": "global"}, None),
+            ("bun", home / "node_modules" / "oh-my-hermes", {}, None),
+            ("npm", package, {}, None),
+        ):
+            launcher = {"package_root": root, "runtime": Path(sys.executable), "entrypoint": Path(__file__)}
+            env = {setup.COMMAND_PACKAGE_MANAGER_ENV: manager, "XDG_CACHE_HOME": str(home / ".cache"), **overrides}
+            with (
+                self.subTest(manager=manager, root=root, overrides=overrides),
+                patch.dict(os.environ, env, clear=True),
+                patch.object(setup, "_validated_command_package_launcher", return_value=launcher),
+                patch.object(setup.shutil, "which", return_value=sys.executable),
+                patch.object(sys, "argv", ["omh", "update"]),
+                patch.object(setup.subprocess, "run", return_value=done) as run,
+            ):
+                update = setup._command_package_self_update_plan(args)
+                self.assertEqual(setup._run_package_manager_self_update(args, update), 0)
+                manager_call, reentry = run.call_args_list
+                child = manager_call.kwargs.get("env") or os.environ
+                self.assertEqual(child.get("BUN_INSTALL"), expected)
+                self.assertEqual(child.get("BUN_INSTALL_GLOBAL_DIR"), overrides.get("BUN_INSTALL_GLOBAL_DIR"))
+                self.assertEqual(child["XDG_CACHE_HOME"], env["XDG_CACHE_HOME"])
+                self.assertEqual(reentry.kwargs["env"].get("BUN_INSTALL"), overrides.get("BUN_INSTALL"))
+                self.assertEqual(dict(os.environ), env)
 
     def test_a_child_that_outlives_the_bound_is_killed_and_the_error_names_the_manual_command(self) -> None:
         spawned: list[subprocess.Popen[str]] = []

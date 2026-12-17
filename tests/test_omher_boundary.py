@@ -1767,7 +1767,10 @@ class DocPins(unittest.TestCase):
         # mode/consent card, bounded chat.send voice metadata, never /api/audio/voice-config).
         # 100: rule 100 (read-only process.list count `bg_waiting` for running notify/watch background processes; never
         # commands/output/PIDs/ids or process.kill/stop; waiting state suppresses done check).
-        self.assertTrue(6 <= len(rules) <= 100, len(rules))
+        # 101: restore completed work from the owned transcript and show acknowledged decisions as inert receipts.
+        # 102: fixed, optional local release metadata reads, independent of the signed omher updater.
+        # 103: bounded, hashed measurements for matched tool completions in Bot Chat and threads.
+        self.assertTrue(6 <= len(rules) <= 103, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -2572,6 +2575,22 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             users = [f.name for f in fns.values() if any(isinstance(c, ast.Constant) and c.value == name for c in ast.walk(f))]
             self.assertEqual(users, [] if name == "image.attach" else ["op_chat_attach"], name)
 
+    def test_component_updates_are_fixed_local_metadata_reads(self) -> None:
+        feeds = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "_COMPONENT_FEEDS")
+        self.assertEqual(ast.literal_eval(feeds), {
+            "omh": ("registry.npmjs.org", "/oh-my-hermes/latest"),
+            "hermes": ("api.github.com", "/repos/NousResearch/hermes-agent/releases/latest"),
+        })
+        fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        body = ast.unparse(fns["component_release_request"])
+        for fixed in ("host, path = _COMPONENT_FEEDS[component]", "HTTPSConnection(host, timeout=5)",
+                      "conn.request('GET', path,", "response.read(512 * 1024 + 1)", "response.status != 200"):
+            self.assertIn(fixed, body)
+        self.assertEqual([n for n, f in fns.items() if any(
+            isinstance(c, ast.Name) and c.id == "component_release_request" for c in ast.walk(f))], ["component_update"])
+        self.assertIn('"updates.component": { send: "never"', (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8"))
+        self.assertIn("102. On this computer only, `updates.component`", (UI_SRC.parents[2] / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8"))
+
     def test_bridge_has_no_http_or_llm_client(self) -> None:
         """Rule 5 and rule 54: no LLM client and no HTTP library; the bridge's HTTP uses are `voice_request` (plain
         HTTP to the bot's own gateway's loopback origin, on Hermes' two audio routes only) and `discord_emoji_request`
@@ -2591,6 +2610,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             [
                 ("http.client", "acp_registry_request"),
                 ("http.client", "cloud_request"),
+                ("http.client", "component_release_request"),
                 ("http.client", "discord_emoji_request"),
                 ("http.client", "voice_request"),
             ],
@@ -2602,6 +2622,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
             [
                 ("acp_registry_request", "http.client.HTTPSConnection"),
                 ("cloud_request", "http.client.HTTPConnection"),
+                ("component_release_request", "http.client.HTTPSConnection"),
                 ("discord_emoji_request", "http.client.HTTPSConnection"),
                 ("voice_request", "http.client.HTTPConnection"),
             ],
@@ -4975,6 +4996,18 @@ class MidTurnCommands(unittest.TestCase):
         self.assertIn("const RUN_NOW = /^\\/(usage|status|model)(?=\\s|$)(.*)$/is;", store)
         self.assertEqual(store.count('bridge.request("chat.command"'), 1)
 
+    def test_deferred_model_outcomes_are_reports_only(self) -> None:
+        self.assertIn("Only a matching `session.updated` for that chat's latest queued target produces a `model.outcome`",
+                      DOC.read_text(encoding="utf-8"))
+        src, tree, _ = _bridge_ast()
+        self.assertIn('"status": "deferred"', self._fn(src, tree, "op_set_model"))
+        outcome = self._fn(src, tree, "_model_updated")
+        self.assertIn('self._chat_emit(conn, chat, "model.outcome"', outcome)
+        self.assertIn('p.get("session_id")', outcome)
+        self.assertIn("target.pending_model", outcome)
+        for forbidden in ('"confirm"', "session.mutate", "self._call(", "op_set_model("):
+            self.assertNotIn(forbidden, outcome)
+
     def test_a_threads_model_pick_reaches_that_thread_alone(self) -> None:
         doc = DOC.read_text(encoding="utf-8")
         self.assertIn(
@@ -5078,7 +5111,8 @@ class BotThreads(unittest.TestCase):
         self.assertIn('key.strip_prefix("panel-").is_some_and(|d| (1..=9).contains(&d.len()) && !d.starts_with(\'0\') && d.bytes().all(|b| b.is_ascii_digit()))', pr)
         # a gh sign-in tab never asks; a panel shell asks only with the setting on
         terms = (self.APP / "src" / "terminal" / "terms.ts").read_text(encoding="utf-8")
-        self.assertIn("gh ? host.startGhLogin(gh.host, p.term.cols, p.term.rows, onData, onExit) : host.start(want,", terms)
+        self.assertIn("const { cols, rows } = p.term;", terms)
+        self.assertIn("gh ? host.startGhLogin(gh.host, cols, rows, onData, onExit) : host.start(want, cols, rows,", terms)
         self.assertIn("const prog = readTermSettings().programResume ? restored : undefined;", terms)
         rs = (self.APP / "src-tauri" / "src" / "sessions.rs").read_text(encoding="utf-8")
         self.assertIn("pub fn shells_available<E, X>(env: &E, etc_shells: &str, is_program: X, os: Os) -> Vec<ShellEntry>", rs)
@@ -9649,7 +9683,8 @@ class NextPromptIsRule96(unittest.TestCase):
         self.assertIn("finally:\n", complete)
         done = complete.split("else:\n", complete.count("else:\n"))[-1]
         self.assertIn("if np is not None and (not quiet) and (not p.get('partial')) and (not p.get('paused')):", done)
-        self.assertIn("await self._end_turn(conn, 'done', chat=chat, quiet=quiet, suggestion=suggestion)", done)
+        self.assertIn("await self._end_turn(conn, 'done', chat=chat, quiet=quiet, suggestion=suggestion, "
+                      "answer_id=turn.get('final_assistant_row_id'))", done)
         for ended in ("await self._end_turn(conn, 'interrupted', chat=chat)",):
             self.assertIn(ended, complete)
         self.assertIn('fields["suggestion"] = suggestion', self.src)
@@ -9855,6 +9890,79 @@ class RealtimeVoiceIsRule99(unittest.TestCase):
         self.assertIn('document.addEventListener("visibilitychange", onVis);', call)
         self.assertIn('window.addEventListener("pagehide", onHide);', call)
         self.assertIn('allowVoice("call", bot.name);', call)
+
+
+class WorkLogHistoryIsRule101(unittest.TestCase):
+    def test_history_is_scoped_to_bot_chat_and_threads_and_cannot_act(self) -> None:
+        self.assertIn("101. A bot's main chat and omher threads", DOC.read_text(encoding="utf-8"))
+        src, _, fns = _bridge_ast()
+        self.assertIn('APPROVAL_HISTORY = "approval-history.json"', src)
+        self.assertIn("APPROVAL_HISTORY_MAX = 2048", src)
+        self.assertIn("WORK_LOG_STEPS = 500", src)
+        for name in ("op_chat_open", "op_thread_open"):
+            self.assertIn("work_receipts=receipts", ast.unparse(fns[name]))
+            self.assertIn("work_timings=timings", ast.unparse(fns[name]))
+            self.assertIn("_resumed_work(snap, receipts, timings) if running else {}", ast.unparse(fns[name]))
+        for name in ("_work_step", "_work_steps", "_attach_work_logs", "_work_approvals", "_chat_receipts", "_resumed_work"):
+            body = ast.unparse(fns[name])
+            for forbidden in ("approval.respond", "prompt.submit", "_call(", "request_id", "execution_generation"):
+                self.assertNotIn(forbidden, body)
+
+    def test_reconciliation_keys_are_opaque_and_read_only(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        _, _, fns = _bridge_ast()
+        for field in ("admission_key", "work_key", "command_at"):
+            self.assertIn(f"`{field}`", doc)
+        for name, value in (("_admission_key", "aid"), ("_work_step", "cid"), ("_main_event", "tool_id")):
+            self.assertIn(f"_work_hash({value})[:24]", ast.unparse(fns[name]))
+        self.assertIn("_admission_key(aid)", ast.unparse(fns["op_chat_send"]))
+        self.assertIn("Enter and Space activate the focused button. Cancel and Escape send nothing.", doc)
+
+    def test_live_progress_never_replays_an_action_or_an_approval(self) -> None:
+        _, _, fns = _bridge_ast()
+        self.assertIn("active_work", DOC.read_text(encoding="utf-8"))
+        projection = ast.unparse(fns["_resumed_work"])
+        for required in ("_started_admission(snap)", "_work_steps(", "_work_approvals(", "browser_label("):
+            self.assertIn(required, projection)
+        for method in ("op_folder_resume", "_folder_resume", "op_her_open"):
+            self.assertNotIn("_resumed_work(", ast.unparse(fns[method]))
+
+    def test_receipts_require_a_confirmed_choice_and_never_store_command_text(self) -> None:
+        _, _, fns = _bridge_ast()
+        answer = ast.unparse(fns["op_approval_respond"])
+        self.assertLess(answer.index("await self._call("), answer.index("_update_approvals"))
+        self.assertIn("result.get('status') == 'resolved'", answer)
+        self.assertIn("result.get('prompt_id') == rid", answer)
+        self.assertIn("_work_hash(_terminal_preview(", ast.unparse(fns["_work_receipt"]))
+        writer = ast.unparse(fns["_update_approvals"])
+        for required in ("_folder_chats_locked", "_write_work_file", "_valid_receipt"):
+            self.assertIn(required, writer)
+        for name in ("op_thread_remove", "op_bots_delete"):
+            self.assertIn("_update_approvals", ast.unparse(fns[name]))
+
+
+class ToolDurationHistoryIsRule103(unittest.TestCase):
+    def test_step_timings_are_bounded_observations_with_the_same_local_file_protections(self) -> None:
+        src, _, fns = _bridge_ast()
+        self.assertIn("103. When the bridge observes a `tool.complete`", DOC.read_text(encoding="utf-8"))
+        self.assertIn("~/.omher/tool-durations.json", DOC.read_text(encoding="utf-8"))
+        self.assertIn('TOOL_DURATIONS = "tool-durations.json"', src)
+        self.assertIn("TOOL_DURATIONS_MAX = 4096", src)
+        write = ast.unparse(fns["_write_work_file"])
+        for required in ("_write_new", "os.replace", "MEMORY_FILE_BYTES"):
+            self.assertIn(required, write)
+        for name in ("_update_durations", "_update_approvals"):
+            body = ast.unparse(fns[name])
+            self.assertLess(body.index("_folder_chats_locked"), body.index("_write_work_file"))
+        for name in ("op_thread_remove", "op_bots_delete"):
+            self.assertIn("_update_durations", ast.unparse(fns[name]))
+        event = ast.unparse(fns["_main_event"])
+        self.assertIn("_tool_ms(p.get('duration_s'))", event)
+        self.assertIn("_update_durations", event)
+        for name in ("_update_durations", "_chat_durations", "_read_durations"):
+            body = ast.unparse(fns[name])
+            for forbidden in ("command", "arguments", "approval.respond", "prompt.submit", "request_id"):
+                self.assertNotIn(forbidden, body)
 
 
 class BackgroundWaitingIsRule100(unittest.TestCase):

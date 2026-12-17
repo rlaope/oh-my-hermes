@@ -2121,6 +2121,19 @@ _DEFINITIONS = [
             "OMH model routing",
             "OMH memory system",
             "where does OMH store local state",
+            # Spec-based local routing recipes (owner request 2026-12-16): the
+            # answer lives in docs/LOCAL-MODELS.md, so the question routes here
+            # and an apply request still goes to `model-setup`.
+            "local model recommendation",
+            "local model recipe",
+            "recommended local models",
+            "local models for my hardware",
+            "which local models to route categories to",
+            "ollama model recommendation",
+            "로컬 모델 추천",
+            "사양별 모델 추천",
+            "스펙별 모델 추천",
+            "로컬 추천 레시피",
         ),
         "Use for current, source-backed questions about OMH itself, including its product identity, public skill catalog, model routing, local installation state, and long-term memory.",
         category="research",
@@ -2202,6 +2215,7 @@ _DEFINITIONS = [
             "explain how omh memory works",
             "is this an omh feature or a hermes feature",
             "how omh is put together",
+            "which local models fit my machine",
         ),
     ),
     SkillDefinition(

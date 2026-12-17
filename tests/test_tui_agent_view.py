@@ -21,6 +21,7 @@ from unittest import mock
 
 from _tui_lines import badge_text, line_text, RULE_ROW, without_badge
 from test_tui_app import info_index
+from test_tui_choice_ui import armed
 from test_tui_modes import SID, RecordingClient, answer, drawn, make_app, show_mode, type_text
 from test_tui_subagents import FIRST, FRAMES, SECOND, cells, payload
 from omh.tui.app import App
@@ -912,7 +913,7 @@ class RoomTests(unittest.TestCase):
             self.assertEqual((box_top(drawn(app)), app.frame_budget.agents), (None, 2))
             app._on_event(Event("message.complete", SID, {"text": "done"}))
             self.assertEqual((box_top(drawn(app)), app.frame_budget.agents), (None, 2))
-            app.slot_opened_at = app.clock() - 10.0  # past the delay that drops keys pressed as it opened
+            armed(app)
             app._on_input(Key(ENTER))
             self.assertIsNone(app.slot)
             self.assertEqual((box_top(drawn(app)), app.frame_budget.agents), (top, 4))

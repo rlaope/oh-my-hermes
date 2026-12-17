@@ -208,7 +208,7 @@ test("narrower than 1100px a delegate_task leaves the panel closed (it would cov
   expect(await isOpen(page)).toBe(false);
 });
 
-test("/delegate on the mock: the panel opens on the run, and the summary counts the rows the details show", async ({ page }) => {
+test("/delegate opens the run in Plans and keeps both steps inside the work log", async ({ page }) => {
   await load(page);
   await page.getByTestId("composer").fill("/delegate two lookups");
   await page.keyboard.press("Enter");
@@ -217,7 +217,7 @@ test("/delegate on the mock: the panel opens on the run, and the summary counts 
   await expect(page.getByTestId("run-graph-box")).toHaveAttribute("data-run", LIVE);
   const act = page.getByTestId("activity").last();
   await expect(act).toHaveAttribute("data-state", "done");
-  await expect(act.getByTestId("activity-text")).toHaveText(/ · 2 steps$/);
+  await expect(act.getByTestId("activity-text")).toHaveText("Work log");
   await act.getByTestId("activity-toggle").click();
   await expect(act.getByTestId("activity-dag")).toHaveCount(2);
 });

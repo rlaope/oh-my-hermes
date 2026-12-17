@@ -27,9 +27,14 @@ export function setDraft(key: string, text: string): void {
   for (const f of [...fns]) f();
 }
 
+/** Picking a file starts a new draft even before the upload finishes. */
+export function cancelRoomDraftRestore(roomId: string): void {
+  pendingRoomSends.delete(roomDraftKey(roomId));
+}
+
 /** Clear on submit. A late rejection restores the original text only if nothing else took its place.
  *  A new room's first message comes from the create form and has no stored draft yet. */
-export function takeRoomDraft(roomId: string, text: string): (accepted: boolean) => void {
+export function takeRoomDraft(roomId: string, text: string, onRestore?: () => void): (accepted: boolean) => void {
   const key = roomDraftKey(roomId);
   const draft = getDraft(key) || text;
   const request = Symbol();
@@ -38,7 +43,10 @@ export function takeRoomDraft(roomId: string, text: string): (accepted: boolean)
   return (accepted) => {
     if (pendingRoomSends.get(key) !== request) return;
     pendingRoomSends.delete(key);
-    if (!accepted) setDraft(key, draft);
+    if (!accepted) {
+      setDraft(key, draft);
+      onRestore?.(); // reply target and staged files belong to the same draft, even when text is empty
+    }
   };
 }
 

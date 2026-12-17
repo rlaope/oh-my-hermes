@@ -1,6 +1,5 @@
-// Activity line: one row per turn that says only "Working · 12s" while it runs (the step being run and the skills
-// used are the hover tip; the face's ring is the one moving mark), then collapses to "Worked for … · N steps" with
-// step details on click. Tool calls never get their own timeline rows; a turn that ran no tool leaves no line.
+// Activity line: the action and elapsed time are visible without hovering. Arguments stay out of that line.
+// Tool calls never get their own timeline rows. A turn that ran no tool leaves no line.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 
@@ -34,15 +33,19 @@ async function open(page: Page) {
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
 }
 
-/** Records every distinct text the live activity line's hover tip shows, from inside the page. */
+/** Record fast changes to the visible action and its separate hover tip. */
 async function recordTexts(page: Page) {
   await page.evaluate(() => {
-    const seen: string[] = [];
+    const seen = { actions: [] as string[], tips: [] as string[] };
     (window as any).__actTexts = seen;
+    const record = (list: string[], node?: Element | null) => {
+      const text = node?.textContent?.trim();
+      if (text && list.at(-1) !== text) list.push(text);
+    };
     const grab = () => {
-      const live = document.querySelector('[data-testid=activity][data-state=live] [data-testid=activity-now-text]');
-      const t = live?.textContent?.trim();
-      if (t && seen[seen.length - 1] !== t) seen.push(t);
+      const live = document.querySelector('[data-testid=activity][data-state=live]');
+      record(seen.actions, live?.querySelector("[data-testid=activity-text]"));
+      record(seen.tips, live?.querySelector("[data-testid=activity-now-text]"));
     };
     new MutationObserver(grab).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
@@ -58,7 +61,7 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-test("live line says only that it works and for how long; the step and skills are the hover tip; then details", async ({ page }) => {
+test("live actions and elapsed time are visible before hover, arguments and skills have separate details", async ({ page }) => {
   mkdirSync(SHOTS, { recursive: true });
   await open(page);
   await recordTexts(page);
@@ -68,27 +71,22 @@ test("live line says only that it works and for how long; the step and skills ar
   const live = tl.locator("[data-testid=activity][data-state=live]");
   await expect(live).toHaveCount(1);
   await expect(live.getByTestId("activity-elapsed")).toHaveText(/^\d+s$/);
-  // the line's body is the state and the time, nothing else: no spinner (the face's ring is the one moving mark), no
-  // skill chips, no step sentence
-  await expect(live.getByTestId("activity-text")).toHaveText("Working");
-  // "Working · 12s": the dot is drawn before the time, so the time's own text stays the number
-  await expect(live.getByTestId("activity-toggle")).toHaveText(/^Working\d+s$/);
+  // The dot is drawn before the time. A short action takes the place of Working as soon as a tool starts.
+  await expect(live.getByTestId("activity-toggle")).toHaveText(/^(Running a command|Using skill|Reading|Searching)\d+s$/);
   expect(await live.getByTestId("activity-elapsed").evaluate((e) => getComputedStyle(e, "::before").content)).toBe('"· "');
   await expect(live.locator(".ui-spin, [role=status]")).toHaveCount(0);
   await expect(live.getByTestId("activity-skill")).toHaveCount(0);
   await expect(tl.locator(".row-activity.live-line .ui-ring")).toHaveCount(1);
-  // The separate count pill names loaded skills; the current-step tip stays hidden until its own trigger is hovered.
-  const tip = live.getByTestId("activity-now");
+  // The separate count pill names loaded skills. No pointer movement is needed to read the action.
   await expect(live.getByTestId("activity-skills")).toHaveText("Skills 1", { timeout: 10_000 });
-  await expect(tip).toBeHidden();
-  await expect(live.getByTestId("activity-toggle")).toHaveAttribute("aria-describedby", (await tip.getAttribute("id"))!);
+  await expect(live.getByTestId("activity-now")).toBeHidden();
   await page.mouse.move(5, 5);
   await page.screenshot({ path: `${SHOTS}/activity-live.png` });
 
   // ends collapsed
   const act = tl.getByTestId("activity").last();
   await expect(act).toHaveAttribute("data-state", "done", { timeout: 10_000 });
-  await expect(act.getByTestId("activity-text")).toHaveText(/^Worked for \d+s · 4 steps$/);
+  await expect(act.getByTestId("activity-text")).toHaveText("Work log");
   await expect(act.getByTestId("activity-details")).toHaveCount(0);
   // The finished line keeps the same count and full-name list, never name chips.
   await expect(act.getByTestId("activity-skill")).toHaveCount(0);
@@ -100,9 +98,12 @@ test("live line says only that it works and for how long; the step and skills ar
   await expect(act.getByTestId("activity-elapsed")).toHaveCount(0);
   await expect(tl.getByTestId("bubble-bot").last()).toContainText("keep-alive");
 
-  const texts: string[] = await page.evaluate(() => (window as any).__actTexts);
-  expect(texts.length, JSON.stringify(texts)).toBeGreaterThanOrEqual(4); // first text + at least 3 changes
-  expect(texts).toEqual(
+  const { actions, tips }: { actions: string[]; tips: string[] } = await page.evaluate(() => (window as any).__actTexts);
+  expect(actions).toEqual(expect.arrayContaining(["Looking into it…", "Running a command", "Using skill", "Reading", "Searching"]));
+  expect(actions.at(-1)).toBe("Working");
+  expect(actions.join(" ")).not.toMatch(/git log|router\.py|502 upstream/);
+  expect(tips.length, JSON.stringify(tips)).toBeGreaterThanOrEqual(4);
+  expect(tips).toEqual(
     expect.arrayContaining(["Running a command", "Reading src/gateway/router.py", "Searching 502 upstream"]),
   );
 
@@ -125,6 +126,7 @@ test("live line says only that it works and for how long; the step and skills ar
   expect(kinds.every((k) => ["user", "assistant", "activity", "away", "routine", "streaming", "typing"].includes(k ?? "")))
     .toBe(true);
   expect(kinds.filter((k) => k === "activity")).toHaveLength(1);
+  expect(kinds.slice(-2)).toEqual(["assistant", "activity"]);
   const outside = await tl.evaluate((el) => {
     const clone = el.cloneNode(true) as HTMLElement;
     clone.querySelectorAll("[data-testid=activity]").forEach((a) => a.remove());
@@ -166,19 +168,25 @@ test("a failed step shows red in the details; elapsed ticks each second", async 
   await expect(el).toHaveText("2s", { timeout: 3000 });
   await mock("mock.emit", { events: [ev("turn.end", { outcome: "done" })] });
   await expect(act).toHaveAttribute("data-state", "done");
-  // a turn with a failed step says so: the amber "!", not the green check
-  await expect(act.getByTestId("activity-text")).toHaveText(/^Worked for \d+s · 1 of 2 steps failed$/);
+  await expect(act.getByTestId("activity-text")).toHaveText(/^1 of 2 steps failed · \d+s$/);
   await expect(act.getByTestId("activity-icon")).toHaveText("!");
-  await act.getByTestId("activity-toggle").click();
+  await expect(act.getByTestId("activity-toggle")).toHaveAttribute("aria-expanded", "false");
+  await act.getByRole("button", { name: "Jump to first failure" }).press("Enter");
+  await expect(act.getByTestId("activity-toggle")).toHaveAttribute("aria-expanded", "true");
   const failed = act.locator("[data-testid=activity-step][data-ok=false]");
   await expect(failed).toHaveCount(1);
+  await expect(failed).toBeFocused();
+  await expect(failed).toBeInViewport();
+  await expect(failed).not.toHaveAttribute("role", "button");
   await expect(failed).toContainText("pnpm test auth");
-  const [bad, good] = await Promise.all([
+  const [mark, bad, good] = await Promise.all([
+    failed.getByRole("img", { name: "Step failed" }).evaluate((e) => getComputedStyle(e).color),
     failed.locator(".v").evaluate((e) => getComputedStyle(e).color),
     act.locator("[data-testid=activity-step][data-ok=true] .v").evaluate((e) => getComputedStyle(e).color),
   ]);
-  expect(bad).toBe("rgb(242, 130, 134)"); // --danger (dark)
-  expect(good).not.toBe(bad);
+  expect(mark).toBe("rgb(242, 130, 134)"); // --danger (dark)
+  expect(good).toBe(bad); // commands remain readable in the same neutral ink
+  expect(bad).not.toBe(mark);
 });
 
 test("reduced motion: the line and its tip never slide or fade, and the face's ring stands still", async ({ page }) => {
@@ -188,12 +196,15 @@ test("reduced motion: the line and its tip never slide or fade, and the face's r
   await mock("mock.emit", { events: [ev("turn.start"), ev("status", { text: "Looking into it…" })] });
   const act = page.getByTestId("activity");
   await expect(act.getByTestId("activity-now-text")).toHaveText("Looking into it…");
+  await expect(act.getByTestId("activity-text")).toHaveText("Looking into it…");
   await mock("mock.emit", { events: [ev("tool.start", { tool_id: "r1", name: "read_file", detail: "a.txt" })] });
   await expect(act.getByTestId("activity-now-text")).toHaveText("Reading a.txt");
-  await expect(act.getByTestId("activity-text")).toHaveText("Working");
+  await expect(act.getByTestId("activity-text")).toHaveText("Reading");
   expect(await act.getByTestId("activity-text").evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
   expect(parseFloat(await act.getByTestId("activity-now").evaluate((e) => getComputedStyle(e).transitionDuration))).toBeLessThan(0.01);
   await expect(page.locator(".row-activity.live-line [data-testid=face-ring]")).toHaveCSS("animation-name", "none");
+  await mock("mock.emit", { events: [ev("status", { text: "Retrying", retry: { attempt: 2, max: 5 } })] });
+  await expect(act.getByTestId("activity-text")).toHaveText("Retrying 2 of 5");
   await mock("mock.emit", { events: [ev("turn.end", { outcome: "done" })] });
   await expect(act).toHaveAttribute("data-state", "done");
 });
@@ -206,10 +217,11 @@ test("hovering the face's ring or focusing the line shows what the bot does now;
   });
   const live = page.locator("[data-testid=activity][data-state=live]");
   const tip = live.getByTestId("activity-now");
-  await expect(live.getByTestId("activity-text")).toHaveText("Working");
+  await expect(live.getByTestId("activity-text")).toHaveText("Running the tests");
   await expect(live).not.toContainText("pnpm test");
   await expect(tip).toBeHidden();
-  // hover the face's ring: the tip names the step and the skill, above the line, never over it
+  await expect(live.getByTestId("activity-toggle")).toHaveAttribute("aria-describedby", (await tip.getAttribute("id"))!);
+  // Hover the face's ring. The tip sits above the line and the skills count remains separate.
   await page.locator(".row-activity.live-line > .ui-ring-w").hover();
   await expect(tip).toBeVisible();
   await expect(live.getByTestId("activity-now-text")).toHaveText("Running the tests");
@@ -239,8 +251,13 @@ test("hovering the face's ring or focusing the line shows what the bot does now;
   });
   expect(mid).toBe(run);
   expect(run).toBe("rgb(190, 121, 208)");
-  await mock("mock.emit", { events: [ev("tool.end", { tool_id: "h1", name: "terminal", ok: true }), ev("turn.end", { outcome: "done" })] });
+  await mock("mock.emit", { events: [ev("tool.end", { tool_id: "h1", name: "terminal", ok: true })] });
+  await expect(live.getByTestId("activity-text")).toHaveText("Working");
+  await expect(tip).toHaveCount(0);
+  await expect(live.getByTestId("activity-toggle")).toHaveAttribute("aria-expanded", "true");
+  await mock("mock.emit", { events: [ev("turn.end", { outcome: "done" })] });
   await expect(live).toHaveCount(0);
+  await expect(page.getByTestId("activity").last().getByTestId("activity-text")).toHaveText("Running the tests");
 });
 
 test("a turn that ran no tool leaves no activity line", async ({ page }) => {
@@ -255,7 +272,7 @@ test("a turn that ran no tool leaves no activity line", async ({ page }) => {
   await expect(page.getByTestId("stop")).toHaveCount(0);
   await page.waitForTimeout(300);
   await expect(tl.getByTestId("activity")).toHaveCount(before);
-  await expect(tl).not.toContainText(/Worked for/);
+  await expect(tl).not.toContainText("Work log");
   // a stopped turn with no tool still says it stopped
   await mock("mock.emit", { events: [ev("turn.start"), ev("status", { text: "Looking into it…" }), ev("turn.end", { outcome: "interrupted" })] });
   await expect(tl.getByTestId("activity").last()).toHaveAttribute("data-state", "interrupted");
