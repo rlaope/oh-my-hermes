@@ -33,6 +33,8 @@
 // left as it was (with `unknown`, left unreadable); `ms` is how long a run takes; `busy` n: the next n computer.status
 // asks answer `busy`; status fields `codeFocus` [names] (bots whose config sets agent.coding_context: focus) and
 // `noHermes` (a toggle finds no Hermes to run) shape computer.bot and computer.toggle),
+// mock.machines {machines?, old?, next?} (rule 105: Hermes' saved machines, a Hermes before 1.0.5, `next` {line} makes
+// the next machines.set fail with Hermes' text),
 // mock.voice {info?, transcript?, provider?, next?, ms?, parts?} (voice, rule 54: `info` merges into what voice.info
 // answers, `transcript` and `provider` are what the next voice.transcribe gives, `next` {op, code, message} makes the
 // next voice.<op> fail with the bridge's code and Hermes' words, `ms` is how long a request takes, `parts` how many
@@ -877,6 +879,8 @@ let notReady = new Map();
 // Computer use (computer.*, BOUNDARY rule 52): what Hermes' `computer-use permissions status --json` answers (kept as the
 // bridge keeps it), each bot's computer_use switch, the next failing run, and how long a run takes.
 let computerState, computerBots, computerNext, computerMs, computerBusy;
+// rule 105: Hermes' saved machines as `hermes machines list --json` gives them; `machinesOld`: a Hermes before 1.0.5
+let hermesMachines = [], machinesOld = false, machinesNext = null;
 // A bot's backup models (fallback.*, BOUNDARY rule 71): bot -> { chain, editable, fail } in memory; `fail` is the line
 // Hermes refuses the next set with. mock.fallback seeds or changes one.
 let fallbacks;
@@ -1367,6 +1371,9 @@ function reset() {
   mediaNamed = new Set();
   appsHold = new Map(); // bot -> { arrived, release }: its next apps.list waits for mock.appsRelease
   computerState = COMPUTER_READY();
+  hermesMachines = [];
+  machinesOld = false;
+  machinesNext = null;
   computerBots = new Map(); // bot -> "on" | "off" | "unknown" (absent: off)
   computerNext = {};
   computerMs = 200;
@@ -2691,6 +2698,37 @@ const OPS = {
     });
   },
   "computer.install": () => computerDriver("install"),
+  // rule 105: Hermes' own `machines` list and one SSH machine's bot switch (add + allow, or deny), read back
+  "machines.list": () =>
+    machinesOld ? { supported: false, why: "old", machines: [] } : { supported: true, why: "", machines: structuredClone(hermesMachines) },
+  "machines.set": (p) => {
+    if (typeof p.label !== "string" || !p.label.trim() || p.label.length > 40) throw new OpError("bad_request", "label must be 1 to 40 characters and not start with -");
+    if (typeof p.host !== "string" || !/^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,31}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(p.host))
+      throw new OpError("bad_request", "host must be an ssh alias or user@host");
+    if (typeof p.on !== "boolean") throw new OpError("bad_request", "on is true or false");
+    if (machinesOld) throw new OpError("old_hermes", "Needs Hermes 1.0.5 or newer.");
+    const key = p.label.trim().toLowerCase();
+    let m = hermesMachines.find((x) => x.label.trim().toLowerCase() === key);
+    const read = () => ({ supported: true, why: "", machines: structuredClone(hermesMachines) });
+    if (machinesNext) {
+      const line = machinesNext.line;
+      machinesNext = null;
+      return { ...read(), outcome: "failed", on: !!m?.agent_exec, line };
+    }
+    if (p.on && !m) {
+      const id = key.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "ssh";
+      m = { id, label: p.label.trim(), target: `ssh://${p.host}${p.port ? `:${p.port}` : ""}`, agent_exec: false };
+      hermesMachines.push(m);
+    }
+    if (m) m.agent_exec = p.on;
+    return { ...read(), outcome: "ok", on: !!m?.agent_exec };
+  },
+  "mock.machines": (p) => {
+    if (Array.isArray(p.machines)) hermesMachines = structuredClone(p.machines);
+    if (typeof p.old === "boolean") machinesOld = p.old;
+    machinesNext = p.next ?? null;
+    return {};
+  },
   // voice: a bot on another computer is refused with the bridge's reason; the rest answer as the bridge does
   "voice.info": (p) => voiceOp(p, "info", () => structuredClone(voiceInfo)),
   "voice.transcribe": (p) =>

@@ -2452,6 +2452,13 @@ export const en = {
   "peer.ev.dropped": "dropped",
   "peer.ev.retrying": "retrying in {n}s",
   "peer.ev.failed": "stopped",
+  // Remote machines: the bots' switch through Hermes' own `hermes machines` (rule 105)
+  "hm.toggle": "Let bots run commands here",
+  "hm.hint": "Ask a bot by this machine's name (e.g. “check disk on {name}”). Takes effect in a new chat.",
+  "hm.old": "Needs Hermes 1.0.5 or newer",
+  "hm.missing": "Hermes is not on this computer.",
+  "hm.unread": "omher could not read Hermes' machines.",
+  "hm.failed": "Hermes left the machine as it was.",
   "peer.thisComputer": "{host} is this computer. Its bots are already in your list, so connecting it shows them twice.",
   "peer.add": "Add a computer",
   "peer.addAlias": "add remote machine computer ssh connect",

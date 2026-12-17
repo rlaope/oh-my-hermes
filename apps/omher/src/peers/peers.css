@@ -589,3 +589,28 @@
 .peer-dot.asleep {
   background: var(--muted);
 }
+
+/* the bots' switch under a remote machine (rule 105) */
+.st-k .peer-hm {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+}
+.st-k .peer-hm-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.st-k .peer-hm-row b {
+  font-weight: 500;
+}
+.st-k .peer-hm-l {
+  font-size: 11px;
+  color: var(--quiet);
+}
+.st-k .peer-hm-err {
+  font-size: 11px;
+  color: var(--danger, #d14b4b);
+}
