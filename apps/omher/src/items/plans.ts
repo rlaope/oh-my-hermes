@@ -1,8 +1,9 @@
 // A bot's dag-ulw plans as cards in Tasks › Items › This bot (K3), after its Kanban groups: what a card says, from the
-// bot's `runs.list` (title, state, counts) and, once the card is opened, `runs.get` (Done means = the run's criteria)
-// and `runs.prs` (its nodes' pull requests). Pure: nothing here talks to the bridge.
+// bot's `runs.list` (title, state, counts, the criteria count) and, once the card is opened, `runs.get` (Done means =
+// the run's criteria, each with the status its verify node reported) and `runs.prs` (its nodes' pull requests). Pure:
+// nothing here talks to the bridge.
 import type { Key } from "../i18n";
-import { originKind, type AgentRun, type AgentRunSummary, type NodePr, type RunCriterion, type RunOrigin, type RunState } from "../lib/runs";
+import { criteriaCount, originKind, type AgentRun, type AgentRunSummary, type NodePr, type RunCriterion, type RunOrigin, type RunState } from "../lib/runs";
 
 export interface PlanCard {
   id: string;
@@ -12,6 +13,8 @@ export interface PlanCard {
   stateKey: Key;
   done: number;
   total: number;
+  /** "2/3 criteria met", as the bridge counted it; none for a run without criteria or from an older bridge */
+  criteriaCount?: { met: number; total: number };
   /** where the run was started, when that is not the bot's own chat or one of its threads: the badge's kind and words */
   origin?: { kind: RunOrigin["kind"]; key: Key };
 }
@@ -44,6 +47,7 @@ export const planRuns = (runs: readonly AgentRunSummary[] | null | undefined): A
 export function planCard(r: AgentRunSummary): PlanCard {
   const kind = r.origin ? originKind(r.origin) : undefined;
   const key = kind ? PLAN_ORIGIN_KEY[kind] : undefined;
+  const count = criteriaCount(r);
   return {
     id: r.id,
     title: r.goal?.trim() || r.title,
@@ -51,6 +55,7 @@ export function planCard(r: AgentRunSummary): PlanCard {
     stateKey: PLAN_STATE_KEY[r.state],
     done: r.counts.done,
     total: r.counts.nodes,
+    ...(count ? { criteriaCount: count } : {}),
     ...(kind && key ? { origin: { kind, key } } : {}),
   };
 }

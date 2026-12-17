@@ -1,10 +1,10 @@
 // One node's detail, shared by the panel and the full view: attempt k of n, what ran it as its box says it (the
 // model's mark, model · effort · category), time, why it was routed there, the nodes it comes after, the last
-// reason, earlier attempts, the helper's summary and the handoff. Read-only: the one button only prefills the
-// chat composer so the person can ask the bot; it never sends.
+// reason, earlier attempts, for a verify node the criteria its last attempt reported, the helper's summary and the
+// handoff. Read-only: the one button only prefills the chat composer so the person can ask the bot; it never sends.
 import { useEffect, useMemo, useState } from "react";
-import type { AgentRun, CliAgent, RunNode } from "../lib/runs";
-import { isCliRun, lengthOf } from "../lib/runs";
+import type { AgentRun, CliAgent, RunCriterion, RunNode } from "../lib/runs";
+import { criterionStatus, isCliRun, lengthOf } from "../lib/runs";
 import { Markdown } from "../chat/parts/Markdown";
 import { LinksBlock } from "../chat/parts/LinkChip";
 import { linksIn } from "../chat/parts/linkKinds";
@@ -15,6 +15,7 @@ import { factsOf, titleOf } from "./boxView";
 import { modelName, runName, STATE_WORD } from "./format";
 import { NodeMark } from "./RunGraph";
 import { openPr, prLabel, prLink, prState, prText } from "./pr";
+import { CriteriaNote, CriterionLine } from "./criteria";
 import { AgentChat } from "../harness/AgentChat";
 
 const PREVIEW = 1200;
@@ -58,7 +59,8 @@ export function NodeDrawer({
   nowS,
   onClose,
 }: {
-  run: Pick<AgentRun, "id" | "kind"> & { agent?: CliAgent };
+  /** `criteria`: the run's goal criteria, for the line each status of a verify attempt's read belongs to. */
+  run: Pick<AgentRun, "id" | "kind"> & { agent?: CliAgent; criteria?: RunCriterion[] };
   node: RunNode;
   /** The nodes it has a line from, as the graph draws them (a failed node's repairs stand in for it). */
   parents?: RunNode[];
@@ -84,6 +86,10 @@ export function NodeDrawer({
   const facts = [node.lane, t].filter(Boolean).join(" · ");
   const long = (text?.length ?? 0) > PREVIEW;
   const bad = node.state === "failed" || node.state === "blocked";
+  // what a verify node's last attempt read for the run's criteria (the bridge sends it for a verify node only); an
+  // earlier attempt's read is never shown, and a last attempt with no read shows none
+  const lines = new Map((run.criteria ?? []).map((c) => [c.id, c.text]));
+  const read = (last?.criteria ?? []).filter((c) => criterionStatus(c) && criterionStatus(c) !== "unchecked");
   // every link the handoff or summary names, once each, as chips above the text
   const links = useMemo(() => linksIn([text ?? "", node.summary ?? ""].join("\n")), [text, node.summary]);
   const ask = () => {
@@ -136,6 +142,17 @@ export function NodeDrawer({
             </li>
           ))}
         </ol>
+      )}
+      {read.length > 0 && (
+        <section className="rn-crit" data-testid="run-criteria" aria-label={tr("crit.attempt", { n: last.n })}>
+          <h4 className="rn-crit-h">{tr("crit.attempt", { n: last.n })}</h4>
+          <ul>
+            {read.map((c) => (
+              <CriterionLine key={c.id} criterion={{ status: c.status, text: lines.get(c.id) ?? c.id }} />
+            ))}
+          </ul>
+          <CriteriaNote />
+        </section>
       )}
       <LinksBlock urls={links} pr={node.pr} />
       {node.summary && !text && <div className="rn-sum" data-testid="run-summary">{node.summary}</div>}

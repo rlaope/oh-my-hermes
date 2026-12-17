@@ -1,16 +1,18 @@
 // The bot's dag-ulw plans as cards in Tasks › Items › This bot (K3), in a group of their own after the Kanban groups.
-// A card shows the plan's goal (its name when it has none), its state and \"3/5 done\", with a `plan` tag where the
-// Kanban rows carry `board`. Its title opens the existing Plans tab on that run (no second run page); the chevron
-// opens Done means (the run's criteria, read with `runs.get` only then) and its links (the nodes' pull requests, with
-// GitHub's state from `runs.prs`). Reads only.
+// A card shows the plan's goal (its name when it has none), its state and \"3/5 done\", then \"2/3 criteria met\" for
+// a run with goal criteria, with a `plan` tag where the Kanban rows carry `board`. Its title opens the existing Plans
+// tab on that run (no second run page); the chevron opens Done means (the run's criteria, read with `runs.get` only
+// then, each with the status its verify node reported) and its links (the nodes' pull requests, with GitHub's state
+// from `runs.prs`). Reads only.
 import { useEffect, useState } from "react";
 import type { Bot } from "../lib/protocol";
-import type { AgentRun, NodePr } from "../lib/runs";
+import { criterionStatus, type AgentRun, type NodePr, type RunCriterion } from "../lib/runs";
 import { getStore } from "../state/store";
 import { t } from "../i18n";
 import { ChevronDown, PrIcon, Spinner } from "../ui";
 import { refreshRuns, useBotRuns } from "../runs/live";
 import { openPr, prLink, prState, prText } from "../runs/pr";
+import { CriteriaNote, CriterionLine } from "../runs/criteria";
 import { planCard, planDetail, planRuns, type PlanCard } from "./plans";
 
 /** Where a card comes from: Hermes' Kanban board, or an OMH plan (a dag-ulw run). */
@@ -62,6 +64,12 @@ function PlanRow({ bot, card }: { bot: Bot; card: PlanCard }) {
             <span data-testid="items-plan-state">{t(card.stateKey)}</span>
             {" · "}
             <span data-testid="items-plan-count">{t("kv.planCount", { done: card.done, total: card.total })}</span>
+            {card.criteriaCount && (
+              <>
+                {" · "}
+                <span data-testid="items-plan-criteria-count">{t("crit.count", card.criteriaCount)}</span>
+              </>
+            )}
           </span>
         </button>
         {card.origin && (
@@ -76,6 +84,23 @@ function PlanRow({ bot, card }: { bot: Bot; card: PlanCard }) {
       </div>
       {open && <PlanMore bot={bot.name} run={card.id} />}
     </div>
+  );
+}
+
+/** Done means: the run's criteria, each opening with the status its verify node reported when the bridge sends one
+ *  (an older bridge on another computer sends none: the plain lines, as before). */
+export function PlanDoneMeans({ criteria }: { criteria: RunCriterion[] }) {
+  if (!criteria.length) return <p className="tk-quiet">{t("kv.noCriteria")}</p>;
+  const marked = criteria.some((c) => criterionStatus(c));
+  return (
+    <>
+      <ul className={marked ? "it-crit marked" : "it-crit"} data-testid="items-plan-criteria">
+        {criteria.map((c) => (
+          <CriterionLine key={c.id} criterion={c} />
+        ))}
+      </ul>
+      {marked && <CriteriaNote />}
+    </>
   );
 }
 
@@ -113,15 +138,7 @@ function PlanMore({ bot, run }: { bot: string; run: string }) {
   return (
     <div className="it-plan-body" data-testid="items-plan-body">
       <div className="tk-dr-sh">{t("items.doneMeans")}</div>
-      {criteria.length ? (
-        <ul className="it-crit" data-testid="items-plan-criteria">
-          {criteria.map((c) => (
-            <li key={c.id}>{c.text}</li>
-          ))}
-        </ul>
-      ) : (
-        <p className="tk-quiet">{t("kv.noCriteria")}</p>
-      )}
+      <PlanDoneMeans criteria={criteria} />
       {links.length > 0 && (
         <>
           <div className="tk-dr-sh">{t("items.links")}</div>

@@ -244,6 +244,10 @@ button.it-chip:hover {
   line-height: 1.5;
   color: var(--body);
 }
+/* each line opens with its recorded status (runs/criteria.tsx), which stands where the bullet stood */
+.it-crit.marked {
+  padding-left: 0;
+}
 
 /* ---- All bots: the whole board (BoardView.tsx) -------------------------------------------------------------------- */
 .kv-line {

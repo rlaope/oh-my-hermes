@@ -4565,6 +4565,11 @@ def _to_ts(value) -> float:
 DAG_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")  # OMH's own id rule for runs and nodes
 DAG_CRITERIA_MAX = 12  # OMH's MAX_CRITERIA: a run's goal criteria, each an id and one line
 DAG_CRITERION_CHARS = 240  # OMH's MAX_CRITERION_CHARS
+DAG_CRITERION_STATUSES = ("met", "unmet", "unobserved")  # OMH's CRITERION_STATUSES: what a verify read marks one
+DAG_ROLES = ("build", "baseline", "verify", "review")  # OMH's ROLES
+# OMH's `guessed_role`, for a node stored before nodes carried a role: its id and label read as a baseline first
+_DAG_BASELINE_WORD = re.compile(r"(?<![a-z])baseline(?![a-z])")
+_DAG_VERIFY_WORDS = re.compile(r"(?<![a-z])(verif|audit|validat|qa(?![a-z]))")
 HANDOFF_MAX = 8000  # chars of one node's handoff sent to the UI
 _OUTCOME_STATE = {"accepted": "done", "failed": "failed", "blocked": "blocked", "parked": "parked", "retry": "waiting"}
 
@@ -4608,11 +4613,67 @@ def layer_of(nodes: list[dict]) -> dict[str, int]:
     return memo
 
 
+def _dag_verifies(node: dict) -> bool:
+    """OMH's `is_verification`: the node's declared role is `verify`. A node stored before nodes carried a role reads
+    as its id and label do (OMH's `guessed_role`: a baseline word first, then a check word)."""
+    role = node.get("role")
+    if isinstance(role, str) and role in DAG_ROLES:
+        return role == "verify"
+    text = f"{node['id']} {node.get('label', '')}".casefold()
+    return not _DAG_BASELINE_WORD.search(text) and bool(_DAG_VERIFY_WORDS.search(text))
+
+
+def _dag_last_attempt(node: dict) -> dict | None:
+    attempts = node.get("attempts")
+    last = attempts[-1] if isinstance(attempts, list) and attempts else None
+    return last if isinstance(last, dict) else None
+
+
+def dag_criterion_reads(record: dict, ids: list[str]) -> dict[str, tuple[str, str]]:
+    """Each of `ids` (the run's criteria) as the newest verify read naming it says: (status, verify node id).
+
+    OMH's own rule, kept step for step so both say the same for one record (`dag_run.criteria_view`, through
+    `_criterion_reads` with any outcome; `tests/test_omher_criteria_parity.py` holds the two together): only a verify
+    node's last attempt counts, and only when it recorded a read (`criteria`, the status words alone); an earlier
+    attempt's read is never shown; a superseded node (a member of an older repair group whose last attempt was not
+    accepted, as `derive` says) counts for nothing; the reads apply oldest first by `settled_at`, then record
+    order, so the newest one naming a criterion wins, whatever its node's outcome. A criterion no read names is
+    left out: the caller says `unchecked`, with no node. Reads only the record; nothing here settles anything."""
+    raw = [n for n in record.get("nodes") or [] if isinstance(n, dict) and isinstance(n.get("id"), str)]
+    by_id = {n["id"]: n for n in raw}
+    repairs = record.get("repairs")
+    superseded = {m for root, groups in (repairs.items() if isinstance(repairs, dict) else ())
+                  if root in by_id and isinstance(groups, list)
+                  for older in groups[:-1] if isinstance(older, list)
+                  for m in older if isinstance(m, str) and m in by_id
+                  and (_dag_last_attempt(by_id[m]) or {}).get("outcome") != "accepted"}
+    reads = []
+    for order, n in enumerate(raw):
+        last = _dag_last_attempt(n)
+        if n["id"] in superseded or not _dag_verifies(n) or last is None:
+            continue
+        if not isinstance(last.get("criteria"), dict):
+            continue  # its handoff was not read, or it is still out: its criteria are left to the other checks
+        settled = _num(last.get("settled_at"))
+        reads.append((settled if settled is not None and math.isfinite(settled) else 0.0, order, n["id"],
+                      last["criteria"]))
+    found: dict[str, tuple[str, str]] = {}
+    for _settled, _order, node_id, statuses in sorted(reads, key=lambda r: (r[0], r[1])):
+        found.update({c: (statuses[c], node_id) for c in ids if statuses.get(c) in DAG_CRITERION_STATUSES})
+    return found
+
+
 def dag_to_run(record: dict, bot: str, handoffs=()) -> dict:
-    """One `omh_dag/v1` record as an AgentRun (src/lib/runs.ts has the same mapping as `fromDag`)."""
+    """One `omh_dag/v1` record as an AgentRun (src/lib/runs.ts has the same mapping as `fromDag`, but for what only
+    this side reads from the verify attempts: each criterion's status, the count and an attempt's own read)."""
     raw = [n for n in record.get("nodes") or [] if isinstance(n, dict) and isinstance(n.get("id"), str)]
     ids = {n["id"] for n in raw}
     cancelled = record.get("cancelled_at") is not None
+    # the goal's separately checkable criteria (OMH `criteria`, given at define or extend): what "done" means for the
+    # run, shown as a plan card's Done means; each kept as its id and one clipped line, a run without them has none
+    criteria = [{"id": c["id"], "text": _one_line(mask_secrets(c["text"]), DAG_CRITERION_CHARS)}
+                for c in record.get("criteria") or [] if isinstance(c, dict) and isinstance(c.get("id"), str)
+                and DAG_ID.match(c["id"]) and isinstance(c.get("text"), str) and c["text"].strip()][:DAG_CRITERIA_MAX]
     nodes = []
     for n in raw:
         attempts = [a for a in n.get("attempts") or [] if isinstance(a, dict)]
@@ -4635,6 +4696,13 @@ def dag_to_run(record: dict, bot: str, handoffs=()) -> dict:
             for src, dst in (("handed_out_at", "started"), ("settled_at", "ended")):
                 if _num(a.get(src)) is not None:
                     item[dst] = _num(a.get(src))
+            # what a verify node's attempt read from its handoff for each of the run's criteria: the status words
+            # OMH kept (never the evidence text), in the criteria's order, for that node's drawer
+            if criteria and isinstance(a.get("criteria"), dict) and _dag_verifies(n):
+                read = [{"id": c["id"], "status": a["criteria"][c["id"]]} for c in criteria
+                        if a["criteria"].get(c["id"]) in DAG_CRITERION_STATUSES]
+                if read:
+                    item["criteria"] = read
             node["attempts"].append(item)
         if node["attempts"]:
             first, end = node["attempts"][0], node["attempts"][-1]
@@ -4689,13 +4757,18 @@ def dag_to_run(record: dict, bot: str, handoffs=()) -> dict:
            "started": _num(record.get("defined_at")) or 0.0, "updated": _num(record.get("updated_at")) or 0.0}
     if isinstance(record.get("goal"), str) and record["goal"]:
         out["goal"] = record["goal"]
-    # the goal's separately checkable criteria (OMH `criteria`, given at define or extend): what "done" means for the
-    # run, shown as a plan card's Done means; each kept as its id and one clipped line, a run without them has none
-    criteria = [{"id": c["id"], "text": _one_line(mask_secrets(c["text"]), DAG_CRITERION_CHARS)}
-                for c in record.get("criteria") or [] if isinstance(c, dict) and isinstance(c.get("id"), str)
-                and DAG_ID.match(c["id"]) and isinstance(c.get("text"), str) and c["text"].strip()]
     if criteria:
-        out["criteria"] = criteria[:DAG_CRITERIA_MAX]
+        # each criterion's status as OMH's `criteria_view` gives it (`dag_criterion_reads`): `met`, `unmet` or
+        # `unobserved` with the verify node and attempt that read it, `unchecked` with neither when no verify attempt
+        # was read; and OMH's count (`2/3 criteria met`). The record's words only: no verdict is derived here.
+        reads = dag_criterion_reads(record, [c["id"] for c in criteria])
+        for c in criteria:
+            status, node_id = reads.get(c["id"], ("unchecked", None))
+            c["status"] = status
+            if node_id is not None:
+                c["node"], c["attempt"] = node_id, by_id[node_id]["attempts"][-1]["n"]
+        out["criteria"] = criteria
+        out["criteriaCount"] = {"met": sum(1 for c in criteria if c["status"] == "met"), "total": len(criteria)}
     if run_state != "running":
         ends = [a["ended"] for node in nodes for a in node["attempts"] if "ended" in a]
         ended = _num(record.get("cancelled_at")) if cancelled else (max(ends) if ends else None)
