@@ -7,7 +7,7 @@ import { createNoteGate, noteFor, sessionNote, sessionRings, showNote, watchMiss
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { stripAnsi } from "../lib/ansi";
 import { maskSecrets } from "../lib/secrets";
-import { chatScrollKey, forgetScroll, roomScrollKey } from "../chat/parts/scrollMemory";
+import { chatScrollKey, forgetScroll, loadScroll, roomScrollKey } from "../chat/parts/scrollMemory";
 import { promptText } from "../chat/parts/attachFiles";
 import { COMPUTER_TOOL, computerLine } from "../chat/activity/computerSteps";
 import { browserLine, isBrowserSentence } from "../chat/activity/browserSteps";
@@ -4029,6 +4029,8 @@ export interface StoreOptions {
   onSettled?: () => void;
   /** The snapshot saved before omher last closed (resume.ts), read once the bot list is known. */
   resume?: () => ResumeSnap | null;
+  /** Starts alongside the connection. Read before selecting the initial chat. */
+  readingReady?: Promise<void>;
   /** Bots hidden from the sidebar before the roster (`omher.hidden`): read once, when the first roster is chosen. */
   hiddenBots?: () => string[];
   /** When the person last saw each bot's automation answers (unix s; null: never recorded). Default: localStorage. */
@@ -5338,6 +5340,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       try {
         dispatch({ type: "hello", hello: await bridge.request("hello", {}) });
         const { bots } = await bridge.request("bots.list", {});
+        if (opts.readingReady) await opts.readingReady;
         dispatch({ type: "bots", bots });
         // each bot's rows from the last listing, drawn now; its thread.list answer replaces them
         const cached = threadCache?.read(bots.map((b) => b.name)) ?? {};
@@ -6279,6 +6282,7 @@ export function setNotifyErrorsEnabled(on: boolean): void {
 let singleton: Store | null = null;
 export function getStore(): Store {
   return (singleton ??= createStore(new BridgeClient(), {
+    readingReady: loadScroll(),
     onEvent(ev, state) {
       notifySessionEvent(ev, state);
     },

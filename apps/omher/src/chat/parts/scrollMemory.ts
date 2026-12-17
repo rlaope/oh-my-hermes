@@ -20,39 +20,113 @@ export function readingId(value: string): string {
 export const chatScrollKey = (chat: string) => "chat:" + chat;
 export const roomScrollKey = (host: string | null, room: string) => JSON.stringify(["room", host, room]);
 
-function read(): Map<string, SavedScroll> {
+type Row = [id: string, top: number, anchor: string | null, offset: number | null];
+type StorageHost = { load(): Promise<unknown>; save(rows: Row[]): Promise<void> };
+
+function decode(rows: unknown): Map<string, SavedScroll> {
   const entries = new Map<string, SavedScroll>();
-  try {
-    const raw = localStorage.getItem(STORAGE);
-    if (!raw || raw.length > 32768) return entries;
-    const rows: unknown = JSON.parse(raw);
-    if (!Array.isArray(rows)) return entries;
-    for (const row of rows.slice(-LIMIT)) {
-      if (!Array.isArray(row)) continue;
-      const [id, top, anchor, offset] = row;
-      if (!validId(id) || !Number.isFinite(top) || top < 0) continue;
-      if (anchor == null) entries.set(id, { top, pinned: false });
-      else if (validId(anchor) && Number.isFinite(offset)) entries.set(id, { top, pinned: false, anchor, offset });
-    }
-  } catch { /* Corrupt or unavailable storage starts at the tail. */ }
+  if (!Array.isArray(rows)) return entries;
+  for (const row of rows.slice(-LIMIT)) {
+    if (!Array.isArray(row)) continue;
+    const [id, top, anchor, offset] = row;
+    if (!validId(id) || !Number.isFinite(top) || top < 0) continue;
+    if (anchor == null && offset == null) entries.set(id, { top, pinned: false });
+    else if (validId(anchor) && Number.isFinite(offset)) entries.set(id, { top, pinned: false, anchor, offset });
+  }
   return entries;
 }
 
-const saved = read();
-let pending: ReturnType<typeof setTimeout> | undefined;
-
-export function flushScroll() {
-  if (pending === undefined) return;
-  clearTimeout(pending);
-  pending = undefined;
+function readLocal() {
   try {
-    const rows = [];
-    for (const [id, pos] of saved) {
-      if (!pos.pinned) rows.push([id, pos.top, pos.anchor, pos.offset]);
+    const raw = localStorage.getItem(STORAGE);
+    if (raw && raw.length <= 32768) return decode(JSON.parse(raw));
+  } catch { /* Storage is optional. */ }
+  return new Map<string, SavedScroll>();
+}
+
+let saved = readLocal();
+let host: StorageHost | undefined;
+let pending: ReturnType<typeof setTimeout> | undefined;
+let writing: Promise<void> | undefined;
+let queued: Row[] | undefined;
+let lastWrite = -Infinity;
+
+// WebKit can drop its most recent localStorage changes on a fast quit. Read the
+// shell snapshot alongside the first bridge connection, before choosing a chat.
+// A saved empty list is authoritative too. Never wait indefinitely on an old shell.
+export async function loadScroll(hostStore?: StorageHost): Promise<void> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const source = hostStore ?? await nativeStorage();
+    if (!source) return;
+    const rows = await Promise.race([
+      source.load(),
+      new Promise<undefined>((resolve) => { timeout = setTimeout(() => resolve(undefined), 500); }),
+    ]);
+    if (rows !== null && !Array.isArray(rows)) return;
+    if (rows !== null) {
+      saved = decode(rows);
+      writeLocal(snapshot());
     }
+    host = source;
+  } catch { /* Use the WebView copy when the native store is unavailable. */ }
+  finally { clearTimeout(timeout); }
+}
+
+async function nativeStorage(): Promise<StorageHost | undefined> {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  return {
+    load: () => invoke("reading_positions_load"),
+    save: (rows) => invoke("reading_positions_save", { rows }),
+  };
+}
+
+// Keep at most one write in flight and one newer snapshot. In particular a late
+// write of an old position must never resurrect a bookmark after Jump to bottom.
+async function drain(target: StorageHost) {
+  while (queued) {
+    const rows = queued;
+    queued = undefined;
+    try { await target.save(rows); }
+    catch { /* The WebView copy is still available. Retry on the next change. */ }
+  }
+  writing = undefined;
+}
+
+function snapshot(): Row[] {
+  const rows: Row[] = [];
+  for (const [id, pos] of saved) {
+    if (!pos.pinned) rows.push([id, pos.top, pos.anchor ?? null, pos.offset ?? null]);
+  }
+  return rows;
+}
+
+function writeLocal(rows: Row[]) {
+  try {
     if (rows.length) localStorage.setItem(STORAGE, JSON.stringify(rows));
     else localStorage.removeItem(STORAGE);
   } catch { /* Keep the in-memory positions even when storage is full. */ }
+}
+
+export function flushScroll(): Promise<void> | undefined {
+  if (pending === undefined) return writing;
+  clearTimeout(pending);
+  pending = undefined;
+  lastWrite = Date.now();
+  const rows = snapshot();
+  if (host) {
+    queued = rows;
+    writing ??= drain(host);
+  }
+  writeLocal(rows);
+  return writing;
+}
+
+function schedule(immediate: boolean) {
+  const remaining = 80 - (Date.now() - lastWrite);
+  pending ??= setTimeout(flushScroll, Math.min(80, Math.max(0, remaining)));
+  if (immediate || remaining <= 0 || globalThis.document?.hidden) void flushScroll();
 }
 
 export function getScroll(key: string): SavedScroll | undefined {
@@ -68,22 +142,18 @@ export function saveScroll(key: string, pos: SavedScroll): void {
   saved.delete(id);
   saved.set(id, pos);
   if (saved.size > LIMIT) saved.delete(saved.keys().next().value!);
-  // Bound synchronous writes during a long scroll, even if the host exits without pagehide.
-  pending ??= setTimeout(flushScroll, 150);
-  if (pos.pinned || !prev || prev.pinned) flushScroll();
+  schedule(pos.pinned || !prev || prev.pinned);
 }
 
 export function forgetScroll(key: string): void {
   if (!saved.delete(readingId(key))) return;
-  pending ??= setTimeout(flushScroll, 0);
-  flushScroll();
+  schedule(true);
 }
 
 /** Forget every conversation (tests only). */
 export function clearScroll(): void {
   saved.clear();
-  pending ??= setTimeout(flushScroll, 0);
-  flushScroll();
+  schedule(true);
 }
 
 // Find the first visible row without forcing a layout read on every preceding message.

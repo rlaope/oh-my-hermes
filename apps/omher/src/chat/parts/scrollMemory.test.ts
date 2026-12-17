@@ -65,6 +65,60 @@ describe("restoring reading positions on a fresh boot", () => {
     expect(disk.has(key)).toBe(false);
   });
 
+  it("uses the desktop snapshot before a stale WebView copy, including an explicitly empty list", async () => {
+    const m = await boot();
+    const id = m.readingId("kami");
+    m.saveScroll("kami", { top: 100, pinned: false });
+    const save = vi.fn(async () => {});
+    await m.loadScroll({ load: async () => [[id, 233, null, null]], save });
+    expect(m.getScroll("kami")?.top).toBe(233);
+    await m.loadScroll({ load: async () => [], save });
+    expect(m.getScroll("kami")).toBeUndefined();
+    expect(disk.has(key)).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("serializes native writes and waits for the final clear before acknowledging quit", async () => {
+    const m = await boot();
+    const release: (() => void)[] = [];
+    const save = vi.fn((_rows: unknown) => new Promise<void>((resolve) => release.push(resolve)));
+    await m.loadScroll({ load: async () => null, save });
+    m.saveScroll("kami", { top: 300, pinned: false });
+    m.saveScroll("kami", { top: 310, pinned: false });
+    m.flushScroll();
+    m.forgetScroll("kami");
+    let acknowledged = false;
+    const waiting = m.flushScroll()!.then(() => { acknowledged = true; });
+    expect(save).toHaveBeenCalledTimes(1);
+    release.shift()!();
+    await Promise.resolve();
+    expect(save).toHaveBeenLastCalledWith([]);
+    expect(acknowledged).toBe(false);
+    release.shift()!();
+    await waiting;
+    expect(acknowledged).toBe(true);
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the WebView copy on a failed read and ignores a late response after startup", async () => {
+    const m = await boot();
+    m.saveScroll("kami", { top: 333, pinned: false });
+    const save = vi.fn(async () => {});
+    await m.loadScroll({ load: async () => { throw new Error("unavailable"); }, save });
+    expect(m.getScroll("kami")?.top).toBe(333);
+    vi.useFakeTimers();
+    try {
+      let ready!: () => void;
+      const delayed = new Promise<unknown>((resolve) => { ready = () => resolve([]); });
+      const loading = m.loadScroll({ load: () => delayed, save });
+      await vi.advanceTimersByTimeAsync(600);
+      await loading;
+      ready();
+      await Promise.resolve();
+      expect(m.getScroll("kami")?.top).toBe(333);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("bounds saved data and evicts the oldest reading position", async () => {
     const m = await boot();
     for (let i = 0; i < 101; i++) m.saveScroll(String(i), { top: i, pinned: false });

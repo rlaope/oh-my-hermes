@@ -36,6 +36,7 @@ mod preview;
 mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
+mod reading_positions;
 mod remote;
 mod report;
 mod run_mark;
@@ -1758,6 +1759,8 @@ pub fn run() {
             session_file_read,
             session_files_remove,
             session_files_prune,
+            reading_positions::reading_positions_load,
+            reading_positions::reading_positions_save,
             term_history_save,
             term_history_read,
             term_history_remove,

@@ -436,7 +436,7 @@ fn ensure_safe_dir(home: &Path) -> Result<PathBuf, String> {
 }
 
 /// Refuse symlinks / Windows reparse points on both `~/.omher` and `path` (e.g. `layout.json` or `LAYOUT_AGENTS.md`).
-fn ensure_safe_target(home: &Path, path: &Path) -> Result<(), String> {
+pub(crate) fn ensure_safe_target(home: &Path, path: &Path) -> Result<(), String> {
     ensure_safe_dir(home)?;
     match fs::symlink_metadata(path) {
         Ok(meta) => {
@@ -454,13 +454,19 @@ fn ensure_safe_target(home: &Path, path: &Path) -> Result<(), String> {
 }
 
 /// Open a regular file without following symlinks or blocking on FIFOs/special files.
-fn open_regular_no_follow(path: &Path) -> Result<fs::File, String> {
+pub(crate) fn open_regular_no_follow(path: &Path) -> Result<fs::File, String> {
     let mut opts = fs::OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        opts.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let file = opts.open(path).map_err(|e| {
         #[cfg(unix)]
@@ -470,7 +476,7 @@ fn open_regular_no_follow(path: &Path) -> Result<fs::File, String> {
         format!("could not read layout file: {e}")
     })?;
     let meta = file.metadata().map_err(|e| format!("cannot stat layout file: {e}"))?;
-    if !meta.is_file() {
+    if !meta.is_file() || is_reparse_point(&meta) {
         return Err("layout path is not a regular file".into());
     }
     Ok(file)
@@ -615,7 +621,7 @@ pub fn read_state(home: &Path) -> LayoutState {
 }
 
 /// Write `body` atomically to `target` (temp file + rename, mode `0o600` on Unix).
-fn atomic_write_owner_only(home: &Path, target: &Path, body: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write_owner_only(home: &Path, target: &Path, body: &[u8]) -> Result<(), String> {
     ensure_safe_target(home, target)?;
     let dir = config_dir(home);
     if !dir.exists() {

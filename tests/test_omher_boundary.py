@@ -9950,9 +9950,20 @@ class ReadingPositionsAreRule104(unittest.TestCase):
         self.assertIn("const LIMIT = 100", src)
         self.assertIn("saved.size > LIMIT", src)
         self.assertIn("const id = readingId(key)", src)
-        self.assertIn("rows.push([id, pos.top, pos.anchor, pos.offset])", src)
+        self.assertIn("rows.push([id, pos.top, pos.anchor ?? null, pos.offset ?? null])", src)
+        native = (SHELL_SRC / "reading_positions.rs").read_text(encoding="utf-8")
+        for token in ('"reading-positions.json"', "MAX_ROWS: usize = 100", "MAX_BYTES: u64 = 16 * 1024",
+                      "deny_unknown_fields", "is_finite()", "lookup_id", "open_regular_no_follow",
+                      "atomic_write_owner_only", "snapshot.validate()?"):
+            self.assertIn(token, native)
+        for name in ("reading_positions_load", "reading_positions_save"):
+            self.assertIn(f'invoke("{name}"', src)
+            self.assertIn(f"pub fn {name}(", native)
+        for forbidden in ("Command::new", "std::process::Command", "reqwest::", "TcpStream", "shell::"):
+            self.assertNotIn(forbidden, native)
         self.assertIn("localStorage.setItem(STORAGE, JSON.stringify(rows))", src)
-        for forbidden in ("textContent", "innerText", "innerHTML", "bridge.request", "invoke(", "fetch("):
+        self.assertEqual(src.count("invoke("), 2, "Only the two reading position commands may run")
+        for forbidden in ("textContent", "innerText", "innerHTML", "bridge.request", "fetch("):
             self.assertNotIn(forbidden, src)
         boot = (UI_SRC / "app/resumeBoot.ts").read_text(encoding="utf-8")
         self.assertIn("flushScroll();", boot)

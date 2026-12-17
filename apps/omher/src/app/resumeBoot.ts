@@ -122,9 +122,9 @@ function snapshot(): ResumeSnap {
 }
 
 /** Write the snapshot now (the shell's save request; the update button calls this right before it restarts omher). */
-export function saveResumeNow(): void {
-  flushScroll();
-  if (!live) return;
+export function saveResumeNow(): Promise<void> | undefined {
+  const written = flushScroll();
+  if (!live) return written;
   if (timer) {
     clearTimeout(timer);
     timer = null;
@@ -136,6 +136,7 @@ export function saveResumeNow(): void {
   } catch {
     /* no storage, or full: the next change tries again */
   }
+  return written;
 }
 
 /** A save nobody asked for (the debounce, the page going away): none while the session ends. */
@@ -175,6 +176,8 @@ export function bootResume(): void {
     onDraftChange(schedule);
     window.addEventListener("beforeunload", autosave);
     window.addEventListener("pagehide", autosave);
+    window.addEventListener("blur", flushScroll);
+    document.addEventListener("scrollend", flushScroll, true);
     onEndSave(saveResumeNow);
     autosave();
   });
