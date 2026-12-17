@@ -1042,11 +1042,18 @@ def _walk(root: str, suffixes: tuple[str, ...], deadline: float):
             raise _Budget("deadline")
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS and not d.startswith(".")
                              and not _build_output(dirpath, d))
+        visited += len(dirnames)
+        if visited > MAX_SCAN_ENTRIES:
+            raise _Budget("entries")
+        # A wide level can spend the entire budget on link checks without visiting a file.
+        if time.monotonic() >= deadline:
+            raise _Budget("deadline")
         for name in dirnames:
             linked = os.path.join(dirpath, name)
             if os.path.islink(linked) and not inside(os.path.realpath(linked), root):
                 raise _OutsideLink(workspace_relative(linked, root))
-        visited += len(dirnames)
+            if time.monotonic() >= deadline:
+                raise _Budget("deadline")
         for filename in sorted(filenames):
             visited += 1
             if visited > MAX_SCAN_ENTRIES:

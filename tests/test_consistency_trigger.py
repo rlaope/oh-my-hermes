@@ -572,6 +572,34 @@ class IndexCostTest(_Workspace):
         changed = self.edit("src/app/a.py", "return 1", "return 2")
         self.assertEqual(self.verdict(changed), ct.Verdict(True, "opaque_edit", "src/app/b.py"))
 
+    def test_slow_directory_checks_stop_the_first_non_read_and_cache_the_budget(self):
+        clock = mock.Mock(wraps=ct.time)
+        clock.monotonic.return_value = 0.0
+        checked = []
+
+        def slow_link(path):
+            checked.append(path)
+            clock.monotonic.return_value += ct.INDEX_SECONDS
+            return False
+
+        with mock.patch.object(ct, "time", clock), mock.patch.object(
+            ct.os, "walk", return_value=[(str(self.root), ["a", "b", "c"], [])]
+        ) as walk, mock.patch.object(ct.os.path, "islink", side_effect=slow_link):
+            ct.snapshot_before_edit({"tool_name": "terminal", "session_id": SESSION, "turn_id": "t1"},
+                                    {"command": "echo ok"})
+            self.assertEqual(checked, [str(self.root / "a")])
+            self.assertEqual(ct._sessions[SESSION]["unindexed"], ("index_budget", "deadline"))
+            ct.snapshot_before_edit({"tool_name": "execute_code", "session_id": SESSION, "turn_id": "t2"}, {})
+            walk.assert_called_once()
+            self.assertIsNone(ct._sessions[SESSION]["index"])
+
+    def test_directory_only_level_counts_toward_the_entry_limit(self):
+        with mock.patch.object(ct, "MAX_SCAN_ENTRIES", 1), mock.patch.object(
+            ct.os, "walk", return_value=[(str(self.root), [".hidden", "a", "b"], [])]
+        ):
+            self.first_call()
+        self.assertEqual(ct._sessions[SESSION]["unindexed"], ("index_budget", "entries"))
+
     def test_an_over_budget_root_is_not_walked_again_within_the_ttl(self):
         self.write("src/app/a.py", "def a():\n    return 1\n")
         with mock.patch.object(ct, "MAX_SCAN_ENTRIES", 1):
