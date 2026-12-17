@@ -2,7 +2,13 @@
 
 Thanks for helping improve oh-my-hermes.
 
+## First contribution
+
+For your first contribution, browse the [open good first issues](https://github.com/rlaope/oh-my-hermes/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22), read the [pull request checklist](#pull-request-checklist), and follow the [required commit sign-off instructions](#sign-your-commits-required).
+
 ## Development Setup
+
+For Python development, use Python 3.11 or newer and [install uv](https://docs.astral.sh/uv/getting-started/installation/). Run the following commands from the repository root. For desktop app contributions, follow the separate [omher desktop app setup](#working-on-the-omher-desktop-app) instead.
 
 ```sh
 uv sync --group lint
