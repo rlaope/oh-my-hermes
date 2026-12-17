@@ -46,6 +46,13 @@ All notable changes will be documented here.
   allowed rung below it, so Nemotron 3 Super heavy lanes get `medium` instead of
   `none` (reasoning off).
 
+- **Credit for three omher fixes reported by @hajeu.** These omher bugs were
+  found and reported by @hajeu on the Windows app (omher 1.3.5) and fixed
+  from those reports: a picture sent while a bot works now reaches Hermes'
+  queue and survives a reload (#3661), switching a bot's model no longer
+  stalls for five seconds or more (#3634), and adding a backup model no
+  longer fails on a stale entry that matches the bot's own model (#3633).
+
 ## 5.0.7 - 2026-12-15
 
 - **OMH Celestials for Hermes Desktop.** Explore the night valley of Elysium, the moonlit
