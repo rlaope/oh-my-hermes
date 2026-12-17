@@ -333,6 +333,85 @@ class HermesV1UserDeviceBridgeTests(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_unsupported_server_request_with_id_declines_with_32601(self) -> None:
+        for with_ui in (True, False):
+            with self.subTest(with_ui=with_ui):
+                bridge, conn, client, emitted = self._setup_bridge(with_ui=with_ui)
+
+                async def _run() -> None:
+                    await bridge._on_frame(conn, {
+                        "jsonrpc": "2.0",
+                        "id": "probe-1",
+                        "method": "plugin.request",
+                        "params": {
+                            "session_id": "demo",
+                            "plugin": "example",
+                            "name": "ping",
+                            "payload": {},
+                        },
+                    })
+                    self.assertEqual(emitted, [])
+                    self.assertEqual(len(client.responses), 1)
+                    reply = client.responses[0]
+                    self.assertEqual(reply["jsonrpc"], "2.0")
+                    self.assertEqual(reply["id"], "probe-1")
+                    self.assertEqual(reply["error"]["code"], -32601)
+                    self.assertIn("plugin.request", reply["error"]["message"])
+
+                    # Integer IDs (including 0) are echoed with exact type preserved.
+                    for req_id in (0, 42):
+                        await bridge._on_frame(conn, {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "method": "plugin.request",
+                            "params": {},
+                        })
+                        self.assertEqual(client.responses[-1]["id"], req_id)
+                        self.assertIs(type(client.responses[-1]["id"]), int)
+                        self.assertEqual(client.responses[-1]["error"]["code"], -32601)
+
+                asyncio.run(_run())
+
+    def test_unsupported_notifications_and_non_requests_receive_no_reply(self) -> None:
+        bridge, conn, client, emitted = self._setup_bridge(with_ui=True)
+
+        async def _run() -> None:
+            ignored_frames = [
+                {"jsonrpc": "2.0", "method": "plugin.request", "params": {"name": "ping"}},
+                {"jsonrpc": "2.0", "method": "unknown.notify", "params": {}},
+                {"jsonrpc": "2.0", "id": None, "method": "plugin.request", "params": {}},
+                {"jsonrpc": "2.0", "id": True, "method": "plugin.request", "params": {}},
+                {"jsonrpc": "2.0", "id": "empty-method", "method": "", "params": {}},
+                {"jsonrpc": "2.0", "id": "resp-1", "result": {"ok": True}},
+                "not-a-dict",
+            ]
+            for frame in ignored_frames:
+                await bridge._on_frame(conn, frame)
+            self.assertEqual(client.responses, [])
+            self.assertEqual(emitted, [])
+
+            # Existing clarify, device.*, and event handling stay unaffected.
+            await bridge._on_frame(conn, {
+                "jsonrpc": "2.0",
+                "id": "clarify-1",
+                "method": "clarify",
+                "params": {
+                    "session_id": "sess-main-1",
+                    "questions": [{"qid": "q1", "question": "Proceed?"}],
+                },
+            })
+            self.assertEqual(client.responses, [])
+            self.assertEqual(emitted[-1][0], "clarify.request")
+
+            await bridge._on_frame(conn, {
+                "jsonrpc": "2.0",
+                "method": "event",
+                "params": {"type": "sessions.changed", "session_id": "sess-main-1", "payload": {}},
+            })
+            self.assertEqual(client.responses, [])
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

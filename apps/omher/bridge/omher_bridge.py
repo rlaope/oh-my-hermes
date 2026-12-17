@@ -15642,13 +15642,23 @@ class Bridge:
             raise
 
     async def _on_frame(self, conn: Conn, frame) -> None:
-        if isinstance(frame, dict) and frame.get("method") == "clarify" and isinstance(frame.get("id"), str):
+        if not isinstance(frame, dict):
+            return
+        method = frame.get("method")
+        raw_id = frame.get("id")
+        has_request_id = isinstance(raw_id, (str, int)) and not isinstance(raw_id, bool)
+        if method == "clarify" and isinstance(raw_id, str):
             return await self._batch_clarify(conn, frame)
-        if (isinstance(frame, dict)
-                and frame.get("method") in ("device.authorize", "device.exec", "device.cancel", "device.release")
-                and isinstance(frame.get("id"), (str, int)) and not isinstance(frame.get("id"), bool)):
+        if method in ("device.authorize", "device.exec", "device.cancel", "device.release") and has_request_id:
             return await self._device_request(conn, frame)
-        if not isinstance(frame, dict) or frame.get("method") != "event":
+        if method != "event":
+            if isinstance(method, str) and method and has_request_id:
+                with contextlib.suppress(Exception):
+                    await self._send_gateway_response(conn, {
+                        "jsonrpc": "2.0",
+                        "id": raw_id,
+                        "error": {"code": -32601, "message": f"Method not found: {method}"},
+                    })
             return
         params = frame.get("params")
         if not isinstance(params, dict):
