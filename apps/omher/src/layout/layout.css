@@ -440,6 +440,20 @@
   color: var(--quiet);
   min-width: 0;
 }
+.kb-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.kb-avatars > * + * {
+  margin-left: -4px;
+}
+.kb-av-more {
+  margin-left: -2px;
+  font-size: 10.5px;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
 .kb-card-bot {
   overflow: hidden;
   text-overflow: ellipsis;

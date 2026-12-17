@@ -9,6 +9,7 @@ import type { ThreadStatus } from "../threads/status";
 import { shortTime } from "../app/time";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { plain } from "../sidebar/BotRow";
+import { resolveRoomBot } from "../sidebar/RoomsSection";
 import { Avatar } from "../ui";
 import { t, type Key } from "../i18n";
 import type { KanbanColumn, LayoutConfig } from "./layoutConfig";
@@ -41,6 +42,9 @@ type KanbanCardItem = BotCardItem | RoomCardItem;
 
 /** An idle room older than this stays off the board, so old group chats do not pile up under Done. */
 const ROOM_DONE_WINDOW_S = 24 * 60 * 60;
+
+/** The room card's member stack shows this many faces; the rest collapse into a +N count. */
+const ROOM_CARD_AVATARS = 3;
 
 const COLUMN_LABEL: Record<KanbanColumn, Key> = {
   working: "layout.kanbanColWorking",
@@ -282,7 +286,14 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
                         <div className="kb-card-foot">
                           {card.kind === "room" ? (
                             <>
-                              <Avatar bot={card.members[0] ?? ""} size={15} />
+                              <span className="kb-avatars" data-testid="kb-card-avatars" aria-hidden="true">
+                                {card.members.slice(0, ROOM_CARD_AVATARS).map((m, idx) => (
+                                  <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, s.bots)} size={15} />
+                                ))}
+                              </span>
+                              {card.members.length > ROOM_CARD_AVATARS && (
+                                <span className="kb-av-more">+{card.members.length - ROOM_CARD_AVATARS}</span>
+                              )}
                               <span className="kb-card-bot">{t("layout.kanbanRoomMembers", { n: card.members.length })}</span>
                               <span className="kb-card-folder">{t("layout.kanbanRoomTag")}</span>
                             </>
