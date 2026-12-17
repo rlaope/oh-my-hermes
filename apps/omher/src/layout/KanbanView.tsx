@@ -197,7 +197,12 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
           : status === "done"
             ? t("rooms.statusReady")
             : t("rooms.statusWorking");
-      if (needle && !matchesSearch(needle, roomTitle, subtitle)) continue;
+      // the room's members are part of what the person can look for: a profile or a member's display name
+      const memberFields = members.flatMap((m) => {
+        const bot = s.bots.find((b) => b.name === m || b.display_name.toLowerCase() === m.toLowerCase());
+        return bot ? [m, bot.name, bot.display_name] : [m];
+      });
+      if (needle && !matchesSearch(needle, roomTitle, subtitle, ...memberFields)) continue;
       const col = statusToColumn(status);
       out[col].push({
         kind: "room",
