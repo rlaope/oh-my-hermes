@@ -14,20 +14,23 @@ OMH observes ``installed`` itself, with no subprocess: it reads the host's
 scan path under the project root (repo scope) or under the home it is given
 (user scope) and compares every file with its host's pack inventory
 (``agent-skills/.omh-agent-skills-manifest.json``, or Claude Code's own
-``.claude/agent-skills/.omh-agent-skills-manifest.json``). OMH writes nothing. OMH
-has verified no credential-free, non-interactive command in any supported host
-that lists the skills the host discovered, and it makes no model call, so the
-four later stages are ``not_observed`` and the receipt carries the host's
-``probe_unsupported`` reason. That reason is not a claim that the host cannot
-discover Agent Skills.
+``.claude/agent-skills/.omh-agent-skills-manifest.json``). OMH writes nothing
+there. Only on explicit opt-in, OMH lists opencode's repo skills with
+``opencode debug skill`` in a network-denied disposable project containing
+the matching pack's skill definitions and a fresh HOME. That probe observes ``discovered`` only; ``nominated``,
+``loaded`` and ``executed`` stay ``not_observed`` with
+``no_probe_for_this_stage``, and a row with no probe carries the host's
+``probe_unsupported`` reason. Neither reason is a claim that the host cannot
+discover Agent Skills. OMH makes no model call and starts no host session.
 
 The host version comes from the readiness module's approved
-``<cli> --version`` probe, and only for a CLI in that probe's set; that
-``--version`` run is the only host process this module causes. The set is the
-readiness probe's, but the trigger is wider: this runs the probe for every
-such CLI on PATH, where readiness ran pi only for pi-family-runtime and opencode only
-when neither pi nor its distribution host was on PATH. Any other host's version is recorded as
-not observed, with the reason.
+``<cli> --version`` probe, and only for a CLI in that probe's set. Together
+with the discovery probe above, that is every host process this module causes.
+The set is the readiness probe's, but the trigger is wider: this runs the
+probe for every such CLI on PATH, where readiness ran pi only for
+pi-family-runtime and opencode only when neither pi nor its distribution host
+was on PATH. Any other host's version is recorded as not observed, with the
+reason.
 """
 
 from __future__ import annotations
@@ -38,14 +41,16 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import stat
 import sys
+import tempfile
 from typing import Final
 
 from ..install.agent_skills_projection import _checked_path, agent_skill_files, agent_skills_manifest
 from ..plugin_bundle.omh._governance_safety import contains_credential_like_material
 from ..skills.host_adapters import (
-    HOST_ADAPTERS, host_adapter_manifest, host_pack_files, source_digest as pack_source_digest,
+    HOST_ADAPTERS, host_adapter, host_adapter_manifest, host_pack_files, source_digest as pack_source_digest,
 )
 from ..system.hashutil import sha256_file
 
@@ -68,15 +73,48 @@ INSTALLED_REASONS: Final[Mapping[str, str]] = {
     "unreadable": "hold",
 }
 LATER_STAGE_REASON: Final = "probe_unsupported"
+# Why the stages after `discovered` stay not_observed on a row whose discovery
+# probe ran: that probe observes discovery only.
+LATER_STAGE_PROBED_REASON: Final = "no_probe_for_this_stage"
+# Why `discovered` has the outcome it has, the same closed vocabulary as
+# `INSTALLED_REASONS`. NOT_PROBED_REASONS distinguishes the no-work cases.
+DISCOVERED_REASONS: Final[Mapping[str, str]] = {
+    "listed": "observed",
+    "probe_disabled": "not_observed",
+    "probe_setup_failed": "hold",
+    "absent": "not_observed",
+    "pack_not_installed": "not_observed",
+    "executable_missing": "not_observed",
+    "host_version_unobserved": "not_observed",
+    "partial": "hold",
+    "location_outside_scan_path": "hold",
+    "probe_failed": "hold",
+    "output_unrecognized": "hold",
+}
+# The `discovered` reasons that mean the probe did not run, so it created nothing.
+NOT_PROBED_REASONS: Final = (
+    "probe_disabled", "probe_setup_failed", "pack_not_installed", "executable_missing", "host_version_unobserved",
+)
+# The `discovered` reasons that mean the probe ran but could not observe:
+# the same class as an unreadable scan path, named in `unobserved_probes`.
+UNOBSERVED_PROBE_REASONS: Final = ("probe_setup_failed", "probe_failed", "output_unrecognized")
 OPERATING_SYSTEMS: Final = ("darwin", "linux", "other", "windows")
 TRANSFORMS: Final = ("copy-only",)
-# What observed the stages after `installed`. `none` is the only value because
-# no probe for them exists; a new value lands with the first probe that emits
-# it, never ahead of it.
-DISCOVERY_MECHANISMS: Final = ("none",)
-# OMH creates no file, directory or session, so it has nothing to clean up.
-# What a `--version` child writes for itself is neither prevented nor observed.
-CLEANUP_RESULTS: Final = ("nothing_created",)
+# What observed the stages after `installed`. `none` means nothing did; each
+# other value lands with the first probe that emits it, never ahead of it.
+DISCOVERY_MECHANISMS: Final = ("none", "opencode_debug_skill")
+# The one (host, scope) each mechanism belongs to: the descriptors offer it
+# only there, and a receipt that names it on any other host or scope is
+# rejected.
+DISCOVERY_MECHANISM_HOST_SCOPE: Final[Mapping[str, tuple[str, str]]] = {
+    "opencode_debug_skill": ("opencode", "repo"),
+}
+DISCOVERY_MECHANISM_FOR: Final[Mapping[tuple[str, str], str]] = {
+    bound: mechanism for mechanism, bound in DISCOVERY_MECHANISM_HOST_SCOPE.items()
+}
+# What the probe created and removed itself: its temporary home and the XDG
+# roots under it. `nothing_created` stays for rows where no probe ran.
+CLEANUP_RESULTS: Final = ("nothing_created", "probe_temp_roots_removed", "probe_temp_roots_left")
 HOST_VERSION_STATUSES: Final = (
     "observed",
     "no_approved_probe",
@@ -86,22 +124,22 @@ HOST_VERSION_STATUSES: Final = (
 )
 MAX_TEXT: Final = 240
 OBSERVED_CLAIM_BOUNDARY: Final = (
-    "OMH read each host scan path and compared its bytes with the pack inventory, writing nothing itself. "
-    "It started no host session and made no model call; the only host process it ran is `<cli> --version`, "
-    "for a CLI in the readiness probe's set. `installed` is the only stage this command observes. "
-    "Discovered, nominated, loaded and executed stay not_observed (probe_unsupported) and are never inferred "
-    "from installation. A receipt holds only for the host version, OS, scan path, source digest and catalog "
-    "revision it recorded."
+    "OMH read each host scan path and compared its bytes with the pack inventory, writing nothing there. "
+    "It started no host session and made no model call. It ran `<cli> --version` for a CLI in the readiness "
+    "probe's set. Only --probe-opencode can observe `discovered`, in an isolated project containing the "
+    "matching repo skill definitions. It does not test local configuration, extra skills or precedence. "
+    "`nominated`, `loaded` and `executed` stay not_observed and are never inferred from an earlier stage. A "
+    "receipt holds only for the host version, OS, scan path, source digest and catalog revision it recorded."
 )
 STORED_CLAIM_BOUNDARY: Final = (
     "OMH read no scan path: it validated stored receipts and compared them with the current pack and the host "
     "versions observed now, through `<cli> --version` only, for a CLI in the readiness probe's set. It "
-    "started no host session and made no model call. A stored receipt is evidence from the run that recorded "
-    "it, not from this one."
+    "started no discovery probe or host session and made no model call. A stored receipt is evidence from the run "
+    "that recorded it, not from this one."
 )
 
-# Why no stage after `installed` is probed, per host. None of these is a claim
-# that the host cannot discover Agent Skills.
+# Why no stage after `installed` is probed, per host, for a row with no probe.
+# None of these is a claim that the host cannot discover Agent Skills.
 PROBE_UNSUPPORTED: Final[Mapping[str, str]] = {
     "claude": (
         "OMH has verified no credential-free, non-interactive command that lists discovered skills; a "
@@ -112,14 +150,34 @@ PROBE_UNSUPPORTED: Final[Mapping[str, str]] = {
         "model session (codex exec) could list them but needs provider credentials, and OMH does not start one"
     ),
     "opencode": (
-        "OMH has verified no credential-free, non-interactive command that lists discovered skills; a "
-        "model session (opencode run) could list them but needs provider credentials, and OMH does not start one"
+        "OMH has verified a credential-free discovery command only for opencode's repo scope (`opencode debug "
+        "skill`); in user scope opencode still resolves and writes into the real home, so OMH probes nothing "
+        "after `installed` there"
     ),
     "cursor": "OMH has verified no credential-free, non-interactive command that lists discovered skills",
     "openclaw": "OMH has verified no credential-free, non-interactive command that lists discovered skills",
     "pi": "OMH has verified no credential-free, non-interactive command that lists discovered skills",
     "antigravity": "OMH has verified no credential-free, non-interactive command that lists discovered skills",
 }
+# Why the stages after `discovered` are not probed on a row that has a probe.
+PROBE_UNSUPPORTED_AFTER_PROBE: Final[Mapping[str, str]] = {
+    "opencode": (
+        "no credential-free, non-interactive command observes nomination, loading or execution after "
+        "`opencode debug skill`"
+    ),
+}
+
+
+def discovery_mechanism_for(host: str, scope: str) -> str:
+    """The discovery probe this host and scope has, or `none`."""
+    return DISCOVERY_MECHANISM_FOR.get((host, scope), "none")
+
+
+def probe_unsupported_for(host: str, scope: str) -> str:
+    """Why this row's stages after its highest probed one are not probed."""
+    if discovery_mechanism_for(host, scope) != "none":
+        return PROBE_UNSUPPORTED_AFTER_PROBE[host]
+    return PROBE_UNSUPPORTED[host]
 
 RECEIPT_KEYS: Final = frozenset(
     {
@@ -210,8 +268,8 @@ class ProbeDescriptor:
     CLI in the readiness probe's ``--version`` set, and ``parse_receipt``
     rejects a version probe for any other host. ``credential_required`` is
     OMH's conservative assumption, not an observation: OMH has verified no
-    credential-free listing command for any host. ``probe_unsupported`` says
-    why the stages after ``installed`` are not probed.
+    credential-free listing command outside opencode repo scope.
+    ``probe_unsupported`` explains the remaining unprobed stages.
     """
 
     host: str
@@ -229,6 +287,11 @@ class ProbeDescriptor:
         _relative_path(self.target_path, field="target_path")
         _member(self.transform, TRANSFORMS, field="transform")
         _member(self.discovery_mechanism, DISCOVERY_MECHANISMS, field="discovery_mechanism")
+        bound = DISCOVERY_MECHANISM_HOST_SCOPE.get(self.discovery_mechanism)
+        if bound is not None and bound != (self.host, self.scope):
+            raise DiscoveryEvidenceError(
+                f"discovery_mechanism {self.discovery_mechanism!r} belongs to {bound[0]}/{bound[1]} only"
+            )
         if self.version_command is not None and self.version_command != (self.host, "--version"):
             raise DiscoveryEvidenceError(f"version command must be `{self.host} --version`")
         if type(self.credential_required) is not bool:
@@ -239,20 +302,23 @@ class ProbeDescriptor:
 def probe_descriptors(version_probed: Iterable[str] | None = None) -> tuple[ProbeDescriptor, ...]:
     """One descriptor per host and scope, derived from ``HOST_ADAPTERS``, sorted."""
     probed = _version_probed() if version_probed is None else frozenset(version_probed)
-    return tuple(
-        ProbeDescriptor(
-            host=adapter.host,
-            scope=scope,
-            target_path=adapter.repo_path if scope == "repo" else adapter.user_path,
-            transform=adapter.transform,
-            version_command=(adapter.host, "--version") if adapter.host in probed else None,
-            discovery_mechanism="none",
-            credential_required=True,
-            probe_unsupported=PROBE_UNSUPPORTED[adapter.host],
-        )
-        for adapter in sorted(HOST_ADAPTERS, key=lambda item: item.host)
-        for scope in SCOPES
-    )
+    descriptors = []
+    for adapter in sorted(HOST_ADAPTERS, key=lambda item: item.host):
+        for scope in SCOPES:
+            mechanism = discovery_mechanism_for(adapter.host, scope)
+            descriptors.append(
+                ProbeDescriptor(
+                    host=adapter.host,
+                    scope=scope,
+                    target_path=adapter.repo_path if scope == "repo" else adapter.user_path,
+                    transform=adapter.transform,
+                    version_command=(adapter.host, "--version") if adapter.host in probed else None,
+                    discovery_mechanism=mechanism,
+                    credential_required=mechanism == "none",
+                    probe_unsupported=probe_unsupported_for(adapter.host, scope),
+                )
+            )
+    return tuple(descriptors)
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,6 +421,18 @@ def _parse_stages(value: object, *, discovery_mechanism: str) -> tuple[StageReco
                 raise DiscoveryEvidenceError(f"{record.stage} cannot be {record.outcome} without a probe that observes it")
             if record.reason != LATER_STAGE_REASON:
                 raise DiscoveryEvidenceError(f"{record.stage} reason must be {LATER_STAGE_REASON}")
+    else:
+        discovered = stages[1]
+        if DISCOVERED_REASONS.get(discovered.reason) != discovered.outcome:
+            raise DiscoveryEvidenceError(
+                f"discovered reason {discovered.reason!r} does not fit outcome {discovered.outcome!r} "
+                f"for {discovery_mechanism}"
+            )
+        for record in stages[2:]:
+            if record.outcome != "not_observed":
+                raise DiscoveryEvidenceError(f"{record.stage} cannot be {record.outcome} without a probe that observes it")
+            if record.reason != LATER_STAGE_PROBED_REASON:
+                raise DiscoveryEvidenceError(f"{record.stage} reason must be {LATER_STAGE_PROBED_REASON}")
     return tuple(stages)
 
 
@@ -396,9 +474,36 @@ def parse_receipt(payload: object) -> ProbeReceipt:
     if ended < started:
         raise DiscoveryEvidenceError("ended_at precedes started_at")
     mechanism = _member(payload["discovery_mechanism"], DISCOVERY_MECHANISMS, field="discovery_mechanism")
+    scope = _member(payload["scope"], SCOPES, field="scope")
+    bound = DISCOVERY_MECHANISM_HOST_SCOPE.get(mechanism)
+    if bound is not None and bound != (host, scope):
+        raise DiscoveryEvidenceError(
+            f"discovery_mechanism {mechanism!r} belongs to {bound[0]}/{bound[1]} only, not {host}/{scope}"
+        )
+    cleanup = _member(payload["cleanup"], CLEANUP_RESULTS, field="cleanup")
+    stages = _parse_stages(payload["stages"], discovery_mechanism=mechanism)
+    discovered = stages[1]
+    if mechanism != "none":
+        if payload["credential_required"] or payload["target_path"] != host_adapter(host).repo_path:
+            raise DiscoveryEvidenceError("the opencode probe requires its credential-free repo scan path")
+        if discovered.reason != "probe_disabled":
+            if (discovered.reason == "pack_not_installed") != (stages[0].outcome != "observed"):
+                raise DiscoveryEvidenceError("discovery reason contradicts the installed pack")
+            if discovered.reason != "pack_not_installed" and (
+                (discovered.reason == "host_version_unobserved") != (status != "observed")
+            ):
+                raise DiscoveryEvidenceError("discovery reason contradicts the host version")
+    if mechanism == "none" and cleanup != "nothing_created":
+        raise DiscoveryEvidenceError("cleanup must be nothing_created without a discovery probe")
+    if cleanup == "probe_temp_roots_left" and (discovered.outcome, discovered.reason) != ("hold", "probe_failed"):
+        raise DiscoveryEvidenceError("cleanup probe_temp_roots_left requires discovered hold / probe_failed")
+    if cleanup == "probe_temp_roots_removed" and discovered.reason in NOT_PROBED_REASONS:
+        raise DiscoveryEvidenceError(f"cleanup {cleanup} contradicts discovered reason {discovered.reason!r}")
+    if cleanup == "nothing_created" and mechanism != "none" and discovered.reason not in NOT_PROBED_REASONS:
+        raise DiscoveryEvidenceError(f"cleanup {cleanup} contradicts discovered reason {discovered.reason!r}")
     return ProbeReceipt(
         host=host,
-        scope=_member(payload["scope"], SCOPES, field="scope"),
+        scope=scope,
         os=_member(payload["os"], OPERATING_SYSTEMS, field="os"),
         target_path=_relative_path(payload["target_path"], field="target_path"),
         adapter_schema_version=ADAPTER_SCHEMA_VERSION,
@@ -413,8 +518,8 @@ def parse_receipt(payload: object) -> ProbeReceipt:
         probe_unsupported=_text(payload["probe_unsupported"], field="probe_unsupported"),
         started_at=payload["started_at"],
         ended_at=payload["ended_at"],
-        cleanup=_member(payload["cleanup"], CLEANUP_RESULTS, field="cleanup"),
-        stages=_parse_stages(payload["stages"], discovery_mechanism=mechanism),
+        cleanup=cleanup,
+        stages=stages,
     )
 
 
@@ -525,11 +630,13 @@ def observe_receipt(
     host_version: tuple[str, str | None],
     clock: Callable[[], datetime] = _utc_now,
     read: InstalledRead | None = None,
+    discovery: DiscoveryProbeResult | None = None,
 ) -> ProbeReceipt:
     """A parsed receipt for ``read``, or for a fresh read under ``root`` when none is given.
 
     Hosts that share a scan path pass the one read, so every receipt's window
-    is the window that bracketed the read it reports.
+    is the window that bracketed the read it reports. ``discovery`` is the
+    result of this row's discovery probe, or None when the row has none.
     """
     if read is None:
         files = inventory["files"]
@@ -538,10 +645,21 @@ def observe_receipt(
         read = read_installed(root, descriptor.target_path, files, clock)
     installed, started, ended = read
     status, version = host_version
-    later = [
-        StageRecord(stage, "not_observed", LATER_STAGE_REASON, "no OMH probe observes this stage")
-        for stage in STAGES[1:]
-    ]
+    if discovery is None:
+        later = [
+            StageRecord(stage, "not_observed", LATER_STAGE_REASON, "no OMH probe observes this stage")
+            for stage in STAGES[1:]
+        ]
+        cleanup = "nothing_created"
+    else:
+        later = [
+            discovery.stage,
+            *(
+                StageRecord(stage, "not_observed", LATER_STAGE_PROBED_REASON, "no OMH probe observes this stage")
+                for stage in STAGES[2:]
+            ),
+        ]
+        cleanup = discovery.cleanup
     payload = {
         "schema_version": RECEIPT_SCHEMA_VERSION,
         "host": descriptor.host,
@@ -560,12 +678,192 @@ def observe_receipt(
         "probe_unsupported": descriptor.probe_unsupported,
         "started_at": started.strftime(_STAMP_FORMAT),
         "ended_at": ended.strftime(_STAMP_FORMAT),
-        "cleanup": "nothing_created",
+        "cleanup": cleanup,
         "stages": [record.to_json() for record in (installed, *later)],
     }
     # Built through the parser: a receipt this producer cannot make valid
     # raises here instead of being emitted.
     return parse_receipt(payload)
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveryProbeResult:
+    """What one discovery probe observed: the ``discovered`` stage and its cleanup."""
+
+    stage: StageRecord
+    cleanup: str
+
+
+def _discovered_stage(reason: str, detail: str) -> StageRecord:
+    return StageRecord("discovered", DISCOVERED_REASONS[reason], reason, detail)
+
+
+def _opencode_skill_names(expected: Mapping[str, str]) -> tuple[str, ...]:
+    """The skill directory names of a pack inventory: every ``<name>/SKILL.md``."""
+    return tuple(
+        sorted({path.split("/", 1)[0] for path in expected if path.count("/") == 1 and path.endswith("/SKILL.md")})
+    )
+
+
+def _parse_opencode_skill_list(
+    stdout: bytes, *, expected: Mapping[str, str], project: Path, target_path: str,
+) -> tuple[str, str]:
+    """``(reason, detail)`` for one ``opencode debug skill`` output.
+
+    Only counts and ``target_path`` reach the detail; a location string from
+    the host never does.
+    """
+    try:
+        items = json.loads(stdout.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return "output_unrecognized", "`opencode debug skill` output is not JSON"
+    if not isinstance(items, list) or not all(
+        isinstance(item, Mapping) and isinstance(item.get("name"), str) and isinstance(item.get("location"), str)
+        for item in items
+    ):
+        return "output_unrecognized", "`opencode debug skill` output is not a list of {name, location} objects"
+    locations: dict[str, list[str]] = {}
+    for item in items:
+        locations.setdefault(item["name"], []).append(item["location"])
+    names = _opencode_skill_names(expected)
+    total = len(names)
+    if not total:
+        return "output_unrecognized", "the pack contains no skill definitions"
+    matched = outside = missing = 0
+    for name in names:
+        wanted = project / target_path / name / "SKILL.md"
+        candidates = locations.get(name, [])
+        if len(candidates) == 1 and Path(candidates[0]) == wanted:
+            matched += 1
+        elif candidates:
+            outside += 1
+        else:
+            missing += 1
+    if matched == total:
+        return "listed", f"{matched} of {total} pack skills are listed at {target_path}"
+    if outside:
+        return "location_outside_scan_path", f"{outside} of {total} pack skills lack a unique location at {target_path}"
+    if not matched:
+        return "absent", f"none of the {total} pack skills is listed at {target_path}"
+    return "partial", f"{matched} of {total} pack skills are listed at {target_path}; {missing} missing"
+
+
+def _probe_opencode_in(
+    project: Path, *, executable: str, descriptor: ProbeDescriptor, expected: Mapping[str, str],
+) -> StageRecord:
+    from . import opencode_skill_probe
+
+    # The installed bytes matched these generated definitions. Never copy or
+    # execute anything from the operator's tree, including project plugins.
+    (project / ".git").mkdir()
+    target = project / descriptor.target_path
+    for name in _opencode_skill_names(expected):
+        relative = f"{name}/SKILL.md"
+        path = _checked_path(target, relative)
+        path.parent.mkdir(parents=True)
+        path.write_bytes(expected[relative].encode("utf-8"))
+    try:
+        status, output = opencode_skill_probe.run_listing(project, executable)
+    except opencode_skill_probe.ProbeUnavailable:
+        return _discovered_stage("probe_failed", "no network-denied sandbox available for `opencode debug skill`")
+    except OSError:
+        return _discovered_stage("probe_failed", "`opencode debug skill` did not complete: spawn error or timeout")
+    if output.truncated:
+        return _discovered_stage("output_unrecognized", "`opencode debug skill` output incomplete or too large")
+    if status != 0:
+        return _discovered_stage("probe_failed", f"`opencode debug skill` exited {status}")
+    reason, detail = _parse_opencode_skill_list(
+        output.data, expected=expected, project=project, target_path=descriptor.target_path,
+    )
+    return _discovered_stage(reason, detail)
+
+
+def _external_binary(executable: str, project_root: Path) -> bool:
+    """Do not treat a checkout's executable or a relative PATH entry as a trusted host."""
+    binary = Path(executable)
+    try:
+        root = project_root.resolve()
+        return (
+            binary.is_absolute()
+            and not binary.is_relative_to(root)
+            and not binary.resolve().is_relative_to(root)
+        )
+    except (OSError, RuntimeError):
+        return False
+
+
+def _opencode_discovery_probe(
+    descriptor: ProbeDescriptor,
+    *,
+    project_root: Path,
+    expected: Mapping[str, str],
+) -> DiscoveryProbeResult:
+    """List an isolated repo layout, never run opencode inside the inspected project."""
+    executable = shutil.which("opencode")
+    if executable is None:
+        return DiscoveryProbeResult(
+            _discovered_stage("executable_missing", "`opencode` is not on PATH; no discovery probe ran"),
+            "nothing_created",
+        )
+    if not _external_binary(executable, project_root):
+        return DiscoveryProbeResult(
+            _discovered_stage("probe_setup_failed", "refused a relative or project-local opencode executable"),
+            "nothing_created",
+        )
+    try:
+        root = Path(tempfile.mkdtemp(prefix="omh-discovery-probe-"))
+    except OSError:
+        return DiscoveryProbeResult(
+            _discovered_stage("probe_setup_failed", "could not create the discovery directory"), "nothing_created",
+        )
+    cleanup = "probe_temp_roots_removed"
+    try:
+        stage = _probe_opencode_in(
+            root.resolve(), executable=executable, descriptor=descriptor, expected=expected,
+        )
+    except (OSError, ValueError):
+        stage = _discovered_stage("probe_failed", "probe temporary roots could not be prepared")
+    finally:
+        try:
+            shutil.rmtree(root)
+        except OSError:
+            cleanup = "probe_temp_roots_left"
+            stage = _discovered_stage("probe_failed", "probe temporary roots could not be removed")
+    return DiscoveryProbeResult(stage, cleanup)
+
+
+def _discovery_for(
+    descriptor: ProbeDescriptor,
+    *,
+    project_root: Path,
+    installed: StageRecord,
+    host_version: tuple[str, str | None],
+    expected: Mapping[str, str],
+    enabled: bool,
+    probe: Callable[..., DiscoveryProbeResult] | None,
+) -> DiscoveryProbeResult:
+    """The discovery result of one probed row, or a not-run result that says why."""
+    if not enabled:
+        return DiscoveryProbeResult(
+            _discovered_stage("probe_disabled", "use --probe-opencode to check discovery in an isolated project"),
+            "nothing_created",
+        )
+    if installed.outcome != "observed":
+        return DiscoveryProbeResult(
+            _discovered_stage(
+                "pack_not_installed", "no discovery probe ran: the pack is not installed at the scan path"
+            ),
+            "nothing_created",
+        )
+    if host_version[0] != "observed":
+        return DiscoveryProbeResult(
+            _discovered_stage(
+                "host_version_unobserved", f"no discovery probe ran: host version {host_version[0]}"
+            ),
+            "nothing_created",
+        )
+    runner = _opencode_discovery_probe if probe is None else probe
+    return runner(descriptor, project_root=project_root, expected=expected)
 
 
 @dataclass(frozen=True, slots=True)
@@ -716,17 +1014,22 @@ def build_agent_skills_evidence(
     scopes: Iterable[str] = SCOPES,
     stored_receipts: Iterable[ProbeReceipt] | None = None,
     version_probe: Callable[[str], tuple[str, str | None]] | None = None,
+    probe_opencode: bool = False,
+    discovery_probe: Callable[..., DiscoveryProbeResult] | None = None,
     clock: Callable[[], datetime] = _utc_now,
 ) -> dict[str, object]:
     """The host evidence matrix, observed now or read from stored receipts.
 
     Without ``stored_receipts`` it observes ``installed`` for every host in
     each scope (repo under ``project_root``, user under ``user_home``; both
-    required). With them it reads no scan path and reports how each stored
-    receipt compares with the current pack and the host version observed now.
+    required). Only ``probe_opencode=True`` requests the isolated repo probe.
+    With them it reads no scan path and reports how each stored receipt
+    compares with the current pack and the host version observed now.
     """
     wanted = tuple(sorted({_member(scope, SCOPES, field="scope") for scope in scopes}))
     observing = stored_receipts is None
+    if probe_opencode and (not observing or "repo" not in wanted):
+        raise DiscoveryEvidenceError("--probe-opencode requires a live repo scan")
     if observing:
         if project_root is None or user_home is None:
             raise DiscoveryEvidenceError("observing scan paths needs both a project root and a user home")
@@ -737,7 +1040,14 @@ def build_agent_skills_evidence(
     if version_probe is None:
         from ..coding.executor_readiness import agent_cli_version
 
-        version_probe = agent_cli_version
+        def version_probe(host: str) -> tuple[str, str | None]:
+            # Apply the same project-local refusal before the pre-existing
+            # version check. Waiting until discovery would already run it.
+            if host == "opencode" and project_root is not None:
+                executable = shutil.which(host)
+                if executable and not _external_binary(executable, project_root):
+                    return "probe_failed", None
+            return agent_cli_version(host)
     files = agent_skill_files()
     # One inventory per pack: the six `.agents` hosts copy the portable pack,
     # Claude Code its own copy (`host_pack_files`), so the digest a receipt
@@ -763,15 +1073,31 @@ def build_agent_skills_evidence(
         host_versions={host: version for host, (_status, version) in versions.items()},
     )
     if observing:
+        # The live roots were validated before the version checks.
+        assert project_root is not None and user_home is not None
         # Hosts that share a scan path read the same pack bytes once, and
         # every receipt for that path carries that read's window.
-        reads: dict[tuple[str, str], InstalledRead] = {}
+        reads: dict[tuple[str, str, str], InstalledRead] = {}
         receipts_list = []
         for descriptor in descriptors:
             root = project_root if descriptor.scope == "repo" else user_home
             key = (descriptor.scope, descriptor.target_path, inventories[descriptor.host]["source_digest"])
             if key not in reads:
                 reads[key] = read_installed(root, descriptor.target_path, host_files[descriptor.host], clock)
+            discovery = None
+            if descriptor.discovery_mechanism != "none":
+                discovery = _discovery_for(
+                    descriptor,
+                    project_root=project_root,
+                    installed=reads[key][0],
+                    host_version=versions[descriptor.host],
+                    expected=host_pack_files(descriptor.host, files),
+                    enabled=probe_opencode,
+                    probe=discovery_probe,
+                )
+            read = reads[key]
+            if discovery and discovery.stage.reason not in NOT_PROBED_REASONS:
+                read = (read[0], read[1], max(read[2], clock().astimezone(timezone.utc)))
             receipts_list.append(
                 observe_receipt(
                     descriptor,
@@ -779,7 +1105,8 @@ def build_agent_skills_evidence(
                     adapter_manifest=manifests[descriptor.host],
                     inventory=inventories[descriptor.host],
                     host_version=versions[descriptor.host],
-                    read=reads[key],
+                    read=read,
+                    discovery=discovery,
                 )
             )
         receipts = tuple(receipts_list)
@@ -809,6 +1136,14 @@ def build_agent_skills_evidence(
             for row in matrix
             if observing and row.installed_reason == "unreadable"
         ],
+        # Discovery requests this run could not complete, including setup failures.
+        "unobserved_probes": [
+            {"host": receipt.host, "scope": receipt.scope, "reason": receipt.stage("discovered").reason}
+            for receipt in receipts
+            if observing
+            and receipt.discovery_mechanism != "none"
+            and receipt.stage("discovered").reason in UNOBSERVED_PROBE_REASONS
+        ],
         "receipts": [receipt.to_json() for receipt in receipts],
         "matrix": [row.to_json() for row in matrix],
         "claim_boundary": OBSERVED_CLAIM_BOUNDARY if observing else STORED_CLAIM_BOUNDARY,
@@ -822,16 +1157,23 @@ def format_agent_skills_evidence(payload: Mapping[str, object]) -> str:
     lines = [
         f"Agent Skills host evidence ({payload['receipt_source']} receipts), pack catalog revision {str(revision)[:12]}",
     ]
-    for row in payload["matrix"]:
+    matrix, receipts = payload["matrix"], payload["receipts"]
+    if not isinstance(matrix, list) or not isinstance(receipts, list):
+        raise DiscoveryEvidenceError("evidence matrix and receipts must be lists")
+    for row in matrix:
         version = row["host_version"] or f"not observed ({row['host_version_status']})"
         lines.append(
             f"  {row['host']:<9} {row['scope']:<5} {row['evidence_class']:<26} "
             f"host version {version}; freshness {row['freshness']}"
         )
         lines.append(f"  {'':<15} installed: {row['installed_detail'] or 'no receipt for this host and scope'}")
+    for receipt in receipts:
+        if receipt["discovery_mechanism"] != "none":
+            stage = receipt["stages"][1]
+            lines.append(f"  {receipt['host']} {receipt['scope']} discovery ({stage['reason']}): {stage['detail']}")
     lines.append(
-        "Discovered, nominated, loaded, executed: not observed for every host (probe_unsupported); "
-        "--json carries each host's reason."
+        "Discovered, nominated, loaded, executed: not observed for every row without a discovery probe "
+        "(probe_unsupported); --json carries each row's reason."
     )
     lines.append(f"Boundary: {payload['claim_boundary']}")
     return "\n".join(lines)

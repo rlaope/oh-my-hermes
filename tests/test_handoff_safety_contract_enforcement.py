@@ -281,10 +281,16 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "pyright/basedpyright/ruff command map, fenced to the snapshot with network denied, with bounded "
         "output, time, and environment."
     ),
+    "src/quality/opencode_skill_probe.py": (
+        "only `omh quality-evidence agent-skills --probe-opencode` for repo scope; "
+        "the sole host argv is opencode debug skill in an isolated temporary project, "
+        "with a mandatory network-denied write fence, bounded output and timeout, "
+        "no credentials or input, and the owned process lifecycle below."
+    ),
     "src/coding/local_diagnostic_process_owner.py": (
-        "private lifecycle boundary reached only by the explicit `omh coding fanout dispatch "
-        "--diagnostics` provider bridge; starts the same closed provider argv suspended on "
-        "Windows, binds it to a kill-on-close Job Object, then resumes it."
+        "private lifecycle boundary for `omh coding fanout dispatch --diagnostics` and "
+        "`omh quality-evidence agent-skills --probe-opencode` only; starts the same closed "
+        "provider argv suspended on Windows, binds it to a kill-on-close Job Object, then resumes it."
     ),
     "src/coding/final_review_worktree.py": (
         "explicit `omh coding fanout dispatch --final-review`; creates/removes disposable "
@@ -804,6 +810,17 @@ class NoHiddenProcessSpawn(unittest.TestCase):
     whose reach a reader has to infer from what it happens to match is how this
     check came to fire on nothing at all (#1637).
     """
+
+    def test_opencode_listing_and_owned_process_have_only_their_declared_callers(self) -> None:
+        owners = {
+            "opencode_skill_probe": {"src/quality/agent_skills_discovery.py"},
+            "local_diagnostic_process_owner": {
+                "src/coding/local_diagnostic_process.py", "src/quality/opencode_skill_probe.py",
+            },
+        }
+        for module, allowed in owners.items():
+            actual = {path for path, tree in _source_modules() if _imports_module_named(tree, module)}
+            self.assertEqual(actual, allowed, module)
 
     def test_core_never_imports_the_exact_optional_companion_process_owners(self) -> None:
         companion = "src/skills/show_reel_toolkit/"

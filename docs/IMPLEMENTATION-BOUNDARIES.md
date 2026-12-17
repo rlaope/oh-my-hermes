@@ -39,6 +39,20 @@ check-then-use window remains under the per-user temp root.
   removed. On Windows the provider starts suspended, enters a kill-on-close
   Job Object, and resumes only after ownership succeeds; clean evidence
   requires the Job Object to report zero active processes.
+- **Agent Skills repo discovery** (`omh quality-evidence agent-skills
+  --probe-opencode`): a maintainer may opt in to one local `opencode debug
+  skill` listing after a repo install matches the packaged inventory and
+  the existing readiness probe observes a version. Only generated skill
+  definitions are staged in a disposable project. The inspected checkout,
+  project settings, plugins, extra skills and real home are never passed as
+  inputs to that listing. The child receives a fresh HOME and XDG directories,
+  no credential variables, no stdin and no network. The diagnostic analyzer
+  fence is mandatory. Without it, the listing is held and never runs.
+  `src/quality/opencode_skill_probe.py` uses the diagnostic process owner
+  and bounded stdout drainer (30 seconds, 2 MiB, stderr discarded). Only
+  the counts and relative scan path reach the receipt. The process tree is
+  reaped before cleanup. Any cleanup failure holds the result. No listing
+  runs by default, in user scope, or when reading stored receipts.
 - **Local proofreader** (scoped exception, automatic checks off by default):
   the main or clarify free-text composer checks unprotected draft text on a
   local LanguageTool server on Alt+P. The first successful Alt+P saves automatic

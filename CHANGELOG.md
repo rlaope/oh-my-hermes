@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Opt-in Agent Skills discovery for opencode's repo scope (#1525, #3697).**
+  `omh quality-evidence agent-skills --probe-opencode` checks whether
+  `opencode debug skill` lists the matching pack's skill definitions in an
+  isolated temporary project. The listing requires a network-denied sandbox
+  and runs without project plugins or credentials. The receipt distinguishes
+  discovery from installation and reports cleanup. Failed probes exit 3.
+  The default command keeps its existing version checks. No probe observes
+  nomination, loading or execution.
+
 - **omher 1.3.6.** Pictures sent while a bot works reach Hermes at once and survive a reload, the Details panel opens as a floating Overview, and Multi-Bot Rooms show on the Kanban board.
   - A picture sent mid-turn goes to Hermes' own queue right away instead of waiting in the app, and after a reload the bubble shows what was typed plus its pictures, without the `[Image attached at: …]`, `[screenshot]` or injected-context text the model saw (#3661).
   - Details opens as a floating Overview window at the top right that morphs into the docked sidebar on `Details ›` or any tool row, and back with `‹` (#3641).
