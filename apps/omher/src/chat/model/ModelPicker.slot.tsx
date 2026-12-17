@@ -9,12 +9,11 @@
 // A bot Hermes says cannot answer (ready.ts, the chat's connect block) has a gray dot, not the green one.
 // Rows and the button name a model as people say it ("Opus 5.5", "GPT-6.1 Terra"); the id is the title. The chat may
 // carry a display name ("Opus 5.5") where the catalog has the id, so the current row is found by name as well.
-// With no model at all (no AI account yet, or a Hermes that lists none) the popover is only that line and the way to
-// Bot settings: no search field, chips or reasoning to work on an empty list.
-import { useEffect, useMemo, useRef, useState } from "react";
+// An empty catalog still allows a session restore without guessing a profile model.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "./model.css";
 import type { SlotProps } from "../../features";
-import { getStore, useStore } from "../../state/store";
+import { getStore, useStore, type ModelChange as Change } from "../../state/store";
 import { ChevronDown, ModelIcon, Popover, SearchIcon } from "../../ui";
 import { Seg } from "./Seg";
 import { CheckIcon } from "./CheckIcon";
@@ -29,8 +28,6 @@ import { OPEN_MODEL_PICKER, type OpenModelPickerDetail } from "../../lib/modelPi
 import { threadKey } from "../../threads/types";
 
 export const slot = "modelPicker";
-
-type Change = { model?: string; provider?: string; reasoning?: string };
 
 const decisionKeys = {
   deferred: ["mp.pending", "mp.pendingNote"],
@@ -53,7 +50,7 @@ const StarIcon = ({ filled }: { filled: boolean }) => (
 export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicker"]) {
   const s = useStore();
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"restore" | "pick" | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const opts = s.models[bot.name];
   // the chat this control works on: the bot's main chat, or one thread of it
@@ -132,13 +129,16 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
     if (vendor === "favorites" && !hasFavs) setVendor("all");
   }, [vendor, hasFavs]);
 
-  useEffect(() => {
+  const applySeqRef = useRef(0);
+  useLayoutEffect(() => {
+    applySeqRef.current++;
+    setBusy(null);
     setOpen(false);
     setNote(null);
     extAnchorRef.current = null;
     setHasExtAnchor(false);
     setAnchorSide(null);
-  }, [key]);
+  }, [key, chat?.sessionId]);
   useEffect(() => {
     const onOpen = (e: Event) => {
       const raw = (e as CustomEvent<string | OpenModelPickerDetail>).detail;
@@ -187,7 +187,6 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
     chipsRef.current?.querySelector<HTMLElement>(".mp-chip.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     measureChips();
   }, [vendor, open, vendors.length]);
-  const applySeqRef = useRef(0);
   useEffect(() => {
     if (open && !offline) void s.loadModels(bot.name, { maxAgeMs: 60_000 });
     // revalidate when stale without blocking Hermes' serial lane right before a model pick
@@ -197,23 +196,24 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
   const apply = async (change: Change) => {
     const store = getStore();
     const seq = ++applySeqRef.current;
-    setBusy(true);
+    setBusy(change.restore_default ? "restore" : "pick");
     setNote(null);
-    // The store reports a failed request only through lastError: clear it, then look after the call.
-    store.dispatch({ type: "error", message: null });
+    // Ordinary picks use lastError. Restore reports its own outcome on the originating chat.
+    if (!change.restore_default) store.dispatch({ type: "error", message: null });
     if (thread) await s.threadSetModel(bot.name, thread, change);
-    else await s.setModel(change);
+    else await s.setModel(change, bot.name);
     if (applySeqRef.current !== seq) return;
+    setBusy(null);
+    if (change.restore_default) return;
     const after = store.getState();
     const c = after.chats[key];
     const got: Change = { model: c?.model, provider: c?.provider, reasoning: c?.reasoning };
     const applied = (Object.keys(change) as (keyof Change)[]).every((k) => got[k] === change[k]);
     if (!applied && after.lastError !== null) setNote(after.lastError);
-    setBusy(false);
   };
 
   const pick = (r: ModelRow) => {
-    if (!isOn(r)) void apply({ model: r.model, provider: r.provider.slug });
+    if (busy !== "restore" && !isOn(r)) void apply({ model: r.model, provider: r.provider.slug });
   };
   const onSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -304,7 +304,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
         initialFocus={empty ? undefined : searchRef}
         className="mp-pop"
       >
-        <div data-testid="model-pop" aria-busy={busy} data-empty={empty || undefined}>
+        <div data-testid="model-pop" aria-busy={!!busy} data-empty={empty || undefined}>
           {!empty && (
             <label className="mp-search">
               <SearchIcon />
@@ -393,6 +393,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
                           className={`mp-opt${on ? " on" : ""}${i === active ? " kb" : ""}`}
                           aria-pressed={on}
                           data-active={i === active}
+                          disabled={busy === "restore"}
                           onClick={() => pick(r)}
                           data-testid="model-opt"
                         >
@@ -432,11 +433,25 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
                 options={levelOptions(levels)}
                 onChange={(r) => void apply({ reasoning: r })}
                 repick={sent !== reasoning}
-                disabled={offline}
+                disabled={offline || busy === "restore"}
                 testId="reasoning-seg"
               />
             </>
           )}
+          <div className="mp-note">
+            <button
+              type="button"
+              className="mp-link"
+              data-testid="model-restore-default"
+              disabled={offline || pending || !!busy || !chat?.loaded || !!chat.turn || !!chat.pendingTurn || decision?.status === "deferred"}
+              onClick={() => void apply({ restore_default: true })}
+            >
+              {t("mp.restore")}
+            </button>
+            {busy !== "restore" && chat?.modelRestore && (
+              <div role="status">{t(`mp.restore.${chat.modelRestore}`)}</div>
+            )}
+          </div>
           {decisionNote && (
             <div className="mp-note mp-decision-note" role="status" data-testid="model-decision-note">
               {decisionNote}

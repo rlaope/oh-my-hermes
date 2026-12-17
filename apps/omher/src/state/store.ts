@@ -661,7 +661,9 @@ type ModelDecision = {
   message?: string;
 };
 
-type ModelRoute = ModelCurrent & { reasoning_levels?: string[]; decision?: ModelDecision; decidedAt?: number };
+export type ModelChange = Pick<OpMap["chat.set_model"]["params"], "model" | "provider" | "reasoning" | "restore_default">;
+type ModelRestore = OpMap["chat.set_model"]["result"]["restore"];
+type ModelRoute = ModelCurrent & { restore?: ModelRestore; reasoning_levels?: string[]; decision?: ModelDecision; decidedAt?: number };
 
 export interface Chat {
   /** user / assistant / activity / approval / clarify / routine rows in arrival order. */
@@ -681,6 +683,7 @@ export interface Chat {
   reasoningWire: string;
   /** A queued choice or a decision needing attention, scoped to the picker that requested it. */
   modelDecision?: ModelDecision;
+  modelRestore?: ModelRestore;
   modelDecidedAt?: number;
   /** A thread's chat only: the levels its own route sends (`thread.open`, a `chat.set_model` on it). A thread can
    *  run another model than the bot's main chat, whose levels are `models[bot].reasoning_levels`. */
@@ -1741,6 +1744,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     ...withItems(chat, foldQuietWakes(mergeByTs(serverAll, keep))),
     unobservedEnd: chat.unobservedEnd && chat.unobservedEnd.at >= since ? chat.unobservedEnd : undefined,
     ...(chat.lastTurn && removedTurns.has(chat.lastTurn.id) ? { lastTurn: null, lastDone: undefined } : {}),
+    modelRestore: sameSession && (staleRoute || chat.modelDecision?.status === "deferred") ? chat.modelRestore : undefined,
     modelDecision: sameSession ? chat.modelDecision : undefined,
     model: staleRoute ? chat.model : res.model,
     provider: staleRoute ? chat.provider : res.provider,
@@ -2401,6 +2405,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           suggestion: undefined,
           btw: undefined,
           modelDecision: undefined,
+          modelRestore: undefined,
           lastDone: undefined,
           resetSeq: (c.resetSeq ?? 0) + 1,
         };
@@ -3052,6 +3057,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         provider: a.current.provider,
         reasoning: a.current.reasoning,
         reasoningWire: a.current.reasoning_wire ?? "",
+        modelRestore: a.current.restore,
         modelDecision: a.current.decision,
         modelDecidedAt: a.current.decidedAt,
       }));
@@ -3082,6 +3088,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         reasoning: a.current.reasoning,
         reasoningWire: a.current.reasoning_wire ?? "",
         reasoningLevels: routeLevels(c, a.current),
+        modelRestore: a.current.restore,
         modelDecision: a.current.decision,
         modelDecidedAt: a.current.decidedAt,
       }));
@@ -3779,11 +3786,11 @@ export interface Actions {
   setLanguage(lang: Lang): void;
   loadModels(bot?: string, opts?: { maxAgeMs?: number }): Promise<void>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
-  setModel(change: { model?: string; provider?: string; reasoning?: string }, bot?: string): Promise<void>;
+  setModel(change: ModelChange, bot?: string): Promise<void>;
   /** Change the model or reasoning level of one thread of `bot` (`chat.set_model` with its `session`): that thread
    *  only. The bot's main chat, its other threads and the model a new thread starts on stay as they were. A refusal
    *  is reported through `lastError`, as `setModel`'s. */
-  threadSetModel(bot: string, thread: string, change: { model?: string; provider?: string; reasoning?: string }): Promise<void>;
+  threadSetModel(bot: string, thread: string, change: ModelChange): Promise<void>;
   /** Hermes' own readiness probe for a bot (`bots.ready`); never cached in the store (chat/connect/ready.ts keeps it). */
   botReady(bot: string, provider?: string): Promise<BotReady>;
   togglePanel(open?: boolean): void;
@@ -4307,26 +4314,33 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     key: string,
     bot: string,
     initial: ModelRoute,
-    change: { model?: string; provider?: string; reasoning?: string },
+    change: ModelChange,
     request: () => Promise<ModelPick>,
     apply: (current: ModelRoute) => void,
   ) => {
     const writes: ModelWrites = modelWrites.get(key) ?? { bot, confirmed: { ...initial, decision: state.chats[key]?.modelDecision } };
     modelWrites.set(key, writes);
+    const origin = state.chats[key];
+    const changed = () => change.restore_default && (origin?.sessionId !== state.chats[key]?.sessionId ||
+      origin?.resetSeq !== state.chats[key]?.resetSeq);
     const prior = writes.tail;
     const send = async () => {
       if (prior) await prior.catch(() => {}); // an earlier refusal does not cancel the next explicit pick
       if (modelWrites.get(key) !== writes) throw new Error(tr("ask.offline", { bot }));
+      if (changed()) return;
       const confirmed = await request();
       if (modelWrites.get(key) !== writes) throw new Error(tr("ask.offline", { bot }));
       // A deferred reply still describes the committed route. A reasoning edit does not supersede the pick.
       const decision = confirmed.status === "deferred"
         ? { status: confirmed.status, request_id: confirmed.request_id, target_model: confirmed.target_model, target_provider: confirmed.target_provider }
-        : change.model ? undefined : writes.confirmed.decision;
-      writes.confirmed = { ...confirmed, decision };
+        : change.model || change.restore_default ? undefined : writes.confirmed.decision;
+      writes.confirmed = change.restore_default
+        ? { ...confirmed, restore: confirmed.restore ?? "unconfirmed", decidedAt: now(),
+            decision: confirmed.restore === "busy" ? writes.confirmed.decision : decision }
+        : { ...confirmed, decision };
     };
     const pending = (writes.tail = send());
-    apply({
+    if (!change.restore_default) apply({
       ...initial,
       model: change.model ?? initial.model,
       provider: change.provider ?? initial.provider,
@@ -4337,10 +4351,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       await pending;
     } catch (e) {
-      if (latest()) fail(e);
+      if (change.restore_default) writes.confirmed = { ...writes.confirmed, restore: "unconfirmed" };
+      else if (latest()) fail(e);
     }
     if (latest()) {
       modelWrites.delete(key);
+      if (changed()) return;
       apply(writes.confirmed);
       const pick = writes.confirmed.decision;
       const early = pick && writes.early?.get(pick.request_id);

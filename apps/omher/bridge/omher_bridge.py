@@ -19142,7 +19142,10 @@ class Bridge:
         for k, v in (("model", model), ("provider", provider), ("reasoning", reasoning)):
             if v is not None and (not isinstance(v, str) or not v.strip()):
                 raise BridgeError("bad_request", f"{k} must be a non-empty string")
-        if model is None and reasoning is None:
+        restore = p.get("restore_default", False)
+        if type(restore) is not bool or (restore and any(k in p for k in ("model", "provider", "reasoning"))):
+            raise BridgeError("bad_request", "restore_default must be a separate choice")
+        if not restore and model is None and reasoning is None:
             raise BridgeError("bad_request", "need model or reasoning")
         if provider is not None and model is None:
             raise BridgeError("bad_request", "provider needs a model")
@@ -19199,8 +19202,74 @@ class Bridge:
                         rev, gen = await refresh_fence()
             return {}, rev, gen
 
+        async def restore_defaults() -> tuple[dict, str]:
+            # Use the owner's current fences even on a warm chat. Never replay a stale restore
+            # over another pick, or continue on a different runtime after a reconnect.
+            async def read():
+                snap = await self._call(conn, "session.resume", session_id=main, omit_messages=True)
+                current = conn.main_id if _chat is None else _chat.runtime_id
+                detached = _chat is not None and conn.folders.get(_chat.id) is not _chat
+                if detached or current != main or snap.get("session_id", main) != main:
+                    raise BridgeError("changed", "chat changed during restore")
+                record_fence(snap)
+                return snap
+
+            snap = await read()
+            if target.pending_model or target.in_turn or snap.get("running"):
+                return snap, "busy"
+            route = {}
+            for op, payload in (("model", {"model": "reset"}), ("reasoning", {"effort": None})):
+                rev, gen = snap.get("revision"), snap.get("execution_generation")
+                if type(rev) is not int or type(gen) is not int:
+                    return snap, "unconfirmed"
+                try:
+                    receipt = await self._call(conn, "session.mutate", session_id=main, request_id=uuid.uuid4().hex,
+                                               expected_revision=rev, expected_generation=gen,
+                                               operation=op, payload=payload)
+                except Exception:
+                    # Even a failed second RPC can leave a committed model. Reconcile from the owner.
+                    return await read(), "partial" if op == "reasoning" else "unconfirmed"
+                snap = await read()
+                if not isinstance(receipt, dict):
+                    return snap, "unconfirmed"
+                if receipt.get("session_id", main) != main or receipt.get("operation", op) != op:
+                    return snap, "unconfirmed"
+                status = receipt.get("status")
+                if status == "deferred":
+                    # A queued reset can drain as a silent noop. Leave the picker free to retry.
+                    return snap, "pending"
+                if status not in (None, "applied", "noop"):
+                    return snap, "partial" if op == "reasoning" else "refused"
+                if op == "model":
+                    route = receipt
+                    if _chat is None:
+                        conn.main_pick = None
+                info = snap.get("info") or {}
+                # Resume can advance revision. A different generation means another execution
+                # or policy change. A read-only noop has no receipt fences, so use its input.
+                committed_rev = receipt.get("revision", rev if status == "noop" else None)
+                committed_gen = receipt.get("execution_generation", gen if status == "noop" else None)
+                if (type(committed_rev) is not int or type(snap.get("revision")) is not int
+                        or snap["revision"] < committed_rev or type(committed_gen) is not int
+                        or type(snap.get("execution_generation")) is not int
+                        or snap["execution_generation"] != committed_gen
+                        or not route.get("model") or info.get("model") != route["model"]
+                        or (route.get("provider") and info.get("provider") != route["provider"])):
+                    return snap, "unconfirmed"
+                if op == "reasoning":
+                    # The inherited effective level can be nonempty or identical to the old pin.
+                    if receipt.get("effort", False) is not None or "reasoning_effort" not in info:
+                        return snap, "unconfirmed"
+            return snap, "inherited"
+
         queued = None
-        if model is not None:
+        restored = None
+        if restore:
+            if _chat is not None and _chat.kind == "her":
+                raise BridgeError("bad_request", "cannot restore this chat")
+            async with target.model_lock:
+                snap, restored = await restore_defaults()
+        elif model is not None:
             payload = {"model": model, **({"provider": provider} if provider else {})}
             async with target.model_lock:
                 # One fence for both attempts: the confirm token is bound to this exact revision, so a
@@ -19224,20 +19293,27 @@ class Bridge:
                     queued = DeferredModel(main, model, provider or "", res.get("revision", rev),
                                            res.get("execution_generation", gen), profile)
                 target.pending_model = queued
-        if reasoning is not None:
-            await mutate("reasoning", {"effort": reasoning})
-        snap = await self._call(conn, "session.resume", session_id=main, omit_messages=True)
-        record_fence(snap)
+        if not restore:
+            if reasoning is not None:
+                async with target.model_lock:
+                    await mutate("reasoning", {"effort": reasoning})
+            snap = await self._call(conn, "session.resume", session_id=main, omit_messages=True)
+            record_fence(snap)
         info = snap.get("info") or {}
+        if restore and (not info.get("model") or "reasoning_effort" not in info):
+            raise BridgeError("unconfirmed", "Hermes did not report this chat's route")
         if model is not None and _chat is None and main == conn.main_id and "status" not in res:
             # Do not turn a queued pick, stale readback or a thread's own selection into a default for siblings.
             conn.main_pick = None
             if (info.get("model") == model and isinstance(info.get("provider"), str)
                     and (not provider or info["provider"] == provider)):
                 conn.main_pick = (main, model, info["provider"], *profile)
-        model, provider = str(info.get("model") or ""), str(info.get("provider") or conn.bot["provider"])
+        model = str(info.get("model") or "")
+        # A lazy auto route has no resolved provider until Hermes builds the agent.
+        provider = str(info.get("provider") or ("" if restore else conn.bot["provider"]))
         # the levels the route sends after a switch, so the picker shows the new model's at once
         return {"model": model, "provider": provider,
+                **({"restore": restored} if restore else {}),
                 **({"status": "deferred", **queued.fields} if queued else {}),
                 "reasoning": str(info.get("reasoning_effort") or ""),
                 "reasoning_wire": str(info.get("reasoning_effort_wire") or ""),

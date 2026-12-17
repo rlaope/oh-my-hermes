@@ -117,6 +117,19 @@ test("a thread starts on its bot's model; a pick in its composer changes that th
   expect(await calls("chat.set_model")).toHaveLength(1);
 });
 
+test("Restore Default clears a thread's reasoning pin even on the profile model", async ({ page }) => {
+  const { first } = await seed(page);
+  await openThread(page, first);
+  await page.getByTestId("model-pill").click();
+  const pop = page.getByTestId("model-pop");
+  await pop.getByRole("radio", { name: "low", exact: true }).click();
+  await expect(page.getByTestId("reasoning-label")).toHaveText("low");
+  await pop.getByRole("button", { name: "Restore Default" }).click();
+  await expect(pop.getByRole("status").filter({ hasText: "now follows" })).toBeVisible();
+  await expect(page.getByTestId("reasoning-label")).toHaveText("high");
+  expect((await calls("chat.set_model")).at(-1)).toEqual({ bot: "kami", session: first, restore_default: true });
+});
+
 test("the reasoning level is the thread's own", async ({ page }) => {
   const { first } = await seed(page);
   await openThread(page, first);

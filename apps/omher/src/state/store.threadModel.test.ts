@@ -3,12 +3,15 @@
 // main chat's picker state (`models[bot]`) and the bot's other threads keep theirs.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import ModelPicker from "../chat/model/ModelPicker.slot";
 import { createStore, initialState, reduce, type Action, type AppState, type BridgeLike } from "./store";
 import { threadKey } from "../threads/types";
 import type { BridgeEvent, ModelOptions } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
+
+// Render the picker body without a DOM portal so the action and its status are observable.
+vi.mock("../ui/Popover", () => ({ Popover: ({ children }: { children: React.ReactNode }) => children }));
 
 const T0 = 1_800_000_000_000;
 const TH = "th-1";
@@ -495,5 +498,73 @@ describe("a thread's own model (threadSetModel)", () => {
     await t2;
     expect(store.getState().chats[key]!.model).toBe("gpt-6-sol");
     expect(store.getState().chats[key]!.reasoningLevels).toEqual(CODEX);
+  });
+});
+
+describe("Restore Default", () => {
+  it("allows retry when a queued reset finishes without an outcome event", async () => {
+    const f = fake(() => ({ ...OPTIONS.current, restore: "pending" }));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    await store.actions.setModel({ restore_default: true });
+    const markup = renderToStaticMarkup(createElement(ModelPicker, {
+      bot: store.getState().bots[0]!, chat: store.getState().chats.kami,
+    }));
+    expect(markup).toContain("Restore Default");
+    expect(markup).not.toMatch(/data-testid="model-restore-default" disabled/);
+    expect(markup).toContain("queued a change");
+    expect(store.getState().chats.kami!.modelDecision).toBeUndefined();
+  });
+
+  it("never guesses defaults or paints a late restore into the newly opened chat", async () => {
+    let finish!: (value: unknown) => void;
+    const f = fake(() => new Promise((resolve) => { finish = resolve; }));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    const pending = store.actions.setModel({ restore_default: true }, "kami");
+    await store.actions.openThread("kami", TH);
+    const thread = store.getState().chats[threadKey("kami", TH)];
+    expect(store.getState().chats.kami!.model).toBe(OPTIONS.current.model);
+    finish({ model: "default", provider: "p", reasoning: "", reasoning_wire: "", restore: "inherited" });
+    await pending;
+    expect(store.getState().chats.kami).toMatchObject({ model: "default", reasoning: "", modelRestore: "inherited" });
+    expect(store.getState().chats[threadKey("kami", TH)]).toBe(thread);
+  });
+
+  it("discards a late reply when the same chat has been reset", async () => {
+    let finish!: (value: unknown) => void;
+    const f = fake(() => new Promise((resolve) => { finish = resolve; }));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    const pending = store.actions.setModel({ restore_default: true }, "kami");
+    f.emit({ event: "chat.reset", bot: "kami", target_session_id: "replacement" });
+    finish({ ...OPTIONS.current, model: "stale", restore: "inherited" });
+    await pending;
+    expect(store.getState().chats.kami!.model).toBe(OPTIONS.current.model);
+    expect(store.getState().chats.kami!.modelRestore).toBeUndefined();
+  });
+
+  it("keeps a failed restore local and unconfirmed", async () => {
+    const f = fake(() => { throw new Error("owner unavailable"); });
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    await store.actions.setModel({ restore_default: true });
+    expect(store.getState().lastError).toBeNull();
+    expect(store.getState().chats.kami).toMatchObject({ model: OPTIONS.current.model, modelRestore: "unconfirmed" });
+  });
+
+  it.each([undefined, TH])("keeps the owner's partial readback and warning on just the selected chat (%s)", async (thread) => {
+    const f = fake(() => ({ ...OPTIONS.current, model: "owner-default", restore: "partial" }));
+    const store = createStore(f.bridge);
+    await store.actions.init();
+    await store.actions.openThread("kami", TH);
+    const key = thread ? threadKey("kami", thread) : "kami";
+    const other = thread ? "kami" : threadKey("kami", TH);
+    const before = store.getState().chats[other];
+    if (thread) await store.actions.threadSetModel("kami", thread, { restore_default: true });
+    else await store.actions.setModel({ restore_default: true }, "kami");
+    expect(f.ops("chat.set_model")).toEqual([{ bot: "kami", ...(thread && { session: thread }), restore_default: true }]);
+    expect(store.getState().chats[key]).toMatchObject({ model: "owner-default", modelRestore: "partial" });
+    expect(store.getState().chats[other]).toBe(before);
   });
 });
