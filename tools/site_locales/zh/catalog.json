@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "zh",
-  "source_commit": "19a12ed0187d256c16871d460b29026ee944cd13",
+  "source_commit": "ec760dfe4c3b6d7307dd41097ff9c7950a587e5e",
   "common": {
     "home_label": "首页",
     "docs_label": "文档",
@@ -74,8 +74,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "fe739bde9b29c9d8858525fcc8f2ded68ab47b7a14a94d3db4cf0f4a3bc20ef2",
-        "site/i18n.js": "c6b80849b789e8bef0c38b3894f9332566dfa460b0f2c71b920f9b3b390c3329"
+        "site/index.html": "bfc53de8156982c0d565e637014ac1017449c2d7c94bb1d394c96b265ed5d3e2",
+        "site/i18n.js": "62b58c5a113bfa62cd7ade6cbac225c8f5714cd47ad1b3523c222dd73384c47c"
       },
       "metadata": {
         "title": "Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用",
@@ -785,7 +785,6 @@
         "you like that, huh.": "你很喜欢这样，是吧。",
         "okay, last time.": "好吧，最后一次。",
         "You keep talking to Hermes. OMH picks the skill and a model for each lane, and runs the work in parallel.": "你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。",
-        "Copied": "已复制",
         "scroll": "向下滚动",
         "the real run": "真实运行",
         "what OMH does": "OMH 的工作方式",
@@ -809,7 +808,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "06de7163ea7c8c47505dadc90e361b45ca9d892150e18286899b203c91fc73ca",
-        "site/i18n.js": "c6b80849b789e8bef0c38b3894f9332566dfa460b0f2c71b920f9b3b390c3329",
+        "site/i18n.js": "62b58c5a113bfa62cd7ade6cbac225c8f5714cd47ad1b3523c222dd73384c47c",
         "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
       },
       "metadata": {
