@@ -5,7 +5,7 @@ import json
 import sqlite3
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
@@ -168,6 +168,33 @@ class CacheReportTests(unittest.TestCase):
             out = io.StringIO()
             with redirect_stdout(out):
                 self.assertEqual(omh_main(["cache", "--json"]), 0)
+            self.assertIn("cron", json.loads(out.getvalue()))
+
+    def test_cli_rejects_non_finite_or_non_positive_days(self) -> None:
+        for value in ("nan", "inf", "-inf", "0", "-1"):
+            for extra in ([], ["--json"]):
+                with self.subTest(value=value, extra=extra):
+                    out, err = io.StringIO(), io.StringIO()
+                    with (
+                        mock.patch.dict("os.environ", {"HERMES_HOME": str(self.home)}),
+                        mock.patch("omh.commands.cache.build_cache_report") as build,
+                        redirect_stdout(out),
+                        redirect_stderr(err),
+                    ):
+                        self.assertEqual(omh_main(["cache", f"--days={value}", *extra]), 2)
+                    build.assert_not_called()
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertIn("--days must be a finite positive number", err.getvalue())
+
+    def test_cli_accepts_a_positive_fractional_days_window(self) -> None:
+        with mock.patch.dict("os.environ", {"HERMES_HOME": str(self.home)}):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(omh_main(["cache", "--days=0.5"]), 0)
+            self.assertIn("Write split:", out.getvalue())
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(omh_main(["cache", "--days=0.5", "--json"]), 0)
             self.assertIn("cron", json.loads(out.getvalue()))
 
     def test_cli_reports_a_missing_state_db(self) -> None:
