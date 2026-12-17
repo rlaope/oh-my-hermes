@@ -24,6 +24,7 @@ import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
 import { NowLine } from "./NowLine";
 import { timelineRowRef } from "./timelineRowRef";
 import { FallbackNotice } from "./FallbackNotice";
+import { chatScrollKey, getScroll, readingId, rememberScroll, restoreScroll, type SavedScroll } from "./scrollMemory";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
@@ -103,12 +104,19 @@ const Transcript = memo(function Transcript({
   const pinned = useRef(true);
   const lastTop = useRef(0);
   const lastBot = useRef<string | null>(null);
+  // a reading position still to be restored once the returned-to chat has its rows laid out
+  const pendingRestore = useRef<SavedScroll | null>(null);
+  const scrollKey = chatScrollKey(bot.name);
+  const historyReady = botChat ? !!chat?.loaded && !chat.openError : items.length > 0;
+  // the newest own message id, to tell a message the person just sent from the rows already there
+  const lastTail = useRef<string | null>(null);
   // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
   const lastUser = onEditLast ? lastItem(items, (i) => i.kind === "user") : undefined;
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
   const lastSent = lastItem(items, (i) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown)?.id;
+  const tailOwnId = items.length > 0 && items[items.length - 1].kind === "user" ? items[items.length - 1].id : null;
   // the way back: the Jump to bottom pill and the pinned own message (TimelineJump.tsx)
   const nav = useTimelineNav(ref, items, bot.name, pinned);
   const keptFiles =
@@ -139,18 +147,52 @@ const Transcript = memo(function Transcript({
     return true;
   };
 
-  // Stick to the bottom unless the person scrolled up; jump to the bottom on bot switch.
+  // Stick to the bottom unless the person scrolled up; jump to the bottom on bot switch. A chat left while the
+  // person was reading older messages (not pinned) comes back at that reading position instead (scrollMemory.ts).
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (lastBot.current !== bot.name) {
       held.current = null;
-      el.scrollTop = el.scrollHeight;
+      const saved = getScroll(scrollKey);
+      pendingRestore.current = saved && !saved.pinned ? saved : null;
+      pinned.current = !pendingRestore.current;
+      lastTail.current = tailOwnId;
+    }
+    // Cold opens may draw a live event or an error before chat.open supplies the
+    // transcript. A user row at the end of that transcript is not a fresh send.
+    // Sending before the open reply clears the bookmark, even across a remount.
+    if (pendingRestore.current && !getScroll(scrollKey)) {
+      pendingRestore.current = null;
+      pinned.current = true;
+    }
+    const pending = pendingRestore.current;
+    if (pending) {
+      if (historyReady) {
+        pendingRestore.current = null;
+        restoreScroll(el, pending);
+        lastTop.current = el.scrollTop;
+        pinned.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
+        nav.letGo(!pinned.current);
+        rememberScroll(scrollKey, el, pinned.current);
+      }
     } else if (keepHeld()) held.current!.missed = true;
-    else if (pinned.current) el.scrollTop = el.scrollHeight;
+    else {
+      if (!pinned.current && tailOwnId && tailOwnId !== lastTail.current) {
+        held.current = null;
+        pinned.current = true;
+        nav.letGo(false);
+      }
+      if (pinned.current) {
+        el.scrollTop = el.scrollHeight;
+        lastTop.current = el.scrollTop;
+        if (historyReady) rememberScroll(scrollKey, el, true);
+      }
+    }
+    lastTail.current = tailOwnId;
     lastBot.current = bot.name;
     nav.measure();
-  }, [bot.name, items, writing, typing, nav.measure]);
+  }, [bot.name, items, writing, typing, nav.measure, tailOwnId, historyReady, scrollKey]);
 
   // Files and fan-out cards can grow after a row is drawn. Keep observing those rows across streamed chunks.
   const watchRow = useMemo(
@@ -388,6 +430,8 @@ const Transcript = memo(function Transcript({
       }}
       onScroll={(e) => {
         const el = e.currentTarget;
+        // The empty loading view can emit a scroll when switching conversations.
+        if (pendingRestore.current) return;
         // the person (or a scroll of the page's own) moved the view while a click holds: that move is theirs, so the
         // hold measures from here on
         const h = held.current;
@@ -402,6 +446,7 @@ const Transcript = memo(function Transcript({
         else if (el.scrollTop < lastTop.current) pinned.current = false;
         lastTop.current = el.scrollTop;
         if (was !== pinned.current) nav.letGo(!pinned.current);
+        if (historyReady) rememberScroll(scrollKey, el, pinned.current);
         nav.measure();
       }}
     >
@@ -464,7 +509,7 @@ const Transcript = memo(function Transcript({
         if (aboveLine && it.id === liveId && typingRow) out.push(typingRow);
         out.push(
           <div key={it.id} ref={it.kind === "assistant" || it.kind === "progress" || it.kind === "activity" ? watchRow : undefined}
-            className={rowClass} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
+            className={rowClass} data-reading-id={readingId(it.id)} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
             {liveFace && <LiveFace bot={bot.name} face={face} on={!asking} />}
             {render(it, label ? undefined : items[i - 1], i, awaitingApproval)}
           </div>,

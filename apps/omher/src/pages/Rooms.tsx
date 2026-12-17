@@ -10,6 +10,7 @@ import { filesFromTransfer, useDropZone } from "../chat/parts/Attach";
 import "../chat/parts/attach.css";
 import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } from "../sidebar/RoomsSection";
 import { cancelRoomDraftRestore, getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
+import { forgetScroll, getScroll, readingId, rememberScroll, restoreScroll, roomScrollKey, type SavedScroll } from "../chat/parts/scrollMemory";
 import { errorLine } from "./kit";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
 import { RoomHistory } from "./RoomHistory";
@@ -27,6 +28,8 @@ type RoomAttachment = NonNullable<OpMap["rooms.send"]["params"]["attachments"]>[
 
 const DEFAULT_CONTEXT: RoomContext = { purpose: "", notes: "", routing: "everyone", lead_member_id: "" };
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+const roomRowId = (ev: RoomEvent) => readingId(ev.event_id || String(ev.seq));
 
 function formatElapsed(startedAt: number | undefined, nowSec: number): string {
   if (!startedAt || startedAt <= 0) return "";
@@ -106,7 +109,7 @@ const RoomMessage = memo(function RoomMessage({
   const botKey = user ? "" : resolveRoomBot(ev.profile || ev.sender, localBots);
   const subThread = !!ev.thread_id && ev.thread_id !== "main";
   return (
-    <div className={`rm-msg${user ? " u" : " b"}`} data-testid={`room-msg-${ev.seq}`}>
+    <div className={`rm-msg${user ? " u" : " b"}`} data-reading-id={roomRowId(ev)} data-testid={`room-msg-${ev.seq}`}>
       {!user && <Avatar bot={botKey} size={26} />}
       <div className="rm-bubble-wrap">
         <div className={`rm-sender-row${user ? " u" : ""}`}>
@@ -198,6 +201,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const seatable = s.roomsSeatable;
   const selectedId = s.ui.roomId;
   const creating = s.ui.roomsCreating;
+  const scrollKey = !creating && selectedId ? roomScrollKey(hostName, selectedId) : null;
 
   const [showAllBots, setShowAllBots] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -258,6 +262,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const [continuingId, setContinuingId] = useState<string | null>(null);
   const [copiedSeq, setCopiedSeq] = useState<number | null>(null);
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
+  // bumped whenever the selected room changes, so the scroll layout effect runs again for the reset timeline
+  const [roomEpoch, setRoomEpoch] = useState(0);
 
   const timelineRef = useRef<HTMLDivElement>(null);
   const lastScrollTop = useRef(0);
@@ -271,6 +277,10 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
   const stickyBottomRef = useRef(true);
   const initialScrolledRef = useRef(false);
+  // a reading position still to be restored once the returned-to room's timeline has its rows laid out
+  const pendingRestoreRef = useRef<(SavedScroll & { key: string }) | null>(null);
+  // the room-reset effect has run for this mount; before that the saved entry must not be overwritten by a first paint
+  const roomReadyRef = useRef<string | null>(null);
 
   // Only the active room advances this cursor. A send remembers where to look for its reply.
   const latestSeqRef = useRef(0);
@@ -381,6 +391,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
 
         if (opts.full) {
           setTimeline(mergeRoomTimeline(emptyRoomTimeline(), allIncoming));
+          if (allIncoming.length === 0 && pendingRestoreRef.current?.key === roomScrollKey(targetHost, targetRoom)) {
+            // an empty room has no reading position to put back: follow the bottom when messages arrive
+            pendingRestoreRef.current = null;
+            stickyBottomRef.current = true;
+          }
         } else if (allIncoming.length > 0) {
           setTimeline((prev) => mergeRoomTimeline(prev, allIncoming));
         }
@@ -443,9 +458,13 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
 
   useEffect(() => {
     latestSeqRef.current = 0;
+    const saved = scrollKey ? getScroll(scrollKey) : undefined;
+    pendingRestoreRef.current = scrollKey && saved && !saved.pinned ? { ...saved, key: scrollKey } : null;
     initialScrolledRef.current = false;
     lastScrollTop.current = lastPull.current = 0;
-    stickyBottomRef.current = true;
+    stickyBottomRef.current = !pendingRestoreRef.current;
+    roomReadyRef.current = scrollKey;
+    setRoomEpoch((n) => n + 1);
     if ((pendingSettingsRoomRef.current && pendingSettingsRoomRef.current === selectedId) || takePendingRoomSettings(selectedId)) {
       pendingSettingsRoomRef.current = null;
       setSettingsOpen(true);
@@ -530,7 +549,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       }
     }
     return cancelRoomDetail;
-  }, [loadRoomDetail, cancelRoomDetail, creating, selectedId, hostName, hostLabel]);
+  }, [loadRoomDetail, cancelRoomDetail, creating, selectedId, hostName, hostLabel, scrollKey]);
 
   const driverAlive =
     driverStatus === "working" || driverStatus === "blocked" || memberActivity.length > 0 || awaitingStart;
@@ -643,27 +662,54 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   // instead of continually restarting an unfinished animation.
   useLayoutEffect(() => {
     const el = timelineRef.current;
-    if (!el || !stickyBottomRef.current) return;
+    if (!el || !scrollKey || roomReadyRef.current !== scrollKey) return;
+    const pending = pendingRestoreRef.current;
+    if (scrollKey && pending?.key === scrollKey) {
+      // a room left while reading older messages: put the view back there once its rows exist, and stay off the tail
+      if (timelineItems.length > 0) {
+        restoreScroll(el, pending);
+        lastScrollTop.current = el.scrollTop;
+        stickyBottomRef.current = el.scrollHeight - el.clientHeight - el.scrollTop < 80;
+        initialScrolledRef.current = true;
+        pendingRestoreRef.current = null;
+        rememberScroll(scrollKey, el, stickyBottomRef.current);
+      }
+      return;
+    }
+    if (!stickyBottomRef.current) return;
     const initial = !initialScrolledRef.current;
     if (timelineItems.length) initialScrolledRef.current = true;
     const top = el.scrollHeight;
     const gap = top - el.scrollTop - el.clientHeight;
-    if (gap < 1) return;
+    if (gap < 1) {
+      if (timelineItems.length) rememberScroll(scrollKey, el, true);
+      return;
+    }
     const now = performance.now();
     const instant = initial || gap > el.clientHeight || now - lastPull.current < 250 ||
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     lastPull.current = now;
     el.scrollTo({ top, behavior: instant ? "instant" : "smooth" });
     lastScrollTop.current = el.scrollTop;
-  }, [timelineItems.length, memberActivity.length, awaitingStart, optimisticText]);
+    if (timelineItems.length) rememberScroll(scrollKey, el, true);
+  }, [timelineItems.length, memberActivity.length, awaitingStart, optimisticText, roomEpoch]);
+
+  // Mount the saved page immediately, including when old pages would otherwise be spacers.
+  const initialRoomRow = useCallback(() => {
+    const anchor = pendingRestoreRef.current?.anchor;
+    return anchor ? timelineItems.findIndex((ev) => roomRowId(ev) === anchor) : -1;
+  }, [timelineItems]);
 
   const onTimelineScroll = () => {
     const el = timelineRef.current;
-    if (!el) return;
+    if (!el || !scrollKey || roomReadyRef.current !== scrollKey) return;
+    // the pending restore has not been laid out yet: scrolls from the room reset are not the person's reading
+    if (scrollKey && pendingRestoreRef.current?.key === scrollKey) return;
     const top = el.scrollTop;
     if (el.scrollHeight - top - el.clientHeight < 80) stickyBottomRef.current = true;
     else if (top < lastScrollTop.current) stickyBottomRef.current = false;
     lastScrollTop.current = top;
+    if (timelineItems.length) rememberScroll(scrollKey, el, stickyBottomRef.current);
   };
 
   // Auto-grow textarea composer up to 160px.
@@ -789,6 +835,9 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     sendRef.current = request;
     setSending(true);
     setErr(null);
+    // A send made before rooms.log returns supersedes the saved reading position.
+    pendingRestoreRef.current = null;
+    forgetScroll(roomScrollKey(targetHost, targetRoom));
     stickyBottomRef.current = true;
     setStagedAtts([]);
     setReplyTarget(null);
@@ -1005,7 +1054,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     if (ev.kind === "room.routed" || ev.kind === "room.assignment") {
       const names = (ev.member_ids ?? []).map((id) => memberNameMap.get(id) || id).join(", ");
       return (
-        <div key={key} className="rm-sys-pill" data-testid={`room-sys-${ev.seq}`}>
+        <div key={key} className="rm-sys-pill" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
           <span>
             {ev.kind === "room.assignment"
               ? t("rooms.assignedTo", { names })
@@ -1016,7 +1065,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     }
     if (ev.kind === "room.continued") {
       return (
-        <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
+        <div key={key} className="rm-sys-pill muted" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
           <span>{t("rooms.continued")}</span>
         </div>
       );
@@ -1024,7 +1073,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     if (ev.kind === "members.updated" || ev.kind === "room.members_updated" || ev.kind === "members.changed") {
       const names = (ev.member_ids ?? []).map((id) => memberNameMap.get(id) || id).join(", ");
       return (
-        <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
+        <div key={key} className="rm-sys-pill muted" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
           <span>{ev.text.trim() || (names ? t("rooms.membersUpdated", { names }) : t("rooms.membersUpdatedPlain"))}</span>
         </div>
       );
@@ -1032,7 +1081,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     if (ev.kind === "turn.settled" && ev.passed) {
       const who = memberNameMap.get(ev.member_id || ev.profile || "") || ev.sender;
       return (
-        <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
+        <div key={key} className="rm-sys-pill muted" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
           <span>{t("rooms.passed", { who })}</span>
         </div>
       );
@@ -1040,7 +1089,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     if (ev.kind === "turn.failed" || ev.kind === "member.unavailable") {
       const who = memberNameMap.get(ev.member_id || ev.profile || "") || ev.sender;
       return (
-        <div key={key} className="rm-sys-pill err" role="alert" data-testid={`room-sys-${ev.seq}`}>
+        <div key={key} className="rm-sys-pill err" role="alert" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
           <span>{who}: {ev.error || ev.reason || t("rooms.turnFailed")}</span>
         </div>
       );
@@ -1049,7 +1098,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       const did = ev.discussion_event_id || "";
       const alreadyContinued = !!did && (continuedLatestSeqByDiscussion.get(did) ?? 0) > ev.seq;
       return (
-        <div key={key} className="rm-sys-pill warn" data-testid={`room-sys-${ev.seq}`}>
+        <div key={key} className="rm-sys-pill warn" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
           <span>{t("rooms.bounded")}</span>
           {did && !alreadyContinued && !driverAlive && (
             <button
@@ -1432,7 +1481,7 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                     )}
                   </div>
                 ) : (
-                  timelineItems.length > 0 && <RoomHistory key={selectedId} count={timelineItems.length} renderRow={renderRow} />
+                  timelineItems.length > 0 && <RoomHistory key={selectedId} count={timelineItems.length} renderRow={renderRow} initialRow={initialRoomRow} />
                 )}
 
                 {optimisticText && (

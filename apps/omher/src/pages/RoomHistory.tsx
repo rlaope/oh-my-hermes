@@ -37,14 +37,20 @@ function position(box: HTMLElement, page: Element): Anchor {
 type Props = {
   count: number;
   renderRow(index: number): ReactNode;
+  initialRow?(): number;
 };
 
-export const RoomHistory = memo(function RoomHistory({ count, renderRow }: Props) {
+export const RoomHistory = memo(function RoomHistory({ count, renderRow, initialRow }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const heights = useRef<{ rows: number; height: number }[]>([]);
   // Retain all initially mounted rows when a short conversation first crosses the threshold.
-  const [range, setRange] = useState<Span | null>(() =>
-    count <= THRESHOLD ? { start: 0, end: THRESHOLD / PAGE + 1 } : null);
+  const [range, setRange] = useState<Span | null>(() => {
+    if (count <= THRESHOLD) return { start: 0, end: THRESHOLD / PAGE + 1 };
+    const row = initialRow?.() ?? -1;
+    if (row < 0) return null;
+    const page = Math.floor(row / PAGE);
+    return { start: Math.max(0, page - 1), end: page + 3 };
+  });
   // Native Select All only needs the entire transcript while the range is alive.
   // Explicit expansion, Find and keyboard traversal keep it accessible until the room closes.
   const [expanded, setExpanded] = useState<"selection" | "full" | null>(null);

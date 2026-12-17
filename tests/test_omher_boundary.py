@@ -1770,7 +1770,8 @@ class DocPins(unittest.TestCase):
         # 101: restore completed work from the owned transcript and show acknowledged decisions as inert receipts.
         # 102: fixed, optional local release metadata reads, independent of the signed omher updater.
         # 103: bounded, hashed measurements for matched tool completions in Bot Chat and threads.
-        self.assertTrue(6 <= len(rules) <= 103, len(rules))
+        # 104: bounded local reading positions with hashed conversation and row identifiers.
+        self.assertTrue(6 <= len(rules) <= 104, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -9939,6 +9940,34 @@ class WorkLogHistoryIsRule101(unittest.TestCase):
             self.assertIn(required, writer)
         for name in ("op_thread_remove", "op_bots_delete"):
             self.assertIn("_update_approvals", ast.unparse(fns[name]))
+
+
+class ReadingPositionsAreRule104(unittest.TestCase):
+    def test_only_bounded_position_metadata_is_saved_locally(self) -> None:
+        self.assertIn("104. Reading positions", DOC.read_text(encoding="utf-8"))
+        src = (UI_SRC / "chat/parts/scrollMemory.ts").read_text(encoding="utf-8")
+        self.assertIn('const STORAGE = "omher.reading.v1"', src)
+        self.assertIn("const LIMIT = 100", src)
+        self.assertIn("saved.size > LIMIT", src)
+        self.assertIn("const id = readingId(key)", src)
+        self.assertIn("rows.push([id, pos.top, pos.anchor ?? null, pos.offset ?? null])", src)
+        native = (SHELL_SRC / "reading_positions.rs").read_text(encoding="utf-8")
+        for token in ('"reading-positions.json"', "MAX_ROWS: usize = 100", "MAX_BYTES: u64 = 16 * 1024",
+                      "deny_unknown_fields", "is_finite()", "lookup_id", "open_regular_no_follow",
+                      "atomic_write_owner_only", "snapshot.validate()?"):
+            self.assertIn(token, native)
+        for name in ("reading_positions_load", "reading_positions_save"):
+            self.assertIn(f'invoke("{name}"', src)
+            self.assertIn(f"pub fn {name}(", native)
+        for forbidden in ("Command::new", "std::process::Command", "reqwest::", "TcpStream", "shell::"):
+            self.assertNotIn(forbidden, native)
+        self.assertIn("localStorage.setItem(STORAGE, JSON.stringify(rows))", src)
+        self.assertEqual(src.count("invoke("), 2, "Only the two reading position commands may run")
+        for forbidden in ("textContent", "innerText", "innerHTML", "bridge.request", "fetch("):
+            self.assertNotIn(forbidden, src)
+        boot = (UI_SRC / "app/resumeBoot.ts").read_text(encoding="utf-8")
+        self.assertIn("flushScroll();", boot)
+        self.assertIn("onEndSave(saveResumeNow)", boot)
 
 
 class ToolDurationHistoryIsRule103(unittest.TestCase):
