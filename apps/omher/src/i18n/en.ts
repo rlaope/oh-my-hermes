@@ -2081,6 +2081,7 @@ export const en = {
   "pn.branchOnBase": "Branch diff is unavailable while on the comparison branch ({ref}).",
   "pn.branchNoRef": "Branch diff is unavailable: no local comparison ref was found.",
   "pn.branchNoBase": "Branch diff is unavailable: no merge base found with {ref}.",
+  "pn.branchUnsupported": "This bridge does not support branch diffs. Update omher on the computer running the bot.",
   "pn.file1": "1 file",
   "pn.files": "{n} files",
   "pn.nothing": "Nothing changed.",

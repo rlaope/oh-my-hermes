@@ -2078,6 +2078,7 @@ export const ja: Record<Key, string> = {
   "pn.branchOnBase": "比較対象ブランチ ({ref}) 上ではブランチ diff を表示できません。",
   "pn.branchNoRef": "ローカルの比較基準が見つからないためブランチ diff を表示できません。",
   "pn.branchNoBase": "{ref} との共通祖先 (merge base) が見つからないためブランチ diff を表示できません。",
+  "pn.branchUnsupported": "このブリッジはブランチの diff に対応していません。ボットを実行しているコンピューターで omher を更新してください。",
   "pn.file1": "ファイル 1 件",
   "pn.files": "ファイル {n} 件",
   "pn.nothing": "変更はありません。",

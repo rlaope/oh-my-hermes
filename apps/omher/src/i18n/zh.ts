@@ -2078,6 +2078,7 @@ export const zh: Record<Key, string> = {
   "pn.branchOnBase": "当前位于比较分支 ({ref}) 上，无法查看分支 diff。",
   "pn.branchNoRef": "未找到本地比较基准，无法查看分支 diff。",
   "pn.branchNoBase": "与 {ref} 没有共同祖先 (merge base)，无法查看分支 diff。",
+  "pn.branchUnsupported": "此桥接程序不支持分支 diff。请在运行机器人的计算机上更新 omher。",
   "pn.file1": "1 个文件",
   "pn.files": "{n} 个文件",
   "pn.nothing": "没有改动。",

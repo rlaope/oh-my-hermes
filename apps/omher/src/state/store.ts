@@ -5905,7 +5905,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     avatarOf: (bot) => bridge.request("bots.avatar", { bot }),
     panelTerminal: (bot) => bridge.request("panel.terminal", { bot }),
     panelWorktrees: (bot) => bridge.request("panel.worktrees", { bot }),
-    panelDiff: (bot, path, scope) => bridge.request("panel.diff", scope ? { bot, path, scope } : { bot, path }),
+    async panelDiff(bot, path, scope) {
+      const diff = await bridge.request("panel.diff", scope ? { bot, path, scope } : { bot, path });
+      // Older bridges ignore scope. Never bind Branch comments or ship controls to their default diff.
+      if (scope === "branch" && diff.scope !== "branch") throw new Error(tr("pn.branchUnsupported"));
+      return diff;
+    },
     shipState: (bot, path) => bridge.request("panel.ship_state", { bot, path }),
     shipCommit: (bot, path, message, files) => bridge.request("panel.commit", files ? { bot, path, message, files } : { bot, path, message }),
     shipPush: (bot, path) => bridge.request("panel.push", { bot, path }),

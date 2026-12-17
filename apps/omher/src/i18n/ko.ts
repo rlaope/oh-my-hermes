@@ -2078,6 +2078,7 @@ export const ko: Record<Key, string> = {
   "pn.branchOnBase": "비교 대상 브랜치({ref})에서는 브랜치 diff를 볼 수 없어요.",
   "pn.branchNoRef": "로컬 비교 기준이 없어 브랜치 diff를 볼 수 없어요.",
   "pn.branchNoBase": "비교 기준 {ref} 기준 공통 조상이 없어 브랜치 diff를 볼 수 없어요.",
+  "pn.branchUnsupported": "이 브리지는 브랜치 diff를 지원하지 않아요. 봇을 실행하는 컴퓨터에서 omher를 업데이트하세요.",
   "pn.file1": "파일 1개",
   "pn.files": "파일 {n}개",
   "pn.nothing": "바뀐 게 없어요.",
