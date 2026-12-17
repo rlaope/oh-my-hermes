@@ -419,6 +419,64 @@ const PANEL_DIFF = {
   "/w/gateway": { scope: "last commit", files: [{ path: "README.md", add: 1, del: 0 }], patch: "a91b0c2 docs: note the 60s upstream limit\n\ndiff --git a/README.md b/README.md\n@@ -1 +1,2 @@\n # gateway\n+Upstream closes idle connections after 60s." },
   "/home/demo/build": { scope: "uncommitted", files: [{ path: "Makefile", add: 1, del: 0 }], patch: "diff --git a/Makefile b/Makefile\n@@ -1 +1,2 @@\n build:\n+\techo ok" },
 };
+const PANEL_BRANCH_DIFF = {
+  "/w/gateway-keepalive": {
+    scope: "branch",
+    base: "a91b0c2d3e4f5678901234567890abcdef123456",
+    head: "f1234567890abcdef1234567890abcdef9876543",
+    baseRef: "origin/main",
+    baseSource: "remote_head",
+    files: [
+      { path: "gateway/upstream.py", add: 2, del: 1 },
+      { path: "tests/test_upstream.py", add: 3, del: 0 },
+      { path: "gateway/config.py", add: 1, del: 0 },
+    ],
+    patch: [
+      "diff --git a/gateway/upstream.py b/gateway/upstream.py",
+      "--- a/gateway/upstream.py",
+      "+++ b/gateway/upstream.py",
+      "@@ -38,7 +38,8 @@ class Upstream:",
+      "     pool_size = 32",
+      "-    idle_timeout = 75",
+      "+    idle_timeout = 55  # under upstream's 60s",
+      "+    keepalive = True",
+      "     retries = 2",
+      "diff --git a/tests/test_upstream.py b/tests/test_upstream.py",
+      "--- a/tests/test_upstream.py",
+      "+++ b/tests/test_upstream.py",
+      "@@ -1,3 +1,6 @@",
+      "+def test_idle_timeout_is_below_upstream():",
+      "+    assert Upstream().idle_timeout < 60",
+      "+",
+      "diff --git a/gateway/config.py b/gateway/config.py",
+      "--- a/gateway/config.py",
+      "+++ b/gateway/config.py",
+      "@@ -1,2 +1,3 @@",
+      " DEFAULTS = {}",
+      "+DEFAULTS['keepalive'] = True",
+    ].join("\n"),
+  },
+  "/w/gateway": {
+    scope: "branch",
+    head: "a91b0c2d3e4f5678901234567890abcdef123456",
+    baseRef: "origin/main",
+    baseSource: "fallback",
+    files: [],
+    patch: "",
+    uncommittedCount: 0,
+    unavailable: "on_base",
+  },
+  "/home/demo/build": {
+    scope: "branch",
+    base: "1111111222222233333334444444555555566666",
+    head: "aaaaaaa111111122222223333333444444455555",
+    baseRef: "origin/main",
+    baseSource: "fallback",
+    files: [{ path: "Makefile", add: 1, del: 0 }],
+    patch: "diff --git a/Makefile b/Makefile\n@@ -1 +1,2 @@\n build:\n+\techo branch",
+    uncommittedCount: 1,
+  },
+};
 
 // Runs tab: what the real bridge's dag_to_run returns for three real (redacted) dag runs plus a live variant
 // (src/lib/__fixtures__/runs-bridge.json). The live one is moved to "now" so its times read like a running run.
@@ -2895,6 +2953,12 @@ const OPS = {
     const w = (PANEL_TREES[b.name] ?? []).find((t) => t.path === p.path);
     if (!w || goneTrees.get(w.path) === "not_found") throw new OpError("not_found", "not a worktree this bot worked in");
     if (goneTrees.has(w.path)) throw new OpError("unavailable", "git could not read this worktree");
+    if (p.scope === "branch") {
+      const br = PANEL_BRANCH_DIFF[w.path];
+      if (!br) return { path: w.path, branch: w.branch, repo: w.repo, scope: "branch", files: [], patch: "", truncated: false, uncommittedCount: 0, unavailable: "no_ref" };
+      const uncommittedCount = br.uncommittedCount ?? (shipped.get(w.path)?.committed ? 0 : (PANEL_DIFF[w.path]?.files?.length ?? 0));
+      return { path: w.path, branch: w.branch, repo: w.repo, truncated: false, ...br, uncommittedCount };
+    }
     const d = { path: w.path, branch: w.branch, repo: w.repo, truncated: false, ...PANEL_DIFF[w.path] };
     // after a ship-row commit the tree is clean: the diff is the last commit (tracked files only)
     if (shipped.get(w.path)?.committed) return { ...d, scope: "last commit", files: d.files.filter((f) => !f.untracked) };

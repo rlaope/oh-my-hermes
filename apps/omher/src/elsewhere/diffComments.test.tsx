@@ -112,6 +112,32 @@ describe("the page's comments", () => {
     clearComments(key);
     expect(commentsOf(key, s2)).toEqual([]);
   });
+
+  it("invalidates Branch comments when either base or head commit changes, even with an identical patch", () => {
+    const base1 = "1111111111111111111111111111111111111111";
+    const base2 = "2222222222222222222222222222222222222222";
+    const head1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const head2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const s1 = diffStamp({ scope: "branch", base: base1, head: head1, patch: "same-patch" });
+    const sBaseChanged = diffStamp({ scope: "branch", base: base2, head: head1, patch: "same-patch" });
+    const sHeadChanged = diffStamp({ scope: "branch", base: base1, head: head2, patch: "same-patch" });
+    expect(s1).not.toBe(sBaseChanged);
+    expect(s1).not.toBe(sHeadChanged);
+    expect(sBaseChanged).not.toBe(sHeadChanged);
+
+    addComment(key, s1, c());
+    expect(commentsOf(key, s1)).toHaveLength(1);
+    syncComments(key, sHeadChanged);
+    expect(commentsOf(key, s1)).toEqual([]);
+    expect(commentsOf(key, sHeadChanged)).toEqual([]);
+
+    addComment(key, sHeadChanged, c());
+    syncComments(key, sBaseChanged);
+    expect(commentsOf(key, sHeadChanged)).toEqual([]);
+
+    const bundle = diffBundle("fix/keepalive (1111111..aaaaaaa)", [c()]);
+    expect(bundle.split("\n")[0]).toBe("Review comments on fix/keepalive (1111111..aaaaaaa) (1):");
+  });
 });
 
 describe("the bar and its Send to… list", () => {

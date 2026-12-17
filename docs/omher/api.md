@@ -201,7 +201,7 @@ Protocol version 1: 155 ops, 59 events. `?` marks an optional param. Types are T
 | `media.read` | `bot`, `path`, `info?` | `MediaFile` |
 | `models.options` | `bot` | `ModelOptions` |
 | `panel.commit` | `bot`, `path`, `message`, `files?` | `ShipCommit` |
-| `panel.diff` | `bot`, `path` | `WorktreeDiff` |
+| `panel.diff` | `bot`, `path`, `scope?` | `WorktreeDiff` |
 | `panel.open_pr` | `bot`, `path`, `title`, `body?` | `ShipPr` |
 | `panel.push` | `bot`, `path` | `ShipPush` |
 | `panel.ship_state` | `bot`, `path` | `ShipState` |

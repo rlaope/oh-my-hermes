@@ -2638,6 +2638,10 @@
         "path": {
           "optional": false,
           "type": "string"
+        },
+        "scope": {
+          "optional": true,
+          "type": "\"uncommitted\" | \"branch\""
         }
       },
       "result": "WorktreeDiff"

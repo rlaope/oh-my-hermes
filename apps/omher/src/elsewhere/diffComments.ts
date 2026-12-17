@@ -79,10 +79,10 @@ export function diffBundle(ref: string, comments: DiffComment[]): string {
 
 // ---- the page's comments -----------------------------------------------------------------------------------------
 
-/** A short fingerprint of the diff the comments were written on (FNV-1a over its scope and patch). */
-export function diffStamp(d: { scope: string; patch: string } | null | undefined): string {
+/** A short fingerprint of the diff the comments were written on (FNV-1a over scope, optional base/head commits and patch). */
+export function diffStamp(d: { scope: string; patch: string; base?: string; head?: string } | null | undefined): string {
   if (!d) return "";
-  const s = `${d.scope}\n${d.patch}`;
+  const s = d.base || d.head ? `${d.scope}\n${d.base ?? ""}\n${d.head ?? ""}\n${d.patch}` : `${d.scope}\n${d.patch}`;
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);

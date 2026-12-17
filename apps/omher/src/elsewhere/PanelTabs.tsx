@@ -1,6 +1,6 @@
 // Right panel tabs next to Details: Terminal, Schedule, Worktrees, Diff. Everything here is read-only:
 // the bot runs things, omher shows what it ran and what it changed.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { Bot, Routine, TerminalRun, Worktree, WorktreeDiff } from "../lib/protocol";
 import { getStore, useStore } from "../state/store";
 import { shortTime } from "../app/time";
@@ -525,8 +525,10 @@ export function WorktreesTab({ bot, onOpenDiff }: { bot: Bot; onOpenDiff: (path:
 export function DiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; onPick: (p: string) => void }) {
   const trees = useLoad(`w:${bot.name}`, () => loadTrees(bot.name));
   const target = path ?? trees.data?.worktrees[0]?.path ?? null;
-  const diff = useLoad(`d:${bot.name}:${target ?? ""}`, () =>
-    target ? act().panelDiff(bot.name, target) : Promise.resolve(null as WorktreeDiff | null),
+  const [scope, setScope] = useState<"uncommitted" | "branch">("uncommitted");
+  const scopeTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const diff = useLoad(`d:${bot.name}:${target ?? ""}:${scope}`, () =>
+    target ? act().panelDiff(bot.name, target, scope === "branch" ? "branch" : undefined) : Promise.resolve(null as WorktreeDiff | null),
   );
   const lines = useMemo(() => (diff.data?.patch ?? "").split("\n"), [diff.data]);
   const rows = useMemo(() => parseDiff(diff.data?.patch ?? ""), [diff.data]);
@@ -552,7 +554,8 @@ export function DiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
   if (!target) return <div className="pn-empty">{t("pn.noTrees", { bot: bot.display_name })}</div>;
   const d = diff.data;
   const tree = trees.data.worktrees.find((w) => w.path === target);
-  const ref = d?.branch || tree?.branch || (tree?.head ? tree.head.slice(0, 7) : "");
+  const baseRef = d?.branch || tree?.branch || (tree?.head ? tree.head.slice(0, 7) : "");
+  const ref = d?.scope === "branch" && d.base && d.head ? `${baseRef || d.head.slice(0, 7)} (${d.base.slice(0, 7)}..${d.head.slice(0, 7)})` : baseRef;
   // a bot on another computer lists folders there: no terminal of this computer is in them
   const terms = bot.host ? [] : termTargets(sess.list, sess.agents, target, (id) => termActs.get(id).cwd);
   const lineEl = (i: number) => document.querySelector<HTMLElement>(`[data-testid="panel-diff-patch"] [data-row="${i}"]`);
@@ -568,6 +571,36 @@ export function DiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
     setNote(line);
     if (line.placed) clearComments(ckey);
   };
+  const scopeItems: readonly { id: "uncommitted" | "branch"; label: Key; testId: string }[] = [
+    { id: "uncommitted", label: "pn.scopeUncommitted", testId: "panel-diff-scope-uncommitted" },
+    { id: "branch", label: "pn.scopeBranch", testId: "panel-diff-scope-branch" },
+  ];
+  const onScopeKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let next: number | null = null;
+    if (e.key === "ArrowRight") next = (idx + 1) % scopeItems.length;
+    else if (e.key === "ArrowLeft") next = (idx - 1 + scopeItems.length) % scopeItems.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = scopeItems.length - 1;
+    if (next === null) return;
+    e.preventDefault();
+    setScope(scopeItems[next]!.id);
+    scopeTabRefs.current[next]?.focus();
+  };
+  const branchUnavailableText = (u: NonNullable<WorktreeDiff["unavailable"]>, baseRefName?: string) => {
+    if (u === "detached") return t("pn.branchDetached");
+    if (u === "on_base") return t("pn.branchOnBase", { ref: baseRefName ?? "" });
+    if (u === "no_ref") return t("pn.branchNoRef");
+    return t("pn.branchNoBase", { ref: baseRefName ?? "" });
+  };
+  const uncommittedNotice =
+    d?.scope === "branch" && (d.uncommittedCount ?? 0) > 0 ? (
+      <div className="pn-branch-dirty" data-testid="panel-diff-branch-uncommitted">
+        {d.uncommittedCount === 1 ? t("pn.branchDirty1") : t("pn.branchDirty", { n: d.uncommittedCount ?? 0 })}{" "}
+        <button type="button" className="pn-branch-link" onClick={() => setScope("uncommitted")}>
+          {t("pn.scopeUncommitted")}
+        </button>
+      </div>
+    ) : null;
   return (
     <div className="pn-body" data-testid="panel-diff">
       <div className="pn-pick">
@@ -580,17 +613,56 @@ export function DiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
         </select>
         <Refresh onClick={diff.reload} />
       </div>
+      <div className="pn-scope" role="tablist" aria-label={t("pn.diffScope")} data-testid="panel-diff-scope">
+        {scopeItems.map((item, idx) => {
+          const active = scope === item.id;
+          return (
+            <button
+              key={item.id}
+              ref={(el) => {
+                scopeTabRefs.current[idx] = el;
+              }}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              tabIndex={active ? 0 : -1}
+              className={`pn-scope-tab${active ? " on" : ""}`}
+              data-testid={item.testId}
+              onClick={() => setScope(item.id)}
+              onKeyDown={(e) => onScopeKeyDown(e, idx)}
+            >
+              {t(item.label)}
+            </button>
+          );
+        })}
+      </div>
       {!d ? (
         <Loading error={diff.error} />
+      ) : d.scope === "branch" && d.unavailable ? (
+        <>
+          <div className="pn-empty" data-testid="panel-diff-unavailable">
+            {branchUnavailableText(d.unavailable, d.baseRef)}
+          </div>
+          {uncommittedNotice}
+          <div className="pn-foot">{t("pn.foot", { bot: bot.display_name })}</div>
+        </>
       ) : (
         <>
           <div className="pn-sec">
-            {d.scope === "uncommitted" ? t("pn.uncommitted") : t("pn.lastCommit")}
+            {d.scope === "branch" ? t("pn.branch") : d.scope === "uncommitted" ? t("pn.uncommitted") : t("pn.lastCommit")}
             <span>
               {d.files.length === 1 ? t("pn.file1") : t("pn.files", { n: d.files.length })} · +{d.files.reduce((a, f) => a + f.add, 0)} −
               {d.files.reduce((a, f) => a + f.del, 0)}
             </span>
           </div>
+          {d.scope === "branch" && d.base && d.head && (
+            <div className="pn-branch-meta" data-testid="panel-diff-branch-meta">
+              {d.baseSource === "remote_head"
+                ? t("pn.branchMetaRemoteHead", { base: d.base.slice(0, 7), head: d.head.slice(0, 7), ref: d.baseRef ?? "" })
+                : t("pn.branchMetaFallback", { base: d.base.slice(0, 7), head: d.head.slice(0, 7), ref: d.baseRef ?? "" })}
+            </div>
+          )}
+          {uncommittedNotice}
           {d.files.length === 0 && <div className="pn-empty">{t("pn.nothing")}</div>}
           {fresh.length > 0 && (
             <div className="pn-new" data-testid="panel-diff-untracked">
@@ -706,8 +778,8 @@ export function DiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
             })}
           </div>
           {d.truncated && <div className="pn-empty">{t("pn.truncated")}</div>}
-          {/* rule 93's ship row: a bot of this computer, or the server's in remote-only mode; a peer bot over SSH gets none */}
-          {!bot.host && <DiffShip bot={bot} path={target} diff={d} onChanged={diff.reload} />}
+          {/* rule 93's ship row: Uncommitted view (including last-commit fallback) only, and never for a peer bot over SSH */}
+          {!bot.host && d.scope !== "branch" && <DiffShip bot={bot} path={target} diff={d} onChanged={diff.reload} />}
           <div className="pn-foot">{t("pn.foot", { bot: bot.display_name })}</div>
         </>
       )}

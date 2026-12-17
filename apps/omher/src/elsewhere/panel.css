@@ -281,6 +281,74 @@
   color: var(--ink);
   font-size: 12px;
 }
+.pn-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 2px 10px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-soft);
+  background: var(--bg);
+}
+.pn-scope-tab {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: calc(var(--r-sm) - 1px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--quiet);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--dur-focus) var(--ease-out-quint),
+    color var(--dur-focus) var(--ease-out-quint),
+    border-color var(--dur-focus) var(--ease-out-quint);
+}
+.pn-scope-tab:hover {
+  color: var(--ink);
+}
+.pn-scope-tab.on {
+  background: var(--active-row);
+  border-color: var(--line);
+  color: var(--ink);
+  font-weight: 600;
+}
+.pn-scope-tab:focus-visible {
+  outline: 2px solid var(--focus, var(--ink));
+  outline-offset: 1px;
+}
+.pn-branch-meta {
+  margin: -4px 4px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+.pn-branch-dirty {
+  margin: 0 4px 8px;
+  font-size: 11.5px;
+  color: var(--quiet);
+  line-height: 1.45;
+}
+.pn-branch-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.pn-branch-link:focus-visible {
+  outline: 2px solid var(--focus, var(--ink));
+  outline-offset: 2px;
+  border-radius: 2px;
+}
 .pn-diff,
 .pn-new {
   border: 1px solid var(--line-soft);
