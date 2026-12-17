@@ -1041,7 +1041,7 @@ def _walk(root: str, suffixes: tuple[str, ...], deadline: float):
         if time.monotonic() >= deadline:
             raise _Budget("deadline")
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS and not d.startswith(".")
-                             and not _build_output(dirpath, d))
+                             and not _build_output(dirpath, d, deadline))
         visited += len(dirnames)
         if visited > MAX_SCAN_ENTRIES:
             raise _Budget("entries")
@@ -1083,7 +1083,7 @@ def _covers_home(root: str) -> bool:
     return real_root == home or home.startswith(real_root.rstrip(os.sep) + os.sep)
 
 
-def _build_output(dirpath: str, name: str) -> bool:
+def _build_output(dirpath: str, name: str, deadline: float) -> bool:
     """A `build` or `dist` directory a build tool wrote, not source. A `build` is output when it holds
     a `lib`, `lib.*`, `bdist.*`, `temp.*` or `__editable__*` directory (setuptools and distutils work
     directories), or no Python file in its first two levels (a CMake or JS build tree); a `dist` when
@@ -1092,7 +1092,7 @@ def _build_output(dirpath: str, name: str) -> bool:
     if name not in ("build", "dist"):
         return False
     directory = os.path.join(dirpath, name)
-    children = _children(directory)
+    children = _children(directory, deadline)
     if children is None:
         return False
     if name == "dist":
@@ -1108,18 +1108,30 @@ def _build_output(dirpath: str, name: str) -> bool:
     if len(subdirectories) > _BUILD_PEEK_DIRS:
         return False
     for child in subdirectories:
-        grandchildren = _children(os.path.join(directory, child))
+        grandchildren = _children(os.path.join(directory, child), deadline)
         if grandchildren is None or any(item.endswith(PYTHON_SUFFIXES) and not is_dir
                                         for item, is_dir in grandchildren):
             return False
     return True
 
 
-def _children(directory: str) -> list[tuple[str, bool]] | None:
+def _children(directory: str, deadline: float) -> list[tuple[str, bool]] | None:
     """``(name, is_dir)`` per entry of ``directory``, or None when it cannot be listed."""
+    if time.monotonic() >= deadline:
+        raise _Budget("deadline")
     try:
         with os.scandir(directory) as entries:
-            return [(entry.name, entry.is_dir()) for entry in entries]
+            children = []
+            if time.monotonic() >= deadline:
+                raise _Budget("deadline")
+            for entry in entries:
+                if time.monotonic() >= deadline:
+                    raise _Budget("deadline")
+                children.append((entry.name, entry.is_dir()))
+                # is_dir() can consume the remaining time before the next iterator read.
+                if time.monotonic() >= deadline:
+                    raise _Budget("deadline")
+            return children
     except OSError:
         return None
 
