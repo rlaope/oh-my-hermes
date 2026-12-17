@@ -76,6 +76,22 @@ test.beforeEach(async () => {
   });
 });
 
+test("a room card stacks up to three member avatars and counts the rest", async ({ page }) => {
+  await mock("mock.roomSeed", {
+    room_id: "room-many",
+    name: "Big Review",
+    members: ["kami", "friren", "default", "omh-tui", "hermes"],
+    driver_status: "idle",
+    updated_at: NOW - 180,
+  });
+  await openKanban(page);
+  const card = page.getByTestId("kanban-card-room:room-many");
+  await expect(card).toBeVisible();
+  await expect(card.getByTestId("kb-card-avatars").locator("img")).toHaveCount(3);
+  await expect(card.locator(".kb-av-more")).toHaveText("+2");
+  await expect(card).toContainText("5 members");
+});
+
 test("room cards follow the room's own state and clicking one opens that room", async ({ page }) => {
   await openKanban(page);
 
@@ -84,6 +100,7 @@ test("room cards follow the room's own state and clicking one opens that room", 
   await expect(page.getByTestId("kanban-col-working").getByTestId("kanban-card-room:room-work")).toBeVisible();
   await expect(work).toContainText("Release Triage");
   await expect(work).toContainText("2 members");
+  await expect(work.getByTestId("kb-card-avatars").locator("img")).toHaveCount(2);
 
   const need = page.getByTestId("kanban-card-room:room-need");
   await expect(page.getByTestId("kanban-col-needs_you").getByTestId("kanban-card-room:room-need")).toBeVisible();
