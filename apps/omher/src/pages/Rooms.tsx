@@ -266,8 +266,8 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const [roomEpoch, setRoomEpoch] = useState(0);
 
   const timelineRef = useRef<HTMLDivElement>(null);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mountedRef = useRef(true);
+  const copyRef = useRef<symbol | null>(null);
+  const copyTimerRef = useRef<number | undefined>(undefined);
   const lastScrollTop = useRef(0);
   const lastPull = useRef(0);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -298,14 +298,6 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     creating,
   });
   activeRef.current = { host: hostName, roomId: selectedId, creating };
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
 
   // Bots already active in existing rooms count as primary alongside the sidebar roster so benchmark/sub-profiles stay hidden.
   const roomBotNames = useMemo(() => {
@@ -455,12 +447,15 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     });
   }, [hostName, selectedId, creating, loadRoomDetail]);
 
-  // Leaving the composer invalidates its batch even if we return to the same room before it finishes.
+  // Leaving the room invalidates pending actions even if we return before they finish.
   useLayoutEffect(() => {
+    setCopiedSeq(null);
     setStagedAtts([]);
     setUploading(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
     return () => {
+      copyRef.current = null;
+      window.clearTimeout(copyTimerRef.current);
       uploadRef.current = null;
       sendRef.current = null;
     };
@@ -1051,6 +1046,10 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   };
 
   const copyText = useCallback((seq: number, text: string) => {
+    const request = Symbol();
+    copyRef.current = request;
+    window.clearTimeout(copyTimerRef.current);
+    setCopiedSeq(null);
     let write: Promise<void> | undefined;
     try {
       write = navigator.clipboard?.writeText(text);
@@ -1060,13 +1059,9 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
     if (!write || typeof write.then !== "function") return;
     void write.then(
       () => {
-        if (!mountedRef.current) return;
+        if (copyRef.current !== request) return;
         setCopiedSeq(seq);
-        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = setTimeout(() => {
-          copyTimerRef.current = null;
-          setCopiedSeq((cur) => (cur === seq ? null : cur));
-        }, 1400);
+        copyTimerRef.current = window.setTimeout(() => setCopiedSeq(null), 1400);
       },
       () => {},
     );

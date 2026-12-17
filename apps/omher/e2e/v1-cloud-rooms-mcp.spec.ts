@@ -656,3 +656,57 @@ test("1B-copy: Rooms copy checkmark appears only after clipboard write succeeds"
   expect(pageErrors).toEqual([]);
   expect(await getUnhandled()).toEqual([]);
 });
+
+test("Rooms copy feedback belongs to the current room and latest attempt", async ({ page }) => {
+  for (const room of ["alpha", "beta"]) {
+    await mock("mock.roomSeed", {
+      room_id: room,
+      name: room,
+      events: [1, 2].map((seq) => ({
+        seq, event_id: `${room}-${seq}`, sender: "kami", profile: "kami", kind: "message.member", text: `${room} reply ${seq}`,
+      })),
+    });
+  }
+  await page.goto("/");
+  const writes = await page.evaluateHandle(() => {
+    const pending: (() => void)[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: () => new Promise<void>((resolve) => pending.push(resolve)) },
+    });
+    return pending;
+  });
+  const finish = (index: number) => writes.evaluate(async (pending, i) => {
+    pending[i]();
+    // Let the resolved promise and the following React paint settle before a negative assertion.
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  }, index);
+  const row = (seq: number) => page.getByTestId(`room-msg-${seq}`);
+  const copy = (seq: number) => row(seq).getByRole("button", { name: "Copy message" });
+  const open = async (room: string) => {
+    await page.getByTestId(`side-room-${room}`).click();
+    await expect(row(1)).toContainText(`${room} reply 1`);
+  };
+
+  await open("alpha");
+  await row(1).hover();
+  await copy(1).click();
+  await finish(0);
+  await expect(copy(1)).toHaveText("✓");
+  await open("beta");
+  await expect(copy(1)).toHaveText("Copy");
+  await row(1).hover();
+  await copy(1).click();
+  await open("alpha");
+  await finish(1);
+  await expect(copy(1)).toHaveText("Copy");
+
+  await row(1).hover();
+  await copy(1).click();
+  await row(2).hover();
+  await copy(2).click();
+  await finish(3);
+  await finish(2);
+  await expect(copy(1)).toHaveText("Copy");
+  await expect(copy(2)).toHaveText("✓");
+});
