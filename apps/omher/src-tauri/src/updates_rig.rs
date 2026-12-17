@@ -282,6 +282,41 @@ fn a_bad_signature_is_refused_and_nothing_is_held() {
 }
 
 #[test]
+fn a_late_download_handle_cannot_outlive_cancel_or_replace_a_newer_download() {
+    // A never-ending transfer drops its sender only when aborted. Deliver its handle after Cancel or a
+    // replacement, making the first-progress race deterministic without relying on thread timing.
+    fn transfer() -> (AbortHandle, mpsc::Receiver<()>) {
+        let (tx, rx) = mpsc::channel();
+        let task = tauri::async_runtime::spawn(async move {
+            let _keep = tx;
+            std::future::pending::<()>().await;
+        });
+        (task.inner().abort_handle(), rx)
+    }
+    let stopped = |rx: mpsc::Receiver<()>| {
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Err(mpsc::RecvTimeoutError::Disconnected));
+    };
+
+    let updates = Updates::new(Mode::Full);
+    let n = updates.stash.begin();
+    let (first, closed) = transfer();
+    updates.cancel();
+    updates.register_download(n, first);
+    stopped(closed);
+
+    let n = updates.stash.begin();
+    let (old, old_closed) = transfer();
+    let newer = updates.stash.begin();
+    let (current, current_closed) = transfer();
+    updates.register_download(newer, current);
+    updates.register_download(n, old);
+    stopped(old_closed);
+    assert_eq!(current_closed.try_recv(), Err(mpsc::TryRecvError::Empty));
+    updates.cancel();
+    stopped(current_closed);
+}
+
+#[test]
 fn a_download_cancelled_midway_stops_and_leaves_nothing() {
     let key = Key::new(*b"rigkey04");
     let updates = Updates::new(Mode::Full);
