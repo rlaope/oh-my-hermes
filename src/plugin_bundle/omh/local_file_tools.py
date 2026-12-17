@@ -1,6 +1,7 @@
 """Shorter descriptions for reviewed Hermes file tools on local chat requests.
 
-These are wire shapes from Hermes Agent 3158e077, tools/builtin/files/tool.py.
+These are wire shapes from Hermes Agent 3158e077, tools/builtin/files/tool.py,
+and 297552a9 / 3b421578, tools/file_tools.py.
 Keep the complete original declarations here so a changed host instruction,
 a model-specific extension or a same-named third-party tool opts itself out.
 The search note is a property of the host, independent of the plugin's OS.
@@ -164,6 +165,72 @@ _STOCK = {
     ),
 }
 
+def _legacy(name: str, description: str, **fields: str) -> dict:
+    """Build a reviewed older declaration once, sharing unchanged field constraints."""
+    params = _STOCK[name]["function"]["parameters"]
+    properties = {
+        key: {**spec, "description": fields.get(key, spec["description"])}
+        for key, spec in params["properties"].items()
+    }
+    if name == "read_file":
+        properties["offset"]["minimum"] = 1
+    return _tool(name, description, params["required"], properties)
+
+
+_SEARCH_HEAD = _STOCK["search_files"]["function"]["description"]
+_SEARCH_DETAIL = (
+    "\n\nContent search (target='content'): Regex search inside files. Output modes: full matches with line "
+    "numbers, file paths only, or match counts.\n\nFile search (target='files'): Find files by glob pattern "
+    "(e.g., '*.py', '*config*'). Also use this instead of ls. Discovery order is the fast bounded default; "
+    "exact global newest-first order is an explicit opt-in and may scan the full tree."
+)
+_LEGACY = {
+    "patch": _legacy(
+        "patch", _STOCK["patch"]["function"]["description"],
+        replace_all="Replace all occurrences instead of requiring a unique match (default: false)",
+    ),
+    "read_file": _legacy(
+        "read_file",
+        "Read a text file with line numbers and pagination. Use this instead of cat/head/tail in terminal. "
+        "Output format: 'LINE_NUM|CONTENT'. Suggests similar filenames if not found. Use offset and limit "
+        "for large files. Reads exceeding ~100K characters are truncated on a line boundary and return a "
+        "next_offset; continue with offset to read the rest. Documents auto-extract to readable text: .ipynb, "
+        "Office (.docx/.xlsx/.pptx and legacy .doc/.ppt/.xls), PDF (text layer), OpenDocument, RTF, EPUB, "
+        "SQLite (.db/.sqlite: schema, row counts, first rows). Cannot read images/binary — use vision_analyze for images.",
+        path="Path to the file to read (absolute, relative, or ~/path)",
+        offset="Line number to start reading from (1-indexed, default: 1)",
+        limit="Maximum number of lines to read (default: 2000, max: 2000). Reads are additionally capped "
+              "at a ~100K-character budget with a next_offset continuation.",
+    ),
+    "search_files": _legacy(
+        "search_files", _SEARCH_HEAD + _SEARCH_DETAIL,
+        pattern="Regex pattern for content search, or glob pattern (e.g., '*.py') for file search",
+        target="'content' searches inside file contents, 'files' searches for files by name",
+        path="Directory or file to search in (default: current working directory)",
+        file_glob="Filter files by pattern in grep mode (e.g., '*.py' to only search Python files)",
+        limit="Maximum number of results to return (default: 50)",
+        offset="Skip first N results for pagination (default: 0)",
+        order="File-search order: 'discovery' is fast bounded traversal order; 'modified' is exact global "
+              "newest-first and may scan the full tree; ignored for content",
+        output_mode="Output format for grep mode: 'content' shows matching lines with line numbers, "
+                    "'files_only' lists file paths, 'count' shows match counts per file",
+        context="Number of context lines before and after each match (grep mode only)",
+    ),
+}
+# The older macOS note sits before the examples. Match its position too.
+_MAC_SEARCH = {
+    _SEARCH_HEAD + _MAC_NOTE + tail: {
+        **tool, "function": {**tool["function"], "description": _SEARCH_HEAD + _MAC_NOTE + tail},
+    }
+    for tool, tail in ((_STOCK["search_files"], ""), (_LEGACY["search_files"], _SEARCH_DETAIL))
+}
+_LEGACY_READ_SHORT = (
+    "Read LINE_NUM|CONTENT. At ~100K characters continue with offset=next_offset. "
+    "Extracts notebooks, Office, PDF text, OpenDocument, RTF, EPUB and SQLite. "
+    "No binary. Use vision_analyze for images.",
+    {"path": "File, absolute, relative or ~/path.", "offset": "First line (1-based).", "limit": "Maximum lines."},
+)
+
 _SHORT = {
     "patch": (
         "Edit with a unique exact match. On multiple hits, include the whole target line and enough "
@@ -227,14 +294,17 @@ def _compact(tool: object) -> dict | None:
     name = function.get("name")
     if type(name) is not str or name not in _STOCK:
         return None
-    expected = _STOCK[name]
     description, hints = _SHORT[name]
     if (name == "search_files" and type(function.get("description")) is str
-            and function["description"] == expected["function"]["description"] + _MAC_NOTE):
-        expected = {**expected, "function": {**expected["function"], "description": function["description"]}}
+            and (mac := _MAC_SEARCH.get(function["description"])) is not None):
+        if not _matches(tool, mac):
+            return None
         description += " On macOS, broad searches above home skip TCC-protected folders. Target them only intentionally."
-    if not _matches(tool, expected):
-        return None
+    elif not _matches(tool, _STOCK[name]):
+        if name not in _LEGACY or not _matches(tool, _LEGACY[name]):
+            return None
+        if name == "read_file":
+            description, hints = _LEGACY_READ_SHORT
 
     params = function["parameters"]
     properties = {
@@ -422,10 +492,16 @@ def file_step_hint(request: dict, compact: list, messages: list) -> str:
         if (not isinstance(layer, dict) or layer.get("tool_choice") not in (None, "auto")
                 or layer.get("response_format") or layer.get("parallel_tool_calls") is False):
             return ""
-    # Unchanged identity means an unknown or customized declaration. Never
-    # steer these calls, even if their names match a built-in tool.
-    if any(a is b for a, b in zip(request["tools"], compact)):
-        return ""
+    # Only a type-strict match above changes identity. Among those matches,
+    # the original parameters distinguish each older declaration from the
+    # current one, including both platform variants of search_files. Older
+    # tools get shorter prose without newly opting into edit guidance.
+    for original, shortened in zip(request["tools"], compact):
+        if original is shortened:
+            return ""
+        fn = original["function"]
+        if fn["parameters"] != _STOCK[fn["name"]]["function"]["parameters"]:
+            return ""
     names = {tool["function"]["name"] for tool in compact}
     if len(names) != len(compact) or not {"read_file", "patch"} <= names:
         return ""

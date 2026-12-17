@@ -24,6 +24,14 @@ def _tools(*, mac: bool = False) -> list[dict]:
     return list(tools.values())
 
 
+def _legacy_tools(*, mac: bool = False) -> list[dict]:
+    tools = deepcopy({**local_file_tools._STOCK, **local_file_tools._LEGACY})
+    if mac:
+        search = tools["search_files"]["function"]
+        search["description"] = search["description"].replace("\n\n", local_file_tools._MAC_NOTE + "\n\n", 1)
+    return list(tools.values())
+
+
 def _without_prose(tools: list[dict]) -> list[dict]:
     result = deepcopy(tools)
     for tool in result:
@@ -35,6 +43,50 @@ def _without_prose(tools: list[dict]) -> list[dict]:
 
 
 class FileToolDescriptionsTests(unittest.TestCase):
+    def test_older_declarations_keep_file_only_reads_and_host_search_scope(self) -> None:
+        # 297552a9 always advertised the note. 3b421578 omits it off macOS.
+        for mac, digest in (
+            (True, "cb6c28692736f2f07efd3c71b9fd455288c50dc0e8c8b66b0c090c9abf614683"),
+            (False, "3edff4c7ab5279b490e3bc60ac2a8c542939a3f0962218a6d204441272cd87e2"),
+        ):
+            with self.subTest(mac=mac):
+                tools = _legacy_tools(mac=mac)
+                wire = json.dumps(tools, sort_keys=True, separators=(",", ":")).encode()
+                self.assertEqual(hashlib.sha256(wire).hexdigest(), digest)
+                before = deepcopy(tools)
+                compact = local_file_tools.compact_file_tools(tools)
+                self.assertEqual(tools, before)
+                self.assertEqual(_without_prose(compact), _without_prose(before))
+                for new, old in zip(compact, before, strict=True):
+                    self.assertLess(len(json.dumps(new)), len(json.dumps(old)))
+                patch, read, search, _ = [item["function"] for item in compact]
+                self.assertIs(patch["parameters"]["properties"]["replace_all"]["default"], False)
+                self.assertEqual(read["parameters"]["properties"]["offset"]["minimum"], 1)
+                self.assertIn("offset=next_offset", read["description"])
+                self.assertNotIn("directory", str(read))
+                self.assertNotIn("negative", str(read))
+                self.assertEqual("TCC-protected" in search["description"], mac)
+                self.assertIsNone(local_file_tools.compact_file_tools(compact))
+
+    def test_near_matches_of_older_declarations_opt_out(self) -> None:
+        patch, read, search, _ = _legacy_tools(mac=True)
+        patch["function"]["parameters"]["properties"]["replace_all"]["default"] = 0
+        read["function"]["parameters"]["properties"]["offset"]["minimum"] = True
+        search["function"]["parameters"]["properties"]["path"]["description"] += " Ask before searching."
+        other = _legacy_tools()[2]
+        other["function"]["description"] += local_file_tools._MAC_NOTE  # misplaced host instruction
+        self.assertIsNone(local_file_tools.compact_file_tools([patch, read, search, other]))
+
+    def test_older_file_tools_do_not_rewrite_or_steer_a_wider_session(self) -> None:
+        extras = [{"type": "function", "function": {"name": name}}
+                  for name in ("terminal", "tool_search", "tool_describe", "tool_call")]
+        tools = [*_legacy_tools(), *extras]
+        compact = local_file_tools.compact_file_tools(tools)
+        for old, new in zip(tools, compact, strict=True):
+            self.assertEqual(old is new, old in extras)
+        messages = [{"role": "user", "content": "Fix the import in main.py."}]
+        self.assertEqual(local_file_tools.file_step_hint({"tools": tools}, compact, messages), "")
+
     def test_reviewed_wire_shapes_only_change_descriptions(self) -> None:
         # Canonical `tools` array captured from Hermes 3158e077 chat completions
         # with the file toolset on macOS. Use the digest to avoid a second copy.
@@ -195,6 +247,19 @@ class LocalFileToolMiddlewareTests(unittest.TestCase):
         self._step([{"role": "user", "content": "설정 파일을 수정해 주세요."}], local_file_tools._READ)
         read[0]["content"] += "\n\n" + local_file_tools._READ
         self._step(read[:1])
+
+    def test_older_tools_only_shorten_descriptions_without_enabling_edit_hints(self) -> None:
+        read = self._batch("read_file")
+        for mac in (False, True):
+            with mock.patch.dict(self.request, {"tools": _tools(mac=mac)}):
+                self._step(read, local_file_tools._EDIT)
+            for index, legacy in enumerate(_legacy_tools(mac=mac)[:3]):
+                tools = _tools(mac=mac)
+                tools[index] = legacy
+                with self.subTest(mac=mac, index=index), mock.patch.dict(self.request, {"tools": tools}):
+                    self._step(read[:1])
+                    self._step(read)
+                    self._step(self._batch("patch"))
 
     def test_short_completion_advice_never_caps_model_output(self) -> None:
         self.request["max_tokens"] = 2048
