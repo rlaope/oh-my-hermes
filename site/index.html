@@ -135,6 +135,7 @@ h1 code{white-space:nowrap;font:500 .86em var(--mono);color:var(--ink);backgroun
 .copy{all:unset;cursor:pointer;flex:none;padding:0 18px;border-left:1px solid var(--line-2);font:500 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-2);transition:color var(--fast),background var(--fast)}
 .copy:hover{color:var(--ink);background:rgba(255,255,255,.03)}
 .copy.ok{color:var(--lime)}
+.copy-status:not(:empty){margin-top:8px;color:var(--ink-2);font:400 13px/1.5 var(--sans)}
 
 .ctas{display:flex;gap:12px;margin-top:30px;flex-wrap:wrap}
 .compat{margin-top:22px;max-width:620px}
@@ -1420,30 +1421,24 @@ const CMDS = {
   npm:['npm install -g oh-my-hermes','Node 18+ · Python 3.11+'],
   ps1:['irm https://omher.app/install.ps1 | iex','Windows · PowerShell 5.1+']
 };
-function copy(txt, btn){
-  (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).catch(()=>{}).finally(() => {
-    const o = btn.textContent; btn.textContent = 'Copied'; btn.classList.add('ok'); setTimeout(() => { btn.textContent = o; btn.classList.remove('ok'); }, 1400);
-  });
-}
 $$('[data-inst]').forEach(box => {
   const tabs = $$('[role=tab]', box), ind = $('.inst__ind', box), cmd = $('[data-cmd]', box), codes = $$('code[data-k]', box);
   const shown = () => cmd || codes.find(c => !c.hidden);
   const active = () => tabs.find(x => x.getAttribute('aria-selected')==='true') || tabs[0];
   const place = b => { ind.style.left = b.offsetLeft+'px'; ind.style.width = b.offsetWidth+'px'; };
-  let swapTimer = 0;
   function select(b, moveFocus){
     tabs.forEach(x => { x.setAttribute('aria-selected', x===b); x.tabIndex = x===b ? 0 : -1; });
     place(b);
+    // Copy reads the visible command, including during the transition.
+    if (cmd) cmd.textContent = CMDS[b.dataset.k][0];
+    else codes.forEach(c => { c.hidden = c.dataset.k !== b.dataset.k; });
+    $('[data-os]', box).textContent = CMDS[b.dataset.k][1];
     if (moveFocus) b.focus();
-    const el = shown(); if (el) el.classList.add('swap');
-    clearTimeout(swapTimer);
-    swapTimer = setTimeout(() => {
-      if (cmd) cmd.textContent = CMDS[b.dataset.k][0];
-      else codes.forEach(c => { c.hidden = c.dataset.k !== b.dataset.k; c.classList.remove('swap'); });
-      $('[data-os]', box).textContent = CMDS[b.dataset.k][1];
-      if (el) el.classList.remove('swap');
-      const next = shown(); if (next) next.classList.remove('swap');
-    }, RM ? 0 : 160);
+    const next = shown();
+    if (!RM && next) {
+      next.classList.add('swap');
+      requestAnimationFrame(() => next.classList.remove('swap'));
+    }
   }
   tabs.forEach((b, i) => {
     b.addEventListener('click', () => select(b, false));
@@ -1458,9 +1453,7 @@ $$('[data-inst]').forEach(box => {
   tabs.forEach(x => { x.tabIndex = x === init ? 0 : -1; });
   requestAnimationFrame(() => place(init));
   addEventListener('resize', () => place(active()));
-  $('[data-cbtn]', box).addEventListener('click', e => copy(shown().textContent + (box.closest('.hero') ? '\nomh setup' : ''), e.currentTarget));
 });
-$$('[data-copy-text]').forEach(b => b.addEventListener('click', () => copy(b.dataset.copyText, b)));
 
 // The star count in the header is baked at deploy and raised live by app.js.
 
