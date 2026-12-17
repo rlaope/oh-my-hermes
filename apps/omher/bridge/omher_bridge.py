@@ -15642,23 +15642,24 @@ class Bridge:
             raise
 
     async def _on_frame(self, conn: Conn, frame) -> None:
-        if not isinstance(frame, dict):
+        if not isinstance(frame, dict) or not isinstance(frame.get("method"), str):
             return
-        method = frame.get("method")
-        raw_id = frame.get("id")
-        has_request_id = isinstance(raw_id, (str, int)) and not isinstance(raw_id, bool)
-        if method == "clarify" and isinstance(raw_id, str):
-            return await self._batch_clarify(conn, frame)
-        if method in ("device.authorize", "device.exec", "device.cancel", "device.release") and has_request_id:
-            return await self._device_request(conn, frame)
+        method = frame["method"]
         if method != "event":
-            if isinstance(method, str) and method and has_request_id:
-                with contextlib.suppress(Exception):
-                    await self._send_gateway_response(conn, {
-                        "jsonrpc": "2.0",
-                        "id": raw_id,
-                        "error": {"code": -32601, "message": f"Method not found: {method}"},
-                    })
+            if "id" not in frame:  # notifications never get a reply
+                return
+            rid = frame["id"]
+            if method == "clarify":
+                if isinstance(rid, str):
+                    await self._batch_clarify(conn, frame)
+            elif method in ("device.authorize", "device.exec", "device.cancel", "device.release"):
+                if isinstance(rid, (str, int)) and not isinstance(rid, bool):
+                    await self._device_request(conn, frame)
+            elif rid is None or type(rid) in (str, int, float):
+                # Hermes counts -32601 as this viewer declining, so another viewer can still answer.
+                await self._send_gateway_response(conn, {
+                    "jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "Method not found"},
+                })
             return
         params = frame.get("params")
         if not isinstance(params, dict):
