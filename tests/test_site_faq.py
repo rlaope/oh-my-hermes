@@ -94,7 +94,7 @@ class SiteFaqTests(unittest.TestCase):
         self.assertEqual(renderer.render(source), source)
         ids = [item["id"] for item in _page().items]
         self.assertEqual(ids, [key for group in GROUPS for key in group])
-        self.assertEqual(len(ids), 18)
+        self.assertEqual(len(ids), 24)
         self.assertEqual([q["url"] for q in _graph(_page())["FAQPage"]["mainEntity"]],
                          [CANONICAL + "#" + key for key in ids])
         self.assertEqual([a for a in _page().anchors if a.startswith("#") and a != "#content"],

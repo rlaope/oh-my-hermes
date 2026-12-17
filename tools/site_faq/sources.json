@@ -19,6 +19,23 @@
       "/docs/hermes-agent-architecture/"
     ]
   },
+  "everyday-use": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "site/use-cases/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/use-cases/"
+    ]
+  },
   "official": {
     "product": "OMH",
     "platforms": [
@@ -77,6 +94,24 @@
       "/desktop/download/"
     ]
   },
+  "no-code": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "docs/DIRECTION.md",
+      "site/guide/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/guide/"
+    ]
+  },
   "first-task": {
     "product": "OMH",
     "platforms": [
@@ -114,6 +149,24 @@
     "related": [
       "/guide/",
       "/desktop/download/#faq"
+    ]
+  },
+  "existing-hermes": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "docs/INSTALLATION.md",
+      "site/docs/plugin/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/docs/plugin/"
     ]
   },
   "platforms": {
@@ -195,6 +248,23 @@
       "/docs/skill-router/#faq"
     ]
   },
+  "local-models": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "docs/LOCAL-MODELS.md"
+    ],
+    "issues": [],
+    "related": [
+      "/guide/"
+    ]
+  },
   "license": {
     "product": "both",
     "platforms": [
@@ -237,6 +307,24 @@
       "/docs/model-routing/"
     ]
   },
+  "choose-skills": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "site/docs/skill-router/index.html",
+      "docs/DIRECTION.md"
+    ],
+    "issues": [],
+    "related": [
+      "/docs/skill-router/"
+    ]
+  },
   "resume-work": {
     "product": "both",
     "platforms": [
@@ -259,6 +347,24 @@
       "/desktop/multi-bot/#faq",
       "/docs/memory/#faq",
       "/docs/tui/#faq"
+    ]
+  },
+  "check-results": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "docs/DIRECTION.md",
+      "site/docs/dag-ulw/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/docs/dag-ulw/"
     ]
   },
   "restart-check": {
