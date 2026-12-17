@@ -8,18 +8,9 @@ records that exist. Its source table is rendered from the same
 disagree about which of the four outlives the session, and its caps and phase
 label are interpolated from the store and the template rather than typed.
 
-The routing claim is narrower than it first looks, and deliberately so. There
-is NO chat trigger for closing a story: every wording tried was built from
-`close`, `story` and a finishing word, which as an unordered token set
-dispatched nine sentences about bedtime stories, closing ceremonies and Jira
-tickets at high confidence, and as a phrase list still matched inside "close
-the story book". A run reaches the page through the `code-story` phase
-template instead. What IS pinned here is the half that stands on its own:
-`finance-analysis` carried the bare word `close` out of its "month-end close"
-phrase, and no longer does. Measured on `build_chat_interaction_payload` --
-the surface that decides a dispatch -- because `omh recommend` only ranks, and
-this repository has already reported a routing defect that did not exist by
-measuring the other one.
+The routing claim uses the chat decision because recommendations only rank.
+A whole story-close request reaches the checklist. Ordinary prose containing
+the same words must not gain the checklist's direct match.
 """
 
 from __future__ import annotations
@@ -97,26 +88,48 @@ STORY_CLOSE_COUNTEREXAMPLES = (
 )
 
 
-class StoryCloseHasNoChatTriggerTest(unittest.TestCase):
-    """The plain-words path is an open gap, and this is the bar it has to clear.
-
-    These pass trivially today, because nothing routes a closing request at
-    all -- the skill is reached through the `code-story` phase template. They
-    are not a pin on the empty state: a correct trigger leaves every one of
-    them alone, so the battery states the property any future trigger must
-    have rather than freezing the absence of one. Whoever writes that trigger
-    should run this file first.
-    """
-
-    def test_no_counterexample_reaches_a_dispatch(self) -> None:
-        for message in STORY_CLOSE_COUNTEREXAMPLES:
+class StoryCloseRoutingTest(unittest.TestCase):
+    def test_whole_request_dispatches_to_the_checklist(self) -> None:
+        for message in (
+            "close this story, it is done",
+            "close this story",
+            "close out this story",
+            "close the user story",
+            "close this code story",
+            "wrap up the story",
+            "this story is finished",
+            "close the story",
+            "  Close   this STORY, it is done.  ",
+        ):
             with self.subTest(message=message):
                 route = _route(message)
+                self.assertEqual((route["action"], route["selected_skill"]), ("dispatch", "todo-checklist"))
+                self.assertEqual(route["confidence"], "high")
+
+    def test_no_counterexample_reaches_a_dispatch(self) -> None:
+        for message in (
+            *STORY_CLOSE_COUNTEREXAMPLES,
+            "close the storyboard",
+            "close this story panel",
+            "close out this story arc when the draft is finished",
+            "close the user story in Jira when the tests pass",
+            "close this code story branch after the PR is merged",
+            "wrap up the story book for a gift",
+            "this story is finished in pencil",
+            "do not close this story",
+            "close this story?",
+            "close this story, it is done being edited",
+            "close this story. Actually, wait.",
+            '"close this story"',
+            "close this story `panel`",
+            "close this story ./book.md",
+        ):
+            with self.subTest(message=message):
+                route = _route(message)
+                self.assertNotIn("direct:todo_checklist", _matched_for(message, "todo-checklist"))
                 self.assertNotEqual(
                     (route.get("action"), route.get("candidate_skill")),
                     ("dispatch", "todo-checklist"),
-                    "a closing trigger must not dispatch on a sentence that merely contains "
-                    "a closing verb, `story`, and a finishing word",
                 )
 
 

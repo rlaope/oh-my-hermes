@@ -354,6 +354,19 @@ _TODO_CHECKLIST_EXPLICIT_PHRASES = tuple(
     )
 )
 
+# Match the entire original turn. A phrase also hits "close the story book",
+# and masking a quoted modifier or stripping a path can hide the real object.
+_STORY_CLOSE_REQUESTS = frozenset({
+    "close this story, it is done",
+    "close this story",
+    "close out this story",
+    "close the user story",
+    "close this code story",
+    "wrap up the story",
+    "this story is finished",
+    "close the story",
+})
+
 
 # `app-debugging` holds back every token its phrases are built from (see
 # `_WHOLE_PHRASE_ONLY_TRIGGER_TOKENS`), which leaves a complete phrase at the
@@ -5139,7 +5152,10 @@ def _score_definition(
     ):
         score += 12
         matched.add("direct:ops_review_risks_and_blockers")
-    if definition.name == "todo-checklist" and _todo_checklist_explicit_match(normalized_query):
+    if definition.name == "todo-checklist" and (
+        _todo_checklist_explicit_match(normalized_query)
+        or " ".join(normalized_phrase(raw_query).split()).removesuffix(".") in _STORY_CLOSE_REQUESTS
+    ):
         score += 30
         matched.add("direct:todo_checklist")
     if definition.name == "release-cut" and _release_cut_explicit_match(normalized_query):

@@ -1042,7 +1042,8 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # heretic: a manga page, a news site, a heretic on trial, an antenna array, the assistant's own
             # reply, customers' refusals, a plain Korean sycophancy ask and a show flat stay off it (+8).
             # A Russian code-review fragment stays below dispatch (#3604).
-            expected=1641,
+            # Story modifiers, a negation, a question and an editing clause stay off the close route (#1789).
+            expected=1647,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),
@@ -1688,7 +1689,8 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # heretic: six steering requests (three Korean) reach it, and serving an abliterated model and a
             # fine-tune so a model refuses less keep inference-serving and model-finetuning (+8).
             # A Russian review with a bug check dispatches (#3604).
-            expected=1505,
+            # Whole story-close requests reach the checklist (#1789).
+            expected=1513,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),
