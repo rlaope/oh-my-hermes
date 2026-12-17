@@ -1,6 +1,6 @@
 # 完整简体中文正文
 
-> Oh My Hermes（OMH）是面向 Hermes Agent 的独立开源插件与工作层，提供工作流技能、模型路由、长期项目记忆和执行证据管理；omher 是其面向 Hermes 机器人的桌面应用。
+> Oh My Hermes（OMH）是一款独立的开源插件，适用于 Nous Research 开发的 Hermes Agent。用日常语言描述目标，OMH 就能协助 Hermes 选择技能、拆分任务并验证结果。omher 是一款桌面应用，方便你在 macOS、Windows 和 Linux 上与 Hermes 机器人对话。
 
 OMH 是独立、非官方项目，不替代或修改 Hermes。本资料覆盖已提供简体中文正文的十个核心页面；其他页面作为英文参考资料另行链接。
 
@@ -304,6 +304,9 @@ $omh doctor
 
 之后用 omh update 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。
 
+为什么 Hermes 找不到 OMH？
+为什么更新没有生效？
+
 或者粘贴给你的 AI 智能体
 
 Install and fully configure Oh My Hermes from this repository:
@@ -415,6 +418,10 @@ $omh setup
 打开选择器，每个类别一行，用方向键切换模型和推理强度。
 
 $omh model
+
+第一次使用时，可以请 Hermes 做什么？
+为什么 Hermes 找不到 OMH？
+为什么会显示其他模型？
 
 Windows，或一次装好 Hermes、OMH 和桌面应用
 
@@ -720,73 +727,103 @@ OMH 的各项功能围绕 Hermes，将经过审核的上下文、工作流建议
 
 ---
 
-# Oh My Hermes 常见问题：OMH、omher、安装与模型
+# Oh My Hermes 常见问题｜安装、更新与恢复工作
 
 URL: https://omher.app/zh/faq/
 
 # Oh My Hermes 常见问题
 
-根据项目自身文档，简要回答有关 Oh My Hermes（OMH）和 omher 桌面应用的问题。
+从首次安装 OMH 到恢复中断的工作，选择与你当前情况相关的问题查看解答。
 
-- 什么是 Oh My Hermes（OMH）？
+<https://omher.app/zh/faq/#what-is-omh>
+## Oh My Hermes 为 Hermes Agent 增加了哪些功能？
 
-- OMH 与 Hermes Agent 是什么关系？它是官方项目吗？
+Oh My Hermes（OMH）是为 Hermes Agent 设计的开源插件和技能包。你只需在对话中说明目标，OMH 就会协助 Hermes 选择合适的技能、将工作拆分成步骤，并显示哪些结果已有验证依据。只用 Hermes 就能开始，无需接入其他工具。
 
-- 什么是 omher？
+<https://omher.app/zh/faq/#official>
+## OMH 是 Hermes Agent 的官方产品吗？
 
-- OMH 免费吗？使用什么许可证？
+不是。Hermes Agent 由 Nous Research 开发，OMH 是使用 Hermes 插件机制的独立项目。你可以继续使用已经安装的 Hermes，OMH 不会修改其源代码。Hermes 插件市场中的 OMH 页面介绍了插件提供的工具，以及它们会向你的设备写入哪些内容。
 
-- 如何安装 OMH 和 omher？
+<https://omher.app/zh/faq/#what-is-omher>
+## 使用 OMH 必须安装 omher 桌面应用吗？
 
-- OMH 使用哪些模型？
+不需要。你可以直接在现有的 Hermes 对话中使用 OMH。安装可选的 omher 桌面应用后，每个 Hermes 配置文件会对应一个机器人，分别拥有主对话和独立的任务讨论串。你还可以查看机器人在 Slack、Discord、Telegram 和定时任务会话中的活动。
 
-- omher 会访问机器上的哪些内容？会把密钥或代码发送出去吗？
+<https://omher.app/zh/faq/#other-projects>
+## 有几个仓库都叫 oh-my-hermes，该用哪一个？
 
-- OMH 支持 Windows 和 Linux 吗？
+本页介绍的是 rlaope/oh-my-hermes，它提供 omher.app 网站、omh 命令和 omher 桌面应用。还有其他独立项目使用相同名称。按照安装指南操作之前，请核对仓库所有者，并将指南中的下载链接与本项目的发布页面进行比对。
 
-- 还有其他名为 oh-my-hermes 的项目，这里指的是哪一个？
+<https://omher.app/zh/faq/#first-task>
+## 第一次使用 Hermes，可以先让它做什么？
 
-- 在哪里获取帮助或报告缺陷？
+建议从一个能在对话中直接核对结果的小任务开始。贴入几条笔记，试着说：“把这些笔记整理成上线检查清单，标出还没做决定的事项。发送任何内容前先问我。”先检查清单和待确认的问题，再决定是否让它执行。设置步骤见入门指南。
 
-## 什么是 Oh My Hermes（OMH）？
-
-Oh My Hermes（OMH）是面向 Nous Research 开发的 Hermes Agent 的开源（MIT）插件和工作层。你继续与 Hermes 对话，OMH 则为各工作分支安排拥有各自技能和模型的同事，并行处理工作。它增加了 dag-ulw 任务图运行等工作流技能、按工作类别配置的模型路由，以及区分计划中工作和已验证工作的状态标签。
-
-## OMH 与 Hermes Agent 是什么关系？它是官方项目吗？
-
-OMH 是构建在 Nous Research 开发的 Hermes Agent 之上的独立、非官方工作层。它以插件和技能包的形式加载到 Hermes 中，绝不修改或替代 Hermes。OMH 插件已列入 Hermes Marketplace，地址为 hermes-agent.nousresearch.com/marketplace/omh，其中说明了工具及其在机器上写入的内容。
-
-## 什么是 omher？
-
-omher 是适用于 macOS、Windows 和 Linux 的 Hermes 机器人桌面应用，每个 Hermes 配置档案对应一个机器人。它显示各机器人的主聊天、处理独立任务的线程，并只读展示机器人在 Slack、Discord、Telegram 和 cron 会话中的活动。它还列出你启动的终端会话，例如 Claude Code 或 Codex。omher 位于 OMH 仓库，但不属于 omh Python 包。
-
-## OMH 免费吗？使用什么许可证？
-
-是的，OMH 以 MIT 许可证免费开源，omher 桌面应用也使用 MIT 许可证。源码、发布版本及安装程序公开于 GitHub：github.com/rlaope/oh-my-hermes。Kami 吉祥物以及 oh-my-hermes 和 omher 标志是项目的品牌资产，不在 MIT 许可证覆盖范围内。
-
+<https://omher.app/zh/faq/#install>
 ## 如何安装 OMH 和 omher？
 
-在 macOS 和 Linux 上运行 curl -fsSL https://omher.app/install | sh，然后运行 omh setup。在原生 Windows 上，使用 PowerShell 5.1 或更新版本运行 irm https://omher.app/install.ps1 | iex，然后运行 omh setup。若要用一条命令安装 Hermes Agent、OMH 和 omher 桌面应用，运行 curl -fsSL https://omher.app/omher | sh；Windows 上则运行 irm https://omher.app/omher.ps1 | iex。其余步骤见入门指南。
+安装 OMH 时，在 macOS 或 Linux 上运行 curl -fsSL https://omher.app/install | sh，在 Windows PowerShell 中运行 irm https://omher.app/install.ps1 | iex，然后执行 omh setup。如果想一次安装 Hermes Agent、OMH 和桌面应用，请在 macOS 或 Linux 上运行 curl -fsSL https://omher.app/omher | sh，在 Windows 上运行 irm https://omher.app/omher.ps1 | iex。详见入门指南。
 
-## OMH 使用哪些模型？
+<https://omher.app/zh/faq/#platforms>
+## OMH 和 omher 支持哪些操作系统？
 
-OMH 按工作类别选择你已确认可用的模型，而不是固定使用一个模型。每个工作分支标有 ultrabrain、deep、visual-engineering 或 quick 等类别，由类别指定可编辑的有序模型链和推理强度；omh model 可打开选择器。设置过程会跳过不可用候选。OMH 自身绝不调用模型，提供商配置仍由 Hermes 管理。详见模型路由 (英文参考文档)。
+OMH 支持 macOS、Linux 和原生 Windows。在 Windows 上，请用 Windows PowerShell 5.1 或更高版本运行安装程序。omher 桌面应用 (英文参考文档)支持 macOS 11 及以上版本、Windows 10 和 11（x64），以及 Linux（x86_64）。运行 Linux 版 AppImage 需要 WebKitGTK 4.1 和 FUSE 2。
 
-## omher 会访问机器上的哪些内容？会把密钥或代码发送出去吗？
+<https://omher.app/zh/faq/#setup-check>
+## 安装后为什么看不到插件？
 
-omher 不持有模型提供商的 API 密钥，也不自行调用模型；这些调用由 Hermes 处理。本地机器人聊天使用令牌保护的回环桥接，可选的远程机器人则使用你的 SSH 连接。应用更新和 GitHub／GitLab 功能有独立的网络路径。配置档案修改限于显示名称、头像，以及文档列明的经网关处理的例外。omher 边界文档列出了这些操作、本地文件及审批要求。
+先确认设置 OMH 时使用的 Hermes 配置文件与当前对话使用的一致。切换到该配置后运行 omh doctor，按提示排查。如果插件尚未注册，请运行 omh setup 并重新加载 Hermes。插件已启用并不能证明某项功能实际运行过。详见插件检查方法。
 
-## OMH 支持 Windows 和 Linux 吗？
+<https://omher.app/zh/faq/#update-stale>
+## 更新后为什么还是原来的行为？
 
-支持。OMH 可在 macOS、Linux 和原生 Windows 上运行，其完整测试套件是 Windows 上强制执行的 CI 门禁。Windows 请使用需要 Windows PowerShell 5.1 或更新版本的 PowerShell 安装程序；该平台目前尚不支持 npm 和 Bun 启动器。omher 应用面向 macOS 11 或更新版本、Windows，以及以 AppImage 形式提供的 Linux x86_64。其他 Linux 机器会安装 Hermes 和 OMH，但不安装该应用。
+已打开的终端会话或共享的 Hermes 网关可能仍在运行旧版插件。请对照已发布的版本核对安装渠道，并运行 omh update。完成当前工作后再重启终端界面。请单独确认网关是否需要重启，因为这可能会中断其他机器人的工作。
 
-## 还有其他名为 oh-my-hermes 的项目，这里指的是哪一个？
+<https://omher.app/zh/faq/#models>
+## OMH 如何为任务选择模型？
 
-这里的 Oh My Hermes 指 github.com/rlaope/oh-my-hermes 项目，网站是 omher.app，提供 omh 命令及 omher 桌面应用。github.com/witt3rd/oh-my-hermes 和 github.com/Salomondiei08/oh-my-hermes 等其他同名仓库是独立项目。本页问答仅适用于 rlaope/oh-my-hermes。
+OMH 使用你在设置时确认的模型。每种任务都可以指定尝试模型的先后顺序和推理强度。例如，快速查询和复杂审查可以使用不同模型。Hermes 负责管理对模型服务商的访问。详见模型选择机制 (英文参考文档)。
 
-## 在哪里获取帮助或报告缺陷？
+<https://omher.app/zh/faq/#license>
+## OMH 免费吗？使用模型的费用由谁收取？
 
-缺陷、功能请求和文档遗漏，请在 github.com/rlaope/oh-my-hermes/issues 提交 GitHub 议题。请先运行 omh doctor，并附上输出、操作系统、Python 版本、Hermes 配置位置，以及受影响的是安装、路由还是生成的技能文本。在 omher 中，“报告问题”会在浏览器打开预填的议题。安全漏洞请按 SECURITY.md 的说明私下报告。
+OMH 和 omher 桌面应用均可按 MIT 许可证免费使用。吉祥物 Kami 和项目标志属于单独管理的品牌资产。通过 Hermes 连接的模型服务商可能会按请求收费。请到服务商处查看价格和实际用量。
+
+<https://omher.app/zh/faq/#model-usage>
+## 为什么用量报告里会出现我没选过的模型？
+
+Hermes 可能会使用其他模型压缩上下文或在后台进行审查。OMH v5.0.7 可能会把它们与主模型列在一起。仅凭列表中的模型名称，无法判断服务商按多少个词元计费。请将会话总量与服务商的记录进行核对。开发版文档介绍了新版摘要如何区分模型的用途。
+
+<https://omher.app/zh/faq/#resume-work>
+## 如何在桌面应用中继续终端里的工作？
+
+在 omher 中打开同一个 Hermes 配置文件，然后说：“继续我刚才在终端里的工作。”Hermes 可以查找近期的本地计划和检查点。共享频道和定时任务的记录会分开保存。OMH v5.0.7 可能会漏掉标记为本地的会话。请核对两端的配置文件和版本，再参阅工作恢复规则。
+
+<https://omher.app/zh/faq/#restart-check>
+## 网关重启后，需要重新执行任务吗？
+
+重试前，请先检查操作是否已经生效。例如，若 Hermes 当时正在发送消息，请查看接收方的讨论串，并与任务记录核对。仅凭会话已恢复无法确认消息是否送达。如果结果仍不明确，可以让 Hermes “只检查是否已发出，不要重发”。详见网关恢复说明。
+
+<https://omher.app/zh/faq/#omher-privacy>
+## 使用 omher 时，对话内容和 API 密钥会发往哪里？
+
+omher 桌面应用通过本地桥接程序连接本机的 Hermes 网关，并通过 SSH 连接远程机器人。Hermes 保管服务商凭据，并按你的配置发送模型请求。应用可以修改配置文件的显示名称和头像。应用更新和外部服务集成会单独联网。分享敏感内容前，请查看桌面端访问权限与隐私说明 (英文参考文档)。
+
+<https://omher.app/zh/faq/#diagnostics>
+## OMH 能自行检查哪些问题？
+
+运行 omh doctor 可以检查安装和插件状态。即使检查结果正常，也需要单独确认具体任务是否完成。在开发分支中，运维人员还可以使用示例数据在隔离环境中进行自检，并按需查看本地的异常迹象。OMH v5.0.7 尚未包含这项额外检查。
+
+<https://omher.app/zh/faq/#safe-report>
+## 分享诊断报告前，应该删掉哪些信息？
+
+只保留 omh doctor 输出中与问题相关的行，删除 API 密钥、令牌、个人路径和私人消息。例如，可将配置文件路径中的用户名替换为占位符，写成 /Users/[name]/.hermes/config.yaml。请附上操作系统、Python 版本和复现步骤。详见问题报告清单。
+
+<https://omher.app/zh/faq/#help>
+## 在哪里提问或报告问题？
+
+使用方面的问题和初步想法可以在社区 Discord 中讨论。遇到可复现的缺陷、想提出功能建议或发现文档错误时，请选择对应的 GitHub 表单。分享诊断信息前请删除密钥和个人路径。安全漏洞请按私密报告流程提交。
 
 ---
 
@@ -838,6 +875,8 @@ OMH 长期项目记忆保存经过审核、有明确作用域的记录，为 Her
 按顺序排查：记录是否已存储；是否已批准且仍有效；作用域和身份主体是否匹配当前界面；是否被选中；是否符合渲染预算；宿主是否收到；模型是否真正使用？单个召回指示无法回答这整条链上的所有问题。已在当前对话中提供过的记录，也可能不会再次完整注入。
 
 请 Hermes 检查相关记录及召回排除原因，不要直接假定“记忆坏了”。先修正过期的作用域或审核决定，再考虑增加预算。如果上下文已经送达，但回答忽略了它，应将指令冲突和模型行为与存储问题分开调查。如果结果来自错误的工作流，而非缺失上下文，请参阅技能路由器指南。
+
+想继续之前的任务？请参阅如何在另一个界面继续工作。
 
 ## Hermes 原生记忆：读取不等于写入
 
@@ -978,6 +1017,8 @@ omh status
 
 日常使用是在 Hermes 中用自然语言聊天。更广泛的 CLI 是运维控制入口。不要只为修复缺失的插件工具就再装一个桌面应用；应先确认宿主实际使用的是哪个配置档案、解释器和托管存储。
 
+安装后找不到插件？请检查当前的 Hermes 配置档案和插件注册状态。
+
 ## 启用与选用是不同设置
 
 启用插件和选用记忆提供器是两回事。Setup 会启用托管的 omh 插件，但仅在对应提供器槽位空闲时才选用 OMH 记忆提供器。它会保留其他提供器已有的占用，而不是替换对方来让 OMH 看起来处于活动状态。
@@ -1005,6 +1046,8 @@ Setup 保留 Hermes 原有的显示行为：直接运行 hermes 仍打开 Hermes
 使用 omh update 进行托管刷新，并检查局部失败，不要把顶层摘要当作全部成功。明确指定源码或技能目录的更新可能只更新工作流内容，不代表替换命令包或刷新插件。已经运行的终端界面或网关可能继续使用之前加载的代次，直到适当重启。
 
 卸载有不同作用范围。尤其是 omh uninstall --registration-only 会保留插件目录，不会停用插件，也不会修改 plugins.enabled。操作前请阅读卸载选项，不要以为清理注册就会移除所有运行时功能或用户文件。保留受保护的本地修改，调查拒绝操作的原因，不要直接丢弃它们。
+
+如果行为没有变化，请检查更新实际生效的范围。公开日志前，请删除敏感信息。
 
 ## 常见问题
 
@@ -1088,6 +1131,8 @@ Hermes Agent 负责引擎部分：模型调用、工具、会话状态和审批�
 对于符合恢复条件、已失败的网关子进程，恢复机制可以在有限重试次数内重新建立连接并恢复当前会话。未回答的问题会关闭，运行中的轮次会被报告为丢失。恢复机制绝不会自动重发该轮次。明确重新提交之前，请检查历史和外部影响，因为确认回执不确定，并不意味着什么都没发生。
 
 如果无法继续恢复，请使用恢复命令和正确的配置档案重新打开会话。网关仍持有旧插件代码时，请参阅插件诊断。文档中的 Windows 控制台路径和源码测试，并不能证明每个平台上的真实控制台行为；本指南不作此类保证。
+
+重新发送消息或修改文件之前，请先确认重启前已经完成的操作。
 
 ## 常见问题
 

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "4d80b95dc1c22363ab0c60f1cff7a4517fae6ae8",
+  "source_commit": "5f9b348bf6b9cbd07824da707d5e119c26be3ea2",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -11,7 +11,7 @@
   },
   "llms": {
     "title": "Oh My Hermes（OMH）と omher — 日本語資料",
-    "definition": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
+    "definition": "Oh My Hermes（OMH）は、Nous Research が開発する Hermes Agent 向けの独立したオープンソースプラグインです。チャットで目的を伝えると、Hermes がスキルを選び、作業を分けて結果を検証するのを OMH が支援します。omher は macOS、Windows、Linux で Hermes ボットと会話できるデスクトップアプリです。",
     "notice": "Oh My Hermes は独立したオープンソースプロジェクトです。この資料は対象 10 ページの日本語版をまとめたもので、英語の補助資料は別の参照リンクから確認できます。",
     "pages_heading": "日本語のページ",
     "english_heading": "英語の参考資料",
@@ -66,7 +66,7 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "2b0bb8d2c49d81ba3eae85b9018d05b3d8503ebb99f2d07f72404fbec622710b",
+        "site/index.html": "f57300828cfa49a43c7e3ed5eb779db18b1924f5abbd3434112b39ac0b41924f",
         "site/i18n.js": "62b58c5a113bfa62cd7ade6cbac225c8f5714cd47ad1b3523c222dd73384c47c"
       },
       "metadata": {
@@ -719,6 +719,20 @@
             "text": "LANE TAILrun:robot-simreplay · illustrativeStreaming"
           },
           "inner_html": "<span class=\"chip\">レーンの実行ログ</span><span class=\"chip\">run:robot-sim</span><span class=\"illus\">再生 · 説明用の例</span><span class=\"live\">ストリーミング中</span>"
+        },
+        {
+          "selector": ".install-help [href=\"/faq/#setup-check\"]",
+          "expect": {
+            "text": "Why can’t Hermes see OMH?"
+          },
+          "text": "Hermes で OMH が見つからない場合"
+        },
+        {
+          "selector": ".install-help [href=\"/faq/#update-stale\"]",
+          "expect": {
+            "text": "Why hasn’t my update taken effect?"
+          },
+          "text": "更新が反映されない場合"
         }
       ],
       "runtime_strings": {
@@ -774,7 +788,7 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "06de7163ea7c8c47505dadc90e361b45ca9d892150e18286899b203c91fc73ca",
+        "site/guide/index.html": "711131e329dbc5135ee1706bfc5753495dcb4c38a7d3e2a878a703f66dab9848",
         "site/i18n.js": "62b58c5a113bfa62cd7ade6cbac225c8f5714cd47ad1b3523c222dd73384c47c",
         "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
       },
@@ -888,6 +902,27 @@
           "attrs": {
             "alt": "omher デスクトップアプリです。ボット Kami の 3 つの作業スレッドは、一つが Claude Code と実行中、一つがユーザー待ち、一つが完了です。下の TERMINALS にはパスとブランチ付きのフォルダーが並び、api-server の Codex と Claude Code の分割、oh-my-hermes で /dag-ulw 計画を実行する OMH セッション、tern-web の Claude Code が表示されます。中央の Kami のチャットは、追加質問に各手順の時間とともに回答しています。"
           }
+        },
+        {
+          "selector": ".install-help [href=\"/faq/#first-task\"]",
+          "expect": {
+            "text": "What should I ask Hermes first?"
+          },
+          "text": "最初に Hermes に何を頼めばよいですか？"
+        },
+        {
+          "selector": ".install-help [href=\"/faq/#setup-check\"]",
+          "expect": {
+            "text": "Why can’t Hermes see OMH?"
+          },
+          "text": "Hermes で OMH が見つからない場合"
+        },
+        {
+          "selector": ".install-help [href=\"/faq/#model-usage\"]",
+          "expect": {
+            "text": "Why do I see another model?"
+          },
+          "text": "別のモデルが表示されるのはなぜですか？"
         }
       ]
     },
@@ -939,63 +974,130 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "1df4a075092664f092b936d7676a856e12edf53a1807b4cb1c788b1a98a098c7"
+        "site/faq/index.html": "3d22e3d7d5af1f86586000bb2abeca7d0ef7d9e46a52b301c08db52fdc9af16f"
       },
       "metadata": {
-        "title": "Oh My Hermes｜よくある質問",
-        "description": "Oh My Hermes（OMH）と omher について、プロジェクトの文書に基づく回答をまとめています。Hermes Agent との関係、インストール、モデル、対応 OS、ライセンス、アクセス範囲、問い合わせ先を確認できます。",
+        "title": "Oh My Hermes よくある質問｜インストール、更新、作業の再開",
+        "description": "Hermes Agent への Oh My Hermes（OMH）の導入から、omher デスクトップアプリでの作業再開までを案内します。更新が反映されない場合の対処法、モデルの利用料金、個人情報の扱い、安全な不具合報告の方法も確認できます。",
         "breadcrumb_name": "よくある質問",
-        "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
+        "image_alt": "Oh My Hermes と、Hermes ボットを管理するデスクトップアプリ omher",
         "jsonld_strings": {}
       },
       "faq": [
         {
-          "question": "Oh My Hermes（OMH）とは何ですか？",
-          "answer_html": "<p>Oh My Hermes（OMH）は、Nous Research が開発するエージェント Hermes Agent 向けの、MIT ライセンスのオープンソースプラグイン兼運用レイヤーです。引き続き Hermes と会話しながら、OMH が各作業レーンに、独自のスキルとモデルを持つ協働エージェントを並列に配置します。<code>dag-ulw</code> によるグラフ実行などのワークフロースキル、作業カテゴリ別のモデルルーティング、計画した作業と検証済みの作業を区別する状態ラベルを追加します。</p>"
+          "id": "what-is-omh",
+          "question": "Oh My Hermes（OMH）を導入すると何ができますか？",
+          "answer_html": "<p>Oh My Hermes（OMH）は、Hermes Agent 用のオープンソースプラグインとスキル集です。チャットで目的を伝えると、OMH は Hermes が<a href=\"/docs/skill-router/\">適切なスキルを選び</a>、作業を手順に分けるのを支援します。どの結果に検証の裏付けがあるかも確認できます。ほかのツールと連携せずに、Hermes だけで始められます。</p>"
         },
         {
-          "question": "OMH と Hermes Agent の関係は？公式ですか？",
-          "answer_html": "<p>OMH は、Nous Research が開発する Hermes Agent の上に構築された、独立した非公式のレイヤーです。プラグインとスキルパックとして Hermes に読み込まれ、Hermes にパッチを当てたり、置き換えたりはしません。OMH プラグインは Hermes Marketplace の<a href=\"https://hermes-agent.nousresearch.com/marketplace/omh\">hermes-agent.nousresearch.com/marketplace/omh</a>に掲載され、ツールと、マシン上で書き込む内容が説明されています。</p>"
+          "id": "official",
+          "question": "OMH は Hermes Agent の公式製品ですか？",
+          "answer_html": "<p>いいえ。Hermes Agent は Nous Research が開発しています。OMH はそのプラグイン機能を利用する独立したプロジェクトです。お使いの Hermes をそのまま利用でき、ソースコードは変更されません。追加されるツールと、パソコンに書き込まれる内容は<a href=\"https://hermes-agent.nousresearch.com/marketplace/omh\">Hermes Marketplace の紹介ページ</a>で確認できます。</p>"
         },
         {
-          "question": "omher とは何ですか？",
-          "answer_html": "<p>omher は、macOS・Windows・Linux で Hermes ボットを使うためのデスクトップアプリです。各 Hermes プロファイルが一つのボットになります。各ボットのメインチャットと個別作業用スレッドを表示し、Slack・Discord・Telegram・cron のセッションでの活動も読み取り専用で表示します。Claude Code や Codex など、自分で開始したターミナルセッションも一覧表示します。omher は OMH リポジトリ内にありますが、<code>omh</code> Python パッケージには含まれません。</p>"
+          "id": "what-is-omher",
+          "question": "OMH を使うにはデスクトップアプリの omher が必要ですか？",
+          "answer_html": "<p>いいえ。普段お使いの Hermes のチャットで OMH を利用できます。<a href=\"/desktop/\">デスクトップアプリの omher</a> を追加すると、Hermes の各プロファイルがひとつのボットとして表示されます。ボットごとにメインの会話と作業別のスレッドを使い分け、Slack、Discord、Telegram、定期実行の各セッションでの活動も確認できます。</p>"
         },
         {
-          "question": "OMH は無料ですか？ライセンスは何ですか？",
-          "answer_html": "<p>はい。OMH は無料で、MIT ライセンスのオープンソースです。omher デスクトップアプリも MIT ライセンスです。ソースコード、リリース、インストーラーは GitHub の<a href=\"https://github.com/rlaope/oh-my-hermes\">github.com/rlaope/oh-my-hermes</a>で公開されています。Kami マスコット、oh-my-hermes と omher のロゴはプロジェクトのブランド資産であり、MIT ライセンスの対象外です。</p>"
+          "id": "other-projects",
+          "question": "同名の oh-my-hermes リポジトリのうち、どれを使えばよいですか？",
+          "answer_html": "<p>この FAQ の対象は、omher.app、<code>omh</code> コマンド、デスクトップアプリの omher を提供する <a href=\"https://github.com/rlaope/oh-my-hermes\">rlaope/oh-my-hermes</a> です。同じ名前の別プロジェクトがあります。インストール手順を試す前にリポジトリの所有者を確認し、ダウンロード先をこのプロジェクトの<a href=\"https://github.com/rlaope/oh-my-hermes/releases\">リリース一覧</a>と照合してください。</p>"
         },
         {
-          "question": "OMH と omher のインストール方法は？",
-          "answer_html": "<p>macOS と Linux では <code>curl -fsSL https://omher.app/install | sh</code>、続いて <code>omh setup</code> を実行します。ネイティブ Windows では PowerShell 5.1 以降で <code>irm https://omher.app/install.ps1 | iex</code>、続いて <code>omh setup</code> を実行します。Hermes Agent・OMH・omher デスクトップアプリを一つのコマンドでインストールするには、<code>curl -fsSL https://omher.app/omher | sh</code>、Windows では <code>irm https://omher.app/omher.ps1 | iex</code> を実行します。その後の手順は<a href=\"/guide/\">スタートガイド</a>で説明しています。</p>"
+          "id": "first-task",
+          "question": "最初に Hermes に何を頼めばよいですか？",
+          "answer_html": "<p>まずはチャットで結果を確認できる小さな作業がおすすめです。メモを貼り付けて「このメモをリリース準備のチェックリストにして。未決定の項目に印を付けて、何かを送る前には必ず私に確認して」と頼んでみましょう。内容と未決事項を確認してから実行を依頼します。設定手順は<a href=\"/guide/\">スタートガイド</a>をご覧ください。</p>"
         },
         {
-          "question": "OMH はどのモデルを使いますか？",
-          "answer_html": "<p>OMH は、有効であると確認したモデルを、一つに固定せず作業カテゴリ別に使います。各レーンには <code>ultrabrain</code>、<code>deep</code>、<code>visual-engineering</code>、<code>quick</code> などのカテゴリが付いており、カテゴリが順序付きモデルチェーンと推論 effort を選びます。これらは編集でき、<code>omh model</code> で選択画面を開きます。setup は利用不能な候補をスキップします。OMH 自身がモデルを呼び出すことはなく、プロバイダー設定は Hermes が管理します。<a href=\"/docs/model-routing/\">モデルルーティング</a>を参照してください。</p>"
+          "id": "install",
+          "question": "OMH と omher はどうやってインストールしますか？",
+          "answer_html": "<p>OMH を導入するには、macOS と Linux では <code>curl -fsSL https://omher.app/install | sh</code>、Windows PowerShell では <code>irm https://omher.app/install.ps1 | iex</code> を実行し、続いて <code>omh setup</code> を実行します。Hermes Agent、OMH、デスクトップアプリをまとめて導入する場合は、macOS と Linux では <code>curl -fsSL https://omher.app/omher | sh</code>、Windows では <code>irm https://omher.app/omher.ps1 | iex</code> を使います。詳しくは<a href=\"/guide/\">スタートガイド</a>をご覧ください。</p>"
         },
         {
-          "question": "omher はマシン上の何にアクセスしますか？キーやコードを外部に送信しますか？",
-          "answer_html": "<p>omher はモデルプロバイダーの API キーを保持せず、自身でモデル呼び出しを行いません。呼び出しは Hermes が処理します。ローカルのボットチャットにはトークン保護されたループバックブリッジを使い、任意のリモートボットにはユーザーの SSH 接続を使います。アプリ更新と GitHub・GitLab 機能には、それぞれ別の通信経路があります。プロファイル変更は、表示名と画像、および文書化されたゲートウェイ経由の例外に限られます。これらの操作、ローカルファイル、承認は<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMHER-BOUNDARY.md\">omher の境界契約</a>に記載されています。</p>"
+          "id": "platforms",
+          "question": "OMH と omher はどの OS に対応していますか？",
+          "answer_html": "<p>OMH は macOS、Linux、Windows で動作します。Windows では Windows PowerShell 5.1 以降でインストーラーを実行してください。<a href=\"/desktop/download/\">デスクトップアプリの omher</a> は macOS 11 以降、Windows 10・11（x64）、Linux（x86_64）向けに配布しています。Linux 用 AppImage の実行には WebKitGTK 4.1 と FUSE 2 が必要です。</p>"
         },
         {
-          "question": "OMH は Windows と Linux で動作しますか？",
-          "answer_html": "<p>はい。OMH は macOS・Linux・ネイティブ Windows で動作し、Windows でも全テストスイートが必須の CI ゲートになっています。Windows では Windows PowerShell 5.1 以降が必要な PowerShell インストーラーを使います。npm・Bun ランチャーは、Windows にはまだ対応していません。omher アプリは macOS 11 以降、Windows、Linux x86_64 向け AppImage として配布されます。それ以外の Linux マシンでは、アプリを除く Hermes と OMH を利用できます。</p>"
+          "id": "setup-check",
+          "question": "インストールしたプラグインが表示されないのはなぜですか？",
+          "answer_html": "<p>OMH を設定した Hermes のプロファイルと、チャットで使っているプロファイルが同じか確認してください。そのプロファイルで <code>omh doctor</code> を実行し、案内に従います。未登録なら <code>omh setup</code> を実行し、Hermes を再読み込みします。プラグインが有効でも、個々の機能が実行されたかどうかは別途確認が必要です。<a href=\"/docs/plugin/#faq\">プラグインの確認方法</a>をご覧ください。</p>"
         },
         {
-          "question": "同名の oh-my-hermes プロジェクトがあります。これはどれですか？",
-          "answer_html": "<p>この Oh My Hermes は、<a href=\"https://github.com/rlaope/oh-my-hermes\">github.com/rlaope/oh-my-hermes</a>のプロジェクトです。ウェブサイトは omher.app で、<code>omh</code> コマンドと omher デスクトップアプリを提供します。<a href=\"https://github.com/witt3rd/oh-my-hermes\">github.com/witt3rd/oh-my-hermes</a>や<a href=\"https://github.com/Salomondiei08/oh-my-hermes\">github.com/Salomondiei08/oh-my-hermes</a>などにも同じ名前のリポジトリがありますが、別のプロジェクトです。このページの回答は rlaope/oh-my-hermes だけを対象としています。</p>"
+          "id": "update-stale",
+          "question": "更新しても以前と同じ動作をするのはなぜですか？",
+          "answer_html": "<p>開いたままのターミナルや共有の Hermes ゲートウェイでは、古いプラグインがメモリに残ることがあります。インストール元と<a href=\"https://github.com/rlaope/oh-my-hermes/releases\">公開リリース</a>を照合して <code>omh update</code> を実行し、作業を終えてからターミナル画面を開き直してください。ゲートウェイを再起動するとほかのボットの処理が中断されることがあるため、再起動の要否は別途確認してください。</p>"
         },
         {
-          "question": "サポートへの問い合わせやバグ報告はどこでできますか？",
-          "answer_html": "<p>バグ、機能の要望、文書の不足については、<a href=\"https://github.com/rlaope/oh-my-hermes/issues\">github.com/rlaope/oh-my-hermes/issues</a>で GitHub Issue を作成してください。まず <code>omh doctor</code> を実行し、その出力、OS、Python バージョン、Hermes 設定の場所、影響があるのがインストール・ルーティング・生成されたスキル文のどれかを記載します。omher の「問題を報告」からは、必要事項があらかじめ入力された Issue がブラウザーで開きます。セキュリティの脆弱性は、<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md\">SECURITY.md</a>の説明に従って非公開で報告してください。</p>"
+          "id": "models",
+          "question": "OMH は作業に使うモデルをどのように選びますか？",
+          "answer_html": "<p>OMH はセットアップ時に確認したモデルを使います。作業の種類ごとに、モデルを試す順序と推論の強度を設定できます。たとえば、簡単な調べものと複雑なレビューに異なるモデルを割り当てられます。プロバイダーへの接続は Hermes が管理します。詳しくは<a href=\"/docs/model-routing/\">モデルの選択方法</a>をご覧ください。</p>"
+        },
+        {
+          "id": "license",
+          "question": "OMH は無料ですか？ モデルの利用料は誰に支払いますか？",
+          "answer_html": "<p>OMH とデスクトップアプリの omher は <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/LICENSE\">MIT ライセンス</a>のもとで無料で利用できます。マスコットの Kami とプロジェクトのロゴは別扱いのブランド資産です。Hermes から接続するモデルプロバイダーによっては、リクエストに料金がかかります。料金表と利用明細は契約先でご確認ください。</p>"
+        },
+        {
+          "id": "model-usage",
+          "question": "選んでいないモデルが利用状況に表示されるのはなぜですか？",
+          "answer_html": "<p>Hermes は会話の圧縮やバックグラウンドでのレビューに別のモデルを使うことがあります。OMH v5.0.7 では、これらのモデルがメインのモデルと同じ一覧に並ぶ場合があります。名前だけでは課金対象のトークン数は分からないので、セッションの合計とプロバイダーの明細を照合してください。新しい集計での役割の区分は<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">開発版の資料</a>で確認できます。</p>"
+        },
+        {
+          "id": "resume-work",
+          "question": "ターミナルの作業をデスクトップで再開するにはどうすればよいですか？",
+          "answer_html": "<p>omher で同じ Hermes プロファイルを開き、「ターミナルで進めていた作業を続けて」と頼んでください。Hermes は最近のローカル作業の計画やチェックポイントを探します。共有チャンネルと定期実行ジョブは対象外です。OMH v5.0.7 ではローカルとして記録されたセッションを見つけられないことがあります。両方のプロファイルとバージョンを確認し、<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md#picking-work-up-on-another-surface\">引き継ぎの条件</a>をご覧ください。</p>"
+        },
+        {
+          "id": "restart-check",
+          "question": "ゲートウェイを再起動したら、作業をやり直すべきですか？",
+          "answer_html": "<p>再実行する前に、まず処理先を確認してください。たとえばメッセージの送信中だった場合は、送信先のスレッドと作業履歴を照合します。セッションが復旧しても、送信が完了したとは限りません。分からない場合は Hermes に「再送せずに送信済みかだけ確認して」と頼みましょう。<a href=\"/docs/tui/#faq\">ゲートウェイの復旧</a>もご覧ください。</p>"
+        },
+        {
+          "id": "omher-privacy",
+          "question": "omher での会話や API キーはどこに送られますか？",
+          "answer_html": "<p>omher はローカルのブリッジを介して同じ端末の Hermes ゲートウェイに接続します。リモートボットには SSH で接続します。プロバイダーの認証情報は Hermes が保持し、設定に従ってモデルにリクエストを送ります。アプリからプロファイル名や画像を変更できます。更新や外部連携では別の通信が発生します。機密情報を共有する前に<a href=\"/desktop/security/\">アクセス権とプライバシー</a>をご確認ください。</p>"
+        },
+        {
+          "id": "diagnostics",
+          "question": "OMH はどんな問題を自分で検出できますか？",
+          "answer_html": "<p><code>omh doctor</code> でインストールとプラグインの状態を確認できます。正常と表示されても、個別の作業が完了したかどうかは別途確認が必要です。開発版では、運用担当者がサンプルデータを使って<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">隔離環境での自己診断</a>を実行でき、必要に応じてローカルの異常の兆候も調べられます。OMH v5.0.7 にこの追加機能はありません。</p>"
+        },
+        {
+          "id": "safe-report",
+          "question": "診断結果を共有する前に何を削除すればよいですか？",
+          "answer_html": "<p><code>omh doctor</code> の出力から関連する行だけを抜き出し、API キー、トークン、個人用パス、非公開のメッセージを削除します。たとえば設定ファイルのパスは <code>/Users/[name]/.hermes/config.yaml</code> のようにユーザー名を伏せてください。OS、Python のバージョン、再現手順を添えます。<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/SUPPORT.md\">報告時のチェックリスト</a>もご確認ください。</p>"
+        },
+        {
+          "id": "help",
+          "question": "質問や不具合の報告はどこでできますか？",
+          "answer_html": "<p>使い方の質問やアイデアの相談は<a href=\"https://discord.gg/SuwJxE84j\">コミュニティの Discord</a> へどうぞ。再現できる不具合、機能提案、文書の誤りは <a href=\"https://github.com/rlaope/oh-my-hermes/issues/new/choose\">GitHub の報告フォーム</a>からお知らせください。診断結果を添える前に機密情報と個人用パスを削除してください。セキュリティ上の脆弱性は<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md\">非公開の報告手順</a>に沿ってご連絡ください。</p>"
         }
       ],
-      "main_html": "pages/faq/main.html"
+      "main_html": "pages/faq/main.html",
+      "labels": {
+        "topics": [
+          "はじめに",
+          "インストールと更新",
+          "モデルと料金",
+          "作業の再開と復旧",
+          "プライバシーとサポート"
+        ],
+        "shortcuts": [
+          "設定を確認",
+          "更新する",
+          "作業を再開",
+          "問い合わせる"
+        ],
+        "nav": "質問を探す",
+        "quick": "クイックリンク"
+      }
     },
     "/docs/memory/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/memory/index.html": "79422b728758869ea4d8fa00ae0b309427bb5b70abfbe0d04c5fc49fde202ce9"
+        "site/docs/memory/index.html": "9a8f254078aeaf9e0ec0186fc014af11e80e532a96b1c62c608cd2c90164e5c6"
       },
       "metadata": {
         "title": "OMH 長期プロジェクトメモリ｜Hermes Agent",
@@ -1043,7 +1145,7 @@
     "/docs/plugin/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/plugin/index.html": "3f5a7ad7275c7488d114408e8d4705941f94618bd82ae3323df89b5110f90964"
+        "site/docs/plugin/index.html": "954c8215d11d2f536265ce6a3bef6a7229629e4b09d77dc0a70e0d2540bf9434"
       },
       "metadata": {
         "title": "OMH プラグイン｜Hermes Agent への導入と互換性",
@@ -1067,7 +1169,7 @@
     "/docs/tui/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/tui/index.html": "7957fd34b7c40e74e4238fe859dfc25f520141edcc1db813ff221f02c85dc871"
+        "site/docs/tui/index.html": "0fec00865e9b8db9ac6f509824baa2724dc116cefaa37e11ca63c0cdb20ff707"
       },
       "metadata": {
         "title": "OMH ターミナル UI｜セッション・グラフ操作・復旧",

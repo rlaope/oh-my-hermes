@@ -190,6 +190,9 @@ h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-
 .g-step p{margin:0 0 24px;color:var(--ink-2);font-size:16.5px;font-weight:300;min-height:3.2em}
 .g-step .cmd{width:100%}
 .g-step .cmd > div{flex:1;padding:14px 16px;font-size:14px}
+.install-help{display:flex;flex-wrap:wrap;gap:8px 26px;margin:24px 0 0}
+.install-help a{color:var(--ink-2);font:500 14px/1.6 var(--sans);text-decoration:underline;text-decoration-color:var(--pink);text-underline-offset:4px;padding:4px 0}
+.install-help a:is(:hover,:focus-visible){color:var(--pink)}
 details.g-det{margin-top:28px;border:1px solid var(--line);border-radius:18px;padding:0 26px;background:rgba(17,14,24,.5)}
 details.g-det summary{cursor:pointer;list-style:none;padding:22px 0;font:500 16px var(--sans);color:var(--ink-2)}
 details.g-det summary::-webkit-details-marker{display:none}
@@ -506,6 +509,11 @@ kbd{margin:0 2px}
     <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.install.s2.t">接入 Hermes</h3><p data-i18n="guide.install.s2.d">安装技能，并把 OMH 注册到 Hermes。</p><div class="cmd"><div><span class="p">$</span><code>omh setup</code></div><button class="copy" type="button" data-copy-text="omh setup" data-i18n="hero.copy">复制</button></div></div>
     <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.install.s3.t">选择模型</h3><p data-i18n="guide.install.s3.d">打开选择器，每个类别一行，用方向键切换模型和推理强度。</p><div class="cmd"><div><span class="p">$</span><code>omh model</code></div><button class="copy" type="button" data-copy-text="omh model" data-i18n="hero.copy">复制</button></div></div>
   </div>
+  <p class="install-help">
+    <a href="/zh/faq/#first-task" data-locale-fixed="">第一次使用时，可以请 Hermes 做什么？</a>
+    <a href="/zh/faq/#setup-check" data-locale-fixed="">为什么 Hermes 找不到 OMH？</a>
+    <a href="/zh/faq/#model-usage" data-locale-fixed="">为什么会显示其他模型？</a>
+  </p>
   <details class="g-det rv">
     <summary data-i18n="guide.install.more">Windows，或一次装好 Hermes、OMH 和桌面应用</summary>
     <div class="g-det__body">

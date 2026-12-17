@@ -302,6 +302,9 @@ h2 .dim{color:#7f788d}
 .mini .p{color:var(--pink);margin-right:10px}
 .mini .copy{border:0;padding:0 12px;height:100%;border-radius:999px}
 .step p{color:var(--ink-3);font-size:14.5px;margin:14px 0 0}
+.install-help{display:flex;flex-wrap:wrap;gap:8px 26px;margin:24px 0 0}
+.install-help a{color:var(--ink-2);font:500 14px/1.6 var(--sans);text-decoration:underline;text-decoration-color:var(--pink);text-underline-offset:4px;padding:4px 0}
+.install-help a:is(:hover,:focus-visible){color:var(--pink)}
 details.agent{margin-top:44px;border-top:1px solid var(--line);padding-top:18px;color:var(--ink-2)}
 details.agent summary{cursor:pointer;font:500 13px var(--mono);list-style:none}
 details.agent summary::before{content:"▸";display:inline-block;margin-right:8px;transition:transform var(--fast) var(--ease)}
@@ -1043,6 +1046,10 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
     <div class="step"><span class="caps">手順 02</span><h3 data-i18n="install.step2">セットアップ</h3><div class="mini"><span><span class="p">$</span><code id="cmd-setup">omh setup</code></span><button class="copy" data-copy-text="omh setup">コピー</button></div><p data-i18n="install.step2.note">上のどの方法でインストールしても、次にこれを実行します。</p></div>
     <div class="step"><span class="caps">手順 03</span><h3 data-i18n="install.doctor.title">確認とトラブルシューティング</h3><div class="mini"><span><span class="p">$</span><code id="cmd-doctor">omh doctor</code></span><button class="copy" data-copy-text="omh doctor">コピー</button></div><p data-i18n-html="install.doctor.note">後から更新するには <code>omh update</code> を使います。コマンドを管理するインストーラーでアップグレードした後、管理対象スキル、プラグインバンドル、Hermes への登録を更新します。</p></div>
   </div>
+  <p class="install-help">
+    <a href="/ja/faq/#setup-check" data-locale-fixed="">Hermes で OMH が見つからない場合</a>
+    <a href="/ja/faq/#update-stale" data-locale-fixed="">更新が反映されない場合</a>
+  </p>
   <details class="agent rv"><summary data-i18n="install.step3">または AI エージェントに貼り付け</summary>
 <pre><code id="cmd-agent">Install and fully configure Oh My Hermes from this repository:
 https://github.com/rlaope/oh-my-hermes

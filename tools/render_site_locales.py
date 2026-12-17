@@ -880,7 +880,10 @@ def validate_catalog(root, locale, cache):
     require(isinstance(catalog['pages'], dict) and catalog['pages'].keys() == set(PATHS), f'{locale}: expected exactly ten paths')
     for path, entry in catalog['pages'].items():
         mode = 'existing_i18n' if path in {'/', '/guide/'} else 'partial'
-        fields(entry, {'mode', 'source_files', 'metadata', 'faq', 'patches' if mode == 'existing_i18n' else 'main_html'}, {'runtime_strings'} if path == '/' else ())
+        required = {'mode', 'source_files', 'metadata', 'faq', 'patches' if mode == 'existing_i18n' else 'main_html'}
+        if path == '/faq/':
+            required.add('labels')
+        fields(entry, required, {'runtime_strings'} if path == '/' else ())
         require(entry['mode'] == mode, f'{locale}{path}: wrong mode')
         files = {'site/' + english_rel(path)}
         if mode == 'existing_i18n':
@@ -912,9 +915,16 @@ def validate_catalog(root, locale, cache):
         require(len(meta['title']) <= 70 and 50 <= len(normalized(meta['description'])) <= 230, f'{locale}{path}: metadata snippet length')
         require(isinstance(entry['faq'], list), f'{locale}{path}: faq must be array')
         for item in entry['faq']:
-            fields(item, {'question', 'answer_html'})
+            fields(item, {'id', 'question', 'answer_html'} if path == '/faq/' else {'question', 'answer_html'})
             require(isinstance(item['question'], str) and item['question'].strip() and '<' not in item['question'] and '>' not in item['question'], 'FAQ question must be text')
             safe_html(item['answer_html'], answer=True)
+        if path == '/faq/':
+            labels = entry['labels']
+            fields(labels, {'topics', 'shortcuts', 'nav', 'quick'})
+            for key, count in [('topics', 5), ('shortcuts', 4)]:
+                require(isinstance(labels[key], list) and len(labels[key]) == count, f'{locale}: invalid FAQ {key}')
+            require(all(isinstance(text, str) and text.strip() for text in
+                        [labels['nav'], labels['quick'], *labels['topics'], *labels['shortcuts']]), f'{locale}: empty FAQ label')
         if mode == 'partial':
             require(entry['main_html'] == 'pages/' + path.strip('/') + '/main.html', f'{locale}{path}: main_html path differs')
             checked_file(folder, entry['main_html'])
@@ -925,15 +935,48 @@ def faq_nodes(source, path):
     doc = Document(source)
     if path == '/faq/':
         nodes = doc.select('section.faq-page__item')
+        ids = [n.attrs.get('id') for n in nodes]
+        require(all(re.fullmatch('[a-z][a-z0-9-]*', key or '') for key in ids)
+                and len(set(ids)) == len(ids), 'FAQ missing or duplicate question ID')
         return doc, [(n, doc.one('#' + n.attrs['id'] + ' h2')) for n in nodes]
     sections = doc.select('#faq')
     return doc, [(n, n) for n in doc.select('#faq h3')] if sections else []
 
 
-def fill_faq(main, source, path, faq):
+def answer_contract(doc):
+    return {
+        "links": sorted(n.attrs.get('href', '') for n in doc.select('a')),
+        "commands": sorted(doc.text(n) for n in doc.select('code')),
+        "releases": sorted(re.findall(r'v[0-9]+[.][0-9]+[.][0-9]+', doc.text(doc.one('p')))),
+    }
+
+
+def keyed_faq(original, slots, faq):
+    """Bind translations by anchor. A missing entry must never shift later answers."""
+    ids = [item.get('id') for item in faq]
+    expected = [section.attrs['id'] for section, _ in slots]
+    require(all(isinstance(key, str) for key in ids) and len(set(ids)) == len(ids)
+            and set(ids) == set(expected), 'FAQ missing, duplicate or unknown translation ID')
+    by_id = dict(zip(ids, faq))
+    for (section, _), key in zip(slots, expected):
+        answer = safe_html(by_id[key]['answer_html'], answer=True)
+        require(answer.outer(answer.one('p')) == answer.source.strip(), f'FAQ {key}: expected one paragraph')
+        english = answer_contract(Document(original.outer(section)))
+        translated = answer_contract(answer)
+        for aspect in english:
+            require(english[aspect] == translated[aspect], f'FAQ {key}: {aspect} differ')
+    return [by_id[key] for key in expected]
+
+
+def fill_faq(main, source, path, faq, labels=None):
     original, slots = faq_nodes(source, path)
     require(len(slots) == len(faq), f'{path}: FAQ count expected {len(slots)}, observed {len(faq)}')
     require(main.count('<!-- locale:faq -->') == bool(faq), f'{path}: FAQ marker must occur exactly once iff FAQ exists')
+    if path == '/faq/':
+        from site_faq.navigation import navigation
+        require(main.count('<!-- locale:faq-nav -->') == 1, 'FAQ navigation marker required')
+        faq = keyed_faq(original, slots, faq)
+        main = main.replace('<!-- locale:faq-nav -->', navigation({f['id']: f['question'] for f in faq}, labels))
     fragments = []
     for (container, heading), item in zip(slots, faq):
         h = original.source[heading.start:heading.inner] + escape(item['question']) + original.source[heading.end_inner:heading.end]
@@ -942,15 +985,7 @@ def fill_faq(main, source, path, faq):
         else:
             value = h + item['answer_html']
         fragments.append(value)
-    result = main.replace('<!-- locale:faq -->', '\n'.join(fragments))
-    if path == '/faq/':
-        doc, changes = Document(result), []
-        for (container, _), item in zip(slots, faq):
-            for link in doc.select('a'):
-                if link.attrs.get('href') == '#' + container.attrs['id']:
-                    changes.append((link.inner, link.end_inner, escape(item['question'])))
-        result = edits(result, changes)
-    return result
+    return main.replace('<!-- locale:faq -->', '\n'.join(fragments))
 
 
 def partial_main(root, locale, path, entry, source):
@@ -963,7 +998,7 @@ def partial_main(root, locale, path, entry, source):
     old = original.one('main')
     for key in ['id', 'class', 'tabindex']:
         require(old.attrs.get(key) == node.attrs.get(key), f'{locale}{path}: main {key} changed')
-    main = fill_faq(main, source, path, entry['faq'])
+    main = fill_faq(main, source, path, entry['faq'], entry.get('labels'))
     doc = Document(main)
     expected_ids = {n.attrs['id'] for n in original.nodes if old.start <= n.start < old.end and 'id' in n.attrs}
     observed_ids = [n.attrs['id'] for n in doc.nodes if 'id' in n.attrs]
@@ -1163,7 +1198,14 @@ def set_head(source, path, locale, entry, common):
         changes.append((start, end, ''))
     data = localize_jsonld(blocks, meta['jsonld_strings'], locale, path)
     if entry['faq']:
-        data.append({'@context': 'https://schema.org', '@type': 'FAQPage', 'inLanguage': LOCALES[locale][0], 'url': canonical, 'mainEntity': [{'@type': 'Question', 'name': f['question'], 'acceptedAnswer': {'@type': 'Answer', 'text': plain(normalize_links(f['answer_html'], path, locale, common['english_fallback_label']))}} for f in entry['faq']]})
+        entities = []
+        for (section, _), (question, answer) in zip(faq_nodes(source, path)[1], visible_faq(doc, path), strict=True):
+            entity = {'@type': 'Question', 'name': question, 'acceptedAnswer': {'@type': 'Answer', 'text': answer}}
+            if path == '/faq/':
+                entity['url'] = canonical + '#' + section.attrs['id']
+            entities.append(entity)
+        data.append({'@context': 'https://schema.org', '@type': 'FAQPage', 'inLanguage': LOCALES[locale][0],
+                     'url': canonical, 'mainEntity': entities})
     if path != '/':
         crumbs = [{'name': common['home_label'], 'url': localized_path(locale, '/')}, {'name': meta['breadcrumb_name'], 'url': localized_path(locale, path)}]
         data.append({'@context': 'https://schema.org', '@type': 'BreadcrumbList', 'itemListElement': [{'@type': 'ListItem', 'position': i + 1, 'name': c['name'], 'item': ORIGIN + c['url']} for i, c in enumerate(crumbs)]})
@@ -1419,16 +1461,23 @@ def verify_outputs(site, output):
             for script in doc.select('script'):
                 if script.attrs.get('type') == 'application/ld+json':
                     nodes.extend(jsonld_nodes(read_json(doc.contents(script))))
+            if locale != 'en' or path == '/faq/':
+                visible = visible_faq(doc, path)
+                faqs = [n for n in nodes if n.get('@type') == 'FAQPage']
+                require(len(faqs) == bool(visible), f'{rel}: FAQ block count mismatch')
+                if visible:
+                    entities = faqs[0]['mainEntity']
+                    require([(q['name'], q['acceptedAnswer']['text']) for q in entities] == visible,
+                            f'{rel}: visible FAQ and JSON-LD differ')
+                if path == '/faq/':
+                    require(visible, f'{rel}: missing FAQ answers')
+                    sections = doc.select('section.faq-page__item')
+                    require([q.get('url') for q in entities] == [canonical + '#' + s.attrs['id'] for s in sections],
+                            f'{rel}: FAQ source URLs differ')
             if locale != 'en':
                 require(doc.text(doc.one('h1')), f'{rel}: empty h1')
                 og = [n.attrs.get('content') for n in doc.select('meta') if n.attrs.get('property') == 'og:locale']
                 require(og == [LOCALES[locale][1]], f'{rel}: og:locale mismatch')
-                faqs = [n for n in nodes if n.get('@type') == 'FAQPage']
-                visible = visible_faq(doc, path)
-                require(len(faqs) == bool(visible), f'{rel}: FAQ block count mismatch')
-                if visible:
-                    structured = [(n['name'], n['acceptedAnswer']['text']) for n in faqs[0]['mainEntity']]
-                    require(structured == visible, f'{rel}: visible FAQ and JSON-LD differ')
                 crumbs = [n for n in nodes if n.get('@type') == 'BreadcrumbList']
                 require(len(crumbs) == (path != '/'), f'{rel}: breadcrumb block count')
                 if path != '/':
@@ -1486,6 +1535,18 @@ def verify_build(site):
     require(len(full.encode('utf-8')) < 400_000, 'root llms-full size budget')
     for path in paths:
         require(f']({ORIGIN}{path})' in llms, f'llms missing URL: {path}')
+    for locale in LOCALES:
+        prefix = '' if locale == 'en' else locale + '/'
+        faq = Document(output[prefix + 'faq/index.html'])
+        corpus = full if locale == 'en' else checked_file(site, prefix + 'llms-full.txt').read_text(encoding='utf-8')
+        line = 'URL: ' + ORIGIN + '/' + prefix + 'faq/\n'
+        require(corpus.count(line) == 1, f'{locale}: missing or duplicate FAQ in full text')
+        page = corpus.split(line, 1)[1].split('\n---\n', 1)[0]
+        for item, (question, answer) in zip(faq.select('section.faq-page__item'), visible_faq(faq, '/faq/'), strict=True):
+            url = ORIGIN + '/' + prefix + 'faq/#' + item.attrs['id']
+            snippet = f'<{url}> ## {question} {answer}'
+            require(normalized(page).count(normalized(snippet)) == 1 and page.count(f'<{url}>') == 1,
+                    f'{locale}: missing or inconsistent FAQ text for {url}')
     for locale in ['ko', 'ja', 'zh']:
         text = checked_file(site, locale + '/llms.txt').read_text(encoding='utf-8')
         body = checked_file(site, locale + '/llms-full.txt').read_text(encoding='utf-8')

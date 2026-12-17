@@ -20,6 +20,13 @@
       if (link.hash === window.location.hash) link.setAttribute("aria-current", "location");
       else link.removeAttribute("aria-current");
     });
+    // Keep the current question in view without moving the answer pane.
+    const current = topics.querySelector("[aria-current]");
+    if (compact.matches || !current) return;
+    const item = current.getBoundingClientRect();
+    const bounds = toc.getBoundingClientRect();
+    if (item.top < bounds.top + 48) toc.scrollTop += item.top - bounds.top - 48;
+    else if (item.bottom > bounds.bottom - 48) toc.scrollTop += item.bottom - bounds.bottom + 48;
   }
   toggle.addEventListener("click", function () { expand(topics.hidden); });
   toc.addEventListener("click", function (event) {
@@ -32,7 +39,7 @@
     }
   });
   window.addEventListener("hashchange", active);
-  compact.addEventListener("change", resize);
+  compact.addEventListener("change", function () { resize(); active(); });
   resize();
   active();
 })();

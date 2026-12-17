@@ -3004,14 +3004,14 @@ a.reference-link:hover,
 }
 
 .faq-page__toc ul {
-  margin: 6px 0 26px;
+  margin: 6px 0 20px;
   padding: 0;
   list-style: none;
 }
 
 .faq-page__toc li a {
   display: block;
-  padding: 6px 0;
+  padding: 5px 0;
   font-size: 14px;
   line-height: 1.45;
   color: var(--muted);
@@ -3076,6 +3076,7 @@ a.reference-link:hover,
   .faq-page__toc button::after { content: "+"; }
   .faq-page__toc button[aria-expanded="true"]::after { content: "−"; }
   .faq-page__toc li a { padding: 10px 0; font-size: 16px; }
+  .faq-page__item { scroll-margin-top: 120px; }
   #faq-topics { padding: 22px 4px 0; }
 }
 
