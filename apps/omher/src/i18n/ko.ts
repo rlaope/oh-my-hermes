@@ -2454,6 +2454,7 @@ export const ko: Record<Key, string> = {
   "hm.old": "Hermes 1.0.5 이상이 필요해요",
   "hm.missing": "이 컴퓨터에 Hermes가 없어요.",
   "hm.unread": "omher가 Hermes 머신 목록을 읽지 못했어요.",
+  "hm.conflict": "Hermes에서 이 이름에 해당하는 SSH 연결을 확인할 수 없어요. 이름, 사용자, 호스트, 포트를 확인해 주세요.",
   "hm.failed": "Hermes가 머신을 그대로 두었어요.",
   "peer.thisComputer": "이 컴퓨터를 가리키는 주소예요: {host}. 이 컴퓨터의 봇은 이미 목록에 있어서, 연결하면 두 번 보여요.",
   "peer.add": "컴퓨터 추가",

@@ -47,13 +47,17 @@ class FakeHermes:
             return 1, "Error: SSH target needs a host."
         if args[0] == "add":
             label = args[1]
-            self.machines.append({"id": label.lower(), "label": label, "target": f"ssh://{args[2]}", "agent_exec": True})
+            self.machines.append({"id": "new-1", "label": label, "target": f"ssh://{args[2]}",
+                                  "agent_exec": "--no-agent" not in args})
             return 0, ""
         if args[0] in ("allow", "deny"):
-            for m in self.machines:
-                if m["label"].lower() == args[1].lower():
-                    m["agent_exec"] = args[0] == "allow"
-                    return 0, ""
+            # Hermes 1.0.5 resolves an exact ID before trying a case-insensitive label.
+            found = next((m for m in self.machines if m["id"] == args[1]), None)
+            if found is None:
+                found = next((m for m in self.machines if m["label"].lower() == args[1].lower()), None)
+            if found:
+                found["agent_exec"] = args[0] == "allow"
+                return 0, ""
             return 1, f'Error: No saved machine matching "{args[1]}".'
         return 2, "unknown"
 
@@ -63,12 +67,12 @@ class Argv(unittest.TestCase):
         self.assertEqual(ob.machines_argv("/h", "help"), ["/h", "-p", "default", "machines", "--help"])
         self.assertEqual(ob.machines_argv("/h", "list"), ["/h", "-p", "default", "machines", "list", "--json"])
         self.assertEqual(ob.machines_argv("/h", "allow", "atlas"), ["/h", "-p", "default", "machines", "allow", "atlas"])
-        self.assertEqual(ob.machines_argv("/h", "deny", "Mac mini"), ["/h", "-p", "default", "machines", "deny", "Mac mini"])
+        self.assertEqual(ob.machines_argv("/h", "deny", "mac-mini"), ["/h", "-p", "default", "machines", "deny", "mac-mini"])
         self.assertEqual(ob.machines_argv("/h", "add", "atlas", "demo@atlas.example"),
-                         ["/h", "-p", "default", "machines", "add", "atlas", "demo@atlas.example", "--no-test"])
+                         ["/h", "-p", "default", "machines", "add", "atlas", "demo@atlas.example", "--no-agent", "--no-test"])
         self.assertEqual(ob.machines_argv("/h", "add", "atlas", "atlas", 2222, "/Users/me/.ssh/id_ed25519"),
                          ["/h", "-p", "default", "machines", "add", "atlas", "atlas:2222", "--key",
-                          "/Users/me/.ssh/id_ed25519", "--no-test"])
+                          "/Users/me/.ssh/id_ed25519", "--no-agent", "--no-test"])
 
     def test_refuses_other_verbs_and_bad_values(self):
         for verb in ("remove", "rm", "test", "check", "list --json", ""):
@@ -76,7 +80,10 @@ class Argv(unittest.TestCase):
                 ob.machines_argv("/h", verb, "atlas", "atlas")
         for label in ("", " atlas", "-x", "--help", "a\nb", "x" * 41, None, 7):
             with self.assertRaises(ValueError):
-                ob.machines_argv("/h", "allow", label)
+                ob.machines_argv("/h", "add", label, "atlas")
+        for mid in ("Mac mini", "-x", "x" * 81, None, 7):
+            with self.assertRaises(ValueError):
+                ob.machines_argv("/h", "allow", mid)
         for host in ("-oProxyCommand=x", "a b", "atlas;id", "user@", "$(id)", "h:22", ""):
             with self.assertRaises(ValueError):
                 ob.machines_argv("/h", "add", "atlas", host)
@@ -107,6 +114,11 @@ class Rows(unittest.TestCase):
         for out in ("", "Error: busy", '{"ok": false}', "{not json"):
             self.assertIsNone(ob.machines_rows(out))
 
+    def test_incomplete_or_malformed_lists_cannot_establish_a_unique_match(self):
+        rows = [{"id": f"m{i}", "label": f"Machine {i}", "agent_exec": False} for i in range(ob.MACHINES_ROWS)]
+        self.assertIsNone(ob.machines_rows(listing(*rows)))  # plus the local row
+        self.assertIsNone(ob.machines_rows(listing({"id": "-bad", "label": "Atlas", "agent_exec": True})))
+
 
 class Ops(unittest.TestCase):
     def setUp(self):
@@ -134,7 +146,9 @@ class Ops(unittest.TestCase):
         self.assertTrue(out["on"])
         self.assertEqual(self.verbs(fake), ["add", "allow"])
         add = next(a for a in fake.argvs if a[4] == "add")
-        self.assertEqual(add, ["/h", "-p", "default", "machines", "add", "atlas", "demo@atlas:2222", "--no-test"])
+        self.assertEqual(add, ["/h", "-p", "default", "machines", "add", "atlas", "demo@atlas:2222", "--no-agent", "--no-test"])
+        self.assertEqual([a[4] for a in fake.argvs], ["--help", "list", "add", "list", "allow", "list"])
+        self.assertEqual(fake.argvs[-2][-1], "new-1")
 
     def test_on_for_a_known_machine_only_allows_and_off_denies(self):
         fake = FakeHermes()
@@ -144,7 +158,87 @@ class Ops(unittest.TestCase):
         out = self._with(fake, self.bridge.op_machines_set({"label": "atlas", "host": "atlas", "on": False}))
         self.assertEqual((out["outcome"], out["on"]), ("ok", False))
         self.assertEqual(self.verbs(fake), ["allow", "deny"])
-        self.assertEqual(fake.argvs[-2][-1], "Atlas")  # deny names the machine as Hermes keeps it
+        self.assertEqual(fake.argvs[-2][-1], "atlas")
+
+    def test_permission_changes_use_the_verified_id_even_if_another_id_matches_the_label(self):
+        fake = FakeHermes()
+        fake.machines = [{"id": "atlas", "label": "Other", "target": "ssh://production", "agent_exec": False},
+                         {"id": "dev-1", "label": "Atlas", "target": "ssh://Dev@STAGING", "agent_exec": False}]
+        for on in (True, False):
+            out = self._with(fake, self.bridge.op_machines_set({"label": "atlas", "host": "Dev@staging",
+                                                                 "port": 22, "on": on}))
+            self.assertEqual((out["outcome"], out["on"]), ("ok", on))
+            self.assertFalse(fake.machines[0]["agent_exec"])
+            self.assertEqual(fake.machines[1]["agent_exec"], on)
+            self.assertEqual(fake.argvs[-2][-1], "dev-1")
+
+    def test_a_label_alone_cannot_authorize_or_revoke_a_different_target(self):
+        for target in ("ssh://other", "ssh://dev@other", "ssh://dev@atlas:2222", "ssh://Dev@atlas", "ssh://atlas",
+                       "ssh://dev@atlas/", "ssh://dev@at\nlas", "", None):
+            for on in (True, False):
+                with self.subTest(target=target, on=on):
+                    fake = FakeHermes()
+                    fake.machines = [{"id": "m1", "label": "Atlas", "target": target, "agent_exec": not on}]
+                    with self.assertRaises(ob.BridgeError) as error:
+                        self._with(fake, self.bridge.op_machines_set({"label": "atlas", "host": "dev@atlas", "on": on}))
+                    self.assertEqual(error.exception.code, "machine_conflict")
+                    self.assertEqual(self.verbs(fake), [])
+
+    def test_ambiguous_entries_do_not_change_permissions(self):
+        for mid, label in (("m2", "ATLAS"), ("m1", "Other")):
+            with self.subTest(mid=mid):
+                fake = FakeHermes()
+                fake.machines = [{"id": "m1", "label": "Atlas", "target": "ssh://atlas:22", "agent_exec": False},
+                                 {"id": mid, "label": label, "target": "ssh://other", "agent_exec": False}]
+                with self.assertRaises(ob.BridgeError) as error:
+                    self._with(fake, self.bridge.op_machines_set({"label": "atlas", "host": "atlas", "on": True}))
+                self.assertEqual(error.exception.code, "machine_conflict")
+                self.assertEqual(self.verbs(fake), [])
+
+    def test_an_add_must_be_read_back_at_the_expected_destination_before_allow(self):
+        class DifferentTarget(FakeHermes):
+            def run(self, argv, home, timeout):
+                result = super().run(argv, home, timeout)
+                if argv[4] == "add":
+                    self.machines[0]["target"] = "ssh://other"
+                return result
+
+        fake = DifferentTarget()
+        with self.assertRaises(ob.BridgeError) as error:
+            self._with(fake, self.bridge.op_machines_set({"label": "atlas", "host": "atlas", "on": True}))
+        self.assertEqual(error.exception.code, "machine_conflict")
+        self.assertEqual(self.verbs(fake), ["add"])
+        self.assertFalse(fake.machines[0]["agent_exec"])
+
+    def test_an_unconfirmed_add_stays_disabled(self):
+        class Unreadable(FakeHermes):
+            def run(self, argv, home, timeout):
+                result = super().run(argv, home, timeout)
+                return (1, "unavailable") if self.machines and argv[4] == "list" else result
+
+        fake = Unreadable()
+        with self.assertRaises(ob.BridgeError) as error:
+            self._with(fake, self.bridge.op_machines_set({"label": "atlas", "host": "atlas", "on": True}))
+        self.assertEqual(error.exception.code, "cannot_tell")
+        self.assertEqual(self.verbs(fake), ["add"])
+        self.assertFalse(fake.machines[0]["agent_exec"])
+
+    def test_changed_identity_in_readback_is_not_success(self):
+        class Replaced(FakeHermes):
+            def run(self, argv, home, timeout):
+                result = super().run(argv, home, timeout)
+                if argv[4] in ("allow", "deny"):
+                    self.machines[0]["id"] = "changed"
+                return result
+
+        for on in (True, False):
+            with self.subTest(on=on):
+                fake = Replaced()
+                fake.machines = [{"id": "atlas", "label": "Atlas", "target": "ssh://atlas:22", "agent_exec": not on}]
+                with self.assertRaises(ob.BridgeError) as error:
+                    self._with(fake, self.bridge.op_machines_set({"label": "atlas", "host": "atlas", "on": on}))
+                self.assertEqual(error.exception.code, "machine_conflict")
+                self.assertFalse(self.bridge._machines_busy)
 
     def test_off_for_an_unknown_machine_runs_nothing(self):
         fake = FakeHermes()

@@ -2454,6 +2454,7 @@ export const ja: Record<Key, string> = {
   "hm.old": "Hermes 1.0.5 以降が必要です",
   "hm.missing": "このコンピューターに Hermes がありません。",
   "hm.unread": "omher は Hermes のマシン一覧を読めませんでした。",
+  "hm.conflict": "Hermes でこの名前の SSH 接続先を特定できません。名前、ユーザー、ホスト、ポートを確認してください。",
   "hm.failed": "Hermes はマシンを変更しませんでした。",
   "peer.thisComputer": "{host} はこのコンピュータです。ボットはすでに一覧にあるため、接続すると二重に表示されます。",
   "peer.add": "コンピュータを追加",

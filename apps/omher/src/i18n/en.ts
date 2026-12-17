@@ -2458,6 +2458,7 @@ export const en = {
   "hm.old": "Needs Hermes 1.0.5 or newer",
   "hm.missing": "Hermes is not on this computer.",
   "hm.unread": "omher could not read Hermes' machines.",
+  "hm.conflict": "Hermes cannot match this name to a single SSH destination. Check the name, user, host and port.",
   "hm.failed": "Hermes left the machine as it was.",
   "peer.thisComputer": "{host} is this computer. Its bots are already in your list, so connecting it shows them twice.",
   "peer.add": "Add a computer",

@@ -6162,8 +6162,8 @@ def run_hermes_computer(hermes: str, verb: str, bot: str, home: Path, timeout: f
 # Hermes 1.0.5 keeps the machines its agent may run tools on (`device="<id>"`) in its shared machine registry
 # at the Hermes root, changed and listed only through its own `hermes machines` command. omher never opens that
 # registry (nor the tokens file beside it): it reads the list through `hermes -p default machines list --json` and changes one SSH machine only
-# through `machines add <label> <[user@]host[:port]> [--key <path>] --no-test`, `machines allow <label>` and
-# `machines deny <label>`, each a fixed argv built here from a checked label, host, port and key path.
+# through `machines add <label> <[user@]host[:port]> [--key <path>] --no-agent --no-test`, `machines allow <id>` and
+# `machines deny <id>`. A new machine starts disabled until we can verify its destination and read back its ID.
 # `machines --help` failing means a Hermes older than 1.0.5: the page then shows the switch off with why.
 MACHINES_VERBS = ("help", "list", "add", "allow", "deny")
 MACHINES_TIMEOUT = {"help": 20.0, "list": 20.0, "add": 30.0, "allow": 20.0, "deny": 20.0}
@@ -6187,8 +6187,8 @@ def machines_key_ok(key) -> bool:
 def machines_argv(hermes: str, verb: str, label: str = "", host: str = "", port: int | None = None,
                   key: str = "") -> list[str]:
     """One of Hermes' own `machines` commands as a fixed argv, through the main profile (`-p default`: the registry
-    is the whole computer's, and without `-p` Hermes follows its sticky `active_profile`). Only the label, host, port
-    and key path vary, each checked here and each one argv element."""
+    is the whole computer's, and without `-p` Hermes follows its sticky `active_profile`). The positional name is a
+    label for add and a verified ID for allow and deny. Each checked value is one argv element."""
     if verb not in MACHINES_VERBS:
         raise ValueError(f"not a machines command omher runs: {verb!r}")
     base = [hermes, "-p", "default", "machines"]
@@ -6196,10 +6196,12 @@ def machines_argv(hermes: str, verb: str, label: str = "", host: str = "", port:
         return [*base, "--help"]
     if verb == "list":
         return [*base, "list", "--json"]
+    if verb in ("allow", "deny"):
+        if not isinstance(label, str) or not MACHINE_ID.fullmatch(label):
+            raise ValueError(f"not a machine ID: {label!r}")
+        return [*base, verb, label]
     if not machines_label_ok(label):
         raise ValueError(f"not a machine label: {label!r}")
-    if verb in ("allow", "deny"):
-        return [*base, verb, label]
     if not isinstance(host, str) or not PEER_HOST.fullmatch(host):
         raise ValueError(f"not a host: {host!r}")
     if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535):
@@ -6207,7 +6209,7 @@ def machines_argv(hermes: str, verb: str, label: str = "", host: str = "", port:
     if key and not machines_key_ok(key):
         raise ValueError("not a key path")
     target = host if port is None else f"{host}:{port}"
-    return [*base, "add", label, target, *(["--key", key] if key else []), "--no-test"]
+    return [*base, "add", label, target, *(["--key", key] if key else []), "--no-agent", "--no-test"]
 
 
 def run_hermes_machines(hermes: str, verb: str, home: Path, timeout: float, label: str = "", host: str = "",
@@ -6227,7 +6229,9 @@ def _machine_row(m) -> dict | None:
     label = "".join(c for c in label if ord(c) >= 32 and ord(c) != 127).strip()[:80]
     if not label:
         return None
-    target = "".join(c for c in target if ord(c) >= 32 and ord(c) != 127)[:300] if isinstance(target, str) else ""
+    # Never turn a malformed destination into a match by stripping characters or truncating it.
+    if not isinstance(target, str) or not target.isprintable() or len(target) > 300:
+        target = ""
     return {"id": mid, "label": label, "target": target, "agent_exec": m.get("agent_exec") is True}
 
 
@@ -6242,8 +6246,19 @@ def machines_rows(output: str) -> list[dict] | None:
             with contextlib.suppress(ValueError):
                 got, _ = decoder.raw_decode(text, at)
                 if isinstance(got, dict) and isinstance(got.get("machines"), list):
-                    rows = (_machine_row(m) for m in got["machines"][:MACHINES_ROWS])
-                    return [r for r in rows if r is not None]
+                    # A partial list could conceal a duplicate label or make an existing machine look absent.
+                    if len(got["machines"]) > MACHINES_ROWS:
+                        return None
+                    rows = []
+                    for m in got["machines"]:
+                        if not isinstance(m, dict):
+                            return None
+                        if m.get("kind") == "ssh":
+                            row = _machine_row(m)
+                            if row is None:
+                                return None
+                            rows.append(row)
+                    return rows
         nl = text.find("\n", at)
         if nl < 0:
             return None
@@ -6251,10 +6266,23 @@ def machines_rows(output: str) -> list[dict] | None:
     return None
 
 
-def machine_for(rows: list[dict], label: str) -> dict | None:
-    """The machine Hermes would resolve `label` to by name (its `label_key`: trimmed, lower case)."""
+def machine_for(rows: list[dict], label: str, host: str, port: int | None) -> dict | None:
+    """Resolve a unique label to this exact SSH destination. Hermes omits the default port in its list."""
     key = label.strip().lower()
-    return next((r for r in rows if r["label"].strip().lower() == key), None)
+    matches = [r for r in rows if r["label"].strip().lower() == key]
+    if not matches:
+        return None
+    row = matches[0]
+    if len(matches) != 1 or sum(r["id"] == row["id"] for r in rows) != 1:
+        raise BridgeError("machine_conflict", "More than one Hermes machine matches this name or ID.")
+    scheme, _, target = row["target"].partition("://")
+    address, colon, saved_port = target.partition(":")
+    saved_user, _, saved_host = address.rpartition("@")
+    user, _, hostname = host.rpartition("@")
+    if (scheme != "ssh" or not PEER_HOST.fullmatch(address) or saved_user != user
+            or saved_host.lower() != hostname.lower() or (saved_port if colon else "22") != str(port or 22)):
+        raise BridgeError("machine_conflict", "This name in Hermes does not match the selected SSH destination.")
+    return row
 
 
 def _json_payload(output: str) -> dict | None:
@@ -21486,25 +21514,29 @@ class Bridge:
                                   else "omher could not read Hermes' machines, so it changes nothing.")
             if before["why"]:
                 raise BridgeError("cannot_tell", "omher could not read Hermes' machines, so it changes nothing.")
-            had = machine_for(before["machines"], label)
-            steps: list[tuple[str, dict]] = []
-            if on and had is None:
-                steps.append(("add", {"label": label, "host": host, "port": port, "key": key or ""}))
-            if on:
-                steps.append(("allow", {"label": label}))
-            elif had is not None:
-                steps.append(("deny", {"label": had["label"]}))
+            had = machine_for(before["machines"], label, host, port)
+            after = before
             code, out, verb = 0, "", ""
-            for verb, kw in steps:
-                code, out = await self._machines_run(hermes, verb, **kw)
-                if code != 0:
-                    break
-            after = await self._machines_read(hermes)
+            if on and had is None:
+                verb = "add"
+                code, out = await self._machines_run(hermes, verb, label=label, host=host, port=port, key=key or "")
+                after = await self._machines_read(hermes)
+                if code == 0:
+                    had = machine_for(after["machines"], label, host, port)
+                    if had is None:
+                        raise BridgeError("cannot_tell", "Hermes did not confirm the new machine. Access stays off.")
+            if had is not None:
+                # Hermes resolves IDs before labels. A different machine's ID could equal this peer's display name.
+                verb = "allow" if on else "deny"
+                code, out = await self._machines_run(hermes, verb, label=had["id"])
+                after = await self._machines_read(hermes)
         finally:
             self._machines_busy = False
-        row = machine_for(after["machines"], label)
+        row = machine_for(after["machines"], label, host, port)
+        if had is not None and not after["why"] and (row is None or row["id"] != had["id"]):
+            raise BridgeError("machine_conflict", "The Hermes machine changed. Refresh the list to check its access.")
         state = bool(row and row["agent_exec"])
-        if state == on and not after["why"]:
+        if code == 0 and state == on and not after["why"]:
             return {"outcome": "ok", "on": state, **after}
         said = hermes_said(out)
         if code is None:

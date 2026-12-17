@@ -2454,6 +2454,7 @@ export const zh: Record<Key, string> = {
   "hm.old": "需要 Hermes 1.0.5 或更新版本",
   "hm.missing": "这台电脑上没有 Hermes。",
   "hm.unread": "omher 无法读取 Hermes 的机器列表。",
+  "hm.conflict": "Hermes 无法确定此名称对应的唯一 SSH 目标。请检查名称、用户名、主机和端口。",
   "hm.failed": "Hermes 未更改这台机器。",
   "peer.thisComputer": "{host} 就是这台电脑。它的机器人已在列表中，连接后会显示两次。",
   "peer.add": "添加电脑",

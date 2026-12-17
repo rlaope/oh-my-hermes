@@ -9,10 +9,22 @@ import { useStore } from "../state/store";
 import type { HermesMachine, HermesMachines } from "../lib/protocol";
 import type { PeerStatus } from "./host";
 
-/** The machine Hermes would resolve this label to (its `label_key`: trimmed, lower case). */
-export function machineFor(list: HermesMachine[], label: string): HermesMachine | undefined {
-  const key = label.trim().toLowerCase();
-  return list.find((m) => m.label.trim().toLowerCase() === key);
+/** An absent label can be registered. A conflicting one must never show another computer's permission. */
+export function machineFor(list: HermesMachine[], peer: Pick<PeerStatus, "label" | "host" | "port">): HermesMachine | "conflict" | undefined {
+  const key = peer.label.trim().toLowerCase();
+  const matches = list.filter((m) => m.label.trim().toLowerCase() === key);
+  if (!matches.length) return undefined;
+  const row = matches[0];
+  if (matches.length !== 1 || list.filter((m) => m.id === row.id).length !== 1) return "conflict";
+
+  // Hermes omits port 22. Only the hostname is case-insensitive, never the SSH account.
+  const start = peer.host.indexOf("@") + 1;
+  const prefix = `ssh://${peer.host.slice(0, start)}`;
+  if (!row.target?.startsWith(prefix)) return "conflict";
+  const endpoint = row.target.slice(prefix.length).toLowerCase();
+  const host = peer.host.slice(start).toLowerCase();
+  const port = peer.port ?? 22;
+  return endpoint === `${host}:${port}` || (port === 22 && endpoint === host) ? row : "conflict";
 }
 
 /** The one line under a switch that cannot be used, or "" when it can. */
@@ -34,7 +46,7 @@ export function setMachines(next: HermesMachines | null): void {
 }
 
 export function useHermesMachines(): { read: HermesMachines | null; reload: () => Promise<void> } {
-  const s = useStore();
+  const { machinesList } = useStore();
   const read = useSyncExternalStore(
     (f) => {
       subs.add(f);
@@ -44,15 +56,15 @@ export function useHermesMachines(): { read: HermesMachines | null; reload: () =
   );
   const reload = useCallback(async () => {
     if (loading) return loading;
-    loading = s
-      .machinesList()
+    setMachines(null);
+    loading = machinesList()
       .then((r) => setMachines(r))
       .catch(() => setMachines({ supported: false, why: "unread", machines: [] }))
       .finally(() => {
         loading = null;
       });
     return loading;
-  }, [s]);
+  }, [machinesList]);
   return { read, reload };
 }
 
@@ -61,11 +73,14 @@ export function BotMachineSwitch({ peer }: { peer: PeerStatus }) {
   const { read, reload } = useHermesMachines();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [conflict, setConflict] = useState(false);
   useEffect(() => {
-    if (!current && !loading) void reload();
+    // Refresh permissions on entry, including after a failed read. All mounted rows share the request.
+    void reload();
   }, [reload]);
-  const why = machinesWhy(read);
-  const on = !!(read && machineFor(read.machines, peer.label)?.agent_exec);
+  const machine = read && machineFor(read.machines, peer);
+  const why = machinesWhy(read) || (conflict || machine === "conflict" ? t("hm.conflict") : "");
+  const on = !why && machine !== "conflict" && machine?.agent_exec === true;
   const flip = async (want: boolean) => {
     setBusy(true);
     setErr("");
@@ -74,7 +89,12 @@ export function BotMachineSwitch({ peer }: { peer: PeerStatus }) {
       setMachines({ supported: out.supported, why: out.why, machines: out.machines });
       if (out.outcome !== "ok") setErr(out.line || t("hm.failed"));
     } catch (e) {
-      setErr(String((e as { message?: string })?.message ?? e));
+      if ((e as { code?: string })?.code === "machine_conflict") {
+        setConflict(true);
+        await reload();
+      } else {
+        setErr(String((e as { message?: string })?.message ?? e));
+      }
     } finally {
       setBusy(false);
     }

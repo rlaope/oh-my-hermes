@@ -47,6 +47,9 @@ RULES = (
     "omher never opens Hermes' machine registry or the tokens file beside it,",
     "When `machines --help` fails (a Hermes before 1.0.5) the switch is off and disabled with \"Needs Hermes 1.0.5 or"
     " newer\", and nothing changes.",
+    "An ambiguous label or a different destination blocks the change.",
+    "Only the verified machine ID goes to `hermes -p default machines allow <id>` or"
+    " `hermes -p default machines deny <id>`.",
     "omher never runs `machines remove` or `machines test`, never opens an SSH connection for this, and never forwards"
     " these ops to a peer or a server.",
     # rule 11: terminal agents' permission and choice dialogs in Needs you, read off omher's own terminal buffer
@@ -7794,7 +7797,7 @@ class RouteAssignThroughHermesOwnConfig(unittest.TestCase):
 
 class HermesNamedMachinesIsRule105(unittest.TestCase):
     """Rule 105: the bots' switch on a Remote machines row reads Hermes' own `machines list --json` (after one
-    `machines --help`) and changes one SSH machine only through `machines add ... --no-test`, `allow` and `deny`, fixed
+    `machines --help`) and changes one SSH machine only through `machines add ... --no-agent --no-test`, `allow` and `deny`, fixed
     argvs from checked fields through rule 41's runner; never the registry file, never `remove`/`test`, never a peer."""
 
     @classmethod
@@ -7820,10 +7823,11 @@ class HermesNamedMachinesIsRule105(unittest.TestCase):
         body = self._body("machines_argv")
         for needle in ("if verb not in MACHINES_VERBS:", "base = [hermes, '-p', 'default', 'machines']",
                        "return [*base, '--help']", "return [*base, 'list', '--json']", "if not machines_label_ok(label):",
-                       "return [*base, verb, label]", "PEER_HOST.fullmatch(host)", "if key and (not machines_key_ok(key)):",
-                       "return [*base, 'add', label, target, *(['--key', key] if key else []), '--no-test']"):
+                       "MACHINE_ID.fullmatch(label)", "return [*base, verb, label]",
+                       "PEER_HOST.fullmatch(host)", "if key and (not machines_key_ok(key)):",
+                       "return [*base, 'add', label, target, *(['--key', key] if key else []), '--no-agent', '--no-test']"):
             self.assertIn(needle, body)
-        for bad in ("remove", "rm", "test", "check", "--no-agent", "--hermes-path", "--remote-profile"):
+        for bad in ("remove", "rm", "test", "check", "--hermes-path", "--remote-profile"):
             self.assertNotIn(f"'{bad}'", body, bad)
         lists = {n for n, f in self.fns.items() for lst in ast.walk(f) if isinstance(lst, ast.List)
                  and any(isinstance(c, ast.Constant) and c.value == "machines" for c in lst.elts)}
@@ -7845,7 +7849,10 @@ class HermesNamedMachinesIsRule105(unittest.TestCase):
         self.assertIn("after = await self._machines_read(hermes)", body)
         self.assertIn("state = bool(row and row['agent_exec'])", body)  # the switch shows Hermes' list, not the exit code
         self.assertIn("if on and had is None:", body)
-        self.assertIn("elif had is not None:", body)
+        self.assertIn("if had is not None:", body)
+        self.assertIn("machine_for(before['machines'], label, host, port)", body)
+        self.assertIn("machine_for(after['machines'], label, host, port)", body)
+        self.assertIn("had['id']", body)
         read = self._body("_machines_read")
         self.assertLess(read.index("'help'"), read.index("'list'"))
         self.assertIn("'why': 'old'", read)

@@ -73,6 +73,36 @@ test("the switch registers the computer with Hermes, then denies it, showing Her
   expect((await mock("machines.list")).result.machines[0].agent_exec).toBe(false);
 });
 
+test("a permission on another SSH destination with the same name never lights this switch", async ({ page }) => {
+  await mock("mock.machines", {
+    machines: [{ id: "different", label: "Atlas", target: "ssh://demo@other.example:2222", agent_exec: true }],
+    old: false,
+  });
+  const row = await openWithAtlas(page);
+  const sw = row.getByTestId("remote-bots-toggle-atlas");
+  await expect(row.getByTestId("remote-bots-line-atlas")).toContainText("Check the name, user, host and port");
+  await expect(sw).toBeDisabled();
+  await expect(sw).toHaveAttribute("aria-checked", "false");
+  expect((await calls()).some((c) => c.op === "machines.set")).toBe(false);
+});
+
+test("returning to General retries an unavailable machine list", async ({ page }) => {
+  await mock("mock.machines", { machines: [], old: true });
+  const row = await openWithAtlas(page);
+  const sw = row.getByTestId("remote-bots-toggle-atlas");
+  await expect(row.getByTestId("remote-bots-line-atlas")).toHaveText("Needs Hermes 1.0.5 or newer");
+  await page.getByTestId("settings-nav-agents").click();
+  await expect(row).toHaveCount(0);
+  await mock("mock.machines", {
+    machines: [{ id: "atlas", label: "atlas", target: "ssh://demo@atlas.example:2222", agent_exec: true }],
+    old: false,
+  });
+  await page.getByTestId("settings-nav-general").click();
+  await expect(sw).toBeEnabled();
+  await expect(sw).toHaveAttribute("aria-checked", "true");
+  expect((await calls()).some((c) => c.op === "machines.set")).toBe(false);
+});
+
 test("a switch Hermes refuses stays as Hermes left it and shows Hermes' words", async ({ page }) => {
   await mock("mock.machines", { machines: [], old: false, next: { line: "Error: SSH target needs a host." } });
   const row = await openWithAtlas(page);
