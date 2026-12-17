@@ -54,9 +54,20 @@ def _command_ids(tokens: list[str], context: RuleContext) -> set[FindingId]:
                 ids.add("destructive_git")
             targets: list[str] = []
             if operation == "push" and not any(a in ("--dry-run", "-n") for a in rest):
-                positional = [a for a in rest if not a.startswith("-")]
+                positional: list[str] = []
+                skip_value = False
+                for a in rest:
+                    if skip_value:
+                        skip_value = False
+                    elif a in ("-o", "--push-option", "--repo", "--receive-pack", "--exec"):
+                        skip_value = True
+                    elif not a.startswith("-"):
+                        positional.append(a)
                 # First positional is the remote. Refs after it name destinations.
                 targets = [a.lstrip("+").split(":")[-1].removeprefix("refs/heads/") for a in positional[1:]]
+                # HEAD and @ push the current branch under its own name.
+                targets = [context.current_branch if t in ("HEAD", "@") and context.current_branch else t
+                           for t in targets]
                 if len(positional) <= 1 and context.current_branch:
                     targets.append(context.current_branch)
                 if "--all" in rest or "--mirror" in rest:
