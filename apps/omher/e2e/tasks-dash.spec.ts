@@ -346,3 +346,80 @@ test("GitHub's rate limit says try again soon and keeps the other repositories; 
   await expect.poll(() => prOrder(page)).toEqual([`dash-pr-${WEB}#205`, `dash-pr-${WEB}#209`, `dash-pr-${WEB}#212`]);
   await shot(page, "tasks-dash-light");
 });
+
+test("PR filter tabs support roving tabindex and Left/Right arrow-key navigation", async ({ page }) => {
+  await setup(page);
+  await openDash(page);
+  await expect.poll(() => prOrder(page)).toHaveLength(4);
+  await expect(page.getByTestId("dash-open-count")).toContainText("4 Open");
+
+  const allTab = page.getByTestId("dash-tab-all");
+  const askedTab = page.getByTestId("dash-tab-asked");
+
+  // Initial roving tabindex and aria-selected state
+  await expect(allTab).toHaveAttribute("tabindex", "0");
+  await expect(allTab).toHaveAttribute("aria-selected", "true");
+  await expect(allTab).toContainText("4");
+  await expect(askedTab).toHaveAttribute("tabindex", "-1");
+  await expect(askedTab).toHaveAttribute("aria-selected", "false");
+  await expect(askedTab).toContainText("2");
+
+  // Tab leaves the tablist; Shift+Tab returns directly to the active tab
+  await allTab.focus();
+  await expect(allTab).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(allTab).not.toBeFocused();
+  await expect(askedTab).not.toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(allTab).toBeFocused();
+
+  // ArrowRight moves focus and selection to Review requested
+  await page.keyboard.press("ArrowRight");
+  await expect(askedTab).toBeFocused();
+  await expect(askedTab).toHaveAttribute("aria-selected", "true");
+  await expect(askedTab).toHaveAttribute("tabindex", "0");
+  await expect(allTab).toHaveAttribute("aria-selected", "false");
+  await expect(allTab).toHaveAttribute("tabindex", "-1");
+  await expect.poll(() => prOrder(page)).toEqual([`dash-pr-${API}#48`, `dash-pr-${WEB}#209`]);
+  await expect(page.getByTestId("dash-open-count")).toContainText("2 Open");
+  await expect(allTab).toContainText("4");
+  await expect(askedTab).toContainText("2");
+
+  // Tab from askedTab skips allTab; Shift+Tab returns directly to askedTab
+  await page.keyboard.press("Tab");
+  await expect(allTab).not.toBeFocused();
+  await expect(askedTab).not.toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(askedTab).toBeFocused();
+
+  // ArrowRight wraps from last tab back to first tab
+  await page.keyboard.press("ArrowRight");
+  await expect(allTab).toBeFocused();
+  await expect(allTab).toHaveAttribute("aria-selected", "true");
+  await expect(allTab).toHaveAttribute("tabindex", "0");
+  await expect(askedTab).toHaveAttribute("aria-selected", "false");
+  await expect(askedTab).toHaveAttribute("tabindex", "-1");
+  await expect(page.getByTestId("dash-open-count")).toContainText("4 Open");
+  await expect.poll(() => prOrder(page)).toHaveLength(4);
+
+  // ArrowLeft wraps from first tab to last tab
+  await page.keyboard.press("ArrowLeft");
+  await expect(askedTab).toBeFocused();
+  await expect(askedTab).toHaveAttribute("aria-selected", "true");
+  await expect(askedTab).toHaveAttribute("tabindex", "0");
+  await expect(allTab).toHaveAttribute("aria-selected", "false");
+  await expect(allTab).toHaveAttribute("tabindex", "-1");
+  await expect(page.getByTestId("dash-open-count")).toContainText("2 Open");
+  await expect.poll(() => prOrder(page)).toEqual([`dash-pr-${API}#48`, `dash-pr-${WEB}#209`]);
+
+  // Mouse click on All tab still works and preserves counts
+  await allTab.click();
+  await expect(allTab).toHaveAttribute("aria-selected", "true");
+  await expect(allTab).toHaveAttribute("tabindex", "0");
+  await expect(askedTab).toHaveAttribute("aria-selected", "false");
+  await expect(askedTab).toHaveAttribute("tabindex", "-1");
+  await expect(page.getByTestId("dash-open-count")).toContainText("4 Open");
+  await expect.poll(() => prOrder(page)).toHaveLength(4);
+  await expect(allTab).toContainText("4");
+  await expect(askedTab).toContainText("2");
+});

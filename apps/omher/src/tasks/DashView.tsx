@@ -4,7 +4,7 @@
 // and "내 리뷰 요청"; right, the recent Actions runs above the latest Releases (with the commits the default branch has
 // since). A pull request opens the same read-only drawer as the rest of Tasks (Start in thread, Open terminal here,
 // Open in browser); a run or a release opens in the browser. Read-only (BOUNDARY rule 51).
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useStore } from "../state/store";
 import { t, type Key } from "../i18n";
 import { IconButton, PrIcon, Spinner } from "../ui";
@@ -63,6 +63,7 @@ export function DashView() {
   const folders = useKnownFolders();
   const [sel, setSel] = useState<MeItem | null>(null);
   const [text, setText] = useState("");
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const hasAccount = tk.accounts.some((a) => a.host === "github.com");
   const pinsKey = tk.pins.join(",");
 
@@ -110,6 +111,15 @@ export function DashView() {
     if (ok && pinRepo(text.trim())) setText("");
   };
   const allPrs = prsOf(dash.repos, tk.pins).length;
+  const activeTab = DASH_TABS.includes(tk.dashTab) ? tk.dashTab : DASH_TABS[0];
+  const onTabKeyDown = (idx: number, e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const nextIdx = (idx + (e.key === "ArrowRight" ? 1 : -1) + DASH_TABS.length) % DASH_TABS.length;
+    setDashTab(DASH_TABS[nextIdx]);
+    tabRefs.current[nextIdx]?.focus();
+  };
 
   return (
     <div className="tk-dash" data-testid="dash-view">
@@ -193,8 +203,21 @@ export function DashView() {
         {/* centre: the open pull requests */}
         <section className="tk-dash-col tk-dash-prs" aria-label={t("tasks.prs")} data-testid="dash-prs">
           <div className="tk-dash-tabs" role="tablist">
-            {DASH_TABS.map((tab) => (
-              <button key={tab} type="button" role="tab" aria-selected={tk.dashTab === tab} className={tk.dashTab === tab ? "on" : undefined} onClick={() => setDashTab(tab)} data-testid={`dash-tab-${tab}`}>
+            {DASH_TABS.map((tab, idx) => (
+              <button
+                key={tab}
+                ref={(el) => {
+                  tabRefs.current[idx] = el;
+                }}
+                type="button"
+                role="tab"
+                aria-selected={tk.dashTab === tab}
+                tabIndex={activeTab === tab ? 0 : -1}
+                className={tk.dashTab === tab ? "on" : undefined}
+                onClick={() => setDashTab(tab)}
+                onKeyDown={(e) => onTabKeyDown(idx, e)}
+                data-testid={`dash-tab-${tab}`}
+              >
                 {tab === "all" ? t("tasks.gh.tab.all") : t("tasks.gh.tab.asked")}
                 <span className="tk-dash-count">{counts[tab]}</span>
               </button>
