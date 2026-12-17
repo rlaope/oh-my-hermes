@@ -122,6 +122,7 @@ h1 code{white-space:nowrap;font:500 .86em var(--mono);color:var(--ink);backgroun
 .inst__tabs button{all:unset;cursor:pointer;padding:0 0 12px;color:var(--ink-3);transition:color var(--fast)}
 .inst__tabs button:hover{color:var(--ink-2)}
 .inst__tabs button[aria-selected=true]{color:var(--ink)}
+.inst__tabs button:focus-visible{outline:2px solid var(--pink);outline-offset:3px;border-radius:999px}
 .inst__ind{position:absolute;bottom:-1px;height:2px;background:var(--pink);box-shadow:0 0 10px var(--pink);transition:left var(--slow) var(--spring),width var(--slow) var(--spring)}
 .inst__os{margin-left:auto;padding-bottom:12px;color:var(--ink-4)}
 .inst__box{display:flex;align-items:stretch;border:1px solid var(--line-2);border-top:0;border-radius:0 0 12px 12px;background:rgba(17,14,24,.78);backdrop-filter:blur(6px)}
@@ -827,11 +828,11 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
     <h1 id="h1" data-tw='[["The ultrawork agent with ",""],["AI coworkers","spec"],[" wired into you.",""]]'>The ultrawork agent with <span class="spec">AI coworkers</span> wired into you.</h1>
     <div class="inst" data-inst>
       <div class="inst__tabs caps" role="tablist">
-        <button role="tab" aria-selected="true" data-k="curl">curl</button>
-        <button role="tab" aria-selected="false" data-k="brew">brew</button>
-        <button role="tab" aria-selected="false" data-k="bun">bun</button>
-        <button role="tab" aria-selected="false" data-k="npm">npm</button>
-        <button role="tab" aria-selected="false" data-k="ps1">ps1</button>
+        <button role="tab" aria-selected="true" tabindex="0" data-k="curl">curl</button>
+        <button role="tab" aria-selected="false" tabindex="-1" data-k="brew">brew</button>
+        <button role="tab" aria-selected="false" tabindex="-1" data-k="bun">bun</button>
+        <button role="tab" aria-selected="false" tabindex="-1" data-k="npm">npm</button>
+        <button role="tab" aria-selected="false" tabindex="-1" data-k="ps1">ps1</button>
         <span class="inst__os" data-os>macOS · Linux</span>
         <span class="inst__ind" aria-hidden="true"></span>
       </div>
@@ -1121,11 +1122,11 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
   </div>
   <div class="inst rv" data-inst style="max-width:none">
     <div class="inst__tabs caps" role="tablist">
-      <button role="tab" aria-selected="true" data-k="curl">curl</button>
-      <button role="tab" aria-selected="false" data-k="brew">brew</button>
-      <button role="tab" aria-selected="false" data-k="bun">bun</button>
-      <button role="tab" aria-selected="false" data-k="npm">npm</button>
-      <button role="tab" aria-selected="false" data-k="ps1">ps1</button>
+      <button role="tab" aria-selected="true" tabindex="0" data-k="curl">curl</button>
+      <button role="tab" aria-selected="false" tabindex="-1" data-k="brew">brew</button>
+      <button role="tab" aria-selected="false" tabindex="-1" data-k="bun">bun</button>
+      <button role="tab" aria-selected="false" tabindex="-1" data-k="npm">npm</button>
+      <button role="tab" aria-selected="false" tabindex="-1" data-k="ps1">ps1</button>
       <span class="inst__os" data-os>macOS · Linux</span>
       <span class="inst__ind" aria-hidden="true"></span>
     </div>
@@ -1427,17 +1428,36 @@ function copy(txt, btn){
 $$('[data-inst]').forEach(box => {
   const tabs = $$('[role=tab]', box), ind = $('.inst__ind', box), cmd = $('[data-cmd]', box), codes = $$('code[data-k]', box);
   const shown = () => cmd || codes.find(c => !c.hidden);
+  const active = () => tabs.find(x => x.getAttribute('aria-selected')==='true') || tabs[0];
   const place = b => { ind.style.left = b.offsetLeft+'px'; ind.style.width = b.offsetWidth+'px'; };
-  tabs.forEach(b => b.addEventListener('click', () => {
-    tabs.forEach(x => x.setAttribute('aria-selected', x===b)); place(b);
-    const el = shown(); el.classList.add('swap');
-    setTimeout(() => {
-      if (cmd) cmd.textContent = CMDS[b.dataset.k][0]; else codes.forEach(c => c.hidden = c.dataset.k !== b.dataset.k);
-      $('[data-os]', box).textContent = CMDS[b.dataset.k][1]; el.classList.remove('swap');
+  let swapTimer = 0;
+  function select(b, moveFocus){
+    tabs.forEach(x => { x.setAttribute('aria-selected', x===b); x.tabIndex = x===b ? 0 : -1; });
+    place(b);
+    if (moveFocus) b.focus();
+    const el = shown(); if (el) el.classList.add('swap');
+    clearTimeout(swapTimer);
+    swapTimer = setTimeout(() => {
+      if (cmd) cmd.textContent = CMDS[b.dataset.k][0];
+      else codes.forEach(c => { c.hidden = c.dataset.k !== b.dataset.k; c.classList.remove('swap'); });
+      $('[data-os]', box).textContent = CMDS[b.dataset.k][1];
+      if (el) el.classList.remove('swap');
+      const next = shown(); if (next) next.classList.remove('swap');
     }, RM ? 0 : 160);
-  }));
-  requestAnimationFrame(() => place(tabs[0]));
-  addEventListener('resize', () => place(tabs.find(x => x.getAttribute('aria-selected')==='true')));
+  }
+  tabs.forEach((b, i) => {
+    b.addEventListener('click', () => select(b, false));
+    b.addEventListener('keydown', e => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      select(tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length], true);
+    });
+  });
+  const init = active();
+  tabs.forEach(x => { x.tabIndex = x === init ? 0 : -1; });
+  requestAnimationFrame(() => place(init));
+  addEventListener('resize', () => place(active()));
   $('[data-cbtn]', box).addEventListener('click', e => copy(shown().textContent + (box.closest('.hero') ? '\nomh setup' : ''), e.currentTarget));
 });
 $$('[data-copy-text]').forEach(b => b.addEventListener('click', () => copy(b.dataset.copyText, b)));
