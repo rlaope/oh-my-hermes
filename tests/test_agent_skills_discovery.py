@@ -749,6 +749,16 @@ class CommandTests(Roots):
 class CodexDiscoveryTests(Roots):
     """Synthetic protocol fixtures. No Codex installation or credentials required."""
 
+    def setUp(self) -> None:
+        super().setUp()
+        root = self.project.parent.resolve()
+        self.executable = str(root / "codex")
+        # Redirect only the discovery module's two scratch allocations, not global tempfile.
+        scratch = Mock(spec=tempfile)
+        scratch.TemporaryDirectory.side_effect = lambda *, prefix, dir: TemporaryDirectory(prefix=prefix, dir=root)
+        scratch.mkdtemp.side_effect = lambda *, prefix, dir: tempfile.mkdtemp(prefix=prefix, dir=root)
+        self.enterContext(patch.object(asd, "tempfile", scratch))
+
     def frames(self, project, names=("sample",)):
         skills = [
             {"name": name, "scope": "repo", "enabled": True,
@@ -825,7 +835,7 @@ class CodexDiscoveryTests(Roots):
 
         with patch.object(probe, "run_codex_listing", side_effect=listing), patch.object(
             probe, "run_codex_version", return_value=(0, BoundedDiagnosticCapture(b"codex-cli 0.174.0\n", False))
-        ), patch.object(asd.shutil, "which", return_value="/usr/bin/codex"), patch(
+        ), patch.object(asd.shutil, "which", return_value=self.executable), patch(
             "omh.coding.executor_readiness.agent_cli_version", side_effect=stub_probe
         ), patch.object(probe, "run_listing", side_effect=AssertionError):
             status, output, error = run_cli(args + ["--project-root", str(self.project),
@@ -854,7 +864,7 @@ class CodexDiscoveryTests(Roots):
             for data, truncated in ((b"codex-cli 0.174.0", True), (b"other 0.174.0", False),
                                     (b"codex-cli 0.174.0\nprivate", False)):
                 version.return_value = (0, BoundedDiagnosticCapture(data, truncated))
-                self.assertIsNone(asd._codex_version("/usr/bin/codex", self.project)[1])
+                self.assertIsNone(asd._codex_version(self.executable, self.project)[1])
                 self.assertFalse(version.call_args.args[0].exists())
 
     def test_codex_failures_and_opt_in(self):
@@ -866,7 +876,7 @@ class CodexDiscoveryTests(Roots):
             absent = evidence(self.home, self.home, probe_codex=True, scopes=("repo",),
                               version_probe=lambda _: ("observed", "0.174.0"))
             self.assertEqual(receipt_of(absent, "codex", "repo")["stages"][1]["reason"], "pack_not_installed")
-        with patch.object(asd.shutil, "which", return_value="/usr/bin/codex"):
+        with patch.object(asd.shutil, "which", return_value=self.executable):
             for failure in (TimeoutError(), OSError(), (1, BoundedDiagnosticCapture(b"", False)),
                             (0, BoundedDiagnosticCapture(b"private", True)), (0, BoundedDiagnosticCapture(b"{}", False))):
                 with self.subTest(failure=failure), patch.object(
@@ -882,7 +892,7 @@ class CodexDiscoveryTests(Roots):
         install_agent_skills(self.project / ".agents/skills")
         with patch.object(probe, "prepare_diagnostic_analyzer_fence") as fence, patch.object(
             probe, "start_owned_process", side_effect=AssertionError("unconfined launch"),
-        ), patch.object(asd.shutil, "which", return_value="/usr/bin/codex"), patch(
+        ), patch.object(asd.shutil, "which", return_value=self.executable), patch(
             "omh.coding.executor_readiness.agent_cli_version", side_effect=AssertionError("unconfined version"),
         ):
             fence.return_value.command.return_value = None
@@ -890,7 +900,7 @@ class CodexDiscoveryTests(Roots):
                                                   scopes=("repo",), probe_codex=True)
             self.assertEqual(row(payload, "codex", "repo")["evidence_class"], "hold")
             self.assertEqual(payload["unobserved_probes"][0]["reason"], "version_probe_failed")
-            fence.return_value.command.assert_called_once_with(("/usr/bin/codex", "--version"))
+            fence.return_value.command.assert_called_once_with((self.executable, "--version"))
 
     @requires_posix
     def test_fixed_stdio_exchange_and_bounds_with_local_fixture(self):
@@ -920,7 +930,7 @@ assert not sys.stdin.read()
             self.assertEqual(status, 0)
             self.assertFalse(output.truncated)
             self.assertEqual([json.loads(line)["id"] for line in output.data.splitlines()], [1, 2])
-            binary.write_text("#!/bin/sh\nprintf 123456789\\\\n\n", encoding="utf-8")
+            binary.write_text("#!/bin/sh\nIFS= read -r request || exit 1\nprintf '123456789\\n'\n", encoding="utf-8")
             with patch.object(probe, "OUTPUT_LIMIT", 5):
                 _, output = probe.run_codex_listing(self.project / "large", str(binary))
             self.assertEqual((output.data, output.truncated), (b"12345", True))
