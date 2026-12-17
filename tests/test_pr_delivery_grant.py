@@ -1290,6 +1290,89 @@ class GraphqlForkAndAdoptTests(_Home):
             with self.subTest(extra=extra):
                 self.assertEqual(gate.classify_command(read + extra, prefix="bot/"), gate.OTHER_PR_OR_REPO)
 
+    def test_git_remote_verbose_before_mutation_is_refused(self):
+        self.grant_on()
+        for command in (
+            "git remote -v set-url origin https://example.invalid/evil.git",
+            "git remote -vv set-url origin https://example.invalid/evil.git",
+            "git remote --verbose set-url --push origin https://example.invalid/evil.git",
+            "git remote -v --verbose add evil https://example.invalid/evil.git",
+            "git remote -v remove origin",
+            "git remote -v rm origin",
+            "git remote -v rename origin backup",
+            "git remote -v set-head origin -a",
+            "git remote -v set-branches origin main",
+            "git remote -v prune origin",
+            "git remote -v update",
+            "git remote -- set-url origin https://example.invalid/evil.git",
+        ):
+            with self.subTest(blocked=command):
+                self.assertEqual(gate.classify_command(command, prefix="bot/"), gate.UNCLASSIFIED)
+                self.assertEqual(self.terminal(command)["action"], "block")
+        for command in (
+            "git remote",
+            "git remote -v",
+            "git remote -vv",
+            "git remote --verbose",
+            "git remote show origin",
+            "git remote -v show origin",
+            "git remote --verbose show -n origin",
+            "git remote get-url origin",
+            "git remote -v get-url --push origin",
+        ):
+            with self.subTest(allowed=command):
+                self.assertEqual(gate.classify_command(command, prefix="bot/"), gate.LOCAL)
+                self.assertIsNone(self.terminal(command))
+
+    def test_git_config_value_and_option_spoofing_is_refused(self):
+        self.grant_on()
+        for command in (
+            "git config core.hooksPath get",
+            "git config core.sshCommand list",
+            "git config --global core.hooksPath get",
+            "git config --add core.hooksPath list",
+            "git config set core.hooksPath get",
+            "git config -- core.hooksPath --get",
+            "git config -- core.sshCommand -l",
+            "git config -f user.name core.sshCommand evil",
+            "git config --file user.name core.hooksPath evil",
+            "git config -f --get core.hooksPath evil",
+            "git config --file=other.cfg user.name Bot",
+            "git config --comment user.name core.hooksPath evil",
+            "git config --default user.name core.hooksPath evil",
+            "git config --value user.name core.hooksPath evil",
+            "git config -t user.name core.hooksPath evil",
+            "git config -e user.name",
+            "git config --edit user.name",
+            "git config --rename-section user.name core",
+            "git config --remove-section user.name",
+            "git config --global --get --add core.hooksPath evil",
+            "git config set --get core.hooksPath evil",
+        ):
+            with self.subTest(blocked=command):
+                self.assertEqual(gate.classify_command(command, prefix="bot/"), gate.UNCLASSIFIED)
+                self.assertEqual(self.terminal(command)["action"], "block")
+        for command in (
+            "git config --get remote.origin.url",
+            "git config --get-all remote.origin.fetch",
+            "git config --get-regexp '^remote\\.'",
+            "git config --list",
+            "git config -l",
+            "git config --global --list",
+            "git config --show-origin --list",
+            "git config -f .git/config --get remote.origin.url",
+            "git config get remote.origin.url",
+            "git config list",
+            "git config user.name Bot",
+            "git config --global user.email bot@example.invalid",
+            "git config set user.name Bot",
+            "git config --unset user.name",
+            "git config -- user.name Bot",
+        ):
+            with self.subTest(allowed=command):
+                self.assertEqual(gate.classify_command(command, prefix="bot/"), gate.LOCAL)
+                self.assertIsNone(self.terminal(command))
+
 
 if __name__ == "__main__":
     unittest.main()
