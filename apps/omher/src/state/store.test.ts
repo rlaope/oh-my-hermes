@@ -1198,6 +1198,26 @@ describe("store", () => {
     expect(store.getState().ui).toMatchObject({ view: "chat", session: null });
   });
 
+  it("only a room opened from its Kanban card keeps the board return bar", () => {
+    const store = createStore(fakeBridge().bridge);
+    store.actions.openRooms("r", { fromKanban: true });
+    expect(store.getState().ui).toMatchObject({ view: "rooms", roomId: "r", roomFromKanban: true });
+    const room = { room_id: "r", name: "Ops", members: ["kami", "friren"], disbanded: false };
+    const refreshed = reduce(store.getState(), { type: "rooms.loaded", rooms: [room] });
+    expect(refreshed.ui.roomFromKanban).toBe(true);
+    const fallback = reduce(refreshed, { type: "rooms.loaded", rooms: [{ ...room, room_id: "other" }] });
+    expect(fallback.ui).toMatchObject({ roomId: "other", roomFromKanban: false });
+
+    // The sidebar can select even the same room again, or open the create form.
+    store.actions.openRooms("r", { create: false });
+    expect(store.getState().ui.roomFromKanban).toBe(false);
+    store.actions.openRooms("r", { fromKanban: true });
+    store.actions.openRooms(undefined, { create: true });
+    expect(store.getState().ui).toMatchObject({ roomsCreating: true, roomFromKanban: false });
+    store.actions.closeSettings();
+    expect(store.getState().ui.view).toBe("chat");
+  });
+
   it("a page's back returns where it was opened from: a session, through another page, else the chat", () => {
     const f = fakeBridge();
     const store = createStore(f.bridge);

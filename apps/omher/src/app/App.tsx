@@ -132,7 +132,9 @@ export function App() {
   const showSidebarAgain = () =>
     void layout.writeLayout({ ...layout.config, sidebar: { ...layout.config.sidebar, hidden: false } });
   const showKanban = layout.config.view === "kanban" && s.ui.view === "chat" && !kanbanFocusChat;
-  const showKanbanReturn = layout.config.view === "kanban" && s.ui.view === "chat" && kanbanFocusChat;
+  // Rooms is a separate page over the board or a focused chat. Only a board card owns the room's return bar.
+  const showKanbanReturn = layout.config.view === "kanban" &&
+    ((s.ui.view === "chat" && kanbanFocusChat) || (s.ui.view === "rooms" && s.ui.roomFromKanban));
   const showFocusBar = focusTerminals && !layout.config.topBar.enabled;
   const showSidebarEscape = layout.config.sidebar.hidden && !layout.config.topBar.enabled;
   const winStyle: CSSProperties | undefined = layout.config.accent
@@ -199,7 +201,7 @@ export function App() {
                 <button
                   type="button"
                   className="kb-return-btn"
-                  onClick={() => setKanbanFocusChat(false)}
+                  onClick={s.ui.view === "rooms" ? s.closeSettings : () => setKanbanFocusChat(false)}
                   data-testid="kanban-return-btn"
                 >
                   {t("layout.kanbanBack")}
@@ -230,7 +232,7 @@ export function App() {
                   else void s.selectBot(botName);
                   setKanbanFocusChat(true);
                 }}
-                onOpenRoom={(roomId) => s.openRooms(roomId)}
+                onOpenRoom={(roomId) => s.openRooms(roomId, { fromKanban: true })}
                 onSwitchDefault={() => void layout.writeLayout({ ...layout.config, view: "default" })}
               />
             ) : <Chat />}

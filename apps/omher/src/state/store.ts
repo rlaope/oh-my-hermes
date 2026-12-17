@@ -799,6 +799,8 @@ export interface Ui {
   thread: string | null;
   /** Hosted Multi-Bot Room selected when `view` is "rooms". */
   roomId: string | null;
+  /** Only the current room opened directly from a board card gets a Kanban return bar. */
+  roomFromKanban: boolean;
   /** Whether the Create Room card is open inside `view` "rooms". */
   roomsCreating: boolean;
 }
@@ -1188,6 +1190,7 @@ export function initialState(): AppState {
       session: null,
       thread: null,
       roomId: null,
+      roomFromKanban: false,
       roomsCreating: false,
       automation: null,
       automationsBot: null,
@@ -1918,7 +1921,7 @@ export type Action =
   | { type: "ui.apps"; bot?: string | null }
   | { type: "ui.tasks" }
   | { type: "ui.threads" }
-  | { type: "ui.rooms"; roomId?: string | null; create?: boolean }
+  | { type: "ui.rooms"; roomId?: string | null; create?: boolean; fromKanban?: boolean }
   | { type: "ui.lang"; lang: Lang }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "model.set"; bot: string; current: ModelRoute }
@@ -2968,6 +2971,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         ui: {
           ...state.ui,
           roomId: keepRoom,
+          roomFromKanban: state.ui.roomFromKanban && keepRoom === state.ui.roomId,
           roomsCreating: active.length === 0 && state.ui.view === "rooms" ? true : state.ui.roomsCreating,
         },
       };
@@ -3015,6 +3019,7 @@ function reduceAction(state: AppState, a: Action): AppState {
           view: "rooms",
           back: backOf(state.ui),
           roomId: nextRoom,
+          roomFromKanban: !!a.fromKanban && !!nextRoom && !creating,
           roomsCreating: creating,
         },
       };
@@ -3691,7 +3696,7 @@ export interface Actions {
   /** Open the at-a-glance overview of all bots' threads (read-only over store state). */
   openThreads(): void;
   /** Open Multi-Bot Rooms on `roomId` (or open the create card when `opts.create` is true). */
-  openRooms(roomId?: string | null, opts?: { create?: boolean }): void;
+  openRooms(roomId?: string | null, opts?: { create?: boolean; fromKanban?: boolean }): void;
   /** Refresh hosted Multi-Bot Rooms into the shared store (used by Sidebar and RoomsPage). */
   loadRooms(bot?: string, opts?: { quiet?: boolean }): Promise<void>;
   /** Tasks › Linear: whether `bot`'s config names a Linear MCP server (bridge `tasks.linear`, config only). */
@@ -5572,7 +5577,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     openTasks: () => dispatch({ type: "ui.tasks" }),
     openThreads: () => dispatch({ type: "ui.threads" }),
     openRooms: (roomId, opts) => {
-      dispatch({ type: "ui.rooms", roomId, create: opts?.create });
+      dispatch({ type: "ui.rooms", roomId, create: opts?.create, fromKanban: opts?.fromKanban });
     },
     async loadRooms(bot, opts) {
       const locals = state.bots.filter((b) => !b.host);

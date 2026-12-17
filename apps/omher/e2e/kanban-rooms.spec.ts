@@ -95,8 +95,44 @@ test("room cards follow the room's own state and clicking one opens that room", 
   await work.click();
   await expect(page.getByTestId("rooms-page")).toBeVisible();
   await expect(page.getByTestId("rooms-page").locator(".rm-chat-title")).toHaveText("Release Triage");
+  // a room opened from the board carries the chat window's same return bar, and both ways back reach the board
+  const bar = page.getByTestId("kanban-return-bar");
+  await expect(bar).toBeVisible();
+  await expect(bar).toHaveClass(/kb-return-bar/);
+  await expect(page.getByTestId("kanban-return-btn")).toHaveClass(/kb-return-btn/);
+  await page.getByTestId("kanban-return-btn").click();
+  await expect(page.getByTestId("kanban-view")).toBeVisible();
+  await expect(page.getByTestId("rooms-page")).toHaveCount(0);
+  await work.click();
+  await expect(page.getByTestId("rooms-page")).toBeVisible();
   await page.getByTestId("page-back").click();
   await expect(page.getByTestId("kanban-view")).toBeVisible();
+});
+
+test("a sidebar room keeps the focused chat's own way back to Kanban", async ({ page }) => {
+  await openKanban(page);
+  const board = page.getByTestId("kanban-view");
+  const bar = page.getByTestId("kanban-return-bar");
+  const sidebarRoom = page.getByTestId("side-room-room-need");
+  await board.locator('button[data-kind="bot"]').first().press("Enter");
+  await expect(bar).toBeVisible();
+  await sidebarRoom.click();
+  await expect(page.getByTestId("rooms-page")).toBeVisible();
+  await expect(bar).toHaveCount(0);
+  await page.getByTestId("page-back").press("Enter");
+  await expect(page.getByTestId("rooms-page")).toHaveCount(0);
+  await expect(board).toHaveCount(0);
+  await expect(bar).toBeVisible();
+  await page.getByTestId("kanban-return-btn").press("Enter");
+  await expect(board).toBeVisible();
+
+  await page.getByTestId("kanban-card-room:room-work").press("Enter");
+  await expect(bar).toBeVisible();
+  await sidebarRoom.click();
+  await expect(page.getByTestId("rooms-page").locator(".rm-chat-title")).toHaveText("Docs Review");
+  await expect(bar).toHaveCount(0);
+  await page.getByTestId("page-back").press("Enter");
+  await expect(board).toBeVisible();
 });
 
 for (const approval of [true, false]) {
