@@ -12,7 +12,7 @@ from test_dag_tool import PARENT, call, child_started, dag_run, handoff, homes, 
 from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop
 
 
-def checkout(root, content=b"original\n"):
+def checkout(root, content=b"original\n", *, gitlink=None):
     """Tiny loose-object fixture. No Git write commands or user configuration."""
     git = root / ".git"
     (git / "refs").mkdir(parents=True, exist_ok=True)
@@ -25,14 +25,20 @@ def checkout(root, content=b"original\n"):
         path.write_bytes(zlib.compress(raw))
         return digest
 
-    name = b"outside.txt"
-    (root / name.decode()).write_bytes(content)
-    blob = bytes.fromhex(obj("blob", content))
-    tree = obj("tree", b"100644 " + name + b"\0" + blob)
+    if gitlink is None:
+        name, mode = b"outside.txt", 0o100644
+        (root / name.decode()).write_bytes(content)
+        blob = target = bytes.fromhex(obj("blob", content))
+    else:
+        name, mode = b"vendor", 0o160000
+        (root / "vendor").mkdir(exist_ok=True)
+        (git / "config").write_text("[diff]\n    ignoreSubmodules = all\n")
+        blob, target = bytes.fromhex("1" * 40), bytes.fromhex(gitlink)
+    tree = obj("tree", f"{mode:o} ".encode() + name + b"\0" + blob)
     who = "Test <test@example.org> 1000000000 +0000"
     head = obj("commit", f"tree {tree}\nauthor {who}\ncommitter {who}\n\nfixture\n".encode())
     (git / "HEAD").write_text(head + "\n")
-    entry = struct.pack(">10I20sH", *([0]*6), 0o100644, 0, 0, len(content), blob, len(name)) + name + b"\0"
+    entry = struct.pack(">10I20sH", *([0]*6), mode, 0, 0, len(content), target, len(name)) + name + b"\0"
     index = struct.pack(">4sII", b"DIRC", 2, 1) + entry + bytes(-len(entry) % 8)
     (git / "index").write_bytes(index + hashlib.sha1(index).digest())
 
@@ -125,13 +131,86 @@ class WorkspaceTests(unittest.TestCase):
             from omh.tui.dag_evidence import read_step_evidence, evidence
             detail = run_detail(home.omh, home.hermes, dag_run.ledger_key(PARENT), "window")
             self.assertIn("outside.txt", detail["nodes"][1]["attempts"][0]["workspace"])
-            step = read_step_evidence(home.omh, PARENT, "d:window:check")
+            step = read_step_evidence(home.omh.resolve(), PARENT, "d:window:check")
             self.assertIn("outside.txt", evidence({}, "", step)[1])
+
+    def test_staged_gitlink_revision_uses_only_parent_index(self):
+        from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence
+        with homes() as home:
+            root = (home.omh.parent / "repo").resolve()
+            root.mkdir()
+            checkout(root, gitlink="1" * 40)
+            (root / "vendor/private").write_text("nested")
+            record = {"workspace_root": str(root), "session_id": PARENT}
+
+            def read():
+                return dag_workspace.reader(record, home.omh, kanban_dag_evidence)("")
+
+            with patch.object(dag_workspace, "_digest", side_effect=AssertionError("nested read")):
+                self.assertEqual(read()["files"], {})
+                checkout(root, gitlink="2" * 40)
+                staged = read()["files"]
+                self.assertIn("vendor", staged)
+                self.assertTrue(staged["vendor"].startswith("t"))
+                (root / "vendor/private").write_text("changed")
+                self.assertEqual(read()["files"], staged)
+                checkout(root, gitlink="3" * 40)
+                self.assertNotEqual(read()["files"], staged)
+
+    def test_uncertain_cached_diff_is_unobserved(self):
+        from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence as bounds
+        with homes() as home:
+            root = (home.omh.parent / "repo").resolve()
+            root.mkdir()
+            checkout(root, gitlink="2" * 40)
+            record = {"workspace_root": str(root), "session_id": PARENT}
+            runner = bounds._evidence_tool.run_verification_command
+
+            def run(argv, **kwargs):
+                if "--cached" in argv:
+                    return {"outcome": "exited", "exit_code": code, "output": output}
+                return runner(argv, **kwargs)
+
+            with patch.object(bounds._evidence_tool, "run_verification_command", side_effect=run):
+                for code, output, reason in ((1, "", "git_failed"), (0, "partial\0", "git_output"),
+                                             (0, "bad header\0vendor\0", "git_output")):
+                    self.assertEqual(dag_workspace.reader(record, home.omh, bounds)(""), {"reason": reason})
+
+    def test_second_repair_overlaps_only_running_child(self):
+        for running in (False, True):
+            with self.subTest(running=running), homes() as home:
+                root = home.omh.parent / "repo"
+                root.mkdir()
+                checkout(root)
+                with patch.dict(os.environ, TERMINAL_CWD=str(root)):
+                    nodes = [node("build", scope=("file",)), node("check", role="verify", depends_on=("build",))]
+                    call(action="define", run="window", nodes=nodes, fast=True)
+                    returned(home, "build")
+                    call(action="settle", run="window", node="build", outcome="accepted")
+                    call(action="settle", run="window", node="check", outcome="failed")
+                    group = [node("fix", scope=("file",)), dict(node("check2", role="verify"), read_only=True)]
+                    if running:
+                        group.append(node("peer", scope=("other",)))
+                    first = call(action="repair", run="window", node="check", nodes=group)
+                    self.assertEqual(first.get("for_parent"), ["check2"], first.get("reason"))
+                    if running:
+                        child_started(home, "window", "peer")
+                    call(action="settle", run="window", node="fix", outcome="failed")
+                    second = call(action="repair", run="window", node="fix", nodes=[node("fix2", scope=("file",))])
+                    self.assertEqual({n["id"]: n["state"] for n in second["nodes"]}["check2"], "superseded")
+                    (root / "outside.txt").write_text("changed")
+                    returned(home, "fix2")
+                    result = call(action="settle", run="window", node="fix2", outcome="accepted")
+                    self.assertEqual(result["status"], "ok" if running else "refused")
+                    self.assertIn("outside.txt", result["say"])
+                    record = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "window"))
+                    attempt = record["nodes"][-1]["attempts"][-1]
+                    self.assertEqual(attempt.get("overlap", []), ["peer"] if running else [])
 
     def test_git_dirty_index_commit_and_untracked(self):
         from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence
         with homes() as home:
-            root = home.omh.parent / "repo"
+            root = (home.omh.parent / "repo").resolve()
             root.mkdir()
             record = {"workspace_root": str(root), "session_id": PARENT}
 
@@ -159,7 +238,7 @@ class WorkspaceTests(unittest.TestCase):
         from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence
         from omh.plugin_bundle.omh.tools import evidence_tool
         with homes() as home:
-            root = home.omh.parent / "repo"
+            root = (home.omh.parent / "repo").resolve()
             root.mkdir()
             record = {"workspace_root": str(root), "session_id": PARENT}
             for backend in ("docker", "ssh"):
@@ -346,7 +425,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_git_limit_at_runner(self):
         from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence as bounds
         with homes() as home:
-            root = home.omh.parent / "repo"
+            root = (home.omh.parent / "repo").resolve()
             root.mkdir()
             checkout(root)
             record = {"workspace_root": str(root), "session_id": PARENT}

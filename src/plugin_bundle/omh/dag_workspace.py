@@ -91,7 +91,29 @@ def _paths(output: str) -> list[str]:
     return output[:-1].split("\0")
 
 
-def _git_files(git, old: str) -> tuple[str, list[tuple[str, str]], list[str]]:
+def _cached_gitlinks(git, head: str) -> dict[str, str]:
+    # Status ignores submodules to avoid inspecting nested worktrees. Compare
+    # HEAD to the parent index separately, even when Git config hides gitlinks.
+    base = [] if head == "(initial)" else [head]
+    rows = _paths(git(["git", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "diff",
+                       "--cached", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv",
+                       "--no-renames", "--relative", "--raw", "--no-abbrev", "-z", *base, "--", "."]))
+    if len(rows) % 2:
+        raise _Unavailable("git_output")
+    links = {}
+    for header, path in zip(rows[::2], rows[1::2]):
+        match = re.fullmatch(r":([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) ([0-9a-f]+) ([ADMT])", header)
+        if not match or not path or not all(_OID.fullmatch(match[i]) for i in (3, 4)):
+            raise _Unavailable("git_output")
+        if "160000" in (match[1], match[2]):
+            modes = {"A": ("000000", "160000"), "D": ("160000", "000000"), "M": ("160000", "160000")}
+            if modes.get(match[5]) != (match[1], match[2]) or path in links:
+                raise _Unavailable("git_output")
+            links[path] = "t" + hashlib.sha256(header.encode()).hexdigest()[:32]
+    return links
+
+
+def _git_files(git, old: str) -> tuple[str, list[tuple[str, str]], list[str], dict[str, str]]:
     # As in the TUI diff pager, do not let an automatic read run a clean filter.
     filters = git(["git", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "config",
                    "--name-only", "--get-regexp", _FILTERS], allow_empty=True)
@@ -139,7 +161,7 @@ def _git_files(git, old: str) -> tuple[str, list[tuple[str, str]], list[str]]:
                                     "--name-only", "-z", old, head, "--", "."]))
         else:
             raise _Unavailable("git_head")
-    return head, entries, committed
+    return head, entries, committed, _cached_gitlinks(git, head)
 
 
 def _walk(root, ignored, runtime, limit, deadline):
@@ -200,10 +222,10 @@ def reader(record: Mapping[str, Any], home: Path, bounds) -> Reader:
                 raise _Unavailable("git_failed")
             return output
 
-        head, committed = "", []
+        head, committed, links = "", [], {}
         if (root / ".git").exists() or any(
                 marker.is_file() or (marker / "HEAD").exists() for marker in (p / ".git" for p in root.parents)):
-            head, entries, committed = _git_files(git, old)
+            head, entries, committed, links = _git_files(git, old)
         else:
             entries = _walk(root, bounds._IGNORED_WALK_DIRS, runtime, bounds._MAX_WALK_FILES, deadline)
 
@@ -213,8 +235,12 @@ def reader(record: Mapping[str, Any], home: Path, bounds) -> Reader:
                 raise _Unavailable("invalid_path")
             return not path.is_relative_to(runtime)
 
-        files = {}
+        files = {name: digest for name, digest in links.items() if include(name)}
+        if len(files) > bounds._MAX_WALK_FILES:
+            raise _Unavailable("walk_limit")
         for name, index in entries:
+            if name in links:
+                raise _Unavailable("git_output")
             if not include(name):
                 continue
             if len(files) >= bounds._MAX_WALK_FILES:
@@ -250,10 +276,14 @@ def begin(record, node, attempt, read: Reader) -> None:
     if record.get("kanban_dispatch"):
         return
     attempt["workspace_start"] = record.get("workspace_sequence", 0)
+    # A superseded parent check cannot settle. A child can still be running.
+    parents = dag_run.parent_lane_open(record)
     for sibling in record["nodes"]:
         if sibling is node or not sibling["attempts"]:
             continue
         other = sibling["attempts"][-1]
+        if other.get("lane") == "parent" and sibling["id"] not in parents:
+            continue
         if dag_run.attempt_open(other) and other.get("lane") != "fanout":
             for current, peer in ((attempt, sibling), (other, node)):
                 peers = current.setdefault("overlap", [])
