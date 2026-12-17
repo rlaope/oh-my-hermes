@@ -30,7 +30,7 @@ from typing import Any
 from .. import dag_run
 from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, observe_plugin_tool_call
 from ..cost_receipt import build_cost_receipt
-from ..delegation_graph import closing_usage, graph_segments, run_usage_text
+from ..delegation_graph import ROUTE_TASKS, closing_usage, graph_segments, run_usage_text
 from ..delegation_ledger import read_ledger
 from ..sqlite_readonly import connect_readonly
 
@@ -49,6 +49,17 @@ _SUMMARY_LABELS: dict[str, tuple[str, str, str]] = {
     "ko": ("소요 시간: {elapsed}", "토큰 사용량: {tokens}", "사용 모델: {models}"),
     "ja": ("所要時間: {elapsed}", "トークン使用量: {tokens}", "使用モデル: {models}"),
     "zh": ("耗时: {elapsed}", "Token 使用量: {tokens}", "使用模型: {models}"),
+}
+
+_MODEL_LABELS = {
+    "en": {"main": "Main models", "auxiliary": "Auxiliary models",
+           "unknown": "Models used (role unknown)", "session_bound": "Session models (usage unknown)"},
+    "ko": {"main": "주 모델", "auxiliary": "보조 모델",
+           "unknown": "사용 모델(역할 미상)", "session_bound": "세션 모델(사용 여부 미상)"},
+    "ja": {"main": "メインモデル", "auxiliary": "補助モデル",
+           "unknown": "使用モデル（役割不明）", "session_bound": "セッションモデル（使用状況不明）"},
+    "zh": {"main": "主模型", "auxiliary": "辅助模型",
+           "unknown": "使用模型（用途未知）", "session_bound": "会话模型（使用情况未知）"},
 }
 
 # Unit suffix appended to a *measured* elapsed value only. Left in English
@@ -120,9 +131,41 @@ def _default_hermes_home() -> Path:
     return runtime_paths.default_hermes_home()
 
 
+def _model_usage(connection: sqlite3.Connection, ids: list[str]) -> list[dict[str, str]]:
+    """Keep the first occurrence of each model per session and role, across providers and tasks."""
+    columns = {row[1] for row in connection.execute('PRAGMA table_info("session_model_usage")')}
+    if not {"session_id", "model"} <= columns:
+        return []
+    task_column = "task" if "task" in columns else "NULL"
+    status_column = "cost_status" if "cost_status" in columns else "NULL"
+    order = "first_seen, " if "first_seen" in columns else ""
+    marks = ",".join("?" for _ in ids)
+    seen: set[tuple[str, str, str]] = set()
+    usage = []
+    for sid, model, task, cost_status in connection.execute(
+        f"SELECT session_id, model, {task_column}, {status_column} FROM session_model_usage "
+        f"WHERE session_id IN ({marks}) ORDER BY {order}session_id, model", ids
+    ):
+        if not isinstance(model, str) or not model:
+            continue
+        # Match delegation_graph._auxiliary_usage: per-turn routes count in the session
+        # totals, and only the main loop records cost_status. A missing task is not ''.
+        if not isinstance(task, str):
+            role = "unknown"
+        elif not task or task in ROUTE_TASKS or cost_status is not None:
+            role = "main"
+        else:
+            role = "auxiliary"
+        key = (sid, model, role)
+        if key not in seen:
+            seen.add(key)
+            usage.append({"session_id": str(sid), "model": model, "role": role})
+    return usage
+
+
 def _rows(
     state_db: Path, session_id: str
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[str]]:
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, str]]]:
     try:
         connection = connect_readonly(state_db, timeout=0.25)
     except sqlite3.Error:
@@ -140,32 +183,11 @@ def _rows(
         children = connection.execute(
             f"SELECT {columns} FROM sessions WHERE parent_session_id = ?", (session_id,)
         ).fetchall()
-        scope_ids = [session_id, *(row["id"] for row in children)]
-        models: list[str] = []
         try:
-            placeholders = ",".join("?" for _ in scope_ids)
-            usage_rows = connection.execute(
-                "SELECT model, MIN(first_seen) AS seen FROM session_model_usage "
-                f"WHERE session_id IN ({placeholders}) GROUP BY model ORDER BY seen",
-                scope_ids,
-            ).fetchall()
-            models = [str(row["model"]) for row in usage_rows if row["model"]]
+            usage = _model_usage(connection, [session_id, *(row["id"] for row in children)])
         except sqlite3.Error:
-            models = []
-        if not models:
-            # Older hosts without the usage table still record the session's
-            # bound model on the row itself.
-            seen: list[str] = []
-            for row in (session, *children):
-                model = str(row["model"] or "") if row is not None else ""
-                if model and model not in seen:
-                    seen.append(model)
-            models = seen
-        return (
-            dict(session) if session else None,
-            [dict(row) for row in children],
-            models,
-        )
+            usage = []
+        return dict(session) if session else None, [dict(row) for row in children], usage
     except sqlite3.Error:
         return None, [], []
     finally:
@@ -247,7 +269,7 @@ def omh_run_summary_handler(args: dict[str, Any], **kwargs) -> str:
         omh_home=runtime_paths.plugin_home(args.get("omh_home")),
         session_id=session_id,
     )
-    session, children, models = _rows(home / "state.db", session_id)
+    session, children, usage = _rows(home / "state.db", session_id)
     if session is None:
         payload["status"] = "not_observed"
         payload["error"] = f"no session row observed for {session_id!r}"
@@ -295,8 +317,27 @@ def omh_run_summary_handler(args: dict[str, Any], **kwargs) -> str:
                 tokens=f"{cache_read:,}",
             )
         )
-    if models:
-        lines.append(models_line.format(models=", ".join(models)))
+    # Keep the v1 flat index in first-seen order. Only session counters feed tokens_used.
+    labels = _MODEL_LABELS[language]
+    if usage:
+        models = list(dict.fromkeys(row["model"] for row in usage))
+        by_role = {
+            role: list(dict.fromkeys(row["model"] for row in usage if row["role"] == role))
+            for role in ("main", "auxiliary", "unknown")
+        }
+        model_scope = "unknown" if by_role["unknown"] else "all_observed"
+        if not by_role["auxiliary"] and not by_role["unknown"]:
+            lines.append(models_line.format(models=", ".join(models)))
+        else:
+            for role, names in by_role.items():
+                if names:
+                    lines.append(f"{labels[role]}: {', '.join(names)}")
+    else:
+        # A session binding alone does not prove which model served a call.
+        models = list(dict.fromkeys(str(row["model"]) for row in scope if row["model"]))
+        model_scope = "session_bound" if models else "unknown"
+        if models:
+            lines.append(f"{labels['session_bound']}: {', '.join(models)}")
     goal = _dag_goal(runtime_paths.plugin_home(args.get("omh_home")), home, session_id)
     if goal is not None:
         payload["dag_goal"] = goal
@@ -310,6 +351,8 @@ def omh_run_summary_handler(args: dict[str, Any], **kwargs) -> str:
             "elapsed_seconds": elapsed,
             "tokens_used": tokens_used,
             "models_used": models,
+            "models_used_scope": model_scope,
+            "model_usage": usage,
             "breakdown": {
                 "input_tokens": input_tokens,
                 "output_tokens": output_tokens,
