@@ -28,6 +28,7 @@ import { gateShell } from "../app/BridgeGate";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
 import { cpuWarn, setCpuWarn } from "../lib/cpu";
+import { setHoverCards, useHoverCards } from "../sidebar/hoverCards";
 import { getAutostart, setAutostart } from "../lib/autostart";
 import { Toggle } from "../pages/kit";
 import { awakeEnabled, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
@@ -702,6 +703,12 @@ function CpuWarnToggle() {
   );
 }
 
+/** Settings › General › Sidebar: the sidebar's details cards open on hover (default) or only on a click. */
+function HoverCardsToggle() {
+  const on = useHoverCards();
+  return <Toggle on={on} label={t("set.hoverCards")} onChange={setHoverCards} testId="set-hover-cards" />;
+}
+
 function TasksBarToggle() {
   const tk = useTasks();
   return <Toggle on={tk.bar} label={t("tasks.barSetting")} onChange={setBar} testId="set-tasks-bar" />;
@@ -845,6 +852,9 @@ function GeneralPage() {
       <div className="st-grp">
         <Row title={t("tasks.barSetting")} hint={t("tasks.barSettingHint")}>
           <TasksBarToggle />
+        </Row>
+        <Row title={t("set.hoverCards")} hint={t("set.hoverCardsHint")}>
+          <HoverCardsToggle />
         </Row>
       </div>
       <div className="st-gh">{t("set.system")}</div>
