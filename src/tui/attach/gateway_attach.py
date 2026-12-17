@@ -274,9 +274,9 @@ def _same_conversations(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             found = dict(row)
             merged.append(found)
         else:
-            for field in ("title", "preview", "source", "workspace", "cwd", "model", "git_branch"):
-                if not found.get(field) and row.get(field):
-                    found[field] = row[field]
+            for metadata_key in ("title", "preview", "source", "workspace", "cwd", "model", "git_branch"):
+                if not found.get(metadata_key) and row.get(metadata_key):
+                    found[metadata_key] = row[metadata_key]
             if isinstance(row.get("message_count"), int) and row["message_count"] > (found.get("message_count") or 0):
                 found["message_count"] = row["message_count"]
             if row.get("running"):

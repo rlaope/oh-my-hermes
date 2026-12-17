@@ -2036,8 +2036,8 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
 
             # When: each displayed field is mutated one at a time.
             unbound = []
-            for name, patch in mutations.items():
-                mutated = {**candidate, **patch}
+            for name, changes in mutations.items():
+                mutated = {**candidate, **changes}
                 card_moved = memory_workflow.build_project_memory_review_card(mutated) != baseline_card
                 revision_moved = (
                     memory_workflow.project_memory_review_revision(mutated) != baseline_revision
