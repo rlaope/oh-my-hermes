@@ -10,7 +10,7 @@ import { shortTime } from "../app/time";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { plain } from "../sidebar/BotRow";
 import { resolveRoomBot } from "../sidebar/RoomsSection";
-import { Avatar } from "../ui";
+import { Avatar, LiveRing } from "../ui";
 import { t, type Key } from "../i18n";
 import type { KanbanColumn, LayoutConfig } from "./layoutConfig";
 import { watchKanbanRooms, type RoomSummary } from "./kanbanRooms";
@@ -293,11 +293,22 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
                         <div className="kb-card-foot">
                           {card.kind === "room" ? (
                             <>
-                              <span className="kb-avatars" data-testid="kb-card-avatars" aria-hidden="true">
-                                {card.members.slice(0, ROOM_CARD_AVATARS).map((m, idx) => (
-                                  <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, s.bots)} size={15} />
-                                ))}
-                              </span>
+                              {card.members.length > 0 && (
+                                <span className="kb-avatars" data-testid="kb-card-avatars" aria-hidden="true">
+                                  {card.members.slice(0, ROOM_CARD_AVATARS).map((m, idx) => {
+                                    const bot = resolveRoomBot(m, s.bots);
+                                    const key = `${m}-${idx}`;
+                                    // LiveRing reserves one square. Keep the other faces in the stack's layout.
+                                    return idx === 0 && card.status === "running" ? (
+                                      <LiveRing key={key} on size={15} gap={2} testId="kb-room-ring" seed={card.roomId}>
+                                        <Avatar bot={bot} size={15} />
+                                      </LiveRing>
+                                    ) : (
+                                      <Avatar key={key} bot={bot} size={15} />
+                                    );
+                                  })}
+                                </span>
+                              )}
                               {card.members.length > ROOM_CARD_AVATARS && (
                                 <span className="kb-av-more">+{card.members.length - ROOM_CARD_AVATARS}</span>
                               )}

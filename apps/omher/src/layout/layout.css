@@ -444,6 +444,10 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  isolation: isolate;
+}
+.kb-avatars > .ui-ring-w {
+  z-index: 1;
 }
 .kb-avatars > * + * {
   margin-left: -4px;

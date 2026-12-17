@@ -1,7 +1,7 @@
 // Multi-Bot Rooms appear on the Kanban board next to the bots' chats: a working room sits under Working, a room
 // waiting on the person under Needs you, a quiet recent room under Done; old idle rooms stay off the board, and
 // clicking a room card opens that room.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const NOW = Math.floor(Date.now() / 1000);
@@ -32,6 +32,15 @@ async function openKanban(page: Page) {
   await page.getByTestId("layout-view-seg").getByRole("radio", { name: /kanban/i }).click();
   await page.getByTestId("bot-kami").click();
   await expect(page.getByTestId("kanban-view")).toBeVisible();
+}
+
+async function expectRoomCountClearOfAvatars(card: Locator) {
+  const gap = await card.evaluate((el) => {
+    const faces = el.querySelectorAll(".kb-avatars img");
+    const count = el.querySelector(".kb-av-more, .kb-card-bot")!;
+    return count.getBoundingClientRect().left - faces[faces.length - 1].getBoundingClientRect().right;
+  });
+  expect(gap).toBeGreaterThan(0);
 }
 
 test.beforeEach(async () => {
@@ -90,6 +99,8 @@ test("a room card stacks up to three member avatars and counts the rest", async 
   await expect(card.getByTestId("kb-card-avatars").locator("img")).toHaveCount(3);
   await expect(card.locator(".kb-av-more")).toHaveText("+2");
   await expect(card).toContainText("5 members");
+  await expect(card.getByTestId("kb-room-ring")).toHaveCount(0);
+  await expectRoomCountClearOfAvatars(card);
 });
 
 test("room cards follow the room's own state and clicking one opens that room", async ({ page }) => {
@@ -101,10 +112,13 @@ test("room cards follow the room's own state and clicking one opens that room", 
   await expect(work).toContainText("Release Triage");
   await expect(work).toContainText("2 members");
   await expect(work.getByTestId("kb-card-avatars").locator("img")).toHaveCount(2);
+  await expect(work.getByTestId("kb-card-avatars").getByTestId("kb-room-ring")).toHaveClass(/ui-ring/);
+  await expectRoomCountClearOfAvatars(work);
 
   const need = page.getByTestId("kanban-card-room:room-need");
   await expect(page.getByTestId("kanban-col-needs_you").getByTestId("kanban-card-room:room-need")).toBeVisible();
   await expect(need).toContainText("Approve the release note");
+  await expect(need.getByTestId("kb-room-ring")).toHaveCount(0);
 
   await expect(page.getByTestId("kanban-col-done").getByTestId("kanban-card-room:room-idle")).toBeVisible();
   await expect(page.getByTestId("kanban-card-room:room-old")).toHaveCount(0);
