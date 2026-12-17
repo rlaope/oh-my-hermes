@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -842,6 +843,52 @@ class ScanBoundsTest(_Workspace):
         os.symlink(outside.name, self.root / "src/vendor")
         changed = self.edit("src/app/units.py", "100", "1000")
         self.assertEqual(self.verdict(changed), ct.Verdict(True, "outside_link", "src/vendor"))
+
+    def test_walk_stops_before_the_next_build_probe_when_metadata_runs_over_deadline(self):
+        self.write("source.py", UNITS)
+        for target in ("build", "dist", "build/objects"):
+            with self.subTest(target=target):
+                now = 0.0
+                probes = []
+                closed = []
+
+                def slow_is_dir():
+                    nonlocal now
+                    now = 2.0
+                    return False
+
+                def entries():
+                    for name in ("first.o", "second.o"):
+                        probes.append(name)
+                        entry = mock.Mock()
+                        entry.name = name
+                        entry.is_dir.side_effect = slow_is_dir
+                        yield entry
+
+                @contextmanager
+                def scandir(directory):
+                    try:
+                        if Path(directory) == self.root / target:
+                            yield entries()
+                        else:
+                            child = mock.Mock()
+                            child.name = "objects"
+                            child.is_dir.return_value = True
+                            yield iter([child])
+                    finally:
+                        closed.append(Path(directory))
+
+                root = str(self.root)
+                level = (root, [target.split("/")[0]], ["source.py"])
+                found = []
+                with mock.patch.object(ct.os, "walk", return_value=[level]), \
+                        mock.patch.object(ct.os, "scandir", scandir), \
+                        mock.patch.object(ct.time, "monotonic", lambda: now):
+                    with self.assertRaisesRegex(ct._Budget, "^deadline$"):
+                        found.extend(ct._walk(root, ct.PYTHON_SUFFIXES, deadline=1.0))
+                self.assertEqual(probes, ["first.o"])
+                self.assertIn(self.root / target, closed)
+                self.assertEqual(found, [])
 
     def test_build_and_dist_copies_are_not_copies(self):
         self.write("src/app/invoice.py", INVOICE)
