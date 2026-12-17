@@ -8,9 +8,9 @@ For concrete bugs, feature proposals, or documentation problems, use the [GitHub
 
 For security vulnerabilities, follow the [private reporting instructions](SECURITY.md) instead of opening a public issue.
 
-Use GitHub issues for bugs, feature requests, and documentation gaps.
+## What to include in a bug report
 
-Before opening an issue:
+Run these commands before filing a bug report.
 
 ```sh
 omh doctor
@@ -18,9 +18,9 @@ omh list
 omh apply --dry-run
 ```
 
-Include command output, OS, Python version, Hermes config location, and whether
-the issue affects install, routing, generated skill text, or config
-registration.
+Include the relevant output, your OS and Python version, and the Hermes config
+location with personal paths redacted. Mention whether the issue affects
+installation, routing, generated skill text, or config registration.
 
 ## Chat-native issue intake
 
