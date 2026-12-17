@@ -305,17 +305,60 @@ native run ID, board and pinned database with the DAG. The guard requires a
 Hermes host that exposes `agent.delegation_context.owned_kanban_task` and
 those dispatcher pins. It never infers a link from a title or workspace.
 
-When the worker calls `kanban_complete`, the plugin checks matching DAGs
-in that conversation. Each active `verify` node needs an accepted attempt.
+When the worker calls `kanban_complete` or `kanban_request_review`, the
+plugin checks matching DAGs in that conversation. Each active `verify`
+node needs an accepted attempt.
 If a verifier is held, inspect `omh_dag action=status` for the named run.
 A node with `local=true` needs eligible local inference even when the tests
 run in the workspace. Parent test results alone cannot settle a held node.
 Use `kanban_block` to report a hold you cannot resolve.
 
 This check skips cancelled, unreadable and unbound runs, including DAGs
-defined before opt-in. It leaves `kanban_request_review`, other dispatches
-and manual board edits alone. Existing task receipt and lineage checks
-still apply independently.
+defined before opt-in. It leaves other dispatches and manual board edits
+alone. Existing task receipt and lineage checks still apply independently.
+
+### Back a criterion with an observed check
+
+An `omh_dag` goal criterion is `{id, text}` with an optional `check`:
+
+```json
+{"id": "tests", "text": "The parser tests pass.", "check": "python3 -m unittest tests.test_parser"}
+```
+
+`check` is one plain line of at most 240 characters, without shell
+metacharacters (`; & | $ < > ( ) { }`, backticks or line breaks); any
+other key is refused with `invalid_criteria`. Runs of whitespace are
+collapsed when it is stored and compared. The tool schema still lists only
+`id` and `text`; the handler accepts `check`.
+
+A `check` changes acceptance only in a run bound at definition by the guard
+above. There, settling a verify node `accepted`, and the guarded
+`kanban_complete` or `kanban_request_review`, need a passing runner receipt
+for every criterion with a `check`, from one of two sources:
+
+- An `omh_gather_evidence` command whose text equals the `check`, run while
+  that verify attempt is open and without the tree changing during the run.
+  The receipt is bound to the dispatch, run, criterion, check, verify node,
+  current attempt, and a digest of the workspace tree including staged,
+  unstaged and untracked changes; all of them must still match. The command
+  must pass that tool's allowlist (by default prefixes such as
+  `python3 -m unittest`, `python3 -m compileall`, `git diff --check` and
+  some `omh` commands), so a `check` outside it never gets a receipt.
+- An existing `kanban_verification_receipt/v1` for the same task and native
+  run that is `verified` and passed the same command, reused only while the
+  worktree is clean at that receipt's `head_sha`.
+
+Receipts are kept under `<omh-home>/runtime/kanban_dag_evidence/`, where
+the model's `write_file` and `patch` are blocked; shell writes are not.
+A missing, stale, failed or skipped receipt is refused with
+`criteria_evidence_missing`, `criteria_evidence_stale`,
+`criteria_evidence_failed` or `criteria_evidence_skipped`. Exit code 5, or a
+zero exit that reports no passed tests, counts as skipped.
+
+Outside such a run (guard off, no dispatch binding, or a DAG defined before
+opt-in) a `check` is stored but not enforced. The criterion is judged like
+a prose one, by the verify node's `CRITERION <id> #<attempt>: met - ...`
+handoff line, and no runner receipt is read or required.
 
 ## Native boundaries (observed on the reviewed host)
 
