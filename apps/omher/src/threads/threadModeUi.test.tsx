@@ -9,10 +9,11 @@ let current: AppState = initialState();
 const setThreadMode = vi.fn();
 const openThread = vi.fn();
 const peekThread = vi.fn();
+const threadSend = vi.fn();
 
 vi.mock("../state/store", async (orig) => ({
   ...(await orig<typeof import("../state/store")>()),
-  useStore: () => ({ ...current, setThreadMode, openThread, peekThread }),
+  useStore: () => ({ ...current, setThreadMode, openThread, peekThread, threadSend }),
 }));
 
 const { ThreadLinkLine } = await import("../chat/cards/ThreadNotes");
@@ -38,6 +39,7 @@ beforeEach(() => {
   setThreadMode.mockReset();
   openThread.mockReset();
   peekThread.mockReset();
+  threadSend.mockReset();
 });
 
 describe("BotSections Thread mode toggle", () => {
@@ -76,5 +78,20 @@ describe("ThreadLinkLine inline answer preview button", () => {
     expect(htmlDone).toContain('data-testid="thread-link"');
     expect(htmlDone).toContain('data-testid="thread-link-preview-btn"');
     expect(htmlDone).toContain("Preview answer");
+  });
+
+  it("offers Reply only while the thread is still listed", () => {
+    current = initialState();
+    expect(renderToStaticMarkup(<ThreadLinkLine item={linkItem} />)).not.toContain('data-testid="thread-link-reply-btn"');
+
+    current = reduce(current, {
+      type: "threads",
+      bot: "kami",
+      threads: [{ thread: "th-1", title: "Audit", cwd: "", started_at: 0, running: false, needs: false, message_count: 1, last: 0 }],
+    } as Action);
+    const html = renderToStaticMarkup(<ThreadLinkLine item={linkItem} />);
+    expect(html).toContain('data-testid="thread-link-reply-btn"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("Reply");
   });
 });
