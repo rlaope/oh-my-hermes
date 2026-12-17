@@ -134,6 +134,7 @@ h1 code{white-space:nowrap;font:500 .86em var(--mono);color:var(--ink);backgroun
 .copy{all:unset;cursor:pointer;flex:none;padding:0 18px;border-left:1px solid var(--line-2);font:500 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--ink-2);transition:color var(--fast),background var(--fast)}
 .copy:hover{color:var(--ink);background:rgba(255,255,255,.03)}
 .copy.ok{color:var(--lime)}
+.copy-status:not(:empty){margin-top:8px;color:var(--ink-2);font:400 13px/1.5 var(--sans)}
 
 .ctas{display:flex;gap:12px;margin-top:30px;flex-wrap:wrap}
 .compat{margin-top:22px;max-width:620px}
@@ -726,7 +727,7 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
       <div class="kami" data-kami><img src="/assets/omh-logo-pinklight.png" alt="Oh My Hermes 로고: Kami"></div>
       <div>
         <canvas id="wordmark" role="img" aria-label="Oh My Hermes"><img src="/assets/oh-my-hermes-wordmark.png" alt="Oh My Hermes" width="2412" height="288"></canvas>
-        <div class="lockup__sub caps"><span data-i18n="hero.badge">Hermes Agent 전용 · v5.0.6</span></div>
+        <div class="lockup__sub caps"><span data-i18n="hero.badge">Hermes Agent 전용 · v5.0.7</span></div>
       </div>
     </div>
     <h1 id="h1" data-tw="[[&quot;AI 동료와 연결되는 &quot;,&quot;&quot;],[&quot;ultrawork 에이전트&quot;,&quot;spec&quot;],[&quot;.&quot;,&quot;&quot;]]" data-locale-fixed="">AI 동료와 연결되는 <span class="spec">ultrawork 에이전트</span>.</h1>
@@ -1324,11 +1325,6 @@ const CMDS = {
   npm:['npm install -g oh-my-hermes','Node 18+ · Python 3.11+'],
   ps1:['irm https://omher.app/install.ps1 | iex','Windows · PowerShell 5.1+']
 };
-function copy(txt, btn){
-  (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).catch(()=>{}).finally(() => {
-    const o = btn.textContent; btn.textContent = "복사했습니다"; btn.classList.add('ok'); setTimeout(() => { btn.textContent = o; btn.classList.remove('ok'); }, 1400);
-  });
-}
 $$('[data-inst]').forEach(box => {
   const tabs = $$('[role=tab]', box), ind = $('.inst__ind', box), cmd = $('[data-cmd]', box), codes = $$('code[data-k]', box);
   const shown = () => cmd || codes.find(c => !c.hidden);
@@ -1343,9 +1339,7 @@ $$('[data-inst]').forEach(box => {
   }));
   requestAnimationFrame(() => place(tabs[0]));
   addEventListener('resize', () => place(tabs.find(x => x.getAttribute('aria-selected')==='true')));
-  $('[data-cbtn]', box).addEventListener('click', e => copy(shown().textContent + (box.closest('.hero') ? '\nomh setup' : ''), e.currentTarget));
 });
-$$('[data-copy-text]').forEach(b => b.addEventListener('click', () => copy(b.dataset.copyText, b)));
 
 // The star count in the header is baked at deploy and raised live by app.js.
 
