@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initialState, reduce, type AppState } from "../state/store";
 import type { Bot, OpMap } from "../lib/protocol";
+import { shortTime } from "../app/time";
 
 type Room = OpMap["rooms.list"]["result"]["rooms"][number];
 
@@ -70,6 +71,19 @@ describe("rooms made elsewhere", () => {
     expect(id).toBeTruthy();
     expect(html).toContain(`id="${id}"`);
     expect(html).toMatch(/<span class="side-rooms-chevron" aria-hidden="true"><svg/);
+  });
+});
+
+describe("room last activity time", () => {
+  it("shows the short time on the right of the row only when the room has an updated_at", () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const html = render("", null, [
+      room("r-now", "Fresh", "omher", nowSec - 30),
+      room("r-none", "No time", "omher"),
+    ]);
+    expect(html).toContain(`data-testid="side-room-time-r-now"`);
+    expect(html).toContain(`>${shortTime(nowSec - 30)}<`);
+    expect(html).not.toContain('data-testid="side-room-time-r-none"');
   });
 });
 

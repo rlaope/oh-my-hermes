@@ -2700,6 +2700,13 @@ body.row-dragging .bot-w .bot-new {
   flex-direction: column;
   gap: 1px;
 }
+.side-room-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
 .side-room-name {
   font-size: 12.5px;
   font-weight: 550;
@@ -2708,6 +2715,22 @@ body.row-dragging .bot-w .bot-new {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+}
+.side-room-time {
+  white-space: nowrap;
+  color: var(--quiet);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  margin-left: auto;
+}
+/* hovering shows the room's ⋯ over the time slot, as a bot row swaps its time for ⋯ */
+.side-room-wrap:has(.side-room-more):hover .side-room-time,
+.side-room-wrap.menu-open .side-room-time,
+.side-room-wrap:has(.side-room-more:focus-visible) .side-room-time {
+  visibility: hidden;
 }
 .side-room-sub {
   font-size: 11px;

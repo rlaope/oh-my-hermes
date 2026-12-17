@@ -8,6 +8,7 @@ import { t } from "../i18n";
 import { Avatar, PlusIcon } from "../ui";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { quietDaysOf, quietRoomIds } from "./roomCleanup";
+import { shortTime } from "../app/time";
 
 type Room = OpMap["rooms.list"]["result"]["rooms"][number];
 
@@ -673,6 +674,21 @@ const RoomList = memo(function RoomList(s: ListProps) {
     const editing = !selecting && renamingId === r.room_id;
     const checked = selecting && selectedIds.has(r.room_id);
     const quietDays = quietDaysOf(r);
+    // the room's last activity time sits on the right of the name, as a bot row's time slot does
+    const lastTime =
+      typeof r.updated_at === "number" && Number.isFinite(r.updated_at) && r.updated_at > 0
+        ? shortTime(r.updated_at)
+        : null;
+    const nameLine = (
+      <span className="side-room-head">
+        <span className="side-room-name">{r.name}</span>
+        {lastTime !== null && (
+          <span className="side-room-time" data-testid={`side-room-time-${r.room_id}`}>
+            {lastTime}
+          </span>
+        )}
+      </span>
+    );
     const avatars = (
       <span className="side-room-avatars" aria-hidden="true">
         {r.members.slice(0, 2).map((m, idx) => (
@@ -723,7 +739,7 @@ const RoomList = memo(function RoomList(s: ListProps) {
             </span>
             {avatars}
             <span className="side-room-meta">
-              <span className="side-room-name">{r.name}</span>
+              {nameLine}
               {subLine}
             </span>
           </button>
@@ -764,7 +780,7 @@ const RoomList = memo(function RoomList(s: ListProps) {
           >
             {avatars}
             <span className="side-room-meta">
-              <span className="side-room-name">{r.name}</span>
+              {nameLine}
               {subLine}
             </span>
           </button>
