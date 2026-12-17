@@ -617,7 +617,11 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: int) 
         return {"outcome": "not_found", "exit_code": None, "output": ""}
     except subprocess.TimeoutExpired:
         return {"outcome": "timeout", "exit_code": None, "output": ""}
-    return {"outcome": "exited", "exit_code": proc.returncode, "output": (proc.stdout or "") + (proc.stderr or "")}
+    # unittest writes progress to stderr. Application stdout must not extend its marker line.
+    stdout, stderr = proc.stdout or "", proc.stderr or ""
+    if _has_pair(tokens, "-m", "unittest") and stdout and stderr:
+        stdout += "\n[unittest stderr]\n"
+    return {"outcome": "exited", "exit_code": proc.returncode, "output": stdout + stderr}
 
 
 def _run_command(command_text: str, tokens: list[str], *, workdir: Path, timeout: int) -> dict[str, object]:

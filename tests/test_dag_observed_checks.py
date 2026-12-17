@@ -117,6 +117,13 @@ class LocalChecks(unittest.TestCase):
         self.refused("skipped")
         self.assertFalse(result["passed"])
 
+    def test_stdout_dot_does_not_count_as_unittest_progress(self):
+        skipped = PASS.replace("self.assertTrue(True)", "print('.', end=''); self.skipTest('later')")
+        self.fixture.write_text(skipped, encoding="utf-8")
+        self.open_check()
+        self.assertFalse(self.probe()["passed"])
+        self.refused("skipped")
+
     def test_partial_unittest(self):
         self.fixture.write_text(PASS + "    def test_skip(self): self.skipTest('later')\n", encoding="utf-8")
         self.open_check()
