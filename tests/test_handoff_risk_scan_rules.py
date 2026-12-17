@@ -70,6 +70,26 @@ class HandoffRiskRulesTests(unittest.TestCase):
             ("feature", "git push origin HEAD", False),
             ("feature", "git push -o ci.skip origin main", True),
             ("main", "git push -o ci.skip origin feature", False),
+            ("main", "git push origin +HEAD:refs/heads/feature", False),
+            ("main", "git push origin feature:HEAD", False),
+            ("main", "git push origin refs/heads/HEAD", False),
+            ("main", "git push --tags origin", False),
+            ("main", "git push -un origin HEAD", False),
+            ("main", "git push origin +@", True),
+            (None, "git push origin HEAD", False),
+            ("feature", "git push --push-option --dry-run origin HEAD:main", True),
+            ("feature", "git push origin -uo main feature", False),
+            ("feature", "git push origin -onote main", True),
+            ("feature", "git push --receive-pack main origin feature", False),
+            ("feature", "git push --exec --mirror origin feature", False),
+            ("feature", "git push -- --dry-run main", True),
+            ("feature", "git push --branches origin", True),
+            # Git gives a positional remote precedence over --repo.
+            ("main", "git push --repo backup", True),
+            ("main", "git push --repo=backup origin feature", False),
+            ("feature", "git push --repo backup origin HEAD:main", True),
+            ("feature", "git push --repo backup main", False),
+            ("main", "sudo -nu root env -i CI=1 time -p nohup git push origin HEAD", True),
         )
         for branch, brief, flagged in cases:
             with self.subTest(brief=brief, branch=branch):
@@ -77,6 +97,38 @@ class HandoffRiskRulesTests(unittest.TestCase):
                 report = brief_findings(brief, RuleContext(protected_branches=("main",), current_branch=branch))
                 # Then
                 self.assertEqual("protected_branch_write" in {f["id"] for f in report}, flagged)
+
+    def test_S3_option_values_and_wrappers_preserve_the_action(self):
+        # Given flags, wrapper arguments and path names that can resemble commands
+        cases: tuple[tuple[str, set[str]], ...] = (
+            ("git clean -df -- -n", {"destructive_git"}),
+            ("git clean --force -e --dry-run", {"destructive_git"}),
+            ("git clean -efoo", set()),
+            ("git clean -- --force", set()),
+            ("git clean -nfx", set()),
+            ("git branch -df obsolete", {"destructive_git"}),
+            ("git branch --delete -f obsolete", {"destructive_git"}),
+            ("git branch -d -- --force", set()),
+            ("git reset -- --hard", set()),
+            ("git switch -cfeature main", set()),
+            ("MODE=ci /usr/bin/sudo --user root -- env --unset HOME git reset --hard", {"destructive_git"}),
+            ("env -i -C /tmp -- /usr/bin/time -o log rm data", {"destructive_filesystem"}),
+            ("command -p time --format '%E' nohup -- rm data", {"destructive_filesystem"}),
+            ("sudo --user=root env --unset=MODE git clean -df", {"destructive_git"}),
+            ("sudo -u rm echo safe", set()),
+            ("env --unset rm echo safe", set()),
+            ("time -f rm echo safe", set()),
+            ("sudo -l rm data", set()),
+            ("command -v rm git", set()),
+            ("nohup --help rm data", set()),
+            ("sudo -u", set()),
+        )
+        for brief, expected in cases:
+            with self.subTest(brief=brief):
+                # When
+                report = brief_findings(brief, RuleContext(protected_branches=("main",)))
+                # Then
+                self.assertEqual({finding["id"] for finding in report}, expected)
 
     def test_S3_clear_when_negated_or_illustrative_or_safe(self):
         # Given
