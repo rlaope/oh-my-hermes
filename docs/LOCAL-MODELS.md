@@ -51,6 +51,18 @@ or `plugins.entries.omh.settings.local_profile`):
    - With local middleware enabled in lean mode and a known file-only tool
      list, the first turn omits instructions for an unavailable choice
      picker. Timeout recovery and unknown tool inventories stay unchanged.
+   - A new local lean CLI session with a session ID, middleware enabled
+     and only file tools including read and patch gets a shorter OMH
+     system section. Hermes freezes it when creating the session. It keeps
+     the evidence boundary, host voice and scope rules. The directory of
+     identities retains its existing space limit. Other sessions and hosts
+     without the section API keep the regular guidance.
+   - For eligible edits, use the smallest unique patch and leave default
+     arguments out. The short completion cue needs a nonempty change in
+     a successful diff and a clean syntax result. A requested report takes
+     priority. An outstanding approval, a failed batch or a missing linked
+     change cannot earn that cue. A syntax check does not establish that
+     tests ran.
    - Strips unsupported `reasoning_effort` on non-thinking models (e.g., Gemma
      2/3, Codestral, Devstral, Qwen3-Coder, Nemotron-3-Nano) while keeping
      reasoning enabled on thinking local models (Qwen4-35B-A3B, Gemma 4,
@@ -377,6 +389,14 @@ The memory graph now compiles relation patterns on the first extraction
 that needs them. When measuring startup, include that first use if a
 workload extracts relations. Measure gateway startup separately from
 prompt submission in an already prepared session.
+
+When measuring a fresh full gateway, start a new gateway process in a
+separate home for each task. Include time until it is ready, the CLI
+startup, tool work, model requests and client exit. Record installation
+and model loading separately. A session-only gateway skips messaging
+and scheduled jobs, so report its timings separately. Keep client
+format and the presence of installation bytecode consistent across
+versions.
 
 ## Measured Local Model Tiers (2026-12-14, Nous Portal)
 

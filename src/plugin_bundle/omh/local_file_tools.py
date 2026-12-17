@@ -265,16 +265,22 @@ def compact_file_tools(tools: object) -> list | None:
 
 
 _READ = (
-    "[OMH] For requested file edits, call read_file directly on the named paths together, "
-    "then patch. Use tool calls only until done."
+    "[OMH] Call read_file directly on the named targets together, then patch. "
+    "Omit default arguments. No narration between calls."
 )
 _EDIT = (
-    "[OMH] For requested edits only, call patch without narration. Use one unique block "
-    "for adjacent changes. Keep unrelated code, names and order intact."
+    "[OMH] Call patch without narration. Use the shortest unique exact old_string. "
+    "Include context for repeated text. Skip unchanged blocks and default arguments. "
+    "Preserve unrelated code."
 )
-_CHECK = (
-    "[OMH] Check the diff against the request. If complete, reply in one short sentence "
-    "unless more was requested."
+_CHECK_DIFF = "[OMH] Check every requested change against the diff. Never claim unrun tests. "
+_CHECK = _CHECK_DIFF + "If complete, summarize the change in 8 words or fewer unless more was requested."
+_CHECK_REPORT = _CHECK_DIFF + "If complete, give the requested details in the requested format."
+_REPORT = re.compile(
+    r"\b(?:reply|response|summary|rationale|changed_paths|in detail|changelog)\b"
+    r"|(?:^|[.!]\s+)(?:please +)?(?:show|list|report|describe|summarize)\b"
+    r"|\b(?:include|provide|give|return|output) +(?:me +)?(?:(?:a|the|full|detailed) +)*"
+    r"(?:diff|table|report|json|details|list of changes)\b|(?:자세히|상세히|요약|보고서|변경\s*목록)", re.I,
 )
 
 # A cue to offer a shorter workflow, never permission to edit. Scope this to
@@ -293,7 +299,11 @@ _NAMED_CHANGE = re.compile(
 _REVIEW = re.compile(
     r"[?？]|\b(?:read[- ]?only|dry[- ]?run|explain|review|plan only|without (?:editing|changing)|"
     r"(?:do not|don't|never|no)\s+(?:edit|write|patch|modify|apply|change))"
-    r"|(?:읽기 전용|검토만|설명만|하지\s*마|지\s*말)", re.I,
+    r"|\b(?:ask(?: me)?|confirm) +(?:first|before)\b|\b(?:approval|permission|confirmation) +(?:first|required)\b"
+    r"|\b(?:ask for|wait for|after|until|without|require|get|obtain|with) +"
+    r"(?:my |user |explicit |prior )*(?:approval|confirmation|permission|OK)\b"
+    r"|\b(?:after|until|unless) +I +(?:approve|confirm)\b"
+    r"|(?:읽기 전용|검토만|설명만|하지\s*마|지\s*말|승인\s*받|승인\s*후|먼저\s*물어)", re.I,
 )
 
 
@@ -328,6 +338,21 @@ def _edit_request(messages: list, *, other_file_excluded: bool = False) -> str:
     return ""
 
 
+def _shows_change(diff: object) -> bool:
+    """Ignore file headers, unchanged context and no-op replacements."""
+    if not isinstance(diff, str):
+        return False
+    removed, added = [], []
+    for line in diff.splitlines():
+        if line.startswith(("--- ", "+++ ")):
+            continue
+        if line.startswith("-"):
+            removed.append(line[1:])
+        elif line.startswith("+"):
+            added.append(line[1:])
+    return removed != added
+
+
 def _clean_result(name: str, text: object) -> dict | None:
     if not isinstance(text, str) or len(text) > 16384:
         return None
@@ -335,14 +360,21 @@ def _clean_result(name: str, text: object) -> dict | None:
         result = json.loads(text)
     except (ValueError, RecursionError):
         return None
-    if not isinstance(result, dict) or result.get("error") or result.get("_warning"):
+    if not isinstance(result, dict) or result.get("success", True) is not True:
+        return None
+    if any(result.get(k) for k in ("error", "_warning", "is_error", "approval_required", "blocked", "truncated")):
         return None
     if name == "read_file":
-        valid = (isinstance(result.get("content"), str) and result.get("success") is not False
+        valid = (isinstance(result.get("content"), str)
                  and all(result.get(k) is False for k in ("truncated", "is_binary", "is_image", "not_found")))
     else:
+        paths = result.get("files_modified")
+        if "files_modified" in result and not (
+            isinstance(paths, list) and paths and all(isinstance(p, str) and p for p in paths)
+        ):
+            return None
         valid = (result.get("success") is True and not result.get("no_change")
-                 and isinstance(result.get("diff"), str) and bool(result["diff"].strip())
+                 and _shows_change(result.get("diff"))
                  and result.get("lint") == {"status": "ok", "output": ""})
     return result if valid else None
 
@@ -399,7 +431,7 @@ def file_step_hint(request: dict, compact: list, messages: list) -> str:
         return ""
     tail = messages[-1]
     text = tail.get("content")
-    if not isinstance(text, str) or not text or text.endswith((_READ, _EDIT, _CHECK)):
+    if not isinstance(text, str) or not text or text.endswith((_READ, _EDIT, _CHECK, _CHECK_REPORT)):
         return ""
     instruction = _edit_request(messages)
     if not instruction:
@@ -420,8 +452,9 @@ def file_step_hint(request: dict, compact: list, messages: list) -> str:
         return "[OMH] " + hint if hint else _EDIT
     if batch != "patch":
         return ""
+    check = _CHECK_REPORT if _REPORT.search(instruction) else _CHECK
     if not may_link(instruction):
-        return _CHECK
+        return check
     # Reconcile only a first patch following complete reads. A diff is
     # evidence for its own hunks, never for the rest of the workspace.
     before = messages[-(len(items) + 11):-(len(items) + 1)]
@@ -434,4 +467,4 @@ def file_step_hint(request: dict, compact: list, messages: list) -> str:
             if missing:
                 return ("[OMH] The diff does not show " + " or ".join(missing)
                         + ". Check both sides of the requested edit before finishing.")
-    return _CHECK
+    return check

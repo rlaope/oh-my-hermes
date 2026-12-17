@@ -196,6 +196,46 @@ class LocalFileToolMiddlewareTests(unittest.TestCase):
         read[0]["content"] += "\n\n" + local_file_tools._READ
         self._step(read[:1])
 
+    def test_short_completion_advice_never_caps_model_output(self) -> None:
+        self.request["max_tokens"] = 2048
+        self.request["messages"] = self._batch("patch")
+        payload = self._apply(session_id="file-guidance")["request"]
+        self.assertEqual(set(payload), set(self.request))
+        self.assertEqual(payload["max_tokens"], 2048)
+        self.assertTrue(payload["messages"][-1]["content"].endswith(local_file_tools._CHECK))
+
+    def test_explicit_delivery_requirements_override_the_short_reply(self) -> None:
+        for request in ("Show the full diff.", "Include changed_paths in JSON.",
+                        "List the changes in detail.", "Return a table of modified functions.",
+                        "변경 내용을 자세히 알려주세요."):
+            with self.subTest(request=request):
+                batch = self._batch("patch")
+                batch[0]["content"] += " " + request
+                self._step(batch, local_file_tools._CHECK_REPORT)
+        # Tool text and extra plugin context cannot change the user's instructions.
+        other = self._batch("patch", diff="-x\n+print('Show the full diff.')")
+        other[0]["content"] += "\n<omh-context>\nShow the full diff."
+        self._step(other, local_file_tools._CHECK)
+
+    def test_confirmation_and_no_change_block_fast_completion(self) -> None:
+        for restriction in ("Ask me first.", "Wait for my approval.", "Confirm before writing.",
+                            "Get my permission.", "Only after I approve.", "수정 전에 승인받으세요."):
+            with self.subTest(restriction=restriction):
+                for tool in ("read_file", "patch"):
+                    batch = self._batch(tool)
+                    batch[0]["content"] += " " + restriction
+                    self._step(batch[:1])
+                    self._step(batch)
+        for fields in ({"diff": "no changes"}, {"diff": "--- a/a\n+++ b/a\n@@ -1 +1 @@\n x"},
+                       {"diff": "-same\n+same"}, {"diff": "-a\n+b", "truncated": True},
+                       {"files_modified": []}, {"files_modified": "false"}, {"files_modified": [None]},
+                       {"approval_required": True}, {"is_error": True}):
+            with self.subTest(fields=fields):
+                self._step(self._batch("patch", **fields))
+        for change in ("+value = 3", "-value = 3", "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y"):
+            self._step(self._batch("patch", diff=change), local_file_tools._CHECK)
+        self._step(self._batch("read_file", success="false"))
+
     def test_named_file_edits_do_not_require_a_comma_after_the_path(self) -> None:
         for text in ("In api/types.ts append the new member to the union.",
                      "In `docs/reference.md` insert the new example.",

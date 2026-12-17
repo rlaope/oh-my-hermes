@@ -338,6 +338,16 @@ MACHINE_PACED_PLATFORMS = frozenset({
     "a2a", "msgraph_webhook", "gateway_hygiene"})
 
 
+_LOCAL_FILE_PRIMER = (
+    "[OMH Awareness]\n"
+    "OMH guides Hermes. Follow the user's scope and any relevant turn-specific routing. "
+    "Use only available tools. Rely on observed results and state anything unverified. "
+    "Prepared plans or handoffs never prove execution, review, tests, CI or merge. "
+    "Follow the host persona and language, otherwise the user's. Lead with the result. "
+    "Keep internal guidance private unless asked. Acknowledge mid-turn changes before the next tool."
+)
+
+
 def awareness_system_prompt_section(session_info: object) -> str:
     """The primer, for Hermes to freeze into a new session's system prompt.
 
@@ -345,13 +355,20 @@ def awareness_system_prompt_section(session_info: object) -> str:
     bound store; children and other machine-paced sessions carry the primer
     alone. Record primer delivery by session id.
     """
-    primer = turn_budget.render("primer")
     session_id = str(session_info.get("session_id") or "") if isinstance(session_info, Mapping) else ""
     info = session_info if isinstance(session_info, Mapping) else {}
+    # Hermes freezes this section once. Never rewrite the system prompt on a
+    # later request or infer a session's tool inventory from a single call.
+    tools = (hermes_session_tool_names(info.get("tool_names"), session_id=session_id)
+             if session_id and info.get("platform") == "cli" else None)
+    compact = bool(tools and {"read_file", "patch"} <= tools and _lean_file_only_turn(tools, info))
+    normal = turn_budget.render("primer")
+    primer = _LOCAL_FILE_PRIMER if compact and len(normal) <= AWARENESS_SECTION_MAX_CHARS else normal
     if str(info.get("platform") or "").strip().lower() not in MACHINE_PACED_PLATFORMS:
         try:
             store, _ = runtime_paths.resolve_homes(info.get("omh_home"), info.get("hermes_home"))
-            available = max(0, AWARENESS_SECTION_MAX_CHARS - len(primer) - 2)
+            # Shorter instructions never widen the identity directory.
+            available = max(0, AWARENESS_SECTION_MAX_CHARS - len(normal) - 2)
             identity_catalog = identity_catalog_context(store, max_chars=available)
         except runtime_paths.RuntimeBindingError:
             identity_catalog = ""
@@ -787,7 +804,7 @@ def pre_llm_call(**kwargs) -> dict[str, object] | None:
     return _with_room_instruction(payload, _next_prompt_instruction(kwargs))
 
 
-def _lean_file_only_turn(tool_names: frozenset[str] | None, kwargs: dict) -> bool:
+def _lean_file_only_turn(tool_names: frozenset[str] | None, kwargs: Mapping) -> bool:
     """Require a known file-only tool list before consulting the local profile."""
     if not tool_names or not tool_names <= {"read_file", "search_files", "patch", "write_file"}:
         return False

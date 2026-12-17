@@ -193,7 +193,7 @@ HERMES_TURN_AGENT_READER = "get_active_subagent_parent"
 SKILL_LOAD_TOOL = "skill_view"
 
 
-def hermes_session_tool_names(passed: object = None) -> frozenset[str] | None:
+def hermes_session_tool_names(passed: object = None, *, session_id: str = "") -> frozenset[str] | None:
     """The tool names this turn's agent sends the model; `None` when they cannot be read.
 
     A Hermes that passes `tool_names` to `pre_llm_call` is read first. Otherwise
@@ -201,15 +201,20 @@ def hermes_session_tool_names(passed: object = None) -> frozenset[str] | None:
     is already loaded, so nothing is imported. Outside Hermes, with no agent
     bound, or when the reader raises (this runs inside `pre_llm_call`), the
     answer is `None` and the caller keeps what it rendered before this check.
+    A frozen prompt may use a bound agent only for the same session.
     """
     if isinstance(passed, (list, tuple, set, frozenset)):
         return frozenset(str(name) for name in passed)
+    if session_id and passed is not None:
+        return None
     module = sys.modules.get(HERMES_TURN_AGENT_MODULE)
     reader = getattr(module, HERMES_TURN_AGENT_READER, None)
     if not callable(reader):
         return None
     try:
         agent = reader()
+        if session_id and getattr(agent, "session_id", None) != session_id:
+            return None
         names = getattr(agent, "valid_tool_names", None) if agent is not None else None
         return frozenset(str(name) for name in names) if names is not None else None
     # A dead weakref, a non-iterable attribute, or a reader that fails its own lookup.
