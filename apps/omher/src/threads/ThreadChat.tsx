@@ -105,8 +105,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}
           onSend={(text) => void s.threadSend(bot.name, thread, text)}
-          onVoiceSend={(text, opts) => {
-            void s.threadSend(bot.name, thread, text, opts);
+          onVoiceSend={async (text, opts) => {
+            await s.threadSend(bot.name, thread, text, opts);
           }}
           onSendFiles={serverMode ? undefined : (text, files) => s.threadSendWithFiles(bot.name, thread, text, files)}
           onStop={() => void s.threadInterrupt(bot.name, thread)}

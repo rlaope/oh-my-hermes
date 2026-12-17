@@ -202,17 +202,37 @@ test("Reply from a thread link sends only to that thread, Escape keeps the text,
   await expect(form).toContainText("To thread: OG 대시보드 502 원인 찾기");
   const input = form.getByTestId("thread-link-reply-input");
   await input.fill("also translate the error message");
+  const ime = await input.evaluate((el) => {
+    el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const key = (key: string, isComposing: boolean) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing });
+      if (!isComposing) Object.defineProperty(event, "keyCode", { value: 229 });
+      el.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const escape = key("Escape", true);
+    const enter = key("Enter", true);
+    el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    // WebKit can send the committing Enter after compositionend, still in the same task.
+    return { escape, enter, webkitEnter: key("Enter", false) };
+  });
+  expect(ime).toEqual({ escape: false, enter: true, webkitEnter: true });
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("also translate the error message");
+  expect(await calls("chat.send")).toHaveLength(before);
   await input.press("Escape");
   await expect(form).toHaveCount(0);
+  await expect(replyBtn).toBeFocused();
   await expect(mainBox).toHaveValue("main draft stays");
 
   await replyBtn.click();
-  await expect(page.getByTestId("thread-link-reply").first().getByTestId("thread-link-reply-input")).toHaveValue("also translate the error message");
-  await page.getByTestId("thread-link-reply").first().getByTestId("thread-link-reply-input").press("Enter");
+  await expect(input).toHaveValue("also translate the error message");
+  await input.press("Enter");
   await expect.poll(async () => (await calls("chat.send")).slice(before).map((c) => c.params)).toEqual([
     { bot: "kami", session: targetId, text: "also translate the error message" },
   ]);
   await expect(page.getByTestId("thread-link-reply-status").first()).toContainText("Sent to OG 대시보드 502 원인 찾기");
+  await expect(replyBtn).toBeFocused();
   await expect(mainBox).toHaveValue("main draft stays");
   expect((await calls("chat.send")).slice(before).every((c) => c.params.session === targetId)).toBe(true);
   await expect(links).toHaveCount(2);

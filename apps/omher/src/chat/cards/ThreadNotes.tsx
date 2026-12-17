@@ -11,6 +11,7 @@ import "./cards.css";
 import { useEffect, useRef, useState } from "react";
 import { useStore, type Chat, type ThreadLinkItem, type ThreadRouteItem } from "../../state/store";
 import { t, tx } from "../../i18n";
+import { composing, holdImeEnter } from "../../lib/ime";
 import { koText } from "../parts/textLang";
 import { StatusGlyph } from "../../threads/StatusGlyph";
 import { rowPreview, rowStatus } from "../../threads/ThreadTree";
@@ -46,6 +47,7 @@ export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
   const [replyError, setReplyError] = useState<string | null>(null);
   const [replyNotice, setReplyNotice] = useState<"sent" | "queued" | null>(null);
   const replyBusyRef = useRef(false);
+  const wasReplyOpen = useRef(false);
   const replyInputRef = useRef<HTMLInputElement>(null);
   const replyBtnRef = useRef<HTMLButtonElement>(null);
   const replyId = `thread-reply-${item.id}`;
@@ -72,13 +74,13 @@ export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
   };
 
   useEffect(() => {
-    if (replyOpen) replyInputRef.current?.focus();
-  }, [replyOpen]);
-
-  const closeReply = () => {
-    setReplyOpen(false);
-    replyBtnRef.current?.focus();
-  };
+    // Wait until the controls are enabled again. Leave focus alone if the person moved elsewhere during the send.
+    if (replyBusy) return;
+    const lostFocus = document.activeElement === document.body;
+    if (replyOpen && (!wasReplyOpen.current || lostFocus)) replyInputRef.current?.focus();
+    if (!replyOpen && wasReplyOpen.current && lostFocus) replyBtnRef.current?.focus();
+    wasReplyOpen.current = replyOpen;
+  }, [replyOpen, replyBusy]);
 
   const submitReply = async () => {
     const text = replyText.trim();
@@ -93,16 +95,10 @@ export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
         return;
       }
       const r = await s.threadSend(item.bot, item.thread, text);
-      if (r?.status === "sent" || r?.status === "queued") {
+      if (r?.status === "sent" || r?.status === "queued" || r?.status === "ran") {
         setReplyText("");
         setReplyOpen(false);
-        setReplyNotice(r.status);
-        replyBtnRef.current?.focus();
-      } else if (r?.status === "ran") {
-        setReplyText("");
-        setReplyOpen(false);
-        setReplyNotice(null);
-        replyBtnRef.current?.focus();
+        setReplyNotice(r.status === "ran" ? null : r.status);
       } else {
         const error = r?.error || t("thread.replyNoConfirm");
         setReplyError(r?.status === "open-failed" ? t("thread.replyOpenFailed", { error }) : t("card.notSent", { error }));
@@ -153,7 +149,7 @@ export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
                 disabled={replyBusy}
                 onClick={() => {
                   if (replyOpen) {
-                    closeReply();
+                    setReplyOpen(false);
                     return;
                   }
                   setReplyNotice(null);
@@ -198,10 +194,12 @@ export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
             void submitReply();
           }}
           onKeyDown={(e) => {
+            holdImeEnter(e);
             if (e.key === "Escape") {
-              e.preventDefault();
               e.stopPropagation();
-              closeReply();
+              if (composing(e)) return;
+              e.preventDefault();
+              setReplyOpen(false);
             }
           }}
         >
