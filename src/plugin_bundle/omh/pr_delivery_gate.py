@@ -110,7 +110,7 @@ _SHELLS: Final = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
 # Transparent wrappers: the command after them is the command. Each maps to
 # the options that take a separate value.
 _WRAPPERS: Final[Mapping[str, frozenset[str]]] = {
-    "env": frozenset({"-u", "--unset", "-C", "--chdir"}),
+    "env": frozenset({"-u", "--unset", "-C", "--chdir", "-a", "--argv0"}),
     "command": frozenset(),
     "builtin": frozenset(),
     "exec": frozenset({"-a"}),
@@ -118,11 +118,17 @@ _WRAPPERS: Final[Mapping[str, frozenset[str]]] = {
     "time": frozenset({"-f", "--format", "-o", "--output"}),
     "nice": frozenset({"-n", "--adjustment"}),
     "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
-    "sudo": frozenset({"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "-D", "-U", "-r", "-t"}),
+    "sudo": frozenset({
+        "-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
+        "-C", "--close-from", "-D", "--chdir", "-U", "--other-user", "-r", "--role", "-t", "--type",
+    }),
     "stdbuf": frozenset({"-i", "-o", "-e"}),
 }
 _WRAPPER_POSITIONALS: Final[Mapping[str, int]] = {"timeout": 1}
-_UNREADABLE_WRAPPER_OPTIONS: Final = frozenset({"-S", "--split-string"})
+_UNREADABLE_WRAPPER_OPTIONS: Final[Mapping[str, frozenset[str]]] = {"env": frozenset({"-S", "--split-string", "-P"})}
+_RELOCATING_WRAPPER_OPTIONS: Final[Mapping[str, frozenset[str]]] = {
+    "env": frozenset({"-C", "--chdir"}), "sudo": frozenset({"-D", "--chdir"}),
+}
 _ASSIGNMENT: Final = re.compile(r"^([A-Za-z_][A-Za-z_0-9]*)\+?=")
 # Variables that redirect or reprogram git or gh: their `-c`, `--repo` and
 # `--exec-path` in another spelling.
@@ -335,6 +341,7 @@ class _Context:
         self.pr_creates = 0
         self.segments = 0
         self.line = ""
+        self.relocated = False
 
 
 def _gh_hosts_path() -> Path:
@@ -556,11 +563,10 @@ def _raw_command_word(segment: list[str]) -> str:
         name = _basename(token.strip("'\"")).lower()
         if name not in _WRAPPERS:
             return token
-        index += 1
-        while index < len(segment) and segment[index].startswith("-") and segment[index] != "-":
-            option = segment[index].split("=", 1)[0]
-            index += 2 if option in _WRAPPERS[name] and "=" not in segment[index] else 1
-        index += _WRAPPER_POSITIONALS.get(name, 0)
+        parsed = _parse_wrapper_options(name, segment[index:])
+        if isinstance(parsed, str):
+            return ""
+        index += parsed[0]
     return ""
 
 
@@ -629,22 +635,52 @@ def _split_assignments(words: list[str]) -> tuple[list[str], list[str]]:
     return names, words[index:]
 
 
-def _unwrap(segment: list[str]) -> tuple[list[str], list[str]] | None:
-    """(assignment names, the segment from its real command on), or None when a wrapper hides it."""
-    names, words = _split_assignments(segment)
-    while words and _basename(words[0]) in _WRAPPERS:
-        name = _basename(words[0])
-        value_options = _WRAPPERS[name]
-        index = 1
-        while index < len(words) and words[index].startswith("-") and words[index] != "-":
-            option = words[index].split("=", 1)[0]
-            if option in _UNREADABLE_WRAPPER_OPTIONS:
-                return None
-            index += 2 if option in value_options and "=" not in words[index] else 1
-        index += _WRAPPER_POSITIONALS.get(name, 0)
-        more, words = _split_assignments(words[index:])
+def _parse_wrapper_options(name: str, words: list[str]) -> tuple[int, bool] | str:
+    """Advance past ``name``'s options; return ``(next_index, relocated)`` or unreadable payload text."""
+    value_options, unreadable = _WRAPPERS[name], _UNREADABLE_WRAPPER_OPTIONS.get(name, frozenset())
+    relocating = _RELOCATING_WRAPPER_OPTIONS.get(name, frozenset())
+    index, relocated = 1, False
+    while index < len(words):
+        token = words[index]
+        if token == "--":
+            index += 1
+            break
+        if token == "-" and name == "env":
+            index += 1
+            continue
+        if not token.startswith("-") or token == "-":
+            break
+        if token.startswith("--"):
+            option, has_value, value = token.partition("=")
+            if option in unreadable:
+                return f"{value} {' '.join(words[index + 1:])}"
+            relocated = relocated or option in relocating
+            index += 2 if option in value_options and not has_value else 1
+            continue
+        consumed_next = False
+        for pos, letter in enumerate(token[1:], start=1):
+            flag = f"-{letter}"
+            if flag in unreadable:
+                return f"{token[pos + 1:]} {' '.join(words[index + 1:])}"
+            relocated = relocated or flag in relocating
+            if flag in value_options:
+                consumed_next = pos == len(token) - 1
+                break
+        index += 2 if consumed_next else 1
+    return index + _WRAPPER_POSITIONALS.get(name, 0), relocated
+
+
+def _unwrap(segment: list[str]) -> tuple[list[str], list[str], bool] | str:
+    """(assignment names, segment from its real command on, relocated), or hidden text when unreadable."""
+    names, words, relocated = *_split_assignments(segment), False
+    while words and (name := _basename(words[0]).lower()) in _WRAPPERS:
+        parsed = _parse_wrapper_options(name, words)
+        if isinstance(parsed, str):
+            return parsed
+        relocated = relocated or parsed[1]
+        more, words = _split_assignments(words[parsed[0]:])
         names.extend(more)
-    return names, words
+    return names, words, relocated
 
 
 def _shell_payload(words: list[str]) -> str | None:
@@ -669,9 +705,22 @@ def _classify_segment(segment: list[str], context: _Context, depth: int) -> str:
     text = " ".join(segment)
     forge_text = _FORGE_WORD.search(text) is not None
     unwrapped = _unwrap(segment)
-    if unwrapped is None:
-        return UNCLASSIFIED if forge_text else LOCAL
-    names, words = unwrapped
+    if isinstance(unwrapped, str):
+        hidden = unwrapped.replace("\\", "/")
+        has_forge = forge_text or _FORGE_WORD.search(hidden) or (_FORGE_API_HOST.search(hidden) and _WRITE_METHOD.search(hidden))
+        return UNCLASSIFIED if has_forge else LOCAL
+    names, words, wrapper_relocated = unwrapped
+    prev_relocated = context.relocated
+    context.relocated = prev_relocated or wrapper_relocated
+    try:
+        return _classify_unwrapped_segment(segment, text, forge_text, names, words, context, depth)
+    finally:
+        context.relocated = prev_relocated
+
+
+def _classify_unwrapped_segment(
+    segment: list[str], text: str, forge_text: bool, names: list[str], words: list[str], context: _Context, depth: int,
+) -> str:
     if any(_FORGE_ENV.match(name) for name in names) or any(_POWERSHELL_ENV.match(word) for word in segment):
         return UNCLASSIFIED
     if not words:
@@ -733,7 +782,7 @@ def _classify_segment(segment: list[str], context: _Context, depth: int) -> str:
 
 def _classify_git(args: list[str], context: _Context, depth: int) -> str:
     index = 0
-    relocated = False
+    relocated = context.relocated
     while index < len(args) and args[index].startswith("-"):
         option, has_value, _value = args[index].partition("=")
         if option in _GIT_GLOBAL_VALUE:
@@ -1020,6 +1069,8 @@ def _classify_gh_pr(verb: str, args: list[str], context: _Context) -> str:
                 return OTHER_PR_OR_REPO
             if not _under_prefix(head, context.prefix):
                 return PUSH_OUTSIDE
+        if context.relocated:
+            return UNCLASSIFIED
         context.pr_head = head
         context.pr_creates += 1
         return OPEN_PR
