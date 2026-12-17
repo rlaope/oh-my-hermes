@@ -24,6 +24,7 @@ from unittest.mock import patch
 
 from test_tui_gateway_restart import HOST, pick, restart_app
 from test_tui_modes import make_app, notices, type_text
+from omh import skin_pack
 from omh.install.generation_hold import generation_of
 from omh.install.self_update_state import (
     committed_generation,
@@ -738,9 +739,124 @@ class LaunchMarkerTests(unittest.TestCase):
         from omh.tui.gateway import gateway_spawn
         from test_tui_respawn import ENVIRON
 
-        spawn = gateway_spawn({**ENVIRON, launch.RELAUNCH_FILE_ENV: "/d/relaunch", launch.UPDATED_ENV: "1"})
+        spawn = gateway_spawn({
+            **ENVIRON,
+            launch.RELAUNCH_FILE_ENV: "/d/relaunch",
+            launch.UPDATED_ENV: "1",
+            launch.RELAUNCH_MODE_ENV: launch.RELAUNCH_MODE_AUTO,
+        })
         self.assertNotIn(launch.RELAUNCH_FILE_ENV, spawn.env)
         self.assertNotIn(launch.UPDATED_ENV, spawn.env)
+        self.assertNotIn(launch.RELAUNCH_MODE_ENV, spawn.env)
+
+    def test_relaunch_mode_env_is_preserved_for_the_tui_and_not_stripped_as_launch_state(self) -> None:
+        self.assertNotIn(launch.RELAUNCH_MODE_ENV, launch.TUI_LAUNCH_ENV_NAMES)
+        common = dict(python="/p", site="/s", omh_home=Path("/o"), fallback_sentinel=Path("/d/fallback"),
+                      session_file=Path("/d/session"))
+        env = launch.omh_tui_environment({launch.RELAUNCH_MODE_ENV: "auto"}, **common)
+        self.assertEqual(env[launch.RELAUNCH_MODE_ENV], "auto")
+
+
+class RelaunchModeTests(unittest.TestCase):
+    def test_auto_mode_waits_for_turn_and_draft_then_restarts_without_modal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app, pointer, now = update_app(tmp, busy=True)
+            app.environ = {**app.environ, launch.RELAUNCH_MODE_ENV: launch.RELAUNCH_MODE_AUTO}
+            pointer.move(NEW)
+            tick(app, now)
+            self.assertIsNone(app.slot)
+            self.assertIsNone(app.exit_code)
+            self.assertIn(RESTART_TO_UPDATE, line_text(app._info_line(120)))
+            app.turn_pending = False
+            type_text(app, "half a thought")
+            tick(app, now)
+            self.assertIsNone(app.slot)
+            self.assertIsNone(app.exit_code)
+            app.composer.replace(0, len(app.composer.text), "")
+            tick(app, now, 0.0)
+            self.assertIsNone(app.slot)
+            self.assertEqual(app.exit_code, launch.RELAUNCH_EXIT)
+            self.assertTrue(launch.relaunch_requested(app.exit_code, Path(tmp) / "relaunch"))
+
+    def test_auto_mode_unwritable_marker_emits_failure_once_without_looping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app, pointer, now = update_app(tmp)
+            app.environ = {
+                **app.environ,
+                launch.RELAUNCH_MODE_ENV: launch.RELAUNCH_MODE_AUTO,
+                launch.RELAUNCH_FILE_ENV: os.path.join(tmp, "gone", "relaunch"),
+            }
+            pointer.move(NEW)
+            tick(app, now)
+            self.assertIsNone(app.slot)
+            self.assertIsNone(app.exit_code)
+            failed = RELAUNCH_FAILED.format(command="omh --resume 20261106_120000_abcdef", label="4.0.6 main@1a2b3c4d")
+            self.assertEqual(notices(app, NOTICE_WARN).count(failed), 1)
+            for _ in range(5):
+                tick(app, now)
+            self.assertIsNone(app.slot)
+            self.assertIsNone(app.exit_code)
+            self.assertEqual(notices(app, NOTICE_WARN).count(failed), 1)
+
+    def test_never_mode_suppresses_modal_even_with_marker_and_keeps_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app, pointer, now = update_app(tmp)
+            app.environ = {**app.environ, launch.RELAUNCH_MODE_ENV: launch.RELAUNCH_MODE_NEVER}
+            pointer.move(NEW)
+            for _ in range(3):
+                tick(app, now)
+            self.assertIsNone(app.slot)
+            self.assertIsNone(app.exit_code)
+            self.assertFalse(os.path.lexists(os.path.join(tmp, "relaunch")))
+            self.assertIn(RESTART_TO_UPDATE, line_text(app._info_line(120)))
+
+    def test_saved_config_precedence_validation_and_theme_store_preservation(self) -> None:
+        self.assertIn("relaunch_on_update", skin_pack.THEME_STORE_KEYS)
+        with tempfile.TemporaryDirectory() as tmp:
+            omh_home = Path(tmp) / "omh"
+            fresh_home = Path(tmp) / "fresh"
+            self.assertIsNone(skin_pack.read_relaunch_on_update_choice(omh_home))
+            self.assertEqual(launch.relaunch_mode({}, omh_home), launch.RELAUNCH_MODE_PROMPT)
+            for mode in skin_pack.RELAUNCH_ON_UPDATE_CHOICES:
+                skin_pack.write_relaunch_on_update_choice(omh_home, mode)
+                self.assertEqual(skin_pack.read_relaunch_on_update_choice(omh_home), mode)
+                self.assertEqual(launch.relaunch_mode({}, omh_home), mode)
+            skin_pack.write_relaunch_on_update_choice(omh_home, "never")
+            self.assertEqual(launch.relaunch_mode({launch.RELAUNCH_MODE_ENV: " AUTO "}, omh_home), "auto")
+            self.assertEqual(launch.relaunch_mode({launch.RELAUNCH_MODE_ENV: "Prompt"}, omh_home), "prompt")
+            self.assertEqual(launch.relaunch_mode({launch.RELAUNCH_MODE_ENV: "bogus"}, omh_home), "never")
+            self.assertEqual(launch.relaunch_mode({launch.RELAUNCH_MODE_ENV: "bogus"}, fresh_home), "prompt")
+            with self.assertRaises(ValueError):
+                skin_pack.write_relaunch_on_update_choice(omh_home, "always")
+            skin_pack.write_wallpaper_choice(omh_home, False)
+            skin_pack.write_suggest_choice(omh_home, "hermes")
+            self.assertEqual(skin_pack.read_relaunch_on_update_choice(omh_home), "never")
+            self.assertIs(skin_pack.read_wallpaper_choice(omh_home), False)
+            self.assertEqual(skin_pack.read_suggest_choice(omh_home), "hermes")
+
+    def test_app_respects_saved_relaunch_config_when_env_is_unset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            omh_home = Path(tmp) / "omh-auto"
+            skin_pack.write_relaunch_on_update_choice(omh_home, "auto")
+            app, pointer, now = update_app(tmp)
+            app.environ = {**app.environ, "OMH_HOME": str(omh_home)}
+            pointer.move(NEW)
+            tick(app, now)
+            self.assertIsNone(app.slot)
+            self.assertEqual(app.exit_code, launch.RELAUNCH_EXIT)
+            self.assertTrue(launch.relaunch_requested(app.exit_code, Path(tmp) / "relaunch"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            omh_home = Path(tmp) / "omh-never"
+            skin_pack.write_relaunch_on_update_choice(omh_home, "never")
+            app, pointer, now = update_app(tmp)
+            app.environ = {**app.environ, "OMH_HOME": str(omh_home)}
+            pointer.move(NEW)
+            for _ in range(3):
+                tick(app, now)
+            self.assertIsNone(app.slot)
+            self.assertIsNone(app.exit_code)
+            self.assertIn(RESTART_TO_UPDATE, line_text(app._info_line(120)))
 
 
 if __name__ == "__main__":

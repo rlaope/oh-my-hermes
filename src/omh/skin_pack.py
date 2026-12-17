@@ -239,8 +239,24 @@ def write_runtime_choice(omh_home: Path, runtime: str) -> Path:
     return _write_theme_store(omh_home, "runtime", runtime)
 
 
+RELAUNCH_ON_UPDATE_CHOICES = ("prompt", "auto", "never")
+
+
+def read_relaunch_on_update_choice(omh_home: Path) -> str | None:
+    """`prompt`, `auto` or `never` as saved for this OMH home; None when nothing this module wrote says (`prompt`, then)."""
+    value = _theme_store_record(omh_home).get("relaunch_on_update")
+    return value if value in RELAUNCH_ON_UPDATE_CHOICES else None
+
+
+def write_relaunch_on_update_choice(omh_home: Path, mode: str) -> Path:
+    """Save how the OMH TUI handles an installed update between turns; the path it was written to. Other choices stay."""
+    if mode not in RELAUNCH_ON_UPDATE_CHOICES:
+        raise ValueError(f"relaunch_on_update is one of {', '.join(RELAUNCH_ON_UPDATE_CHOICES)}, not {mode!r}")
+    return _write_theme_store(omh_home, "relaunch_on_update", mode)
+
+
 # The keys the one writer (`_write_theme_store`) keeps: every write carries the others over.
-THEME_STORE_KEYS = ("theme", "launch", "wallpaper", "update_check", "runtime", "suggest")
+THEME_STORE_KEYS = ("theme", "launch", "wallpaper", "update_check", "runtime", "suggest", "relaunch_on_update")
 
 
 def _write_theme_store(omh_home: Path, key: str, value: str) -> Path:

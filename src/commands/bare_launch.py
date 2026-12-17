@@ -946,6 +946,7 @@ def _run_terminal(
     """
     from ..tui.launch import (
         CLOSED_EXIT,
+        RELAUNCH_MODE_NEVER,
         closed_session,
         exit_on_signals,
         fallback_reason,
@@ -953,6 +954,7 @@ def _run_terminal(
         fallback_sentinel,
         omh_import_root,
         omh_tui_environment,
+        relaunch_mode,
         relaunch_requested,
         relaunch_updated_value,
     )
@@ -978,15 +980,17 @@ def _run_terminal(
                 from ..tui.own_runtime import scrub_environment
 
                 base, _ = scrub_environment(base)
+            tui_omh_home = _tui_omh_home(args, paths)
+            allow_relaunch = generation is not None and relaunch_mode(base, tui_omh_home) != RELAUNCH_MODE_NEVER
             environment = omh_tui_environment(
                 {**base, "HERMES_HOME": str(launch_home)},
                 python=sys.executable,
                 site=omh_import_root(),
-                omh_home=_tui_omh_home(args, paths),
+                omh_home=tui_omh_home,
                 fallback_sentinel=sentinel,
                 session_file=sentinel.with_name("session"),
                 pick_session=getattr(args, "tui_resume", None) == "",
-                relaunch_file=marker if generation is not None else None,
+                relaunch_file=marker if allow_relaunch else None,
                 bots_home=Path(paths.hermes_home) if hermes_home is not None else None,
                 onboard=getattr(args, "tui_onboard", None) or "",
                 onboard_language=_onboard_language(),
@@ -995,7 +999,7 @@ def _run_terminal(
             child = subprocess.Popen([hermes, *_hermes_passthrough_argv(args, tui=True)], env=environment)
             returncode = int(child.wait())
             fell_back = fallback_requested(returncode, sentinel)
-            if generation is not None and relaunch is not None and relaunch_requested(returncode, marker):
+            if allow_relaunch and relaunch is not None and relaunch_requested(returncode, marker):
                 relaunch.append((generation, relaunch_updated_value(marker)))
             said = fallback_reason(sentinel) if fell_back else []
             if closed is not None and not fell_back:

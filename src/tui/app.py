@@ -211,8 +211,9 @@ from .keys import (
 )
 from .generation_watch import GenerationWatch, watch_for
 from .launch import (
-    CLOSED_EXIT, ONBOARD_ENV, ONBOARD_LANG_ENV, PICK_SESSION_ENV, RELAUNCH_EXIT, RELAUNCH_FILE_ENV, RUNTIME_ENV, RUNTIME_OWN_VALUE,
-    SESSION_FILE_ENV, UPDATED_ENV, UPDATED_PLAIN, UPDATED_PLAN, WORKTREE_LAUNCH_ENV, request_fallback, request_relaunch,
+    CLOSED_EXIT, ONBOARD_ENV, ONBOARD_LANG_ENV, PICK_SESSION_ENV, RELAUNCH_EXIT, RELAUNCH_FILE_ENV, RELAUNCH_MODE_AUTO,
+    RELAUNCH_MODE_NEVER, RUNTIME_ENV, RUNTIME_OWN_VALUE, SESSION_FILE_ENV, UPDATED_ENV, UPDATED_PLAIN, UPDATED_PLAN,
+    WORKTREE_LAUNCH_ENV, relaunch_mode, request_fallback, request_relaunch,
 )
 from .agent_view import (
     AGENT_STEER_LEFT_UNANSWERED_NOTICE, STEER_SAY, TAIL_ANSWER_SECONDS, AgentViewMixin, pause_dag_run, resume_dag_run,
@@ -4850,6 +4851,13 @@ class App(ModesMixin, AgentViewMixin):
         if not self.environ.get(RELAUNCH_FILE_ENV) or self.exit_code is not None:
             return
         if self._relaunch_hold() is not None:
+            return
+        mode = relaunch_mode(self.environ, self._omh_home())
+        if mode == RELAUNCH_MODE_NEVER:
+            return
+        if mode == RELAUNCH_MODE_AUTO:
+            self.update_asked = self.installed
+            self.relaunch_label = self.installed_label
             return
         self.update_asked = asked = self.installed
         label = self.installed_label
