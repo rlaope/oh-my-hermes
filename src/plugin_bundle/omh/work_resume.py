@@ -11,7 +11,9 @@ person, so the new session can pick the work up instead of starting cold.
 Who "the same person" is comes only from what Hermes records, never from text:
 
 * A local surface (`cli`, `tui`, `desktop`, `acp`) is the profile's own user.
-  Every local session of the profile is theirs.
+  Every local session of the profile is theirs, including gateway-backed rows
+  whose `source` was normalized to `local` when `created_source` names one of
+  those attended local surfaces.
 * A messaging surface (Slack, Discord, ...) counts only in a direct message:
   the calling row's `source` and `user_id`, `chat_type = 'dm'`. Only that
   user's other direct messages on that platform are theirs. A group channel or
@@ -69,12 +71,24 @@ MAX_LIMIT = 10
 # on a gateway profile with a long history.
 MAX_CANDIDATE_SESSIONS = 500
 
+_NORMALIZED_LOCAL_SOURCE = "local"
+
 # Optional on older hosts; read only when the table has them.
 _SESSION_COLUMNS = (
-    "id", "source", "user_id", "started_at", "ended_at", "last_activity_at",
+    "id", "source", "created_source", "user_id", "started_at", "ended_at", "last_activity_at",
     "message_count", "tool_call_count", "git_branch", "git_repo_root",
     "chat_type", "model_config",
 )
+
+
+def _effective_surface(row: dict[str, Any]) -> str:
+    """Surface for attendance and display; resolves normalized `local` via `created_source`."""
+    source = str(row.get("source") or "")
+    if source == _NORMALIZED_LOCAL_SOURCE:
+        created = str(row.get("created_source") or "")
+        if created in LOCAL_ATTENDED_PLATFORMS:
+            return created
+    return source
 
 
 def _delegated(row: dict[str, Any]) -> bool:
@@ -88,9 +102,9 @@ def _delegated(row: dict[str, Any]) -> bool:
 
 def _principal(row: dict[str, Any]) -> tuple[str, str, str] | None:
     """(realm, source, user) for the calling row, or None when it names no person."""
-    source = str(row.get("source") or "")
     if _delegated(row):
         return None
+    source = _effective_surface(row)
     if source in LOCAL_ATTENDED_PLATFORMS:
         return ("local", "", "")
     user = str(row.get("user_id") or "")
@@ -125,8 +139,13 @@ def _session_rows(state_db: Path, session_ref: str, now: float) -> tuple[str, di
         activity = "COALESCE(last_activity_at, ended_at, started_at)" if "last_activity_at" in present else (
             "COALESCE(ended_at, started_at)" if "ended_at" in present else "started_at")
         if realm == "local":
-            placeholders = ",".join("?" for _ in LOCAL_ATTENDED_PLATFORMS)
-            where, parameters = f"source IN ({placeholders})", list(sorted(LOCAL_ATTENDED_PLATFORMS))
+            local_sources = sorted(LOCAL_ATTENDED_PLATFORMS)
+            placeholders = ",".join("?" for _ in local_sources)
+            if "created_source" in present:
+                where = f"(source IN ({placeholders}) OR (source = ? AND created_source IN ({placeholders})))"
+                parameters = [*local_sources, _NORMALIZED_LOCAL_SOURCE, *local_sources]
+            else:
+                where, parameters = f"source IN ({placeholders})", local_sources
         else:
             where, parameters = "source = ? AND user_id = ? AND chat_type = 'dm'", [source, user]
         # Delegated children and sessions the person archived or hid are not
@@ -252,7 +271,7 @@ def read_work_resume(
     status, caller, rows = _session_rows(hermes_home / "state.db", session_ref, moment)
     if caller is not None:
         principal = _principal(caller)
-        payload["surface"] = str(caller.get("source") or "")
+        payload["surface"] = _effective_surface(caller)
         payload["realm"] = principal[0] if principal else "none"
     if status != "read":
         payload["status"] = status
@@ -270,7 +289,7 @@ def read_work_resume(
         entries = sorted(checkpoints.get(session, []), key=lambda c: -float(c.get("created_at") or 0))
         stamps = ([plan["updated_at"]] if plan else []) + [float(c.get("created_at") or 0) for c in entries]
         work.append({
-            "surface": str(row.get("source") or ""),
+            "surface": _effective_surface(row),
             "started_at": row.get("started_at"),
             "last_activity_at": row.get("activity_at"),
             "ended": row.get("ended_at") is not None,
