@@ -129,7 +129,8 @@ class RoutingPrecisionTests(unittest.TestCase):
         # heretic adds eight: a manga page, a news site, a heretic on trial, an antenna, the assistant's
         # own reply, customers' refusals, a plain Korean sycophancy ask and a show flat.
         # A Russian code-review fragment stays below dispatch (#3604).
-        self.assertEqual(payload["summary"]["case_count"], 1641)
+        # Story modifiers, a negation, a question and an editing clause stay off the close route (#1789).
+        self.assertEqual(payload["summary"]["case_count"], 1647)
         self.assertEqual(payload["summary"]["passing_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_case_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_passing_count"], payload["summary"]["case_count"])
@@ -329,7 +330,8 @@ class RoutingPrecisionTests(unittest.TestCase):
         # Its last round adds Korean Python code for a pr-review bot template, which keeps code-review.
         # heretic adds six steering requests (three Korean) and two owner-keeping controls.
         # A Russian review with a bug check dispatches (#3604).
-        self.assertEqual(payload["summary"]["intervention_case_count"], 1505)
+        # Whole story-close requests reach the checklist (#1789).
+        self.assertEqual(payload["summary"]["intervention_case_count"], 1513)
         self.assertEqual(
             payload["summary"]["intervention_passing_count"], payload["summary"]["intervention_case_count"]
         )

@@ -713,6 +713,30 @@ ROUTING_PRECISION_CASES: tuple[RoutingPrecisionCase, ...] = (
     # `_WHOLE_PHRASE_ONLY_TRIGGER_TOKENS` entry plus a two-word name, since a
     # one-word name would credit `name:` on every one of them.
     RoutingPrecisionCase(
+        "story-close-book-control", "A child has finished reading a book",
+        "close the story book after the child is done reading", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
+        "story-close-board-control", "A storyboard is a different object",
+        "close the storyboard", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
+        "story-close-panel-control", "The story modifies a UI panel",
+        "close this story panel", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
+        "story-close-negated-control", "The person explicitly refuses a close",
+        "do not close this story", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
+        "story-close-editing-control", "The completion clause continues into an editing task",
+        "close this story, it is done being edited", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
+        "story-close-question-control", "A question leaves the decision open",
+        "close this story?", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
         'todo-checklist-source-comment-control',
         'A TODO source comment is not a plan checklist',
         'add a TODO comment in the code', 'answer_clarification', '', 'todo-checklist',
@@ -12829,6 +12853,38 @@ ROUTING_INTERVENTION_CASES: tuple[RoutingInterventionCase, ...] = (
         "todo-checklist",
         "declare_plan_checklist",
         "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-done", "Close a story with a completion clause", "close this story, it is done",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-this", "Close the current story", "close this story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-out", "Close out the current story", "close out this story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-user", "Close a user story", "close the user story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-code", "Close a code story", "close this code story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-wrap", "Wrap up a story", "wrap up the story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-finished", "Report a finished story", "this story is finished",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-the", "Close the story by name", "close the story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
     ),
     RoutingInterventionCase(
         "running-work-board-natural-request",
