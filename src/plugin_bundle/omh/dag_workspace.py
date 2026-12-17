@@ -277,12 +277,12 @@ def begin(record, node, attempt, read: Reader) -> None:
         return
     attempt["workspace_start"] = record.get("workspace_sequence", 0)
     # A superseded parent check cannot settle. A child can still be running.
-    parents = dag_run.parent_lane_open(record)
+    states = dag_run.derive(record, (), 0.0) if record.get("repairs") else {}
     for sibling in record["nodes"]:
         if sibling is node or not sibling["attempts"]:
             continue
         other = sibling["attempts"][-1]
-        if other.get("lane") == "parent" and sibling["id"] not in parents:
+        if other.get("lane") == "parent" and states and states[sibling["id"]]["state"] == "superseded":
             continue
         if dag_run.attempt_open(other) and other.get("lane") != "fanout":
             for current, peer in ((attempt, sibling), (other, node)):

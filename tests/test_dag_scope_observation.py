@@ -435,6 +435,29 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(dag_workspace.reader(record, home.omh, bounds)(""), {"reason": "git_limit"})
                 self.assertEqual(run.call_args.kwargs["max_output_bytes"], 32)
 
+    def test_exhausted_budget_parent_writers_overlap(self):
+        from test_dag_tool import dag_tool, oneshot_config
+        with homes() as home, patch.object(dag_tool, "_single_query_session", return_value=True):
+            oneshot_config(home, 3)
+            root = home.omh.parent / "repo"
+            root.mkdir()
+            with patch.dict(os.environ, TERMINAL_CWD=str(root)):
+                call(action="define", run="window", nodes=[
+                    node("seed"), node("a", depends_on=("seed",), scope=("a",)),
+                    node("b", depends_on=("seed",), scope=("b",))])
+                oneshot_config(home, 1)
+                returned(home, "seed")
+                result = call(action="settle", run="window", node="seed", outcome="accepted")
+                self.assertEqual(result.get("for_parent"), ["a", "b"], result)
+                (root / "a").write_text("changed")
+                handoff(home, "window", "b")
+                done = call(action="settle", run="window", node="b", outcome="accepted")
+                self.assertEqual(done["status"], "ok", done)
+                workspace = next(n["workspace"] for n in done["nodes"] if n["id"] == "b")
+                self.assertEqual(workspace["paths"], [])
+                self.assertEqual(workspace["state"], "clean")
+                self.assertTrue(workspace["overlap"])
+
     def test_exhausted_budget_parent_verify_brief(self):
         from test_dag_tool import dag_tool, oneshot_config
         with homes() as home, patch.object(dag_tool, "_single_query_session", return_value=True):
