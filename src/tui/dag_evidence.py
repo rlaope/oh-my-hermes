@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
@@ -50,11 +50,11 @@ class StepEvidence:
     token: str
     handoff_checked: bool | None
     handoff_unread: str
+    observed_ids: tuple[str, ...] = field(default=(), kw_only=True)
     declared_criteria: tuple[DeclaredCriterion, ...]
     attempt_criteria: tuple[tuple[str, str], ...]
     receipt_status: str
     handoff: str
-    observed_ids: tuple[str, ...] = ()
 
 
 def selected_node(

@@ -48,11 +48,6 @@ _GIT_TIMEOUT_SECONDS: Final = 15
 _MAX_WALK_FILES: Final = 4_000
 _MAX_TREE_BYTES: Final = 64 * 1024 * 1024
 _IGNORED_WALK_DIRS: Final = frozenset({".git", "__pycache__", ".venv", "node_modules", ".pytest_cache", ".mypy_cache"})
-_PYTEST_ZERO_PASSED_RE: Final = re.compile(
-    r"(?:no tests ran|\b0 passed\b|\bcollected 0 items\b)", re.IGNORECASE
-)
-_PYTEST_SKIPPED_ONLY_RE: Final = re.compile(r"\b\d+\s+(?:skipped|deselected|xfailed)\b", re.IGNORECASE)
-_PYTEST_PASSED_RE: Final = re.compile(r"\b([1-9]\d*)\s+passed\b", re.IGNORECASE)
 
 
 def normalize_check_id(value: object) -> str:
@@ -325,23 +320,11 @@ def classify_probe_status(result: Mapping[str, Any]) -> str:
     combined = "\n".join(
         str(result.get(key) or "") for key in ("output", "output_tail", "stdout", "stderr", "reason") if result.get(key)
     )
-    if exit_code == 5 or (exit_code == 0 and _evidence_tool.unittest_none_executed(combined)):
+    if exit_code == 5 or (exit_code == 0 and (
+        _evidence_tool.unittest_none_executed(combined) or _evidence_tool.pytest_none_executed(combined)
+    )):
         return "skipped"
-    if result.get("passed") is not True:
-        # `evidence_tool` rejects `Ran 0 tests` with passed=False and exit_code=0 (Python 3.11).
-        if exit_code == 0 and (
-            "Ran 0 tests" in combined
-            or "no tests ran" in combined.lower()
-            or _PYTEST_ZERO_PASSED_RE.search(combined) is not None
-        ):
-            return "skipped"
-        return "failed"
-    # Even on exit 0, refuse pytest runs that reported 0 passed or only skipped/deselected tests.
-    if _PYTEST_ZERO_PASSED_RE.search(combined) and not _PYTEST_PASSED_RE.search(combined):
-        return "skipped"
-    if _PYTEST_SKIPPED_ONLY_RE.search(combined) and not _PYTEST_PASSED_RE.search(combined):
-        return "skipped"
-    return "passed"
+    return "passed" if result.get("passed") is True else "failed"
 
 
 def _binding(record: Mapping[str, Any], node: str) -> str:

@@ -1905,8 +1905,6 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
                              "max_lost_reoffers": limits.max_lost_reoffers}
         if ignored:
             payload["limits"]["ignored"] = list(ignored)
-    if extra:
-        payload.update(extra)
     if action in ("define", "extend"):
         checks = [item for item in dag_run.run_criteria(record) if item.get("check")]
         if checks:
@@ -1918,6 +1916,8 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
                 if reason:
                     warning = f"omh_gather_evidence cannot observe criterion {item['id']} here ({reason})."
                     say = " ".join(filter(None, (say, warning)))
+    if extra:
+        payload.update(extra)
     if say:
         payload["say"] = say
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)

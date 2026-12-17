@@ -220,11 +220,15 @@ def omh_evidence_handler(args: dict, **kwargs) -> str:
                     omh_home, hermes_home, session_id, dispatch, tokens, workdir, allowlist)
             before = _kanban_dag_evidence.workspace_tree_digest(workdir) if targets else ""
             res = _run_command(command_text, _limit_compileall_symlinks(tokens), workdir=workdir,
-                               timeout=timeout, truncate=truncate)
-            results.append(res)
+                               timeout=timeout)
             if targets and before:
                 _kanban_dag_evidence.record_from_evidence_probe(
                     omh_home, targets, res, before, _kanban_dag_evidence.workspace_tree_digest(workdir))
+            # A display limit must never remove evidence before receipt classification.
+            output = str(res["output_tail"])
+            if res["evidence_type"] == "observed_local_command" and len(output) > truncate:
+                res.update(output_tail=output[-truncate:], truncated=True)
+            results.append(res)
     except runtime_paths.RuntimeBindingError:
         return _json(_with_observation({"error": "OMH evidence runtime home binding is unavailable"}, observation))
 
@@ -616,20 +620,19 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: int) 
     return {"outcome": "exited", "exit_code": proc.returncode, "output": (proc.stdout or "") + (proc.stderr or "")}
 
 
-def _run_command(command_text: str, tokens: list[str], *, workdir: Path, timeout: int, truncate: int) -> dict[str, object]:
+def _run_command(command_text: str, tokens: list[str], *, workdir: Path, timeout: int) -> dict[str, object]:
     run = run_verification_command(tokens, workdir=workdir, timeout=timeout)
     if run["outcome"] == "not_found":
         return _rejected_result(command_text, f"command not found: {tokens[0] if tokens else command_text}")
     if run["outcome"] == "timeout":
         return _rejected_result(command_text, f"timeout after {timeout}s")
     output = str(run["output"])
-    truncated = len(output) > truncate
     no_tests_ran = _no_tests_ran(tokens, run["exit_code"], output)
     result = {
         "command": command_text,
         "exit_code": run["exit_code"],
-        "output_tail": output[-truncate:] if truncated else output,
-        "truncated": truncated,
+        "output_tail": output,
+        "truncated": False,
         "passed": run["exit_code"] == 0 and not no_tests_ran,
         "evidence_type": "observed_local_command",
     }
@@ -647,7 +650,42 @@ def unittest_none_executed(output: str) -> bool:
     total = int(last[1])
     summary = re.match(r"\s*OK \(([^)\n]*)\)", output[last.end():])
     skipped = summary and re.search(r"\bskipped=([0-9]{1,12})\b", summary[1])
-    return total == 0 or (skipped is not None and int(skipped[1]) >= total)
+    if total == 0:
+        return True
+    if not skipped or int(skipped[1]) < total:
+        return False
+
+    # A skipped setUpClass adds a skip without incrementing testsRun.
+    # Require positive progress from this run when the counts are ambiguous.
+    start = runs[-2].end() if len(runs) > 1 else 0
+    progress = output[start:last.start()].rstrip().removesuffix("-" * 70).rstrip()
+    markers = progress.rpartition("\n")[2]
+    if re.fullmatch(r"[.sx]+", markers):
+        return "." not in markers or markers.count("s") != int(skipped[1])
+
+    # Only the trailing verbose result block belongs to this summary.
+    passed = False
+    skips = 0
+    for line in reversed(progress.splitlines()):
+        result = re.fullmatch(r"\S+ \([^)]+\) \.\.\. (ok|skipped .*|expected failure)", line)
+        if not result:
+            break
+        if result[1] == "ok":
+            passed = True
+        elif result[1].startswith("skipped "):
+            skips += 1
+    return not passed or skips != int(skipped[1])
+
+
+def pytest_none_executed(output: str) -> bool:
+    """Use the last pytest result line so earlier logged counts cannot mask a skip."""
+    for line in reversed(output.splitlines()):
+        if re.search(r"\b[1-9]\d*\s+passed\b", line, re.IGNORECASE):
+            return False
+        if re.search(r"\b(?:no tests ran|0 passed|collected 0 items|\d+\s+(?:skipped|deselected|xfailed))\b",
+                     line, re.IGNORECASE):
+            return True
+    return False
 
 
 def _no_tests_ran(tokens: list[str], exit_code: object, output: str) -> bool:
@@ -662,7 +700,7 @@ def _no_tests_ran(tokens: list[str], exit_code: object, output: str) -> bool:
             return True
         return exit_code == 0 and unittest_none_executed(output)
     if _has_pair(tokens, "-m", "pytest") or (tokens[:1] == ["pytest"]):
-        return exit_code == _NO_TESTS_RAN_EXIT_CODE
+        return exit_code == _NO_TESTS_RAN_EXIT_CODE or (exit_code == 0 and pytest_none_executed(output))
     return False
 
 

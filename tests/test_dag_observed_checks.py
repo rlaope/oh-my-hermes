@@ -49,9 +49,9 @@ class LocalChecks(unittest.TestCase):
         handoff(self.home, "feat", "check", ALL_MET)
         return ready
 
-    def probe(self, session=PARENT, command=CHECK, workdir="."):
+    def probe(self, session=PARENT, command=CHECK, workdir=".", **options):
         raw = evidence_tool.omh_evidence_handler(
-            {"commands": [command], "workdir": str(self.root / workdir)}, session_id=session)
+            {"commands": [command], "workdir": str(self.root / workdir), **options}, session_id=session)
         return json.loads(raw)["results"][0]
 
     def accept(self):
@@ -109,16 +109,57 @@ class LocalChecks(unittest.TestCase):
         self.assertTrue(self.probe(command="git  diff --check -- 'a  b'")["passed"])
         self.assertEqual(self.accept()["verdict"], "verified")
 
-    def test_all_skipped_and_partial_unittest(self):
-        self.open_check()
+    def test_all_skipped_unittest(self):
         skipped = PASS.replace("self.assertTrue(True)", "self.skipTest('later')")
         self.fixture.write_text(skipped, encoding="utf-8")
+        self.open_check()
         result = self.probe()
         self.refused("skipped")
         self.assertFalse(result["passed"])
-        self.fixture.write_text(skipped + "    def test_ok(self): pass\n", encoding="utf-8")
+
+    def test_partial_unittest(self):
+        self.fixture.write_text(PASS + "    def test_skip(self): self.skipTest('later')\n", encoding="utf-8")
+        self.open_check()
         self.assertTrue(self.probe()["passed"])
         self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_unittest_class_skip_does_not_hide_a_passing_test(self):
+        self.fixture.write_text(PASS + """
+class Unavailable(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        raise unittest.SkipTest("later")
+
+    def test_other(self): pass
+""", encoding="utf-8")
+        self.open_check()
+        for flag, passed in [(" -q", False), (" -v", True), ("", True)]:
+            with self.subTest(flag=flag):
+                result = self.probe(command=CHECK + flag)
+                self.assertIn("Ran 1 test in", result["output_tail"])
+                self.assertIn("OK (skipped=1)", result["output_tail"])
+                self.assertIs(result["passed"], passed, result)
+        # Keep the ambiguous summary in view but drop the progress markers.
+        self.assertTrue(self.probe(truncate=48)["passed"])
+        self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_pytest_receipt_uses_full_output_before_truncation(self):
+        with patch.object(evidence_tool, "_allowlist", return_value=("pytest",)):
+            self.open_check(check="pytest")
+            run = {"outcome": "exited", "exit_code": 0, "output": "1 skipped in 0.02s"}
+            real = evidence_tool.run_verification_command
+
+            def runner(tokens, **kwargs):
+                return run if tokens == ["pytest"] else real(tokens, **kwargs)
+
+            with patch.object(evidence_tool, "run_verification_command", side_effect=runner):
+                result = self.probe(command="pytest", truncate=1)
+                self.assertEqual(result["output_tail"], "s")
+                self.refused("skipped")
+                self.assertFalse(result["passed"])
+                run["output"] = "1 passed, 1 skipped in 0.02s"
+                self.assertTrue(self.probe(command="pytest", truncate=18)["passed"])
+                self.assertEqual(self.accept()["verdict"], "verified")
 
     def test_unittest_output_tail(self):
         for count, expected in [(1, "skipped"), (2, "passed")]:
@@ -126,6 +167,12 @@ class LocalChecks(unittest.TestCase):
             tail = f"Ran {count} {noun} in 0.001s\n\nOK (skipped=1)"
             self.assertEqual(receipts.classify_probe_status(
                 {"passed": True, "exit_code": 0, "output_tail": tail}), expected)
+
+    def test_unrelated_progress_cannot_rescue_an_all_skipped_suite(self):
+        tail = "Ran 1 test in 0.001s\n\nOK (skipped=1)"
+        for prefix in ("test_old (other.Gate.test_old) ... ok\ns", ".s\n" + tail + "\ns"):
+            with self.subTest(prefix=prefix):
+                self.assertTrue(evidence_tool.unittest_none_executed(prefix + "\n" + "-" * 70 + "\n" + tail))
 
     def test_untracked_middle_edit_invalidates_pass(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
