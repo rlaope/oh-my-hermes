@@ -172,11 +172,13 @@ describe("engine WebGL MRU keep-warm pool", () => {
   beforeAll(async () => {
     // Prime engine.ts's lazy dynamic import caches (`webglLoad`, `unicodeLoad`) once before fake timers run.
     const warmup = createTerminal(true);
-    for (let i = 0; i < 50 && warmup.loadAddonCalls.length === 0; i++) {
-      await new Promise<void>((r) => setImmediate(r));
+    try {
+      // A fixed number of event loop turns can elapse before Vitest resolves the mocked import on Windows.
+      await vi.waitFor(() => expect(warmup.loadAddonCalls).toHaveLength(1));
+    } finally {
+      warmup.undo();
+      openHandles.length = 0;
     }
-    warmup.undo();
-    openHandles.length = 0;
   });
 
   beforeEach(() => {
