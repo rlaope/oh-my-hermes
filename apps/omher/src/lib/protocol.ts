@@ -1623,9 +1623,9 @@ export interface OpMap {
   /** Can the bot answer (read-only)? With `provider` (openai-codex, anthropic or nous) the strict check for it. */
   "bots.ready": { params: { bot: string; provider?: string }; result: BotReady };
   "chat.set_model": {
-    params: { bot: string; model?: string; provider?: string; reasoning?: string; session?: string };
+    params: { bot: string; restore_default?: boolean; model?: string; provider?: string; reasoning?: string; session?: string };
     /** `reasoning_levels`: the levels the route the chat now runs on sends (absent from an older bridge). */
-    result: ModelCurrent & { reasoning_levels?: string[] } & (
+    result: ModelCurrent & { reasoning_levels?: string[]; restore?: "inherited" | "busy" | "pending" | "partial" | "refused" | "unconfirmed" } & (
       | { status?: never }
       | { status: "deferred"; request_id: string; target_model: string; target_provider: string }
     );

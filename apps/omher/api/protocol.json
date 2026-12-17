@@ -2158,12 +2158,16 @@
           "optional": true,
           "type": "string"
         },
+        "restore_default": {
+          "optional": true,
+          "type": "boolean"
+        },
         "session": {
           "optional": true,
           "type": "string"
         }
       },
-      "result": "ModelCurrent & { reasoning_levels?: string[] } & ({ status?: never } | { status: \"deferred\"; request_id: string; target_model: string; target_provider: string })"
+      "result": "ModelCurrent & { reasoning_levels?: string[]; restore?: \"inherited\" | \"busy\" | \"pending\" | \"partial\" | \"refused\" | \"unconfirmed\" } & ({ status?: never } | { status: \"deferred\"; request_id: string; target_model: string; target_provider: string })"
     },
     "chat.steer": {
       "params": {

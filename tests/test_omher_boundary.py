@@ -5141,6 +5141,13 @@ class MidTurnCommands(unittest.TestCase):
         for forbidden in ('"confirm"', "session.mutate", "self._call(", "op_set_model("):
             self.assertNotIn(forbidden, outcome)
 
+    def test_restore_default_only_resets_the_two_session_picks(self) -> None:
+        self.assertIn("Restore Default uses that same `chat.set_model`", DOC.read_text(encoding="utf-8"))
+        src, tree, _ = _bridge_ast()
+        restore = self._fn(src, tree, "restore_defaults")
+        self.assertIn('(("model", {"model": "reset"}), ("reasoning", {"effort": None}))', restore)
+        self.assertEqual(set(re.findall(r'_call\(conn, "([a-z._]+)"', restore)), {"session.resume", "session.mutate"})
+
     def test_a_threads_model_pick_reaches_that_thread_alone(self) -> None:
         doc = DOC.read_text(encoding="utf-8")
         self.assertIn(

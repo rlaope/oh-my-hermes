@@ -3309,6 +3309,15 @@ const OPS = {
   },
   "chat.set_model": (p) => {
     const b = needBot(p);
+    if (p.restore_default === true) {
+      if (p.session !== undefined) {
+        const f = needFolder(p, b);
+        delete f.model;
+        return { ...threadModel(b.name, f), restore: "inherited" };
+      }
+      models[b.name] = profileModel(b.name);
+      return { ...current(b.name), reasoning_levels: routeLevels(b.name, models[b.name]), restore: "inherited" };
+    }
     if (p.session !== undefined) {
       const f = needFolder(p, b); // a folder chat's model changes for that chat only
       if (f.thread) {

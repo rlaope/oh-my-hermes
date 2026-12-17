@@ -162,7 +162,7 @@ Protocol version 1: 155 ops, 59 events. `?` marks an optional param. Types are T
 | `chat.open` | `bot`, `existing_only?` | `ChatOpenResult` |
 | `chat.reset` | `bot`, `session?` | `{ session_id: string; target_session_id: string; previous_target_session_id: string }` |
 | `chat.send` | `bot`, `text`, `session?`, `reply_to?`, `queued?`, `attachment_ids?`, `voice_turn?`, `surface?`, `voice_context?`, `interrupted?`, `auto_thread?` | `{ input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }` |
-| `chat.set_model` | `bot`, `model?`, `provider?`, `reasoning?`, `session?` | `ModelCurrent & { reasoning_levels?: string[] } & ({ status?: never } \| { status: "deferred"; request_id: string; target_model: string; target_provider: string })` |
+| `chat.set_model` | `bot`, `restore_default?`, `model?`, `provider?`, `reasoning?`, `session?` | `ModelCurrent & { reasoning_levels?: string[]; restore?: "inherited" \| "busy" \| "pending" \| "partial" \| "refused" \| "unconfirmed" } & ({ status?: never } \| { status: "deferred"; request_id: string; target_model: string; target_provider: string })` |
 | `chat.steer` | `bot`, `text`, `session?`, `auto_thread?` | `{ status: "queued" \| "rejected" \| "uncertain" }` |
 | `clarify.respond` | `bot`, `request_id`, `answer?`, `answers?`, `session?` | `Record<string, never>` |
 | `cli.title` | `agent`, `session`, `cwd?` | `{ title: string; model?: string; started?: number }` |
