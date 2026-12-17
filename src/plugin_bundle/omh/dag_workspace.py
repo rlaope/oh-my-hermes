@@ -360,8 +360,12 @@ def make_room(record: dict[str, Any], excess: int) -> None:
                 attempt["workspace"] = unobserved("record_limit")
         if not bases:
             record.pop("workspace_bases")
-        if len(json.dumps(record)) <= dag_run.MAX_RECORD_BYTES:
+        remaining = len(json.dumps(record)) - dag_run.MAX_RECORD_BYTES
+        if remaining <= 0:
             return
+        if not bases and reductions:
+            # With no baselines left this pass can only trim samples, never recurse again.
+            make_room(record, remaining)
 
 
 def finish(record, node, outcome, tools, read: Reader | None):

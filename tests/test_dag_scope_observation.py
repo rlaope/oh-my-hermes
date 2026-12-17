@@ -387,6 +387,25 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(dag_workspace.pending(saved)[0]["count"], 8)
             self.assertIn("omitted", dag_workspace.brief(saved))
 
+    def test_record_limit_needs_both_baseline_eviction_and_sample_trimming(self):
+        from omh.plugin_bundle.omh import dag_workspace
+        with homes() as home, patch.object(dag_run, "MAX_RECORD_BYTES", 24000):
+            record = dag_run.new_record(PARENT, "window", "", "", [node(k) for k in "abc"], 1)
+            baseline = {"head": "", "files": {f"{i:035}": "u" * 23 for i in range(100)}}
+            for item in record["nodes"][:2]:
+                dag_run.hand_out(item, "ready", 2, record=record, read_workspace=lambda old: baseline)
+            self.assertEqual(len(record["workspace_bases"]), 1)
+            attempt = dag_run.hand_out(record["nodes"][2], "ready", 2)
+            attempt.update(outcome="failed", settled_at=3, workspace_end=1,
+                           workspace=dict(state="changed", count=8, paths=[str(i) + "界" * 250 for i in range(8)]))
+            record["nodes"][2]["prompt"] = "p" * 18000
+            path = home.omh.parent / "run.json"
+            dag_run.write_run(path, record)
+            saved = dag_run.read_run(path)
+            self.assertNotIn("workspace_bases", saved)
+            self.assertEqual(dag_workspace.pending(saved)[0]["count"], 8)
+            self.assertEqual(saved["nodes"][2]["attempts"][0]["outcome"], "failed")
+
     def test_record_limit_releases_all_shared_references(self):
         from omh.plugin_bundle.omh import dag_workspace
         with homes() as home:
