@@ -12,6 +12,7 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
+import sys
 import unittest
 
 
@@ -47,7 +48,7 @@ class _FaqParser(HTMLParser):
             self.anchors.append(values.get("href", ""))
         elif tag == "section" and "faq-page__item" in values.get("class", "").split():
             self._in_item = True
-            self.items.append({"q": "", "a": ""})
+            self.items.append({"id": values["id"], "q": "", "a": ""})
         elif self._in_item and tag == "h2":
             self._field = "q"
         elif self._in_item and tag == "p":
@@ -84,6 +85,43 @@ def _graph(page: _FaqParser) -> dict[str, dict]:
 
 
 class SiteFaqTests(unittest.TestCase):
+    def test_reviewed_sources_and_generated_navigation_are_current(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(PROJECT_ROOT / "tools"), *sys.path]):
+            import render_site_faq as renderer
+            from site_faq.navigation import GROUPS, SHORTCUTS
+        source = FAQ.read_text(encoding="utf-8")
+        self.assertEqual(renderer.render(source), source)
+        ids = [item["id"] for item in _page().items]
+        self.assertEqual(ids, [key for group in GROUPS for key in group])
+        self.assertEqual(len(ids), 18)
+        self.assertEqual([q["url"] for q in _graph(_page())["FAQPage"]["mainEntity"]],
+                         [CANONICAL + "#" + key for key in ids])
+        self.assertEqual([a for a in _page().anchors if a.startswith("#") and a != "#content"],
+                         ["#" + key for key in (*SHORTCUTS, *ids)])
+        # Changing only visible copy must invalidate both generated projections.
+        revised = source.replace("<h2>What does Oh My Hermes add to Hermes Agent?</h2>",
+                                 "<h2>What does OMH add to Hermes?</h2>")
+        self.assertNotEqual(revised, source)
+        self.assertEqual(renderer.render(revised).count("What does OMH add to Hermes?"), 3)
+        for broken in (source.replace('id="license"', 'id="install"'),
+                       source.replace('id="models"', 'id="unknown"'),
+                       source.replace("<!-- faq:nav:end -->", "")):
+            with self.assertRaises(ValueError):
+                renderer.render(broken)
+
+    def test_support_and_release_guidance(self):
+        answers = {item["id"]: item["a"] for item in _page().items}
+        self.assertIn("omh doctor", answers["setup-check"])
+        self.assertIn("development branch", answers["diagnostics"])
+        self.assertIn("v5.0.7", answers["diagnostics"])
+        self.assertIn("tokens", answers["safe-report"])
+        support = (PROJECT_ROOT / "SUPPORT.md").read_text(encoding="utf-8")
+        for destination in ("https://discord.gg/SuwJxE84j", "https://github.com/rlaope/oh-my-hermes/issues/new/choose"):
+            self.assertIn(destination, support)
+            self.assertIn(destination, _page().anchors)
+        self.assertIn("https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md", _page().anchors)
+
     def test_page_exists_with_one_h1(self) -> None:
         text = FAQ.read_text(encoding="utf-8")
         self.assertEqual(text.count("<h1"), 1)
@@ -124,7 +162,7 @@ class SiteFaqTests(unittest.TestCase):
             r'data-omher-cmd>.*?data-copy-text="([^"]+)"', home, re.S
         ).group(1)
         omher_win = re.search(r"const ps = '([^']+)'", home).group(1)
-        answer = next(item["a"] for item in _page().items if "install" in item["q"].lower())
+        answer = next(item["a"] for item in _page().items if item["id"] == "install")
         for command in (unix, win, omher, omher_win):
             with self.subTest(command=command):
                 self.assertIn(command, answer)

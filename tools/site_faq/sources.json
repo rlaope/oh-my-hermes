@@ -1,0 +1,370 @@
+{
+  "what-is-omh": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "docs/DIRECTION.md",
+      "site/docs/skill-router/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/docs/skill-router/#faq",
+      "/docs/dag-ulw/#faq",
+      "/docs/hermes-agent-architecture/"
+    ]
+  },
+  "official": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "AGENTS.md",
+      "https://hermes-agent.nousresearch.com/marketplace/omh"
+    ],
+    "issues": [],
+    "related": [
+      "/docs/plugin/#faq"
+    ]
+  },
+  "what-is-omher": {
+    "product": "omher",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "omher-v1.3.6",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "https://github.com/rlaope/oh-my-hermes/blob/omher-v1.3.6/apps/omher/README.md",
+      "site/desktop/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/desktop/#faq",
+      "/desktop/multi-bot/#faq",
+      "/desktop/slack-discord/#faq",
+      "/desktop/subagents/#faq"
+    ]
+  },
+  "other-projects": {
+    "product": "both",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7 / omher-v1.3.6",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "pyproject.toml",
+      "https://github.com/rlaope/oh-my-hermes/releases"
+    ],
+    "issues": [],
+    "related": [
+      "/",
+      "/desktop/download/"
+    ]
+  },
+  "first-task": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "docs/DIRECTION.md",
+      "site/guide/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/guide/",
+      "/docs/intent-to-plan/"
+    ]
+  },
+  "install": {
+    "product": "both",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7 / omher-v1.3.6",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/docs/INSTALLATION.md",
+      "https://github.com/rlaope/oh-my-hermes/blob/omher-v1.3.6/apps/omher/README.md",
+      "site/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/guide/",
+      "/desktop/download/#faq"
+    ]
+  },
+  "platforms": {
+    "product": "both",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7 / omher-v1.3.6",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/docs/INSTALLATION.md",
+      "https://github.com/rlaope/oh-my-hermes/blob/omher-v1.3.6/apps/omher/README.md",
+      "site/desktop/download/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/desktop/download/#faq"
+    ]
+  },
+  "setup-check": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/docs/INSTALLATION.md",
+      "src/maintenance/doctor.py",
+      "site/docs/plugin/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/docs/plugin/#faq",
+      "/guide/"
+    ]
+  },
+  "update-stale": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/docs/INSTALLATION.md#keep-every-installed-layer-current",
+      "docs/INSTALLATION.md"
+    ],
+    "issues": [
+      3733
+    ],
+    "related": [
+      "/docs/tui/#faq",
+      "/docs/plugin/"
+    ]
+  },
+  "models": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/docs/INSTALLATION.md",
+      "site/docs/model-routing/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/docs/model-routing/",
+      "/docs/skill-router/#faq"
+    ]
+  },
+  "license": {
+    "product": "both",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7 / omher-v1.3.6",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "LICENSE",
+      "apps/omher/THIRD_PARTY_NOTICES.md",
+      "README.md"
+    ],
+    "issues": [],
+    "related": [
+      "/desktop/#faq",
+      "/docs/model-routing/"
+    ]
+  },
+  "model-usage": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7 (combined list), main (separate roles)",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/src/plugin_bundle/omh/tools/run_summary_tool.py",
+      "docs/HARNESS_QUALITY.md",
+      "tests/test_run_summary_tool.py"
+    ],
+    "issues": [
+      3726,
+      3742
+    ],
+    "related": [
+      "/docs/model-routing/"
+    ]
+  },
+  "resume-work": {
+    "product": "both",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7 / omher-v1.3.6 (local session lookup fixed on main)",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/docs/INSTALLATION.md#picking-work-up-on-another-surface",
+      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/src/plugin_bundle/omh/work_resume.py",
+      "tests/test_work_resume.py"
+    ],
+    "issues": [
+      3725,
+      3739
+    ],
+    "related": [
+      "/desktop/multi-bot/#faq",
+      "/docs/memory/#faq",
+      "/docs/tui/#faq"
+    ]
+  },
+  "restart-check": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "site/docs/tui/index.html",
+      "src/plugin_bundle/omh/dag_run.py",
+      "tests/test_self_check_scenarios.py"
+    ],
+    "issues": [
+      3732
+    ],
+    "related": [
+      "/docs/tui/#faq",
+      "/docs/dag-ulw/#faq"
+    ]
+  },
+  "omher-privacy": {
+    "product": "omher",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "omher-v1.3.6",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "https://github.com/rlaope/oh-my-hermes/blob/omher-v1.3.6/docs/OMHER-BOUNDARY.md",
+      "site/desktop/security/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/desktop/security/#faq",
+      "/desktop/slack-discord/#faq"
+    ]
+  },
+  "diagnostics": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7 (doctor), main (operator self-check)",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "https://github.com/rlaope/oh-my-hermes/blob/v5.0.7/docs/INSTALLATION.md",
+      "docs/HARNESS_QUALITY.md",
+      "tests/test_self_check.py"
+    ],
+    "issues": [
+      3757
+    ],
+    "related": [
+      "/docs/plugin/#faq",
+      "/docs/tui/#faq"
+    ]
+  },
+  "safe-report": {
+    "product": "both",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7 / omher-v1.3.6",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "SUPPORT.md",
+      "SECURITY.md"
+    ],
+    "issues": [
+      3711
+    ],
+    "related": [
+      "/desktop/security/#faq",
+      "/faq/#help"
+    ]
+  },
+  "help": {
+    "product": "both",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "v5.0.7 / omher-v1.3.6",
+    "reviewed": "2026-12-18",
+    "sources": [
+      "SUPPORT.md",
+      "SECURITY.md",
+      "https://github.com/rlaope/oh-my-hermes/issues/new/choose"
+    ],
+    "issues": [
+      3711,
+      3745
+    ],
+    "related": [
+      "/faq/#safe-report"
+    ]
+  }
+}

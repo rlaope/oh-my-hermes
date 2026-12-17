@@ -33,11 +33,16 @@
       var button = root.querySelector("button");
       var menu = root.querySelector("ul");
       var links = Array.prototype.slice.call(menu.querySelectorAll("a"));
-      var suffix = new URL(window.location.href);
-      suffix.searchParams.delete("lang");
-      links.forEach(function (link) {
-        link.href = link.getAttribute("href") + suffix.search + suffix.hash;
-      });
+      var bases = links.map(function (link) { return link.getAttribute("href"); });
+      function syncLinks() {
+        var suffix = new URL(window.location.href);
+        suffix.searchParams.delete("lang");
+        links.forEach(function (link, i) {
+          link.href = bases[i] + suffix.search + suffix.hash;
+        });
+      }
+      syncLinks();
+      window.addEventListener("hashchange", syncLinks);
       function close() { menu.hidden = true; button.setAttribute("aria-expanded", "false"); }
       function open(last) {
         menu.hidden = false;
