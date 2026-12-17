@@ -46,6 +46,16 @@ All notable changes will be documented here.
   allowed rung below it, so Nemotron 3 Super heavy lanes get `medium` instead of
   `none` (reasoning off).
 
+- **omher: let bots run commands on a remote machine (Hermes 1.0.5).** Each
+  SSH computer in Settings › Remote machines has a "Let bots run commands
+  here" switch. omher verifies the SSH destination before granting or
+  revoking access. If another machine uses the same name, the switch shows
+  a warning. New entries start with access off. The switch reads the saved
+  state back from Hermes. Ask a bot by machine name ("check disk on atlas") in a
+  new chat. With a Hermes older than 1.0.5 (`machines --help` fails) the switch
+  is disabled with "Needs Hermes 1.0.5 or newer". omher never opens Hermes'
+  machine registry or its tokens file (BOUNDARY rule 105).
+
 - **Credit for three omher fixes reported by @hajeu.** These omher bugs were
   found and reported by @hajeu on the Windows app (omher 1.3.5) and fixed
   from those reports: a picture sent while a bot works now reaches Hermes'

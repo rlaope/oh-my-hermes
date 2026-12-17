@@ -41,6 +41,17 @@ DOCS_INDEX = ROOT / "docs" / "README.md"
 
 RULES = (
     "omher never patches Hermes.",
+    # rule 105: the bots' switch on a Remote machines row through Hermes 1.0.5's own `hermes machines`
+    "The bridge reads them only through `hermes -p default machines list --json`, after one"
+    " `hermes -p default machines --help` that says this Hermes has the command (`machines.list`);",
+    "omher never opens Hermes' machine registry or the tokens file beside it,",
+    "When `machines --help` fails (a Hermes before 1.0.5) the switch is off and disabled with \"Needs Hermes 1.0.5 or"
+    " newer\", and nothing changes.",
+    "An ambiguous label or a different destination blocks the change.",
+    "Only the verified machine ID goes to `hermes -p default machines allow <id>` or"
+    " `hermes -p default machines deny <id>`.",
+    "omher never runs `machines remove` or `machines test`, never opens an SSH connection for this, and never forwards"
+    " these ops to a peer or a server.",
     # rule 11: terminal agents' permission and choice dialogs in Needs you, read off omher's own terminal buffer
     "omher reads the visible screen of a TERMINALS row whose foreground program is Claude Code or Codex, only after that"
     " row prints, to see whether the program is waiting on a permission or choice dialog,",
@@ -579,8 +590,10 @@ RULES = (
     " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52 (`hermes"
     " computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config set fallback_providers"
     " <list>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 76 (`hermes -p default"
-    " profile delete -y <name>`) and 78 (`hermes -p default config get gateway.profile_routes --json` and `hermes -p"
-    " default config set gateway.profile_routes <list>`), and the read-only `omh` of rules 43, 44 and 77, the only"
+    " profile delete -y <name>`), 78 (`hermes -p default config get gateway.profile_routes --json` and `hermes -p"
+    " default config set gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
+    " default machines list --json` and `hermes -p default machines add|allow|deny`), and the read-only `omh` of rules"
+    " 43, 44 and 77, the only"
     " program the bridge runs is `git`, for reads"
     " (`worktree list`,"
     " `rev-parse`, `status`,",
@@ -1773,7 +1786,9 @@ class DocPins(unittest.TestCase):
         # 102: fixed, optional local release metadata reads, independent of the signed omher updater.
         # 103: bounded, hashed measurements for matched tool completions in Bot Chat and threads.
         # 104: bounded local reading positions with hashed conversation and row identifiers.
-        self.assertTrue(6 <= len(rules) <= 104, len(rules))
+        # 105: Hermes named machines: the bots' switch on a Remote machines row runs Hermes' own `machines add|allow|deny`
+        # (a new write to Hermes state, through rule 41's runner) and reads `machines list --json` back.
+        self.assertTrue(6 <= len(rules) <= 105, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -6417,9 +6432,9 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
         # the runner rule 44's profile create, rule 52's computer-use commands, rule 71's config set, rule 73's auth list
         # and rule 76's profile delete share: it takes only an argv one of the six checked builders made
         self.assertEqual(self._callers("_run_hermes_argv"),
-                         ["run_hermes_computer", "run_hermes_fallback", "run_hermes_mcp", "run_hermes_pool_list",
-                          "run_hermes_profile_create", "run_hermes_profile_delete", "run_hermes_routes_get",
-                          "run_hermes_routes_set"])
+                         ["run_hermes_computer", "run_hermes_fallback", "run_hermes_machines", "run_hermes_mcp",
+                          "run_hermes_pool_list", "run_hermes_profile_create", "run_hermes_profile_delete",
+                          "run_hermes_routes_get", "run_hermes_routes_set"])  # run_hermes_machines: rule 105
         body = self._body("_run_hermes_argv")
         self.assertIn("proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env, **kw)", body)
         self.assertIn("k not in _GATEWAY_MARKERS and k != 'HERMES_TUI_GATEWAY_URL'", body)
@@ -7615,9 +7630,11 @@ class DeleteBotThroughHermesOwnDelete(unittest.TestCase):
                          " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52"
                          " (`hermes computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config"
                          " set fallback_providers <list>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban"
-                         " list|show|comment|unblock`), 76 (`hermes -p default profile delete -y <name>`) and 78 (`hermes -p"
+                         " list|show|comment|unblock`), 76 (`hermes -p default profile delete -y <name>`), 78 (`hermes -p"
                          " default config get gateway.profile_routes --json` and `hermes -p default config set"
-                         " gateway.profile_routes <list>`), and the read-only `omh` of rules 43, 44 and 77")
+                         " gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
+                         " default machines list --json` and `hermes -p default machines add|allow|deny`), and the"
+                         " read-only `omh` of rules 43, 44 and 77")  # 105: Hermes named machines
         argv = ast.unparse(self.fns["profile_delete_argv"])
         self.assertIn("[hermes, '-p', 'default', 'profile', 'delete', '-y', name]", argv)
 
@@ -7770,12 +7787,85 @@ class RouteAssignThroughHermesOwnConfig(unittest.TestCase):
         # every builder that `_run_hermes_argv` runs is named by a rule in that list
         runners = {"run_hermes_computer": "52", "run_hermes_fallback": "71", "run_hermes_mcp": "41",
                    "run_hermes_pool_list": "73", "run_hermes_profile_create": "44", "run_hermes_profile_delete": "76",
-                   "run_hermes_routes_get": "78", "run_hermes_routes_set": "78"}
+                   "run_hermes_routes_get": "78", "run_hermes_routes_set": "78", "run_hermes_machines": "105"}
         self.assertEqual(sorted(n for n, f in self.fns.items() if n != "_run_hermes_argv"
                                 and any(isinstance(c, ast.Name) and c.id == "_run_hermes_argv" for c in ast.walk(f))),
                          sorted(runners))
         for rule in set(runners.values()):
             self.assertRegex(rule10, rf"\b{rule} \(`hermes")
+
+
+class HermesNamedMachinesIsRule105(unittest.TestCase):
+    """Rule 105: the bots' switch on a Remote machines row reads Hermes' own `machines list --json` (after one
+    `machines --help`) and changes one SSH machine only through `machines add ... --no-agent --no-test`, `allow` and `deny`, fixed
+    argvs from checked fields through rule 41's runner; never the registry file, never `remove`/`test`, never a peer."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src, cls.tree, cls.fns = _bridge_ast()
+
+    def _body(self, name: str) -> str:
+        fn = self.fns[name]
+        return ast.unparse(ast.Module(body=fn.body[1:] if ast.get_docstring(fn) else fn.body, type_ignores=[]))
+
+    def _const(self, name: str):
+        return next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", "") == name for t in n.targets))
+
+    def _callers(self, name: str) -> list[str]:
+        return sorted(n for n, f in self.fns.items() if n != name
+                      and any(isinstance(c, ast.Name) and c.id == name for c in ast.walk(f)))
+
+    def test_fixed_argvs_from_checked_fields(self) -> None:
+        self.assertEqual(ast.literal_eval(self._const("MACHINES_VERBS")), ("help", "list", "add", "allow", "deny"))
+        self.assertEqual(ast.literal_eval(self._const("MACHINES_TIMEOUT")),
+                         {"help": 20.0, "list": 20.0, "add": 30.0, "allow": 20.0, "deny": 20.0})
+        body = self._body("machines_argv")
+        for needle in ("if verb not in MACHINES_VERBS:", "base = [hermes, '-p', 'default', 'machines']",
+                       "return [*base, '--help']", "return [*base, 'list', '--json']", "if not machines_label_ok(label):",
+                       "MACHINE_ID.fullmatch(label)", "return [*base, verb, label]",
+                       "PEER_HOST.fullmatch(host)", "if key and (not machines_key_ok(key)):",
+                       "return [*base, 'add', label, target, *(['--key', key] if key else []), '--no-agent', '--no-test']"):
+            self.assertIn(needle, body)
+        for bad in ("remove", "rm", "test", "check", "--hermes-path", "--remote-profile"):
+            self.assertNotIn(f"'{bad}'", body, bad)
+        lists = {n for n, f in self.fns.items() for lst in ast.walk(f) if isinstance(lst, ast.List)
+                 and any(isinstance(c, ast.Constant) and c.value == "machines" for c in lst.elts)}
+        self.assertEqual(lists, {"machines_argv"})
+        self.assertEqual(self._callers("machines_argv"), ["run_hermes_machines"])
+        self.assertEqual(self._body("run_hermes_machines"),
+                         "return _run_hermes_argv(machines_argv(hermes, verb, label, host, port, key), home, timeout)")
+        self.assertEqual(self._callers("run_hermes_machines"), ["_machines_run"])
+        label = self._body("machines_label_ok")
+        self.assertIn("1 <= len(label) <= 40", label)
+        self.assertIn("not label.startswith('-')", label)
+        self.assertIn("os.path.isabs(key)", self._body("machines_key_ok"))
+
+    def test_never_the_registry_file_and_one_change_at_a_time(self) -> None:
+        self.assertNotIn("gateway-connection", self.src)
+        body = self._body("op_machines_set")
+        self.assertLess(body.index("if self._machines_busy:"), body.index("self._machines_busy = True"))
+        self.assertIn("before = await self._machines_read(hermes)", body)
+        self.assertIn("after = await self._machines_read(hermes)", body)
+        self.assertIn("state = bool(row and row['agent_exec'])", body)  # the switch shows Hermes' list, not the exit code
+        self.assertIn("if on and had is None:", body)
+        self.assertIn("if had is not None:", body)
+        self.assertIn("machine_for(before['machines'], label, host, port)", body)
+        self.assertIn("machine_for(after['machines'], label, host, port)", body)
+        self.assertIn("had['id']", body)
+        read = self._body("_machines_read")
+        self.assertLess(read.index("'help'"), read.index("'list'"))
+        self.assertIn("'why': 'old'", read)
+
+    def test_list_is_a_guarded_read_set_is_not_and_neither_crosses(self) -> None:
+        guarded = ast.literal_eval(self._const("GUARDED_READ_OPS").args[0])
+        self.assertIn("machines.list", guarded)
+        self.assertNotIn("machines.set", guarded)
+        forward = {c.value for c in ast.walk(self._const("PEER_FORWARD")) if isinstance(c, ast.Constant)}
+        self.assertFalse({"machines.list", "machines.set"} & forward)
+        ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        self.assertIn('"machines.list": { send: "never", key: HERE,', ops)
+        self.assertIn('"machines.set": { send: "never", key: HERE,', ops)
 
 
 class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):

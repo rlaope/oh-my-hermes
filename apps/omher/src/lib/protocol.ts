@@ -878,6 +878,33 @@ export interface ComputerToggle {
   line?: string;
 }
 
+/** One SSH machine as Hermes 1.0.5 lists it (`hermes machines list --json`, BOUNDARY rule 105). */
+export interface HermesMachine {
+  id: string;
+  label: string;
+  /** `ssh://[user@]host[:port]` as Hermes prints it. */
+  target: string;
+  /** Hermes lets its agent run tools there (`device="<id>"`). */
+  agent_exec: boolean;
+}
+
+/** Hermes' saved machines (rule 105). `supported` false: why `old` (Hermes before 1.0.5: `machines --help` failed),
+ *  `missing` (no Hermes on this computer) or `unread` (Hermes did not answer). `why` `unread` with `supported` true:
+ *  Hermes has the command but printed no list. */
+export interface HermesMachines {
+  supported: boolean;
+  why: "" | "old" | "missing" | "unread";
+  machines: HermesMachine[];
+  line?: string;
+}
+
+export interface HermesMachineSet extends HermesMachines {
+  outcome: "ok" | "failed";
+  /** Whether Hermes' agent may run tools on the machine now, read back from Hermes' list. */
+  on: boolean;
+  line?: string;
+}
+
 export interface ComputerDriverRun {
   outcome: "ok" | "failed";
   line?: string;
@@ -1535,6 +1562,15 @@ export interface OpMap {
   "computer.install": { params: Record<string, never>; result: ComputerDriverRun };
   /** macOS: `hermes -p default computer-use permissions grant` (macOS' own dialog), then "This computer" read again. */
   "computer.grant": { params: Record<string, never>; result: ComputerDriverRun };
+  /** Hermes' saved machines (BOUNDARY rule 105): `hermes -p default machines list --json`, after one
+   *  `machines --help` that says this Hermes has the command (1.0.5+). */
+  "machines.list": { params: Record<string, never>; result: HermesMachines };
+  /** Let Hermes' agent run tools on one SSH machine, or stop it: `machines add <label> <host[:port]> [--key] --no-test`
+   *  when Hermes does not have it yet, then `machines allow <label>`; or `machines deny <label>`. Read back after. */
+  "machines.set": {
+    params: { label: string; host: string; port?: number; key?: string; on: boolean };
+    result: HermesMachineSet;
+  };
   /** Voice (BOUNDARY rule 54): whether this Hermes takes voice, and what the bot's `config.yaml` names for speech. */
   "voice.info": { params: { bot: string }; result: VoiceInfo };
   /** A recording to the bot's own Hermes (`POST /api/audio/transcribe` on its gateway's loopback listener). Only the
