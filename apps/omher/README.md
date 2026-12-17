@@ -173,6 +173,11 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   `Alt+ArrowUp`/`Alt+ArrowDown` inside the composer do not hijack the input to recall earlier prompts: arrow keys stay
   strictly for caret movement and open pickers (`$` skill, `/` command, `./thread`) (`e2e/prompt-history.spec.ts`).
   With the chat body focused, `Alt+ArrowUp`/`Alt+ArrowDown` still move between your own messages (`e2e/own-nav.spec.ts`).
+- **Reading position** returns when you reopen Bot Chat, a thread or a Multi-Bot Room, even after restarting omher.
+  If you were reading older messages, omher looks for the same message and restores its position in the window.
+  If it has disappeared, omher uses the nearest available scroll position. Stay at the bottom to follow new replies.
+  The last 100 positions are kept on this computer without copying message text. If browser storage is unavailable,
+  positions last only until you close the app.
 - **While it answers**: a message sent while a bot is answering is steered into the running answer at once, and the
   bot keeps working; a `/` command, attached files, a Reply there target or a refused steer wait as a plain muted
   bubble, with no buttons, and go out after the turn in order (`e2e/steer-queue.spec.ts`). A CLI turn's unread steer

@@ -7,6 +7,7 @@ import { createNoteGate, noteFor, sessionNote, sessionRings, showNote, watchMiss
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { stripAnsi } from "../lib/ansi";
 import { maskSecrets } from "../lib/secrets";
+import { chatScrollKey, forgetScroll, roomScrollKey } from "../chat/parts/scrollMemory";
 import { promptText } from "../chat/parts/attachFiles";
 import { COMPUTER_TOOL, computerLine } from "../chat/activity/computerSteps";
 import { browserLine, isBrowserSentence } from "../chat/activity/browserSteps";
@@ -4114,8 +4115,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // selections (even a click back into the same chat) and later creates supersede it.
   let navigation = 0;
   const dispatch = (a: Action) => {
-    if (a.type === "thread.gone") modelWrites.delete(threadKey(a.bot, a.thread));
-    if (a.type === "chat.forget") modelWrites.delete(a.bot);
+    if (a.type === "local.user" && !a.silent) forgetScroll(chatScrollKey(a.bot));
+    if (a.type === "thread.gone" || a.type === "chat.forget") {
+      const key = a.type === "thread.gone" ? threadKey(a.bot, a.thread) : a.bot;
+      modelWrites.delete(key);
+      forgetScroll(chatScrollKey(key));
+    }
     const next = reduce(state, a);
     if (next === state) return;
     const was = state;
@@ -5164,7 +5169,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
       });
       bridge.onAny((ev) => {
-        if (ev.event === "chat.reset") modelWrites.delete(ev.session ? threadKey(ev.bot, ev.session) : ev.bot);
+        if (ev.event === "chat.reset") {
+          const key = ev.session ? threadKey(ev.bot, ev.session) : ev.bot;
+          modelWrites.delete(key);
+          forgetScroll(chatScrollKey(key));
+        }
         if (ev.event === "model.outcome") {
           // The gateway stream can beat the request's readback. Keep early decisions only for the
           // duration of this chat's writes, then match against the bridge-issued request id.
@@ -6178,7 +6187,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     roomsRename: (bot, roomId, name) => bridge.request("rooms.rename", { bot, room_id: roomId, name }),
     roomsDisband: async (bot, roomId) => {
       const result = await bridge.request("rooms.disband", { bot, room_id: roomId });
-      if (result.disbanded) setDraft(roomDraftKey(roomId), "");
+      if (result.disbanded) {
+        forgetScroll(roomScrollKey(bot, roomId));
+        setDraft(roomDraftKey(roomId), "");
+      }
       return result;
     },
     roomsContext: (bot, roomId, patch) => bridge.request("rooms.context", { bot, room_id: roomId, ...patch }),

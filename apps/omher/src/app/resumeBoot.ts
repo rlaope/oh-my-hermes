@@ -7,6 +7,7 @@
 // snapshot taken before the terminals were torn down. After an unclean end (a crash, a kill, a power loss) the saved
 // TERMINALS rows wait for the person's choice instead (restoreAsk.ts); the snapshot keeps carrying them meanwhile.
 import { getStore, heldDrafts, readSavedHeldQueues, stripSavedHeldFromDrafts, type AppState } from "../state/store";
+import { flushScroll } from "../chat/parts/scrollMemory";
 import { getSessions } from "../sessions/sessions";
 import { isShell } from "../sessions/agents";
 import { isFgCli } from "../sessions/fgResume";
@@ -122,6 +123,7 @@ function snapshot(): ResumeSnap {
 
 /** Write the snapshot now (the shell's save request; the update button calls this right before it restarts omher). */
 export function saveResumeNow(): void {
+  flushScroll();
   if (!live) return;
   if (timer) {
     clearTimeout(timer);

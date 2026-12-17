@@ -2,7 +2,7 @@
 // once messages came in since the person scrolled up), and a one-line header with the person's last message while the
 // answer below it is read (that bubble scrolled off the top). Both sit in the scrolling column on 0-high sticky anchors,
 // so they take no room and never move the messages.
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { t } from "../../i18n";
 import type { MessageItem, TimelineItem } from "../../state/store";
 import { isMac } from "../../app/shortcuts";
@@ -112,8 +112,8 @@ export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: Tim
   // the own message the last move went to, and when (ownNav.ts `current`)
   const ownAt = useRef<{ id: string; at: number } | null>(null);
 
-  // another chat: start over
-  useEffect(() => {
+  // Clear the old chat before Transcript restores its new reading position.
+  useLayoutEffect(() => {
     setSince(null);
     setAway(false);
     setPin(null);

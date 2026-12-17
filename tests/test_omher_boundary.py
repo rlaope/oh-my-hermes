@@ -1770,7 +1770,8 @@ class DocPins(unittest.TestCase):
         # 101: restore completed work from the owned transcript and show acknowledged decisions as inert receipts.
         # 102: fixed, optional local release metadata reads, independent of the signed omher updater.
         # 103: bounded, hashed measurements for matched tool completions in Bot Chat and threads.
-        self.assertTrue(6 <= len(rules) <= 103, len(rules))
+        # 104: bounded local reading positions with hashed conversation and row identifiers.
+        self.assertTrue(6 <= len(rules) <= 104, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -9939,6 +9940,23 @@ class WorkLogHistoryIsRule101(unittest.TestCase):
             self.assertIn(required, writer)
         for name in ("op_thread_remove", "op_bots_delete"):
             self.assertIn("_update_approvals", ast.unparse(fns[name]))
+
+
+class ReadingPositionsAreRule104(unittest.TestCase):
+    def test_only_bounded_position_metadata_is_saved_locally(self) -> None:
+        self.assertIn("104. Reading positions", DOC.read_text(encoding="utf-8"))
+        src = (UI_SRC / "chat/parts/scrollMemory.ts").read_text(encoding="utf-8")
+        self.assertIn('const STORAGE = "omher.reading.v1"', src)
+        self.assertIn("const LIMIT = 100", src)
+        self.assertIn("saved.size > LIMIT", src)
+        self.assertIn("const id = readingId(key)", src)
+        self.assertIn("rows.push([id, pos.top, pos.anchor, pos.offset])", src)
+        self.assertIn("localStorage.setItem(STORAGE, JSON.stringify(rows))", src)
+        for forbidden in ("textContent", "innerText", "innerHTML", "bridge.request", "invoke(", "fetch("):
+            self.assertNotIn(forbidden, src)
+        boot = (UI_SRC / "app/resumeBoot.ts").read_text(encoding="utf-8")
+        self.assertIn("flushScroll();", boot)
+        self.assertIn("onEndSave(saveResumeNow)", boot)
 
 
 class ToolDurationHistoryIsRule103(unittest.TestCase):

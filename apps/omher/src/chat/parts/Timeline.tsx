@@ -24,7 +24,7 @@ import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
 import { NowLine } from "./NowLine";
 import { timelineRowRef } from "./timelineRowRef";
 import { FallbackNotice } from "./FallbackNotice";
-import { getScroll, saveScroll } from "./scrollMemory";
+import { chatScrollKey, getScroll, readingId, rememberScroll, restoreScroll, type SavedScroll } from "./scrollMemory";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
@@ -105,7 +105,9 @@ const Transcript = memo(function Transcript({
   const lastTop = useRef(0);
   const lastBot = useRef<string | null>(null);
   // a reading position still to be restored once the returned-to chat has its rows laid out
-  const pendingRestore = useRef<{ key: string; top: number } | null>(null);
+  const pendingRestore = useRef<SavedScroll | null>(null);
+  const scrollKey = chatScrollKey(bot.name);
+  const historyReady = botChat ? !!chat?.loaded && !chat.openError : items.length > 0;
   // the newest own message id, to tell a message the person just sent from the rows already there
   const lastTail = useRef<string | null>(null);
   // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
@@ -152,45 +154,45 @@ const Transcript = memo(function Transcript({
     if (!el) return;
     if (lastBot.current !== bot.name) {
       held.current = null;
-      const saved = getScroll(bot.name);
-      if (saved && !saved.pinned) {
-        pendingRestore.current = { key: bot.name, top: saved.top };
-        pinned.current = false;
-        nav.letGo(true);
-      } else {
-        pendingRestore.current = null;
-        pinned.current = true;
-        el.scrollTop = el.scrollHeight;
-        lastTop.current = el.scrollTop;
-      }
+      const saved = getScroll(scrollKey);
+      pendingRestore.current = saved && !saved.pinned ? saved : null;
+      pinned.current = !pendingRestore.current;
       lastTail.current = tailOwnId;
-    } else if (keepHeld()) held.current!.missed = true;
-    else if (pinned.current) el.scrollTop = el.scrollHeight;
-    else if (tailOwnId && tailOwnId !== lastTail.current) {
-      // the person sent from a reading position: follow their message and the answer down
-      held.current = null;
+    }
+    // Cold opens may draw a live event or an error before chat.open supplies the
+    // transcript. A user row at the end of that transcript is not a fresh send.
+    // Sending before the open reply clears the bookmark, even across a remount.
+    if (pendingRestore.current && !getScroll(scrollKey)) {
       pendingRestore.current = null;
       pinned.current = true;
-      el.scrollTop = el.scrollHeight;
-      lastTop.current = el.scrollTop;
-      nav.letGo(false);
     }
-    lastTail.current = tailOwnId;
     const pending = pendingRestore.current;
-    if (pending?.key === bot.name) {
-      const max = Math.max(0, el.scrollHeight - el.clientHeight);
-      if (max > 0 || items.length > 0) {
-        el.scrollTop = Math.max(0, Math.min(pending.top, max));
-        lastTop.current = el.scrollTop;
+    if (pending) {
+      if (historyReady) {
         pendingRestore.current = null;
+        restoreScroll(el, pending);
+        lastTop.current = el.scrollTop;
+        pinned.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
+        nav.letGo(!pinned.current);
+        rememberScroll(scrollKey, el, pinned.current);
+      }
+    } else if (keepHeld()) held.current!.missed = true;
+    else {
+      if (!pinned.current && tailOwnId && tailOwnId !== lastTail.current) {
+        held.current = null;
+        pinned.current = true;
+        nav.letGo(false);
+      }
+      if (pinned.current) {
+        el.scrollTop = el.scrollHeight;
+        lastTop.current = el.scrollTop;
+        if (historyReady) rememberScroll(scrollKey, el, true);
       }
     }
-    if (!pendingRestore.current || pendingRestore.current.key !== bot.name) {
-      saveScroll(bot.name, { top: el.scrollTop, pinned: pinned.current });
-    }
+    lastTail.current = tailOwnId;
     lastBot.current = bot.name;
     nav.measure();
-  }, [bot.name, items, writing, typing, nav.measure, tailOwnId]);
+  }, [bot.name, items, writing, typing, nav.measure, tailOwnId, historyReady, scrollKey]);
 
   // Files and fan-out cards can grow after a row is drawn. Keep observing those rows across streamed chunks.
   const watchRow = useMemo(
@@ -428,8 +430,8 @@ const Transcript = memo(function Transcript({
       }}
       onScroll={(e) => {
         const el = e.currentTarget;
-        // a scroll before the pending restore is laid out is the person's own: follow it instead
-        if (pendingRestore.current?.key === bot.name) pendingRestore.current = null;
+        // The empty loading view can emit a scroll when switching conversations.
+        if (pendingRestore.current) return;
         // the person (or a scroll of the page's own) moved the view while a click holds: that move is theirs, so the
         // hold measures from here on
         const h = held.current;
@@ -444,7 +446,7 @@ const Transcript = memo(function Transcript({
         else if (el.scrollTop < lastTop.current) pinned.current = false;
         lastTop.current = el.scrollTop;
         if (was !== pinned.current) nav.letGo(!pinned.current);
-        saveScroll(bot.name, { top: el.scrollTop, pinned: pinned.current });
+        if (historyReady) rememberScroll(scrollKey, el, pinned.current);
         nav.measure();
       }}
     >
@@ -507,7 +509,7 @@ const Transcript = memo(function Transcript({
         if (aboveLine && it.id === liveId && typingRow) out.push(typingRow);
         out.push(
           <div key={it.id} ref={it.kind === "assistant" || it.kind === "progress" || it.kind === "activity" ? watchRow : undefined}
-            className={rowClass} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
+            className={rowClass} data-reading-id={readingId(it.id)} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
             {liveFace && <LiveFace bot={bot.name} face={face} on={!asking} />}
             {render(it, label ? undefined : items[i - 1], i, awaitingApproval)}
           </div>,

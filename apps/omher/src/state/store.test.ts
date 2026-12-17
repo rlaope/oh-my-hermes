@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
+import { chatScrollKey, getScroll, saveScroll } from "../chat/parts/scrollMemory";
 import { setDraft } from "../app/drafts";
 import type { BridgeStatus } from "../lib/bridge";
 
@@ -912,6 +913,19 @@ describe("store", () => {
     expect(s.ui).toMatchObject({ view: "automations", automationsBot: "kami", automation: null });
     s = reduce(s, { type: "ui.automations", job: "kami:j1" });
     expect(s.ui).toMatchObject({ automationsBot: null, automation: "kami:j1" });
+  });
+
+  it("an explicit send supersedes a pending restore, but replaying a held row preserves it", () => {
+    const store = createStore(fakeBridge().bridge, { now: () => T0 });
+    const key = chatScrollKey("kami");
+    saveScroll(key, { top: 600, pinned: false });
+    const row = { type: "local.user" as const, bot: "kami", text: "send", now: T0 };
+    store.dispatch({ ...row, id: "replay", held: true, silent: true });
+    expect(getScroll(key)?.top).toBe(600);
+    store.dispatch({ ...row, id: "new" });
+    expect(getScroll(key)).toBeUndefined();
+    store.dispatch({ type: "chat.opened", bot: "kami", res: opened(), now: T0 + 1 });
+    expect(getScroll(key)).toBeUndefined();
   });
 
   it("send adds the user row and calls chat.send with bot + text only", async () => {

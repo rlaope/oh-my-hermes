@@ -95,3 +95,46 @@ test("sending from a restored reading position jumps back to the bottom", async 
   await expect.poll(() => gap(page)).toBeLessThan(40);
   await expect(page.getByTestId("jump-bottom")).toHaveCount(0);
 });
+
+test("a fresh window restores the same chat row after reflow, then follows new answers once pinned", async ({ page, context }) => {
+  // Queued watches live in chat.open history without updating the old window.
+  const queue = (name: string, n: number) => mock("mock.watchQueued", { bot: "kami", name, n });
+  await mock("mock.watchRun", { bot: "kami", name: "Retry report", text: LONG });
+  await queue("Checks", 42);
+  await usePlatform(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const row = (p: Page, text: string) => tl(p).locator("[data-reading-id]").filter({ hasText: text });
+  const reading = (p: Page) => row(p, "Checks: match 14");
+  const offset = (p: Page) => reading(p).evaluate((el) =>
+    el.getBoundingClientRect().top - el.closest('[data-testid="timeline"]')!.getBoundingClientRect().top);
+  await expect(row(page, "Checks: match 42")).toBeInViewport();
+  await reading(page).evaluate((el) => {
+    const box = el.closest('[data-testid="timeline"]')!;
+    box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top + 17;
+  });
+  await expect(page.getByTestId("jump-bottom")).toBeVisible();
+  const before = await offset(page);
+  expect(Math.abs(before + 17)).toBeLessThan(2);
+  const oldTop = await top(page);
+
+  // Let pagehide run before changing the width. A new page has neither the old DOM nor its sessionStorage.
+  await page.goto("about:blank");
+  await queue("While closed", 3);
+  const reopened = await context.newPage();
+  await usePlatform(reopened);
+  await reopened.emulateMedia({ reducedMotion: "reduce" });
+  await reopened.setViewportSize({ width: 720, height: 820 });
+  await reopened.goto("/");
+  await expect(row(reopened, "While closed: match 3")).toBeAttached();
+  await expect(reading(reopened)).toBeInViewport();
+  await expect.poll(async () => Math.abs(await offset(reopened) - before)).toBeLessThan(4);
+  expect(await top(reopened)).toBeGreaterThan(oldTop + 40);
+  await reopened.getByTestId("jump-bottom").click();
+  await expect.poll(() => gap(reopened)).toBeLessThan(40);
+  await queue("Latest", 4);
+  await reopened.reload();
+  await expect(row(reopened, "Latest: match 4")).toBeInViewport();
+  await expect.poll(() => gap(reopened)).toBeLessThan(40);
+  await expect(reopened.getByTestId("jump-bottom")).toHaveCount(0);
+});
