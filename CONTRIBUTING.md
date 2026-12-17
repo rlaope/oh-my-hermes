@@ -72,18 +72,29 @@ repo, and the Python setup above is not needed for it. What lives where:
 - `docs/OMHER-BOUNDARY.md` lists what the app may and may not do. Its pin test is
   `tests/test_omher_boundary.py`.
 
-You need Node, pnpm and Rust. You do not need Hermes to see the UI. From
-`apps/omher`, run the mock bridge in one terminal and the UI in another:
+To preview the UI against the mock bridge, you only need **Node** and **pnpm** —
+no Rust toolchain or Hermes Agent installation is needed. From `apps/omher`,
+install dependencies once, then run the mock bridge in one terminal and the UI
+dev server in another:
 
 ```sh
 pnpm install
+
+# Terminal 1: mock bridge on port 5308
 node e2e/mock-bridge.mjs --port 5308
+
+# Terminal 2: UI dev server (connects to ws://127.0.0.1:5308/?token=dev)
 pnpm dev
 ```
 
-`pnpm dev` connects to `ws://127.0.0.1:5308/?token=dev`, which is where the mock
-bridge listens. For the real app, which starts the real bridge and needs Hermes
-Agent installed, run `pnpm tauri dev`.
+For the native desktop app, which starts the real bridge and needs **Rust** and
+**Hermes Agent** installed in addition to Node and pnpm, run `pnpm tauri dev`
+from `apps/omher`.
+
+Before running `pnpm e2e` for the first time, install Playwright's Chromium
+browser once (`pnpm exec playwright install chromium`, or
+`pnpm exec playwright install chromium webkit` on macOS for
+`e2e/cards-webkit.spec.ts`).
 
 A pull request that touches `apps/omher` must pass these gates:
 

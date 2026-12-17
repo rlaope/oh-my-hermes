@@ -537,14 +537,45 @@ Rules the code keeps:
 
 ## Develop
 
-Needs Node, pnpm, Rust, and Hermes Agent installed (found as described above). Works on macOS and Windows; on
-Windows run the commands in Git Bash or PowerShell.
+All commands below run from `apps/omher`. Works on macOS, Linux, and Windows; on Windows run the commands in Git Bash
+or PowerShell.
+
+### UI preview (mock bridge)
+
+Needs only **Node** and **pnpm** — no Rust toolchain and no Hermes Agent installation or account. Install dependencies
+once, then run the mock bridge and the UI dev server in two terminals:
 
 ```sh
 pnpm install
-pnpm dev                  # the UI alone, against VITE_OMHER_BRIDGE or ws://127.0.0.1:5308/?token=dev
-node e2e/mock-bridge.mjs --port 5308   # the mock bridge for that
-pnpm tauri dev            # the app: starts the real bridge from ./bridge
+
+# Terminal 1: mock bridge on port 5308
+node e2e/mock-bridge.mjs --port 5308
+
+# Terminal 2: UI dev server (connects to VITE_OMHER_BRIDGE or ws://127.0.0.1:5308/?token=dev)
+pnpm dev
+```
+
+### Native desktop app
+
+Needs **Rust** and **Hermes Agent** installed (found as described above) in addition to Node and pnpm. Starts the
+desktop app and launches the real bridge from `./bridge`:
+
+```sh
+pnpm tauri dev
+```
+
+### Tests and builds
+
+Before running `pnpm e2e` for the first time, install Playwright's Chromium browser once (add `webkit` on macOS for
+`e2e/cards-webkit.spec.ts`):
+
+```sh
+pnpm exec playwright install chromium
+# macOS (also installs WebKit for e2e/cards-webkit.spec.ts):
+pnpm exec playwright install chromium webkit
+```
+
+```sh
 pnpm typecheck && pnpm test            # tsc, vitest
 pnpm e2e                  # Playwright (chromium) against the mock bridge
 bash scripts/e2e-shards.sh 3           # the same as 3 shards at once, each with its own ports
