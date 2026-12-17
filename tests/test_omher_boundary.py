@@ -9210,6 +9210,7 @@ class DiffCommentsNeverSubmit(unittest.TestCase):
         self.assertIn('import { codeSpan, MESSAGE_CHARS, NAME_CHARS, printable } from "../handover/message";', src)
         self.assertIn("if (size(full) <= MESSAGE_CHARS) return full;", src)
         self.assertIn("export const LINE_TEXT_CHARS = 160;", src)
+        self.assertIn("d.base || d.head ? `${d.scope}\\n${d.base ?? \"\"}\\n${d.head ?? \"\"}\\n${d.patch}`", src)
         for word in ("localStorage", "sessionStorage", "invoke(", "bridge.request", "writeFile"):
             self.assertNotIn(word, src, word)
 
@@ -9235,10 +9236,13 @@ class DiffShipRowIsRule93(unittest.TestCase):
         " on stdin under gh's own login;",
         "`https://github.com/<owner>/<repo>/compare/<base>...<branch>?expand=1`",
         "Another host gets no Open PR.",
+        "The row appears only in the `Uncommitted` view (including its last-commit fallback) and is omitted in the `Branch` view.",
     )
-    READERS = ("_git", "_git_capped", "_hardened", "read_diff", "read_worktrees", "cached_worktrees", "read_folder_git",
+    READERS = ("_git", "_git_capped", "_hardened", "_parse_diff_files", "_read_branch_diff", "read_diff",
+               "read_worktrees", "cached_worktrees", "read_folder_git",
                "term_git_read", "parse_status_v2", "folder_git_stamp", "_status_entries", "ship_state", "_ship_where",
-               "_ship_default", "op_panel_diff", "op_panel_worktrees", "op_term_git_status", "op_panel_ship_state")
+               "_ship_default_with_source", "_ship_default", "op_panel_diff", "op_panel_worktrees",
+               "op_term_git_status", "op_panel_ship_state")
     # a git write is a call whose argv starts with the verb (`(['commit', ...`); `cur['add']` in read_diff is a count key
     WRITE_TOKENS = ("(['commit'", "(['push'", "(['add'", "(['checkout'", "(['reset'", "(['merge'", "_git_ship(", "ship_commit",
                     "ship_push", "_ship_gh", "write_text", "write_bytes", "unlink", "rename", "replace(", "os.remove")
@@ -9266,7 +9270,7 @@ class DiffShipRowIsRule93(unittest.TestCase):
 
     def test_reads_stay_read_only(self) -> None:
         self.assertEqual(self.const("GIT_READS"), {("worktree", "list"), ("rev-parse",), ("status",), ("diff",), ("log",),
-                                                   ("version",), ("config",)})
+                                                   ("merge-base",), ("version",), ("config",)})
         for name in self.READERS:
             code = self.body(name)
             for word in self.WRITE_TOKENS:
@@ -9333,7 +9337,7 @@ class DiffShipRowIsRule93(unittest.TestCase):
         for bad in ("invoke(", "bridge.request", "argv", "--force"):
             self.assertNotIn(bad, ship, bad)
         tab = (ui / "elsewhere" / "PanelTabs.tsx").read_text(encoding="utf-8")
-        self.assertIn("{!bot.host && <DiffShip bot={bot} path={target} diff={d} onChanged={diff.reload} />}", tab)
+        self.assertIn('{!bot.host && d.scope !== "branch" && <DiffShip bot={bot} path={target} diff={d} onChanged={diff.reload} />}', tab)
         for op in ("panel.ship_state", "panel.commit", "panel.push", "panel.open_pr"):
             self.assertNotIn(f'"{op}"', self.src.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0], op)
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import { chatScrollKey, getScroll, saveScroll } from "../chat/parts/scrollMemory";
@@ -740,6 +740,23 @@ function fakeBridge() {
 }
 
 describe("store", () => {
+  it.each(["uncommitted", "last commit"])("rejects an older bridge's %s diff only when Branch was requested", async (scope) => {
+    const diff = { path: "/work", branch: "topic", repo: "repo", scope, files: [], patch: "+old", truncated: false };
+    const request = vi.fn().mockResolvedValue(diff);
+    const { panelDiff } = createStore({ ...fakeBridge().bridge, request }).actions;
+    await expect(panelDiff("kami", "/work", "branch")).rejects.toThrow(/branch diff/i);
+    expect(request).toHaveBeenCalledWith("panel.diff", { bot: "kami", path: "/work", scope: "branch" });
+    await expect(panelDiff("kami", "/work")).resolves.toEqual(diff);
+    expect(request).toHaveBeenLastCalledWith("panel.diff", { bot: "kami", path: "/work" });
+  });
+
+  it("keeps an unavailable Branch result so the Diff tab can show the reason", async () => {
+    const diff = { path: "/work", branch: "topic", repo: "repo", scope: "branch", files: [], patch: "", truncated: false, unavailable: "no_ref" };
+    const request = vi.fn().mockResolvedValue(diff);
+    const { panelDiff } = createStore({ ...fakeBridge().bridge, request }).actions;
+    await expect(panelDiff("kami", "/work", "branch")).resolves.toEqual(diff);
+  });
+
   it("delivers targeted room pushes without broadcasting an app snapshot, and refreshes the list on broad changes", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0 });

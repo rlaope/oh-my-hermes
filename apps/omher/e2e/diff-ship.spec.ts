@@ -123,3 +123,51 @@ test("an SSH peer bot gets no ship row in the Diff tab", async ({ page }) => {
   expect(shipCalls).toEqual([]);
   await page.evaluate(() => localStorage.removeItem("omher.mockPeers"));
 });
+
+test("Branch scope switches via keyboard, hides DiffShip, notes uncommitted files, and names base..head in comments", async ({ page }) => {
+  await openDiff(page, "/w/gateway-keepalive");
+  const uncommTab = page.getByTestId("panel-diff-scope-uncommitted");
+  const branchTab = page.getByTestId("panel-diff-scope-branch");
+  await expect(uncommTab).toHaveAttribute("aria-selected", "true");
+  await expect(uncommTab).toHaveAttribute("tabindex", "0");
+  await expect(branchTab).toHaveAttribute("aria-selected", "false");
+  await expect(branchTab).toHaveAttribute("tabindex", "-1");
+  await expect(page.getByTestId("diff-ship")).toBeVisible();
+
+  // Keyboard navigation switches to Branch and moves focus
+  await uncommTab.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(branchTab).toBeFocused();
+  await expect(branchTab).toHaveAttribute("aria-selected", "true");
+  await expect(branchTab).toHaveAttribute("tabindex", "0");
+  await expect(uncommTab).toHaveAttribute("tabindex", "-1");
+
+  // Header shows short base..head commits, comparison ref + source, and uncommitted notice; DiffShip is absent
+  await expect(page.getByTestId("panel-diff-branch-meta")).toContainText("a91b0c2..f123456");
+  await expect(page.getByTestId("panel-diff-branch-meta")).toContainText("origin/main (remote HEAD, as of last fetch)");
+  await expect(page.getByTestId("panel-diff-branch-uncommitted")).toContainText("3 uncommitted files");
+  await expect(page.getByTestId("panel-diff-patch")).toContainText("gateway/config.py");
+  await expect(page.getByTestId("diff-ship")).toHaveCount(0);
+  expect(await writes()).toEqual([]);
+
+  // Line comment in Branch hands over text naming base..head into the bot's composer draft
+  await page.getByTestId("diff-line").first().focus();
+  await page.keyboard.press("c");
+  await page.getByTestId("diff-comment-input").fill("check keepalive default");
+  await page.getByTestId("diff-comment-save").click();
+  await page.getByTestId("diff-comments-send").click();
+  await page.getByTestId("diff-send-bot").click();
+  await expect(page.locator("textarea").first()).toHaveValue(/Review comments on fix\/keepalive \(a91b0c2\.\.f123456\) \(1\):/);
+
+  // Clicking the uncommitted notice link returns to Uncommitted and restores DiffShip
+  await page.getByTestId("panel-diff-branch-uncommitted").getByRole("button", { name: "Uncommitted" }).click();
+  await expect(uncommTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("diff-ship")).toBeVisible();
+
+  // On the comparison branch itself (main), Branch is unavailable with a stated reason
+  await page.getByTestId("panel-diff-pick").selectOption("/w/gateway");
+  await branchTab.click();
+  await expect(page.getByTestId("panel-diff-unavailable")).toContainText("origin/main");
+  await expect(page.getByTestId("diff-ship")).toHaveCount(0);
+  expect(await writes()).toEqual([]);
+});

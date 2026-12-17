@@ -2139,7 +2139,7 @@ class ReadOnlyRule(BridgeCase):
         self.assertNotIn("create_subprocess", src)
         self.assertNotIn("os.system", src)
         self.assertEqual(ob.GIT_READS, {("worktree", "list"), ("rev-parse",), ("status",), ("diff",), ("log",),
-                                        ("version",), ("config",)})
+                                        ("merge-base",), ("version",), ("config",)})
         for bad in (["push"], ["commit", "-m", "x"], ["checkout", "main"], ["worktree", "add", "x"], ["reset", "--hard"],
                     ["apply"], ["clean", "-fd"], ["config", "user.name", "x"], ["config", "--list"],
                     ["config", "--get-regexp", "x"]):
@@ -3617,6 +3617,135 @@ class SidePanel(unittest.TestCase):
                 with mock.patch.object(ob.time, "monotonic", return_value=time.monotonic() + ob.WORKTREES_TTL + 1):
                     ob.read_diff(prof, trees[0]["path"])
                 self.assertIn("rev-parse", calls)  # stale: scanned again
+
+    def test_branch_diff_combines_commits_and_reports_source_and_uncommitted(self):
+        import shutil
+        import subprocess
+        if not shutil.which("git"):
+            self.skipTest("git not installed")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        run = lambda cwd, *a: subprocess.run(["git", *a], cwd=cwd, check=True, env=env, capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as d:
+            bare = Path(d) / "origin.git"
+            run(Path(d), "init", "-q", "--bare", "-b", "main", str(bare))
+            repo = Path(d) / "work"
+            run(Path(d), "clone", "-q", str(bare), str(repo))
+            (repo / "base.txt").write_text("base\n", encoding="utf-8")
+            run(repo, "add", "base.txt")
+            run(repo, "commit", "-q", "-m", "init")
+            run(repo, "push", "-q", "-u", "origin", "main")
+            run(repo, "remote", "set-head", "origin", "main")
+            base_sha = run(repo, "rev-parse", "HEAD").stdout.strip()
+
+            # Feature branch with three commits
+            run(repo, "checkout", "-q", "-b", "feat/three")
+            for idx, name in enumerate(("one.txt", "two.txt", "three.txt"), 1):
+                (repo / name).write_text(f"v{idx}\n", encoding="utf-8")
+                run(repo, "add", name)
+                run(repo, "commit", "-q", "-m", f"commit {idx}")
+            head_sha = run(repo, "rev-parse", "HEAD").stdout.strip()
+
+            prof = Path(d) / "prof"
+            prof.mkdir()
+            self._db(prof, str(repo))
+            trees = ob.read_worktrees(prof)
+
+            # Clean tree: Branch shows all three commits; Uncommitted still falls back to last commit
+            uncomm = ob.read_diff(prof, trees[0]["path"])
+            self.assertEqual(uncomm["scope"], "last commit")
+            self.assertEqual([f["path"] for f in uncomm["files"]], ["three.txt"])
+
+            br = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(br["scope"], "branch")
+            self.assertEqual(br["base"], base_sha)
+            self.assertEqual(br["head"], head_sha)
+            self.assertEqual(br["baseRef"], "origin/main")
+            self.assertEqual(br["baseSource"], "remote_head")
+            self.assertEqual(br["uncommittedCount"], 0)
+            self.assertNotIn("unavailable", br)
+            self.assertEqual([f["path"] for f in br["files"]], ["one.txt", "three.txt", "two.txt"])
+
+            # Uncommitted changes are excluded from Branch and counted
+            (repo / "one.txt").write_text("v1\ndirty\n", encoding="utf-8")
+            (repo / "scratch.txt").write_text("untracked\n", encoding="utf-8")
+            br_dirty = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(br_dirty["uncommittedCount"], 2)
+            self.assertNotIn("dirty", br_dirty["patch"])
+            self.assertNotIn("scratch.txt", [f["path"] for f in br_dirty["files"]])
+
+            # Removing refs/remotes/origin/HEAD falls back to origin/main and labels it as fallback
+            run(repo, "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+            br_fb = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(br_fb["baseRef"], "origin/main")
+            self.assertEqual(br_fb["baseSource"], "fallback")
+            self.assertEqual(br_fb["base"], base_sha)
+
+            # Truncation cap applies to Branch scope
+            with mock.patch.object(ob, "DIFF_MAX", 40):
+                br_cut = ob.read_diff(prof, trees[0]["path"], scope="branch")
+                self.assertTrue(br_cut["truncated"])
+                self.assertEqual(len(br_cut["patch"]), 40)
+
+    def test_branch_diff_unavailable_states_and_invalid_scope(self):
+        import shutil
+        import subprocess
+        if not shutil.which("git"):
+            self.skipTest("git not installed")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        run = lambda cwd, *a: subprocess.run(["git", *a], cwd=cwd, check=True, env=env, capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as d:
+            bare = Path(d) / "origin.git"
+            run(Path(d), "init", "-q", "--bare", "-b", "main", str(bare))
+            repo = Path(d) / "work"
+            run(Path(d), "clone", "-q", str(bare), str(repo))
+            (repo / "a.txt").write_text("a\n", encoding="utf-8")
+            run(repo, "add", "a.txt")
+            run(repo, "commit", "-q", "-m", "init")
+            run(repo, "push", "-q", "-u", "origin", "main")
+            run(repo, "remote", "set-head", "origin", "main")
+            prof = Path(d) / "prof"
+            prof.mkdir()
+            self._db(prof, str(repo))
+            trees = ob.read_worktrees(prof)
+
+            # On comparison branch itself (main)
+            on_base = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(on_base["unavailable"], "on_base")
+            self.assertEqual(on_base["baseRef"], "origin/main")
+            self.assertEqual(on_base["files"], [])
+
+            # Detached HEAD
+            run(repo, "checkout", "-q", "--detach", "HEAD")
+            detached = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(detached["unavailable"], "detached")
+
+            # Orphan branch (no merge base with origin/main)
+            run(repo, "checkout", "-q", "--orphan", "orphan-branch")
+            run(repo, "rm", "-rf", "-q", ".")
+            (repo / "o.txt").write_text("orphan\n", encoding="utf-8")
+            run(repo, "add", "o.txt")
+            run(repo, "commit", "-q", "-m", "orphan")
+            no_mb = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(no_mb["unavailable"], "no_merge_base")
+
+            # Local repo with no remote comparison refs at all
+            local_dir = Path(d) / "local"
+            local_dir.mkdir()
+            local_only = self._repo(local_dir)
+            run(local_only, "checkout", "-q", "-b", "feat/local")
+            prof2 = Path(d) / "prof2"
+            prof2.mkdir()
+            self._db(prof2, str(local_only))
+            trees2 = ob.read_worktrees(prof2)
+            no_ref = ob.read_diff(prof2, trees2[0]["path"], scope="branch")
+            self.assertEqual(no_ref["unavailable"], "no_ref")
+
+            # Invalid scope rejected
+            with self.assertRaises(ob.BridgeError) as cm:
+                ob.read_diff(prof, trees[0]["path"], scope="bogus")
+            self.assertEqual(cm.exception.code, "bad_request")
 
 
 

@@ -625,7 +625,7 @@ WORKTREES_TTL = 10.0     # seconds a scan of the bot's worktrees is reused by pa
 GIT_POOL = 4             # git status calls run at once during a scan
 # The only git commands omher runs. All are reads; `--no-optional-locks` keeps `status` from writing the index.
 # `version` and the one fixed `config --list` query (_FILTER_QUERY) only feed the hardening in _git.
-GIT_READS = {("worktree", "list"), ("rev-parse",), ("status",), ("diff",), ("log",), ("version",), ("config",)}
+GIT_READS = {("worktree", "list"), ("rev-parse",), ("status",), ("diff",), ("log",), ("merge-base",), ("version",), ("config",)}
 # A repository's own config and attributes can name programs git runs during a read (core.fsmonitor, a
 # filter's clean/process command, a diff textconv or external driver, gpg.program for signed commits,
 # git inside a submodule). _git turns each of those off; see _hardened.
@@ -963,30 +963,10 @@ def _unquote(s: str) -> str:
     return raw.decode("utf-8", "replace")
 
 
-def read_diff(profile_dir: Path, path: str, runs: list[dict] | None = None) -> dict:
-    """Uncommitted changes (vs HEAD) of one worktree the bot worked in, or its last commit when clean.
-    Untracked files are listed by name (`untracked: true`, no content). `path` must be one of the bot's
-    worktrees (the scan cached_worktrees() keeps, or one over `runs`); anything else is refused."""
-    trees = cached_worktrees(profile_dir) if runs is None else read_worktrees(profile_dir, runs)
-    w = next((t for t in trees if _norm(t["path"]) == _norm(path or "")), None)
-    if not w and runs is None:  # a worktree newer than the kept scan
-        w = next((t for t in read_worktrees(profile_dir) if _norm(t["path"]) == _norm(path or "")), None)
-    if not w:
-        raise BridgeError("not_found", "not a worktree this bot worked in")
-    hard = _hardened(w["path"], GIT_TIMEOUT)
-    if hard is None:
-        raise BridgeError("unavailable", "git could not read this worktree")
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        patch_f = pool.submit(_git, ["diff", "HEAD", *_DIFF_FLAGS], w["path"], 8.0, hard)
-        status = _git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"], GIT_TIMEOUT, hard) or ""
-        patch = patch_f.result()
-    untracked = [p for xy, p in _status_entries(status) if xy == "??"]
-    scope = "uncommitted"
-    if patch is not None and not patch.strip() and not untracked:
-        patch = _git(["log", "-1", "--format=%h %s", "--patch", *_DIFF_FLAGS], w["path"], 8.0, hard)
-        scope = "last commit"
-    if patch is None:
-        raise BridgeError("unavailable", "git could not read this worktree")
+_COMMIT_SHA = re.compile(r"[0-9a-f]{40,64}")
+
+
+def _parse_diff_files(patch: str) -> list[dict]:
     files, cur = [], None
     for line in patch.splitlines():
         m = _DIFF_FILE.match(line)
@@ -997,10 +977,100 @@ def read_diff(profile_dir: Path, path: str, runs: list[dict] | None = None) -> d
             cur["add"] += 1
         elif cur is not None and line.startswith("-") and not line.startswith("---"):
             cur["del"] += 1
-    if scope == "uncommitted":
+    return files
+
+
+def _read_branch_diff(w: dict, hard: list[str]) -> dict:
+    """Whole-branch diff from merge-base against the local remote-tracking comparison ref to HEAD (read-only)."""
+    cwd = w["path"]
+    status = _git(["status", "--porcelain", "-z", "--ignore-submodules=all"], cwd, GIT_TIMEOUT, hard) or ""
+    uncommitted_count = len(_status_entries(status))
+    branch_sym = (_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd, GIT_TIMEOUT, hard) or "").strip()
+    head_sha = (_git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd, GIT_TIMEOUT, hard) or "").strip()
+    if not branch_sym or branch_sym == "HEAD" or not _COMMIT_SHA.fullmatch(head_sha):
+        return {
+            "path": cwd, "branch": w["branch"], "repo": w["repo"], "scope": "branch",
+            "files": [], "patch": "", "truncated": False,
+            "uncommittedCount": uncommitted_count, "unavailable": "detached",
+        }
+    upstream = (_git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], cwd, GIT_TIMEOUT, hard) or "").strip() or None
+    primary_remote = _ship_remote(upstream)
+    remotes = [primary_remote] if primary_remote == "origin" else [primary_remote, "origin"]
+    used_remote, comp_branch, source = None, None, None
+    for cand_remote in remotes:
+        comp_branch, source = _ship_default_with_source(cwd, cand_remote, hard)
+        if comp_branch is not None:
+            used_remote = cand_remote
+            break
+    if not comp_branch or not used_remote or not source:
+        return {
+            "path": cwd, "branch": branch_sym, "repo": w["repo"], "scope": "branch",
+            "files": [], "patch": "", "truncated": False, "head": head_sha,
+            "uncommittedCount": uncommitted_count, "unavailable": "no_ref",
+        }
+    comp_ref = f"{used_remote}/{comp_branch}"
+    full_comp_ref = f"refs/remotes/{used_remote}/{comp_branch}"
+    if branch_sym == comp_branch:
+        return {
+            "path": cwd, "branch": branch_sym, "repo": w["repo"], "scope": "branch",
+            "files": [], "patch": "", "truncated": False, "head": head_sha,
+            "baseRef": comp_ref, "baseSource": source,
+            "uncommittedCount": uncommitted_count, "unavailable": "on_base",
+        }
+    base_sha = (_git(["merge-base", full_comp_ref, head_sha], cwd, GIT_TIMEOUT, hard) or "").strip()
+    if not _COMMIT_SHA.fullmatch(base_sha):
+        return {
+            "path": cwd, "branch": branch_sym, "repo": w["repo"], "scope": "branch",
+            "files": [], "patch": "", "truncated": False, "head": head_sha,
+            "baseRef": comp_ref, "baseSource": source,
+            "uncommittedCount": uncommitted_count, "unavailable": "no_merge_base",
+        }
+    patch = _git(["diff", base_sha, head_sha, *_DIFF_FLAGS], cwd, 8.0, hard)
+    if patch is None:
+        raise BridgeError("unavailable", "git could not read this worktree")
+    files = _parse_diff_files(patch)
+    truncated = len(patch) > DIFF_MAX
+    return {
+        "path": cwd, "branch": branch_sym, "repo": w["repo"], "scope": "branch",
+        "files": files, "patch": patch[:DIFF_MAX], "truncated": truncated,
+        "base": base_sha, "head": head_sha, "baseRef": comp_ref, "baseSource": source,
+        "uncommittedCount": uncommitted_count,
+    }
+
+
+def read_diff(profile_dir: Path, path: str, runs: list[dict] | None = None, scope: str = "uncommitted") -> dict:
+    """Uncommitted changes (vs HEAD), last commit when clean, or whole-branch changes (`scope='branch'`) of one
+    worktree the bot worked in. Untracked files are listed by name (`untracked: true`, no content) in uncommitted
+    view only. `path` must be one of the bot's worktrees; anything else is refused."""
+    if scope not in ("uncommitted", "branch"):
+        raise BridgeError("bad_request", "invalid scope")
+    trees = cached_worktrees(profile_dir) if runs is None else read_worktrees(profile_dir, runs)
+    w = next((t for t in trees if _norm(t["path"]) == _norm(path or "")), None)
+    if not w and runs is None:  # a worktree newer than the kept scan
+        w = next((t for t in read_worktrees(profile_dir) if _norm(t["path"]) == _norm(path or "")), None)
+    if not w:
+        raise BridgeError("not_found", "not a worktree this bot worked in")
+    hard = _hardened(w["path"], GIT_TIMEOUT)
+    if hard is None:
+        raise BridgeError("unavailable", "git could not read this worktree")
+    if scope == "branch":
+        return _read_branch_diff(w, hard)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        patch_f = pool.submit(_git, ["diff", "HEAD", *_DIFF_FLAGS], w["path"], 8.0, hard)
+        status = _git(["status", "--porcelain", "-z", "--ignore-submodules=all"], w["path"], GIT_TIMEOUT, hard) or ""
+        patch = patch_f.result()
+    untracked = [p for xy, p in _status_entries(status) if xy == "??"]
+    resolved_scope = "uncommitted"
+    if patch is not None and not patch.strip() and not untracked:
+        patch = _git(["log", "-1", "--format=%h %s", "--patch", *_DIFF_FLAGS], w["path"], 8.0, hard)
+        resolved_scope = "last commit"
+    if patch is None:
+        raise BridgeError("unavailable", "git could not read this worktree")
+    files = _parse_diff_files(patch)
+    if resolved_scope == "uncommitted":
         files += [{"path": u, "add": 0, "del": 0, "untracked": True} for u in untracked[:UNTRACKED_MAX]]
     truncated = len(patch) > DIFF_MAX or len(untracked) > UNTRACKED_MAX
-    return {"path": w["path"], "branch": w["branch"], "repo": w["repo"], "scope": scope, "files": files,
+    return {"path": w["path"], "branch": w["branch"], "repo": w["repo"], "scope": resolved_scope, "files": files,
             "patch": patch[:DIFF_MAX], "truncated": truncated}
 
 
@@ -1270,18 +1340,28 @@ def _ship_remote(upstream: str | None) -> str:
     return name if _SHIP_REMOTE.fullmatch(name) else "origin"
 
 
+def _ship_default_with_source(cwd: str, remote: str, hard: list[str] | None = None) -> tuple[str | None, str | None]:
+    """The remote's default branch as of the last fetch (`refs/remotes/<remote>/HEAD`, source `'remote_head'`), else
+    its `main` or `master` when one exists there (source `'fallback'`); `(None, None)` when none is known.
+    Reads only (rev-parse through _git)."""
+    got = (_git(["rev-parse", "--abbrev-ref", f"refs/remotes/{remote}/HEAD"], cwd, GIT_TIMEOUT, hard) or "").strip()
+    if got.startswith(remote + "/") and got != f"{remote}/HEAD":
+        cand = got[len(remote) + 1:]
+        if (not cand.startswith("-") and _SHIP_BRANCH.fullmatch(cand) and ".." not in cand
+                and _git(["rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{cand}^{{commit}}"],
+                         cwd, GIT_TIMEOUT, hard)):
+            return cand, "remote_head"
+    for name in ("main", "master"):
+        if _git(["rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{name}^{{commit}}"],
+                cwd, GIT_TIMEOUT, hard):
+            return name, "fallback"
+    return None, None
+
+
 def _ship_default(cwd: str, remote: str) -> str | None:
     """The remote's default branch as of the last fetch (`refs/remotes/<remote>/HEAD`), else its `main` or `master`
     when one exists there; None when none is known. Reads only (rev-parse through _git)."""
-    got = (_git(["rev-parse", "--abbrev-ref", f"refs/remotes/{remote}/HEAD"], cwd) or "").strip()
-    if got.startswith(remote + "/") and got != f"{remote}/HEAD":
-        cand = got[len(remote) + 1:]
-        if not cand.startswith("-") and _SHIP_BRANCH.fullmatch(cand) and ".." not in cand:
-            return cand
-    for name in ("main", "master"):
-        if _git(["rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{name}"], cwd):
-            return name
-    return None
+    return _ship_default_with_source(cwd, remote)[0]
 
 
 def ship_refusal(branch: str | None, default: str | None) -> str | None:
@@ -19788,7 +19868,12 @@ class Bridge:
         path = p.get("path")
         if not isinstance(path, str) or not path:
             raise BridgeError("bad_request", "missing path")
-        return await asyncio.to_thread(read_diff, bot["path"], path)
+        scope = p.get("scope")
+        if scope is None:
+            scope = "uncommitted"
+        elif scope not in ("uncommitted", "branch"):
+            raise BridgeError("bad_request", "invalid scope")
+        return await asyncio.to_thread(read_diff, bot["path"], path, scope=scope)
 
     async def op_media_read(self, p) -> dict:
         bot = self._bot(p.get("bot"))

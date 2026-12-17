@@ -1670,7 +1670,7 @@ export interface OpMap {
   /** Side panel, all read-only: the bot's latest terminal runs, the git worktrees it worked in, one diff. */
   "panel.terminal": { params: { bot: string }; result: { runs: TerminalRun[] } };
   "panel.worktrees": { params: { bot: string }; result: { worktrees: Worktree[] } };
-  "panel.diff": { params: { bot: string; path: string }; result: WorktreeDiff };
+  "panel.diff": { params: { bot: string; path: string; scope?: "uncommitted" | "branch" }; result: WorktreeDiff };
   /** The Diff tab's ship row (BOUNDARY rule 93), each write on its own press: where the worktree stands (no write),
    *  `git add` + `git commit -F -` (message on stdin), `git push -u <remote> <branch>` (never main, master, the
    *  remote's default branch or a detached HEAD, never forced), and a pull request through `gh pr create` or the
@@ -1907,16 +1907,34 @@ export interface Worktree {
   last: number;
 }
 
+/** How a Branch diff's comparison ref was resolved: `refs/remotes/<remote>/HEAD` or a `main`/`master` fallback. */
+export type DiffBaseSource = "remote_head" | "fallback";
+
+/** Why a Branch diff could not be produced for this worktree. */
+export type DiffBranchUnavailable = "detached" | "on_base" | "no_ref" | "no_merge_base";
+
 export interface WorktreeDiff {
   path: string;
   branch: string;
   repo: string;
-  /** "uncommitted" (vs HEAD) or "last commit" when the tree is clean. */
+  /** "uncommitted" (vs HEAD), "last commit" when clean, or "branch" (merge-base to HEAD). */
   scope: string;
   /** Changed files; `untracked` ones are new files git does not track yet (listed without content). */
   files: { path: string; add: number; del: number; untracked?: boolean }[];
   patch: string;
   truncated: boolean;
+  /** Full merge-base commit ID when `scope === "branch"` and available. */
+  base?: string;
+  /** Full HEAD commit ID when `scope === "branch"` and available. */
+  head?: string;
+  /** Local comparison ref (e.g. `origin/main`) when `scope === "branch"` and available. */
+  baseRef?: string;
+  /** How `baseRef` was resolved: `"remote_head"` (as of last fetch) or `"fallback"` (`main`/`master`). */
+  baseSource?: DiffBaseSource;
+  /** Count of uncommitted files in the worktree not included in `"branch"` view. */
+  uncommittedCount?: number;
+  /** Why `"branch"` diff is unavailable (detached HEAD, on comparison branch, no ref, or no merge base). */
+  unavailable?: DiffBranchUnavailable;
 }
 
 /** Why a push is refused: a detached HEAD, main or master, the remote's default branch, no such remote, a bad name. */

@@ -3848,7 +3848,7 @@ export interface Actions {
   /** Side panel reads (never cached in the store; the panel keeps its own copy). */
   panelTerminal(bot: string): Promise<{ runs: TerminalRun[] }>;
   panelWorktrees(bot: string): Promise<{ worktrees: Worktree[] }>;
-  panelDiff(bot: string, path: string): Promise<WorktreeDiff>;
+  panelDiff(bot: string, path: string, scope?: "uncommitted" | "branch"): Promise<WorktreeDiff>;
   /** The Diff tab's ship row (rule 93): each write runs on its own press, in one of the bot's own worktrees. */
   shipState(bot: string, path: string): Promise<ShipState>;
   shipCommit(bot: string, path: string, message: string, files?: string[]): Promise<ShipCommit>;
@@ -5917,7 +5917,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     avatarOf: (bot) => bridge.request("bots.avatar", { bot }),
     panelTerminal: (bot) => bridge.request("panel.terminal", { bot }),
     panelWorktrees: (bot) => bridge.request("panel.worktrees", { bot }),
-    panelDiff: (bot, path) => bridge.request("panel.diff", { bot, path }),
+    async panelDiff(bot, path, scope) {
+      const diff = await bridge.request("panel.diff", scope ? { bot, path, scope } : { bot, path });
+      // Older bridges ignore scope. Never bind Branch comments or ship controls to their default diff.
+      if (scope === "branch" && diff.scope !== "branch") throw new Error(tr("pn.branchUnsupported"));
+      return diff;
+    },
     shipState: (bot, path) => bridge.request("panel.ship_state", { bot, path }),
     shipCommit: (bot, path, message, files) => bridge.request("panel.commit", files ? { bot, path, message, files } : { bot, path, message }),
     shipPush: (bot, path) => bridge.request("panel.push", { bot, path }),
