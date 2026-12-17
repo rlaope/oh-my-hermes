@@ -163,12 +163,13 @@ def _bindings(session: str, omh_home: Path, hermes_home: Path
     root = root_session(session, hermes_home)
     if root == session:
         return [(*found, True) for found in _parent_lane_nodes(session, omh_home, hermes_home)]
-    bound = _bound_node(session, root, omh_home, hermes_home)
+    bound = bound_child_node(session, root, omh_home, hermes_home)
     return [] if bound is None else [bound]
 
 
-def _bound_node(session: str, root: str, omh_home: Path, hermes_home: Path
-                ) -> tuple[dict[str, Any], dict[str, Any], str, bool] | None:
+def bound_child_node(
+    session: str, root: str, omh_home: Path, hermes_home: Path, *, current_attempt: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any], str, bool] | None:
     """A child session's node, through the delegation ledger's `dag` marker; None when nothing resolves."""
     ledger = read_ledger(omh_home, root)
     if not ledger:
@@ -179,12 +180,14 @@ def _bound_node(session: str, root: str, omh_home: Path, hermes_home: Path
         # A child Hermes' rotating compaction renamed is in the ledger under an earlier segment's id.
         current = next((segment for segment in sorted(conversation_session_ids(hermes_home, session))
                         if segment in by_child), "")
+    bound_child = None
     binding: Mapping[str, Any] | None = None
     for _ in range(ROOT_WALK_LIMIT):
         entry = by_child.get(current)
         if entry is None:
             break
         if isinstance(entry.get("dag"), Mapping):
+            bound_child = entry
             binding = entry["dag"]  # keep walking: the outermost binding on the chain is the node
         current = str(entry.get("parent_session_id") or "")
     if binding is None:
@@ -204,6 +207,15 @@ def _bound_node(session: str, root: str, omh_home: Path, hermes_home: Path
         # `retry` leaves the node due again, so its child stays held, as it was before the parent lane existed.
         if attempts and attempts[-1].get("outcome") in dag_run.OUTCOMES:
             return None
+        if current_attempt:
+            if record.get("session_id") != owner or record.get("run") != run:
+                return None
+            # Evidence, unlike scope, belongs only to the child of this attempt.
+            children = dag_run.bound_children(ledger["children"], run).get(node_id, [])
+            if (not attempts or not bound_child or bound_child.get("stop") is not None
+                    or attempts[-1].get("lane") == "parent"
+                    or dag_run.attempt_child(attempts[-1], children) is not bound_child):
+                return None
         return record, node, owner, False
     return None
 

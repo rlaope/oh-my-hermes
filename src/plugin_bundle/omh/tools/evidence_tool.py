@@ -14,7 +14,7 @@ import sys
 import tempfile
 from typing import Any, NamedTuple
 
-from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, observe_plugin_tool_call
+from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, host_session_id, observe_plugin_tool_call
 
 OMH_EVIDENCE_SCHEMA = {
     "name": "omh_gather_evidence",
@@ -75,7 +75,7 @@ _UNITTEST_FLAGS = frozenset({
 _UNITTEST_VALUE_FLAGS = frozenset({"-k"})
 _UNITTEST_DOTTED_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 # The runner's own summary line; the last one in the output is the runner's.
-_UNITTEST_RAN_RE = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
+_UNITTEST_RAN_RE = re.compile(r"^Ran ([0-9]{1,12}) tests?(?: in [^\n]*)?\s*$", re.MULTILINE)
 # Python 3.12+ unittest and pytest both exit 5 when no test ran.
 _NO_TESTS_RAN_EXIT_CODE = 5
 # `git diff` options that write a file, run a configured external program, or
@@ -202,50 +202,29 @@ def omh_evidence_handler(args: dict, **kwargs) -> str:
     rejected = []
     for command in commands:
         command_text = str(command or "").strip()
-        if not command_text:
-            rejected.append({"command": command_text, "reason": "empty command"})
-            continue
-        if _SHELL_METACHAR_RE.search(command_text):
-            rejected.append({"command": command_text, "reason": "shell metacharacters are not allowed"})
-            continue
-        try:
-            tokens = shlex.split(command_text)
-        except ValueError as exc:
-            rejected.append({"command": command_text, "reason": f"parse failed: {exc}"})
-            continue
-        reason = _allowlist_rejection(tokens, allowlist, workdir)
+        tokens, reason = parse_probe(command_text, allowlist, workdir)
         if reason is not None:
             rejected.append({"command": command_text, "reason": reason})
             continue
-        parsed.append((command_text, _limit_compileall_symlinks(tokens)))
+        parsed.append((command_text, tokens))
 
     results = [_rejected_result(item["command"], item["reason"]) for item in rejected]
-    record_from_evidence_probe = _kanban_dag_evidence.record_from_evidence_probe
-    workspace_tree_digest = _kanban_dag_evidence.workspace_tree_digest
-
     dispatch = _kanban_dag_guard.worker_binding()
-    session_id = str(kwargs.get("session_id") or "").strip()
-    recorded_receipts: list[dict[str, Any]] = []
+    session_id = host_session_id(kwargs)
     try:
         for command_text, tokens in parsed:
-            tree_before = workspace_tree_digest(workdir) if dispatch else ""
-            res = _run_command(command_text, tokens, workdir=workdir, timeout=timeout, truncate=truncate)
-            results.append(res)
-            if dispatch and session_id and tree_before:
-                tree_after = workspace_tree_digest(workdir)
+            targets = []
+            if session_id:
                 omh_home, hermes_home = runtime_paths.resolve_homes()
-                recorded_receipts.extend(
-                    record_from_evidence_probe(
-                        omh_home=omh_home,
-                        hermes_home=hermes_home,
-                        session_id=session_id,
-                        dispatch_digest=dispatch,
-                        command_text=command_text,
-                        result=res,
-                        tree_before=tree_before,
-                        tree_after=tree_after,
-                    )
-                )
+                targets = _kanban_dag_evidence.probe_targets(
+                    omh_home, hermes_home, session_id, dispatch, tokens, workdir, allowlist)
+            before = _kanban_dag_evidence.workspace_tree_digest(workdir) if targets else ""
+            res = _run_command(command_text, _limit_compileall_symlinks(tokens), workdir=workdir,
+                               timeout=timeout, truncate=truncate)
+            results.append(res)
+            if targets and before:
+                _kanban_dag_evidence.record_from_evidence_probe(
+                    omh_home, targets, res, before, _kanban_dag_evidence.workspace_tree_digest(workdir))
     except runtime_paths.RuntimeBindingError:
         return _json(_with_observation({"error": "OMH evidence runtime home binding is unavailable"}, observation))
 
@@ -346,6 +325,19 @@ def _unquote(value: str) -> str:
     if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
         return value[1:-1]
     return value
+
+
+def parse_probe(command: str, allowlist: tuple[str, ...], workdir: Path) -> tuple[list[str], str | None]:
+    """The same admission check for declarations and explicit probes. Executes nothing."""
+    if not command:
+        return [], "empty command"
+    if _SHELL_METACHAR_RE.search(command):
+        return [], "shell metacharacters are not allowed"
+    try:
+        tokens = shlex.split(command)
+    except ValueError as exc:
+        return [], f"parse failed: {exc}"
+    return tokens, _allowlist_rejection(tokens, allowlist, workdir)
 
 
 def _allowlist_rejection(tokens: list[str], allowlist: tuple[str, ...], workdir: Path) -> str | None:
@@ -646,6 +638,18 @@ def _run_command(command_text: str, tokens: list[str], *, workdir: Path, timeout
     return result
 
 
+def unittest_none_executed(output: str) -> bool:
+    """Compare the last unittest run count with skips in its own OK summary."""
+    runs = list(_UNITTEST_RAN_RE.finditer(output))
+    if not runs:
+        return False
+    last = runs[-1]
+    total = int(last[1])
+    summary = re.match(r"\s*OK \(([^)\n]*)\)", output[last.end():])
+    skipped = summary and re.search(r"\bskipped=([0-9]{1,12})\b", summary[1])
+    return total == 0 or (skipped is not None and int(skipped[1]) >= total)
+
+
 def _no_tests_ran(tokens: list[str], exit_code: object, output: str) -> bool:
     """True when a test runner exited without running a test, which proves nothing.
 
@@ -656,8 +660,7 @@ def _no_tests_ran(tokens: list[str], exit_code: object, output: str) -> bool:
     if _has_pair(tokens, "-m", "unittest"):
         if exit_code == _NO_TESTS_RAN_EXIT_CODE:
             return True
-        counts = _UNITTEST_RAN_RE.findall(output)
-        return exit_code == 0 and bool(counts) and int(counts[-1]) == 0
+        return exit_code == 0 and unittest_none_executed(output)
     if _has_pair(tokens, "-m", "pytest") or (tokens[:1] == ["pytest"]):
         return exit_code == _NO_TESTS_RAN_EXIT_CODE
     return False

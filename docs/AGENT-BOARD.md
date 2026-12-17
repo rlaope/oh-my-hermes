@@ -331,20 +331,23 @@ other key is refused with `invalid_criteria`. Runs of whitespace are
 collapsed when it is stored and compared. The tool schema still lists only
 `id` and `text`; the handler accepts `check`.
 
-A `check` changes acceptance only in a run bound at definition by the guard
-above. There, settling a verify node `accepted`, and the guarded
-`kanban_complete` or `kanban_request_review`, need a passing runner receipt
-for every criterion with a `check`, from one of two sources:
+On every local run, a verify handoff still needs a marked line with evidence
+for each criterion. A criterion with a `check` also needs a passing receipt
+before the verifier can settle as `accepted`. The Kanban completion guard
+continues to require that evidence on bound runs.
 
-- An `omh_gather_evidence` command whose text equals the `check`, run while
+- An `omh_gather_evidence` command with the same parsed arguments as the
+  `check` (including spaces inside quoted arguments), run while
   that verify attempt is open and without the tree changing during the run.
-  The receipt is bound to the dispatch, run, criterion, check, verify node,
+  The parent (including a fast run) or the ledger-bound verifier calls the
+  tool explicitly at the workspace root. Declaring a check never runs it.
+  The receipt is bound to the durable session or Kanban dispatch, run, criterion, check, verify node,
   current attempt, and a digest of the workspace tree including staged,
   unstaged and untracked changes; all of them must still match. The command
   must pass that tool's allowlist (by default prefixes such as
   `python3 -m unittest`, `python3 -m compileall`, `git diff --check` and
   some `omh` commands), so a `check` outside it never gets a receipt.
-- An existing `kanban_verification_receipt/v1` for the same task and native
+- On Kanban-bound runs only, an existing `kanban_verification_receipt/v1` for the same task and native
   run that is `verified` and passed the same command, reused only while the
   worktree is clean at that receipt's `head_sha`.
 
@@ -353,12 +356,18 @@ the model's `write_file` and `patch` are blocked; shell writes are not.
 A missing, stale, failed or skipped receipt is refused with
 `criteria_evidence_missing`, `criteria_evidence_stale`,
 `criteria_evidence_failed` or `criteria_evidence_skipped`. Exit code 5, or a
-zero exit that reports no passed tests, counts as skipped.
+zero exit that reports no passed tests, counts as skipped. A unittest run
+that skips every test counts as skipped. A partial skip can still pass.
 
-Outside such a run (guard off, no dispatch binding, or a DAG defined before
-opt-in) a `check` is stored but not enforced. The criterion is judged like
-a prose one, by the verify node's `CRITERION <id> #<attempt>: met - ...`
-handoff line, and no runner receipt is read or required.
+The runner hashes untracked files in full. It reads up to 4,000 files and
+64 MiB total per snapshot of untracked files or a non-Git directory.
+Exceeding either limit leaves the check unobserved.
+
+`define` and `extend` name checks the configured runner cannot observe.
+Docker and SSH checks stay `unobserved` because a host probe cannot attest
+the remote tree. Runs with checks distinguish observed passes from reported
+prose in status. These labels describe the accepted attempt at settle time.
+Prose-only runs keep the handoff contract and their existing display.
 
 ## Native boundaries (observed on the reviewed host)
 
