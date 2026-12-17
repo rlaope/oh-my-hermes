@@ -1327,6 +1327,13 @@ class GraphqlForkAndAdoptTests(_Home):
     def test_git_config_value_and_option_spoofing_is_refused(self):
         self.grant_on()
         for command in (
+            "git config review.sample --get",
+            "git config --local review.sample -l",
+            "git config review.sample value --list",
+            "git config -- review.sample --get-all",
+            "git config -fsample.cfg review.sample --get",
+            "git config -fsample.cfg user.name Bot",
+            "git config user.name --file=sample.cfg",
             "git config core.hooksPath get",
             "git config core.sshCommand list",
             "git config --global core.hooksPath get",
@@ -1361,6 +1368,11 @@ class GraphqlForkAndAdoptTests(_Home):
             "git config --global --list",
             "git config --show-origin --list",
             "git config -f .git/config --get remote.origin.url",
+            "git config -fsample.cfg --get review.sample",
+            "git config -tbool --get review.enabled",
+            "git config --get -- review.sample",
+            "git config user.name --get",
+            "git config -- user.name --list",
             "git config get remote.origin.url",
             "git config list",
             "git config user.name Bot",

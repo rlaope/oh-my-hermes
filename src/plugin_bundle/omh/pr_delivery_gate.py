@@ -790,9 +790,15 @@ def _classify_git_config(rest: list[str]) -> str:
         if not token.startswith("-") or token == "-":
             positionals.append(token)
             continue
-        option, has_value, _ = token.partition("=")
+        if token.startswith(("-f", "-t")):
+            option, has_value = token[:2], token[2:]  # short options also accept attached values
+        else:
+            option, has_value, _ = token.partition("=")
         if option in _GIT_CONFIG_READ_FLAGS and not has_value:
-            saw_read = True
+            # Git can treat a flag after a legacy key as its value. Only a leading
+            # flag establishes a read, even on versions that reorder options.
+            if not positionals:
+                saw_read = True
         elif option in _GIT_CONFIG_WRITE_FLAGS and not has_value:
             saw_write = True
         elif option in _GIT_CONFIG_BOOL_FLAGS and not has_value:
