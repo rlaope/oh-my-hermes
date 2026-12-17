@@ -139,13 +139,13 @@ class DescriptorTests(unittest.TestCase):
                 self.assertIs(descriptor.credential_required, mechanism == "none")
                 self.assertEqual(descriptor.probe_unsupported, probe_unsupported_for(descriptor.host, descriptor.scope))
 
-    def test_only_opencode_repo_has_a_discovery_probe_and_only_it_is_credential_free(self):
+    def test_only_codex_and_opencode_repo_has_a_discovery_probe_and_only_it_is_credential_free(self):
         descriptors = probe_descriptors(version_probed=())
         probed = [(d.host, d.scope) for d in descriptors if d.discovery_mechanism != "none"]
-        self.assertEqual(probed, [PROBED])
+        self.assertEqual(probed, [("codex", "repo"), PROBED])
         self.assertEqual(discovery_mechanism_for(*PROBED), "opencode_debug_skill")
         self.assertEqual(
-            [d.host for d in descriptors if not d.credential_required], [PROBED[0]]
+            [d.host for d in descriptors if not d.credential_required], ["codex", PROBED[0]]
         )
         opencode = {d.scope: d for d in descriptors if d.host == "opencode"}
         self.assertEqual(opencode["repo"].discovery_mechanism, "opencode_debug_skill")
@@ -157,7 +157,7 @@ class DescriptorTests(unittest.TestCase):
 
     def test_every_adapter_host_has_a_probe_unsupported_reason(self):
         self.assertEqual(set(PROBE_UNSUPPORTED), {adapter.host for adapter in HOST_ADAPTERS})
-        self.assertEqual(set(PROBE_UNSUPPORTED_AFTER_PROBE), {PROBED[0]})
+        self.assertEqual(set(PROBE_UNSUPPORTED_AFTER_PROBE), {"codex", PROBED[0]})
         for descriptor in probe_descriptors(version_probed=()):
             self.assertTrue(descriptor.probe_unsupported.strip())
             self.assertLessEqual(len(descriptor.probe_unsupported), 240)
@@ -744,6 +744,188 @@ class CommandTests(Roots):
         self.assertEqual(gone_status, 2)
         self.assertIn("Agent Skills host evidence failed", gone_stderr)
         self.assertEqual(gone_stdout.strip(), "")
+
+
+class CodexDiscoveryTests(Roots):
+    """Synthetic protocol fixtures. No Codex installation or credentials required."""
+
+    def frames(self, project, names=("sample",)):
+        skills = [
+            {"name": name, "scope": "repo", "enabled": True,
+             "path": str(project / ".agents/skills" / name / "SKILL.md")}
+            for name in names
+        ]
+        return [
+            {"id": 1, "result": {"userAgent": "omh/0.174.0 (Linux)"}},
+            {"id": 2, "result": {"data": [{"cwd": str(project), "skills": skills, "errors": []}]}},
+        ]
+
+    def encode(self, frames):
+        return b"".join(json.dumps(frame).encode() + b"\n" for frame in frames)
+
+    def test_strict_listing(self):
+        def parse(data):
+            return asd._parse_codex_skill_list(
+                data, expected={"sample/SKILL.md": ""}, project=self.project,
+                target_path=".agents/skills", version="0.174.0",
+            )[0]
+
+        good = self.frames(self.project)
+        self.assertEqual(parse(self.encode(good)), "listed")
+        self.assertEqual(parse(self.encode(self.frames(self.project, ()))), "absent")
+        for change in (
+            lambda a, b, c: a.update(userAgent="omh/0.174.01"),
+            lambda a, b, c: b.update(cwd="/elsewhere"),
+            lambda a, b, c: b.update(errors=["error"]),
+            lambda a, b, c: b.pop("errors"),
+            lambda a, b, c: b["skills"].append(c),
+            lambda a, b, c: c.update(enabled=False),
+            lambda a, b, c: c.update(enabled=1),
+            lambda a, b, c: c.update(scope="user"),
+            lambda a, b, c: c.update(path="/elsewhere/.agents/skills/sample/SKILL.md"),
+            lambda a, b, c: c.pop("path"),
+        ):
+            frames = copy.deepcopy(good)
+            batch = frames[1]["result"]["data"][0]
+            change(frames[0]["result"], batch, batch["skills"][0])
+            self.assertEqual(DISCOVERED_REASONS[parse(self.encode(frames))], "hold")
+        for data in (
+            b"\xff", b"[]", b"[" * 3000, self.encode(good[::-1]), self.encode(good[1:]),
+            self.encode(good + good), self.encode(good).replace(b'"id": 1', b'"id": true'),
+            self.encode(good).replace(b'"id": 2', b'"id": 0, "id": 2'),
+            self.encode(good).replace(b'"userAgent"', b'"invalid": NaN, "userAgent"'),
+            self.encode(good).replace(b'"data"', b'"error": {}, "data"'),
+            self.encode([good[0], {"id": 2, "result": {"data": good[1]["result"]["data"] * 2}}]),
+            self.encode([good[0], dict(good[1], error={"message": "secret"})]),
+        ):
+            self.assertEqual(parse(data), "output_unrecognized")
+
+    def test_cli_and_receipt(self):
+        args = ["quality-evidence", "agent-skills", "--probe-codex", "--json"]
+        for invalid in (["--scope", "user"], ["--receipts", "stored.json"]):
+            status, _, error = run_cli(args + invalid, output_json=False)
+            self.assertEqual(status, 2)
+            self.assertIn("requires a live repo scan", error)
+        install_agent_skills(self.project / ".agents/skills")
+        (self.project / ".codex").mkdir()
+        paths = []
+
+        def listing(project, executable):
+            paths.append(project)
+            self.assertFalse((project / ".codex").exists())
+            self.assertFalse(project.is_relative_to(self.project))
+            self.assertEqual(
+                {p.relative_to(project / ".agents/skills").as_posix(): p.read_bytes() for p in project.rglob("SKILL.md")},
+                {name: body.encode() for name, body in agent_skill_files().items() if name.count("/") == 1 and name.endswith("/SKILL.md")},
+            )
+            self.assertTrue((project / ".git").is_dir())
+            data = self.encode(self.frames(project, skill_names(agent_skill_files())))
+            return 0, BoundedDiagnosticCapture(data, False)
+
+        with patch.object(probe, "run_codex_listing", side_effect=listing), patch.object(
+            probe, "run_codex_version", return_value=(0, BoundedDiagnosticCapture(b"codex-cli 0.174.0\n", False))
+        ), patch.object(asd.shutil, "which", return_value="/usr/bin/codex"), patch(
+            "omh.coding.executor_readiness.agent_cli_version", side_effect=stub_probe
+        ), patch.object(probe, "run_listing", side_effect=AssertionError):
+            status, output, error = run_cli(args + ["--project-root", str(self.project),
+                                                    "--user-home", str(self.home)], output_json=False)
+        self.assertEqual(status, 0, error)
+        self.assertEqual(len(paths), 1)
+        self.assertFalse(paths[0].exists())
+        self.assertNotIn(str(paths[0]), output)
+        self.assertNotIn(str(self.project), output)
+        self.assertEqual(json.loads(output)["scopes"], ["repo"])
+        self.assertEqual(receipt_of(json.loads(output), "claude", "repo")["host_version_status"], "not_requested")
+        receipt = receipt_of(json.loads(output), "codex", "repo")
+        self.assertEqual(receipt["discovery_mechanism"], "codex_app_server_skills_list")
+        self.assertEqual(parse_receipt(receipt).highest_observed_stage(), "discovered")
+        for change in (dict(scope="user"), dict(host="opencode"), dict(credential_required=True),
+                       dict(cleanup="nothing_created"), dict(host_version=None, host_version_status="probe_failed")):
+            with self.assertRaises(DiscoveryEvidenceError):
+                parse_receipt(dict(receipt, **change))
+
+
+    def test_version_refuses_project_binary_and_malformed_capture(self):
+        with patch.object(probe, "run_codex_version") as version:
+            for binary in ("./codex", str(self.project / "codex"), None):
+                self.assertIsNone(asd._codex_version(binary, self.project)[1])
+            version.assert_not_called()
+            for data, truncated in ((b"codex-cli 0.174.0", True), (b"other 0.174.0", False),
+                                    (b"codex-cli 0.174.0\nprivate", False)):
+                version.return_value = (0, BoundedDiagnosticCapture(data, truncated))
+                self.assertIsNone(asd._codex_version("/usr/bin/codex", self.project)[1])
+                self.assertFalse(version.call_args.args[0].exists())
+
+    def test_codex_failures_and_opt_in(self):
+        install_agent_skills(self.project / ".agents/skills")
+        with patch.object(probe, "run_codex_listing", side_effect=AssertionError):
+            disabled = evidence(self.project, self.home)
+            self.assertEqual(receipt_of(disabled, "codex", "repo")["stages"][1]["reason"], "probe_disabled")
+            self.assertEqual(receipt_of(disabled, "codex", "user")["discovery_mechanism"], "none")
+            absent = evidence(self.home, self.home, probe_codex=True, scopes=("repo",),
+                              version_probe=lambda _: ("observed", "0.174.0"))
+            self.assertEqual(receipt_of(absent, "codex", "repo")["stages"][1]["reason"], "pack_not_installed")
+        with patch.object(asd.shutil, "which", return_value="/usr/bin/codex"):
+            for failure in (TimeoutError(), OSError(), (1, BoundedDiagnosticCapture(b"", False)),
+                            (0, BoundedDiagnosticCapture(b"private", True)), (0, BoundedDiagnosticCapture(b"{}", False))):
+                with self.subTest(failure=failure), patch.object(
+                    probe, "run_codex_listing", side_effect=[failure],
+                ):
+                    payload = evidence(self.project, self.home, probe_codex=True, scopes=("repo",),
+                                       version_probe=lambda _: ("observed", "0.174.0"))
+                    self.assertEqual(row(payload, "codex", "repo")["evidence_class"], "hold")
+                    self.assertEqual(payload["unobserved_probes"][0]["host"], "codex")
+                    self.assertNotIn("private", json.dumps(payload))
+
+    def test_fence_failure_blocks_version_and_listing(self):
+        install_agent_skills(self.project / ".agents/skills")
+        with patch.object(probe, "prepare_diagnostic_analyzer_fence") as fence, patch.object(
+            probe, "start_owned_process", side_effect=AssertionError("unconfined launch"),
+        ), patch.object(asd.shutil, "which", return_value="/usr/bin/codex"), patch(
+            "omh.coding.executor_readiness.agent_cli_version", side_effect=AssertionError("unconfined version"),
+        ):
+            fence.return_value.command.return_value = None
+            payload = build_agent_skills_evidence(project_root=self.project, user_home=self.home,
+                                                  scopes=("repo",), probe_codex=True)
+            self.assertEqual(row(payload, "codex", "repo")["evidence_class"], "hold")
+            self.assertEqual(payload["unobserved_probes"][0]["reason"], "version_probe_failed")
+            fence.return_value.command.assert_called_once_with(("/usr/bin/codex", "--version"))
+
+    @requires_posix
+    def test_fixed_stdio_exchange_and_bounds_with_local_fixture(self):
+        binary = self.home / "fixture"
+        binary.write_text("""#!/usr/bin/env python3
+import json, os, sys
+assert sys.argv[1:] == ["app-server", "--listen", "stdio://"]
+assert "OPENAI_API_KEY" not in os.environ
+assert os.environ["CODEX_HOME"] == os.getcwd() + "/home/.codex"
+first = json.loads(input())
+assert first["id"] == 1 and first["method"] == "initialize"
+assert first["params"]["capabilities"]["optOutNotificationMethods"] == ["remoteControl/status/changed"]
+print(json.dumps({"id": 1, "result": {"userAgent": "omh/0.174.0"}}), flush=True)
+assert json.loads(input()) == {"method": "initialized"}
+assert json.loads(input()) == {"id": 2, "method": "skills/list", "params": {"cwds": [os.getcwd()], "forceReload": True}}
+print(json.dumps({"id": 2, "result": {"data": []}}), flush=True)
+assert not sys.stdin.read()
+""", encoding="utf-8")
+        binary.chmod(0o700)
+        fence = Mock(allow_network=False)
+        fence.command.side_effect = lambda argv: argv
+        fence.command_environment.side_effect = lambda env: env
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "private", "CODEX_HOME": "outside"}), patch.object(
+            probe, "prepare_diagnostic_analyzer_fence", return_value=fence,
+        ):
+            status, output = probe.run_codex_listing(self.project.resolve(), str(binary))
+            self.assertEqual(status, 0)
+            self.assertFalse(output.truncated)
+            self.assertEqual([json.loads(line)["id"] for line in output.data.splitlines()], [1, 2])
+            binary.write_text("#!/bin/sh\nprintf 123456789\\\\n\n", encoding="utf-8")
+            with patch.object(probe, "OUTPUT_LIMIT", 5):
+                _, output = probe.run_codex_listing(self.project / "large", str(binary))
+            self.assertEqual((output.data, output.truncated), (b"12345", True))
+            binary.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
+            with patch.object(probe, "TIMEOUT_SECONDS", 0.1), self.assertRaises(TimeoutError):
+                probe.run_codex_listing(self.project / "slow", str(binary))
 
 
 class OpencodeDiscoveryProbeTests(Roots):

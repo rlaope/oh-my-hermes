@@ -1,9 +1,12 @@
-"""Local process boundary for the opt-in opencode repo skill listing."""
+"""Local process boundary for the opt-in opencode and Codex repo skill listings."""
 
 from __future__ import annotations
 
 from io import BufferedReader
+import json
 import os
+import selectors
+import time
 from pathlib import Path
 import signal
 import subprocess
@@ -44,33 +47,95 @@ def _environment(home: Path) -> dict[str, str]:
 
 def run_listing(project: Path, executable: str) -> tuple[int, BoundedDiagnosticCapture]:
     """Run only the fixed listing in a disposable project, with no unconfined fallback."""
+    return _run(project, executable, mode="opencode")
+
+
+def run_codex_version(project: Path, executable: str) -> tuple[int, BoundedDiagnosticCapture]:
+    return _run(project, executable, mode="codex_version")
+
+
+def run_codex_listing(project: Path, executable: str) -> tuple[int, BoundedDiagnosticCapture]:
+    return _run(project, executable, mode="codex_listing")
+
+
+def _codex_exchange(process: subprocess.Popen[bytes], project: Path, deadline: float) -> bytes:
+    """Keep stdin open through both replies. Share one byte and time budget with EOF draining."""
+    assert process.stdin is not None and process.stdout is not None
+    initialize = {"id": 1, "method": "initialize", "params": {
+        "clientInfo": {"name": "omh", "version": "1"},
+        "capabilities": {"optOutNotificationMethods": ["remoteControl/status/changed"]},
+    }}
+    listing = {"id": 2, "method": "skills/list", "params": {"cwds": [str(project)], "forceReload": True}}
+    output = bytearray()
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        for messages in ((initialize,), ({"method": "initialized"}, listing)):
+            request = b"".join(json.dumps(message).encode() + b"\n" for message in messages)
+            # A small fixed request must fit atomically. Never block on an unresponsive reader.
+            os.set_blocking(process.stdin.fileno(), False)
+            if os.write(process.stdin.fileno(), request) != len(request):
+                raise OSError("incomplete Codex request")
+            start = len(output)
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or not selector.select(left):
+                    raise TimeoutError
+                chunk = os.read(process.stdout.fileno(), min(65536, OUTPUT_LIMIT + 1 - len(output)))
+                output.extend(chunk)
+                if not chunk or len(output) > OUTPUT_LIMIT:
+                    return bytes(output)
+                if b"\n" in chunk:
+                    break
+            if output.find(b"\n", start) != len(output) - 1:
+                raise OSError("unexpected Codex frame")
+    return bytes(output)
+
+
+def _run(project: Path, executable: str, *, mode: str) -> tuple[int, BoundedDiagnosticCapture]:
+    arguments = {
+        "opencode": ("debug", "skill"),
+        "codex_version": ("--version",),
+        "codex_listing": ("app-server", "--listen", "stdio://"),
+    }[mode]
     environment = _environment(project / "home")
+    if mode != "opencode":
+        environment["CODEX_HOME"] = str(project / "home/.codex")
+        Path(environment["CODEX_HOME"]).mkdir()
     fence = prepare_diagnostic_analyzer_fence(project, executable, environment)
-    command = fence.command((executable, "debug", "skill"))
+    command = fence.command((executable, *arguments))
     if command is None or fence.allow_network:
         raise ProbeUnavailable
     process, owner = start_owned_process(
         command,
         cwd=project,
         env=fence.command_environment(environment),
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE if mode == "codex_listing" else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
+    prefix = b""
+    deadline = time.monotonic() + TIMEOUT_SECONDS
     drainer = None
     try:
         if not isinstance(process.stdout, BufferedReader):
-            raise OSError("opencode listing pipe unavailable")
-        reader = DiagnosticPipeDrainer(process.stdout, max_bytes=OUTPUT_LIMIT, name="opencode-skill-list")
+            raise OSError("host listing pipe unavailable")
+        if mode == "codex_listing":
+            prefix = _codex_exchange(process, project, deadline)
+            process.stdin.close()
+        reader = DiagnosticPipeDrainer(process.stdout, max_bytes=max(0, OUTPUT_LIMIT - len(prefix)), name=mode)
         reader.start()
         drainer = reader
         try:
-            status = process.wait(timeout=TIMEOUT_SECONDS)
+            status = process.wait(timeout=max(0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired as exc:
             raise TimeoutError from exc
     finally:
         clean = owner.terminate(signal.SIGTERM)
+        if process.stdin is not None:
+            process.stdin.close()
+        if drainer is None and process.stdout is not None:
+            process.stdout.close()
         output = drainer.finish(1) if drainer is not None else None
     if not clean or output is None:
-        raise OSError("opencode process cleanup failed")
-    return status, output
+        raise OSError("host process cleanup failed")
+    return status, BoundedDiagnosticCapture(prefix[:OUTPUT_LIMIT] + output.data, output.truncated or len(prefix) > OUTPUT_LIMIT)
