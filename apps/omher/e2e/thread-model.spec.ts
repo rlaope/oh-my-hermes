@@ -121,15 +121,25 @@ test("the reasoning level is the thread's own", async ({ page }) => {
   const { first } = await seed(page);
   await openThread(page, first);
   const chat = page.getByTestId("thread-chat");
-  await chat.getByTestId("model-pill").click();
+  const pill = chat.getByTestId("model-pill");
+  const hint = "New threads can use the Bot Chat model. Reasoning starts from the profile setting, not the Bot Chat override.";
+  await expect(pill).toHaveAccessibleDescription(hint);
+  await pill.click();
+  const note = page.getByTestId("model-pop").getByText(hint, { exact: true });
+  await expect(note).toBeVisible();
+  expect(await calls("chat.set_model")).toEqual([]);
   const levels = page.getByTestId("model-pop").getByTestId("reasoning-seg").getByRole("radio");
   await expect(levels.filter({ hasText: /^high$/ })).toHaveAttribute("aria-checked", "true");
   await levels.filter({ hasText: /^low$/ }).click();
   await expect(chat.getByTestId("reasoning-label")).toHaveText("low");
+  await expect(note).toBeVisible();
   await expect.poll(() => calls("chat.set_model")).toEqual([{ bot: "kami", session: first, reasoning: "low" }]);
   await page.keyboard.press("Escape");
   await page.getByTestId("thread-back").click();
   await expect(page.getByTestId("reasoning-label")).toHaveText("high");
+  await page.getByTestId("model-pill").click();
+  await expect(page.getByTestId("reasoning-seg")).toBeVisible();
+  await expect(note).toHaveCount(0);
 });
 
 const levelsOf = (page: Page) => page.getByTestId("model-pop").getByTestId("reasoning-seg").getByRole("radio");

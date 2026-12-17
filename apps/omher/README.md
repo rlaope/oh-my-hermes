@@ -365,7 +365,9 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   last model, omher checks it against the selection made on this connection for the same profile settings.
   If it cannot confirm the selection, Hermes uses the profile defaults. Changing the main chat's model later leaves existing
   threads alone. This applies to omher threads only. Discord and Slack use Hermes' own channel settings.
-  The right end of the thread header holds the same model and reasoning control as the main chat's. A pick
+  New threads start with the profile’s reasoning setting even when Bot Chat has a different effort selected.
+  The model control at the bottom left of the composer shows the thread’s effective effort when available.
+  Open it to see the starting rule below the effort choices. An existing thread can have its own effort. A pick
   there changes that thread only (`chat.set_model` with the thread as `session`, Hermes' own `session.mutate` on
   that session): the bot's main chat, its other threads and the model a new thread starts on stay as they were. The
   list is the bot's (`models.options`); the current pick, the level its route sends and that route's levels are the

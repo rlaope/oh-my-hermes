@@ -2,9 +2,8 @@
 // providers' models and a reasoning control. Changes go to `chat.set_model` for the bot's main chat; when the bridge refuses
 // (e.g. `unsupported`) the old value stays and a one-line note says to change it in Hermes.
 // In a thread's composer (`thread`) the same control shows and changes that thread's own model and level
-// (`chat.set_model` with its `session`): a thread starts on its bot's model and keeps it until a pick here, which
-// touches no other thread and not the main chat. The model list is the bot's (`models.options`); the current pick
-// and the route's levels are the thread's own.
+// (`chat.set_model` with its `session`). A pick affects only that thread. The model list is the bot's
+// (`models.options`), while the current pick and the route's levels are the thread's own.
 // The list has a search field (focused on open; Up/Down/Enter pick, Esc closes) and one chip per vendor.
 // A bot Hermes says cannot answer (ready.ts, the chat's connect block) has a gray dot, not the green one.
 // Rows and the button name a model as people say it ("Opus 5.5", "GPT-6.1 Terra"); the id is the title. The chat may
@@ -67,6 +66,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
   const model = thread ? chat?.model || "" : chat?.model || main?.model || bot.model;
   const provider = thread ? chat?.provider || "" : chat?.provider || main?.provider || bot.provider;
   const reasoning = chat?.reasoning || main?.reasoning || "";
+  const threadDefaults = thread ? t("mp.threadDefaults") : undefined;
   const decision = chat?.modelDecision;
   const decisionNote = decision && [
     t(decisionKeys[decision.status][1], { model: modelName(decision.target_model) }),
@@ -255,6 +255,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
         disabled={pending}
         aria-haspopup="dialog"
         aria-expanded={open}
+        aria-description={decisionNote ? undefined : threadDefaults}
         title={decisionNote || t("mp.title")}
         data-testid="model-pill"
         data-chat={key}
@@ -302,7 +303,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
         anchor={hasExtAnchor ? extAnchorRef : pillRef}
         maxHeight={540}
         initialFocus={empty ? undefined : searchRef}
-        className="mp-pop"
+        className={thread ? "mp-pop mp-thread" : "mp-pop"}
       >
         <div data-testid="model-pop" aria-busy={busy} data-empty={empty || undefined}>
           {!empty && (
@@ -435,6 +436,7 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
                 disabled={offline}
                 testId="reasoning-seg"
               />
+              {threadDefaults && <div className="mp-note">{threadDefaults}</div>}
             </>
           )}
           {decisionNote && (

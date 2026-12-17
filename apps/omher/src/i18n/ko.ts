@@ -1768,6 +1768,7 @@ export const ko: Record<Key, string> = {
   "mp.inHermes": "지금은 Hermes에서 바꿔 주세요",
   "mp.appliesChat": "이 채팅에 적용 · {link}",
   "mp.appliesNext": "이 채팅의 다음 턴부터 적용, 지금 턴은 그대로 · {link}",
+  "mp.threadDefaults": "새 스레드는 Bot Chat의 모델을 이어받을 수 있어요. 초기 추론 강도는 Bot Chat에서 변경한 값이 아니라 프로필 설정을 따라요.",
   "mp.appliesThread": "이 스레드에만 적용 · {link}",
   "mp.appliesThreadNext": "이 스레드의 다음 턴부터 적용, 지금 턴은 그대로 · {link}",
   "mp.botSettings": "봇 설정",
