@@ -286,14 +286,22 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
                         <div className="kb-card-foot">
                           {card.kind === "room" ? (
                             <>
-                              {/* a working room spins the same LiveRing as a bot's face in the sidebar, around its member stack */}
-                              <LiveRing on={card.status === "running"} size={15} gap={2} testId="kb-room-ring" seed={card.roomId}>
+                              {card.members.length > 0 && (
                                 <span className="kb-avatars" data-testid="kb-card-avatars" aria-hidden="true">
-                                  {card.members.slice(0, ROOM_CARD_AVATARS).map((m, idx) => (
-                                    <Avatar key={`${m}-${idx}`} bot={resolveRoomBot(m, s.bots)} size={15} />
-                                  ))}
+                                  {card.members.slice(0, ROOM_CARD_AVATARS).map((m, idx) => {
+                                    const bot = resolveRoomBot(m, s.bots);
+                                    const key = `${m}-${idx}`;
+                                    // LiveRing reserves one square. Keep the other faces in the stack's layout.
+                                    return idx === 0 && card.status === "running" ? (
+                                      <LiveRing key={key} on size={15} gap={2} testId="kb-room-ring" seed={card.roomId}>
+                                        <Avatar bot={bot} size={15} />
+                                      </LiveRing>
+                                    ) : (
+                                      <Avatar key={key} bot={bot} size={15} />
+                                    );
+                                  })}
                                 </span>
-                              </LiveRing>
+                              )}
                               {card.members.length > ROOM_CARD_AVATARS && (
                                 <span className="kb-av-more">+{card.members.length - ROOM_CARD_AVATARS}</span>
                               )}
