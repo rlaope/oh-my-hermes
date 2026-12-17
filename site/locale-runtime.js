@@ -2,18 +2,27 @@
 (function () {
   "use strict";
   var paths = ["/", "/guide/", "/desktop/", "/features/", "/faq/", "/docs/memory/", "/docs/skill-router/", "/docs/plugin/", "/docs/tui/", "/docs/dag-ulw/"];
-  function normalize(value) {
+  var core = ["en", "ko", "ja", "zh"];
+  var faq = core.concat(["de", "es", "fr", "it", "pt-br", "ru"]);
+  function normalize(value, page) {
     value = String(value || "").toLowerCase();
     if (value === "zh-hans") value = "zh";
-    return ["en", "ko", "ja", "zh"].indexOf(value) < 0 ? null : value;
+    var supported = page === "/faq/" ? faq : core;
+    if (supported.indexOf(value) >= 0) return value;
+    if (page !== "/faq/" || !/^[a-z]{2}(-[a-z]{2})?$/.test(value)) return null;
+    var language = value.split("-")[0];
+    if (language === "pt") return "pt-br";
+    if (language === "zh" && value !== "zh-cn" && value !== "zh-sg") return null;
+    return faq.indexOf(language) < 0 ? null : language;
   }
   function resolve(href) {
     var url = new URL(href);
-    var prefix = /^\/(ko|ja|zh)(?=\/)/.exec(url.pathname);
+    var prefix = /^\/([^/]+)(?=\/)/.exec(url.pathname);
+    if (prefix && faq.indexOf(prefix[1]) < 0) prefix = null;
     var lang = prefix ? prefix[1] : "en";
     var page = prefix ? url.pathname.slice(prefix[0].length) : url.pathname;
-    var supported = paths.indexOf(page) >= 0;
-    var explicit = normalize(url.searchParams.get("lang"));
+    var supported = paths.indexOf(page) >= 0 && (page === "/faq/" || core.indexOf(lang) >= 0);
+    var explicit = normalize(url.searchParams.get("lang"), page);
     var destination = null;
     if (supported && explicit) {
       url.pathname = (explicit === "en" ? "" : "/" + explicit) + page;

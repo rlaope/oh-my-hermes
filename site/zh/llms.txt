@@ -6,9 +6,8 @@ OMH 是独立、非官方项目，不替代或修改 Hermes。本资料覆盖已
 
 ## 安装
 
-OMH (macOS, Linux): `curl -fsSL https://omher.app/install | sh`, then `omh setup`.
-OMH (Windows PowerShell): `irm https://omher.app/install.ps1 | iex`, then `omh setup`.
-omher desktop app (macOS, Linux): `curl -fsSL https://omher.app/omher | sh`; Windows: `irm https://omher.app/omher.ps1 | iex`.
+安装 OMH 时，在 macOS 或 Linux 上运行 `curl -fsSL https://omher.app/install | sh`，在 Windows PowerShell 中运行 `irm https://omher.app/install.ps1 | iex`，然后执行 `omh setup`。如果想一次安装 Hermes Agent、OMH 和桌面应用，请在 macOS 或 Linux 上运行 `curl -fsSL https://omher.app/omher | sh`，在 Windows 上运行 `irm https://omher.app/omher.ps1 | iex`。详见入门指南。
+<https://omher.app/zh/faq/#install>
 
 ## 简体中文页面
 

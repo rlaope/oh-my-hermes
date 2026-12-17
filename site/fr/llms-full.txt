@@ -1,0 +1,135 @@
+# Texte intégral en français
+
+> Oh My Hermes (OMH) est une extension open source indépendante pour Hermes Agent, développé par Nous Research. Décrivez votre objectif dans la conversation. OMH aide Hermes à choisir les compétences adaptées, à répartir le travail et à vérifier les résultats. L’application de bureau omher vous permet de dialoguer avec vos bots Hermes sous macOS, Windows et Linux.
+
+Cette FAQ présente les réponses aux questions fréquentes sur Oh My Hermes en français. Les guides complémentaires sont disponibles en anglais.
+
+---
+
+# FAQ d’Oh My Hermes | Installation, mises à jour et assistance
+
+URL: https://omher.app/fr/faq/
+
+# FAQ d’Oh My Hermes
+
+Retrouvez les réponses à vos questions pour démarrer avec OMH, reprendre une tâche dans l’application de bureau omher ou résoudre un problème.
+
+<https://omher.app/fr/faq/#what-is-omh>
+## Qu’apporte Oh My Hermes à Hermes Agent ?
+
+Oh My Hermes (OMH) est une extension open source pour Hermes Agent qui inclut un ensemble de compétences. Vous décrivez votre objectif dans la conversation. OMH aide Hermes à choisir les compétences adaptées (en anglais), à organiser le travail en étapes et à indiquer quels résultats ont pu être vérifiés. Hermes seul suffit pour commencer.
+
+<https://omher.app/fr/faq/#everyday-use>
+## À quoi peut servir Oh My Hermes ?
+
+Vous pouvez extraire les décisions prises en réunion à partir de vos notes, comparer des sources pour un rapport ou préparer un lancement. Précisez à Hermes le résultat attendu et le public visé. Ces exemples (en anglais) montrent comment passer d’une conversation à un brouillon, un comparatif ou une liste de contrôle.
+
+<https://omher.app/fr/faq/#official>
+## OMH est-il un produit officiel d’Hermes Agent ?
+
+Non. Nous Research développe Hermes Agent. Oh My Hermes est un projet indépendant qui utilise le système d’extensions d’Hermes. Vous conservez votre installation et OMH laisse le code source d’Hermes intact. La fiche sur Hermes Marketplace décrit les outils de l’extension et les données qu’ils enregistrent sur votre ordinateur.
+
+<https://omher.app/fr/faq/#what-is-omher>
+## Faut-il installer l’application de bureau omher pour utiliser OMH ?
+
+Non. Vous pouvez utiliser OMH dans votre conversation habituelle avec Hermes. Dans l’application de bureau omher (en anglais), chaque profil Hermes apparaît sous la forme d’un bot avec sa propre conversation principale et des fils distincts par tâche. Vous pouvez aussi consulter l’activité sur Slack, Discord et Telegram, ainsi que celle des sessions planifiées.
+
+<https://omher.app/fr/faq/#other-projects>
+## Quel dépôt oh-my-hermes dois-je utiliser ?
+
+Cette FAQ concerne rlaope/oh-my-hermes, le projet à l’origine du site omher.app, de la commande omh et de l’application de bureau omher. Plusieurs projets indépendants portent le même nom. Avant de suivre un guide d’installation, vérifiez le propriétaire du dépôt et comparez les liens de téléchargement à ceux des versions publiées par ce projet.
+
+<https://omher.app/fr/faq/#no-code>
+## Faut-il savoir programmer ?
+
+Non. Une fois la configuration terminée, décrivez la tâche avec vos propres mots. Vous pouvez par exemple coller un brouillon et demander à Hermes de le rendre plus clair pour un nouveau client. Relisez les modifications proposées avant de partager le résultat. Consultez le guide de démarrage (en anglais).
+
+<https://omher.app/fr/faq/#first-task>
+## Quelle première tâche puis-je confier à Hermes ?
+
+Commencez par une tâche simple dont vous pouvez vérifier le résultat dans la conversation. Collez quelques notes et demandez à Hermes « Prépare une liste de contrôle pour le lancement à partir de ces notes. Signale les décisions à prendre et demande mon accord avant tout envoi. » Relisez la liste et les questions en suspens avant de passer à l’action. Le guide de démarrage (en anglais) explique la configuration.
+
+<https://omher.app/fr/faq/#install>
+## Comment installer OMH et omher ?
+
+Pour installer OMH, exécutez curl -fsSL https://omher.app/install | sh sous macOS ou Linux, ou irm https://omher.app/install.ps1 | iex dans Windows PowerShell. Lancez ensuite omh setup. Pour installer ensemble Hermes Agent, OMH et l’application de bureau, utilisez curl -fsSL https://omher.app/omher | sh sous macOS ou Linux, ou irm https://omher.app/omher.ps1 | iex sous Windows. Consultez le guide de démarrage (en anglais) pour la suite.
+
+<https://omher.app/fr/faq/#existing-hermes>
+## Puis-je conserver mon installation actuelle d’Hermes ?
+
+Oui. Si vous utilisez déjà Hermes Agent, vous pouvez ajouter OMH à votre installation. Choisissez le programme d’installation d’OMH, exécutez omh setup pour votre profil habituel, puis rouvrez Hermes. Vous pouvez poursuivre la conversation sans installer l’application de bureau. Consultez le guide de l’extension (en anglais).
+
+<https://omher.app/fr/faq/#platforms>
+## Quels systèmes d’exploitation sont compatibles avec OMH et omher ?
+
+OMH fonctionne sous macOS, Linux et Windows en mode natif. Sous Windows, lancez le programme d’installation avec Windows PowerShell 5.1 ou une version ultérieure. L’application de bureau omher (en anglais) est disponible pour macOS 11 et versions ultérieures, Windows 10 et 11 sur x64 et Linux sur x86_64. L’AppImage Linux nécessite WebKitGTK 4.1 et FUSE 2.
+
+<https://omher.app/fr/faq/#setup-check>
+## Pourquoi l’extension n’apparaît-elle pas après l’installation ?
+
+Vérifiez que vous avez configuré OMH pour le profil Hermes que vous utilisez dans la conversation. Exécutez omh doctor dans ce profil et suivez ses recommandations. Si l’extension n’est pas enregistrée, lancez omh setup et rechargez Hermes. L’activation seule ne permet pas de savoir si une fonctionnalité précise a été utilisée. Consultez les vérifications de l’extension (en anglais).
+
+<https://omher.app/fr/faq/#update-stale>
+## Pourquoi la mise à jour semble-t-elle sans effet ?
+
+Une session de terminal ouverte ou une passerelle Hermes partagée peut conserver en mémoire l’ancienne version de l’extension. Vérifiez les versions publiées pour votre canal d’installation et lancez omh update. Terminez les tâches en cours avant de relancer l’interface du terminal. Vérifiez séparément si vous devez redémarrer la passerelle, car cela peut interrompre d’autres bots.
+
+<https://omher.app/fr/faq/#models>
+## Comment OMH choisit-il un modèle pour une tâche ?
+
+OMH utilise les modèles que vous confirmez lors de la configuration. Chaque type de tâche a sa liste de modèles par ordre de priorité et son réglage de l’effort de raisonnement. Une recherche rapide et une analyse complexe peuvent donc utiliser des modèles différents. Hermes gère l’accès aux fournisseurs. Découvrez comment les modèles sont sélectionnés (en anglais).
+
+<https://omher.app/fr/faq/#local-models>
+## Puis-je utiliser un modèle qui tourne sur mon ordinateur ?
+
+Oui. Des outils comme Ollama ou LM Studio permettent de connecter Hermes à un modèle local. Commencez par une courte requête pour vérifier que tout fonctionne. Si toutes les données doivent rester sur votre ordinateur, vérifiez aussi quels outils externes vous activez. Consultez le guide des modèles locaux.
+
+<https://omher.app/fr/faq/#license>
+## OMH est-il gratuit ? Qui facture l’utilisation des modèles ?
+
+OMH et l’application de bureau omher sont utilisables gratuitement sous licence MIT. La mascotte Kami et les logos du projet relèvent de conditions distinctes. Un fournisseur de modèles connecté à Hermes peut vous facturer les requêtes. Pour connaître le coût, consultez ses tarifs et vos relevés de consommation.
+
+<https://omher.app/fr/faq/#model-usage>
+## Pourquoi mon relevé mentionne-t-il un modèle que je n’ai pas choisi ?
+
+Hermes peut utiliser d’autres modèles pour condenser le contexte ou effectuer des vérifications en arrière-plan. OMH v5.0.7 peut les afficher aux côtés du modèle principal. La présence d’un modèle dans la liste ne précise pas le nombre de jetons facturés. Comparez les totaux de la session aux relevés du fournisseur. La documentation de la version de développement explique comment les récapitulatifs récents distinguent les rôles des modèles.
+
+<https://omher.app/fr/faq/#choose-skills>
+## Dois-je choisir une compétence pour chaque tâche ?
+
+Non. Décrivez le résultat souhaité et Hermes pourra s’appuyer sur OMH pour trouver une compétence adaptée. Une compétence regroupe des instructions pour un type de tâche précis. Si vous savez déjà laquelle utiliser, indiquez son nom dans votre demande. Découvrez comment les compétences sont sélectionnées (en anglais).
+
+<https://omher.app/fr/faq/#resume-work>
+## Comment reprendre dans l’application une tâche commencée dans le terminal ?
+
+Ouvrez le même profil Hermes dans omher et demandez « Reprends ce que je faisais dans le terminal. » Hermes peut retrouver les derniers plans et points de reprise locaux. Les canaux partagés et les tâches planifiées restent séparés. OMH v5.0.7 peut omettre certaines sessions enregistrées comme locales. Vérifiez les profils et les versions des deux côtés, puis consultez les règles de reprise.
+
+<https://omher.app/fr/faq/#check-results>
+## Comment savoir si ma tâche est terminée ?
+
+Demandez à Hermes de vous montrer le résultat et de préciser ce qu’il a vérifié. Pour un rapport, ouvrez le document et consultez ses sources. Pour une modification du code, demandez quels tests ont été exécutés et lesquels ont réussi. Un plan peut encore contenir des tâches à réaliser. Découvrez comment suivre l’avancement des tâches (en anglais).
+
+<https://omher.app/fr/faq/#restart-check>
+## Dois-je relancer une tâche après le redémarrage de la passerelle ?
+
+Vérifiez d’abord le résultat à destination. Si Hermes envoyait un message, par exemple, comparez le fil de discussion du destinataire à l’historique de la tâche. La restauration de la session ne confirme pas la livraison. En cas de doute, demandez à Hermes de vérifier sans refaire l’envoi. Consultez le guide de reprise après redémarrage de la passerelle (en anglais).
+
+<https://omher.app/fr/faq/#omher-privacy>
+## Où vont mes conversations et mes clés API quand j’utilise omher ?
+
+Sur votre ordinateur, l’application de bureau omher utilise un pont local pour communiquer avec la passerelle Hermes. Les bots distants utilisent votre connexion SSH. Hermes conserve les identifiants des fournisseurs et envoie les requêtes aux modèles selon vos paramètres. L’application peut modifier les noms et les photos de profil. Les mises à jour et les intégrations utilisent des connexions distinctes. Avant de partager des données sensibles, consultez les règles d’accès et de confidentialité (en anglais).
+
+<https://omher.app/fr/faq/#diagnostics>
+## Que peut vérifier OMH tout seul ?
+
+Exécutez omh doctor pour vérifier l’installation et l’état de l’extension. Un diagnostic sans erreur ne garantit pas qu’une tâche donnée est terminée. Sur la branche de développement, les responsables de l’installation peuvent aussi lancer un autodiagnostic en environnement isolé avec des données d’exemple et examiner, s’ils le souhaitent, les signes d’anomalies sur leur machine. Ce contrôle supplémentaire est absent d’OMH v5.0.7.
+
+<https://omher.app/fr/faq/#safe-report>
+## Que faut-il retirer d’un rapport de diagnostic ?
+
+Ne partagez que les lignes utiles de la sortie de omh doctor. Supprimez les clés API, les jetons, les chemins personnels, les messages privés et les données sans rapport avec le problème. Dans le chemin du fichier de configuration, masquez par exemple votre nom comme dans /Users/[name]/.hermes/config.yaml. Précisez votre système d’exploitation, votre version de Python et les étapes pour reproduire le problème. Consultez la liste de vérification avant signalement.
+
+<https://omher.app/fr/faq/#help>
+## Où poser une question ou signaler un bug ?
+
+Posez vos questions et partagez vos premières idées sur le Discord de la communauté. Pour un bug reproductible, une demande de fonctionnalité ou une erreur dans la documentation, choisissez le formulaire GitHub adapté. Retirez les secrets et les chemins personnels avant de joindre un diagnostic. Pour une faille de sécurité, suivez la procédure de signalement confidentiel.

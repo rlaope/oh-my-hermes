@@ -119,7 +119,7 @@ class SiteGeoTests(unittest.TestCase):
     def test_full_text_pairs_each_answer_with_its_localized_source(self) -> None:
         # The locale builder uses the same parser on translated FAQ HTML.
         # Source fragments are citations, never extra sitemap page records.
-        for prefix in ("", "ko/", "ja/", "zh/"):
+        for prefix in ("", *(lang + "/" for lang in self.mod.TRANSLATIONS)):
             with self.subTest(prefix=prefix):
                 canonical = f"{ORIGIN}/{prefix}faq/"
                 page = self.mod._Page()
@@ -190,7 +190,7 @@ class SiteGeoTests(unittest.TestCase):
             self.assertNotRegex(sitemap, r"<lastmod>(?!\d{4}-\d{2}-\d{2}</lastmod>)")
             for url in urls:
                 locale = self.mod.locale_for(self.mod.url_path(url))
-                home = f"{ORIGIN}/{locale}/" if locale else f"{ORIGIN}/"
+                home = f"{ORIGIN}/{locale}/" if locale and locale not in self.mod.FAQ_ONLY else f"{ORIGIN}/"
                 page = self.mod.parse(self.mod.local(site, url))
                 crumbs = [json.loads(b) for b in page.jsonld]
                 lists = [c for c in crumbs if c.get("@type") == "BreadcrumbList"]

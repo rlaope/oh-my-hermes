@@ -1177,7 +1177,9 @@ def normalize_links(source, path, locale, fallback):
                     if page_path in paths_for(locale):
                         value = urlunsplit(('', '', localized_path(locale, page_path), parts.query, parts.fragment))
                     elif page_path.endswith('/') and not any(page_path.startswith('/' + lang + '/') for lang in TRANSLATIONS):
-                        attrs.update({'lang': 'en', 'hreflang': 'en'})
+                        attrs['hreflang'] = 'en'
+                        if path != '/faq/':
+                            attrs = {'lang': 'en', **attrs}
                         # Visible hint, not a title-only inaccessible fallback.
                         if 'brand' not in n.attrs.get('class', '').split():
                             hint = 'EN' if locale in FAQ_ONLY and any(a.tag == 'header' for a in ancestors(n)) else fallback
@@ -1388,7 +1390,17 @@ def render_all(root=ROOT, site=None):
     import render_site_geo as geo
     for locale, catalog in catalogs.items():
         info = catalog['llms']
-        parts = ['# ' + info['title'], '', '> ' + info['definition'], '', info['notice'], '', '## ' + info['install_heading'], '', *geo.INSTALL, '', '## ' + info['pages_heading'], '']
+        parts = ['# ' + info['title'], '', '> ' + info['definition'], '', info['notice']]
+        install = next((row for row in catalog['pages']['/faq/']['faq'] if row['id'] == 'install'), None)
+        if install:
+            answer = Document(install['answer_html'])
+            # Keep shell commands distinct from suffixes in the surrounding language.
+            snippet = Document(edits(answer.source, [
+                (n.start, n.end, '`' + answer.contents(n) + '`') for n in answer.select('code')
+            ]))
+            parts += ['', '## ' + info['install_heading'], '', snippet.text(snippet.one('p')),
+                      f'<{ORIGIN}/{locale}/faq/#install>']
+        parts += ['', '## ' + info['pages_heading'], '']
         full = ['# ' + info['full_heading'], '', '> ' + info['definition'], '', info['notice']]
         for path in paths_for(locale):
             rel = locale + '/' + english_rel(path)

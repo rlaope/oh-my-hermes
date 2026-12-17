@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "5f9b348bf6b9cbd07824da707d5e119c26be3ea2",
+  "source_commit": "27cde66e52c16daa700d7144ef8714b6ec304f06",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -974,7 +974,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "3d22e3d7d5af1f86586000bb2abeca7d0ef7d9e46a52b301c08db52fdc9af16f"
+        "site/faq/index.html": "483b806dc5301122cc0858a194cc80a1e899033731e8b1a8b17a67936bc989b3"
       },
       "metadata": {
         "title": "Oh My Hermes よくある質問｜インストール、更新、作業の再開",
@@ -988,6 +988,11 @@
           "id": "what-is-omh",
           "question": "Oh My Hermes（OMH）を導入すると何ができますか？",
           "answer_html": "<p>Oh My Hermes（OMH）は、Hermes Agent 用のオープンソースプラグインとスキル集です。チャットで目的を伝えると、OMH は Hermes が<a href=\"/docs/skill-router/\">適切なスキルを選び</a>、作業を手順に分けるのを支援します。どの結果に検証の裏付けがあるかも確認できます。ほかのツールと連携せずに、Hermes だけで始められます。</p>"
+        },
+        {
+          "id": "everyday-use",
+          "question": "Oh My Hermes で何ができますか？",
+          "answer_html": "<p>会議のメモから決定事項を抜き出したり、レポートの資料を比較したり、新製品の発売計画を立てたりできます。何を作りたいか、誰が読むのかを Hermes に伝えてください。<a href=\"/use-cases/\">活用例</a>では、対話を通じて下書きや比較表、チェックリストを作る流れを紹介しています。</p>"
         },
         {
           "id": "official",
@@ -1005,6 +1010,11 @@
           "answer_html": "<p>この FAQ の対象は、omher.app、<code>omh</code> コマンド、デスクトップアプリの omher を提供する <a href=\"https://github.com/rlaope/oh-my-hermes\">rlaope/oh-my-hermes</a> です。同じ名前の別プロジェクトがあります。インストール手順を試す前にリポジトリの所有者を確認し、ダウンロード先をこのプロジェクトの<a href=\"https://github.com/rlaope/oh-my-hermes/releases\">リリース一覧</a>と照合してください。</p>"
         },
         {
+          "id": "no-code",
+          "question": "プログラミングの知識は必要ですか？",
+          "answer_html": "<p>いいえ。初期設定が済んだら、普段の言葉で頼めます。例えば、下書きを貼り付けて「初めて読むお客様にも分かりやすく書き直して」と Hermes に頼んでみてください。共有する前に修正内容を確認しましょう。詳しくは<a href=\"/guide/\">スタートガイド</a>をご覧ください。</p>"
+        },
+        {
           "id": "first-task",
           "question": "最初に Hermes に何を頼めばよいですか？",
           "answer_html": "<p>まずはチャットで結果を確認できる小さな作業がおすすめです。メモを貼り付けて「このメモをリリース準備のチェックリストにして。未決定の項目に印を付けて、何かを送る前には必ず私に確認して」と頼んでみましょう。内容と未決事項を確認してから実行を依頼します。設定手順は<a href=\"/guide/\">スタートガイド</a>をご覧ください。</p>"
@@ -1013,6 +1023,11 @@
           "id": "install",
           "question": "OMH と omher はどうやってインストールしますか？",
           "answer_html": "<p>OMH を導入するには、macOS と Linux では <code>curl -fsSL https://omher.app/install | sh</code>、Windows PowerShell では <code>irm https://omher.app/install.ps1 | iex</code> を実行し、続いて <code>omh setup</code> を実行します。Hermes Agent、OMH、デスクトップアプリをまとめて導入する場合は、macOS と Linux では <code>curl -fsSL https://omher.app/omher | sh</code>、Windows では <code>irm https://omher.app/omher.ps1 | iex</code> を使います。詳しくは<a href=\"/guide/\">スタートガイド</a>をご覧ください。</p>"
+        },
+        {
+          "id": "existing-hermes",
+          "question": "今使っている Hermes をそのまま利用できますか？",
+          "answer_html": "<p>はい。すでにお使いの Hermes Agent に OMH を追加できます。OMH 用のインストーラーを選び、普段のプロファイルで <code>omh setup</code> を実行してから Hermes を開き直してください。デスクトップアプリを入れずに、そのままチャットを続けられます。詳しくは<a href=\"/docs/plugin/\">プラグインガイド</a>をご覧ください。</p>"
         },
         {
           "id": "platforms",
@@ -1035,6 +1050,11 @@
           "answer_html": "<p>OMH はセットアップ時に確認したモデルを使います。作業の種類ごとに、モデルを試す順序と推論の強度を設定できます。たとえば、簡単な調べものと複雑なレビューに異なるモデルを割り当てられます。プロバイダーへの接続は Hermes が管理します。詳しくは<a href=\"/docs/model-routing/\">モデルの選択方法</a>をご覧ください。</p>"
         },
         {
+          "id": "local-models",
+          "question": "自分のパソコンで動かしているモデルも使えますか？",
+          "answer_html": "<p>はい。Ollama や LM Studio などを使って、ローカルモデルを Hermes に接続できます。まず短い依頼で動作を確認してください。データをパソコンの外に出せない場合は、有効になっている外部ツールも確認しましょう。詳しくは<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/LOCAL-MODELS.md\">ローカルモデルガイド</a>をご覧ください。</p>"
+        },
+        {
           "id": "license",
           "question": "OMH は無料ですか？ モデルの利用料は誰に支払いますか？",
           "answer_html": "<p>OMH とデスクトップアプリの omher は <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/LICENSE\">MIT ライセンス</a>のもとで無料で利用できます。マスコットの Kami とプロジェクトのロゴは別扱いのブランド資産です。Hermes から接続するモデルプロバイダーによっては、リクエストに料金がかかります。料金表と利用明細は契約先でご確認ください。</p>"
@@ -1045,9 +1065,19 @@
           "answer_html": "<p>Hermes は会話の圧縮やバックグラウンドでのレビューに別のモデルを使うことがあります。OMH v5.0.7 では、これらのモデルがメインのモデルと同じ一覧に並ぶ場合があります。名前だけでは課金対象のトークン数は分からないので、セッションの合計とプロバイダーの明細を照合してください。新しい集計での役割の区分は<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">開発版の資料</a>で確認できます。</p>"
         },
         {
+          "id": "choose-skills",
+          "question": "依頼するたびにスキルを選ぶ必要がありますか？",
+          "answer_html": "<p>いいえ。スキルとは、特定の作業の進め方をまとめた手順書です。欲しい結果を伝えれば、Hermes が OMH を使って適したスキルを探せます。使いたいスキルが決まっている場合は、依頼の中で名前を指定してください。詳しくは<a href=\"/docs/skill-router/\">スキルの選び方</a>をご覧ください。</p>"
+        },
+        {
           "id": "resume-work",
           "question": "ターミナルの作業をデスクトップで再開するにはどうすればよいですか？",
           "answer_html": "<p>omher で同じ Hermes プロファイルを開き、「ターミナルで進めていた作業を続けて」と頼んでください。Hermes は最近のローカル作業の計画やチェックポイントを探します。共有チャンネルと定期実行ジョブは対象外です。OMH v5.0.7 ではローカルとして記録されたセッションを見つけられないことがあります。両方のプロファイルとバージョンを確認し、<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md#picking-work-up-on-another-surface\">引き継ぎの条件</a>をご覧ください。</p>"
+        },
+        {
+          "id": "check-results",
+          "question": "頼んだ作業が終わったか、どう確認できますか？",
+          "answer_html": "<p>成果物を見せて、何を確認したか説明するよう Hermes に頼んでください。レポートなら文書を開いて出典をたどり、コードの変更なら実行したテストと合格した項目を聞きましょう。計画には、まだ終わっていない作業も含まれます。<a href=\"/docs/dag-ulw/\">進捗の確認方法</a>もご覧ください。</p>"
         },
         {
           "id": "restart-check",
