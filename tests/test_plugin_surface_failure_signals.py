@@ -161,7 +161,13 @@ class FailureSignalsTests(unittest.TestCase):
         parent = ModuleType("omh_desktop_bundle")
         parent.runtime_paths = SimpleNamespace(default_omh_home=Mock(side_effect=RuntimeError("PRIVATE_FAILURE_DETAIL")))
         with TemporaryDirectory() as tmp:
-            with patch.object(plugin_api, "load_reader"), patch_module_stubs({"omh_desktop_bundle": parent}):
+            home = Path(tmp) / "hermes"
+            with (
+                patch.object(plugin_api, "load_reader"),
+                patch.object(plugin_api, "resolve_hermes_home", return_value=home),
+                patch_module_stubs({"omh_desktop_bundle": parent}),
+            ):
                 with self.assertLogs(plugin_api.__name__, level="DEBUG") as captured:
-                    self.assertIsNone(plugin_api._resolve_profile_omh_home(Path(tmp)/"hermes", Path(tmp)/"bundle"))
+                    self.assertIsNone(plugin_api._resolve_profile_omh_home(home, Path(tmp) / "bundle"))
+                parent.runtime_paths.default_omh_home.assert_called_once_with()
         self.assert_private_details_absent(captured)

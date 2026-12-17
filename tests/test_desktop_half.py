@@ -3605,6 +3605,15 @@ globalThis.__omh.query = { data: { error: 'unknown run', schema_version: 'omh_de
 report.main.backendError = (await mainOf()).report
 globalThis.__omh.query = { data: cases.detail, error: null, dataUpdatedAt: 1000 }
 report.main.noNode = (await mainOf()).report
+// The aggregate waiting count also carries ready and held steps. Only
+// a complete response can split that count into their precise states.
+const mixed = { ...cases.detail, nodes: cases.detail.nodes.map(n =>
+  n.id === 'b' ? { ...n, state: 'ready' } : n.id === 'v' ? { ...n, state: 'held' } : n) }
+globalThis.__omh.query.data = mixed
+report.main.pendingLabels = (await mainOf()).report.meta
+globalThis.__omh.query.data = { ...mixed, truncated: true }
+report.main.partialLabels = (await mainOf()).report.meta
+globalThis.__omh.query.data = cases.detail
 for (const id of cases.nodeIds) {
   mod.setPagePick({ ...cases.pick, node: id })
   const drawn = await mainOf()
@@ -3615,12 +3624,12 @@ for (const id of cases.nodeIds) {
     classed(drawn.tree, 'omh-pane-page-link').filter(node => typeof node.props.onClick === 'function').forEach(press)
     report.opened = [...external]
     globalThis.__omh.sessions = []
-    classed(drawn.tree, 'omh-pane-page-act').forEach(press)
+    classed(classed(drawn.tree, 'omh-pane-page-node')[0], 'omh-pane-page-act').forEach(press)
     await flush()
     report.childOpened = { sessions: [...globalThis.__omh.sessions], notified: [...globalThis.__omh.notified] }
     // An open the host refuses is said, not dropped.
     globalThis.__omh.refuseOpen = true
-    classed(drawn.tree, 'omh-pane-page-act').forEach(press)
+    classed(classed(drawn.tree, 'omh-pane-page-node')[0], 'omh-pane-page-act').forEach(press)
     await flush()
     globalThis.__omh.refuseOpen = false
     report.childRefused = [...globalThis.__omh.notified]
@@ -3635,6 +3644,20 @@ for (const id of cases.nodeIds) {
     }
     report.afterEnter = !!(await key('Enter'))
     report.afterEscape = await key('Escape')
+    // Header shortcuts keep focus on the shortcut. Dependency jumps keep
+    // focus in the inspector when the previous step's controls unmount.
+    mod.setPagePick({ ...cases.pick, node: id })
+    const jumpTree = (await mainOf()).tree
+    const sheet = { scrollTop: 350, focus() { report.focusKept = true } }
+    classed(classed(jumpTree, 'omh-pane-relations')[0], 'omh-pane-dv-links')[0].props.onClickCapture({
+      target: { closest: selector => selector === 'button' },
+      currentTarget: { closest: selector => selector === '.omh-pane-page-node' && sheet }
+    })
+    report.scrollAfterJump = sheet.scrollTop
+    classed(jumpTree, 'omh-pane-page-main')[0].props.onKeyDown({
+      key: 'Escape', stopPropagation() {}, target: { closest: selector => selector.includes('.omh-pane-change') }
+    })
+    report.afterHeaderEscape = nodeOf((await mainOf()).tree)
   }
 }
 // A picked run that is not moving is read at the floor.
@@ -3992,12 +4015,12 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual([row["run"] for row in listed["rows"] if row["current"]], ["feat"])
         self.assertEqual(model["when"], ["12m", "3h ago", "2d ago"])
 
-    def test_an_ask_lands_on_its_run_and_an_unlisted_one_on_the_first(self) -> None:
+    def test_an_ask_lands_only_on_its_own_run(self) -> None:
         picks = self._drive()["model"]["picks"]
         self.assertEqual(
             picks,
             {"default": "feat", "by_key": "stopped-one", "by_session_and_run": "old-done", "by_session": "paused-one",
-             "unlisted": "feat"},
+             "unlisted": None},
         )
         self.assertIsNone(self._drive()["model"]["none"])
 
@@ -4038,6 +4061,8 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual((main["name"], main["state"], main["goal"]), (["Run feat"], ["● running"], ["Ship the feature"]))
         self.assertEqual(main["meta"][:4], ["done 1/4", "1 parked", "2 waiting", "this session"])
         self.assertEqual(main["meta"][4:], ["Started 1/1 00:16:40"])
+        self.assertEqual(self._drive()["main"]["pendingLabels"][:4], ["done 1/4", "1 parked", "1 ready", "1 held"])
+        self.assertEqual(self._drive()["main"]["partialLabels"][:3], ["done 1/4", "1 parked", "2 waiting"])
         self.assertEqual(main["verdict"], ["Verdict", "unverified", "criteria unmet: docs", "verification open: v"])
         self.assertEqual(
             main["criteria"],
@@ -4051,8 +4076,9 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual(main["foldBar"], 1, "the fold modes are the pane's")
         # `/run` carries no usage, and the page has its own head and detail: the view draws none of its own.
         self.assertEqual((main["runHead"], main["stats"], main["paneDetail"]), (0, 0, 0))
-        self.assertEqual(main["work"], ["false"])
-        self.assertEqual(main["notes"], ["1 superseded node not drawn", "Pick a node to read its attempts, handoff and links."])
+        self.assertEqual(main["work"], ["true"])
+        self.assertEqual([card["lane"] for card in main["cards"] if card["picked"]], ["a"])
+        self.assertEqual(main["notes"], ["1 superseded node not drawn", "Cut: the handoff is longer than the part shown."])
 
     def test_a_reason_does_not_repeat_the_verdict_s_own_word(self) -> None:
         # Beside "verify failed", the reason read "verify failed: contract" (seen in the app); it says "contract".
@@ -4073,7 +4099,7 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertIn("position:sticky;bottom:0", node)
         self.assertIn("overflow-y:auto", node)
         self.assertIn("background:var(--background)", node)
-        wide = css[css.index("@container (min-width:880px){.omh-pane-page-work[data-node=true]") :]
+        wide = css[css.index("@container (min-width:660px){.omh-pane-page-work[data-node=true]") :]
         self.assertIn("top:0;bottom:auto", wide[: wide.index("\n")])
         self.assertIn(".omh-pane-controls .omh-pane-pick~.omh-pane-pick{flex:none}", css)
         self.assertIn(".omh-pane-dag-open{flex:none;", css)
@@ -4114,6 +4140,9 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         # Mutation: leave Esc to the graph alone: the sheet's close tip names a key that does nothing inside it.
         self.assertTrue(report["afterEnter"], "a key that is not Esc leaves the sheet open")
         self.assertIsNone(report["afterEscape"], "Esc inside the sheet closes it")
+        self.assertIsNone(report["afterHeaderEscape"])
+        self.assertTrue(report["focusKept"])
+        self.assertEqual(report["scrollAfterJump"], 0)
 
     def test_only_an_https_address_is_a_link_and_it_opens_through_the_host_s_door(self) -> None:
         """Mutation: make every recorded address a link, or open one with `window.open`: text a child wrote would
@@ -4142,15 +4171,15 @@ class DesktopDagPageNodeTests(unittest.TestCase):
     def test_a_parked_node_shows_its_handle_its_wake_and_every_attempt(self) -> None:
         node = self._drive()["nodes"]["a"]
         self.assertEqual(node["badge"], ["○ waiting · parked"])
-        self.assertEqual(node["captions"], [["Attempts", "2"], ["Parked"], ["Handoff"]])
+        self.assertEqual(node["captions"], [["Parked"], ["Attempts", "2"], ["Handoff"]])
         self.assertEqual(
             node["attempts"],
             [
+                ["#2", "parked", "1/1 00:16:50–1/1 00:16:50"],
                 ["#1", "parked", "1/1 00:16:40–1/1 00:16:40", "Waits on ci:run-1 · Wake 1/1 00:16:50 · Wake asked for 1/1 00:17:40"],
-                ["#2", "parked", "1/1 00:16:50–1/1 00:16:50", "Waits on ci:run-2 · Wake 1/1 01:16:40"],
             ],
         )
-        self.assertEqual(node["facts"][-3:], [["Waits on", "ci:run-2"], ["Wake", "1/1 01:16:40"], ["Parks left", "1"]])
+        self.assertEqual(node["facts"][:3], [["Waits on", "ci:run-2"], ["Wake", "1/1 01:16:40"], ["Parks left", "1"]])
         self.assertEqual(node["handoff"], [{"type": "pre", "text": "partial report"}])
         self.assertEqual(node["notes"], ["Cut: the handoff is longer than the part shown."])
         self.assertEqual(node["actions"], [], "no child, so no way into one")

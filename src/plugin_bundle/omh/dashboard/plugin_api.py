@@ -11,13 +11,11 @@ under a private package name, and everything it needs resolves through the
 bundle's own relative imports.
 
 ``GET /hud?session=<stored session id>`` answers with the ``omh_hud/v1``
-payload the OMH TUI's panels draw, read for the gateway process's own
-Hermes home. The ``profile`` query Hermes Desktop appends when it routes a
-non-primary profile through a shared backend is not read: the route answers
-for the launch profile, as the host's own bundled plugin backends do. A reader
-failure is answered with HTTP 200 and an error record: in the pane a thrown
-error is indistinguishable from a transport failure, so the reader's failure
-is returned as a record the pane can label ``reader error`` instead.
+payload the OMH TUI's panels draw. All three routes honor the Desktop
+proxy's optional ``profile`` query. An explicit, unavailable profile or an
+unbound sibling store answers with a reader error, never another profile's
+data. HTTP 200 with an error record lets the pane distinguish a failed
+reader from a failed transport.
 
 ``cols`` is the width of the pane's drawing in monospace cells, measured by
 the pane. With it, an active delegation graph comes back drawn as well, under
@@ -143,7 +141,7 @@ def load_reader(bundle_root: str | Path = BUNDLE_ROOT) -> types.ModuleType:
         return module
 
 
-def resolve_hermes_home(profile: str = "") -> Path:
+def resolve_hermes_home(profile: str = "") -> Path | None:
     """The Hermes home this request reads: the host's own answer when it is
     importable, else the process ``HERMES_HOME``, else Hermes' platform default.
 
@@ -151,7 +149,7 @@ def resolve_hermes_home(profile: str = "") -> Path:
     (e.g. ``?profile=kami``), validate it strictly as a single safe profile
     directory name (no traversal, no symlinks) and resolve the sibling profile
     home under ``<root>/profiles/<profile>`` when it exists; ``default`` resolves
-    to the base root; any unknown or unsafe name falls back to the launch home.
+    to the base root. Only an omitted profile uses the current home.
     """
     base: Path | None = None
     try:
@@ -171,19 +169,21 @@ def resolve_hermes_home(profile: str = "") -> Path:
         else:
             base = Path.home() / (".hermes" + os.environ.get("HERMES_DATA_DIR_SUFFIX", ""))
 
-    clean = str(profile or "").strip()
-    if not clean:
+    if not profile:
         return base
-    if not _PROFILE_NAME_RE.fullmatch(clean) or clean in {".", ".."}:
-        return base
+    if not _PROFILE_NAME_RE.fullmatch(profile):
+        return None
     # If the launch home is already inside `<root>/profiles/<name>`, derive `<root>`.
     root_home = base.parent.parent if base.parent.name == "profiles" else base
-    if clean == "default":
-        return root_home if root_home.is_dir() and not root_home.is_symlink() else base
-    candidate = root_home / "profiles" / clean
-    if candidate.is_dir() and not candidate.is_symlink():
-        return candidate
-    return base
+    if root_home.is_symlink() or not root_home.is_dir():
+        return None
+    if profile == "default":
+        return root_home
+    profiles = root_home / "profiles"
+    candidate = profiles / profile
+    if profiles.is_symlink() or candidate.is_symlink() or not candidate.is_dir():
+        return None
+    return candidate
 
 
 def _lane_count(graph: dict[str, Any]) -> int:
@@ -259,26 +259,38 @@ def open_layers(text: str) -> tuple[int, ...]:
 
 
 def _resolve_profile_omh_home(hermes_home: str | Path, bundle_root: str | Path) -> Path | None:
-    """Resolve `plugins.entries.omh.settings.omh_home` from the target profile's `config.yaml`."""
-    cfg = Path(hermes_home) / "config.yaml"
-    if cfg.is_file() and not cfg.is_symlink():
-        try:
-            text = cfg.read_text(encoding="utf-8", errors="replace")
-            match = re.search(r"^\s*omh_home\s*:\s*['\"]?([^'\"\n#]+)['\"]?", text, re.MULTILINE)
-            if match:
-                raw = match.group(1).strip()
-                if raw:
-                    return Path(raw).expanduser()
-        except OSError:
-            pass
+    """Resolve the selected profile's own store, including profile-relative paths.
+
+    A shared backend can route requests for several homes. Only the current
+    home may consult its runtime defaults. Other homes must explicitly name
+    a store. Use the bundle's config reader so an unrelated YAML key cannot
+    select a different store.
+    """
     load_reader(bundle_root)
     from omh_desktop_bundle import runtime_paths
 
+    home = Path(hermes_home)
+    cfg = home / "config.yaml"
     try:
+        if cfg.is_symlink():
+            raise ValueError("Linked profile configuration")
+        if cfg.is_file():
+            found, raw = runtime_paths.standalone_omh_home_setting(cfg.read_text(encoding="utf-8"))
+            if found:
+                return runtime_paths.expand_path(raw, hermes_home=home, relative_to=home)
+        if home != resolve_hermes_home():
+            raise ValueError("Unbound profile store")
         return runtime_paths.default_omh_home()
     except Exception as exc:
         _LOGGER.debug("profile store fallback failed: %s", type(exc).__name__)
         return None
+
+
+def _profile_store(hermes_home: str | Path, bundle_root: str | Path) -> Path:
+    store = _resolve_profile_omh_home(hermes_home, bundle_root)
+    if store is None:
+        raise ValueError("The OMH store for this profile is unavailable")
+    return store
 
 
 def hud_payload(
@@ -292,11 +304,7 @@ def hud_payload(
 ) -> dict[str, Any]:
     """The HUD the pane renders, or the error record it shows instead.
 
-    ``omh_home`` is left to the reader, which resolves the store from the
-    gateway's own Hermes home -- the same ``get_hermes_home()`` this route
-    resolves, not the ``hermes_home`` handed in -- through that home's
-    ``plugins.entries.omh.settings.omh_home``, as it does for every reader
-    that names no store.
+    The store and the session database belong to the same selected profile.
     ``session`` is the focused stored session id the app names, and naming
     one is what makes the plan todo session-scoped rather than a
     most-recent-TUI guess. ``cols``, when positive, adds the active delegation
@@ -311,7 +319,7 @@ def hud_payload(
     session_ref = str(session or "").strip()
     try:
         reader = load_reader(bundle_root)
-        target_omh_home = _resolve_profile_omh_home(hermes_home, bundle_root)
+        target_omh_home = _profile_store(hermes_home, bundle_root)
         payload = reader.read_omh_hud(
             target_omh_home,
             hermes_home,
@@ -372,9 +380,7 @@ def _omh_home(bundle_root: str | Path, hermes_home: str | Path | None = None) ->
     from omh_desktop_bundle import desktop_runs, runtime_paths  # siblings of the reader, through that package
 
     if hermes_home is not None:
-        resolved = _resolve_profile_omh_home(hermes_home, bundle_root)
-        if resolved is not None:
-            return desktop_runs, resolved
+        return desktop_runs, _profile_store(hermes_home, bundle_root)
     return desktop_runs, runtime_paths.default_omh_home()
 
 
@@ -416,14 +422,20 @@ if APIRouter is not None:
         # never stalls the stream. Optional `profile` routes shared-backend
         # Hermes Desktop tabs safely to their profile home.
         home = resolve_hermes_home(profile)
+        if home is None:
+            return {"schema_version": DESKTOP_HUD_SCHEMA_VERSION, "error": "The selected Hermes profile is unavailable"}
         return await run_in_threadpool(lambda: hud_payload(home, session, cols=cols, dag_run=dag_run, dag_open=dag_open))
 
     @router.get("/runs")
     async def runs(limit: str = "", session: str = "", profile: str = "") -> dict[str, Any]:
         home = resolve_hermes_home(profile)
+        if home is None:
+            return {"schema_version": RUNS_SCHEMA_VERSION, "error": "The selected Hermes profile is unavailable"}
         return await run_in_threadpool(lambda: runs_payload(home, session, limit))
 
     @router.get("/run")
     async def run_detail(key: str = "", run: str = "", profile: str = "") -> dict[str, Any]:
         home = resolve_hermes_home(profile)
+        if home is None:
+            return {"schema_version": RUN_SCHEMA_VERSION, "error": "The selected Hermes profile is unavailable"}
         return await run_in_threadpool(lambda: run_payload(home, key, run))
