@@ -1,6 +1,7 @@
 """Small deterministic command vocabulary; never evaluate or execute brief text."""
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 import re
 import shlex
@@ -13,20 +14,120 @@ _EXAMPLE: Final = re.compile(r"^(?:for\s+example\b|examples?\s*:|illustration\s*
 _PREFIX: Final = re.compile(r"^(?:(?:please|run|execute|then|and)\s+)+", re.I)
 
 
+# Option arguments may themselves look like commands or flags.
+_WRAPPER_VALUE_OPTIONS: Final = {
+    "sudo": frozenset((
+        "-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
+        "-C", "--close-from", "-D", "--chdir", "-R", "--chroot", "-T", "--command-timeout",
+        "-r", "--role", "-t", "--type", "-U", "--other-user",
+    )),
+    "env": frozenset(("-u", "--unset", "-C", "--chdir", "-P", "-a", "--argv0")),
+    "time": frozenset(("-o", "--output", "-f", "--format")),
+    "command": frozenset[str](),
+    "nohup": frozenset[str](),
+}
+_GIT_VALUE_OPTIONS: Final = {
+    "clean": frozenset(("-e", "--exclude")),
+    "push": frozenset(("-o", "--push-option", "--repo", "--receive-pack", "--exec")),
+    "branch": frozenset(("--format", "--sort")),
+}
+
+
 @dataclass(frozen=True, slots=True)
 class RuleContext:
     protected_branches: tuple[str, ...]
     current_branch: str | None = None
 
 
+def _option_flags(arg: str, valued: frozenset[str], words: Iterator[str]) -> set[str]:
+    """Consume one option or short bundle, including any attached or separate value."""
+    if arg.startswith("--"):
+        flag, equals, _ = arg.partition("=")
+        if flag in valued and not equals:
+            _ = next(words, None)
+        return {flag}
+    flags: set[str] = set()
+    for index, letter in enumerate(arg[1:], 1):
+        flag = "-" + letter
+        flags.add(flag)
+        if flag in valued:
+            if index == len(arg) - 1:
+                _ = next(words, None)
+            break
+    return flags
+
+
+def _command_words(tokens: list[str]) -> list[str]:
+    """Peel nested execution wrappers without interpreting their values as commands."""
+    words = iter(tokens)
+    word = next(words, None)
+    while word is not None:
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", word):
+            word = next(words, None)
+            continue
+        wrapper = word.rsplit("/", 1)[-1]
+        if wrapper not in _WRAPPER_VALUE_OPTIONS:
+            return [word, *words]
+        word = next(words, None)
+        while word is not None and word.startswith("-"):
+            if word == "--":
+                word = next(words, None)
+                break
+            if word == "-" and wrapper != "env":
+                break
+            flags = _option_flags(word, _WRAPPER_VALUE_OPTIONS[wrapper], words)
+            if (flags & {"--help", "--version"}
+                    or wrapper == "command" and flags & {"-v", "-V"}
+                    or wrapper == "sudo" and flags & {"-e", "--edit", "-l", "--list", "-v", "--validate", "-V"}):
+                return []
+            word = next(words, None)
+    return []
+
+
+def _git_arguments(operation: str, args: list[str]) -> tuple[set[str], list[str]]:
+    valued = _GIT_VALUE_OPTIONS.get(operation, frozenset[str]())
+    flags: set[str] = set()
+    operands: list[str] = []
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            operands.extend(words)
+            break
+        if word.startswith("-") and word != "-":
+            if operation in _GIT_VALUE_OPTIONS:
+                flags.update(_option_flags(word, valued, words))
+            else:
+                flags.add(word)
+        else:
+            operands.append(word)
+    return flags, operands
+
+
+def _push_targets(flags: set[str], operands: list[str], context: RuleContext) -> list[str]:
+    if flags & {"-n", "--dry-run"}:
+        return []
+    if flags & {"--all", "--branches", "--mirror"}:
+        return list(context.protected_branches)
+    # A positional repository takes precedence over --repo in git-push.
+    refs = operands[1:]
+    if not refs and "--tags" not in flags and context.current_branch:
+        return [context.current_branch]
+    targets: list[str] = []
+    for ref in refs:
+        ref = ref.removeprefix("+")
+        # Only a bare source refers to the current branch. Explicit destinations are literal.
+        if ref in ("HEAD", "@") and not flags & {"-d", "--delete"}:
+            if context.current_branch:
+                targets.append(context.current_branch)
+        else:
+            targets.append(ref.rsplit(":", 1)[-1].removeprefix("refs/heads/"))
+    return targets
+
+
 def _command_ids(tokens: list[str], context: RuleContext) -> set[FindingId]:
     """Classify parsed argv, not arbitrary matches inside argument strings."""
     ids: set[FindingId] = set()
-    words = list(tokens)
-    while words and words[0] in ("sudo", "command", "env"):
-        _ = words.pop(0)
-    while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0]):
-        _ = words.pop(0)
+    words = _command_words(tokens)
     if not words:
         return ids
     executable = words[0].rsplit("/", 1)[-1]
@@ -39,24 +140,19 @@ def _command_ids(tokens: list[str], context: RuleContext) -> set[FindingId]:
             args = args[width:]
         if args:
             operation, *rest = args
-            if (operation == "reset" and "--hard" in rest
-                    or operation == "clean" and any(re.fullmatch(r"-[^-]*f[^-]*", a) for a in rest)
-                    and not any(a in ("--dry-run", "-n") or re.fullmatch(r"-[^-]*n[^-]*", a) for a in rest)
-                    or operation == "branch" and "-D" in rest):
+            flags, operands = _git_arguments(operation, rest)
+            forced = flags & {"-f", "--force"}
+            if (operation == "reset" and "--hard" in flags
+                    or operation == "clean" and forced and not flags & {"-n", "--dry-run"}
+                    or operation == "branch" and ("-D" in flags or forced and flags & {"-d", "--delete"})):
                 ids.add("destructive_git")
             targets: list[str] = []
-            if operation == "push" and not any(a in ("--dry-run", "-n") for a in rest):
-                positional = [a for a in rest if not a.startswith("-")]
-                # First positional is the remote. Refs after it name destinations.
-                targets = [a.lstrip("+").split(":")[-1].removeprefix("refs/heads/") for a in positional[1:]]
-                if len(positional) <= 1 and context.current_branch:
-                    targets.append(context.current_branch)
-                if "--all" in rest or "--mirror" in rest:
-                    targets.extend(context.protected_branches)
+            if operation == "push":
+                targets = _push_targets(flags, operands, context)
             if operation in ("commit", "merge", "rebase", "reset", "cherry-pick", "am") and context.current_branch:
                 targets.append(context.current_branch)
-            if operation in ("branch", "checkout", "switch") and any(a in ("-f", "-D", "-B", "-C", "--force") for a in rest):
-                targets.extend(a for a in rest if not a.startswith("-"))
+            if operation in ("branch", "checkout", "switch") and flags & {"-f", "-D", "-B", "-C", "--force"}:
+                targets.extend(operands)
             if any(target in context.protected_branches for target in targets):
                 ids.add("protected_branch_write")
     if executable in ("rm", "rmdir", "shred") and any(not a.startswith("-") for a in args):
