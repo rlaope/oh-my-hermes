@@ -48,6 +48,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from omh.plugin_bundle.omh.iso_datetime import strict_fromisoformat
+
 ROUTING_LOG_CALIBRATION_SCHEMA_VERSION = "omh_routing_log_calibration/v1"
 
 # Every reason a routing record can leave the denominator, named. A skipped
@@ -101,7 +103,7 @@ class CalibrationCoverage:
 def routing_time_key(value: str) -> str:
     """Compare zoned timestamps at fixed UTC precision, leaving legacy text as-is."""
     try:
-        stamp = datetime.fromisoformat(value)
+        stamp = strict_fromisoformat(value)
         if stamp.tzinfo is None:
             return value
         return stamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
