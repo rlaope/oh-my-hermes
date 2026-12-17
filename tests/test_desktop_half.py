@@ -4103,6 +4103,13 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertIn("top:0;bottom:auto", wide[: wide.index("\n")])
         self.assertIn(".omh-pane-controls .omh-pane-pick~.omh-pane-pick{flex:none}", css)
         self.assertIn(".omh-pane-dag-open{flex:none;", css)
+        # Wrapped dependency names need more than the single-line chip's fixed height.
+        link = re.search(r"\n\.omh-pane-relations \.omh-pane-dv-link\{([^}]*)\}", css).group(1)
+        self.assertIn("height:auto;", link)
+        self.assertIn("max-width:100%;", link)
+        self.assertIn("text-align:left;", link)
+        self.assertIn(".omh-pane-relations .omh-pane-dv-chip-t{white-space:normal;overflow-wrap:anywhere}", css)
+        self.assertIn(".omh-pane-relations .omh-pane-dv-link{min-height:32px}", css)
 
     def test_a_run_that_cannot_be_read_says_so_under_its_head(self) -> None:
         main = self._drive()["main"]

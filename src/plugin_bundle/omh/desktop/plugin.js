@@ -4240,7 +4240,8 @@ button.omh-pane-page-link:hover{text-decoration:underline}
 .omh-pane-page-node .omh-pane-dv-x{grid-column:2;grid-row:1;padding:4px 8px;font-size:12px}
 .omh-pane-page-node .omh-pane-page-note{font-size:12px;line-height:1.5}
 .omh-pane-relations{margin-top:12px}
-.omh-pane-relations .omh-pane-dv-link{max-width:100%;font-size:12px;padding:4px 6px}
+.omh-pane-relations .omh-pane-dv-link{min-width:0;max-width:100%;height:auto;min-height:26px;font-size:12px;line-height:1.4;text-align:left;padding:4px 7px}
+@media (pointer:coarse),(max-width:640px){.omh-pane-relations .omh-pane-dv-link{min-height:32px}}
 .omh-pane-relations .omh-pane-dv-chip-t{white-space:normal;overflow-wrap:anywhere}
 .omh-pane-viewbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px}
 .omh-pane-viewbar .omh-pane-dv-modes{margin:0;flex-wrap:wrap;max-width:100%}
