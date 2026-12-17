@@ -595,10 +595,10 @@ def make_room(omh_home: Path, session_id: str, children: Sequence[Mapping[str, A
 # ── validation ───────────────────────────────────────────────────────────
 
 
-def _plain(value: object, limit: int, reason: str, say: str) -> str:
+def _plain(value: object, limit: int, reason: str, say: str, *, preserve_spaces: bool = False) -> str:
     if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit or _CONTROL.search(value):
         raise DagRefusal(reason, say)
-    return " ".join(value.split())
+    return value.strip() if preserve_spaces else " ".join(value.split())
 
 
 def valid_id(value: object, reason: str, say: str) -> str:
@@ -924,7 +924,7 @@ def _validated_criteria(raw: object, taken: Sequence[str] = ()) -> list[dict[str
             cleaned["check"] = _plain(
                 raw_check, MAX_CRITERION_CHECK_CHARS, "invalid_criteria",
                 f"Criterion {criterion_id}: check is one plain command or check identity without shell "
-                f"metacharacters, at most {MAX_CRITERION_CHECK_CHARS} characters.")
+                f"metacharacters, at most {MAX_CRITERION_CHECK_CHARS} characters.", preserve_spaces=True)
         criteria.append(cleaned)
     return criteria
 
@@ -932,6 +932,17 @@ def _validated_criteria(raw: object, taken: Sequence[str] = ()) -> list[dict[str
 def run_criteria(record: Mapping[str, Any]) -> list[dict[str, str]]:
     """The run's goal criteria, in the order given; ``[]`` for a run defined without them."""
     return list(record.get("criteria") or [])
+
+
+def check_instructions(record: Mapping[str, Any]) -> list[str]:
+    """Shared by the verify child's brief and the parent's own verify turn."""
+    return [
+        f"Check {item['id']} ({item['check']}): " + (
+            "report unobserved on this remote backend." if record.get("backend") else
+            "use omh_gather_evidence with this exact command in the workspace root during this attempt. "
+            "A passing receipt on the unchanged tree is required. The handoff line alone cannot meet it.")
+        for item in run_criteria(record) if item.get("check")
+    ]
 
 
 def criterion_lines(data: bytes) -> list[str]:
@@ -1802,6 +1813,19 @@ def _checks_verdict(record: Mapping[str, Any], derived: Mapping[str, Mapping[str
     return ("unverified", reasons) if reasons else ("verified", [])
 
 
+def checked_status(item: Mapping[str, str], attempt: Mapping[str, Any], status: str) -> str:
+    """A checked met needs the same attempt's stored pass, even on failed or older handoffs."""
+    if not item.get("check") or status != "met":
+        return status
+    observed = attempt.get("observed_criteria")
+    entry = observed.get(item["id"]) if isinstance(observed, Mapping) else None
+    if (isinstance(entry, Mapping) and entry.get("status") == "passed"
+            and entry.get("check") == item["check"] and entry.get("tree_digest")
+            and attempt.get("outcome") == "accepted"):
+        return "met"
+    return "unobserved"
+
+
 def _criterion_reads(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], *,
                      accepted_only: bool) -> dict[str, str]:
     """Each criterion's status as the newest verify read naming it says (by ``settled_at``, then record order).
@@ -1814,7 +1838,7 @@ def _criterion_reads(record: Mapping[str, Any], derived: Mapping[str, Mapping[st
     failed or blocked check still gives its count. A criterion no read names
     is left out.
     """
-    ids = [item["id"] for item in run_criteria(record)]
+    criteria = run_criteria(record)
     reads: list[tuple[float, int, Mapping[str, Any]]] = []
     for order, node in enumerate(record["nodes"]):
         node_id = str(node["id"])
@@ -1824,10 +1848,13 @@ def _criterion_reads(record: Mapping[str, Any], derived: Mapping[str, Mapping[st
             continue
         last = (node.get("attempts") or [None])[-1]
         if isinstance(last, Mapping) and isinstance(last.get("criteria"), Mapping):
-            reads.append((_number(last.get("settled_at")) or 0.0, order, last["criteria"]))
+            reads.append((_number(last.get("settled_at")) or 0.0, order, last))
     found: dict[str, str] = {}
-    for _settled, _order, statuses in sorted(reads, key=lambda read: (read[0], read[1])):
-        found.update({key: str(statuses[key]) for key in ids if statuses.get(key) in CRITERION_STATUSES})
+    for _settled, _order, attempt in sorted(reads, key=lambda read: (read[0], read[1])):
+        for item in criteria:
+            status = attempt["criteria"].get(item["id"])
+            if status in CRITERION_STATUSES:
+                found[item["id"]] = checked_status(item, attempt, status)
     return found
 
 
@@ -1850,11 +1877,19 @@ def criteria_view(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
     if not criteria:
         return None
     found = _criterion_reads(record, derived, accepted_only=False)
-    items = [
-        {"id": item["id"], "text": item["text"], "status": found.get(item["id"], "unchecked"),
-         **({"check": item["check"]} if item.get("check") else {})}
-        for item in criteria
-    ]
+    checked = any(item.get("check") for item in criteria)
+    items = []
+    for item in criteria:
+        status = found.get(item["id"], "unchecked")
+        if item.get("check") and record.get("backend") and status != "unmet":
+            status = "unobserved"
+        row = {"id": item["id"], "text": item["text"], "status": status}
+        if item.get("check"):
+            row["check"] = item["check"]
+        if checked:
+            row["evidence"] = ("observed" if item.get("check") and status == "met" else
+                               "reported" if status in ("met", "unmet") else "unobserved")
+        items.append(row)
     return {
         "total": len(items),
         "met": sum(1 for item in items if item["status"] == "met"),
@@ -1866,7 +1901,12 @@ def criteria_view(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
 
 def criteria_count(view: Mapping[str, Any]) -> str:
     """``2/3 criteria met``: what the status line, the done say and the run's end views add for a run with criteria."""
-    return f"{view['met']}/{view['total']} criteria met"
+    count = f"{view['met']}/{view['total']} criteria met"
+    items = view.get("items")
+    if isinstance(items, list) and any(isinstance(i, Mapping) and i.get("check") for i in items):
+        met = [i.get("evidence") for i in items if isinstance(i, Mapping) and i.get("status") == "met"]
+        count += f" ({met.count('observed')} observed, {met.count('reported')} reported)"
+    return count
 
 
 def counts(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
@@ -2572,6 +2612,7 @@ def task_for(
             lines.extend([
                 "Goal criteria:",
                 *(f"- {item['id']}: {item['text']}" for item in criteria),
+                *check_instructions(record),
                 "In the handoff, write one line per criterion, each at the start of a line, with one status word:",
                 f"CRITERION <id> #{token}: met | unmet | unobserved - <the command you ran and what it showed>",
                 f"`#{token}` is this attempt's mark: a line without it, or with another, does not count. `met` needs "
@@ -2988,8 +3029,12 @@ def settle(
             f"Hermes reported node {node_id}'s child answer does not satisfy the output schema it was given "
             "(schema_valid false). Settle it failed or blocked, not accepted.",
         )
+    checked = [item["id"] for item in run_criteria(record) if item.get("check")]
     tools = child_tools(child)
     ran_verify = verify_ran(tools) if is_verification(nodes[node_id]) and tools is not None else None
+    # Only declared checks have the independent receipt gate below.
+    if ran_verify is False and checked and tools and "omh_gather_evidence" in tools:
+        ran_verify = True
     if outcome == "accepted" and ran_verify is False:
         raise DagRefusal(
             "verify_never_ran",
@@ -3061,14 +3106,17 @@ def settle(
                 "they cannot be checked here.",
             )
     observed_summary: dict[str, dict[str, str]] = {}
-    if (
-        outcome == "accepted"
-        and is_verification(nodes[node_id])
-        and verify_observed_criteria is not None
-        and record.get("kanban_dispatch")
-        and any(item.get("check") for item in run_criteria(record))
-    ):
+    if outcome == "accepted" and is_verification(nodes[node_id]) and checked:
+        if record.get("backend") or record.get("handoff_root"):
+            raise DagRefusal("criteria_unobserved",
+                             f"Checks {', '.join(checked)} are unobserved on a remote backend. Settle blocked.")
+        if verify_observed_criteria is None:
+            raise DagRefusal("criteria_evidence_missing", f"No runner evidence for {', '.join(checked)}.")
         ev_reason, ev_ids, observed_summary = verify_observed_criteria(record, nodes[node_id])
+        if not ev_reason:
+            ev_ids = [cid for cid in checked if observed_summary.get(cid, {}).get("status") != "passed"]
+            if ev_ids:
+                ev_reason = "criteria_evidence_missing"
         if ev_reason:
             again = _checked_again(nodes, nodes[node_id])
             raise DagRefusal(

@@ -48,7 +48,7 @@ EVIDENCE_STORES: Final[Mapping[str, str]] = {
     "todo.json": "the home-wide plan todo",
     "pr_delivery/": "the PR delivery grant and the record of the PRs it opened and the commands it refused",
     "kanban_lifecycle/": "the Kanban verification contract, lineage binding, and verification receipt ledger",
-    "kanban_dag_evidence/": "observed test receipts for Kanban-bound DAG criteria",
+    "kanban_dag_evidence/": "observed test receipts for DAG criteria",
 }
 
 _HANDOFF_SUFFIX: Final = ".md"

@@ -455,6 +455,8 @@ def run_detail(omh_home: Path, hermes_home: Path, key: str, run: str, *, now: fl
         criterion = {"id": item["id"], "text": _text(item["text"], GOAL_CHARS)}
         if item["status"] in CRITERION_STATUSES:
             criterion["verdict"] = item["status"]
+            if "evidence" in item:
+                criterion["evidence"] = item["evidence"]
         criteria.append(criterion)
     ids = [str(node["id"]) for node in record["nodes"]]
     layers, _stuck = dag_core.layer_of(ids, {str(node["id"]): node["depends_on"] for node in record["nodes"]})

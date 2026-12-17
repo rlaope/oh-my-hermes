@@ -745,6 +745,8 @@ export const EN = {
   rrNode: "{step} · {state}",
   pgCriteria: 'Criteria',
   pgCriterionMet: 'met',
+  pgCriterionObserved: 'met (observed)',
+  pgCriterionReported: 'met (reported)',
   pgCriterionUnmet: 'unmet',
   pgCriterionUnobserved: 'unobserved',
   pgCriterionOpen: 'not judged',
@@ -1097,6 +1099,8 @@ export const KO = {
   rrNode: "{step} · {state}",
   pgCriteria: '기준',
   pgCriterionMet: '충족',
+  pgCriterionObserved: '충족 (관찰됨)',
+  pgCriterionReported: '충족 (보고됨)',
   pgCriterionUnmet: '미충족',
   pgCriterionUnobserved: '관찰 안 됨',
   pgCriterionOpen: '판정 전',
@@ -1447,6 +1451,8 @@ export const ZH = {
   rrNode: "{step} · {state}",
   pgCriteria: "标准",
   pgCriterionMet: "满足",
+  pgCriterionObserved: '满足（已观察）',
+  pgCriterionReported: '满足（已报告）',
   pgCriterionUnmet: "未满足",
   pgCriterionUnobserved: "未观察到",
   pgCriterionOpen: "未判定",
@@ -7549,11 +7555,13 @@ function RunVerdict({ run }) {
           ], 'cap'),
           ...criteria.map(function (item, index) {
             const mark = own(CRITERION_MARKS, item.verdict) ? CRITERION_MARKS[item.verdict] : ['○', 'muted', 'pgCriterionOpen']
+            const word = item.verdict === 'met' && item.evidence === 'observed' ? 'pgCriterionObserved'
+              : item.verdict === 'met' && item.evidence === 'reported' ? 'pgCriterionReported' : mark[2]
             return div('omh-pane-page-crit', [
               span(toneClass(mark[1]), mark[0], 'mark'),
               span('omh-pane-page-crit-id', safeText(item.id), 'id'),
               span('omh-pane-page-crit-text', sanitizeText(item.text).slice(0, GOAL_CHARS), 'text'),
-              span(`omh-pane-page-crit-w ${toneClass(mark[1])}`, t(mark[2]), 'word')
+              span(`omh-pane-page-crit-w ${toneClass(mark[1])}`, t(word), 'word')
             ], `crit-${index}`)
           })
         ], 'criteria')

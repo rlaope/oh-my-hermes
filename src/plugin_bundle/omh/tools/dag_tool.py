@@ -96,6 +96,7 @@ from ..named_owner_choice import turn_owners
 from .. import user_owner_ids
 from ..user_owner_ids import configured_owner_ids
 from ..sqlite_readonly import connect_readonly
+from . import evidence_tool
 from .lsp_nav_tool import _workspace_root
 
 DEFAULT_MAX_CONCURRENT_CHILDREN = 10  # Hermes' `_DEFAULT_MAX_CONCURRENT_CHILDREN` (tools/delegate_tool_config.py)
@@ -509,6 +510,9 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                                        oneshot_remaining=_wave_budget(record, derived, budget, now, limits=limits),
                                        criteria=args.get("criteria"), owners=_admitted_owners(record))
                 _apply_run_default_build_owner(record, added)
+                if (not record.get("workspace_root") and not record.get("backend")
+                        and any(item.get("check") for item in dag_run.run_criteria(record))):
+                    record["workspace_root"] = os.path.realpath(_workspace_root(task) or os.getcwd())
                 dag_run.write_run(path, record)
                 derived = dag_run.derive(record, children, now)
                 return _ready(action, record, path, derived, children, omh_home, hermes_home, now, shown, task=task, live=live,
@@ -704,6 +708,8 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
         if binding := worker_binding():
             record["kanban_dispatch"] = binding
         workspace = _workspace_root(task)
+        if not workspace and not backend and any(item.get("check") for item in dag_run.run_criteria(record)):
+            workspace = os.getcwd()
         if workspace:
             # The root a node's write_scope is read against (`dag_scope_guard`), fixed here so a child's `cd` cannot
             # move it.
@@ -1626,7 +1632,8 @@ def _criterion_lines_say(record: Mapping[str, Any], nodes: Mapping[str, Mapping[
         return ""
     return (f"In {node_id}'s handoff write one line per criterion ({', '.join(criteria)}): "
             f"`CRITERION <id> #{dag_run.attempt_token(nodes[node_id])}: met | unmet | unobserved - "
-            "<the command you ran and what it showed>`.")
+            "<the command you ran and what it showed>`."
+            + "".join(f" {line}" for line in dag_run.check_instructions(record)))
 
 
 def _fast_parent_say(record: Mapping[str, Any], nodes: Mapping[str, Mapping[str, Any]], ids: Sequence[str],
@@ -1898,6 +1905,17 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
                              "max_lost_reoffers": limits.max_lost_reoffers}
         if ignored:
             payload["limits"]["ignored"] = list(ignored)
+    if action in ("define", "extend"):
+        checks = [item for item in dag_run.run_criteria(record) if item.get("check")]
+        if checks:
+            allowlist = evidence_tool._allowlist()
+            root = Path(record.get("workspace_root") or os.getcwd())
+            for item in checks:
+                reason = ("remote backend" if record.get("backend") else
+                          evidence_tool.parse_probe(item["check"], allowlist, root)[1])
+                if reason:
+                    warning = f"omh_gather_evidence cannot observe criterion {item['id']} here ({reason})."
+                    say = " ".join(filter(None, (say, warning)))
     if extra:
         payload.update(extra)
     if say:

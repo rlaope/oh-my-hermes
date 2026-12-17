@@ -1,0 +1,317 @@
+"""Local dag-ulw checks use the trusted evidence runner even without Kanban (#3755)."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from _delegation_state import PARENT, homes, stop
+from test_dag_criteria import ALL_MET, CRITERIA, NODES, handoff, record_of
+from test_dag_tool import call, child_started, node, slots_table
+
+from omh.plugin_bundle.omh import desktop_runs, kanban_dag_evidence as receipts
+from omh.plugin_bundle.omh.delegation_ledger import ledger_key, observe_subagent_stop
+from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call
+from omh.plugin_bundle.omh.tools import dag_tool, evidence_tool
+from omh.tui.dag_block import _criteria_count
+from omh.tui.dag_evidence import evidence, read_step_evidence
+
+CHECK = "python -m unittest test_gate"
+PASS = "import unittest\nclass Gate(unittest.TestCase):\n    def test_gate(self): self.assertTrue(True)\n"
+
+
+class LocalChecks(unittest.TestCase):
+    def setUp(self):
+        self.home = self.enterContext(homes())
+        slots_table(self.home)
+        os.environ.pop("OMH_KANBAN_DAG_GUARD", None)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        os.environ["TERMINAL_CWD"] = str(self.root)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.root)
+        self.fixture = self.root / "test_gate.py"
+        self.fixture.write_text(PASS, encoding="utf-8")
+
+    def define(self, check=CHECK, **options):
+        result = call(action="define", run="feat", nodes=NODES,
+                      criteria=[dict(CRITERIA[0], check=check), CRITERIA[1]], **options)
+        self.assertEqual(result["status"], "ok", result)
+        return result
+
+    def open_check(self, **options):
+        self.define(**options)
+        handoff(self.home, "feat", "build")
+        ready = call(action="settle", run="feat", node="build", outcome="accepted")
+        handoff(self.home, "feat", "check", ALL_MET)
+        return ready
+
+    def probe(self, session=PARENT, command=CHECK, workdir=".", **options):
+        raw = evidence_tool.omh_evidence_handler(
+            {"commands": [command], "workdir": str(self.root / workdir), **options}, session_id=session)
+        return json.loads(raw)["results"][0]
+
+    def accept(self):
+        return call(action="settle", run="feat", node="check", outcome="accepted")
+
+    def refused(self, reason):
+        result = self.accept()
+        self.assertEqual((result["status"], result.get("reason")), ("refused", "criteria_evidence_" + reason))
+
+    def test_met_line_without_receipt_is_refused(self):
+        self.fixture.write_text(PASS.replace("True(True)", "True(False)"), encoding="utf-8")
+        self.assertFalse(self.probe()["passed"])  # Before define, outside any open attempt.
+        ready = self.open_check()
+        child_started(self.home, "feat", "check")
+        handoff(self.home, "feat", "check", ALL_MET)
+        stop(self.home, "child-check", now=time.time())
+        self.refused("missing")
+        brief = json.dumps(ready["calls"])
+        self.assertIn(CHECK, brief)
+        self.assertIn("omh_gather_evidence", brief)
+
+    def test_failure_empty_suite_and_dirty_tree(self):
+        self.open_check()
+        self.fixture.write_text(PASS.replace("True(True)", "True(False)"), encoding="utf-8")
+        self.assertFalse(self.probe()["passed"])
+        self.refused("failed")
+        self.fixture.write_text("", encoding="utf-8")
+        self.assertFalse(self.probe()["passed"])
+        self.refused("skipped")
+        self.fixture.write_text(PASS, encoding="utf-8")
+        self.assertTrue(self.probe()["passed"])
+        (self.root / "new").touch()
+        self.refused("stale")
+
+    def stop_verifier(self):
+        observe_subagent_stop({
+            "parent_session_id": PARENT, "parent_turn_id": "turn-3", "child_session_id": "child-check",
+            "child_role": "leaf", "child_status": "completed", "duration_ms": 4000,
+            "tool_call_history": [{"tool": "omh_gather_evidence"}, {"tool": "write_file"}],
+            **self.home.hooks(),
+        }, now=time.time())
+
+    def test_evidence_tool_history_cannot_satisfy_unsupported_check(self):
+        self.open_check(check="npm test")
+        child_started(self.home, "feat", "check")
+        self.assertTrue(self.probe("child-check")["passed"])
+        self.stop_verifier()
+        self.refused("missing")
+
+    def test_quoted_path_is_one_exact_argument(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.open_check(check='git diff --check -- "a  b"')
+        self.assertTrue(self.probe(command='git diff --check -- "a b"')["passed"])
+        self.refused("missing")
+        self.assertTrue(self.probe(command="git  diff --check -- 'a  b'")["passed"])
+        self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_all_skipped_unittest(self):
+        skipped = PASS.replace("self.assertTrue(True)", "self.skipTest('later')")
+        self.fixture.write_text(skipped, encoding="utf-8")
+        self.open_check()
+        result = self.probe()
+        self.refused("skipped")
+        self.assertFalse(result["passed"])
+
+    def test_stdout_dot_does_not_count_as_unittest_progress(self):
+        skipped = PASS.replace("self.assertTrue(True)", "print('.', end=''); self.skipTest('later')")
+        self.fixture.write_text(skipped, encoding="utf-8")
+        self.open_check()
+        self.assertFalse(self.probe()["passed"])
+        self.refused("skipped")
+
+    def test_partial_unittest(self):
+        self.fixture.write_text(PASS + "    def test_skip(self): self.skipTest('later')\n", encoding="utf-8")
+        self.open_check()
+        self.assertTrue(self.probe()["passed"])
+        self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_unittest_class_skip_does_not_hide_a_passing_test(self):
+        self.fixture.write_text(PASS + """
+class Unavailable(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        raise unittest.SkipTest("later")
+
+    def test_other(self): pass
+""", encoding="utf-8")
+        self.open_check()
+        for flag, passed in [(" -q", False), (" -v", True), ("", True)]:
+            with self.subTest(flag=flag):
+                result = self.probe(command=CHECK + flag)
+                self.assertIn("Ran 1 test in", result["output_tail"])
+                self.assertIn("OK (skipped=1)", result["output_tail"])
+                self.assertIs(result["passed"], passed, result)
+        # Keep the ambiguous summary in view but drop the progress markers.
+        self.assertTrue(self.probe(truncate=48)["passed"])
+        self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_pytest_receipt_uses_full_output_before_truncation(self):
+        with patch.object(evidence_tool, "_allowlist", return_value=("pytest",)):
+            self.open_check(check="pytest")
+            run = {"outcome": "exited", "exit_code": 0, "output": "1 skipped in 0.02s"}
+            real = evidence_tool.run_verification_command
+
+            def runner(tokens, **kwargs):
+                return run if tokens == ["pytest"] else real(tokens, **kwargs)
+
+            with patch.object(evidence_tool, "run_verification_command", side_effect=runner):
+                result = self.probe(command="pytest", truncate=1)
+                self.assertEqual(result["output_tail"], "s")
+                self.refused("skipped")
+                self.assertFalse(result["passed"])
+                run["output"] = "1 passed, 1 skipped in 0.02s"
+                self.assertTrue(self.probe(command="pytest", truncate=18)["passed"])
+                self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_unittest_output_tail(self):
+        for count, expected in [(1, "skipped"), (2, "passed")]:
+            noun = "test" if count == 1 else "tests"
+            tail = f"Ran {count} {noun} in 0.001s\n\nOK (skipped=1)"
+            self.assertEqual(receipts.classify_probe_status(
+                {"passed": True, "exit_code": 0, "output_tail": tail}), expected)
+
+    def test_unrelated_progress_cannot_rescue_an_all_skipped_suite(self):
+        tail = "Ran 1 test in 0.001s\n\nOK (skipped=1)"
+        for prefix in ("test_old (other.Gate.test_old) ... ok\ns", ".s\n" + tail + "\ns"):
+            with self.subTest(prefix=prefix):
+                self.assertTrue(evidence_tool.unittest_none_executed(prefix + "\n" + "-" * 70 + "\n" + tail))
+
+    def test_untracked_middle_edit_invalidates_pass(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        large = self.root / "large.bin"
+        large.write_bytes(bytes(3 * 1024 * 1024))
+        self.open_check()
+        self.assertTrue(self.probe()["passed"])
+        with large.open("r+b") as stream:
+            stream.seek(1500000)
+            stream.write(b"x")
+        self.refused("stale")
+
+    def test_cumulative_hash_budget_cannot_attest_partial_tree(self):
+        self.open_check()
+        (self.root / "other").write_bytes(bytes(len(PASS)))
+        with patch.object(receipts, "_MAX_TREE_BYTES", len(PASS) + 1):
+            self.assertTrue(self.probe()["passed"])
+            self.refused("missing")
+
+    def test_child_receipt_and_mixed_status(self):
+        self.open_check()
+        child_started(self.home, "feat", "check")
+        self.assertTrue(self.probe("child-check")["passed"])
+        self.stop_verifier()
+        done = self.accept()
+        self.assertEqual(done.get("verdict"), "verified", done)
+        status = call(action="status", run="feat")
+        self.assertEqual([i["evidence"] for i in status["criteria"]["items"]], ["observed", "reported"])
+        self.assertIn("1 observed", status["status_line"])
+        self.assertIn("1 reported", done["say"])
+        record = record_of(self.home)
+        self.assertNotIn("kanban_dispatch", record)
+        attempt = next(n for n in record["nodes"] if n["id"] == "check")["attempts"][-1]
+        self.assertEqual(attempt["child_tools"], {"omh_gather_evidence": 1, "write_file": 1})
+        self.assertIs(attempt["verify_ran"], True)
+        detail = desktop_runs.run_detail(self.home.omh, self.home.hermes, ledger_key(PARENT), "feat")
+        self.assertEqual([i["evidence"] for i in detail["run"]["criteria"]], ["observed", "reported"])
+        self.assertIn("1 observed", _criteria_count(status)[0])
+        step = read_step_evidence(self.home.omh, PARENT, "d:feat:check")
+        body = evidence({}, "", step)[1]
+        self.assertIn("api: met observed", body)
+        self.assertIn("docs: met reported", body)
+
+    def test_fast_parent_and_store_guard(self):
+        ready = self.open_check(fast=True)
+        self.assertIn(CHECK, ready["say"])
+        batch = [{"node": "check", "outcome": "accepted"}]
+        refused = call(action="settle", run="feat", settles=batch)
+        self.assertEqual(refused["reason"], "criteria_evidence_missing")
+        self.assertTrue(self.probe()["passed"])
+        self.assertEqual(call(action="settle", run="feat", settles=batch)["verdict"], "verified")
+        store = self.home.omh / "runtime" / "kanban_dag_evidence"
+        target, = store.rglob("api.json")
+        for tool, args in [("write_file", {"path": str(target)}),
+                           ("patch", {"patch": f"*** Begin Patch\n*** Delete File: {target}\n*** End Patch"})]:
+            held = pre_tool_call(tool_name=tool, args=args, session_id=PARENT, task_id="terminal",
+                                 turn_id="turn-1", **self.home.hooks())
+            self.assertEqual(held["action"], "block")
+
+    def test_repair_needs_fresh_probe(self):
+        self.open_check()
+        self.assertTrue(self.probe()["passed"])
+        call(action="settle", run="feat", node="check", outcome="failed", reason="fix")
+        call(action="repair", run="feat", node="check", nodes=[node("fix", scope=("src/api.py",))])
+        handoff(self.home, "feat", "fix")
+        call(action="settle", run="feat", node="fix", outcome="accepted")
+        handoff(self.home, "feat", "check", ALL_MET)
+        self.refused("stale")
+        self.assertTrue(self.probe()["passed"])
+        self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_wrong_command_or_session_does_not_count(self):
+        self.open_check()
+        self.assertTrue(self.probe("elsewhere")["passed"])
+        self.assertTrue(self.probe(command=CHECK + " -v")["passed"])
+        self.refused("missing")
+
+    def test_child_cannot_attest_another_open_run(self):
+        self.open_check()
+        call(action="define", run="other", nodes=NODES, criteria=[dict(CRITERIA[0], check=CHECK)])
+        handoff(self.home, "other", "build")
+        call(action="settle", run="other", node="build", outcome="accepted")
+        child_started(self.home, "other", "check")
+        self.assertTrue(self.probe("child-check")["passed"])
+        stop(self.home, "child-check", now=time.time())
+        handoff(self.home, "other", "check", ALL_MET)
+        other = call(action="settle", run="other", node="check", outcome="accepted")
+        self.assertEqual(other.get("verdict"), "verified", other)
+        self.refused("missing")
+
+    def test_workspace_mismatch_and_mutation_during_probe_do_not_attest(self):
+        self.open_check()
+        nested = self.root / "sub"
+        nested.mkdir()
+        (nested / self.fixture.name).write_text(PASS, encoding="utf-8")
+        self.assertTrue(self.probe(workdir="sub")["passed"])
+        self.refused("missing")
+        self.fixture.write_text(PASS + "from pathlib import Path\nPath('changed').touch()\n", encoding="utf-8")
+        self.assertTrue(self.probe()["passed"])
+        self.refused("missing")
+
+    def test_remote_check_stays_unobserved_even_with_passing_host_probe(self):
+        for backend in ("docker", "ssh"):
+            with self.subTest(backend), patch.object(dag_tool, "terminal_backend", return_value=backend), \
+                    patch.object(dag_tool, "backend_root", return_value=("/remote", "")):
+                defined = call(action="define", run=backend, nodes=NODES, criteria=[dict(CRITERIA[0], check=CHECK)])
+                self.assertIn("cannot observe", defined["say"])
+                with patch.object(dag_tool, "read_handoff", return_value=(True, "")):
+                    ready = call(action="settle", run=backend, node="build", outcome="accepted")
+                self.assertEqual(ready["criteria"]["unobserved"], ["api"])
+                self.assertTrue(self.probe()["passed"])
+                handoff_path = handoff(self.home, backend, "check", ALL_MET)
+                lines = handoff_path.read_text(encoding="utf-8").splitlines()
+                with patch.object(dag_tool, "read_handoff_criteria", return_value=(True, "", lines)):
+                    result = call(action="settle", run=backend, node="check", outcome="accepted")
+                self.assertEqual(result["reason"], "criteria_unobserved")
+                self.assertFalse((self.home.omh / "runtime" / "kanban_dag_evidence").exists())
+
+    def test_failed_attempt_cannot_present_a_report_as_observed(self):
+        self.open_check()
+        result = call(action="settle", run="feat", node="check", outcome="failed", reason="no receipt")
+        self.assertEqual(result["criteria"]["unobserved"], ["api"])
+        self.assertEqual(result["criteria"]["met"], 1)
+
+    def test_define_and_extend_warn(self):
+        result = self.define("npm test")
+        self.assertIn("api", result["say"])
+        self.assertIn("cannot observe", result["say"])
+        call(action="define", run="plain", nodes=[node("build", scope=("src/",))])
+        handoff(self.home, "plain", "build")
+        call(action="settle", run="plain", node="build", outcome="accepted")
+        extended = call(action="extend", run="plain", nodes=[node("more", depends_on=("build",), role="verify")],
+                        criteria=[{"id": "unsafe", "text": "Suite passes", "check": "python -m unittest -s ../"}])
+        self.assertIn("unsafe", extended["say"])
+        self.assertIn("cannot observe", extended["say"])

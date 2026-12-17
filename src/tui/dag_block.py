@@ -122,7 +122,9 @@ def _criteria_count(result: Mapping[str, Any]) -> list[str]:
     met, total = view.get("met"), view.get("total")
     if isinstance(met, bool) or isinstance(total, bool) or not isinstance(met, int) or not isinstance(total, int):
         return []
-    return [f"{met}/{total} criteria met"]
+    from ..plugin_bundle.omh.dag_run import criteria_count
+
+    return [criteria_count(view)]
 
 
 def read_graph(omh_home: str | None, hermes_home: str | None, session: str) -> Mapping[str, Any] | None:

@@ -1,13 +1,12 @@
-"""Trusted runner receipts for opt-in observed criteria on Kanban-bound DAG runs (#3629).
+"""Trusted runner receipts for opt-in observed criteria on local DAG runs (#3629, #3755).
 
 A prose-only DAG criterion (`{id, text}`) continues to be judged by a verify
 node's `CRITERION <id> #<attempt>: met - ...` handoff line. When a criterion
 opts into observed verification by declaring `check` (`{id, text, check}`) on a
-Kanban-bound DAG run (`kanban_dispatch` present), settling the verifier as
-accepted and passing `kanban_dag_guard.completion_directive` require an
+local DAG run, acceptance and any Kanban completion guard require an
 independent runner receipt bound to:
 
-- the native Kanban dispatch (`kanban_dispatch`) and DAG run (`run`),
+- the native Kanban dispatch or durable local session, and DAG run (`run`),
 - the criterion id (`criterion`) and declared check identity (`check`),
 - the verify node (`node`) and current attempt token (`attempt_token`), and
 - the exact evaluated workspace tree including dirty/untracked changes (`tree_digest`).
@@ -27,9 +26,11 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
 from typing import Any, Final
 
-from . import dag_run
+from . import dag_run, dag_scope_guard
+from .delegation_ledger import root_session
 from .kanban_board_reader import conversation_session_ids
 from .kanban_receipt_store import load_lifecycle_receipt
 from .runtime_reader import reading_session_id
@@ -45,52 +46,40 @@ _ATTEMPT_RE: Final = re.compile(r"[A-Za-z0-9]{1,16}\Z")
 _MAX_RECEIPT_BYTES: Final = 32_768
 _GIT_TIMEOUT_SECONDS: Final = 15
 _MAX_WALK_FILES: Final = 4_000
-_MAX_FILE_BYTES: Final = 2 * 1024 * 1024
+_MAX_TREE_BYTES: Final = 64 * 1024 * 1024
 _IGNORED_WALK_DIRS: Final = frozenset({".git", "__pycache__", ".venv", "node_modules", ".pytest_cache", ".mypy_cache"})
-_PYTEST_ZERO_PASSED_RE: Final = re.compile(
-    r"(?:no tests ran|\b0 passed\b|\bcollected 0 items\b)", re.IGNORECASE
-)
-_PYTEST_SKIPPED_ONLY_RE: Final = re.compile(r"\b\d+\s+(?:skipped|deselected|xfailed)\b", re.IGNORECASE)
-_PYTEST_PASSED_RE: Final = re.compile(r"\b([1-9]\d*)\s+passed\b", re.IGNORECASE)
 
 
 def normalize_check_id(value: object) -> str:
-    """Canonical single-space form for comparing a declared check against a runner check."""
-    return " ".join(str(value or "").strip().split())
+    """Keep the declared spelling for receipts, including spaces inside arguments."""
+    return value.strip() if isinstance(value, str) else ""
 
 
-def _hash_file_bytes(path: Path, digest: hashlib._Hash) -> None:
-    if path.is_symlink():
-        digest.update(b"L:")
-        try:
-            digest.update(os.readlink(path).encode("utf-8", errors="surrogateescape"))
-        except OSError:
-            digest.update(b"<unreadable-link>")
-        digest.update(b"\x00")
-        return
-    try:
-        size = path.stat().st_size
-    except OSError:
-        digest.update(b"E\x00")
-        return
+def _hash_file_bytes(path: Path, digest: hashlib._Hash, remaining: int) -> int:
+    """Stream the complete file or refuse this snapshot. Return the unused budget."""
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode):
+        target = os.fsencode(os.readlink(path))
+        if len(target) > remaining:
+            raise ValueError("tree byte limit")
+        digest.update(b"L:" + target + b"\x00")
+        return remaining - len(target)
+    size = info.st_size
+    if not stat.S_ISREG(info.st_mode) or size > remaining:
+        raise ValueError("unsupported file or tree byte limit")
     digest.update(f"F:{size}:".encode("ascii"))
-    if size <= _MAX_FILE_BYTES:
-        try:
-            with path.open("rb") as handle:
-                while chunk := handle.read(65536):
-                    digest.update(chunk)
-        except OSError:
-            digest.update(b"<unreadable>")
-    else:
-        # Hash head + tail + size for oversized files without blowing memory.
-        try:
-            with path.open("rb") as handle:
-                digest.update(handle.read(65536))
-                handle.seek(max(0, size - 65536))
-                digest.update(handle.read(65536))
-        except OSError:
-            digest.update(b"<unreadable>")
+    with path.open("rb") as handle:
+        left = size
+        while left:
+            chunk = handle.read(min(left, 65536))
+            if not chunk:
+                raise ValueError("file shrank during snapshot")
+            digest.update(chunk)
+            left -= len(chunk)
+        if handle.read(1):
+            raise ValueError("file grew during snapshot")
     digest.update(b"\x00")
+    return remaining - size
 
 
 def _git_output(result: Mapping[str, object]) -> tuple[int, str]:
@@ -133,7 +122,7 @@ def _git_tree_digest(root: Path) -> str:
     )
     rc_untracked, untracked_raw = _git_output(
         _evidence_tool.run_verification_command(
-            ["git", "ls-files", "--others", "--exclude-standard"],
+            ["git", "ls-files", "--others", "--exclude-standard", "-z"],
             workdir=repo_root,
             timeout=_GIT_TIMEOUT_SECONDS,
         )
@@ -149,31 +138,36 @@ def _git_tree_digest(root: Path) -> str:
     h.update(b"\x00UNSTAGED:")
     h.update(hashlib.sha256(unstaged.encode("utf-8", errors="surrogateescape")).digest())
     h.update(b"\x00UNTRACKED:")
-    entries = sorted(line for line in untracked_raw.splitlines() if line)
-    for rel in entries[:_MAX_WALK_FILES]:
+    entries = sorted(line for line in untracked_raw.split("\x00") if line)
+    if len(entries) > _MAX_WALK_FILES:
+        raise ValueError("tree file limit")
+    remaining = _MAX_TREE_BYTES
+    for rel in entries:
         h.update(rel.encode("utf-8", errors="surrogateescape"))
         h.update(b":")
-        _hash_file_bytes(repo_root / rel, h)
-    if len(entries) > _MAX_WALK_FILES:
-        h.update(f"TRUNC:{len(entries)}".encode("ascii"))
+        remaining = _hash_file_bytes(repo_root / rel, h, remaining)
     return f"tree:{h.hexdigest()}"
 
 
 def _dir_tree_digest(root: Path) -> str:
     h = hashlib.sha256()
     h.update(b"dir-tree/v1\x00")
+    remaining = _MAX_TREE_BYTES
     count = 0
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+
+    def unreadable(error: OSError) -> None:
+        raise error
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=unreadable):
         dirnames[:] = sorted(name for name in dirnames if name not in _IGNORED_WALK_DIRS)
         rel_dir = Path(dirpath).relative_to(root)
         for fname in sorted(filenames):
             if count >= _MAX_WALK_FILES:
-                h.update(b"TRUNC\x00")
-                return f"tree:{h.hexdigest()}"
+                return ""
             rel_path = (rel_dir / fname).as_posix()
             h.update(rel_path.encode("utf-8", errors="surrogateescape"))
             h.update(b":")
-            _hash_file_bytes(Path(dirpath) / fname, h)
+            remaining = _hash_file_bytes(Path(dirpath) / fname, h, remaining)
             count += 1
     return f"tree:{h.hexdigest()}"
 
@@ -186,8 +180,10 @@ def workspace_tree_digest(workspace: str | Path | None) -> str:
     if path.is_symlink() or not path.is_dir():
         return ""
     resolved = path.resolve()
-    git_digest = _git_tree_digest(resolved)
-    return git_digest or _dir_tree_digest(resolved)
+    try:
+        return _git_tree_digest(resolved) or _dir_tree_digest(resolved)
+    except (OSError, ValueError):
+        return ""
 
 
 def _git_clean_head(workspace: str | Path | None) -> str:
@@ -322,97 +318,80 @@ def classify_probe_status(result: Mapping[str, Any]) -> str:
     """Map an allowlisted `omh_gather_evidence` command result to passed/failed/skipped."""
     exit_code = result.get("exit_code")
     combined = "\n".join(
-        str(result.get(key) or "") for key in ("output", "stdout", "stderr", "reason") if result.get(key)
+        str(result.get(key) or "") for key in ("output", "output_tail", "stdout", "stderr", "reason") if result.get(key)
     )
-    if exit_code == 5:
+    if exit_code == 5 or (exit_code == 0 and (
+        _evidence_tool.unittest_none_executed(combined) or _evidence_tool.pytest_none_executed(combined)
+    )):
         return "skipped"
-    if result.get("passed") is not True:
-        # `evidence_tool` rejects `Ran 0 tests` with passed=False and exit_code=0 (Python 3.11).
-        if exit_code == 0 and (
-            "Ran 0 tests" in combined
-            or "no tests ran" in combined.lower()
-            or _PYTEST_ZERO_PASSED_RE.search(combined) is not None
-        ):
-            return "skipped"
-        return "failed"
-    # Even on exit 0, refuse pytest runs that reported 0 passed or only skipped/deselected tests.
-    if _PYTEST_ZERO_PASSED_RE.search(combined) and not _PYTEST_PASSED_RE.search(combined):
-        return "skipped"
-    if _PYTEST_SKIPPED_ONLY_RE.search(combined) and not _PYTEST_PASSED_RE.search(combined):
-        return "skipped"
-    return "passed"
+    return "passed" if result.get("passed") is True else "failed"
+
+
+def _binding(record: Mapping[str, Any], node: str) -> str:
+    """Keep the native dispatch namespace. Separate local sessions and parallel verify nodes."""
+    if record.get("kanban_dispatch"):
+        return str(record["kanban_dispatch"])
+    key = ["local-dag/v1", record["session_id"], record["run"], node]
+    return hashlib.sha256(json.dumps(key).encode()).hexdigest()
+
+
+def probe_targets(
+    omh_home: Path, hermes_home: Path, session_id: str, dispatch: str, argv: list[str], workdir: Path,
+    allowlist: tuple[str, ...],
+) -> list[dict[str, str]]:
+    """Freeze open attempts before the runner starts. A child can attest only its ledger node."""
+    durable = reading_session_id(hermes_home, session_id)
+    if not durable:
+        return []
+    root = root_session(durable, hermes_home)
+    candidates = []
+    if root != durable:
+        bound = dag_scope_guard.bound_child_node(durable, root, omh_home, hermes_home, current_attempt=True)
+        if bound is not None:
+            record, node, owner, _ = bound
+            candidates.append((record, node, owner))
+    else:
+        for owner in sorted({durable, *conversation_session_ids(hermes_home, durable)}):
+            for record, path in dag_run.session_runs(omh_home, owner):
+                if path.stem == record.get("run"):
+                    candidates.extend((record, node, owner) for node in record["nodes"])
+
+    targets = []
+    for record, node, owner in candidates:
+        attempts = node.get("attempts")
+        if (record.get("session_id") != owner or record.get("cancelled_at") is not None
+                or record.get("backend") or record.get("handoff_root")
+                or (record.get("kanban_dispatch") and record["kanban_dispatch"] != dispatch)
+                or not dag_run.is_verification(node) or not attempts or not dag_run.attempt_open(attempts[-1])
+                or not dag_run.attempt_token(node)):
+            continue
+        workspace = record.get("workspace_root")
+        if workspace and (not isinstance(workspace, str) or Path(workspace) != workdir):
+            continue
+        for item in dag_run.run_criteria(record):
+            if not item.get("check"):
+                continue
+            declared, rejection = _evidence_tool.parse_probe(item["check"], allowlist, workdir)
+            if rejection is None and declared == argv:
+                targets.append({
+                    "dispatch_digest": _binding(record, node["id"]), "run": record["run"],
+                    "node": node["id"], "attempt_token": dag_run.attempt_token(node),
+                    "criterion": item["id"], "check": item["check"],
+                })
+    return targets
 
 
 def record_from_evidence_probe(
-    *,
-    omh_home: str | Path,
-    hermes_home: str | Path,
-    session_id: str,
-    dispatch_digest: str,
-    command_text: str,
-    result: Mapping[str, Any],
-    tree_before: str,
-    tree_after: str,
-) -> list[dict[str, Any]]:
-    """Bind a trusted `omh_gather_evidence` probe result to matching observed criteria of active Kanban DAGs."""
-    if not dispatch_digest or not session_id or not tree_before or not tree_after:
-        return []
-    clean_cmd = normalize_check_id(command_text)
-    if not clean_cmd:
-        return []
-    # A tree that mutated while the command ran cannot attest a stable revision.
-    if tree_before != tree_after:
-        return []
-    status = classify_probe_status(result)
-    durable = reading_session_id(str(hermes_home), session_id)
-    if not durable:
-        return []
-    recorded: list[dict[str, Any]] = []
-    segments = sorted({durable, *conversation_session_ids(str(hermes_home), durable)})
-    for segment in segments:
-        for record, path in dag_run.session_runs(Path(omh_home), segment):
-            if (
-                record.get("kanban_dispatch") != dispatch_digest
-                or record.get("cancelled_at") is not None
-                or record.get("session_id") != segment
-                or path.stem != record.get("run")
-            ):
-                continue
-            observed_items = [
-                item for item in dag_run.run_criteria(record)
-                if item.get("check") and normalize_check_id(item.get("check")) == clean_cmd
-            ]
-            if not observed_items:
-                continue
-            verify_nodes = [
-                node for node in record.get("nodes") or []
-                if dag_run.is_verification(node) and node.get("attempts")
-            ]
-            # Prefer currently open (unsettled) verify attempts; fall back to the latest attempt only if open.
-            open_verifiers = [
-                node for node in verify_nodes
-                if node["attempts"][-1].get("stage") != "settled"
-            ]
-            if not open_verifiers:
-                continue
-            for vnode in open_verifiers:
-                token = dag_run.attempt_token(vnode)
-                for item in observed_items:
-                    receipt = record_observed_receipt(
-                        omh_home,
-                        dispatch_digest=dispatch_digest,
-                        run=str(record["run"]),
-                        node=str(vnode["id"]),
-                        attempt_token=token,
-                        criterion=str(item["id"]),
-                        check=str(item["check"]),
-                        tree_digest=tree_after,
-                        status=status,
-                        source="omh_gather_evidence",
-                        exit_code=result.get("exit_code") if isinstance(result.get("exit_code"), int) else None,
-                    )
-                    recorded.append(receipt)
-    return recorded
+    omh_home: Path, targets: list[dict[str, str]], result: Mapping[str, Any], tree_before: str, tree_after: str,
+) -> None:
+    """A tree that mutated while the command ran cannot attest a stable revision."""
+    if not tree_before or tree_before != tree_after:
+        return
+    for target in targets:
+        record_observed_receipt(
+            omh_home, **target, tree_digest=tree_after, status=classify_probe_status(result),
+            source="omh_gather_evidence", exit_code=result.get("exit_code"),
+        )
 
 
 def _matching_lifecycle_receipt(
@@ -458,20 +437,22 @@ def verify_observed_criteria(
     task_id: str = "",
     kanban_run_id: str = "",
 ) -> tuple[str, list[str], dict[str, dict[str, str]]]:
-    """Validate all opt-in observed criteria (`check` set) for one verify node attempt on a Kanban-bound run.
+    """Validate all opt-in observed criteria (`check` set) for one verify node attempt.
 
     Returns ``(refusal_reason, failing_criterion_ids, observed_summary)``.
     ``refusal_reason`` is ``""`` when every observed criterion has a valid passing receipt for the exact
     dispatch, run, node, current attempt token, check identity, and current workspace tree digest.
     """
-    dispatch = str(record.get("kanban_dispatch") or "")
     observed_criteria = [item for item in dag_run.run_criteria(record) if item.get("check")]
-    if not dispatch or not observed_criteria:
+    if not observed_criteria:
         return "", [], {}
 
     run_id = str(record.get("run") or "")
     node_id = str(verify_node.get("id") or "")
+    dispatch = _binding(record, node_id)
     token = dag_run.attempt_token(verify_node)
+    if record.get("backend") or record.get("handoff_root"):
+        return "criteria_unobserved", [str(item["id"]) for item in observed_criteria], {}
     current_tree = workspace_tree_digest(workspace)
     if not current_tree:
         return "criteria_evidence_missing", [str(item["id"]) for item in observed_criteria], {}
@@ -489,7 +470,7 @@ def verify_observed_criteria(
         wanted_check = normalize_check_id(item["check"])
         receipt = read_observed_receipt(omh_home, dispatch_digest=dispatch, run=run_id, criterion_id=cid)
         if receipt is None:
-            reused = _matching_lifecycle_receipt(
+            reused = record.get("kanban_dispatch") and _matching_lifecycle_receipt(
                 omh_home,
                 board=board,
                 task_id=task_id,
@@ -497,7 +478,7 @@ def verify_observed_criteria(
                 check=wanted_check,
                 workspace=workspace,
             )
-            if reused is not None:
+            if reused:
                 summary[cid] = {
                     "status": "passed",
                     "source": "kanban_lifecycle",

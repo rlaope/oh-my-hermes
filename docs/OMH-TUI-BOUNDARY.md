@@ -474,10 +474,10 @@ latest attempt outcome/reason, explicit `Unavailable (ledger pruned >24h)`
 telemetry status, `handoff_checked: false` warning, and no live worktree diff
 substitution), attempt-bound criteria (declared stored criterion outcomes shown
 only when the actual latest attempt has a valid attempt number and token,
-labeled as self-reported attempt prose rather than receipt proof, and failing
-closed without backfilling from earlier attempts), structured receipts (no DAG
-producer emits receipt bindings in this slice, so structured receipts always
-render `Unavailable / Not emitted · Unverified`), and the bounded local
+without backfilling from earlier attempts), structured receipts (a checked
+criterion shows as observed only with its own accepted attempt's stored
+passing summary, and prose remains self-reported. Without such a summary
+the receipts section shows `Unavailable / Not emitted · Unverified`), and the bounded local
 node-level mutable handoff preview (explicitly labeled as not bound to an
 attempt and possibly from an earlier attempt). For a saved run, the owner
 segment must belong to the current conversation. The pager does not open links,
