@@ -15642,13 +15642,24 @@ class Bridge:
             raise
 
     async def _on_frame(self, conn: Conn, frame) -> None:
-        if isinstance(frame, dict) and frame.get("method") == "clarify" and isinstance(frame.get("id"), str):
-            return await self._batch_clarify(conn, frame)
-        if (isinstance(frame, dict)
-                and frame.get("method") in ("device.authorize", "device.exec", "device.cancel", "device.release")
-                and isinstance(frame.get("id"), (str, int)) and not isinstance(frame.get("id"), bool)):
-            return await self._device_request(conn, frame)
-        if not isinstance(frame, dict) or frame.get("method") != "event":
+        if not isinstance(frame, dict) or not isinstance(frame.get("method"), str):
+            return
+        method = frame["method"]
+        if method != "event":
+            if "id" not in frame:  # notifications never get a reply
+                return
+            rid = frame["id"]
+            if method == "clarify":
+                if isinstance(rid, str):
+                    await self._batch_clarify(conn, frame)
+            elif method in ("device.authorize", "device.exec", "device.cancel", "device.release"):
+                if isinstance(rid, (str, int)) and not isinstance(rid, bool):
+                    await self._device_request(conn, frame)
+            elif rid is None or type(rid) in (str, int, float):
+                # Hermes counts -32601 as this viewer declining, so another viewer can still answer.
+                await self._send_gateway_response(conn, {
+                    "jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "Method not found"},
+                })
             return
         params = frame.get("params")
         if not isinstance(params, dict):

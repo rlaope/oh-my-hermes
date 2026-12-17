@@ -905,6 +905,40 @@ class BotsReady(BridgeCase):
             self.assertEqual((await s.req("bots.ready", bot="kami"))["error"]["code"], "bot_offline")
 
 
+class GatewayRequests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.bridge = ob.Bridge(token=TOKEN)
+        self.conn = ob.Conn({"name": "kami"})
+        self.send = mock.AsyncMock()
+        self.conn.client = types.SimpleNamespace(send_response=self.send)
+
+    async def test_unsupported_request_declines_once_on_the_receiving_connection(self):
+        for method, rid in (("plugin.request", "probe-1"), ("unknown.method", 0), ("plugin.request", None)):
+            with self.subTest(method=method, rid=rid):
+                self.send.reset_mock()
+                await self.bridge._on_frame(self.conn, {
+                    "jsonrpc": "2.0", "method": method, "id": rid,
+                    "params": {"session_id": "demo", "plugin": "example", "name": "ping", "payload": {}},
+                })
+                self.send.assert_awaited_once_with({
+                    "jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "Method not found"},
+                })
+
+    async def test_only_requests_with_valid_ids_get_a_reply(self):
+        await self.bridge._on_frame(self.conn, {"jsonrpc": "2.0", "method": "plugin.request", "params": {}})
+        await self.bridge._on_frame(self.conn, {"jsonrpc": "2.0", "id": "probe-1", "result": {}})
+        await self.bridge._on_frame(self.conn, {"jsonrpc": "2.0", "method": "plugin.request", "id": True})
+        self.send.assert_not_awaited()
+
+    async def test_event_with_an_id_still_reaches_its_handler(self):
+        self.bridge.emit = mock.AsyncMock()
+        await self.bridge._on_frame(self.conn, {
+            "jsonrpc": "2.0", "method": "event", "id": "event-1", "params": {"type": "sessions.changed"},
+        })
+        self.bridge.emit.assert_awaited_once_with("elsewhere.update", "kami")
+        self.send.assert_not_awaited()
+
+
 class EventMapping(BridgeCase):
     def fixture_frames(self):
         return json.loads(FIXTURE.read_text(encoding="utf-8"))
