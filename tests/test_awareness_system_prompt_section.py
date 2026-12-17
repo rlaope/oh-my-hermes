@@ -10,12 +10,14 @@ the API, or a session the section did not render for, keeps the old path.
 from __future__ import annotations
 
 import tempfile
+import types
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
 from _local_package import load_local_package
+from _module_patch import patch_modules
 
 load_local_package()
 
@@ -27,6 +29,7 @@ from omh.plugin_bundle.omh import register
 from omh.plugin_bundle.omh.awareness import awareness_primer_context
 from omh.plugin_bundle.omh.hooks import llm_hooks
 from omh.plugin_bundle.omh import turn_budget
+from omh.plugin_bundle.omh.installed_skills import HERMES_TURN_AGENT_MODULE, HERMES_TURN_AGENT_READER
 
 # Hermes' own limits (`hermes_cli/plugins_dispatch.py`), copied because the
 # host is not importable here. The per-section cap is what `max_chars` may not
@@ -127,6 +130,55 @@ class SectionTestCase(unittest.TestCase):
 
 
 class RegistrationTests(SectionTestCase):
+    def test_frozen_primer_does_not_borrow_another_sessions_tool_list(self) -> None:
+        info = _session_info("mine", model="qwen3-4b-instruct-2507", provider="custom",
+                             hermes_home=str(self.hermes_home), omh_home=str(self.omh_home))
+        module = types.ModuleType(HERMES_TURN_AGENT_MODULE)
+        agent = types.SimpleNamespace(session_id="parent", valid_tool_names={"read_file", "patch"})
+        vars(module)[HERMES_TURN_AGENT_READER] = lambda: agent
+        with patch_modules({HERMES_TURN_AGENT_MODULE: module}), mock.patch.dict(
+                "os.environ", OMH_LOCAL_PROFILE="on", OMH_LOCAL_TOOLSET="lean", OMH_LOCAL_MIDDLEWARE="auto"):
+            self.assertEqual(llm_hooks.awareness_system_prompt_section(info), awareness_primer_context())
+            agent.session_id = "mine"
+            malformed = {**info, "tool_names": "patch,read_file"}
+            self.assertEqual(llm_hooks.awareness_system_prompt_section(malformed), awareness_primer_context())
+            self.assertEqual(llm_hooks.awareness_system_prompt_section(info), llm_hooks._LOCAL_FILE_PRIMER)
+
+    def test_lean_file_session_keeps_the_evidence_boundary_and_directory_budget(self) -> None:
+        info = _session_info("local-files", model="qwen3-4b-instruct-2507", provider="custom",
+                             hermes_home=str(self.hermes_home), omh_home=str(self.omh_home))
+        info["tool_names"] = ["patch", "read_file", "search_files", "write_file"]
+        normal = awareness_primer_context()
+        with mock.patch.dict("os.environ", OMH_LOCAL_PROFILE="on", OMH_LOCAL_TOOLSET="lean",
+                             OMH_LOCAL_MIDDLEWARE="auto"), mock.patch.object(
+                llm_hooks, "identity_catalog_context", return_value="Known directory") as directory:
+            text = llm_hooks.awareness_system_prompt_section(info)
+            directory.assert_called_once_with(self.omh_home.resolve(),
+                                              max_chars=llm_hooks.AWARENESS_SECTION_MAX_CHARS - len(normal) - 2)
+            self.assertLess(len(text), len(normal) // 2)
+            for item in ("[OMH Awareness]", "observed results", "never prove execution", "host persona",
+                         "mid-turn", "Known directory"):
+                self.assertIn(item, text)
+            self.assertNotIn("[OMH Awareness]", self.first_turn_context("local-files"))
+
+    def test_uncertain_or_wider_sessions_use_the_complete_primer(self) -> None:
+        info = dict(_session_info("other", model="qwen3-4b-instruct-2507", provider="custom",
+                                  hermes_home=str(self.hermes_home), omh_home=str(self.omh_home)),
+                    tool_names=["read_file", "patch"])
+        with mock.patch.dict("os.environ", OMH_LOCAL_PROFILE="on", OMH_LOCAL_TOOLSET="lean",
+                             OMH_LOCAL_MIDDLEWARE="auto"):
+            for overrides in ({"session_id": ""}, {"platform": "subagent"}, {"platform": "tui"},
+                              {"tool_names": []}, {"tool_names": ["read_file"]},
+                              {"tool_names": ["read_file", "patch", "terminal"]}):
+                self.assertEqual(llm_hooks.awareness_system_prompt_section({**info, **overrides}),
+                                 awareness_primer_context())
+            for env in ({"OMH_LOCAL_PROFILE": "off"}, {"OMH_LOCAL_TOOLSET": "full"},
+                        {"OMH_LOCAL_MIDDLEWARE": "off"}):
+                with mock.patch.dict("os.environ", env):
+                    self.assertEqual(llm_hooks.awareness_system_prompt_section(info), awareness_primer_context())
+            with mock.patch.object(llm_hooks, "read_local_runtime_posture", side_effect=OSError):
+                self.assertEqual(llm_hooks.awareness_system_prompt_section(info), awareness_primer_context())
+
     def test_a_host_with_the_api_gets_a_bounded_awareness_section(self) -> None:
         ctx = _SectionCtx()
         register(ctx)
