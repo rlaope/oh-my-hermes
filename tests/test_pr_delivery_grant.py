@@ -912,6 +912,8 @@ class ReviewProbeTableTests(unittest.TestCase):
         ("write_file", {"path": "repo/.GIT/hooks/pre-push", "content": "x"}, True),
         ("write_file", {"path": "repo/.git", "content": "gitdir: /tmp/evil"}, True),
         ("patch", {"path": "repo/.git/config", "old_string": "a", "new_string": "b"}, True),
+        ("patch", {"patch": "*** Begin Patch\n*** Update File: repo/.git/config\n@@\n-a\n+b\n*** End Patch\n"}, True),
+        ("patch", {"mode": "patch", "path": "repo/.git/config", "old_string": "a", "new_string": "b"}, True),
         ("mcp_github_merge_pull_request", {}, True),
         ("mcp_github_add_issue_comment", {"issue_number": 42, "body": "/merge"}, True),
         ("mcp_github_update_issue", {"issue_number": 42, "state": "closed"}, True),

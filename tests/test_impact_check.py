@@ -54,6 +54,20 @@ class EditTargetTests(unittest.TestCase):
                 "*** Delete File: src/gone.py\n*** End Patch\n")
         # A deleted module stays open in the server; its importers would not show the break.
         self.assertEqual(edit_targets("patch", {"mode": "patch", "patch": body}), ["src/a.py"])
+        self.assertEqual(edit_targets("patch", {"patch": body}), ["src/a.py"])
+        self.assertEqual(edit_targets("patch", {"mode": "replace", "patch": body}), ["src/a.py"])
+        self.assertEqual(
+            edit_targets("patch", {"mode": "patch", "path": "src/b.py", "old_string": "x"}),
+            ["src/b.py"],
+        )
+        self.assertEqual(
+            edit_targets("patch", {"mode": "replace", "path": "src/b.py", "old_string": "x", "patch": body}),
+            ["src/b.py"],
+        )
+        self.assertEqual(
+            edit_targets("patch", {"mode": "patch", "path": "src/b.py", "old_string": "x", "patch": body}),
+            ["src/a.py"],
+        )
 
     def test_other_tools_and_files_ignored(self):
         self.assertEqual(edit_targets("read_file", {"path": "a.py"}), [])

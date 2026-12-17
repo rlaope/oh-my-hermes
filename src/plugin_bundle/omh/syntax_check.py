@@ -28,6 +28,7 @@ import re
 import stat
 import tomllib
 import warnings
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
@@ -63,11 +64,21 @@ def _is_jsonc_path(raw_path: str) -> bool:
     return any(part.casefold() in _JSONC_DIRS for part in p.parts)
 
 
+def _is_v4a_patch(args: Mapping[str, Any]) -> bool:
+    """Match Hermes ``patch_shape``: V4A when ``patch`` is non-blank and replace fields do not tie-break to replace."""
+    body = args.get("patch")
+    if not (isinstance(body, str) and bool(body) and not body.isspace()):
+        return False
+    if bool(args.get("path")) or bool(args.get("old_string")):
+        return args.get("mode") == "patch"
+    return True
+
+
 def _extract_candidate_paths(tool_name: str, args: object) -> list[str]:
     if not isinstance(args, dict):
         return []
     paths: list[str] = []
-    if tool_name == "patch" and args.get("mode") == "patch":
+    if tool_name == "patch" and _is_v4a_patch(args):
         body = args.get("patch")
         if isinstance(body, str):
             paths.extend(m.group(1).strip() for m in _V4A_FILE_RE.finditer(body))
