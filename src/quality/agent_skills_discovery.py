@@ -1073,6 +1073,8 @@ def build_agent_skills_evidence(
         host_versions={host: version for host, (_status, version) in versions.items()},
     )
     if observing:
+        # The live roots were validated before the version checks.
+        assert project_root is not None and user_home is not None
         # Hosts that share a scan path read the same pack bytes once, and
         # every receipt for that path carries that read's window.
         reads: dict[tuple[str, str, str], InstalledRead] = {}
@@ -1155,14 +1157,17 @@ def format_agent_skills_evidence(payload: Mapping[str, object]) -> str:
     lines = [
         f"Agent Skills host evidence ({payload['receipt_source']} receipts), pack catalog revision {str(revision)[:12]}",
     ]
-    for row in payload["matrix"]:
+    matrix, receipts = payload["matrix"], payload["receipts"]
+    if not isinstance(matrix, list) or not isinstance(receipts, list):
+        raise DiscoveryEvidenceError("evidence matrix and receipts must be lists")
+    for row in matrix:
         version = row["host_version"] or f"not observed ({row['host_version_status']})"
         lines.append(
             f"  {row['host']:<9} {row['scope']:<5} {row['evidence_class']:<26} "
             f"host version {version}; freshness {row['freshness']}"
         )
         lines.append(f"  {'':<15} installed: {row['installed_detail'] or 'no receipt for this host and scope'}")
-    for receipt in payload["receipts"]:
+    for receipt in receipts:
         if receipt["discovery_mechanism"] != "none":
             stage = receipt["stages"][1]
             lines.append(f"  {receipt['host']} {receipt['scope']} discovery ({stage['reason']}): {stage['detail']}")

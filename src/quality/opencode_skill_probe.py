@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from io import BufferedReader
 import os
 from pathlib import Path
 import signal
@@ -58,7 +59,7 @@ def run_listing(project: Path, executable: str) -> tuple[int, BoundedDiagnosticC
     )
     drainer = None
     try:
-        if process.stdout is None:
+        if not isinstance(process.stdout, BufferedReader):
             raise OSError("opencode listing pipe unavailable")
         reader = DiagnosticPipeDrainer(process.stdout, max_bytes=OUTPUT_LIMIT, name="opencode-skill-list")
         reader.start()
@@ -69,8 +70,7 @@ def run_listing(project: Path, executable: str) -> tuple[int, BoundedDiagnosticC
             raise TimeoutError from exc
     finally:
         clean = owner.terminate(signal.SIGTERM)
-        if drainer is not None:
-            output = drainer.finish(1)
-    if not clean:
-        raise OSError("opencode process group did not exit")
+        output = drainer.finish(1) if drainer is not None else None
+    if not clean or output is None:
+        raise OSError("opencode process cleanup failed")
     return status, output
