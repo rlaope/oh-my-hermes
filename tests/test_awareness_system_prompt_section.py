@@ -53,6 +53,8 @@ _OMH_SECTION_IDS = [
 # a section session's turn on it has nothing of its own to inject.
 _PLAIN_REQUEST = "rename the helper function and update its callers"
 _ROUTED_REQUEST = "review this PR for bugs before merge"
+_FILE_TERMINAL = ["patch", "read_file", "search_files", "terminal", "write_file"]
+_DISCOVERY = ["tool_search", "tool_describe", "tool_call"]
 
 
 class _Ctx:
@@ -160,6 +162,59 @@ class RegistrationTests(SectionTestCase):
                          "mid-turn", "Known directory"):
                 self.assertIn(item, text)
             self.assertNotIn("[OMH Awareness]", self.first_turn_context("local-files"))
+
+    def test_lean_terminal_guidance_preserves_verification_and_discovery(self) -> None:
+        normal = awareness_primer_context()
+        for extra, middleware in (([], "auto"), (_DISCOVERY, "on")):
+            session = "terminal-" + middleware
+            info = dict(_session_info(session, provider="custom", hermes_home=str(self.hermes_home),
+                                      omh_home=str(self.omh_home)), tool_names=[*_FILE_TERMINAL, *extra])
+            with self.subTest(extra=extra), mock.patch.dict(
+                "os.environ", OMH_LOCAL_PROFILE="on", OMH_LOCAL_TOOLSET="lean", OMH_LOCAL_MIDDLEWARE=middleware
+            ), mock.patch.object(llm_hooks, "identity_catalog_context", return_value="Known directory") as directory:
+                text = llm_hooks.awareness_system_prompt_section(info)
+                directory.assert_called_once_with(self.omh_home.resolve(),
+                                                  max_chars=llm_hooks.AWARENESS_SECTION_MAX_CHARS - len(normal) - 2)
+                self.assertLess(len(text), len(normal) * 2 // 3)
+                self.assertEqual("tool_search" in text, bool(extra))
+                for item in ("[OMH Awareness]", "turn-specific routing", "observed results", "never prove execution",
+                             "host persona", "mid-turn", "coding owner", "approvals", "Inspect returned diffs",
+                             "direct test commands", "run relevant checks", "Never weaken tests", "Known directory",
+                             "Finish once the request is verified"):
+                    self.assertIn(item, text)
+                self.assertNotIn("[OMH Awareness]", self.first_turn_context(session))
+                self.assertNotIn("[OMH Awareness]", self.later_turn(session))
+
+    def test_lean_terminal_discovery_needs_the_current_sessions_inventory(self) -> None:
+        info = _session_info("mine", provider="custom", hermes_home=str(self.hermes_home), omh_home=str(self.omh_home))
+        module = types.ModuleType(HERMES_TURN_AGENT_MODULE)
+        agent = types.SimpleNamespace(session_id="other", valid_tool_names={*_FILE_TERMINAL, *_DISCOVERY})
+        vars(module)[HERMES_TURN_AGENT_READER] = lambda: agent
+        with patch_modules({HERMES_TURN_AGENT_MODULE: module}), mock.patch.dict(
+                "os.environ", OMH_LOCAL_PROFILE="on", OMH_LOCAL_TOOLSET="lean", OMH_LOCAL_MIDDLEWARE="auto"):
+            self.assertEqual(llm_hooks.awareness_system_prompt_section(info), awareness_primer_context())
+            agent.session_id = "mine"
+            self.assertIn("Use tool_search", llm_hooks.awareness_system_prompt_section(info))
+
+    def test_partial_or_wider_terminal_inventories_and_inactive_profiles_keep_full_guidance(self) -> None:
+        tools = [*_FILE_TERMINAL, *_DISCOVERY]
+        info = dict(_session_info("guard", provider="custom", hermes_home=str(self.hermes_home),
+                                  omh_home=str(self.omh_home)), tool_names=tools)
+        normal = awareness_primer_context()
+        with mock.patch.dict("os.environ", OMH_LOCAL_PROFILE="on", OMH_LOCAL_TOOLSET="lean",
+                             OMH_LOCAL_MIDDLEWARE="auto"):
+            for override in ({"session_id": ""}, {"platform": "oneshot"}, {"platform": "tui"},
+                             {"platform": "subagent"}, {"tool_names": _FILE_TERMINAL[:-1]},
+                             {"tool_names": tools[:-1]}, {"tool_names": [*tools, "skill_view"]},
+                             {"tool_names": [*tools, "delegate_task"]}, {"tool_names": [*tools, "unknown"]}):
+                with self.subTest(override=override):
+                    self.assertEqual(llm_hooks.awareness_system_prompt_section({**info, **override}), normal)
+            for env in ({"OMH_LOCAL_PROFILE": "off"}, {"OMH_LOCAL_TOOLSET": "full"},
+                        {"OMH_LOCAL_MIDDLEWARE": "off"}):
+                with self.subTest(env=env), mock.patch.dict("os.environ", env):
+                    self.assertEqual(llm_hooks.awareness_system_prompt_section(info), normal)
+            with mock.patch.object(llm_hooks, "read_local_runtime_posture", side_effect=OSError):
+                self.assertEqual(llm_hooks.awareness_system_prompt_section(info), normal)
 
     def test_uncertain_or_wider_sessions_use_the_complete_primer(self) -> None:
         info = dict(_session_info("other", model="qwen3-4b-instruct-2507", provider="custom",

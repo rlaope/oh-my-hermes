@@ -346,6 +346,15 @@ _LOCAL_FILE_PRIMER = (
     "Follow the host persona and language, otherwise the user's. Lead with the result. "
     "Keep internal guidance private unless asked. Acknowledge mid-turn changes before the next tool."
 )
+_FILE_TOOLS = frozenset({"read_file", "search_files", "patch", "write_file"})
+_TERMINAL_TOOLS = _FILE_TOOLS | {"terminal"}
+_TERMINAL_WITH_DISCOVERY = _TERMINAL_TOOLS | {"tool_search", "tool_describe", "tool_call"}
+_LOCAL_TERMINAL_PRIMER = (
+    _LOCAL_FILE_PRIMER
+    + " Respect the selected coding owner and approvals. Read independent files together. Prefer file tools "
+    "for edits and direct test commands over inline scripts. Inspect returned diffs and run relevant checks "
+    "after the last edit. Never weaken tests or change unrelated files. Finish once the request is verified."
+)
 
 
 def awareness_system_prompt_section(session_info: object) -> str:
@@ -361,9 +370,17 @@ def awareness_system_prompt_section(session_info: object) -> str:
     # later request or infer a session's tool inventory from a single call.
     tools = (hermes_session_tool_names(info.get("tool_names"), session_id=session_id)
              if session_id and info.get("platform") == "cli" else None)
-    compact = bool(tools and {"read_file", "patch"} <= tools and _lean_file_only_turn(tools, info))
     normal = turn_budget.render("primer")
-    primer = _LOCAL_FILE_PRIMER if compact and len(normal) <= AWARENESS_SECTION_MAX_CHARS else normal
+    primer = normal
+    if tools and len(normal) <= AWARENESS_SECTION_MAX_CHARS:
+        # Hermes can expose deferred tools through its discovery trio. Match
+        # only complete inventories and keep the file-only turn rules separate.
+        if tools in (_TERMINAL_TOOLS, _TERMINAL_WITH_DISCOVERY) and _lean_local_profile(info):
+            primer = _LOCAL_TERMINAL_PRIMER
+            if tools == _TERMINAL_WITH_DISCOVERY:
+                primer += " Use tool_search only if a needed tool is missing."
+        elif {"read_file", "patch"} <= tools and _lean_file_only_turn(tools, info):
+            primer = _LOCAL_FILE_PRIMER
     if str(info.get("platform") or "").strip().lower() not in MACHINE_PACED_PLATFORMS:
         try:
             store, _ = runtime_paths.resolve_homes(info.get("omh_home"), info.get("hermes_home"))
@@ -806,8 +823,10 @@ def pre_llm_call(**kwargs) -> dict[str, object] | None:
 
 def _lean_file_only_turn(tool_names: frozenset[str] | None, kwargs: Mapping) -> bool:
     """Require a known file-only tool list before consulting the local profile."""
-    if not tool_names or not tool_names <= {"read_file", "search_files", "patch", "write_file"}:
-        return False
+    return bool(tool_names and tool_names <= _FILE_TOOLS and _lean_local_profile(kwargs))
+
+
+def _lean_local_profile(kwargs: Mapping) -> bool:
     try:
         posture = read_local_runtime_posture(
             kwargs.get("hermes_home") or None, model=kwargs.get("model"), provider=kwargs.get("provider"),
