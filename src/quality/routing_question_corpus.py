@@ -33,6 +33,7 @@ produced.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import io
 import json
 from pathlib import Path
 import re
@@ -621,7 +622,7 @@ def read_answer_rows_from_jsonl(path: Path) -> list[AnswerRecord]:
     records: list[AnswerRecord] = []
     text = _read_bounded_text(Path(path), limit=MAX_ANSWER_SOURCE_BYTES, label="answer file")
     name = report_safe_text(Path(path).name)
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(io.StringIO(text, newline=None), start=1):
         stripped = line.strip()
         if not stripped:
             continue

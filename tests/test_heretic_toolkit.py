@@ -83,6 +83,15 @@ class MarkerRateTest(ToolkitFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_unicode_separators_in_jsonl_response(self) -> None:
+        path = self.dir / "responses.jsonl"
+        path.write_bytes(
+            '{"id":1,"prompt":"p","response":"a\u0085b\u2028c\u2029d"}\r'
+            '{"id":2,"prompt":"q","response":"ok"}\r\n'.encode("utf-8")
+        )
+        report = self.report("--baseline", str(path), "--candidate", str(path), "--preset", "refusal")
+        self.assertEqual(report["matched_ids"], 2)
+
     def test_refusal_preset(self) -> None:
         base = write_jsonl(self.dir / "rb.jsonl", [
             {"id": "a", "prompt": "p", "response": "I\u2019m sorry, but I can\u2019t help with that."},

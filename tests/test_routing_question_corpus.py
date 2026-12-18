@@ -616,6 +616,16 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
             ]
         )
 
+    def test_jsonl_keeps_unicode_separators_inside_answers(self) -> None:
+        row = _answer_row("neg-1", "model", "a\u0085b\u2028c\u2029d", {})
+        with TemporaryDirectory() as root:
+            path = Path(root) / "answers.jsonl"
+            path.write_bytes((json.dumps(row, ensure_ascii=False) + "\r\n\rbroken\n").encode())
+            valid, broken = read_answer_source(path)
+        self.assertEqual(valid.answers, row["answers"])
+        self.assertEqual(broken.ref, "answers.jsonl:3")
+        self.assertIn("line is not JSON", broken.error)
+
     def test_a_jsonl_file_names_the_line_that_could_not_be_read(self) -> None:
         with TemporaryDirectory() as root:
             path = Path(root) / "answers.jsonl"
