@@ -509,12 +509,14 @@ class DefineTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             target = path.with_name("missing")
             try:
-                path.symlink_to(target)
+                path.symlink_to(target.name)
             except OSError:
                 self.skipTest("this platform cannot make a symlink here")
+            original_target = path.readlink()
+            self.assertFalse(target.exists())
             result = call(action="define", run="feat", nodes=[node("api")])
             self.assertEqual(result["reason"], "dag_store_unreadable")
-            self.assertEqual(path.readlink(), target)
+            self.assertEqual(path.readlink(), original_target)
             self.assertFalse(target.exists())
             self.assertFalse(path.with_suffix("").exists())
 
@@ -524,10 +526,11 @@ class DefineTests(unittest.TestCase):
                 slots_table(home)
                 call(action="define", run="old", nodes=[node("api")])
                 call(action="cancel", run="old")
-                old = dag_run.record_path(home.omh, PARENT, "old")
+                omh = home.omh.resolve()
+                old = dag_run.record_path(omh, PARENT, "old")
                 saved = old.read_bytes()
                 report = handoff(home, "old", "api", "keep")
-                path = dag_run.record_path(home.omh, PARENT, "feat")
+                path = dag_run.record_path(omh, PARENT, "feat")
                 record = dag_run.new_record(PARENT, "feat", None, None, [node("api")], time.time())
                 incoming = json.dumps(record).encode() if valid else b"{"
                 locked = dag_run.locked
@@ -556,7 +559,8 @@ class DefineTests(unittest.TestCase):
                 slots_table(home)
                 call(action="define", run="old", nodes=[node("api")])
                 call(action="cancel", run="old")
-                old = dag_run.record_path(home.omh, PARENT, "old")
+                omh = home.omh.resolve()
+                old = dag_run.record_path(omh, PARENT, "old")
                 report = handoff(home, "old", "api", "keep")
                 replacement = json.loads(old.read_bytes())
                 if change in ("run", "session_id", "name"):
@@ -1957,8 +1961,9 @@ class ExtendTests(unittest.TestCase):
     def test_define_preserves_a_finished_run_extended_before_the_retention_lock(self) -> None:
         with homes() as home:
             self.assertEqual(self._done(home)["state"], "done")
-            victim = dag_run.record_path(home.omh, PARENT, "feat")
-            report = dag_run.handoff_path(home.omh, PARENT, "feat", "api")
+            omh = home.omh.resolve()
+            victim = dag_run.record_path(omh, PARENT, "feat")
+            report = dag_run.handoff_path(omh, PARENT, "feat", "api")
             locked = dag_run.locked
             saved = []
 
@@ -1979,13 +1984,14 @@ class ExtendTests(unittest.TestCase):
             self.assertEqual(victim.read_bytes(), saved[0])
             self.assertEqual(report.read_text(), "done")
             self.assertEqual(result["reason"], "too_many_runs", result)
-            self.assertFalse(dag_run.record_path(home.omh, PARENT, "new").exists())
+            self.assertFalse(dag_run.record_path(omh, PARENT, "new").exists())
 
     def test_extend_does_not_recreate_a_run_pruned_before_its_lock(self) -> None:
         with homes() as home:
             self.assertEqual(self._done(home)["state"], "done")
-            victim = dag_run.record_path(home.omh, PARENT, "feat")
-            report = dag_run.handoff_path(home.omh, PARENT, "feat", "api")
+            omh = home.omh.resolve()
+            victim = dag_run.record_path(omh, PARENT, "feat")
+            report = dag_run.handoff_path(omh, PARENT, "feat", "api")
             locked = dag_run.locked
 
             def prune_before_lock(path):
@@ -2029,7 +2035,8 @@ class ExtendTests(unittest.TestCase):
         for field in ("defined_at", "session_id", "run", "unreadable", "updated_at"):
             with self.subTest(field=field), homes() as home:
                 self._done(home)
-                path = dag_run.record_path(home.omh, PARENT, "feat")
+                omh = home.omh.resolve()
+                path = dag_run.record_path(omh, PARENT, "feat")
                 record = dag_run.read_run(path)
                 record[field] = record[field] + 1 if field.endswith("_at") else "other"
                 record["name"] = "Updated name"
