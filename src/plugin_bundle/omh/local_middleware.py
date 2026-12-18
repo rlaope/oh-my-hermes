@@ -843,6 +843,64 @@ def _field(obj: Any, key: str) -> Any:
     return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
 
 
+_DSML_OPEN = re.compile(r"<([|｜])DSML\1\s*tool_calls>\s*")
+_DSML_INVOKE = re.compile(r'<([|｜])DSML\1\s*invoke\s+name="([A-Za-z0-9_.:-]+)">\s*')
+_DSML_PARAM = re.compile(
+    r'<([|｜])DSML\1\s*parameter\s+name="([A-Za-z0-9_.:-]+)"\s+string="(true|false)">'
+    r'([^<]*)</\1DSML\1\s*parameter>\s*'
+)
+_DSML_END = re.compile(r"</([|｜])DSML\1\s*invoke>\s*")
+_DSML_CLOSE = re.compile(r"</([|｜])DSML\1\s*tool_calls>")
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate argument key")
+    return result
+
+
+def _deepseek_calls(text: str, allowed: set[str]) -> list[dict[str, Any]]:
+    """Consume a single DSML envelope left to right. Never recover a subset."""
+    if not allowed or len(text) > 131_072:
+        return []
+    start = _DSML_OPEN.match(text)
+    if not start:
+        return []
+    pipe, pos = start[1], start.end()
+    calls = []
+    nonce = secrets.token_hex(4)
+    while invoke := _DSML_INVOKE.match(text, pos):
+        name = invoke[2]
+        if invoke[1] != pipe or name not in allowed or name == "_i" or len(calls) >= 32:
+            return []
+        pos = invoke.end()
+        args: dict[str, Any] = {}
+        while param := _DSML_PARAM.match(text, pos):
+            delimiter, key, literal, raw = param.groups()
+            if delimiter != pipe or key in args:
+                return []
+            try:
+                args[key] = raw if literal == "true" else json.loads(raw, object_pairs_hook=_unique_json_object)
+            except (ValueError, RecursionError):
+                return []
+            pos = param.end()
+        end = _DSML_END.match(text, pos)
+        if not end or end[1] != pipe:
+            return []
+        pos = end.end()
+        try:
+            arguments = json.dumps(args, allow_nan=False)
+        except (ValueError, RecursionError):
+            return []
+        calls.append({
+            "id": f"omh_repaired_{nonce}_{len(calls) + 1}", "type": "function",
+            "function": {"name": name, "arguments": arguments},
+        })
+    close = _DSML_CLOSE.fullmatch(text, pos)
+    return calls if close and close[1] == pipe else []
+
+
 def _repair_response_object(response: Any, request: Mapping[str, Any]) -> Any:
     if response is None or not request.get("tools"):
         return response
@@ -865,7 +923,13 @@ def _repair_response_object(response: Any, request: Mapping[str, Any]) -> Any:
                 or _field(part, "stop_reason") not in (None, "stop", "end_turn", "tool_use")
                 or _field(part, "status") not in (None, "ok", "success", "completed")):
             return response
-    repaired, cleaned = extract_leaked_tool_calls(content, _declared_tool_names(request))
+    allowed = _declared_tool_names(request)
+    if content.lstrip().startswith(("<|DSML|", "<｜DSML｜")):
+        if local_model_profile(request.get("model"))["family"] != "deepseek":
+            return response
+        repaired, cleaned = _deepseek_calls(content.strip(), allowed), ""
+    else:
+        repaired, cleaned = extract_leaked_tool_calls(content, allowed)
     if not repaired:
         return response
     if len(repaired) > 1 and (

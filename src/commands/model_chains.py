@@ -1170,24 +1170,24 @@ def build_local_preset_overrides(
         raise ValueError("--cloud-model is only valid with the 'hybrid-saver' preset")
     primary_local = _validate_preset_model(local_model, "--local-model")
     fast_local = _validate_preset_model(fast_model, "--fast-model") if fast_model.strip() else primary_local
+    from ..plugin_bundle.omh.local_model_profiles import local_model_profile
+
     heavy_local_effort = _effort_for_preset_model(primary_local, "high")
     fast_local_effort = _effort_for_preset_model(fast_local, "low")
+    capable_effort = local_model_profile(primary_local).get("capable_effort", heavy_local_effort)
+
+    def local_entry_for(category: str) -> dict[str, str]:
+        if category in _FAST_PRESET_CATEGORIES:
+            model, effort = fast_local, fast_local_effort
+        else:
+            model = primary_local
+            effort = capable_effort if category == "capable" else heavy_local_effort
+        return {"model": model, "reasoning_effort": effort} if effort else {"model": model}
+
+    if preset == "local-only":
+        return {category: [local_entry_for(category)] for category in HERMES_MIXTURE_CATEGORY_CHAINS}
 
     overrides: dict[str, list[dict[str, str]]] = {}
-    if preset == "local-only":
-        for category in HERMES_MIXTURE_CATEGORY_CHAINS:
-            if category in _FAST_PRESET_CATEGORIES:
-                entry = {"model": fast_local}
-                if fast_local_effort:
-                    entry["reasoning_effort"] = fast_local_effort
-                overrides[category] = [entry]
-            else:
-                entry = {"model": primary_local}
-                if heavy_local_effort:
-                    entry["reasoning_effort"] = heavy_local_effort
-                overrides[category] = [entry]
-        return overrides
-
     # hybrid-saver (Architect/Editor + Lead/Worker): cloud frontier leads heavy
     # reasoning/review lanes; local model leads fast/routine lanes at $0 with
     # cloud escalation fallback.
@@ -1205,13 +1205,8 @@ def build_local_preset_overrides(
         if cloud_entry_effort:
             cloud_entry["reasoning_effort"] = cloud_entry_effort
 
-        local_entry_model = fast_local if category in _FAST_PRESET_CATEGORIES else primary_local
-        local_eff = fast_local_effort if category in _FAST_PRESET_CATEGORIES else heavy_local_effort
-        local_entry = {"model": local_entry_model}
-        if local_eff:
-            local_entry["reasoning_effort"] = local_eff
-
-        if local_entry_model.casefold() == cloud_entry_model.casefold():
+        local_entry = local_entry_for(category)
+        if local_entry["model"].casefold() == cloud_entry_model.casefold():
             overrides[category] = [local_entry] if category in _FAST_PRESET_CATEGORIES else [cloud_entry]
         elif category in _FAST_PRESET_CATEGORIES:
             overrides[category] = [local_entry, cloud_entry]

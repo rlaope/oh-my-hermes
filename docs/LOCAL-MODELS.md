@@ -95,6 +95,11 @@ or `plugins.entries.omh.settings.local_profile`):
      leaves prose examples, mixed or interrupted batches, refusals, native
      calls and structured JSON response requests alone. Tool choice and
      parallel-call restrictions still apply.
+   - On local DeepSeek requests, OMH also recognizes a standalone DSML
+     `tool_calls` block (ASCII or full-width bars) in a completed response.
+     String parameters retain their whitespace; other parameters require JSON.
+     OMH leaves malformed blocks as text and never retries the model. The
+     parser accepts up to 32 calls and 131,072 characters per block.
    - Normalizes common open-weight argument aliases (`file_path`/`directory` ->
      `path`, `old_str`/`oldText` -> `old_string`, `new_str`/`newText` ->
      `new_string`, `query` -> `pattern`, `cmd` -> `command`), unwraps stray
@@ -304,6 +309,17 @@ Or pick one of two operating modes by hand:
 
 ```bash
 omh model-chains preset local-only --local-model qwen4:35b-a3b
+```
+
+For `Qwen3.8-27B-Uncensored-MLX-4bit`, use `simple-work` or `quick` for
+routine execution (`low`), `capable` for general work such as planning
+(`medium`), and `architect`, `review-deep` or `review-wide` for design and
+review (`high`). This is a category choice, not automatic plan detection.
+Both presets keep `medium` on the local `capable` entry. Hybrid ordering
+and the main session's model stay unchanged. Preview with the served ID:
+
+```bash
+omh model-chains preset local-only --local-model Qwen3.8-27B-Uncensored-MLX-4bit --dry-run --json
 ```
 
 - **Architect / Editor Split (`hybrid-saver`, frontier planner + local worker):**
