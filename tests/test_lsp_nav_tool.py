@@ -27,6 +27,7 @@ from omh.plugin_bundle.omh.lsp_nav import (  # noqa: E402
     find_symbol_column,
     normalize_locations,
     path_to_uri,
+    plan_workspace_edit,
     py_index,
     utf16_col,
     valid_identifier,
@@ -290,6 +291,37 @@ class ApplyWorkspaceEditTests(_Root):
             apply_workspace_edit(self.root, targets, expected)
         self.assertEqual(self.read("a.py"), "LIMIT = 1\n")
         self.assertEqual(self.read("b.py"), "print(LIMIT)  # changed\n")
+
+    def test_aliased_uris_merge_into_single_plan(self):
+        a = self.write("a.py", "LIMIT = 1\nprint(LIMIT)\n")
+        uri = path_to_uri(a)
+        head, tail = uri.rsplit("/", 1)
+        alias_uri = f"{head}/./{tail}"
+        self.assertNotEqual(uri, alias_uri)
+        targets = {
+            uri: [_edit(0, 0, 5, "CAP")],
+            alias_uri: [_edit(1, 6, 11, "CAP")],
+        }
+        expected = self.snapshot(a)
+        plans = plan_workspace_edit(self.root, targets, expected)
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(plans[0], (a, b"CAP = 1\nprint(CAP)\n", 2))
+        result = apply_workspace_edit(self.root, targets, expected)
+        self.assertEqual(result, [("a.py", 2)])
+        self.assertEqual(self.read("a.py"), "CAP = 1\nprint(CAP)\n")
+
+    def test_aliased_uris_overlapping_ranges_rejected(self):
+        a = self.write("a.py", "LIMIT = 1\n")
+        uri = path_to_uri(a)
+        head, tail = uri.rsplit("/", 1)
+        alias_uri = f"{head}/./{tail}"
+        targets = {
+            uri: [_edit(0, 0, 4, "CAP")],
+            alias_uri: [_edit(0, 2, 5, "MAX")],
+        }
+        with self.assertRaises(OverlapError):
+            apply_workspace_edit(self.root, targets, self.snapshot(a))
+        self.assertEqual(self.read("a.py"), "LIMIT = 1\n")
 
 
 class CheckFnGatingTests(unittest.TestCase):
