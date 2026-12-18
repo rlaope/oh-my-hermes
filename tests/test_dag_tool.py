@@ -416,6 +416,176 @@ class DefineTests(unittest.TestCase):
         self.assertTrue(again.get("reused"), again)
         self.assertEqual(other["reason"], "run_exists")
 
+    def test_define_preserves_unreadable_run_until_restored(self) -> None:
+        args = dict(action="define", run="feat", nodes=[node("api")])
+        for damage in ("truncated", "empty", "unsupported", "invalid_id"):
+            with self.subTest(damage=damage), homes() as home:
+                slots_table(home)
+                self.assertEqual(len(call(**args)["calls"]), 1)
+                path = dag_run.record_path(home.omh, PARENT, "feat")
+                original = path.read_bytes()
+                report = handoff(home, "feat", "api", "prior work")
+                self.assertTrue(call(**args)["reused"])
+                damaged = {
+                    "invalid_id": json.dumps(dict(json.loads(original), nodes=[{"id": []}])).encode(),
+                    "truncated": original[:-12],
+                    "empty": b"",
+                    "unsupported": json.dumps(dict(json.loads(original), schema_version="unknown")).encode(),
+                }[damage]
+                path.write_bytes(damaged)
+                with patch.object(dag_run, "make_room", wraps=dag_run.make_room) as make_room:
+                    result = call(**args)
+                self.assertEqual(result["status"], "refused")
+                self.assertEqual(result["reason"], "dag_store_unreadable")
+                self.assertFalse(result.get("calls"))
+                self.assertNotIn(str(home.omh), json.dumps(result))
+                for phrase in ("preserve", "restore", "prior work", "fresh run id"):
+                    self.assertIn(phrase, result["say"].lower())
+                make_room.assert_not_called()
+                self.assertEqual(path.read_bytes(), damaged)
+                self.assertEqual(report.read_text(), "prior work")
+                path.write_bytes(original)
+                self.assertTrue(call(**args)["reused"])
+                self.assertEqual(path.read_bytes(), original)
+
+    def test_define_refuses_a_foreign_session_before_deriving_handoffs(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            record = dag_run.new_record("foreign", "feat", None, None, [node("api")], time.time())
+            dag_run.write_run(path, record)
+            saved = path.read_bytes()
+            with patch.object(dag_tool, "derive_for_dispatch", wraps=dag_tool.derive_for_dispatch) as derive:
+                result = call(action="define", run="feat", nodes=[node("api")])
+            derive.assert_not_called()
+            self.assertEqual(result["reason"], "dag_store_unreadable")
+            self.assertEqual(path.read_bytes(), saved)
+            self.assertFalse(path.with_suffix("").exists())
+
+    def test_define_refuses_a_misplaced_run_in_any_segment(self) -> None:
+        later = "20261020_150000_later"
+        args = dict(action="define", run="feat", nodes=[node("api")])
+        for session in (PARENT, later):
+            with self.subTest(session=session), homes() as home, patch.object(
+                    dag_tool._kanban_board_reader, "conversation_session_ids", return_value={PARENT, later}):
+                slots_table(home)
+                path = dag_run.record_path(home.omh, PARENT, "other")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                dag_run.write_run(path, dag_run.new_record(PARENT, "feat", None, None, args["nodes"], time.time()))
+                saved = path.read_bytes()
+                destination = dag_run.record_path(home.omh, session, "feat")
+                with patch.object(dag_run, "make_room", wraps=dag_run.make_room) as make_room:
+                    result = json.loads(dag_tool.omh_dag_handler(args, session_id=session))
+                self.assertEqual(result["status"], "refused")
+                self.assertEqual(result["reason"], "dag_store_unreadable")
+                make_room.assert_not_called()
+                self.assertEqual(path.read_bytes(), saved)
+                self.assertFalse(destination.exists())
+                self.assertFalse(destination.with_suffix("").exists())
+
+    def test_define_checks_the_earlier_segment_before_creating_a_run(self) -> None:
+        args = dict(action="define", run="feat", nodes=[node("api")])
+        later = "20261020_150000_later"
+        with homes() as home, patch.object(dag_tool._kanban_board_reader, "conversation_session_ids",
+                                           return_value={PARENT, later}):
+            slots_table(home)
+            call(**args)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            destination = dag_run.record_path(home.omh, later, "feat")
+            self.assertTrue(json.loads(dag_tool.omh_dag_handler(args, session_id=later))["reused"])
+            path.write_bytes(b"{")
+            result = json.loads(dag_tool.omh_dag_handler(args, session_id=later))
+            self.assertEqual(result["reason"], "dag_store_unreadable")
+            self.assertFalse(result.get("calls"))
+            self.assertEqual(path.read_bytes(), b"{")
+            self.assertFalse(destination.exists())
+            self.assertFalse(destination.with_suffix("").exists())
+
+    def test_define_preserves_a_dangling_record_link(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            target = path.with_name("missing")
+            try:
+                path.symlink_to(target)
+            except OSError:
+                self.skipTest("this platform cannot make a symlink here")
+            result = call(action="define", run="feat", nodes=[node("api")])
+            self.assertEqual(result["reason"], "dag_store_unreadable")
+            self.assertEqual(path.readlink(), target)
+            self.assertFalse(target.exists())
+            self.assertFalse(path.with_suffix("").exists())
+
+    def test_define_rechecks_under_lock_before_pruning_or_creating_handoffs(self) -> None:
+        for valid in (False, True):
+            with self.subTest(valid=valid), homes() as home:
+                slots_table(home)
+                call(action="define", run="old", nodes=[node("api")])
+                call(action="cancel", run="old")
+                old = dag_run.record_path(home.omh, PARENT, "old")
+                saved = old.read_bytes()
+                report = handoff(home, "old", "api", "keep")
+                path = dag_run.record_path(home.omh, PARENT, "feat")
+                record = dag_run.new_record(PARENT, "feat", None, None, [node("api")], time.time())
+                incoming = json.dumps(record).encode() if valid else b"{"
+                locked = dag_run.locked
+
+                @contextmanager
+                def concurrent_write(destination):
+                    with locked(destination) as mechanism:
+                        if destination == path:
+                            path.write_bytes(incoming)
+                        yield mechanism
+
+                with patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1), patch.object(
+                        dag_run, "locked", concurrent_write):
+                    result = call(action="define", run="feat", nodes=[node("api")])
+                self.assertEqual(result["status"], "refused")
+                self.assertEqual(result["reason"], "run_exists" if valid else "dag_store_unreadable")
+                self.assertFalse(result.get("calls"))
+                self.assertEqual(path.read_bytes(), incoming)
+                self.assertFalse(path.with_suffix("").exists())
+                self.assertEqual(old.read_bytes(), saved)
+                self.assertEqual(report.read_text(), "keep")
+
+    def test_define_preserves_a_record_restored_during_make_room(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            make_room = dag_run.make_room
+
+            def restore(*args):
+                room = make_room(*args)
+                path.write_bytes(b"partial")
+                return room
+
+            with patch.object(dag_run, "make_room", restore), patch.object(dag_tool, "_workspace_root") as workspace:
+                result = call(action="define", run="feat", nodes=[node("api")])
+            workspace.assert_not_called()
+            self.assertEqual(result["status"], "refused")
+            self.assertEqual(result["reason"], "dag_store_unreadable")
+            self.assertEqual(path.read_bytes(), b"partial")
+            self.assertFalse(path.with_suffix("").exists())
+
+    def test_define_rechecks_after_workspace_resolution(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            incoming = dag_run.new_record(PARENT, "feat", None, None, [node("other")], time.time())
+
+            def resolve(task):
+                dag_run.write_run(path, incoming)
+                return ""
+
+            with patch.object(dag_tool, "_workspace_root", resolve):
+                result = call(action="define", run="feat", nodes=[node("api")])
+            self.assertEqual(result["status"], "refused")
+            self.assertEqual(result["reason"], "run_exists")
+            self.assertEqual(dag_run.read_run(path), incoming)
+            self.assertFalse(path.with_suffix("").exists())
+
     def test_a_delegated_child_cannot_keep_a_run(self) -> None:
         with homes(), patch.object(dag_tool._nudge_budget, "session_is_delegated", return_value=True):
             result = call(action="define", run="feat", nodes=FEATURE)
