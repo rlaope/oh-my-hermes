@@ -50,6 +50,10 @@ All notable changes will be documented here.
   The refusal names the tool that was held. Accepted, superseded or cancelled
   runs, another session's or card's run, and guard-off pass as before.
 
+- **Verify saved output against the original bytes (#3819 by @RobinALG87).**
+  Saved terminal output containing CRLF or carriage returns can be recovered without
+  newline conversion.
+
 - **Per-dispatch worker usage in the cost receipt (#3648).** `omh_run_summary`
   and `omh quality-evidence cost-receipt` now add `kanban_dispatches`: one read-only row per
   worker run (board, task, run, `kanban_dispatch` digest) with its own priced and

@@ -120,6 +120,13 @@ class OutputTruncationContractTests(unittest.TestCase):
                 self.assertTrue(spill)
                 self.assertEqual(resolve_spill_reference(spill), payload)
 
+    def test_same_size_line_ending_change_still_fails_digest(self) -> None:
+        spill = write_output_spill(self.paths.runtime_output_spills_dir, "α\r\nβ\r")
+        self.assertEqual(resolve_spill_reference(spill), "α\r\nβ\r")
+        Path(spill["path"]).write_bytes("α\n\rβ\r".encode("utf-8"))
+        with self.assertRaisesRegex(ValueError, "digest"):
+            resolve_spill_reference(spill)
+
     def test_resolution_refuses_a_reference_whose_file_changed(self) -> None:
         bounded = truncate_output(
             "z" * 4000,
