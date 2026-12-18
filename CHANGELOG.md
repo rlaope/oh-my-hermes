@@ -43,6 +43,10 @@ All notable changes will be documented here.
   - Each room keeps its unsent composer text as a draft across switches and reloads (#3657).
   - The room settings popover no longer sits inside the window drag region, so its controls take clicks (#3656).
   - A thread the bot opens inherits the model pick confirmed in the main chat (#3640).
+- **Respect wrapper flags and working directory changes (#3817 by @brixtonpham).**
+  The command classifier accounts for clustered wrapper flags and directory changes before
+  deciding whether a PR operation is covered.
+
 - **Kanban DAG guard holds the final review handoff too (#3649).** With
   `OMH_KANBAN_DAG_GUARD=on`, a dispatched worker whose own DAG still has an
   unsettled verify node is now refused at `kanban_request_review` as well as at

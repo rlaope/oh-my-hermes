@@ -672,7 +672,8 @@ def _parse_wrapper_options(name: str, words: list[str]) -> tuple[int, bool] | st
 
 def _unwrap(segment: list[str]) -> tuple[list[str], list[str], bool] | str:
     """(assignment names, segment from its real command on, relocated), or hidden text when unreadable."""
-    names, words, relocated = *_split_assignments(segment), False
+    names, words = _split_assignments(segment)
+    relocated = False
     while words and (name := _basename(words[0]).lower()) in _WRAPPERS:
         parsed = _parse_wrapper_options(name, words)
         if isinstance(parsed, str):

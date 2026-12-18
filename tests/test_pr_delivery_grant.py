@@ -1449,6 +1449,8 @@ class GraphqlForkAndAdoptTests(_Home):
         self.assertEqual(gate.classify_command("env -C /tmp/other gh pr merge 42", prefix="bot/"), gate.FORGE_MERGE)
         for command, expected in (
             ("env -C /tmp/other git status", gate.LOCAL),
+            ("env -C /tmp/other git status && git status", gate.LOCAL),
+            ("env --chdir=/tmp/other git log -1; git status", gate.LOCAL),
             ("env --chdir=/tmp/other ls -la", gate.LOCAL),
             ("sudo -D /tmp/other git log -1", gate.LOCAL),
             ("sudo -C 3 git push origin HEAD:refs/heads/bot/fix", gate.PUSH_BOT_BRANCH),
