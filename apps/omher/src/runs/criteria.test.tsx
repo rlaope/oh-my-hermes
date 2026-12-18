@@ -47,19 +47,19 @@ describe("a criterion's recorded status", () => {
     expect(CRITERION_STATUSES.map((s) => t(`crit.${s}`))).toEqual(["met", "unmet", "unobserved", "unchecked"]);
   });
   it("names the verify node and attempt on hover, and for unchecked that no verify attempt was read", () => {
-    expect(criterionFrom({ status: "unmet", node: "check", attempt: 2 })).toBe("Reported by verify node check, attempt 2");
+    expect(criterionFrom({ status: "unmet", node: "check", attempt: 2 })).toBe("Read from verify node check, attempt 2");
     expect(criterionFrom({ status: "unchecked" })).toBe("No verify attempt has been read for this criterion yet.");
     expect(criterionFrom({ status: "met" })).toBe("");
     expect(criterionFrom({})).toBe("");
-    expect(line({ text: "x", status: "unmet", node: "check", attempt: 2 })).toContain('title="Reported by verify node check, attempt 2"');
+    expect(line({ text: "x", status: "unmet", node: "check", attempt: 2 })).toContain('title="Read from verify node check, attempt 2"');
     expect(line({ text: "x", status: "met" })).not.toContain("title=");
   });
   it("a criterion with no status, or one this app does not know, is its text alone, as before", () => {
     expect(line({ text: "The tool is opt-in" })).toBe("<li>The tool is opt-in</li>");
     expect(line({ text: "The tool is opt-in", status: "verified" as never })).toBe("<li>The tool is opt-in</li>");
   });
-  it("is the verify node's word, never CI's: the note says so and no word claims more", () => {
-    expect(renderToStaticMarkup(<CriteriaNote />)).toBe(
+  it("distinguishes run and attempt statuses without claiming CI evidence", () => {
+    expect(renderToStaticMarkup(<CriteriaNote scope="attempt" />)).toBe(
       '<p class="crit-note" data-testid="criteria-note">Status as the verify node reported it. Not CI, review or merge evidence.</p>',
     );
     for (const l of LANGS) {
@@ -67,6 +67,9 @@ describe("a criterion's recorded status", () => {
         expect(t(k, undefined, l), `${l} ${k}`).not.toMatch(/\bCI\b|verified|검증됨|検証済|已验证/i);
       expect(t("crit.reported", undefined, l), l).toContain("CI");
       expect(t("crit.reported", undefined, l), l).toContain("verify");
+      expect(t("crit.run", undefined, l), l).toContain("OMH");
+      expect(t("crit.run", undefined, l), l).toContain("CI");
+      expect(t("crit.run", undefined, l), l).not.toBe(t("crit.reported", undefined, l));
     }
   });
   it("is green only when met: an unobserved or unchecked criterion never takes the ok colour", () => {
@@ -90,6 +93,13 @@ describe("a verify node's drawer", () => {
       ["unobserved", "An export of 10k rows takes under 2 s"],
     ]);
     expect(html).toContain("Status as the verify node reported it. Not CI, review or merge evidence.");
+  });
+  it("keeps the attempt's met even when the run counts the check as unobserved", () => {
+    for (const name of ["checked-failed", "checked-blocked", "checked-legacy", "remote-read", "newer-failed"]) {
+      const run = runOf(name);
+      expect(run.criteria![0].status, name).toBe("unobserved");
+      expect(section(drawer(run, nodeOf(run, "check"))), name).toContain('<li class="crit-line" data-status="met">');
+    }
   });
   it("shows only the last attempt's read when the check ran more than once", () => {
     const run = runOf("rerun-met");
@@ -116,7 +126,12 @@ describe("a verify node's drawer", () => {
 });
 
 describe("the run header", () => {
-  const count = (html: string) => html.match(/<span data-testid="run-criteria-count">(.*?)<\/span>/)?.[1];
+  const count = (html: string) => html.match(/<span data-testid="run-criteria-count"[^>]*>(.*?)<\/span>/)?.[1];
+  it("explains the run count without attributing it to the attempt", () => {
+    const html = header({ criteriaCount: runOf("checked-failed").criteriaCount });
+    expect(html).toContain('title="OMH’s criteria view can differ from the verify node’s report. Not CI, review or merge evidence."');
+    expect(count(html)).toBe(" · 0/1 criteria met");
+  });
   it("shows the criteria count after the node count", () => {
     const html = header({ criteriaCount: { met: 2, total: 3 } });
     expect(count(html)).toBe(" · 2/3 criteria met");

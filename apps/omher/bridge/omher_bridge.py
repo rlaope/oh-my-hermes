@@ -4709,16 +4709,28 @@ def _dag_last_attempt(node: dict) -> dict | None:
     return last if isinstance(last, dict) else None
 
 
-def dag_criterion_reads(record: dict, ids: list[str]) -> dict[str, tuple[str, str]]:
-    """Each of `ids` (the run's criteria) as the newest verify read naming it says: (status, verify node id).
+def _dag_checked_status(criterion: dict, attempt: dict, status: str) -> str:
+    """OMH's `checked_status`: a checked met needs this accepted attempt's stored pass."""
+    if not criterion.get("check") or status != "met":
+        return status
+    observed = attempt.get("observed_criteria")
+    entry = observed.get(criterion["id"]) if isinstance(observed, dict) else None
+    if (attempt.get("outcome") == "accepted" and isinstance(entry, dict) and entry.get("status") == "passed"
+            and entry.get("check") == criterion["check"] and entry.get("tree_digest")):
+        return "met"
+    return "unobserved"
+
+
+def dag_criterion_reads(record: dict, ids: list[str]) -> dict[str, tuple[str, str | None]]:
+    """Each of `ids` (the run's criteria) as OMH shows it: (status, verify node id if read).
 
     OMH's own rule, kept step for step so both say the same for one record (`dag_run.criteria_view`, through
     `_criterion_reads` with any outcome; `tests/test_omher_criteria_parity.py` holds the two together): only a verify
     node's last attempt counts, and only when it recorded a read (`criteria`, the status words alone); an earlier
     attempt's read is never shown; a superseded node (a member of an older repair group whose last attempt was not
     accepted, as `derive` says) counts for nothing; the reads apply oldest first by `settled_at`, then record
-    order, so the newest one naming a criterion wins, whatever its node's outcome. A criterion no read names is
-    left out: the caller says `unchecked`, with no node. Reads only the record; nothing here settles anything."""
+    order, so the newest one naming a criterion wins, whatever its node's outcome. A remote check is unobserved
+    even before a read, unless explicitly unmet. Reads only the record; nothing here settles anything."""
     raw = [n for n in record.get("nodes") or [] if isinstance(n, dict) and isinstance(n.get("id"), str)]
     by_id = {n["id"]: n for n in raw}
     repairs = record.get("repairs")
@@ -4735,11 +4747,19 @@ def dag_criterion_reads(record: dict, ids: list[str]) -> dict[str, tuple[str, st
         if not isinstance(last.get("criteria"), dict):
             continue  # its handoff was not read, or it is still out: its criteria are left to the other checks
         settled = _num(last.get("settled_at"))
-        reads.append((settled if settled is not None and math.isfinite(settled) else 0.0, order, n["id"],
-                      last["criteria"]))
-    found: dict[str, tuple[str, str]] = {}
-    for _settled, _order, node_id, statuses in sorted(reads, key=lambda r: (r[0], r[1])):
-        found.update({c: (statuses[c], node_id) for c in ids if statuses.get(c) in DAG_CRITERION_STATUSES})
+        reads.append((settled if settled is not None and math.isfinite(settled) else 0.0, order, n["id"], last))
+    criteria = [c for c in record.get("criteria") or [] if isinstance(c, dict) and c.get("id") in ids]
+    found: dict[str, tuple[str, str | None]] = {}
+    for _settled, _order, node_id, attempt in sorted(reads, key=lambda r: (r[0], r[1])):
+        for c in criteria:
+            status = attempt["criteria"].get(c["id"])
+            if status in DAG_CRITERION_STATUSES:
+                found[c["id"]] = (_dag_checked_status(c, attempt, status), node_id)
+    if record.get("backend"):
+        for c in criteria:
+            status, node_id = found.get(c["id"], ("unchecked", None))
+            if c.get("check") and status != "unmet":
+                found[c["id"]] = ("unobserved", node_id)
     return found
 
 
@@ -4838,9 +4858,8 @@ def dag_to_run(record: dict, bot: str, handoffs=()) -> dict:
     if isinstance(record.get("goal"), str) and record["goal"]:
         out["goal"] = record["goal"]
     if criteria:
-        # each criterion's status as OMH's `criteria_view` gives it (`dag_criterion_reads`): `met`, `unmet` or
-        # `unobserved` with the verify node and attempt that read it, `unchecked` with neither when no verify attempt
-        # was read; and OMH's count (`2/3 criteria met`). The record's words only: no verdict is derived here.
+        # OMH's run status and count, with a verify node and attempt only when there was a read.
+        # A checked status may differ from the attempt's own words above. No verdict is derived here.
         reads = dag_criterion_reads(record, [c["id"] for c in criteria])
         for c in criteria:
             status, node_id = reads.get(c["id"], ("unchecked", None))

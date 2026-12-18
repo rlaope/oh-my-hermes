@@ -30,7 +30,7 @@ const doneMeans = (name: string) => renderToStaticMarkup(<PlanDoneMeans criteria
 
 describe("a plan card", () => {
   it("adds OMH's criteria count after the node count", () => {
-    for (const name of ["mixed", "rerun-met", "rerun-unread", "superseded", "extended"]) {
+    for (const name of ["mixed", "rerun-met", "rerun-unread", "superseded", "extended", "checked-failed", "checked-accepted", "checked-ssh"]) {
       const html = cards([summaryOf(name)]);
       expect(html.match(/data-testid="items-plan-criteria-count">(.*?)</)![1], name).toBe(fixture.words[name]!.count);
       expect(subOf(html), name).toMatch(new RegExp(`^\\S.* · \\d+/\\d+ done · ${fixture.words[name]!.count}$`));
@@ -51,15 +51,22 @@ describe("a plan card", () => {
 });
 
 describe("Done means", () => {
-  it("opens each line with the status its verify node reported: a mark and a word", () => {
+  it("shows the run status and names the source even when the attempt reported met", () => {
+    const html = doneMeans("checked-failed");
+    expect(html).toContain('title="Read from verify node check, attempt 1"');
+    expect(html).toContain("</i> unobserved</span>");
+    expect(html).toContain("OMH’s criteria view can differ from the verify node’s report.");
+    expect(html).not.toContain("Status as the verify node reported it.");
+  });
+  it("opens each line with the run status: a mark and a word", () => {
     const html = doneMeans("mixed");
     expect(html).toContain('<ul class="it-crit marked" data-testid="items-plan-criteria">');
     expect([...html.matchAll(/<li class="crit-line" data-status="(\w+)"><span[^>]*title="([^"]*)"[^>]*><i aria-hidden="true">(.)<\/i> (\w+)<\/span> <span class="crit-text">(.*?)<\/span><\/li>/g)].map((m) => m.slice(1))).toEqual([
-      ["met", "Reported by verify node check, attempt 1", "✓", "met", "The export API returns CSV"],
-      ["unmet", "Reported by verify node check, attempt 1", "✕", "unmet", "The docs page names the API"],
-      ["unobserved", "Reported by verify node check, attempt 1", "?", "unobserved", "An export of 10k rows takes under 2 s"],
+      ["met", "Read from verify node check, attempt 1", "✓", "met", "The export API returns CSV"],
+      ["unmet", "Read from verify node check, attempt 1", "✕", "unmet", "The docs page names the API"],
+      ["unobserved", "Read from verify node check, attempt 1", "?", "unobserved", "An export of 10k rows takes under 2 s"],
     ]);
-    expect(html).toContain("Status as the verify node reported it. Not CI, review or merge evidence.");
+    expect(html).toContain("OMH’s criteria view can differ from the verify node’s report. Not CI, review or merge evidence.");
     // a criterion no verify read names says so, beside the ones that were read
     expect([...doneMeans("extended").matchAll(/<i aria-hidden="true">(.)<\/i> (\w+)</g)].map((m) => [m[1], m[2]])).toEqual([["✓", "met"], ["✓", "met"], ["○", "unchecked"]]);
   });
