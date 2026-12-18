@@ -319,13 +319,12 @@ def resolve_spill_reference(spill: Mapping[str, Any]) -> str:
     path = Path(str(spill.get("path", "")))
     if path.is_symlink():
         raise ValueError("output spill file must not be a symlink")
-    text = path.read_text(encoding="utf-8")
-    encoded = text.encode("utf-8")
+    encoded = path.read_bytes()
     if len(encoded) != int(spill.get("byte_count", -1)):
         raise ValueError("output spill file length does not match its reference")
     if sha256(encoded).hexdigest() != digest:
         raise ValueError("output spill file digest does not match its reference")
-    return text
+    return encoded.decode("utf-8")
 
 
 def truncation_notice(record: Mapping[str, Any], *, compact: bool = False) -> str:

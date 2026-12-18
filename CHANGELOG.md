@@ -4,10 +4,19 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Keep reports readable after a routing record fails to decode (#3813 by @forgoneops).**
+  Unreadable records count against coverage without hiding the surrounding decisions or
+  changing the source files.
+
 - **Hermes can validate the middleware OMH already registers (#3807 by @AnthonyFrancis).**
   The manifest now lists all three middleware kinds, so Hermes 1.0.7 no longer
   rejects the bundle for missing declarations during an upgrade. No new middleware
   runs and no additional permissions are requested.
+
+- **Validate extended repair retries (#3812 by @forgoneops).**
+  From the third scoped repair, native attempts need an observed return. Writers inherit
+  the original scope or use a subset. A refused mixed scope leaves the next valid attempt
+  available.
 
 - **Opt-in Antigravity CLI (`agy`) executor preset (#3801, #3802).**
   `omh coding executors add agy` enables an unvalidated local coding preset
@@ -18,14 +27,26 @@ All notable changes will be documented here.
   `[executors.my-agy]`) and update owner references; even `add agy --force`
   will not overwrite a custom entry.
 
+- **Keep the composer still while Vim Space hints are active (#3816 by @DanRioDev).**
+  Space shortcuts now share the info line at every width. Arming and cancelling the leader
+  no longer move the input.
+
 - **Fast DAGs can resume a parent verification after the build settles (#3806, #3808 by @chaneegyu1892).**
   The foreground terminal can prompt the parent to finish its own check when
   no worker is running, even with no free delegate slots or another check queued
   behind it. The parent must still verify the result before accepting it.
 
+- **Keep PlantUML aliases distinct after suffix collisions (#3818 by @RobinALG87).**
+  Generated diagram aliases skip names already in use, including names with literal
+  numeric suffixes. Repeated collisions resume at the next candidate.
+
 - **Codegraph now reads Python files with a UTF-8 byte order mark.**
   `omh codegraph tests --changed` keeps tests that import a changed module
   even when the test file starts with a BOM.
+
+- **Keep the session selection still as the gateway replies (#3814 by @DanRioDev).**
+  The session list retains a blank status row when loading finishes. The filter stays
+  between the composer rules when space permits.
 
 - **Opt-in Agent Skills discovery for opencode's repo scope (#1525, #3697).**
   `omh quality-evidence agent-skills --probe-opencode` checks whether
@@ -36,6 +57,10 @@ All notable changes will be documented here.
   The default command keeps its existing version checks. No probe observes
   nomination, loading or execution.
 
+- **Preserve Unicode separators in JSONL strings (#3815 by @forgoneops).**
+  Local JSONL readers keep Unicode separators inside values and count malformed records by
+  physical line.
+
 - **omher 1.3.6.** Pictures sent while a bot works reach Hermes at once and survive a reload, the Details panel opens as a floating Overview, and Multi-Bot Rooms show on the Kanban board.
   - A picture sent mid-turn goes to Hermes' own queue right away instead of waiting in the app, and after a reload the bubble shows what was typed plus its pictures, without the `[Image attached at: …]`, `[screenshot]` or injected-context text the model saw (#3661).
   - Details opens as a floating Overview window at the top right that morphs into the docked sidebar on `Details ›` or any tool row, and back with `‹` (#3641).
@@ -43,12 +68,20 @@ All notable changes will be documented here.
   - Each room keeps its unsent composer text as a draft across switches and reloads (#3657).
   - The room settings popover no longer sits inside the window drag region, so its controls take clicks (#3656).
   - A thread the bot opens inherits the model pick confirmed in the main chat (#3640).
+- **Respect wrapper flags and working directory changes (#3817 by @brixtonpham).**
+  The command classifier accounts for clustered wrapper flags and directory changes before
+  deciding whether a PR operation is covered.
+
 - **Kanban DAG guard holds the final review handoff too (#3649).** With
   `OMH_KANBAN_DAG_GUARD=on`, a dispatched worker whose own DAG still has an
   unsettled verify node is now refused at `kanban_request_review` as well as at
   `kanban_complete`, so the reviewer is not woken before verification settles.
   The refusal names the tool that was held. Accepted, superseded or cancelled
   runs, another session's or card's run, and guard-off pass as before.
+
+- **Verify saved output against the original bytes (#3819 by @RobinALG87).**
+  Saved terminal output containing CRLF or carriage returns can be recovered without
+  newline conversion.
 
 - **Per-dispatch worker usage in the cost receipt (#3648).** `omh_run_summary`
   and `omh quality-evidence cost-receipt` now add `kanban_dispatches`: one read-only row per
@@ -57,6 +90,10 @@ All notable changes will be documented here.
   names an already-counted worker adds nothing and is marked `shared_usage`, a
   run with no reported usage is marked incomplete, and conversation totals are
   unchanged. No session ids or text are exported.
+
+- **Combine edits that resolve to the same file (#3820 by @RobinALG87).**
+  LSP edits supplied through multiple URIs for one real path are planned together.
+  Conflicting edits are rejected before writing.
 
 - **Verification gate.** Run `toolkit/scripts/witness.py` to check a regression
   test against a fix and its base in temporary worktrees and save a JSON receipt.
@@ -73,6 +110,10 @@ All notable changes will be documented here.
   allowed rung below it, so Nemotron 3 Super heavy lanes get `medium` instead of
   `none` (reasoning off).
 
+- **Reject drive-qualified diagnostic paths after normalization (#3822 by @RobinALG87).**
+  Diagnostic requests reject bare drive letters and drive paths hidden behind current-
+  directory components.
+
 - **omher: let bots run commands on a remote machine (Hermes 1.0.5).** Each
   SSH computer in Settings › Remote machines has a "Let bots run commands
   here" switch. omher verifies the SSH destination before granting or
@@ -83,12 +124,20 @@ All notable changes will be documented here.
   is disabled with "Needs Hermes 1.0.5 or newer". omher never opens Hermes'
   machine registry or its tokens file (BOUNDARY rule 105).
 
+- **Preserve dotfiles and recognize Windows path separators (#3823 by @RobinALG87).**
+  Path-based recommendations keep leading dots and compare Windows paths with slash-based
+  globs. Standalone escape tokens do not become edit targets.
+
 - **Credit for three omher fixes reported by @hajeu.** These omher bugs were
   found and reported by @hajeu on the Windows app (omher 1.3.5) and fixed
   from those reports: a picture sent while a bot works now reaches Hermes'
   queue and survives a reload (#3661), switching a bot's model no longer
   stalls for five seconds or more (#3634), and adding a backup model no
   longer fails on a stale entry that matches the bot's own model (#3633).
+
+- **Keep rule text after Markdown dividers (#3824 by @RobinALG87).**
+  Importing an MDC file now preserves later sections and CRLF text. A delimiter must be on
+  a line of its own.
 
 - **omher: sound volume, hover cards off, and a steady reading position on resize.**
   - Settings › General › Sounds has a 0-100% volume slider. 100% (the default)

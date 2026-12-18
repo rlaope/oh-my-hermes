@@ -336,11 +336,14 @@ def plan_workspace_edit(
     Raises ``ScopeMismatch`` for a target outside ``root`` and ``StaleFile`` when a
     target's bytes on disk differ from ``expected``.
     """
-    plans: list[tuple[str, bytes, int]] = []
+    grouped: dict[str, list[dict[str, Any]]] = {}
     for key, edits in targets.items():
         path = os.path.realpath(uri_to_path(key))
         if not inside(path, root):
             raise ScopeMismatch(f"edit targets {path}, outside the workspace root")
+        grouped.setdefault(path, []).extend(edits)
+    plans: list[tuple[str, bytes, int]] = []
+    for path, edits in grouped.items():
         try:
             with open(path, "rb") as handle:
                 current = handle.read()

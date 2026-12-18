@@ -434,9 +434,9 @@ def _split_frontmatter(text: str) -> tuple[str, str]:
     markdown horizontal rule keeps its full body, so the "imported verbatim"
     statement in the rendered skill stays true.
     """
-    if not text.startswith("---"):
+    if not text.startswith(("---\n", "---\r\n")):
         return ("", text)
-    parts = text.split("\n---", 2)
+    parts = re.split(r"\n---[ \t]*(?=\r?\n|\Z)", text, maxsplit=1)
     if len(parts) < 2:
         return ("", text)
     frontmatter = parts[0].removeprefix("---")
@@ -444,7 +444,9 @@ def _split_frontmatter(text: str) -> tuple[str, str]:
     if not inner_lines or not all(_FRONTMATTER_LINE.match(line.strip()) for line in inner_lines):
         return ("", text)
     remainder = parts[1]
-    if remainder.startswith(("\n", "\r")):
+    if remainder.startswith("\r\n"):
+        remainder = remainder[2:]
+    elif remainder.startswith(("\n", "\r")):
         remainder = remainder[1:]
     return (frontmatter, remainder)
 

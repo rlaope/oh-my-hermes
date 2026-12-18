@@ -51,7 +51,7 @@ from datetime import date
 import math
 
 from .composer import PROMPT
-from .frame import RULE
+from .frame import RULE, rule_line
 from .fuzzy import subsequence_tail
 from .keys import BACKSPACE, CHAR, DOWN, ENTER, ESCAPE, PAGE_DOWN, PAGE_UP, TAB, UP, Key, Paste, list_nav_step
 from .prompts import CHOICE_MARK
@@ -331,6 +331,7 @@ def picker_frame(
     max_rows: int,
     heading: Callable[[int], bool] | None = None,
     placeholder: str = FILTER_PLACEHOLDER,
+    framed: bool = False,
 ) -> PickerFrame:
     """A picker's rows within `max_rows`, the same for every picker.
 
@@ -357,14 +358,20 @@ def picker_frame(
     rule = picker_rule(width, theme)
     above = [rule] if max_rows - 3 >= RULED_MIN_ROWS else []
     below = [rule] if max_rows - 4 >= RULED_MIN_ROWS else []
-    body = max_rows - 2 - len(above) - len(below)
+    foot: list[Line] = []
+    if framed and below and max_rows - 5 >= RULED_MIN_ROWS:
+        # `framed`: the filter row stands where the composer did, so it sits in the composer's own frame: its rules
+        # full width in the rule colour, one over the row and one under it.
+        below = [rule_line(width, theme)]
+        foot = [rule_line(width, theme)]
+    body = max_rows - 2 - len(above) - len(below) - len(foot)
     start = min(max(index - body + 1, 0), max(count - body, 0))
     end = min(start + body, count)
     rows = [current(number) for number in range(start, end)] if count else [current(0)]
     if heading is not None and end < count and end - 1 != index and heading(end - 1):
         rows[-1] = ()
     lines = [header, *above, *rows, *below, filter_line(query, width, theme, placeholder)]
-    return PickerFrame(lines, (len(lines) - 1, caret), body)
+    return PickerFrame([*lines, *foot], (len(lines) - 1, caret), body)
 
 
 def _ctrl(event: Key | Paste, char: str) -> bool:
@@ -461,6 +468,7 @@ class SessionPicker:
     deleted_inventory: set[tuple[str, str]] = field(default_factory=set)
     waiting_by_profile: dict[str, frozenset[str]] = field(default_factory=dict)
     _focus_on_arrival: bool = field(default=True, init=False, repr=False)
+    _status_row: bool = field(default=False, init=False, repr=False)
     _table_cache: tuple[tuple[str, str, str], list[SessionRow]] | None = field(
         default=None, init=False, repr=False, compare=False)
 
@@ -956,7 +964,10 @@ class SessionPicker:
                            unseen=row.unseen and not self._current(row)))
 
         headers = max_rows >= 5
-        extra_status = bool(status and max_rows >= 6)
+        # Once shown, the status row stays (blank when there is nothing to say), so the list never moves up a row
+        # when `Waiting for Hermes…` clears and the highlighted row stays where it was drawn.
+        extra_status = max_rows >= 6 and bool(status or self._status_row)
+        self._status_row = self._status_row or extra_status
         if status and not extra_status:
             head = f" Partial ·{head}" if self.partial else f"{head} · {status}"
         frame = picker_frame((Span(head, theme.heading),), len(entries), highlighted, row_line,
@@ -968,10 +979,10 @@ class SessionPicker:
                              max_rows - int(headers) - int(extra_status),
                              heading=lambda number: not isinstance(entries[number], SessionRow),
                              placeholder=RENAME_PLACEHOLDER if renamed else
-                             WAITING_PLACEHOLDER if self.waiting else FILTER_PLACEHOLDER)
+                             WAITING_PLACEHOLDER if self.waiting else FILTER_PLACEHOLDER, framed=True)
         prefix: list[Line] = []
         if extra_status:
-            prefix.append(truncate_line((Span(f" {status}", theme.warn),), width))
+            prefix.append(truncate_line((Span(f" {status}", theme.warn),), width) if status else ())
         if headers:
             prefix.append(truncate_line((Span(" " * inset), *cells("Title / preview", [(name, theme.muted) for name, _ in columns],
                                                                   theme.muted)), width))

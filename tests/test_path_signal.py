@@ -46,8 +46,45 @@ class PathGlobMatchingTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(matching_path_glob(normalized_phrase(message), globs), expected)
 
+    def test_leading_dots_are_preserved_and_trailing_periods_stripped(self) -> None:
+        self.assertEqual(
+            path_mentions(normalized_phrase("check `.env` and edit main.tf. wait ... .")),
+            (".env", "main.tf"),
+        )
+        self.assertEqual(
+            path_mentions(normalized_phrase("edit `main.tf`.")),
+            ("main.tf",),
+        )
+        self.assertEqual(
+            matching_path_glob(
+                normalized_phrase("update .github/workflows/ci.yml"),
+                (".github/**",),
+            ),
+            ".github/**",
+        )
+
+    def test_windows_backslashes_are_normalized_for_glob_matching(self) -> None:
+        self.assertEqual(
+            path_mentions(normalized_phrase(r"fix deploy\charts\api\values.yaml")),
+            ("deploy/charts/api/values.yaml",),
+        )
+        self.assertEqual(
+            matching_path_glob(
+                normalized_phrase(r"fix deploy\charts\api\values.yaml"),
+                ("charts/**",),
+            ),
+            "charts/**",
+        )
+
 
 class PathSignalRoutingTests(unittest.TestCase):
+    def test_literal_escapes_are_not_edit_targets(self) -> None:
+        for token in (r"\n", r"\t", r"\r\n", r"\d+", r"\s+"):
+            with self.subTest(token=token):
+                message = f"clean up the ai slop emails in my inbox containing {token}"
+                self.assertEqual(path_mentions(normalized_phrase(message)), ())
+                self.assertEqual(_route(message)["action"], "clarify")
+
     def test_a_terraform_path_reaches_iac_change_without_the_word(self) -> None:
         for message in (
             "review the change to infra/network/main.tf before we apply it",
