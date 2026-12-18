@@ -276,6 +276,8 @@ UNREAD_EVENTS = frozenset({
 # bridge, the executor unwraps it (`agent/tool_executor.py::_unwrap_tool_search_call`), and `tool.start` and
 # `tool.complete` name the tool it reached, under the bridge call's own id.
 TOOL_CALL_BRIDGE = "tool_call"
+# omh_dag_result/v1 in tool.complete. A stopped run may still allow one independent extension.
+DAG_CONTINUATION_AVAILABLE = "available"
 
 # The kinds of output the gateway already writes to this client (`server._emit`), shown as Hermes' Ink TUI shows
 # them (`ui-tui/src/app/createGatewayEventHandler.ts`); showing them sends nothing back.

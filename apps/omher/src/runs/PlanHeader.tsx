@@ -36,7 +36,7 @@ export function PlanHeader({
   const c = summary.counts;
   const waiting = run ? run.nodes.filter((n) => n.state === "waiting" || n.state === "parked").length : 0;
   const repaired = run ? run.nodes.filter((n) => isRepaired(n, run.nodes)).length : (c.repaired ?? 0);
-  // a run with goal criteria: how many its verify node reported met, as the bridge counted them (none without criteria)
+  // The run-level count from OMH's criteria view, absent for a run without criteria.
   const criteria = criteriaCount(summary);
   // "not started" is a running plan nobody has handed out yet; a cancelled or failed one says so instead
   const started = summary.state !== "running" || !run || run.nodes.some((n) => n.started !== undefined);
@@ -75,7 +75,7 @@ export function PlanHeader({
           {stale ? t("plans.stale", { t: span(nowS - summary.updated) }) : word}
         </span>
         <span data-testid="run-progress"> · {t("graph.done", { done: c.done, total: c.nodes })}</span>
-        {criteria && <span data-testid="run-criteria-count"> · {t("crit.count", criteria)}</span>}
+        {criteria && <span data-testid="run-criteria-count" title={t("crit.run")}> · {t("crit.count", criteria)}</span>}
         {c.failed > 0 && <span className="ph-w failed"> · {t("graph.nfailed", { n: c.failed })}</span>}
         {repaired > 0 && <span className="ph-w repaired"> · {t("graph.nrepaired", { n: repaired })}</span>}
         {summary.state === "running" && !stale && waiting > 0 && <span> · {t("graph.nwaiting", { n: waiting })}</span>}

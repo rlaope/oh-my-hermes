@@ -6,9 +6,8 @@ Oh My Hermes는 독립 오픈소스 프로젝트입니다. 이 자료는 한국�
 
 ## 설치
 
-OMH (macOS, Linux): `curl -fsSL https://omher.app/install | sh`, then `omh setup`.
-OMH (Windows PowerShell): `irm https://omher.app/install.ps1 | iex`, then `omh setup`.
-omher desktop app (macOS, Linux): `curl -fsSL https://omher.app/omher | sh`; Windows: `irm https://omher.app/omher.ps1 | iex`.
+OMH만 설치하려면 macOS와 Linux에서는 `curl -fsSL https://omher.app/install | sh`를, Windows PowerShell 5.1 이상에서는 `irm https://omher.app/install.ps1 | iex`를 실행한 뒤 `omh setup`으로 설정하세요. Hermes Agent, OMH, omher를 함께 설치하려면 macOS와 Linux에서는 `curl -fsSL https://omher.app/omher | sh`를, Windows에서는 `irm https://omher.app/omher.ps1 | iex`를 사용하세요. 시작 가이드에서 다음 단계를 확인하세요.
+<https://omher.app/ko/faq/#install>
 
 ## 한국어 페이지
 

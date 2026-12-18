@@ -2131,6 +2131,105 @@ class RestartTests(unittest.TestCase):
             call(action="define", run="feat", nodes=[node("api")])
             child_started(home, "feat", "api", now=moment + 1)
 
+    def test_restart_leaves_a_report_for_review_without_replaying_the_task(self) -> None:
+        """A gateway crash can lose the stop event after a child has written a report (#3732)."""
+        with homes() as home:
+            slots_table(home)
+            before = time.time() - 20
+            with patch_modules(hermes_process(1200)), patch.object(time, "time", return_value=before):
+                call(action="define", run="launch", nodes=[
+                    node("draft"), node("check"), node("publish", depends_on=("draft",)),
+                ])
+                for name in ("draft", "check"):
+                    child_started(home, "launch", name, now=before + 1)
+            report = handoff(home, "launch", "draft", "Private draft text must stay in the report.").resolve()
+            with patch_modules(hermes_process(9200)):
+                status = call(action="status", run="launch")
+                next_wave = call(action="ready", run="launch")
+                self.assertEqual([task["nodes"] for task in next_wave["calls"]], [["check"]])
+                for response in (status, next_wave):
+                    states = {row["id"]: row["state"] for row in response["nodes"]}
+                    self.assertEqual(states["draft"], "handed_out")
+                    held = {row["id"]: row["lost_handoff"] for row in response["nodes"] if "lost_handoff" in row}
+                    self.assertEqual(held, {"draft": str(report)})
+                    self.assertEqual(states["publish"], "waiting")
+                    self.assertIn(str(report), response["say"])
+                    self.assertIn("settle", response["say"])
+                    self.assertNotIn("Private draft text", str(response))
+                run = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "launch"))
+                draft = next(row for row in run["nodes"] if row["id"] == "draft")
+                self.assertEqual(len(draft["attempts"]), 1)
+                self.assertNotIn("reoffered", draft["attempts"][0])
+                accepted = call(action="settle", run="launch", node="draft", outcome="accepted")
+                self.assertEqual(accepted["settled"], {"node": "draft", "outcome": "accepted"})
+                self.assertIn(["publish"], [task["nodes"] for task in accepted["calls"]])
+
+    def test_recovery_checks_the_report_again_before_suppressing_a_retry(self) -> None:
+        for kind in ("empty", "whitespace", "waiting", "old", "directory", "removed"):
+            with self.subTest(kind=kind), homes() as home:
+                before = time.time() - 10
+                self.out(home, before, probes=hermes_process(1200))
+                report = handoff(home, "feat", "api", "Initial report")
+                with patch_modules(hermes_process(9200)):
+                    call(action="status", run="feat")
+                    if kind == "old":
+                        os.utime(report, (before - 600, before - 600))
+                    elif kind in ("directory", "removed"):
+                        report.unlink()
+                        if kind == "directory":
+                            report.mkdir()
+                    else:
+                        contents = {"empty": "", "whitespace": "  \t\n", "waiting": "PARKED: awaiting approval"}
+                        report.write_text(contents[kind], encoding="utf-8")
+                    retry = call(action="ready", run="feat")
+                    self.assertEqual([task["nodes"] for task in retry["calls"]], [["api"]])
+
+    def test_report_timestamp_rounded_to_the_handout_second_is_current(self) -> None:
+        with homes() as home:
+            issued = int(time.time()) - 20 + 0.75
+            self.out(home, issued, probes=hermes_process(1200))
+            report = handoff(home, "feat", "api")
+            os.utime(report, (int(issued), int(issued)))
+            with patch_modules(hermes_process(9200)):
+                result = call(action="ready", run="feat")
+            self.assertEqual(result["calls"], [])
+            self.assertIn("lost_handoff", result["nodes"][0])
+
+    def test_restart_requires_a_readable_text_report_within_the_handoff_limit(self) -> None:
+        for data in (b"\xff", b"started\x00", b"x" * (dag_run.MAX_HANDOFF_READ_BYTES + 1)):
+            with self.subTest(size=len(data)), homes() as home:
+                self.out(home, time.time() - 10, probes=hermes_process(1200))
+                handoff(home, "feat", "api").write_bytes(data)
+                with patch_modules(hermes_process(9200)):
+                    retry = call(action="ready", run="feat")
+                self.assertEqual([task["nodes"] for task in retry["calls"]], [["api"]])
+
+    def test_restart_does_not_hold_a_task_for_a_linked_report(self) -> None:
+        with homes() as home:
+            self.out(home, time.time() - 10, probes=hermes_process(1200))
+            path = dag_run.handoff_path(home.omh, PARENT, "feat", "api")
+            unrelated = handoff(home, "feat", "copy", "Unrelated work")
+            try:
+                path.symlink_to(unrelated)
+            except (OSError, NotImplementedError):
+                self.skipTest("this platform cannot make a symlink here")
+            with patch_modules(hermes_process(9200)):
+                retry = call(action="ready", run="feat")
+            self.assertEqual([task["nodes"] for task in retry["calls"]], [["api"]])
+
+    def test_restart_does_not_treat_a_terminal_path_as_a_local_report(self) -> None:
+        remote = Terminal("ssh", Answers({"output": "OMH_BACKEND_HOME=/home/runner\n", "returncode": 0}))
+        with remote.modules(), homes() as home:
+            self.out(home, time.time() - 10, probes=hermes_process(1200))
+            record = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
+            self.assertIn("handoff_root", record)
+            handoff(home, "feat", "api", "A local file unrelated to the remote task")
+            with patch_modules(hermes_process(9200)), patch.object(dag_tool, "backend_handoff") as probe:
+                call(action="status", run="feat")
+                retry = call(action="ready", run="feat")
+                probe.assert_not_called()
+                self.assertEqual([task["nodes"] for task in retry["calls"]], [["api"]])
+
     def test_a_node_whose_child_a_restart_ended_is_offered_again_at_once(self) -> None:
         moment = time.time()
         with homes() as home:
@@ -2479,6 +2578,22 @@ class ExportTests(unittest.TestCase):
         self.assertEqual([unit["unit_id"] for unit in payload["units"]], ["api", "ui"])
         rows = {row["id"]: row["state"] for row in exported["nodes"]}
         self.assertEqual((rows["api"], rows["ui"], rows["verify"]), ("handed_out", "handed_out", "waiting"))
+
+    def test_export_keeps_the_restarted_review_pending_for_the_parent(self) -> None:
+        with homes() as home:
+            choose(home, "codex")
+            before = time.time() - 10
+            with patch_modules(hermes_process(1200)), patch.object(time, "time", return_value=before):
+                self._planned(home)
+                child_started(home, "feat", "review", now=before + 1)
+            path = handoff(home, "feat", "review", "Checked the plan against the release criteria.").resolve()
+            with patch_modules(hermes_process(9200)):
+                result = call(action="export", run="feat", owner="codex")
+            self.assertEqual(result["status"], "ok")
+            self.assertIn(str(path), result["say"])
+            self.assertIn("settle", result["say"])
+            units = json.loads(Path(result["fanout"]["units_file"]).read_text(encoding="utf-8"))["units"]
+            self.assertEqual({unit["unit_id"] for unit in units}, {"api", "ui"})
 
     def test_without_a_record_every_node_runs_on_delegate_task_and_nothing_spawns(self) -> None:
         with homes() as home, patch("subprocess.Popen") as popen, patch("subprocess.run") as run:

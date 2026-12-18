@@ -223,7 +223,12 @@ function BotItems() {
   );
 }
 
-export function ItemPage({ bot, task, onOpen, onChanged, onClose }: { bot: string; task: string; onOpen: (id: string) => void; onChanged: () => void; onClose: () => void }) {
+type ItemPageProps = { bot: string; task: string; onOpen: (id: string) => void; onClose: () => void } & (
+  | { board: string; onChanged?: never }
+  | { board?: never; onChanged: () => void }
+);
+
+export function ItemPage({ bot, task, board, onOpen, onChanged, onClose }: ItemPageProps) {
   const [d, setD] = useState<KanbanDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -231,12 +236,12 @@ export function ItemPage({ bot, task, onOpen, onChanged, onClose }: { bot: strin
   const [actErr, setActErr] = useState<string | null>(null);
   const read = useCallback(async () => {
     try {
-      setD(await kanbanShow(bot, task));
+      setD(await kanbanShow(bot, task, board));
       setErr(null);
     } catch (e) {
-      setErr(errText(e));
+      setErr(board !== undefined ? t("layout.taskUnavailable") : errText(e));
     }
-  }, [bot, task]);
+  }, [bot, task, board]);
   useEffect(() => {
     setD(null);
     setText("");
@@ -245,7 +250,7 @@ export function ItemPage({ bot, task, onOpen, onChanged, onClose }: { bot: strin
   }, [read]);
 
   const act = async (run: () => Promise<unknown>) => {
-    if (busy) return;
+    if (busy || !onChanged) return;
     setBusy(true);
     setActErr(null);
     try {
@@ -296,7 +301,7 @@ export function ItemPage({ bot, task, onOpen, onChanged, onClose }: { bot: strin
               {d.status === "running" ? wait : t("items.waitsOn", { what: wait })}
             </div>
           )}
-          {d.status === "blocked" && (
+          {board === undefined && d.status === "blocked" && (
             <div className="tk-dr-acts">
               <button type="button" className="tk-btn primary it-primary" disabled={busy} onClick={() => void act(() => kanbanUnblock(bot, task))} data-testid="items-unblock">
                 {t("items.unblock")}
@@ -345,7 +350,7 @@ export function ItemPage({ bot, task, onOpen, onChanged, onClose }: { bot: strin
                 ))}
             </section>
           </div>
-          <form
+          {board === undefined && <form
             className="it-compose"
             onSubmit={(e) => {
               e.preventDefault();
@@ -357,7 +362,7 @@ export function ItemPage({ bot, task, onOpen, onChanged, onClose }: { bot: strin
             <button type="submit" className="tk-btn" disabled={busy || !text.trim()} data-testid="items-comment-send">
               {t("items.comment")}
             </button>
-          </form>
+          </form>}
         </>
       )}
     </aside>

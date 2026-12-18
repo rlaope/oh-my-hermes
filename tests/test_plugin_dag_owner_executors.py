@@ -208,11 +208,30 @@ class ConfiguredOwnerTests(unittest.TestCase):
                     self.assertEqual(core, expected)
                     self.assertEqual("my-agent" in configured_owner_ids(home.omh), core)
 
-    def test_the_standalone_reserved_list_equals_core(self) -> None:
+    def test_the_standalone_id_sets_equal_core(self) -> None:
+        from omh.coding.executor_presets import preset_ids
         from omh.coding.user_executors import RESERVED_OWNER_IDS as CORE_RESERVED
-        from omh.plugin_bundle.omh.user_owner_ids import RESERVED_IDS
+        from omh.plugin_bundle.omh.user_owner_ids import PRESET_IDS, RESERVED_IDS
 
+        self.assertEqual(PRESET_IDS, frozenset(preset_ids()))
         self.assertEqual(RESERVED_IDS, frozenset(CORE_RESERVED))
+
+    @mock.patch("omh.plugin_bundle.omh.user_owner_ids.USER_EXECUTOR_LAUNCH_SUPPORTED", True)
+    def test_configured_agy_is_exported_only_when_the_request_names_it(self) -> None:
+        for named in (False, True):
+            with self.subTest(named=named), homes() as home:
+                slots_table(home)
+                write_executors(home, 'schema_version = 1\n[executors.agy]\npreset = "agy"\n')
+                if named:
+                    choose_configured(home, "agy")
+                defined = call(action="define", run="feat", nodes=[owned("api", "agy", scope=("api.py",))])
+                self.assertEqual(defined.get("status"), "ok", defined)
+                exported = call(action="export", run="feat", owner="agy")
+                if named:
+                    self.assertEqual(exported["status"], "ok", exported)
+                else:
+                    self.assertEqual(defined["exports"], [])
+                    self.assertEqual(exported.get("reason"), "owner_not_chosen", exported)
 
     def test_an_opencode_entry_is_not_admitted_by_the_plugin(self) -> None:
         with homes() as home:

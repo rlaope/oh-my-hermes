@@ -267,11 +267,11 @@ ulw-perf
 
 05 技能
 
-## 148 项技能。无须你逐一点名。
+## 150 项技能。无须你逐一点名。
 
 路由器会在运行中加载合适的技能。
 
-148 项技能 · omh-plan
+150 项技能 · omh-plan
 
 10ulw 工作流
 
@@ -562,6 +562,47 @@ $curl -fsSL https://omher.app/omher | sh
 
 08
 
+## 手机上的 omh-mobile
+
+一款通过 SSH 连接你自己一台电脑的 Android 应用。它显示电脑和 OMH 的状态，在手机终端里打开 OMH TUI，状态也会显示在主屏幕小部件上。它不调用任何模型或 API。
+
+1
+### 构建并安装应用
+
+目前还没有应用商店版本，也没有预构建的 APK。在 apps/omh-mobile 里运行 pnpm install 和下面的构建（需要 Android SDK、NDK 和 JDK 17），再用 adb install 安装 APK。
+
+$pnpm tauri android build --debug --apk --target aarch64
+
+2
+### 与电脑配对
+
+配对后，手机可以用你的电脑账户执行命令。请仅在信任这部手机时，从应用设置页复制包含手机公钥的命令并在电脑上运行。
+
+$omh mobile pair --allow-interactive '<key>'
+
+3
+### 固定主机密钥并打开
+
+输入命令打印出的主机、端口和用户，核对指纹后固定。终端会接入 tmux 会话 omh-mobile，手机离开时它也会继续运行。
+
+$omh mobile session
+
+### 主屏幕小部件
+
+18 个 Android 小部件：状态、todo、DAG 运行、会话、仪表和 ASCII 艺术。四个金色 Hermes 小部件会在 hermes-mobile 里打开 Hermes Agent TUI。
+
+### 不在家时
+
+通往电脑的线路需要你自己准备，比如 Tailscale。应用不开放端口，也不运行中继。
+
+### 暂不支持
+
+iOS 版暂未提供，应用也连不上 Windows 电脑。电脑需要 macOS 或 Linux、OMH、SSH 服务器和 tmux。
+
+安装指南与故障排查 ↗
+
+09
+
 ## 其他功能
 
 ### ulw-maestro
@@ -740,6 +781,11 @@ URL: https://omher.app/zh/faq/
 
 Oh My Hermes（OMH）是为 Hermes Agent 设计的开源插件和技能包。你只需在对话中说明目标，OMH 就会协助 Hermes 选择合适的技能、将工作拆分成步骤，并显示哪些结果已有验证依据。只用 Hermes 就能开始，无需接入其他工具。
 
+<https://omher.app/zh/faq/#everyday-use>
+## Oh My Hermes 能帮我做什么？
+
+你可以用它从会议记录中提取决策、对比报告所需的资料，或规划产品发布。告诉 Hermes 你想得到什么成果、给谁看。使用示例 (英文参考文档)展示了如何通过对话完成初稿、对比表或清单。
+
 <https://omher.app/zh/faq/#official>
 ## OMH 是 Hermes Agent 的官方产品吗？
 
@@ -755,6 +801,11 @@ Oh My Hermes（OMH）是为 Hermes Agent 设计的开源插件和技能包。你
 
 本页介绍的是 rlaope/oh-my-hermes，它提供 omher.app 网站、omh 命令和 omher 桌面应用。还有其他独立项目使用相同名称。按照安装指南操作之前，请核对仓库所有者，并将指南中的下载链接与本项目的发布页面进行比对。
 
+<https://omher.app/zh/faq/#no-code>
+## 不会编程也能用吗？
+
+可以。完成设置后，直接用日常语言描述任务即可。例如，粘贴一份草稿，请 Hermes “把这段话改得让新客户也能看懂”。分享前请先检查修改后的内容。详见入门指南。
+
 <https://omher.app/zh/faq/#first-task>
 ## 第一次使用 Hermes，可以先让它做什么？
 
@@ -764,6 +815,11 @@ Oh My Hermes（OMH）是为 Hermes Agent 设计的开源插件和技能包。你
 ## 如何安装 OMH 和 omher？
 
 安装 OMH 时，在 macOS 或 Linux 上运行 curl -fsSL https://omher.app/install | sh，在 Windows PowerShell 中运行 irm https://omher.app/install.ps1 | iex，然后执行 omh setup。如果想一次安装 Hermes Agent、OMH 和桌面应用，请在 macOS 或 Linux 上运行 curl -fsSL https://omher.app/omher | sh，在 Windows 上运行 irm https://omher.app/omher.ps1 | iex。详见入门指南。
+
+<https://omher.app/zh/faq/#existing-hermes>
+## 可以继续用现有的 Hermes 吗？
+
+可以。你可以直接在已有的 Hermes Agent 上添加 OMH。选择 OMH 安装程序，在常用的配置文件下运行 omh setup，然后重新打开 Hermes。无需安装桌面应用就能继续聊天。详见插件指南。
 
 <https://omher.app/zh/faq/#platforms>
 ## OMH 和 omher 支持哪些操作系统？
@@ -785,6 +841,11 @@ OMH 支持 macOS、Linux 和原生 Windows。在 Windows 上，请用 Windows Po
 
 OMH 使用你在设置时确认的模型。每种任务都可以指定尝试模型的先后顺序和推理强度。例如，快速查询和复杂审查可以使用不同模型。Hermes 负责管理对模型服务商的访问。详见模型选择机制 (英文参考文档)。
 
+<https://omher.app/zh/faq/#local-models>
+## 可以使用自己电脑上运行的模型吗？
+
+可以。通过 Ollama 或 LM Studio 等工具，你可以把本地模型连接到 Hermes。先发一个简短的请求，确认模型能正常工作。如果数据必须留在本机，还要检查启用了哪些外部工具。详见本地模型指南。
+
 <https://omher.app/zh/faq/#license>
 ## OMH 免费吗？使用模型的费用由谁收取？
 
@@ -795,10 +856,20 @@ OMH 和 omher 桌面应用均可按 MIT 许可证免费使用。吉祥物 Kami �
 
 Hermes 可能会使用其他模型压缩上下文或在后台进行审查。OMH v5.0.7 可能会把它们与主模型列在一起。仅凭列表中的模型名称，无法判断服务商按多少个词元计费。请将会话总量与服务商的记录进行核对。开发版文档介绍了新版摘要如何区分模型的用途。
 
+<https://omher.app/zh/faq/#choose-skills>
+## 每次都要自己选技能吗？
+
+不用。技能是一套指导特定工作的操作说明。你只需描述想要的结果，Hermes 就可以通过 OMH 查找合适的技能。如果你已经知道要用哪个技能，直接在请求中说出它的名字即可。详见技能选择方式。
+
 <https://omher.app/zh/faq/#resume-work>
 ## 如何在桌面应用中继续终端里的工作？
 
 在 omher 中打开同一个 Hermes 配置文件，然后说：“继续我刚才在终端里的工作。”Hermes 可以查找近期的本地计划和检查点。共享频道和定时任务的记录会分开保存。OMH v5.0.7 可能会漏掉标记为本地的会话。请核对两端的配置文件和版本，再参阅工作恢复规则。
+
+<https://omher.app/zh/faq/#check-results>
+## 如何确认任务已经完成？
+
+请 Hermes 展示结果，并说明检查了哪些内容。如果是报告，就打开文档核对来源。如果改了代码，就问它运行了哪些测试、哪些通过了。计划中列出的工作可能还没做完。详见任务进度跟踪方式。
 
 <https://omher.app/zh/faq/#restart-check>
 ## 网关重启后，需要重新执行任务吗？

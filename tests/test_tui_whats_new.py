@@ -13,7 +13,8 @@ from omh.tui import slash
 from omh.tui.app import WHATS_NEW_NONE_NOTICE
 from omh.tui.keys import ENTER, Key
 from omh.tui.whats_new import (
-    EARLIER_TUI_STATE, SHOWN_SCHEMA, WHATS_NEW, is_due, read_shown, record_shown, shown_path, whats_new_text,
+    BULLET, EARLIER_TUI_STATE, SHOWN_SCHEMA, WHATS_NEW, WRAP_BELOW, is_due, read_shown, record_shown, shown_path,
+    whats_new_forms, whats_new_text,
 )
 from omh.version import __version__
 from test_tui_launch_card import Launched
@@ -156,6 +157,36 @@ class ReleaseTests(unittest.TestCase):
                 self.assertNotIn("\n", item)
                 self.assertLessEqual(len(item), 72)  # one row under the card on an 80-column terminal
                 self.assertEqual(item, item.strip())
+
+
+class NarrowWhatsNewTests(unittest.TestCase):
+    """At a phone's width an item goes on under itself instead of being cut; from `WRAP_BELOW` up, as before."""
+
+    LONG = ("A change described in more words than a phone's terminal holds on one row",)
+
+    def setUp(self) -> None:
+        self.enterContext(mock.patch.dict(WHATS_NEW, {VERSION: self.LONG}))
+
+    def _texts(self, width: int) -> list[str]:
+        from omh.skin_pack import default_theme
+        from omh.tui.theme import build_theme
+
+        whole = whats_new_forms(VERSION, build_theme(default_theme(), None), width)[0]
+        return ["".join(span.text for span in row) for row in whole]
+
+    def test_a_long_item_wraps_whole_at_phone_width(self) -> None:
+        rows = self._texts(52)
+        self.assertGreater(len(rows), 2)
+        self.assertTrue(all(len(row) <= 52 for row in rows), rows)
+        self.assertFalse([row for row in rows if "…" in row], rows)
+        self.assertTrue(rows[1].startswith(BULLET))
+        self.assertTrue(all(row.startswith(" " * len(BULLET)) and not row.startswith(BULLET) for row in rows[2:]))
+        self.assertEqual(" ".join(row.strip(" ·") for row in rows[1:]), self.LONG[0])
+
+    def test_from_the_threshold_up_an_item_is_one_row_as_before(self) -> None:
+        rows = self._texts(WRAP_BELOW)
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(rows[1].endswith("…"), rows)
 
 
 if __name__ == "__main__":

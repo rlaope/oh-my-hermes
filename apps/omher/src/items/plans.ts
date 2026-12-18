@@ -1,6 +1,6 @@
 // A bot's dag-ulw plans as cards in Tasks › Items › This bot (K3), after its Kanban groups: what a card says, from the
 // bot's `runs.list` (title, state, counts, the criteria count) and, once the card is opened, `runs.get` (Done means =
-// the run's criteria, each with the status its verify node reported) and `runs.prs` (its nodes' pull requests). Pure:
+// the run's criteria, each with its status from OMH's criteria view) and `runs.prs` (its nodes' pull requests). Pure:
 // nothing here talks to the bridge.
 import type { Key } from "../i18n";
 import { criteriaCount, originKind, type AgentRun, type AgentRunSummary, type NodePr, type RunCriterion, type RunOrigin, type RunState } from "../lib/runs";

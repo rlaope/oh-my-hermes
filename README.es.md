@@ -27,6 +27,8 @@
 Sigues hablando con Hermes. OMH elige la skill y un modelo para cada lane, y ejecuta el trabajo en paralelo.<br>
 Nunca parchea ni reemplaza Hermes, y nunca presenta como hecho un trabajo solo planificado.
 
+[Preguntas frecuentes](https://omher.app/es/faq/)
+
 </div>
 
 ## Instalación

@@ -83,6 +83,42 @@ class LocalToolIntegrityTests(unittest.TestCase):
         result = self.respond(deepcopy(multi), tool_choice=allowed)
         self.assertEqual(len(result["assistant_message"]["tool_calls"]), 2)
 
+    def test_local_deepseek_recovers_complete_dsml_batches_only(self):
+        model = "deepseek-v4-1-flash-1017-uncensored"
+        param = '<|DSML|parameter name="path" string="true"> 123 </|DSML|parameter>'
+        limit = '<|DSML|parameter name="limit" string="false">7</|DSML|parameter>'
+        call = '<|DSML|invoke name="read_file">' + param + limit + '</|DSML|invoke>'
+        envelope = "<|DSML|tool_calls>\n" + call + "\n</|DSML|tool_calls>"
+        pair = envelope.replace(call, call + call)
+        for text in (pair, pair.replace("|DSML|", "｜DSML｜ ")):
+            msg = self.respond({"assistant_message": {"content": text}}, model=model)["assistant_message"]
+            self.assertIsNone(msg["content"])
+            self.assertEqual(len(msg["tool_calls"]), 2)
+            self.assertEqual(len({item["id"] for item in msg["tool_calls"]}), 2)
+            for item in msg["tool_calls"]:
+                self.assertEqual(item["function"]["name"], "read_file")
+                self.assertEqual(json.loads(item["function"]["arguments"]), {"path": " 123 ", "limit": 7})
+
+        for text in (
+            envelope[:-1], "Example: " + envelope, envelope + " suffix", "<think>" + envelope + "</think>",
+            envelope.replace(call, call + call.replace("read_file", "unknown")),
+            envelope.replace(call, call + call[:-2]), envelope.replace(param, param + param),
+            envelope.replace(limit, "stray"), envelope.replace(">7<", ">bad<"),
+            envelope.replace(">7<", ">NaN<"), envelope.replace(">7<", '> {"x":1,"x":2} <'),
+            envelope.replace('name="read_file"', 'name="_i" string="true"'),
+        ):
+            with self.subTest(text=text):
+                reply = {"assistant_message": {"content": text}}
+                self.assertEqual(self.respond(deepcopy(reply), model=model), reply)
+        for overrides in ({"model": "qwen3:8b"}, {"tool_choice": "none"}, {"parallel_tool_calls": False},
+                          {"response_format": {"type": "json_schema"}},
+                          {"tool_choice": {"type": "function", "function": {"name": "search_files"}}}):
+            reply = {"assistant_message": {"content": pair}}
+            self.assertEqual(self.respond(deepcopy(reply), **{"model": model, **overrides}), reply)
+        for fields in ({"tool_calls": [_READ]}, {"refusal": "no"}, {"finish_reason": "length"}):
+            reply = {"assistant_message": {"content": envelope, **fields}}
+            self.assertEqual(self.respond(deepcopy(reply), model=model), reply)
+
     def test_mixed_or_incomplete_batches_and_quoted_examples_are_inert(self):
         for content in (
             "Example: " + _TAG, _TAG + " was an example.", "~~~xml\n" + _XML + "\n~~~",

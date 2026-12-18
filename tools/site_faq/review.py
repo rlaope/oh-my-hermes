@@ -9,16 +9,21 @@ import re
 import sys
 
 HERE = Path(__file__).resolve().parent
-LANGUAGES = ("en", "ko", "ja", "zh")
+if __package__:
+    from .languages import LOCALES
+else:
+    from languages import LOCALES
+
+LANGUAGES = tuple(LOCALES)
 TOPICS = {
-    "first-task": r"first (task|prompt)|getting started|첫 작업|初めて|入门",
-    "setup-check": r"install|setup|plugin|설치|플러그인|インストール|プラグイン|安装|插件",
-    "update-stale": r"updat|upgrad|outdated|업데이트|更新|升级",
-    "model-usage": r"model|billing|token|cost|모델|요금|モデル|模型|费用",
-    "resume-work": r"resume|checkpoint|pick up|이어받|이어서|引き継|再開|继续|恢复",
-    "restart-check": r"restart|duplicate execution|재시작|중복 실행|再起動|重启",
-    "diagnostics": r"doctor|self[- ]check|diagnos|진단|診断|诊断",
-    "safe-report": r"redact|bug report|민감|버그 신고|マスク|脱敏",
+    "first-task": r"first (task|prompt)|getting started|첫 작업|初めて|入门|erste schritte|primeros pasos|premiers pas|primi passi|primeiros passos|первые шаги",
+    "setup-check": r"install|setup|plugin|설치|플러그인|インストール|プラグイン|安装|插件|einricht|instal|configuraci[oó]n|configuraç|установ|плагин",
+    "update-stale": r"updat|upgrad|outdated|업데이트|更新|升级|aktualis|actualiz|mise à jour|aggiorn|atualiz|обновлен",
+    "model-usage": r"model|billing|token|cost|모델|요금|モデル|模型|费用|abrechnung|kosten|factur|factura|costo|custo|fattura|модел|расход",
+    "resume-work": r"resume|checkpoint|pick up|이어받|이어서|引き継|再開|继续|恢复|fortsetzen|reanudar|reprendre|riprend|retomar|продолж|возобнов",
+    "restart-check": r"restart|duplicate execution|재시작|중복 실행|再起動|重启|neustart|reinici|redémarr|riavvi|перезапуск",
+    "diagnostics": r"doctor|self[- ]check|diagnos|진단|診断|诊断|selbsttest|diagnóst|диагност",
+    "safe-report": r"redact|bug report|민감|버그 신고|マスク|脱敏|fehler meld|informar de un error|signaler un bug|segnalare un bug|relatar um erro|сообщить об ошибке",
 }
 RULES = {
     "setup-check": {"plugin_hooks"},

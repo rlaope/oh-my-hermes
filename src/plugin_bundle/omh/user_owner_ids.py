@@ -28,14 +28,14 @@ _ID: Final[re.Pattern[str]] = re.compile(r"[a-z][a-z0-9-]{1,31}")
 _PROMPT_PLACEHOLDERS: Final[frozenset[str]] = frozenset({"{prompt}", "{prompt_file}"})
 # The preset ids core ships (`src/coding/executor_presets.py`); a preset name is only admitted as its own preset.
 PRESET_IDS: Final[frozenset[str]] = frozenset(
-    {"devin", "gemini", "qwen", "kimi", "cursor-agent", "amp", "droid", "aider", "goose"}
+    {"devin", "gemini", "agy", "qwen", "kimi", "cursor-agent", "amp", "droid", "aider", "goose"}
 )
 # Literal copy of core's `RESERVED_OWNER_IDS` (`src/coding/user_executors.py`); the bundle cannot import core.
 # `tests/test_plugin_dag_owner_executors.py` asserts the two are equal. A preset id is in this set too, so
 # `_admitted` checks presets first and admits one only as its own preset.
 RESERVED_IDS: Final[frozenset[str]] = frozenset(
     {
-        "aider", "amp", "choose", "claude", "claude-code", "claude-code-cli", "claude_code", "codex",
+        "agy", "aider", "amp", "choose", "claude", "claude-code", "claude-code-cli", "claude_code", "codex",
         "cursor-agent", "devin", "droid", "gemini", "generic", "goose", "hermes", "hermes-local", "hermes_local",
         "kimi", "maestro", "omc-runtime", "omo-runtime", "omp", "omx-runtime", "opencode", "pi",
         "pi-family-runtime", "pi_family_runtime", "qwen", "senpi", "unassigned",

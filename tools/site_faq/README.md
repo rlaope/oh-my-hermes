@@ -24,7 +24,7 @@ maintainer reviews the synthetic reproduction or independently checks the field
 symptom. Never supply a session, an incident report or a full self-check receipt.
 
 The helper matches reviewed issue numbers from [sources.json](sources.json)
-and title phrases in four languages. Two distinct matching issues or a
+and title phrases in ten languages. Two distinct matching issues or a
 reviewed code put a topic on the queue. Repeated issue numbers count once
 per topic. Pull requests are ignored. Topics can overlap. Inspect unmatched
 titles privately for new questions. No title, issue number or private ID is
@@ -47,14 +47,14 @@ the merged history. Follow the [repository build instructions](../../CLAUDE.md)
 and the [Pages workflow](../../.github/workflows/pages.yml) before approval.
 Retest after a release, installer or support policy change.
 
-## Check answers in four languages
+## Check answers in ten languages
 
 ```sh
 uv run python tools/site_faq/review.py matrix --site _site > checks.json
 ```
 
 Omit `--site` to inspect the checked-in site. The fixed eight support topics
-produce 32 prompts from the visible headings, with a reference URL for each.
+produce 80 prompts from the visible headings, with a reference URL for each.
 A reviewer checks the same questions before and after publication in the
 same product and language. Preserve the original questions for comparison
 if wording changes. Record the date and product separately. Mark accuracy,
@@ -72,7 +72,8 @@ uv run python tools/site_faq/review.py compare metrics.json
 
 Replace the date with the publication day. The comparison excludes that day
 and uses inclusive dates. The analytics owner fills in counts for the same
-four FAQ page URLs, properties, filters and reporting time zone on both sides.
+ten FAQ page URLs, properties, filters and reporting time zone on both sides.
+For a new language without a pre-launch baseline, leave that period blank as `null`.
 Keep unavailable data as `null`. Use 0 only for an observed zero.
 
 - Use [Google Search Console](https://developers.google.com/search/blog/2026/06/gen-ai-performance-reports)

@@ -27,6 +27,8 @@
 You keep talking to Hermes. OMH puts a coworker with its own skill and model on each lane, in parallel.<br>
 It never patches or replaces Hermes, and it never reports planned work as done.
 
+[Frequently asked questions](https://omher.app/faq/)
+
 </div>
 
 ## Install
@@ -65,7 +67,7 @@ omh setup
 - **Tuned for local models.**<br>
   `omh local-setup` finds Ollama, llama.cpp, LM Studio or vLLM/MLX on your machine, checks `num_ctx`, and picks a `local-only` or `hybrid-saver` preset.<br>
   On local sessions OMH recovers leaked tool calls, breaks repeat loops, flags "done" right after a failed test, and shows the closest lines when a patch misses.<br>
-  Measured across 12 open-weight models; [see the local model guide](docs/LOCAL-MODELS.md).
+  Measured across 12 open-weight models (348 runs): up to −57% tokens on `gpt-oss-20b` and 100% pass rates on `qwen4-35b-a3b` and `gemma-4-31b`; [recipes & tiers](https://omher.app/docs/local-models/).
 
 - **Long-term memory you can trust.**<br>
   Nothing is remembered silently: each candidate is kept, refused or deferred with a written reason.<br>
@@ -76,11 +78,6 @@ omh setup
   Bare `omh` opens OMH's own TUI on Hermes' gateway; switch its launch look with `/theme`.<br>
   `/dag-ulw` prints the box graph, then a live lane tree with each lane's model, effort and tokens.<br>
   Steer or interrupt an agent from the agent list, run a `!` shell line, and rewind with Esc Esc.
-
-- **[Celestials for Hermes Desktop](examples/desktop-plugins/omh-celestials/README.md).**<br>
-  `omh setup` and `omh update` add Elysium, Aegean and Olympus without switching your theme.<br>
-  Restart Desktop, open **New chat**, press **⌘K** or **Ctrl+K** and search for **omh**.
-  For Desktop alone, use `omh-celestials.zip` from [GitHub Releases](https://github.com/rlaope/oh-my-hermes/releases).
 
 - **Evidence before "done".**<br>
   Every status names its stage and how sure OMH is about it.<br>
@@ -105,7 +102,7 @@ Your Hermes bots and coding agents, in one window — with per-bot Thread mode, 
 
 ## Graph Engineering
 
-**Just type `/dag-ulw`, and you're a graph engineering master.**
+**Type `/dag-ulw` to run disjoint parallel nodes — verified by a separate node before anything reports done.**
 
 Your goal becomes a graph of small nodes that run in parallel, each on its own model.<br>
 A separate node verifies the goal before you get the report.
@@ -114,14 +111,24 @@ A separate node verifies the goal before you get the report.
   <img src="assets/omh-dag-ulw-tui.gif" alt="The OMH TUI running /dag-ulw: the prompt is typed, the box graph of seven lanes is defined, the lanes run layer by layer on Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3.1 Pro, and every lane ends accepted" width="1000">
 </p>
 
-> **Built on**
+> **Built for Hermes Agent**
 >
 > <table>
 > <tr><td width="88" align="center"><a href="https://github.com/NousResearch/hermes-agent"><img src="assets/hermes-agent-icon.png" alt="Hermes Agent" width="56"></a></td>
-> <td><b><a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a></b> by <a href="https://nousresearch.com">Nous Research</a><br>The agent OMH runs on. OMH is an independent, unofficial layer on top.</td></tr>
-> <tr><td width="88" align="center"><a href="https://github.com/code-yeongyu/oh-my-openagent"><img src="https://raw.githubusercontent.com/code-yeongyu/oh-my-openagent/a05f240727d985e574404430d8d40c80eb912bc2/.github/assets/omo-icon-light.svg" alt="OmO" width="64"></a></td>
-> <td><b><a href="https://github.com/code-yeongyu/oh-my-openagent">OmO</a></b> by <a href="https://github.com/code-yeongyu">@code-yeongyu</a><br>Where the ultrawork concept comes from. OMH brings it to Hermes.</td></tr>
+> <td><b><a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a></b> by <a href="https://nousresearch.com">Nous Research</a><br>The self-improving agent OMH runs on — independent plugin and skill layer with zero core patches.<br><sub>Ultrawork workflow concept inspired by <a href="https://github.com/code-yeongyu/oh-my-openagent">OmO</a>.</sub></td></tr>
 > </table>
+
+<div align="center">
+
+<sub><b>And in <code>omher</code>, your Hermes bots work alongside the coding CLIs you already run</b> — locally or over SSH</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/works-alongside-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/works-alongside-light.svg">
+  <img src="assets/works-alongside-dark.svg" alt="Works alongside Claude Code, Codex, Gemini CLI, OpenCode, pi, omp, Cursor, Antigravity, Copilot, Cline, Qwen Code, Goose, Windsurf, Grok, Kilo Code, and OmO" width="900">
+</picture>
+
+</div>
 
 > [!TIP]
 > Be with us!

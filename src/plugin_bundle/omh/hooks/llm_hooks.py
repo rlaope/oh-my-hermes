@@ -83,7 +83,7 @@ from .verify_hooks import clear_round_end_answer
 from ..consistency_trigger import note_turn_posture
 from ..test_expectation_check import note_request as note_test_request
 from ..local_session_status import note_request as note_local_request
-from .nudge_budget import session_is_delegated
+from .nudge_budget import session_is_delegated, take_settlement
 from ..remote_wait_nudge import failed_wait_context
 from ..jev_consent import MESSAGING_ATTENDED_PLATFORMS
 from ..messenger_gate import GATED_PLATFORMS, session_room_key
@@ -919,6 +919,8 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     clear_jev_turn(kwargs.get("session_id"))
     # The same for the coding owners a dag-ulw request named: a choice counts only for the request it was made in.
     clear_turn_owners(kwargs.get("session_id"))
+    # Hermes can finish a tool-only turn without calling pre_verify.
+    take_settlement(kwargs.get("session_id"))
     # The same for the round-end answer stash: one left by the previous turn
     # (a sentinel never came) must not be swappable in this one. Detached
     # forks never reach this line, so a background review cannot clear the

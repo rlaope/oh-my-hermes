@@ -6003,6 +6003,66 @@ These surfaces are generated command references, not installed Hermes workflow s
   - Do not imply hidden Hermes runtime behavior.
   - Use the smallest verification that can prove the claim.
 
+### mobile-pair
+
+[omh] Pairing the omh-mobile phone app: confirm interactive SSH access as this account, then report the host, port, user and fingerprint.
+
+- Category: `operator`
+- Phase: `device-pairing`
+- Hermes role: `tracker`
+- Quality tier: `evidence-gated`
+- Reasoning demand: `light`
+- Exposure: `direct_skill`
+- Install visibility: `true`
+- Docs visibility: `primary_workflow_skill`
+- Compatibility alias: `false`
+- Lifecycle stage: `canonical`
+- Preferred usage: Use as an installed Hermes workflow skill when this explicit workflow is the clearest user-facing handle.
+- Handoff policy: Only after explicit approval run `omh mobile pair --allow-interactive --json '<key>'`. Leave steps needing administrator rights or a settings window back to the person.
+- Why this exists: `mobile-pair` exists because linking the phone took a hand-edited SSH key line, a forced command typed exactly, Remote Login, and a fingerprint compared by eye; `omh mobile pair` does the computer's part in one idempotent write and says what is left.
+- First steps:
+  - Take the key from what the person pasted: the quoted `ssh-ed25519 ...` line, alone or inside `omh mobile pair --allow-interactive '...'`. Without one, ask them to tap Copy command in the app's setup screen and paste it; never generate a key.
+- Use when: Use when the person wants the omh-mobile phone app linked to this computer: they paste the `omh mobile pair --allow-interactive '<key>'` line the app copies, or its `ssh-ed25519 ...` public key line, and ask to pair the phone.
+- Do not use when:
+  - The user is releasing an iOS or Android app through a store; use `mobile-release`.
+  - The user wants the omh-mobile app's own code changed or debugged rather than this computer paired.
+  - The user wants a Bluetooth device, a car, or another app's account connected to a phone.
+- Strong routing signals: `mobile-pair`, `omh mobile pair`, `pair my phone`, `pair the phone`, `pair omh mobile`, `connect the omh mobile app`, `link the omh mobile app`, `omh mobile pairing`, `모바일 페어링`, `omh 모바일 페어링`, `omh 모바일 연결`, `모바일 앱 페어링`
+- Good example:
+  - Prompt: pair my phone: omh mobile pair 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAVq omh-mobile'
+  - Expected behavior: Confirm interactive access, then run `omh mobile pair --allow-interactive --json` with the public key. Report status, host, port, user and the ed25519 fingerprint, and hand Remote Login to the person if `remote_login_on` is not true.
+  - Why: The key identifies the phone. Only the person can authorize terminal access.
+- Bad example:
+  - Prompt: pair my phone with the car over bluetooth
+  - Expected behavior: Decline the pairing workflow; this is not the omh-mobile app.
+  - Why: Bluetooth pairing is a phone setting, not an SSH key for the omh-mobile app.
+- Quality bar:
+  - Name the workflow target, constraints, validation evidence, and stop condition.
+  - Separate Hermes guidance from executor or wrapper behavior unless evidence proves the step happened.
+- Completion checklist:
+  - After consent, `omh mobile pair --allow-interactive --json '<key>'` was run with the pasted key and its `status` is quoted (`paired`, `updated` or `already_paired`; `interactive_consent_required`, `conflict`, `invalid_key` or `unsafe_path` reported as refused with its `error.message`).
+  - The host (first of `host_candidates`), `port`, `user` and the ed25519 entry of `host_key_fingerprints` are given to the person, or the fingerprint is named as not yet readable.
+  - Every entry of `next_steps` is passed on, and any step with administrator rights or a settings window is left to the person.
+  - No secret key was asked for or printed, and nothing but `omh mobile pair` or `unpair` changed the SSH login keys.
+- Recovery notes:
+  - If `omh` is not on PATH, run it by the absolute path the install reported and pair again; the forced command records the interpreter that ran `pair`.
+  - If the status is `conflict`, the same key is on a line the person wrote; tell them its line number and let them remove it.
+  - To undo, run `omh mobile unpair '<key or SHA256:fingerprint>'` or `--all`; both remove only the lines pairing tagged for the app.
+  - Use `--dry-run` first when the person asks what would change.
+- Required inputs:
+  - the public key line the app shows (`ssh-ed25519 ...`), pasted by the person
+- Expected outputs:
+  - the pair status read from `omh_mobile_pair/v1`
+  - host, port, user and host key fingerprint to enter in the app
+  - the person's remaining steps
+- Artifact expectations:
+  - one tagged key line with the OMH SSH dispatcher in the account's SSH login keys
+- Safety rules:
+  - Explain that a paired phone can run commands as this account via the interactive terminal. Ask for explicit approval before writing, even with a pasted command.
+  - Never write the account's SSH login keys or the SSH server's configuration by hand; `omh mobile pair` and `omh mobile unpair` are the only writers.
+  - Never run an administrator command or switch Remote Login on yourself; give the person the step `next_steps` names.
+  - Never ask for, read, or print the phone's secret key; the app keeps it, and only its public line is pasted.
+
 ### running-work-board
 
 [omh] Live view of running coding units: showing which coding units are running right now, on which runtime and model, with observed tokens and elapsed time.
@@ -7967,7 +8027,7 @@ These surfaces are generated command references, not installed Hermes workflow s
   - Small job (at most 3 build and 6 nodes in all, one verify node with no full suite, identity or `local`, no baseline or `owner` node): define with `fast=true`; the parent runs the verify node's check itself and settles it, saving a child and a turn. Guards stay; full-suite or multi-lane work uses a normal run. Several nodes back in one turn: batch `settles`.
   - Keep the plan todo as the run's layers in ONE tool: `todo_list` when `todo_list` is in your tool list or tool_search finds it (OMH mirrors it), else `omh_todo`; an accepted plan stays in `omh_todo`. One item per layer, named for what it delivers, never a list of its nodes (the panel draws those); advance it as each layer settles.
   - Before defining nodes, read `omh_role action=list` and compare built-in and custom identity responsibilities equally. User instructions and project ownership win. Read suitable definitions with `action=read identity=REFERENCE`; record the choice in each node's optional `identity` (`builtin:name` or `custom:name`). Omit it when none fits. Identity is prompt guidance; `role` remains build/baseline/verify/review and `category` describes the work.
-  - For each call `omh_dag` returns, run its route (`omh_delegate_route`, set or fallback as given), check that it succeeded (a refusal or exhausted chain stops dispatch), then `delegate_task` with the tasks unchanged; never more calls than it returned. A call whose route names a `backend` (Hermes' model_map or profile_routes) runs no route tool: its tasks already carry what that backend takes. Then end the turn with one status line; never wait or poll. When `delegate_task` returns the children's results inside the call (a one-shot or other finite session), settle them and dispatch what settle returns in the same turn instead: no completion comes back as a later turn there. In a joined turn, `delegate_task` joins each call in sequence, so only siblings in the same `tasks` array run concurrently (`omh_dag` groups ready nodes only when category, optional identity, `local`, and route/retry state match); give comparable independent nodes the same category and optional identity to run them in one batch, and keep distinct routes, effort, local-only requirements, or identity instructions in separate calls.
+  - For each call `omh_dag` returns, run its route (`omh_delegate_route`, set or fallback as given), check that it succeeded (a refusal or exhausted chain stops dispatch), then `delegate_task` with the tasks unchanged; never more calls than it returned. A call whose route names a `backend` (Hermes' model_map or profile_routes) runs no route tool: its tasks already carry what that backend takes. After background dispatch, end the turn with one status line. Never wait or poll. When `delegate_task` returns the children's results inside the call (a one-shot or other finite session), settle them and dispatch what settle returns in the same turn instead: no completion comes back as a later turn there. In a joined turn, `delegate_task` joins each call in sequence, so only siblings in the same `tasks` array run concurrently (`omh_dag` groups ready nodes only when category, optional identity, `local`, and route/retry state match); give comparable independent nodes the same category and optional identity to run them in one batch, and keep distinct routes, effort, local-only requirements, or identity instructions in separate calls.
   - On each completion read the node's handoff file and call `omh_dag action=settle` (accepted, failed, or blocked; a provider error is failed with provider_error); a verify node with criteria is accepted only when every `CRITERION` line says met, failed when one is unmet, blocked when one could not be checked here. A handoff with an `ESCALATE:` line is settled `escalated`, that question as the reason; never answer it yourself and accept. A handoff with a `PARKED:` line handed a long wait back: it is settled `parked` with that wait as the `handle` and a `wake_at`, and the `say` tells you how to arm the wait. Dispatch what it returns in the same turn.
   - When the run reports done, check each node against its SCOPE and the goal criteria: extend the run when work is missing, otherwise report.
 - Use when: Use when the request is a job of several parts that can run in parallel or in an order (a feature across modules, a migration, a broad cleanup, research then build then verify), or when the person says dag ulw.
@@ -7994,7 +8054,7 @@ These surfaces are generated command references, not installed Hermes workflow s
   - Before full-suite verification, run a `baseline` node before changes and record in its handoff each failure's test id, assertion/error signature, command, environment and revision; make verification depend on it and exempt only those signatures re-executed under a comparable command at the pinned base and candidate revisions. Never exempt a changed same-id failure, missing evidence, skipped or reduced coverage, collection/exit errors, or security/mandatory gates; disclose genuine baseline failures as pre-existing rather than calling a full-suite-green goal met.
   - End every run with a `role: verify` node that depends on every producer, runs the real command, and is never the node that built the work; with criteria it writes one `CRITERION` line per criterion.
   - Completion is a claim: report the goal met only when `omh_dag` says `verdict: verified`, and first check each node against its SCOPE in both directions, nothing owed missing and nothing beyond it done. The reply states the result in plain words (the goal is confirmed; part is not, and which; a check could not run here, and why; how many criteria were met; name a criterion by what it says, not its id); verified, unverified, needs_repair, blocked, settle and node ids are record words, not reply wording.
-  - Goal loop: verify, repair, extend, verify. A failed check gets repair nodes (`omh_dag action=repair`, two cycles per node, the last re-plans); when every node passed but the goal check finds work missing, add it to the same run (`omh_dag action=extend`, two rounds per run). Past either limit, report what is still open.
+  - Goal loop: verify, repair, extend, verify. Use the profile repair cap (otherwise two). Set `max_repair_cycles` (2–10) at define only on explicit request. From cycle two, re-plan and name the changed `strategy` in `omh_dag action=repair`. Use `omh_dag action=extend` for gaps after all nodes pass (two rounds), or once on a stopped run if `continuation.available` permits new independent work. Take each safe next step in the same turn without asking the person to continue. Preserve and report unresolved failures.
   - A familiar re-run of the same goal may pass `carry_forward` (the base revision) at define: nodes an earlier run at that base accepted unchanged are carried, not run again, and listed; the verify node always runs.
   - Unknown path: scout first; see 'When the path is unknown' in `references/run-loop.md`.
   - On a messenger, each completion turn's reply is the run's one status line, and dispatch goes as `omh_dag` groups it (one call per category, apart only where a node finishing first lets later work start) so the posts stay bounded; load `references/run-loop.md` for the messenger, repair, extend and export details.
@@ -8006,10 +8066,10 @@ These surfaces are generated command references, not installed Hermes workflow s
   - The run was defined in `omh_dag` before the first dispatch, and every dispatched node was settled.
   - No two concurrently runnable nodes shared a write scope without an edge.
   - A separate verification node ran the real command after every producer.
-  - Every accepted node was checked against its SCOPE; repairs stayed within two cycles per node and extend rounds within two per run.
+  - Every accepted node was checked against its SCOPE. Repairs and extensions stayed within their limits. Exhausted nodes stayed failed.
   - The report names what is still open and includes the observed run summary or an explicit run-summary not_available line before any specific next-action question.
 - Recovery notes:
-  - A node whose child returned blocked or failed blocks only its dependents: repair it, or report it.
+  - A failed node blocks only its dependents. Continue independent work while respecting holds and approvals.
   - When `ready` returns no call because no slot is free, end the turn; the next completion frees one.
   - When the conversation was compacted, `omh_dag action=status` still finds the run.
 - Required inputs:

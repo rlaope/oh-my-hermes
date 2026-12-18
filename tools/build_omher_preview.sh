@@ -9,7 +9,7 @@
 # into a temporary folder next to apps/omher's node_modules (pnpm install there first). Nothing in the repo is
 # changed except site/app-preview/.
 set -eu
-OMHER_PREVIEW_APP=939d8c83bbb3fa612f0a3709c9be5777f7939374   # main after #3577: cool-slate redesign, frosted composer, Thread mode, inline thread preview, canonical /new reset
+OMHER_PREVIEW_APP=a59d04bf2b7f0d6a4cc23182522472625854e01e   # main after #3770: latest omher 1.3.6 UI (kanban room avatars/ring/member search, sidebar room activity time, criterion status)
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SHA=${1:-$OMHER_PREVIEW_APP}
 NM=${OMHER_NODE_MODULES:-$ROOT/apps/omher/node_modules}

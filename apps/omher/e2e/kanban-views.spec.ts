@@ -299,8 +299,8 @@ test("This bot: Done means opens each criterion with the status its verify node 
     "? unobserved An export of 10k rows takes under 2 s",
     "○ unchecked The button says Export",
   ]);
-  await expect(card.getByTestId("criteria-note")).toHaveText("Status as the verify node reported it. Not CI, review or merge evidence.");
-  await expect(lines.nth(1).getByTestId("criterion-status")).toHaveAttribute("title", "Reported by verify node check, attempt 2");
+  await expect(card.getByTestId("criteria-note")).toHaveText("OMH’s criteria view can differ from the verify node’s report. Not CI, review or merge evidence.");
+  await expect(lines.nth(1).getByTestId("criterion-status")).toHaveAttribute("title", "Read from verify node check, attempt 2");
   // a word beside every mark, and colour only on top: four statuses, four colours, and only `met` takes the ok colour
   const colours = await lines.getByTestId("criterion-status").evaluateAll((els) => els.map((el) => getComputedStyle(el).color));
   const ok = await page.evaluate(() => {

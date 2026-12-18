@@ -47,7 +47,7 @@ LOCAL_COMPACT_MIN_CHARS: Final = 4_000
 LOCAL_COMPACT_MIN_LINES: Final = 90
 LOCAL_MAX_COMPACT_CHARS: Final = 2_000
 
-_ANSI_ESCAPE_RE: Final = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
+_ANSI_ESCAPE_RE: Final = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)")
 _GIT_DIFF_MARKER_RE: Final = re.compile(r"^diff --git a/.+ b/.+$", re.MULTILINE)
 _GIT_STATUS_MARKER_RE: Final = re.compile(
     r"^(?:On branch |HEAD detached |Changes to be committed:|Changes not staged for commit:|Untracked files:)",

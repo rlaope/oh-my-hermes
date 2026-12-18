@@ -2858,7 +2858,7 @@ const OPS = {
     kanbanCheck(p, false);
     return { tasks: p.bot === "kami" ? Object.values(kanban).map(kanbanRow) : [] };
   },
-  "kanban.show": (p) => ({ task: structuredClone(kanbanCheck(p)) }),
+  "kanban.show": (p) => ({ task: structuredClone(kanbanCheck(p)), ...(p.board ? { board: p.board } : {}) }),
   "kanban.comment": (p) => {
     const task = kanbanCheck(p);
     if (typeof p.text !== "string" || !p.text.trim() || p.text.length > 4000) throw new OpError("bad_request", "a comment is text of 1 to 4000 characters");

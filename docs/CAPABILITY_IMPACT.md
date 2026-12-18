@@ -92,8 +92,15 @@ code workspace, or `agent.coding_context: on`; the suffixes are listed in
 When the check would be the only nudge continuing the turn, it fires only
 when it can pay off (`consistency_trigger.py`).
 
-- At the turn's first tool call, `pre_tool_call` records the size and
-  modification time of the workspace's Python files.
+- At the first tool call, `pre_tool_call` resolves the session's workspace.
+  The first non-read call records the size and modification time of the
+  workspace's Python files. The snapshot work for one call shares a 0.5 s
+  deadline, including path resolution. An unavailable Windows network
+  share can keep a filesystem call blocked beyond that deadline. The hook
+  stops waiting, discards late results and treats the missing observation
+  conservatively at verification. At most four reads can be outstanding
+  per plugin instance. Further reads do not queue. The deadline applies to
+  observation only. Approval and write restrictions still run.
 - Before each `patch` or `write_file`, it keeps the pre-edit text of each
   Python file that call edits. Before each `terminal` or `execute_code` call,
   it does the same for every Python file the call's arguments name, so a

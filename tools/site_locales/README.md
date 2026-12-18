@@ -1,9 +1,17 @@
 # Static locale input contract
 
 `tools/render_site_locales.py` uses only the Python standard library. All
-three reviewed catalogs are required. The reviewed catalogs and 24 main partials
-generate 30 translated pages alongside 36 English URLs. Missing input is a
+nine translation catalogs are required. Their 30 main partials and the existing
+dictionaries generate 36 translated pages alongside 37 English URLs. Missing input is a
 deployment error, not an English-body fallback.
+
+The FAQ covers all ten README languages. The `de`, `es`, `fr`, `it`, `pt-br`
+and `ru` catalogs own only `/faq/`, with translated page controls in `chrome`.
+Each has a FAQ main partial and its own search excerpts. The Portuguese URL
+uses `/pt-br/faq/` and its language tag is `pt-BR`. Other pages only advertise
+their actual translations. An English destination stays at its English URL.
+The language registry lives in `tools/site_faq/languages.py`. When adding a
+language also update the explicit query resolver in `site/locale-runtime.js`.
 
 Each of `ko`, `ja`, `zh` owns one `catalog.json` and eight
 `pages/**/main.html` partials. The ten canonical English paths are `PATHS` in

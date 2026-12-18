@@ -705,13 +705,18 @@ RULES = (
     "From those same records omher also reads what each verify node's attempts recorded for the run's criteria (an"
     " attempt's `criteria`: the status words `met`, `unmet` and `unobserved`, never the evidence text or anything else of"
     " the handoff).",
-    "Each criterion shows the status of the newest read naming it, by OMH's own rule (`criteria_view`: only the last"
-    " attempt of a verify node that is not superseded counts, whatever its outcome), with the verify node and the attempt"
-    " number it was read from, or `unchecked` with neither when no verify attempt was read;",
-    "the plan card and the run's header in the Plans tab add how many are met (`2/3 criteria met`), and a verify node's"
-    " drawer lists what its last attempt read.",
-    "These are the words the run's verify node reported: omher shows them as that, never as CI, review or merge evidence,"
-    " derives no goal verdict from them and reads no runner receipt.",
+    "For checked criteria it also reads `criteria[].check`, the matching entry in that attempt's `observed_criteria`"
+    " and the run's `backend` from the same record.",
+    "Each criterion follows OMH's `criteria_view`: the newest read naming it wins (only the last attempt of a"
+    " verify node that is not superseded counts, whatever its outcome), with the node and attempt number only when"
+    " read.",
+    "Without a read it is `unchecked`. For a criterion with a `check`, a reported `met` is `unobserved` unless"
+    " that same attempt was accepted and its `observed_criteria` records a pass for the same check with a tree"
+    " digest. On a remote backend such a criterion is `unobserved` even before a read, unless explicitly `unmet`.",
+    "The plan card and the run's header in the Plans tab add how many are met (`2/3 criteria met`), and a verify"
+    " node's drawer lists what its last attempt read.",
+    "omher sends no check command, digest or evidence label, never presents these statuses as CI, review or merge"
+    " evidence, derives no goal verdict from them and reads no runner receipt.",
     "A bridge that sends no status (an older one on another computer) leaves the criteria as plain lines; the page never"
     " makes one up.",
     "For the Plans graph omher also reads, never writes, Hermes' delegate_task folders",
@@ -1803,7 +1808,8 @@ class DocPins(unittest.TestCase):
         # 104: bounded local reading positions with hashed conversation and row identifiers.
         # 105: Hermes named machines: the bots' switch on a Remote machines row runs Hermes' own `machines add|allow|deny`
         # (a new write to Hermes state, through rule 41's runner) and reads `machines list --json` back.
-        self.assertTrue(6 <= len(rules) <= 105, len(rules))
+        # 106: local room-to-task bookmarks use only board-scoped Hermes show reads.
+        self.assertTrue(6 <= len(rules) <= 106, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -1822,9 +1828,8 @@ class DocPins(unittest.TestCase):
 
 
 class PlanCriteriaStatus(unittest.TestCase):
-    """Rule 14: a plan's goal criteria show the status the run's verify node recorded. The bridge reads the status
-    words from the dag record alone, by OMH's own rule, and nothing else of a handoff; it derives no goal verdict; the
-    page counts nothing and makes up no status; the words claim what the verify node reported, never CI."""
+    """Rule 14: the run shows OMH's criteria_view; each attempt keeps its own words. The bridge uses only the
+    dag record, never a runner receipt, and derives no goal verdict. The page makes up no status or count."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -1868,6 +1873,21 @@ class PlanCriteriaStatus(unittest.TestCase):
         for kept_out in ("curl", "ab12cd", "make test", "observed", "passed", "terminal"):
             self.assertNotIn(kept_out, sent)  # no evidence text, attempt token or runner receipt
 
+    def test_a_stored_pass_affects_only_the_run_status_and_count(self) -> None:
+        command = "make test"
+        entry = {"status": "passed", "check": command, "tree_digest": "a" * 64}
+        attempt = {"n": 1, "outcome": "accepted", "criteria": {"api": "met"}, "observed_criteria": {"api": entry}}
+        record = {"criteria": [{"id": "api", "text": "The API answers", "check": command}],
+                  "nodes": [{"id": "check", "role": "verify", "attempts": [attempt]}]}
+        for outcome, status in (("accepted", "met"), ("failed", "unobserved"), ("blocked", "unobserved")):
+            attempt["outcome"] = outcome
+            run = self.ob.dag_to_run(record, "kami")
+            self.assertEqual(run["criteria"], [
+                {"id": "api", "text": "The API answers", "status": status, "node": "check", "attempt": 1}])
+            self.assertEqual(run["criteriaCount"], {"met": int(status == "met"), "total": 1})
+            self.assertEqual(run["nodes"][0]["attempts"], [
+                {"n": 1, "outcome": outcome, "criteria": [{"id": "api", "status": "met"}]}])
+
     def test_the_bridge_reads_an_attempts_criteria_in_two_places_and_only_for_a_verify_node(self) -> None:
         # the one read OMH's rule needs (`dag_criterion_reads`) and the attempt's own list (`dag_to_run`)
         readers = sorted(name for name, fn in self.fns.items()
@@ -1879,13 +1899,16 @@ class PlanCriteriaStatus(unittest.TestCase):
         self.assertIn("_dag_last_attempt(n)", reads)  # never an earlier attempt
         self.assertIn("in DAG_CRITERION_STATUSES", reads)
         self.assertIn('isinstance(a.get("criteria"), dict) and _dag_verifies(n)', self._body("dag_to_run"))
-        for name in ("dag_criterion_reads", "_dag_verifies", "_dag_last_attempt"):
+        for name in ("dag_criterion_reads", "_dag_checked_status", "_dag_verifies", "_dag_last_attempt"):
             self.assertNotRegex(self._code(name), r"\bopen\(|read_text|read_bytes|Path\(|subprocess|_call\(", name)  # the record only
 
     def test_no_goal_verdict_is_read_or_derived(self) -> None:
         # the verdict (`verified`, `unverified`, `verify_failed`) and runner receipts are not part of this rule
         code = "\n".join(self._code(name) for name in ("dag_to_run", "dag_criterion_reads", "run_summary"))
-        self.assertNotRegex(code, r"verdict|verified|verify_failed|observed_criteria|receipt")
+        self.assertNotIn("observed_criteria", code)  # only the status helper may consult the stored summary
+        checked = self._code("_dag_checked_status")
+        self.assertIn("observed_criteria", checked)
+        self.assertNotRegex(code + checked, r"verdict|verified|verify_failed|receipt")
         for path in [BRIDGE, *sorted(UI_SRC.rglob("*.ts")), *sorted(UI_SRC.rglob("*.tsx"))]:
             text = path.read_text(encoding="utf-8")
             self.assertNotRegex(text, r"goal_verdict|verify_failed|verdict_reasons", path.name)
@@ -1906,15 +1929,17 @@ class PlanCriteriaStatus(unittest.TestCase):
         self.assertIn("const criteria = criteriaCount(summary);", (UI_SRC / "runs" / "PlanHeader.tsx").read_text(encoding="utf-8"))
         self.assertIn("(last?.criteria ?? [])", (UI_SRC / "runs" / "NodeDrawer.tsx").read_text(encoding="utf-8"))
 
-    def test_the_words_say_the_verify_node_reported_them_never_ci(self) -> None:
+    def test_run_and_attempt_notes_are_distinct_and_neither_claims_ci(self) -> None:
         en = (UI_SRC / "i18n" / "en.ts").read_text(encoding="utf-8")
         words = dict(re.findall(r'^  "(crit\.[A-Za-z]+)": "(.*)",$', en, re.M))
         self.assertEqual([words[f"crit.{s}"] for s in ("met", "unmet", "unobserved", "unchecked")],
                          ["met", "unmet", "unobserved", "unchecked"])  # OMH's own status words
         self.assertEqual(words["crit.count"], "{met}/{total} criteria met")  # OMH's `criteria_count`
         self.assertEqual(words["crit.reported"], "Status as the verify node reported it. Not CI, review or merge evidence.")
+        self.assertEqual(words["crit.from"], "Read from verify node {node}, attempt {n}")
+        self.assertEqual(words["crit.run"], "OMH’s criteria view can differ from the verify node’s report. Not CI, review or merge evidence.")
         for key, text in words.items():
-            if key != "crit.reported":
+            if key not in ("crit.reported", "crit.run"):
                 self.assertNotRegex(text, r"\bCI\b|[Vv]erified|passed|proven", key)
         css = (UI_SRC / "runs" / "criteria.css").read_text(encoding="utf-8")
         green = re.findall(r"([^{}]+)\{[^}]*--ok[^}]*\}", css)
@@ -6945,6 +6970,25 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
         text = _flat(DOC.read_text(encoding="utf-8"))
         for sentence in self.RULE_73:
             self.assertIn(_flat(sentence), text)
+
+    def test_room_task_bookmarks_are_board_scoped_and_read_only(self) -> None:
+        rule = DOC.read_text(encoding="utf-8").split("106. Kanban room cards", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("kanban --board <slug> show <task id> --json", rule)
+        argv = self._body("kanban_argv")
+        self.assertIn("verb != 'show'", argv)
+        self.assertIn("PROFILE_ID.fullmatch(board)", argv)
+        self.assertIn("head.extend(['--board', board])", argv)
+        for op in ("list", "comment", "unblock"):
+            self.assertIn("'board' in p", self._body("op_kanban_" + op))
+        self.assertIn("board=board", self._body("op_kanban_show"))
+        link = (UI_SRC / "layout" / "RoomTask.tsx").read_text(encoding="utf-8")
+        self.assertIn("readBoard(true)", link)
+        self.assertIn("board={link.board}", link)
+        for forbidden in ("pending_actions", "roomsContext", "kanbanComment", "kanbanUnblock", "kanban.db"):
+            self.assertNotIn(forbidden, link)
+        client = (UI_SRC / "items" / "client.ts").read_text(encoding="utf-8")
+        self.assertIn("answer.board !== board", client)
+        self.assertIn("answer.task?.id !== task", client)
 
     def test_four_fixed_argvs_and_one_runner(self) -> None:
         argv = self._body("kanban_argv")

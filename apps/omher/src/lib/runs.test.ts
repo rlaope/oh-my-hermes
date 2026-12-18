@@ -154,6 +154,13 @@ describe("goal criteria status, on the fixture pinned against OMH's criteria_vie
     expect(by["rerun-met"].criteria!.map((c) => [c.status, c.attempt])).toEqual([["met", 2], ["met", 2]]);
     for (const name of ["rerun-unread", "superseded", "not-run"])
       expect(by[name].criteria!.map((c) => [c.status, "node" in c, "attempt" in c]), name).toEqual([["unchecked", false, false], ["unchecked", false, false]]);
+    for (const name of ["checked-docker", "checked-ssh"])
+      expect(by[name].criteria!.map((c) => [c.status, "node" in c, "attempt" in c]), name).toEqual([["unobserved", false, false]]);
+    expect(by["remote-read"].criteria!.map((c) => [c.status, c.node, c.attempt])).toEqual([
+      ["unobserved", "check", 1],
+      ["unmet", "check", 1],
+    ]);
+    expect(by["newer-failed"].criteria![0]).toMatchObject({ status: "unobserved", node: "check", attempt: 1 });
     expect(by.extended.criteria!.map((c) => c.status)).toEqual(["met", "met", "unchecked"]);
   });
   it("a verify node's attempt carries what it read, an attempt with no read carries nothing", () => {

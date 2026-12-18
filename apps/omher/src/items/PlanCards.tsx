@@ -2,7 +2,7 @@
 // A card shows the plan's goal (its name when it has none), its state and \"3/5 done\", then \"2/3 criteria met\" for
 // a run with goal criteria, with a `plan` tag where the Kanban rows carry `board`. Its title opens the existing Plans
 // tab on that run (no second run page); the chevron opens Done means (the run's criteria, read with `runs.get` only
-// then, each with the status its verify node reported) and its links (the nodes' pull requests, with GitHub's state
+// then, each with its status from OMH's criteria view) and its links (the nodes' pull requests, with GitHub's state
 // from `runs.prs`). Reads only.
 import { useEffect, useState } from "react";
 import type { Bot } from "../lib/protocol";
@@ -88,7 +88,7 @@ function PlanRow({ bot, summary }: { bot: Bot; summary: AgentRunSummary }) {
   );
 }
 
-/** Done means: the run's criteria, each opening with the status its verify node reported when the bridge sends one
+/** Done means: the run's criteria, each opening with its status from OMH's criteria view when the bridge sends one
  *  (an older bridge on another computer sends none: the plain lines, as before). */
 export function PlanDoneMeans({ criteria }: { criteria: RunCriterion[] }) {
   if (!criteria.length) return <p className="tk-quiet">{t("kv.noCriteria")}</p>;
@@ -100,7 +100,7 @@ export function PlanDoneMeans({ criteria }: { criteria: RunCriterion[] }) {
           <CriterionLine key={c.id} criterion={c} />
         ))}
       </ul>
-      {marked && <CriteriaNote />}
+      {marked && <CriteriaNote scope="run" />}
     </>
   );
 }

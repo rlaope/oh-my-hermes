@@ -27,6 +27,8 @@
 Du sprichst weiter mit Hermes. OMH wählt den Skill und ein Modell für jede Lane und arbeitet parallel.<br>
 Es patcht oder ersetzt Hermes nie und meldet geplante Arbeit nie als erledigt.
 
+[Häufige Fragen](https://omher.app/de/faq/)
+
 </div>
 
 ## Installation

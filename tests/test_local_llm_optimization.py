@@ -24,6 +24,7 @@ load_local_package()
 
 from omh.coding.model_routing import model_family  # noqa: E402
 from omh.commands.model_chains import build_local_preset_overrides  # noqa: E402
+from omh.install.plugin_pack import _manifest_list  # noqa: E402
 from omh.maintenance.doctor import run_doctor  # noqa: E402
 from omh.paths import OmhPaths  # noqa: E402
 from omh.plugin_bundle.omh import (  # noqa: E402
@@ -268,6 +269,9 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
             (self.home / "config.yaml").write_text("model:\n  provider: anthropic\n", encoding="utf-8")
             register(real_ctx)
             register(_CollectorCtx())
+            # Hermes validates these declarations against the kinds actually registered.
+            manifest = Path(__file__).resolve().parents[1] / "src" / "plugin_bundle" / "omh" / "plugin.yaml"
+            self.assertCountEqual(_manifest_list(manifest, "provides_middleware"), manager._middleware.keys())
             # Middleware registered exactly once per kind across dual load.
             self.assertEqual(len(manager._middleware.get("llm_request", [])), 1)
             self.assertEqual(len(manager._middleware.get("llm_execution", [])), 1)
@@ -547,6 +551,24 @@ class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
 
 
 class LocalMiddlewareAndContextEngineTests(unittest.TestCase):
+    def test_mlx_checkpoint_preserves_medium_on_local_requests(self) -> None:
+        checkpoint = "Qwen3.8-27B-Uncensored-MLX-4bit"
+        for model, expected in (
+            (checkpoint, "medium"),
+            ("omlx/" + checkpoint.lower(), "medium"),
+            (checkpoint + "-custom", "high"),
+            ("Qwen3.8-27B-MLX-4bit", "high"),
+        ):
+            with self.subTest(model=model):
+                request = {"model": model, "reasoning_effort": "medium", "extra_body": {"reasoning_effort": "medium"}}
+                result = local_middleware.local_llm_request_middleware(
+                    request=request, provider="omlx", base_url="http://127.0.0.1:8000/v1", api_mode="chat_completions",
+                )
+                outgoing = (result or {}).get("request", request)
+                self.assertEqual(outgoing["reasoning_effort"], expected)
+                self.assertEqual(outgoing["extra_body"]["reasoning_effort"], expected)
+                self.assertEqual(request["reasoning_effort"], "medium")
+
     def test_llm_request_middleware_respects_cloud_off_effort_user_num_ctx_and_api_mode(self) -> None:
         # Cloud call is untouched.
         self.assertIsNone(
@@ -811,6 +833,21 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
             self.assertEqual(proxy_check.detail["toolset_mode"], "full")
             self.assertEqual(proxy_check.detail["concurrent_slots"], 4)
             self.assertFalse(proxy_check.detail["memory_flush_deferred"])
+
+    def test_mlx_checkpoint_uses_three_local_efforts_without_changing_chain_order(self) -> None:
+        model = "omlx/Qwen3.8-27B-Uncensored-MLX-4bit"
+        local = build_local_preset_overrides("local-only", local_model=model)
+        for category, effort in (("quick", "low"), ("simple-work", "low"), ("capable", "medium"),
+                                 ("architect", "high"), ("review-deep", "high"), ("review-wide", "high")):
+            self.assertEqual(local[category], [{"model": model, "reasoning_effort": effort}])
+        hybrid = build_local_preset_overrides(
+            "hybrid-saver", local_model=model, fast_model="devstral:24b", cloud_model="claude-opus-5-5",
+        )
+        self.assertEqual(hybrid["capable"], [{"model": "claude-opus-5-5", "reasoning_effort": "high"},
+                                             {"model": model, "reasoning_effort": "medium"}])
+        self.assertEqual(hybrid["quick"][0], {"model": "devstral:24b"})
+        other = build_local_preset_overrides("local-only", local_model="qwen4:35b-a3b", fast_model=model)
+        self.assertEqual(other["capable"], [{"model": "qwen4:35b-a3b", "reasoning_effort": "high"}])
 
     def test_model_chains_preset_cli_and_edge_cases(self) -> None:
         local_only = build_local_preset_overrides("local-only", local_model="qwen4:35b-a3b", fast_model="devstral:24b")

@@ -4709,16 +4709,28 @@ def _dag_last_attempt(node: dict) -> dict | None:
     return last if isinstance(last, dict) else None
 
 
-def dag_criterion_reads(record: dict, ids: list[str]) -> dict[str, tuple[str, str]]:
-    """Each of `ids` (the run's criteria) as the newest verify read naming it says: (status, verify node id).
+def _dag_checked_status(criterion: dict, attempt: dict, status: str) -> str:
+    """OMH's `checked_status`: a checked met needs this accepted attempt's stored pass."""
+    if not criterion.get("check") or status != "met":
+        return status
+    observed = attempt.get("observed_criteria")
+    entry = observed.get(criterion["id"]) if isinstance(observed, dict) else None
+    if (attempt.get("outcome") == "accepted" and isinstance(entry, dict) and entry.get("status") == "passed"
+            and entry.get("check") == criterion["check"] and entry.get("tree_digest")):
+        return "met"
+    return "unobserved"
+
+
+def dag_criterion_reads(record: dict, ids: list[str]) -> dict[str, tuple[str, str | None]]:
+    """Each of `ids` (the run's criteria) as OMH shows it: (status, verify node id if read).
 
     OMH's own rule, kept step for step so both say the same for one record (`dag_run.criteria_view`, through
     `_criterion_reads` with any outcome; `tests/test_omher_criteria_parity.py` holds the two together): only a verify
     node's last attempt counts, and only when it recorded a read (`criteria`, the status words alone); an earlier
     attempt's read is never shown; a superseded node (a member of an older repair group whose last attempt was not
     accepted, as `derive` says) counts for nothing; the reads apply oldest first by `settled_at`, then record
-    order, so the newest one naming a criterion wins, whatever its node's outcome. A criterion no read names is
-    left out: the caller says `unchecked`, with no node. Reads only the record; nothing here settles anything."""
+    order, so the newest one naming a criterion wins, whatever its node's outcome. A remote check is unobserved
+    even before a read, unless explicitly unmet. Reads only the record; nothing here settles anything."""
     raw = [n for n in record.get("nodes") or [] if isinstance(n, dict) and isinstance(n.get("id"), str)]
     by_id = {n["id"]: n for n in raw}
     repairs = record.get("repairs")
@@ -4735,11 +4747,19 @@ def dag_criterion_reads(record: dict, ids: list[str]) -> dict[str, tuple[str, st
         if not isinstance(last.get("criteria"), dict):
             continue  # its handoff was not read, or it is still out: its criteria are left to the other checks
         settled = _num(last.get("settled_at"))
-        reads.append((settled if settled is not None and math.isfinite(settled) else 0.0, order, n["id"],
-                      last["criteria"]))
-    found: dict[str, tuple[str, str]] = {}
-    for _settled, _order, node_id, statuses in sorted(reads, key=lambda r: (r[0], r[1])):
-        found.update({c: (statuses[c], node_id) for c in ids if statuses.get(c) in DAG_CRITERION_STATUSES})
+        reads.append((settled if settled is not None and math.isfinite(settled) else 0.0, order, n["id"], last))
+    criteria = [c for c in record.get("criteria") or [] if isinstance(c, dict) and c.get("id") in ids]
+    found: dict[str, tuple[str, str | None]] = {}
+    for _settled, _order, node_id, attempt in sorted(reads, key=lambda r: (r[0], r[1])):
+        for c in criteria:
+            status = attempt["criteria"].get(c["id"])
+            if status in DAG_CRITERION_STATUSES:
+                found[c["id"]] = (_dag_checked_status(c, attempt, status), node_id)
+    if record.get("backend"):
+        for c in criteria:
+            status, node_id = found.get(c["id"], ("unchecked", None))
+            if c.get("check") and status != "unmet":
+                found[c["id"]] = ("unobserved", node_id)
     return found
 
 
@@ -4838,9 +4858,8 @@ def dag_to_run(record: dict, bot: str, handoffs=()) -> dict:
     if isinstance(record.get("goal"), str) and record["goal"]:
         out["goal"] = record["goal"]
     if criteria:
-        # each criterion's status as OMH's `criteria_view` gives it (`dag_criterion_reads`): `met`, `unmet` or
-        # `unobserved` with the verify node and attempt that read it, `unchecked` with neither when no verify attempt
-        # was read; and OMH's count (`2/3 criteria met`). The record's words only: no verdict is derived here.
+        # OMH's run status and count, with a verify node and attempt only when there was a read.
+        # A checked status may differ from the attempt's own words above. No verdict is derived here.
         reads = dag_criterion_reads(record, [c["id"] for c in criteria])
         for c in criteria:
             status, node_id = reads.get(c["id"], ("unchecked", None))
@@ -5591,13 +5610,19 @@ def kanban_task_id(task) -> str:
     return task
 
 
-def kanban_argv(hermes: str, bot: str, verb: str, task: str | None = None, text: str | None = None) -> list[str]:
+def kanban_argv(hermes: str, bot: str, verb: str, task: str | None = None, text: str | None = None,
+                *, board: str | None = None) -> list[str]:
     """One of the four `hermes -p <bot> kanban ...` argvs omher runs. The profile and the task id are checked here and
     are one argv element each; the comment text is one element after `--`, so neither Hermes' early `-p` scan nor its
     argparse reads it as an option. `-p` always: without it Hermes follows its sticky `active_profile` file."""
     if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
         raise ValueError(f"not a profile id: {bot!r}")
     head = [hermes, "-p", bot, "kanban"]
+    if board is not None:
+        # Hermes' board slugs have the same grammar as profile ids. The selector scopes just this read.
+        if verb != "show" or not isinstance(board, str) or not PROFILE_ID.fullmatch(board):
+            raise ValueError("only kanban.show accepts a board slug")
+        head.extend(["--board", board])
     if verb == "list":
         return [*head, "list", "--assignee", bot, "--json"]
     if verb == "show":
@@ -21900,11 +21925,12 @@ class Bridge:
             raise BridgeError("no_hermes", "Hermes is not on this computer.")
         return hermes
 
-    async def _kanban_run(self, bot: str, verb: str, task: str | None = None, text: str | None = None) -> str:
+    async def _kanban_run(self, bot: str, verb: str, task: str | None = None, text: str | None = None,
+                          *, board: str | None = None) -> str:
         """One `hermes -p <bot> kanban <verb>` (kanban_argv through run_hermes_kanban); its stdout, or BridgeError."""
         hermes = self._kanban_hermes()
         try:
-            argv = kanban_argv(hermes, bot, verb, task, text)
+            argv = kanban_argv(hermes, bot, verb, task, text, board=board)
         except ValueError as e:
             raise BridgeError("bad_request", str(e)) from None
         code, out, err = await asyncio.to_thread(run_hermes_kanban, argv, self.home)
@@ -21915,6 +21941,8 @@ class Bridge:
 
     async def op_kanban_list(self, p) -> dict:
         """The bot's tasks (assigned to its profile), each blocked or scheduled one with its waiting line."""
+        if "board" in p:
+            raise BridgeError("bad_request", "only kanban.show accepts a board slug")
         bot = self._profile_bot(p)
         try:
             tasks = kanban_list(await self._kanban_run(bot["name"], "list"))
@@ -21932,19 +21960,30 @@ class Bridge:
 
     async def op_kanban_show(self, p) -> dict:
         bot = self._profile_bot(p)
+        board = p.get("board")
+        if "board" in p and board is None:
+            raise BridgeError("bad_request", "board must be a board slug")
         try:
-            return {"task": kanban_show(await self._kanban_run(bot["name"], "show", p.get("task")))}
+            task = kanban_show(await self._kanban_run(bot["name"], "show", p.get("task"), board=board))
         except ValueError:
             raise BridgeError("hermes", "Hermes' kanban show printed something omher does not read") from None
+        if task["id"] != p.get("task"):
+            raise BridgeError("hermes", "Hermes returned a different Kanban task")
+        # A linked item requires this acknowledgement so an older bridge cannot silently choose the current board.
+        return {"task": task, "board": board} if board is not None else {"task": task}
 
     async def op_kanban_comment(self, p) -> dict:
         """The person's comment on one task: `hermes -p <bot> kanban comment --author user <id> -- <text>`."""
+        if "board" in p:
+            raise BridgeError("bad_request", "only kanban.show accepts a board slug")
         bot = self._profile_bot(p)
         await self._kanban_run(bot["name"], "comment", p.get("task"), p.get("text"))
         return {"task": p["task"]}
 
     async def op_kanban_unblock(self, p) -> dict:
         """The person's Unblock on one blocked task: `hermes -p <bot> kanban unblock <id>`."""
+        if "board" in p:
+            raise BridgeError("bad_request", "only kanban.show accepts a board slug")
         bot = self._profile_bot(p)
         await self._kanban_run(bot["name"], "unblock", p.get("task"))
         return {"task": p["task"]}

@@ -15,7 +15,14 @@ async function request(op: string, params: Record<string, unknown>): Promise<unk
 }
 
 export const kanbanList = async (bot: string) => ((await request("kanban.list", { bot })) as { tasks: KanbanTask[] }).tasks;
-export const kanbanShow = async (bot: string, task: string) => ((await request("kanban.show", { bot, task })) as { task: KanbanDetail }).task;
+export async function kanbanShow(bot: string, task: string, board?: string): Promise<KanbanDetail> {
+  const answer = await request("kanban.show", board === undefined ? { bot, task } : { bot, task, board }) as {
+    task: KanbanDetail; board?: string;
+  };
+  // Older bridges ignore extra fields. Never display an unscoped result for a pinned link.
+  if (board !== undefined && (answer.board !== board || answer.task?.id !== task)) throw new Error("kanban_scope_mismatch");
+  return answer.task;
+}
 /** The person's comment, as typed: one call. */
 export const kanbanComment = (bot: string, task: string, text: string) => request("kanban.comment", { bot, task, text });
 /** The person's Unblock: one call. */

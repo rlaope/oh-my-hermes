@@ -1,0 +1,18 @@
+# Oh My Hermes in italiano
+
+> Oh My Hermes (OMH) è un plugin open source indipendente per Hermes Agent. Descrivi un obiettivo nella chat. OMH aiuta Hermes a scegliere le competenze adatte, organizzare il lavoro e verificare i risultati. Con l’app desktop omher puoi parlare con i tuoi bot Hermes su macOS, Windows e Linux.
+
+Questa raccolta include le domande frequenti in italiano. I link di approfondimento rimandano alla documentazione in inglese.
+
+## Installazione
+
+Per installare OMH, esegui `curl -fsSL https://omher.app/install | sh` su macOS o Linux oppure `irm https://omher.app/install.ps1 | iex` in Windows PowerShell. Poi esegui `omh setup`. Per installare insieme Hermes Agent, OMH e l’app desktop, usa `curl -fsSL https://omher.app/omher | sh` su macOS o Linux oppure `irm https://omher.app/omher.ps1 | iex` su Windows. Trovi i passaggi successivi nella guida introduttiva.
+<https://omher.app/it/faq/#install>
+
+## Pagina in italiano
+
+- [Domande frequenti su Oh My Hermes | Guida e assistenza](https://omher.app/it/faq/): Scopri come iniziare con Oh My Hermes, installare OMH, aggiornare il plugin e riprendere il lavoro nell’app omher. Trova risposte su costi, privacy e assistenza.
+
+## Riferimenti in inglese
+
+- [Documentazione](https://omher.app/docs/) (in inglese)

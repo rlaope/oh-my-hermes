@@ -362,6 +362,13 @@ def local_model_profile(model: object) -> dict[str, Any]:
     """Return the local serving/wire profile dict for ``model`` (always returns a copy)."""
     key = _unqualified_model_alias(model)
     family = _calibration_family(str(model or ""))
+    if family == "qwen" and key == "qwen3.8-27b-uncensored-mlx-4bit":
+        # Keep the middle effort on this exact MLX export, not arbitrary fine-tunes.
+        return {
+            **_LOCAL_FAMILY_PROFILES["qwen-hybrid"],
+            "allowed_efforts": ("off", "low", "medium", "high", "xhigh"),
+            "capable_effort": "medium",
+        }
     if family == "qwen" and _QWEN3_INSTRUCT_2507.fullmatch(key):
         # The Instruct-2507 template has no reasoning mode and uses Hermes tool calls.
         return {

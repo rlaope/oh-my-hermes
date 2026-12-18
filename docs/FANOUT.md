@@ -391,7 +391,7 @@ of review.
   opencode template is prepared from its verified flags and validates on first
   live dispatch (claude-template precedent). Beyond that table, spawnability
   is also operator data: an executor declared in
-  `<omh_home>/routing/executors.toml`, or one of the nine presets opted in with
+  `<omh_home>/routing/executors.toml`, or one of the ten presets opted in with
   `omh coding executors add`, is spawned from its declared argv with the same
   lane guarantees (see **Your own harness**). The presets are marked
   unvalidated until a live dispatch. Built-in profiles without a template
@@ -838,7 +838,9 @@ of review.
   dispatch), and restore a built-in chain with
   `omh coding category-maestro clear <profile> <category>`. `omh coding run
   --category <category>` routes one run through the same table; an explicit
-  `--model` still wins (requested > chain head). Catalogless profiles are
+  `--model` still wins (requested > chain head). A dag-ulw export passes the
+  node's category via `--category` for a single node or the `category` field
+  in the units file for a larger batch. Catalogless profiles are
   deliberately not configurable here — the local-inventory catalog remains
   their single override source, so "which basis resolved this route" always
   has one answer.
@@ -1303,7 +1305,7 @@ is not consent, and the ids a run was defined with are frozen with it.
 
 ### Presets
 
-All nine are opt-in and **not validated**. Each row is the vendor's documented
+All ten are opt-in and **not validated**. Each row is the vendor's documented
 headless invocation, and a test with a fake process proves the argv shape and
 nothing else: no account, no permission policy, no real committed run. A
 preset's first live dispatch is its validation, the same precedent as the
@@ -1315,6 +1317,7 @@ the unit fails and says so; OMH does not retry in a looser permission mode.
 | --- | --- | --- | --- | --- |
 | `devin` | `devin` | `devin -p --permission-mode accept-edits --respect-workspace-trust false -- {prompt}` | `--model {model}` | no |
 | `gemini` | `gemini` | `gemini -p {prompt} --approval-mode auto_edit` | `-m {model}` | no |
+| `agy` | `agy` | `agy -p {prompt}` | `--model {model}` | no |
 | `qwen` | `qwen` | `qwen -p {prompt} --approval-mode auto-edit` | `-m {model}` | no |
 | `kimi` | `kimi` | `kimi --print -c {prompt}` | `--model {model}` | no |
 | `cursor-agent` | `cursor-agent` | `cursor-agent -p --force {prompt}` | `--model {model}` | no |
@@ -1332,12 +1335,26 @@ the unit fails and says so; OMH does not retry in a looser permission mode.
   `--cloud`.
 - Devin alone declares a session export (`--export {session_file}`) and resume
   (`-r {session_id}`); see **Sessions and resume** below.
+- For [Antigravity CLI](https://antigravity.google/docs/cli/headless/) (`agy`),
+  OMH inserts `--model {model}` and `--effort {effort}` before `-p` so the
+  prompt stays the value of `-p`. The vendor documents effort values `low`,
+  `medium`, `high`, `xhigh` and `max`, depending on the model. OMH's ladder
+  also includes `off` and `minimal`, which `agy` does not document.
+- `agy` uses the mode from your settings. If `agentMode` is unset, `agy` 1.5.7
+  and later runs `-p` in auto mode where available. In headless mode it
+  soft-denies an action it cannot get approval for, prints a notice to stderr
+  and still exits 0. Without a clean descendant commit the unit fails. Review
+  your own scoped `permissions.allow` rules rather than switching to a looser mode.
+- `agy` is a reserved id. Rename any custom `[executors.agy]` table to an unused
+  id such as `[executors.my-agy]` and update its owner references. The program
+  in `argv` can stay `agy`. Even `add agy --force` cannot overwrite the table.
 - `cursor-agent --force` broadens the CLI's tool approvals. The preset requires
   the `cursor-agent` name on PATH and never substitutes an unrelated `agent`.
 - `droid --auto low` is the edit level; `medium` also grants git and remote
   operations, so it is not used to obtain a commit.
 - Each row's vendor page is its `source_url` in
-  `src/coding/executor_presets.py`; flags were read on 2026-11-22.
+  `src/coding/executor_presets.py`. Flags were read on 2026-12-18 for `agy`
+  and on 2026-11-22 for the other rows.
 
 ### Validation rules
 
