@@ -3,10 +3,10 @@
 from html import escape
 
 GROUPS = (
-    ("what-is-omh", "official", "what-is-omher", "other-projects", "first-task"),
-    ("install", "platforms", "setup-check", "update-stale"),
-    ("models", "license", "model-usage"),
-    ("resume-work", "restart-check"),
+    ("what-is-omh", "everyday-use", "official", "what-is-omher", "other-projects", "no-code", "first-task"),
+    ("install", "existing-hermes", "platforms", "setup-check", "update-stale"),
+    ("models", "local-models", "license", "model-usage"),
+    ("choose-skills", "resume-work", "check-results", "restart-check"),
     ("omher-privacy", "diagnostics", "safe-report", "help"),
 )
 SHORTCUTS = ("setup-check", "update-stale", "resume-work", "help")

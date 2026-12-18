@@ -46,19 +46,24 @@ class FaqReviewTests(unittest.TestCase):
                 self.assertEqual(out.getvalue(), "")
                 self.assertNotIn("PRIVATE", err.getvalue())
 
+    def test_issue_hints_in_each_added_faq_language(self):
+        titles = ['Nach dem Neustart', 'Reiniciar', 'Redémarrage', 'Riavvio', 'Reiniciar o app', 'Перезапуск']
+        result = review.candidates([{'number': n, 'title': title} for n, title in enumerate(titles, 10000)], [])
+        self.assertEqual(result['candidates'], [{'faq': 'restart-check', 'distinct_issues': 6, 'reviewed_rules': []}])
+
     def test_matrix_uses_visible_localized_questions_by_id(self):
         with TemporaryDirectory() as folder:
             site = Path(folder)
-            for locale in ("en", "ko", "ja", "zh"):
+            for locale in review.LANGUAGES:
                 file = site / ("" if locale == "en" else locale) / "faq/index.html"
                 file.parent.mkdir(parents=True)
                 content = [f'<section class="faq-page__item" id="{key}"><h2>{locale} {key}?</h2><p>Answer.</p></section>'
                            for key in reversed(review.TOPICS)]
                 file.write_text("".join(content), encoding="utf-8")
             rows = review.matrix(site)["checks"]
-            self.assertEqual(len({r["reference"] for r in rows}), 32)
+            self.assertEqual(len({r["reference"] for r in rows}), 80)
             self.assertEqual(rows[0]["reference"], "https://omher.app/faq/#first-task")
-            self.assertEqual(rows[-1]["reference"], "https://omher.app/zh/faq/#safe-report")
+            self.assertEqual(rows[-1]["reference"], "https://omher.app/ru/faq/#safe-report")
             for row in rows:
                 self.assertEqual(row["question"], f"{row['language']} {row['faq']}?")
                 self.assertIsNone(row["citation"])

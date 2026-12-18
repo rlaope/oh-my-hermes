@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "locale": "es",
+  "source_commit": "27cde66e52c16daa700d7144ef8714b6ec304f06",
+  "common": {
+    "home_label": "Inicio",
+    "docs_label": "Documentación",
+    "english_fallback_label": "en inglés",
+    "faq_heading": "Preguntas frecuentes",
+    "language_label": "Idioma"
+  },
+  "llms": {
+    "title": "Oh My Hermes en español",
+    "definition": "Oh My Hermes (OMH) es un complemento independiente y de código abierto para Hermes Agent. Describe en el chat lo que quieres conseguir. OMH ayuda a Hermes a elegir las habilidades adecuadas, organizar el trabajo y comprobar los resultados. Con omher puedes hablar con tus bots de Hermes desde macOS, Windows o Linux.",
+    "notice": "Esta página reúne las preguntas frecuentes en español. Los enlaces a las guías en inglés están señalados.",
+    "pages_heading": "Preguntas frecuentes en español",
+    "english_heading": "Referencias en inglés",
+    "install_heading": "Instalación",
+    "full_heading": "Texto completo en español"
+  },
+  "chrome": {
+    "Skip to content": "Ir al contenido",
+    "Primary": "Principal",
+    "Primary navigation": "Navegación principal",
+    "Product": "Producto",
+    "Docs": "Documentación",
+    "Start Guide": "Guía de inicio",
+    "FAQ": "Preguntas frecuentes",
+    "Open OMH on GitHub": "Abrir OMH en GitHub",
+    "GitHub repository": "Repositorio de GitHub",
+    "Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.": "Oh My Hermes es un proyecto independiente y no oficial que amplía Hermes Agent y se distribuye bajo la licencia MIT."
+  },
+  "i18n_overrides": {},
+  "pages": {
+    "/faq/": {
+      "mode": "partial",
+      "source_files": {
+        "site/faq/index.html": "483b806dc5301122cc0858a194cc80a1e899033731e8b1a8b17a67936bc989b3"
+      },
+      "metadata": {
+        "title": "Preguntas frecuentes sobre Oh My Hermes y omher",
+        "description": "Descubre cómo empezar con Oh My Hermes, instalar el complemento y retomar tareas en omher. Consulta los costes de los modelos y aprende a proteger tus datos al pedir ayuda.",
+        "breadcrumb_name": "Preguntas frecuentes",
+        "image_alt": "Oh My Hermes y omher, la aplicación de escritorio para tus bots de Hermes",
+        "jsonld_strings": {}
+      },
+      "main_html": "pages/faq/main.html",
+      "faq": [
+        {
+          "id": "what-is-omh",
+          "question": "¿Qué aporta Oh My Hermes a Hermes Agent?",
+          "answer_html": "<p>Oh My Hermes (OMH) es un complemento de código abierto para Hermes Agent que incluye un conjunto de habilidades. Describe en el chat lo que quieres lograr. OMH ayuda a Hermes a <a href=\"/docs/skill-router/\">elegir las habilidades adecuadas</a>, dividir el trabajo en pasos y mostrar qué resultados se han comprobado. Para empezar, te basta con Hermes.</p>"
+        },
+        {
+          "id": "everyday-use",
+          "question": "¿Para qué puedo usar Oh My Hermes?",
+          "answer_html": "<p>Puedes convertir las notas de una reunión en una lista de acuerdos, comparar fuentes para un informe o planificar un lanzamiento. Dile a Hermes qué resultado buscas y quién lo va a leer. Estos <a href=\"/use-cases/\">ejemplos</a> muestran cómo obtener un borrador, una comparativa o una lista de tareas a partir de una conversación.</p>"
+        },
+        {
+          "id": "official",
+          "question": "¿Es OMH un producto oficial de Hermes Agent?",
+          "answer_html": "<p>No. Nous Research desarrolla Hermes Agent. Oh My Hermes es un proyecto independiente que utiliza el sistema de complementos de Hermes. Puedes conservar tu instalación actual de Hermes y OMH no modifica su código fuente. En la <a href=\"https://hermes-agent.nousresearch.com/marketplace/omh\">ficha de Hermes Marketplace</a> encontrarás las herramientas del complemento y qué datos guardan en tu equipo.</p>"
+        },
+        {
+          "id": "what-is-omher",
+          "question": "¿Necesito la aplicación de escritorio omher para usar OMH?",
+          "answer_html": "<p>No. Puedes usar OMH en tu chat habitual de Hermes. La <a href=\"/desktop/\">aplicación de escritorio omher</a> es opcional. En ella, cada perfil de Hermes aparece como un bot con una conversación principal y un hilo por tarea. También puedes consultar la actividad de Slack, Discord, Telegram y las sesiones programadas.</p>"
+        },
+        {
+          "id": "other-projects",
+          "question": "¿Qué repositorio de oh-my-hermes debo usar?",
+          "answer_html": "<p>Estas preguntas se refieren a <a href=\"https://github.com/rlaope/oh-my-hermes\">rlaope/oh-my-hermes</a>, el proyecto al que pertenecen omher.app, el comando <code>omh</code> y la aplicación de escritorio omher. Hay varios proyectos independientes con el mismo nombre. Antes de seguir una guía de instalación, comprueba quién es el propietario del repositorio y compara los enlaces de descarga con los de las <a href=\"https://github.com/rlaope/oh-my-hermes/releases\">versiones publicadas</a> de este proyecto.</p>"
+        },
+        {
+          "id": "no-code",
+          "question": "¿Necesito saber programar?",
+          "answer_html": "<p>No. Una vez configurado OMH, puedes explicar la tarea con tus propias palabras. Por ejemplo, pega un borrador y pídele a Hermes que lo haga más claro para un cliente nuevo. Revisa los cambios que te proponga antes de compartir el resultado. Consulta la <a href=\"/guide/\">guía de inicio</a>.</p>"
+        },
+        {
+          "id": "first-task",
+          "question": "¿Qué le puedo pedir a Hermes para empezar?",
+          "answer_html": "<p>Prueba con una tarea sencilla cuyo resultado puedas revisar en el chat. Pega unos apuntes y pídele a Hermes «Prepara una lista de tareas para el lanzamiento a partir de estas notas. Señala las decisiones pendientes y pregúntame antes de enviar nada». Revisa la lista y las dudas antes de pedirle que actúe. Para configurar OMH, consulta la <a href=\"/guide/\">guía de inicio</a>.</p>"
+        },
+        {
+          "id": "install",
+          "question": "¿Cómo instalo OMH y omher?",
+          "answer_html": "<p>Para instalar OMH, ejecuta <code>curl -fsSL https://omher.app/install | sh</code> en macOS o Linux, o <code>irm https://omher.app/install.ps1 | iex</code> en Windows PowerShell. Después ejecuta <code>omh setup</code>. Si quieres instalar Hermes Agent, OMH y la aplicación de escritorio a la vez, usa <code>curl -fsSL https://omher.app/omher | sh</code> en macOS o Linux, o <code>irm https://omher.app/omher.ps1 | iex</code> en Windows. Consulta la <a href=\"/guide/\">guía de inicio</a>.</p>"
+        },
+        {
+          "id": "existing-hermes",
+          "question": "¿Puedo conservar mi configuración actual de Hermes?",
+          "answer_html": "<p>Sí. Si ya usas Hermes Agent, puedes añadir OMH a tu instalación actual. Elige el instalador de OMH, ejecuta <code>omh setup</code> en el perfil que usas y vuelve a abrir Hermes. Puedes seguir conversando allí sin instalar la aplicación de escritorio. Consulta la <a href=\"/docs/plugin/\">guía del complemento</a>.</p>"
+        },
+        {
+          "id": "platforms",
+          "question": "¿En qué sistemas operativos funcionan OMH y omher?",
+          "answer_html": "<p>OMH funciona en macOS, Linux y Windows de forma nativa. En Windows, ejecuta el instalador con Windows PowerShell 5.1 o posterior. Puedes <a href=\"/desktop/download/\">descargar omher</a> para macOS 11 o posterior, Windows 10 y 11 (x64) y Linux (x86_64). El archivo AppImage para Linux requiere WebKitGTK 4.1 y FUSE 2.</p>"
+        },
+        {
+          "id": "setup-check",
+          "question": "¿Por qué no aparece el complemento después de instalarlo?",
+          "answer_html": "<p>Comprueba que configuraste OMH en el mismo perfil de Hermes que usas en el chat. Ejecuta <code>omh doctor</code> en ese perfil y sigue sus recomendaciones. Si el complemento no está registrado, ejecuta <code>omh setup</code> y vuelve a abrir Hermes. Que el complemento esté activo no confirma que se haya ejecutado una función concreta. Consulta las <a href=\"/docs/plugin/#faq\">comprobaciones del complemento</a>.</p>"
+        },
+        {
+          "id": "update-stale",
+          "question": "¿Por qué no veo los cambios después de actualizar?",
+          "answer_html": "<p>Una sesión de terminal abierta o una puerta de enlace de Hermes compartida puede conservar en memoria el código anterior del complemento. Consulta las <a href=\"https://github.com/rlaope/oh-my-hermes/releases\">versiones publicadas</a> para tu canal de instalación y ejecuta <code>omh update</code>. Termina las tareas en curso antes de volver a abrir la interfaz de la terminal. Comprueba por separado si la puerta de enlace necesita reiniciarse, porque hacerlo puede interrumpir otros bots.</p>"
+        },
+        {
+          "id": "models",
+          "question": "¿Cómo elige OMH el modelo para cada tarea?",
+          "answer_html": "<p>OMH usa los modelos que confirmas durante la configuración. Cada tipo de tarea tiene una lista de modelos en orden de preferencia y un nivel de razonamiento. Por ejemplo, una consulta rápida y una revisión compleja pueden usar modelos distintos. Hermes gestiona el acceso a los proveedores. Consulta <a href=\"/docs/model-routing/\">cómo se eligen los modelos</a>.</p>"
+        },
+        {
+          "id": "local-models",
+          "question": "¿Puedo usar un modelo que se ejecute en mi equipo?",
+          "answer_html": "<p>Sí. Puedes conectar Hermes a un modelo local con herramientas como Ollama o LM Studio. Prueba primero con una petición breve para comprobar que funciona. Si necesitas que los datos se queden en tu equipo, revisa también qué herramientas externas tienes activadas. Consulta la <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/LOCAL-MODELS.md\">guía de modelos locales</a>.</p>"
+        },
+        {
+          "id": "license",
+          "question": "¿Es gratis OMH? ¿Quién cobra por el uso de los modelos?",
+          "answer_html": "<p>Puedes usar OMH y la aplicación de escritorio omher de forma gratuita bajo la <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/LICENSE\">licencia MIT</a>. La mascota Kami y los logotipos del proyecto son elementos de marca independientes. Los proveedores de modelos que conectes a través de Hermes pueden cobrarte por las solicitudes. Consulta sus tarifas y tus registros de uso para saber cuánto te cobran.</p>"
+        },
+        {
+          "id": "model-usage",
+          "question": "¿Por qué aparece en mi informe de uso un modelo que no elegí?",
+          "answer_html": "<p>Hermes puede recurrir a otros modelos para resumir el contexto o hacer revisiones en segundo plano. OMH v5.0.7 puede mostrarlos junto al modelo principal. Su presencia en la lista no indica cuántos tokens te ha cobrado el proveedor. Compara los totales de la sesión con los registros del proveedor. La <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">documentación de la versión en desarrollo</a> explica cómo los resúmenes más recientes distinguen la función de cada modelo.</p>"
+        },
+        {
+          "id": "choose-skills",
+          "question": "¿Tengo que elegir una habilidad para cada tarea?",
+          "answer_html": "<p>No. Describe el resultado que buscas y Hermes puede usar OMH para encontrar una habilidad adecuada. Una habilidad es un conjunto de instrucciones para un tipo de tarea. Si ya sabes cuál quieres usar, puedes mencionarla en tu petición. Descubre <a href=\"/docs/skill-router/\">cómo se eligen las habilidades</a>.</p>"
+        },
+        {
+          "id": "resume-work",
+          "question": "¿Cómo retomo en la aplicación una tarea que empecé en la terminal?",
+          "answer_html": "<p>Abre el mismo perfil de Hermes en omher y pide «Continúa con lo que estaba haciendo en la terminal». Hermes puede buscar planes y puntos de control locales recientes. Los canales compartidos y las tareas programadas se mantienen aparte. OMH v5.0.7 puede omitir sesiones registradas como locales. Comprueba el perfil y la versión en ambos sitios y consulta las <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md#picking-work-up-on-another-surface\">instrucciones de recuperación</a>.</p>"
+        },
+        {
+          "id": "check-results",
+          "question": "¿Cómo sé si la tarea ha terminado?",
+          "answer_html": "<p>Pídele a Hermes que te muestre el resultado y te explique qué ha comprobado. Si es un informe, abre el documento y revisa las fuentes. Si ha cambiado el código, pregunta qué pruebas se ejecutaron y cuáles se superaron. Un plan puede incluir tareas pendientes. Consulta <a href=\"/docs/dag-ulw/\">cómo se hace el seguimiento de las tareas</a>.</p>"
+        },
+        {
+          "id": "restart-check",
+          "question": "¿Debo repetir una tarea si se reinicia la puerta de enlace?",
+          "answer_html": "<p>Comprueba primero qué ocurrió en el destino. Por ejemplo, si Hermes estaba enviando un mensaje, compara el hilo de destino con el historial de la tarea. Que la sesión se haya recuperado no confirma la entrega. Si tienes dudas, pídele a Hermes que lo compruebe sin volver a enviar el mensaje. Consulta la <a href=\"/docs/tui/#faq\">guía de recuperación tras un reinicio</a>.</p>"
+        },
+        {
+          "id": "omher-privacy",
+          "question": "¿Qué ocurre con mis chats y claves de API cuando uso omher?",
+          "answer_html": "<p>La aplicación de escritorio omher se comunica con la puerta de enlace local de Hermes a través de un puente en tu equipo. Los bots remotos usan tu conexión SSH. Hermes guarda las credenciales del proveedor y envía solicitudes a los modelos según tu configuración. La aplicación permite cambiar los nombres y las fotos de los perfiles. Las actualizaciones e integraciones usan conexiones independientes. Antes de compartir información confidencial, revisa los <a href=\"/desktop/security/\">permisos y la privacidad de la aplicación</a>.</p>"
+        },
+        {
+          "id": "diagnostics",
+          "question": "¿Qué puede comprobar OMH por su cuenta?",
+          "answer_html": "<p>Ejecuta <code>omh doctor</code> para comprobar el estado de la instalación y del complemento. Un resultado correcto no confirma que haya terminado una tarea concreta. En la versión en desarrollo, quienes administran Hermes también pueden ejecutar un <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">autodiagnóstico aislado</a> con datos de ejemplo y, si lo desean, revisar los indicadores locales. OMH v5.0.7 no incluye esa comprobación adicional.</p>"
+        },
+        {
+          "id": "safe-report",
+          "question": "¿Qué debo quitar de un informe de diagnóstico antes de compartirlo?",
+          "answer_html": "<p>Comparte solo las líneas de <code>omh doctor</code> relacionadas con el problema. Elimina las claves de API, los tokens, las rutas personales, los mensajes privados y los datos que no vengan al caso. Por ejemplo, sustituye tu nombre de usuario en la ruta de configuración por un texto genérico, como en <code>/Users/[name]/.hermes/config.yaml</code>. Incluye el sistema operativo, la versión de Python y los pasos para reproducir el problema. Consulta la <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/SUPPORT.md\">lista de comprobación para informar de un error</a>.</p>"
+        },
+        {
+          "id": "help",
+          "question": "¿Dónde puedo hacer una consulta o informar de un error?",
+          "answer_html": "<p>Puedes preguntar cómo usar OMH y comentar ideas en el <a href=\"https://discord.gg/SuwJxE84j\">Discord de la comunidad</a>. Para informar de un error reproducible, proponer una función o corregir la documentación, elige un <a href=\"https://github.com/rlaope/oh-my-hermes/issues/new/choose\">formulario de GitHub</a>. Elimina los datos confidenciales y las rutas personales antes de compartir un diagnóstico. Si descubres una vulnerabilidad de seguridad, sigue las <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md\">instrucciones para comunicarla en privado</a>.</p>"
+        }
+      ],
+      "labels": {
+        "topics": [
+          "Primeros pasos",
+          "Instalación y actualizaciones",
+          "Modelos y costes",
+          "Tareas y recuperación",
+          "Privacidad y ayuda"
+        ],
+        "shortcuts": [
+          "Verificar la instalación",
+          "Actualizar",
+          "Retomar una tarea",
+          "Pedir ayuda"
+        ],
+        "nav": "Preguntas por tema",
+        "quick": "Accesos directos"
+      }
+    }
+  }
+}

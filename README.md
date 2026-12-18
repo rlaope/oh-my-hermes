@@ -27,6 +27,8 @@
 You keep talking to Hermes. OMH puts a coworker with its own skill and model on each lane, in parallel.<br>
 It never patches or replaces Hermes, and it never reports planned work as done.
 
+[Frequently asked questions](https://omher.app/faq/)
+
 </div>
 
 ## Install

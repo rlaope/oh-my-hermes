@@ -310,7 +310,7 @@ class CentralFAQTests(unittest.TestCase):
         return json.loads(catalog.read_text(encoding='utf-8'))['pages']['/faq/']
 
     def test_reordered_translations_preserve_question_anchors_and_navigation(self):
-        for locale in ('ko', 'ja', 'zh'):
+        for locale in self.mod.TRANSLATIONS:
             with self.subTest(locale=locale):
                 entry = self.entry(locale)
                 render = self.mod.partial_main
@@ -320,6 +320,32 @@ class CentralFAQTests(unittest.TestCase):
                 doc = self.mod.Document(original)
                 links = {n.attrs['href']: doc.text(n) for n in doc.select('#faq-topics a')}
                 self.assertEqual(links, {'#' + f['id']: f['question'] for f in entry['faq']})
+
+    def test_readme_languages_all_have_real_compatible_faq_pages(self):
+        import re
+        codes = {lang.lower() for lang in re.findall(r'\(README[.]([a-zA-Z-]+)[.]md\)', (ROOT / 'README.md').read_text(encoding='utf-8'))}
+        self.assertEqual(codes, set(self.mod.TRANSLATIONS))
+        expected = [n.attrs['id'] for n in self.mod.Document(self.source).select('section.faq-page__item')]
+        self.assertEqual(len(expected), 24)
+        for locale in self.mod.LOCALES:
+            with self.subTest(locale=locale):
+                page = ROOT / 'site' / self.mod.localized_path(locale, '/faq/').strip('/') / 'index.html'
+                doc = self.mod.Document(page.read_text(encoding='utf-8'))
+                suffix = 'pt-BR' if locale == 'pt-br' else locale
+                readme = ROOT / ('README.md' if locale == 'en' else f'README.{suffix}.md')
+                self.assertIn('](' + doc.one('[rel="canonical"]').attrs['href'] + ')', readme.read_text(encoding='utf-8'))
+                self.assertEqual([n.attrs['id'] for n in doc.select('section.faq-page__item')], expected)
+                self.assertEqual([n.attrs['href'] for n in doc.select('#locale-links a')],
+                                 [self.mod.localized_path(key, '/faq/') for key in self.mod.LOCALES])
+                if locale != 'en':
+                    excerpt = (ROOT / 'site' / locale / 'llms.txt').read_text(encoding='utf-8')
+                    self.assertIn('`omh setup`', excerpt)
+                    self.assertIn('<' + doc.one('[rel="canonical"]').attrs['href'] + '#install>', excerpt)
+                    self.assertNotEqual(doc.text(doc.one('.skip-link')), 'Skip to content')
+                    self.assertNotEqual(doc.one('.topbar').attrs['aria-label'], 'Primary')
+                if locale in self.mod.FAQ_ONLY:
+                    self.assertFalse(any(n.attrs.get('href') == f'/{locale}/' for n in doc.select('a')))
+                    self.assertIn('hreflang="en"', doc.outer(doc.one('#existing-hermes a')))
 
     def test_invalid_ids_and_answer_drift_fail_closed(self):
         for field, before, after, reason in [
@@ -393,14 +419,16 @@ class BuildFixtureTests(unittest.TestCase):
         self.git('add', 'site')
         self.git('commit', '-qm', 'fixture sources')
         commit = self.git('rev-parse', 'HEAD').strip()
-        for locale in ['ko', 'ja', 'zh']:
+        for locale in self.mod.TRANSLATIONS:
             catalog = {'schema_version': 1, 'locale': locale, 'source_commit': commit,
                        'common': {k: '시험 ' + k for k in ['home_label', 'docs_label', 'english_fallback_label', 'faq_heading', 'language_label']},
                        'llms': {k: '시험 ' + k for k in ['title', 'definition', 'notice', 'pages_heading', 'english_heading', 'install_heading', 'full_heading']},
                        'i18n_overrides': {}, 'pages': {}}
+            if locale in self.mod.FAQ_ONLY:
+                catalog['chrome'] = {label: '시험 ' + label for label in self.mod.FAQ_CHROME}
             folder = self.inputs / locale
             folder.mkdir(parents=True)
-            for path in self.mod.PATHS:
+            for path in self.mod.paths_for(locale):
                 mode = 'existing_i18n' if path in ['/', '/guide/'] else 'partial'
                 files = ['site/' + path.strip('/') + ('/' if path != '/' else '') + 'index.html']
                 if mode == 'existing_i18n':
@@ -416,6 +444,8 @@ class BuildFixtureTests(unittest.TestCase):
                     entry['main_html'] = rel
                     doc = self.mod.Document(source)
                     main = doc.outer(doc.one('main')).replace('Source heading', '시험 본문').replace('A source claim.', '시험 정의.')
+                    if locale in self.mod.FAQ_ONLY:
+                        main = main.replace(' data-i18n="heading"', '')
                     if path != '/features/':
                         entry['faq'] = [{'question': '시험 질문?', 'answer_html': '<p>시험 답변. <code>omh setup</code></p>'}]
                         if path == '/faq/':
@@ -451,11 +481,11 @@ class BuildFixtureTests(unittest.TestCase):
         self.assertEqual(set(payload('ko/index.html')), {'heading'})
         self.assertEqual(set(payload('ko/guide/index.html')), {'heading', 'guide.note'})
 
-    def test_complete_fixture_build_has_66_urls_and_is_idempotent(self):
+    def test_complete_fixture_build_has_72_urls_and_is_idempotent(self):
         output = self.mod.render_all(self.root, self.site)
-        self.assertEqual(len([f for f in output if f.endswith('index.html')]), 40)
+        self.assertEqual(len([f for f in output if f.endswith('index.html')]), 46)
         self.mod.write_outputs(self.site, output)
-        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 66)
+        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 72)
         self.assertEqual(output, self.mod.render_all(self.root, self.site))
         import render_site_geo as geo
         geo.build(self.site, root=self.root)
@@ -616,8 +646,8 @@ class BuildFixtureTests(unittest.TestCase):
         full = geo.render_llms_full(self.site)
         for path in self.english_paths:
             self.assertIn('](https://omher.app' + path + ')', llms)
-        for locale in ['ko', 'ja', 'zh']:
-            for path in self.mod.PATHS:
+        for locale in self.mod.TRANSLATIONS:
+            for path in self.mod.paths_for(locale):
                 self.assertIn('](https://omher.app/' + locale + path + ')', llms)
             self.assertIn('https://omher.app/' + locale + '/llms-full.txt', full)
             self.assertNotIn('URL: https://omher.app/' + locale + '/', full)
@@ -661,7 +691,7 @@ class FixturePortabilityTests(unittest.TestCase):
             return original_open(path, mode, buffering, encoding, errors, newline)
 
         methods = [
-            'test_complete_fixture_build_has_66_urls_and_is_idempotent',
+            'test_complete_fixture_build_has_72_urls_and_is_idempotent',
             'test_dynamic_producers_refresh_without_repinning_translation_hashes',
             'test_producer_model_html_changes_do_not_approve_new_claims',
             'test_final_verification_rejects_broken_cross_page_anchor_and_faq',
@@ -687,7 +717,7 @@ class FixturePortabilityTests(unittest.TestCase):
         self.assertEqual(config.read_bytes(), b'[core]\n\tautocrlf = true\n')
 
     def test_shallow_checkout_requires_history_for_pinned_blobs(self):
-        fixture = BuildFixtureTests('test_complete_fixture_build_has_66_urls_and_is_idempotent')
+        fixture = BuildFixtureTests('test_complete_fixture_build_has_72_urls_and_is_idempotent')
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         temp = tempfile.TemporaryDirectory(prefix='locale-shallow-', dir=os.environ.get('TMPDIR'))
@@ -701,7 +731,7 @@ class FixturePortabilityTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(clone), 'fetch', '--quiet', '--unshallow'], check=True, capture_output=True)
         self.assertEqual(fixture.mod.git_blob(clone, commit, 'site/guide/index.html'), (fixture.site / 'guide/index.html').read_bytes())
         output = fixture.mod.render_all(clone, clone / 'site')
-        self.assertEqual(len([name for name in output if name.endswith('index.html')]), 40)
+        self.assertEqual(len([name for name in output if name.endswith('index.html')]), 46)
 
 
 class FixtureEncodingTests(unittest.TestCase):
@@ -718,7 +748,7 @@ class FixtureEncodingTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_multilingual_fixture_survives_cp1252_default(self):
-        fixture = BuildFixtureTests('test_complete_fixture_build_has_66_urls_and_is_idempotent')
+        fixture = BuildFixtureTests('test_complete_fixture_build_has_72_urls_and_is_idempotent')
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         dictionary = fixture.mod.read_dictionary((fixture.site / 'i18n.js').read_text(encoding='utf-8'))
@@ -732,7 +762,7 @@ class FixtureEncodingTests(unittest.TestCase):
         fixture.change_catalog(lambda data: data.update({'i18n_overrides': {'heading': '시험 제목'}}))
         catalog = json.loads((fixture.inputs / 'ko/catalog.json').read_text(encoding='utf-8'))
         self.assertEqual(catalog['i18n_overrides']['heading'], '시험 제목')
-        fixture.test_complete_fixture_build_has_66_urls_and_is_idempotent()
+        fixture.test_complete_fixture_build_has_72_urls_and_is_idempotent()
 
     def test_reviewed_model_patches_survive_cp1252_default(self):
         for name in ['test_reviewed_fallbacks_keep_updated_model_order_values_and_effort',
@@ -782,16 +812,22 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), context);
 const resolve = context.window.OMH_LOCALE.resolve;
 console.log(JSON.stringify(JSON.parse(process.argv[2]).map(resolve)));
 '''
-        urls = ['https://omher.app/', 'https://omher.app/ko/?lang=ja&x=1#faq', 'https://omher.app/guide/?lang=zh-Hans#install', 'https://omher.app/ja/guide/?lang=ja', 'https://omher.app/zh/docs/memory/', 'https://omher.app/?lang=invalid', 'https://omher.app/english-only/?lang=ko']
+        urls = ['https://omher.app/', 'https://omher.app/ko/?lang=ja&x=1#faq', 'https://omher.app/guide/?lang=zh-Hans#install', 'https://omher.app/ja/guide/?lang=ja', 'https://omher.app/zh/docs/memory/', 'https://omher.app/?lang=invalid', 'https://omher.app/english-only/?lang=ko',
+                'https://omher.app/fr/faq/?lang=pt-BR#help', 'https://omher.app/pt-br/faq/#help',
+                'https://omher.app/guide/?lang=de', 'https://omher.app/faq/?lang=es-MX#license']
         result = subprocess.run([node, '-e', script, str(ROOT / 'site/locale-runtime.js'), json.dumps(urls)], text=True, capture_output=True, check=True)
         values = json.loads(result.stdout)
-        self.assertEqual([v['lang'] for v in values], ['en', 'ko', 'en', 'ja', 'zh', 'en', 'en'])
+        self.assertEqual([v['lang'] for v in values], ['en', 'ko', 'en', 'ja', 'zh', 'en', 'en', 'fr', 'pt-br', 'en', 'en'])
         self.assertEqual(values[1]['destination'], 'https://omher.app/ja/?x=1#faq')
         self.assertEqual(values[2]['destination'], 'https://omher.app/zh/guide/#install')
         self.assertEqual(values[3]['destination'], 'https://omher.app/ja/guide/')
         self.assertIsNone(values[4]['destination'])
         self.assertIsNone(values[5]['destination'])
         self.assertIsNone(values[6]['destination'])
+        self.assertEqual(values[7]['destination'], 'https://omher.app/pt-br/faq/#help')
+        self.assertIsNone(values[8]['destination'])
+        self.assertIsNone(values[9]['destination'])
+        self.assertEqual(values[10]['destination'], 'https://omher.app/es/faq/#license')
 
     def test_picker_is_real_links_without_javascript(self):
         mod = renderer()
