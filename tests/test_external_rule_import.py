@@ -122,6 +122,13 @@ class PlanAndApplyTest(unittest.TestCase):
             self.assertIn("Prefer guard clauses", item.description)
             self.assertNotIn("globs:", item.body)
 
+    def test_mdc_delimiter_must_occupy_a_line(self):
+        with _Workspace() as ws:
+            (ws.repo / ".cursor" / "rules").mkdir(parents=True)
+            text = "---\ndescription: keep this text\n---not a delimiter\nbody\n"
+            (ws.repo / ".cursor" / "rules" / "plain.mdc").write_text(text, encoding="utf-8", newline="\n")
+            self.assertEqual(ws.plan()["_items"][0].body, text)
+
     def test_mdc_body_preserves_content_after_horizontal_rule(self):
         with _Workspace() as ws:
             (ws.repo / ".cursor" / "rules").mkdir(parents=True)
