@@ -36,6 +36,10 @@ All notable changes will be documented here.
   The default command keeps its existing version checks. No probe observes
   nomination, loading or execution.
 
+- **Preserve Unicode separators in JSONL strings (#3815 by @forgoneops).**
+  Local JSONL readers keep Unicode separators inside values and count malformed records by
+  physical line.
+
 - **omher 1.3.6.** Pictures sent while a bot works reach Hermes at once and survive a reload, the Details panel opens as a floating Overview, and Multi-Bot Rooms show on the Kanban board.
   - A picture sent mid-turn goes to Hermes' own queue right away instead of waiting in the app, and after a reload the bubble shows what was typed plus its pictures, without the `[Image attached at: …]`, `[screenshot]` or injected-context text the model saw (#3661).
   - Details opens as a floating Overview window at the top right that morphs into the docked sidebar on `Details ›` or any tool row, and back with `‹` (#3641).

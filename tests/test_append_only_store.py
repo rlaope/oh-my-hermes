@@ -83,6 +83,14 @@ def _writers_that_landed(path: Path) -> tuple[list[int], int]:
 
 
 class ReadJsonlTests(unittest.TestCase):
+    def test_mixed_physical_line_endings_preserve_unicode_in_json_values(self) -> None:
+        rows = [{"text": "start" + sep + "end"} for sep in ("\u0085", "\u2028", "\u2029")]
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mixed.jsonl"
+            path.write_bytes(b"".join(json.dumps(row, ensure_ascii=False).encode("utf-8") + eol
+                                      for row, eol in zip(rows, (b"\r", b"\r\n", b"\n"), strict=True)))
+            self.assertEqual(read_jsonl_objects(path), (rows, []))
+
     def test_unicode_line_breaks_in_strings_preserve_physical_rows(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "store.jsonl"
