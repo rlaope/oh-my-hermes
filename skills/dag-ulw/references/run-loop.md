@@ -227,8 +227,8 @@ Verify, repair, extend, verify. The verification node runs the real command. Whe
   accepted nodes or on each other. Once the latest repair group is all accepted, a failed producer counts
   as done, and a failed verification node is offered again: only its own accepted re-run says the goal
   holds. A node with no role guessed as verify (`role_guess`) is offered again too.
-- Each failed node gets two repair cycles by default. Only if the person explicitly requests a different
-  limit, set `max_repair_cycles` (2–10) at define. The same limit applies to each root across restarts.
+- Each failed node uses the profile’s `dag_default_max_repair_cycles` (otherwise two). Only for an explicit
+  override, set `max_repair_cycles` (2–10) at define. The same limit applies to each root across restarts.
 - From cycle two, re-plan using the earlier failures. Describe the changed approach in `strategy` and
   change the actual work. Renaming nodes buys no retry. An infrastructure interruption can justify a retry.
   Read `stall` for unresolved criteria, producer dependencies and remaining cycles.

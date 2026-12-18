@@ -683,8 +683,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Only agent-debug gained self-check guidance. Restoring its prior body reproduces 54bf711c...0601.
         # #3786 added mobile-pair alone (4adc2a62...7b5e -> d1a9b569...3c33).
         # Only dag-ulw changed for opt-in repair limits and bounded continuation (#3783).
-        # Only dag-ulw changed for same-turn continuation after an empty dispatch list (#3783).
-        self.assertEqual(_digest(legacy_hashes), '07e1f241a9daff9fa12268fb3ccc4fda70e8d4ccadc7cc03108801c239e26111')
+        # Only dag-ulw changed for same-turn continuation and the profile repair cap (#3783, #3793).
+        self.assertEqual(_digest(legacy_hashes), '3996255e8424a4a9737f3d8a55f6324b198c99abdf7643a1aa6809b2eb2f9819')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

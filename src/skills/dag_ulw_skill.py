@@ -109,7 +109,7 @@ DEFINITION = SkillDefinition(
         "states the result in plain words (the goal is confirmed; part is not, and which; a check could not run "
         "here, and why; how many criteria were met; name a criterion by what it says, not its id); verified, "
         "unverified, needs_repair, blocked, settle and node ids are record words, not reply wording.",
-        "Goal loop: verify, repair, extend, verify. Default to two repair cycles per node. Set `max_repair_cycles` "
+        "Goal loop: verify, repair, extend, verify. Use the profile repair cap (otherwise two). Set `max_repair_cycles` "
         "(2–10) at define only on explicit request. From cycle two, re-plan and name the changed `strategy` in "
         "`omh_dag action=repair`. Use `omh_dag action=extend` for gaps after all nodes pass (two rounds), or once "
         "on a stopped run if `continuation.available` permits new independent work. Take each safe next step "
@@ -457,8 +457,8 @@ Verify, repair, extend, verify. The verification node runs the real command. Whe
   accepted nodes or on each other. Once the latest repair group is all accepted, a failed producer counts
   as done, and a failed verification node is offered again: only its own accepted re-run says the goal
   holds. A node with no role guessed as verify (`role_guess`) is offered again too.
-- Each failed node gets two repair cycles by default. Only if the person explicitly requests a different
-  limit, set `max_repair_cycles` (2–10) at define. The same limit applies to each root across restarts.
+- Each failed node uses the profile’s `dag_default_max_repair_cycles` (otherwise two). Only for an explicit
+  override, set `max_repair_cycles` (2–10) at define. The same limit applies to each root across restarts.
 - From cycle two, re-plan using the earlier failures. Describe the changed approach in `strategy` and
   change the actual work. Renaming nodes buys no retry. An infrastructure interruption can justify a retry.
   Read `stall` for unresolved criteria, producer dependencies and remaining cycles.

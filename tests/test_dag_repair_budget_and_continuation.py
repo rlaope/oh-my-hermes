@@ -47,6 +47,7 @@ def _exhaust_verifier(
     *,
     run: str = "feat",
     max_repair_cycles: int | None = None,
+    effective_cap: int | None = None,
     with_criteria: bool = True,
     with_independent_sibling: bool = False,
 ) -> dict:
@@ -70,7 +71,8 @@ def _exhaust_verifier(
     handoff(home, run, "api", "PRIVATE_HANDOFF_SECRET_774\napi built")
     call(action="settle", run=run, node="api", outcome="accepted")
 
-    cap = max_repair_cycles if max_repair_cycles is not None else dag_run.MAX_REPAIR_CYCLES
+    cap = effective_cap if effective_cap is not None else (
+        max_repair_cycles if max_repair_cycles is not None else dag_run.MAX_REPAIR_CYCLES)
     for cycle in range(1, cap + 1):
         rec = record_of(home, run)
         verify_node = next(item for item in rec["nodes"] if item["id"] == "verify")
@@ -228,6 +230,64 @@ class BoundedRepairBudgetTests(unittest.TestCase):
             )
             self.assertEqual((eighth["status"], eighth["reason"]), ("refused", "repair_limit_reached"))
             self.assertIn("7 repair cycles", eighth["say"])
+
+    def test_inline_repair_cap_never_silently_becomes_two(self) -> None:
+        for value in (7, 99):
+            with self.subTest(value=value), homes() as home:
+                slots_table(home)
+                (home.hermes / "config.yaml").write_text(
+                    "plugins:\n  entries:\n    omh:\n"
+                    f"      settings: {{dag_default_max_repair_cycles: {value}}}\n", encoding="utf-8")
+                refused = call(action="define", run="bad", nodes=[node("api")])
+                self.assertEqual(refused["status"], "refused")
+                self.assertEqual(refused["reason"], "invalid_max_repair_cycles")
+                self.assertIn("block", refused["say"])
+                self.assertFalse(dag_run.record_path(home.omh, PARENT, "bad").exists())
+                explicit = call(action="define", run="good", nodes=[node("api")], max_repair_cycles=6)
+                self.assertEqual(explicit["max_repair_cycles"], 6)
+
+    def test_profile_default_repair_cap_applies_when_define_omits_parameter(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            nodes = [node("api", scope=("src/api.py",))]
+            call(action="define", run="unset", nodes=nodes)
+            _write_settings(home, dag_default_max_repair_cycles=2)
+            call(action="define", run="two", nodes=nodes)
+            _write_settings(home, dag_default_max_repair_cycles=7)
+            defined = call(action="define", run="seven", nodes=nodes)
+            explicit = call(action="define", run="explicit5", max_repair_cycles=5, nodes=nodes)
+            rec_unset = record_of(home, "unset")
+            rec_two = record_of(home, "two")
+            rec_seven = record_of(home, "seven")
+            rec_five = record_of(home, "explicit5")
+            self.assertNotIn("max_repair_cycles", rec_unset)
+            self.assertNotIn("max_repair_cycles", rec_two)
+            self.assertEqual(rec_unset["digest"], rec_two["digest"])
+            self.assertEqual(rec_unset["digest"], dag_run.definition_digest(rec_unset["nodes"]))
+            self.assertEqual(rec_seven["max_repair_cycles"], 7)
+            self.assertEqual(defined.get("max_repair_cycles"), 7)
+            self.assertEqual(rec_five["max_repair_cycles"], 5)
+            self.assertEqual(explicit.get("max_repair_cycles"), 5)
+            path = dag_run.record_path(home.omh, PARENT, "seven")
+            self.assertEqual(dag_run.read_run(path)["max_repair_cycles"], 7)
+            for bad in (1, 11, "broken"):
+                _write_settings(home, dag_default_max_repair_cycles=bad)
+                refused = call(action="define", run=f"bad-{bad}", nodes=nodes)
+                self.assertEqual((refused["status"], refused["reason"]),
+                                 ("refused", "invalid_max_repair_cycles"), bad)
+        with homes() as home:
+            _write_settings(home, dag_default_max_repair_cycles=7)
+            final = _exhaust_verifier(home, run="default7", effective_cap=7)
+            rec = record_of(home, "default7")
+            self.assertEqual(rec["max_repair_cycles"], 7)
+            self.assertEqual(final["state"], "stopped")
+            self.assertEqual(len(rec["repairs"]["verify"]), 7)
+            status = call(action="status", run="default7")
+            self.assertEqual(status["max_repair_cycles"], 7)
+            eighth = call(action="repair", run="default7", node="verify", strategy="switch again",
+                          nodes=[node("fix-8", scope=("src/fix_8.py",), depends_on=("api",),
+                                      prompt=_prompt("8th approach"))])
+            self.assertEqual((eighth["status"], eighth["reason"]), ("refused", "repair_limit_reached"))
 
 
 class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
