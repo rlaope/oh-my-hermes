@@ -120,6 +120,8 @@ class ChangedFileScopeTests(unittest.TestCase):
             r".\C:\foo.py",
             "C:",
             "./C:",
+            "././d:relative.py",
+            r".\.\z:\folder\file.py",
         ):
             with self.subTest(path=path):
                 with self.assertRaises(DiagnosticProviderError) as caught:

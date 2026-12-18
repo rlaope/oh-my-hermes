@@ -69,6 +69,10 @@ All notable changes will be documented here.
   allowed rung below it, so Nemotron 3 Super heavy lanes get `medium` instead of
   `none` (reasoning off).
 
+- **Reject drive-qualified diagnostic paths after normalization (#3822 by @RobinALG87).**
+  Diagnostic requests reject bare drive letters and drive paths hidden behind current-
+  directory components.
+
 - **omher: let bots run commands on a remote machine (Hermes 1.0.5).** Each
   SSH computer in Settings › Remote machines has a "Let bots run commands
   here" switch. omher verifies the SSH destination before granting or
