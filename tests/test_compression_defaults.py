@@ -56,6 +56,64 @@ class CompressionSettingsTests(unittest.TestCase):
 
         self.assertEqual(compression_fallback_candidates(text), [{"provider": "openai-codex", "model": "gpt-5.5"}])
 
+    def test_column_zero_comment_inside_auxiliary_does_not_terminate_block(self) -> None:
+        text = """auxiliary:
+  vision:
+    provider: auto
+# compression runs on the local proxy
+  compression:
+      # indented comment should not set key_indent
+    provider: sglang_proxy
+    model: glm-5.2-ultrafast
+skills:
+  external_dirs:
+    - ~/.omh/skills
+"""
+        settings = compression_settings(text)
+
+        self.assertTrue(settings["configured"])
+        self.assertEqual(settings["provider"], "sglang_proxy")
+        self.assertEqual(settings["model"], "glm-5.2-ultrafast")
+        self.assertEqual(settings["key_indent"], 4)
+        self.assertFalse(settings["has_fallback_chain"])
+
+    def test_strips_unquoted_inline_yaml_comments(self) -> None:
+        text = """auxiliary:
+  compression:  # local compressor
+    provider: openai  # primary
+    model: gpt-5-mini # fast tier
+"""
+        settings = compression_settings(text)
+
+        self.assertTrue(settings["configured"])
+        self.assertEqual(settings["provider"], "openai")
+        self.assertEqual(settings["model"], "gpt-5-mini")
+
+    def test_preserves_hash_inside_quoted_scalar_values(self) -> None:
+        cases = [
+            (
+                """auxiliary:\n  compression:\n    provider: "proxy #1" # trailing\n    model: 'glm-5.2 # fast' # note\n""",
+                "proxy #1",
+                "glm-5.2 # fast",
+            ),
+            (
+                """auxiliary:\n  compression:\n    provider: 'proxy #2'\n    model: "model#v2 # tagged"\n""",
+                "proxy #2",
+                "model#v2 # tagged",
+            ),
+            (
+                """auxiliary:\n  compression:\n    provider: local#proxy\n    model: glm#v2 # inline comment\n""",
+                "local#proxy",
+                "glm#v2",
+            ),
+        ]
+        for text, expected_provider, expected_model in cases:
+            with self.subTest(provider=expected_provider, model=expected_model):
+                settings = compression_settings(text)
+                self.assertTrue(settings["configured"])
+                self.assertEqual(settings["provider"], expected_provider)
+                self.assertEqual(settings["model"], expected_model)
+
 
 class EnsureCompressionDefaultsTests(unittest.TestCase):
     def test_adds_fallback_chain_derived_from_configured_fallback_provider(self) -> None:
@@ -127,6 +185,32 @@ class EnsureCompressionDefaultsTests(unittest.TestCase):
         self.assertFalse(change.changed)
         self.assertEqual(change.message, "auxiliary.compression not configured")
         self.assertEqual(change.text, text)
+
+    def test_inline_comment_on_provider_does_not_create_self_looping_fallback(self) -> None:
+        text = """fallback_providers:
+  - provider: openai  # primary fallback
+    model: gpt-5-mini # fast
+auxiliary:
+  compression:
+    provider: openai  # primary
+    model: gpt-5-mini
+"""
+        change = ensure_compression_defaults(text)
+
+        self.assertFalse(change.changed)
+        self.assertEqual(change.message, "no configured fallback provider to derive a compression chain from")
+        self.assertEqual(change.text, text)
+
+    def test_column_zero_comment_under_auxiliary_still_allows_adding_fallback_chain(self) -> None:
+        text = SINGLE_ENDPOINT_CONFIG.replace(
+            "  compression:\n",
+            "# column-0 comment inside auxiliary\n  compression:\n",
+        )
+
+        change = ensure_compression_defaults(text)
+
+        self.assertTrue(change.changed)
+        self.assertIn("    fallback_chain:\n      - provider: openai-codex\n        model: gpt-5.5\n", change.text)
 
 
 class ApplyCompressionDefaultsCliTests(unittest.TestCase):
