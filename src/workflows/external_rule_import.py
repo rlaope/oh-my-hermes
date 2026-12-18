@@ -436,7 +436,7 @@ def _split_frontmatter(text: str) -> tuple[str, str]:
     """
     if not text.startswith("---"):
         return ("", text)
-    parts = text.split("\n---", 2)
+    parts = text.split("\n---", 1)
     if len(parts) < 2:
         return ("", text)
     frontmatter = parts[0].removeprefix("---")
@@ -444,7 +444,9 @@ def _split_frontmatter(text: str) -> tuple[str, str]:
     if not inner_lines or not all(_FRONTMATTER_LINE.match(line.strip()) for line in inner_lines):
         return ("", text)
     remainder = parts[1]
-    if remainder.startswith(("\n", "\r")):
+    if remainder.startswith("\r\n"):
+        remainder = remainder[2:]
+    elif remainder.startswith(("\n", "\r")):
         remainder = remainder[1:]
     return (frontmatter, remainder)
 
