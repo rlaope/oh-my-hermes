@@ -87,8 +87,9 @@ def settled_run(payload: Mapping[str, Any], previous: str) -> str:
             or result.get("schema_version") != "omh_dag_result/v1" or result.get("status") != "ok"
             or result.get("state") not in ("running", "needs_repair", "stopped", "done")
             or (result.get("state") == "done" and result.get("verdict") != "unverified")
-            or any(result.get(k) for k in ("next_refused", "calls", "exports", "for_parent", "held_for_parent",
-                                           "held_for_slots", "stuck"))):
+            or any(result.get(k) for k in ("next_refused", "calls", "exports", "held_for_parent",
+                                           "held_for_slots", "stuck"))
+            or (result.get("for_parent") and result.get("fast") is not True)):
         return ""
     if result.get("state") == "stopped":
         continuation = result.get("continuation")
