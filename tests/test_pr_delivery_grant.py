@@ -1385,6 +1385,81 @@ class GraphqlForkAndAdoptTests(_Home):
                 self.assertEqual(gate.classify_command(command, prefix="bot/"), gate.LOCAL)
                 self.assertIsNone(self.terminal(command))
 
+    def test_wrapper_split_string_altpath_and_short_clusters_are_refused(self):
+        self.grant_on()
+        for command, expected in (
+            ('env -S"git push --force origin main"', gate.UNCLASSIFIED),
+            (r"env -Sgit\ push\ --force\ origin\ main", gate.UNCLASSIFIED),
+            ('env -S"gh pr merge 1"', gate.UNCLASSIFIED),
+            ('env -iS"git push --force origin main"', gate.UNCLASSIFIED),
+            ('env -vS"gh pr merge 1"', gate.UNCLASSIFIED),
+            ('env -iS "curl -X POST https://api.github.com/repos/o/r/pulls/1/merge"', gate.UNCLASSIFIED),
+            ('env -S "curl -X POST https://api.github.com/repos/o/r/pulls/1/merge"', gate.UNCLASSIFIED),
+            ("env -P /tmp/evil git fetch origin", gate.UNCLASSIFIED),
+            ("env -P/tmp/evil git status", gate.UNCLASSIFIED),
+            ("env -iP /tmp/evil git status", gate.UNCLASSIFIED),
+            ("env - GIT_SSH_COMMAND=evil git fetch origin", gate.UNCLASSIFIED),
+            ("ENV GIT_SSH_COMMAND=evil git fetch origin", gate.UNCLASSIFIED),
+            ("env -iu FOO GIT_SSH_COMMAND=evil git fetch origin", gate.UNCLASSIFIED),
+            ("sudo -Eu root GIT_SSH_COMMAND=evil git fetch origin", gate.UNCLASSIFIED),
+            ("env - curl -X POST https://api.github.com/repos/o/r/pulls/1/merge", gate.OTHER_PR_OR_REPO),
+            ("ENV curl -X POST https://api.github.com/repos/o/r/pulls/1/merge", gate.OTHER_PR_OR_REPO),
+            ("env -iu FOO curl -X POST https://api.github.com/repos/o/r/pulls/1/merge", gate.OTHER_PR_OR_REPO),
+            ("sudo -Eu root curl -X POST https://api.github.com/repos/o/r/pulls/1/merge", gate.OTHER_PR_OR_REPO),
+            ("sudo -S git push -f origin main", gate.FORCE_PUSH),
+            ("timeout -vk 5 60 git push -f origin main", gate.FORCE_PUSH),
+            ("timeout -sKILL 60 git push origin HEAD:main", gate.PUSH_OUTSIDE),
+        ):
+            with self.subTest(blocked=command):
+                self.assertEqual(gate.classify_command(command, prefix="bot/"), expected)
+                self.assertEqual(self.terminal(command)["action"], "block")
+        for command in (
+            "env -u S git status",
+            "env -uS git status",
+            "env -u P git status",
+            "env -S 'echo hello'",
+            "env - git status",
+            "env -- git status",
+            "sudo -S git status",
+        ):
+            with self.subTest(allowed=command):
+                self.assertEqual(gate.classify_command(command, prefix="bot/"), gate.LOCAL)
+                self.assertIsNone(self.terminal(command))
+
+    def test_wrapper_working_dir_relocation_refuses_push_and_pr_create(self):
+        self.grant_on()
+        for command in (
+            "env -C /tmp/other git push origin HEAD:refs/heads/bot/fix",
+            "env -C/tmp/other git push origin HEAD:refs/heads/bot/fix",
+            "env -iC /tmp/other git push origin HEAD:refs/heads/bot/fix",
+            "env --chdir /tmp/other git push origin HEAD:refs/heads/bot/fix",
+            "env --chdir=/tmp/other git push origin HEAD:refs/heads/bot/fix",
+            "sudo -D /tmp/other git push origin HEAD:refs/heads/bot/fix",
+            "sudo -D/tmp/other git push origin HEAD:refs/heads/bot/fix",
+            "sudo --chdir /tmp/other git push origin HEAD:refs/heads/bot/fix",
+            "sudo --chdir=/tmp/other git push origin HEAD:refs/heads/bot/fix",
+            "timeout 60 env -C /tmp/other git push origin HEAD:refs/heads/bot/fix",
+            "env -C /tmp/other sh -c 'git push origin HEAD:refs/heads/bot/fix'",
+            "env -C /tmp/other gh pr create --head bot/fix --title t --body b",
+            "sudo --chdir=/tmp/other gh pr create --head bot/fix --title t --body b",
+        ):
+            with self.subTest(blocked=command):
+                self.assertEqual(gate.classify_command(command, prefix="bot/"), gate.UNCLASSIFIED)
+                self.assertEqual(self.terminal(command)["action"], "block")
+        self.assertEqual(gate.classify_command("env -C /tmp/other gh pr merge 42", prefix="bot/"), gate.FORGE_MERGE)
+        for command, expected in (
+            ("env -C /tmp/other git status", gate.LOCAL),
+            ("env -C /tmp/other git status && git status", gate.LOCAL),
+            ("env --chdir=/tmp/other git log -1; git status", gate.LOCAL),
+            ("env --chdir=/tmp/other ls -la", gate.LOCAL),
+            ("sudo -D /tmp/other git log -1", gate.LOCAL),
+            ("sudo -C 3 git push origin HEAD:refs/heads/bot/fix", gate.PUSH_BOT_BRANCH),
+            ("env -C /tmp/other ls; git push origin HEAD:refs/heads/bot/fix", gate.PUSH_BOT_BRANCH),
+        ):
+            with self.subTest(allowed=command):
+                self.assertEqual(gate.classify_command(command, prefix="bot/"), expected)
+                self.assertIsNone(self.terminal(command))
+
 
 if __name__ == "__main__":
     unittest.main()
