@@ -44,3 +44,13 @@ class FailureMenderTests(unittest.TestCase):
         self.assertNotIn("provider timed out", str(request))
         self.assertIn("sd create", request["create_command"])
         self.assertIsNone(build_escalation_request(decide_failure(TimeoutError("temporary"), attempt=0)))
+
+    def test_decide_failure_rejects_non_integer_attempt_and_max_retries(self) -> None:
+        with self.assertRaisesRegex(ValueError, "attempt must be a non-negative integer"):
+            decide_failure("provider timed out", attempt=1.5)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, "max_retries must be a non-negative integer"):
+            decide_failure("provider timed out", max_retries=2.5)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, "attempt must be a non-negative integer"):
+            decide_failure("provider timed out", attempt="1")  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, "max_retries must be a non-negative integer"):
+            decide_failure("provider timed out", max_retries="2")  # type: ignore[arg-type]
