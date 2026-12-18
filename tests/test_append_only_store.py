@@ -82,6 +82,20 @@ def _writers_that_landed(path: Path) -> tuple[list[int], int]:
     return landed, unparseable
 
 
+class ReadJsonlTests(unittest.TestCase):
+    def test_unicode_line_breaks_in_strings_preserve_physical_rows(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "store.jsonl"
+            path.write_bytes(
+                '{"id":"a\u0085b\u2028c\u2029d"}\r\n\n{bad}\n{"id":"after"}'.encode("utf-8")
+            )
+            records, errors = read_jsonl_objects(path)
+
+        self.assertEqual(records, [{"id": "a\u0085b\u2028c\u2029d"}, {"id": "after"}])
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(errors[0].startswith(f"{path}:3: "), errors)
+
+
 class TornTailTests(unittest.TestCase):
     """A short write must cost exactly one line, never the next record."""
 
