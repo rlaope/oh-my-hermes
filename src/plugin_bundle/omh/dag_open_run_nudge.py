@@ -17,6 +17,7 @@ is one of its nodes whose child is running. With none, the first of:
   ``omh_dag action=settle`` (settle hands out what comes next). Not on the
   first turn start that sees it: that is the completion's own turn, which
   settles it anyway;
+* a node with a report left by a restart: call status for its path, read the report and settle it;
 * a node a restart ended past the re-offer bound (`dag_run.lost_for_good`),
   which ``ready`` never offers again: ``omh_dag action=status``, then settle;
 * a parked node past its ``wake_at``: ``omh_dag action=ready`` (the parked
@@ -94,7 +95,7 @@ MAX_NAMED_RUNS: Final = 512
 MAX_FINISHED_RECORDS: Final = 512
 MAX_NODES_NAMED: Final = 3
 REASONS: Final = (
-    "returned", "lost", "parked_due", "out_no_child", "ready_idle", "ready_held", "needs_repair", "stuck",
+    "returned", "lost_handoff", "lost", "parked_due", "out_no_child", "ready_idle", "ready_held", "needs_repair", "stuck",
     "paused", "stopped",
 )
 # The reasons a resumed session goes on with by itself (`waiting_run`): work a turn moves with no node running.
@@ -113,7 +114,7 @@ def wake_needed(
 ) -> tuple[str, list[str]] | None:
     """``(reason, node ids)`` when one call would move this run, else None.
 
-    With no node running: ``returned`` (unsettled), ``lost`` (`dag_run.lost_for_good`), then what
+    With no node running: ``returned`` (unsettled), ``lost_handoff`` (report to review), ``lost`` (bound spent), then what
     `dag_run.offerable` would hand out now, by state: ``parked_due``, ``out_no_child``, ``ready_idle``; then
     ``needs_repair`` (`dag_run.run_state`), its failed or blocked nodes with a repair cycle left; then ``stopped``,
     the nodes whose child the person stopped (no call moves them: the line says so).
@@ -127,6 +128,9 @@ def wake_needed(
         returned = [node_id for node_id, state in states.items() if state == "returned"]
         if returned:
             return "returned", returned
+        reports = [node_id for node_id, info in derived.items() if info.get("lost_handoff")]
+        if reports:
+            return "lost_handoff", reports
         lost = dag_run.lost_for_good(record, derived, limits=limits)
         if lost:
             return "lost", lost
@@ -169,6 +173,9 @@ def open_run_text(reason: str, run: str, nodes: list[str], mark: str) -> str:
         return (f"{head} {named} came back and {'is' if one else 'are'} not settled, and {idle}. Read "
                 f"{'its handoff' if one else 'each handoff'} and call omh_dag action=settle run={run} for {each}; "
                 "settle hands out what comes next.")
+    if reason == "lost_handoff":
+        return (f"{head} {named} left a handoff before a restart and {idle}. Call omh_dag action=status run={run} "
+                f"for the handoff paths, read the reports and settle {each}. Do not dispatch {it} again.")
     if reason == "lost":
         return (f"{head} a Hermes restart ended the child of {named} past the re-offer bound, so ready will not offer "
                 f"{it} again, and {idle}. Call omh_dag action=status run={run}, then settle {each} failed or blocked.")
@@ -279,7 +286,7 @@ def _waking_runs(session: str, omh_home: Path, hermes_home: Path, now: float) ->
     children = dag_tool._children(omh_home, segments, hermes_home)
     limits, _ignored = dag_tool.dag_limits(hermes_home)
     for record, key in runs:
-        derived = dag_run.derive(record, children, now)
+        derived = dag_tool.derive_for_dispatch(record, children, now, omh_home)
         if dag_run.run_state(record, derived) in dag_run.FINISHED_STATES:
             _note_finished(key)
             continue
@@ -328,6 +335,8 @@ def waiting_run(
     try:
         for record, _derived, reason, nodes, _limits in _waking_runs(
                 session, Path(omh_home), Path(hermes_home), time.time() if now is None else now):
+            if reason == "lost_handoff":
+                reason = "lost"  # The TUI names the restart. The turn-start line explains how to settle.
             if reason in RESUMABLE_REASONS:
                 return reason, str(record["run"]), nodes
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error):
