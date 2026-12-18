@@ -5591,13 +5591,19 @@ def kanban_task_id(task) -> str:
     return task
 
 
-def kanban_argv(hermes: str, bot: str, verb: str, task: str | None = None, text: str | None = None) -> list[str]:
+def kanban_argv(hermes: str, bot: str, verb: str, task: str | None = None, text: str | None = None,
+                *, board: str | None = None) -> list[str]:
     """One of the four `hermes -p <bot> kanban ...` argvs omher runs. The profile and the task id are checked here and
     are one argv element each; the comment text is one element after `--`, so neither Hermes' early `-p` scan nor its
     argparse reads it as an option. `-p` always: without it Hermes follows its sticky `active_profile` file."""
     if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
         raise ValueError(f"not a profile id: {bot!r}")
     head = [hermes, "-p", bot, "kanban"]
+    if board is not None:
+        # Hermes' board slugs have the same grammar as profile ids. The selector scopes just this read.
+        if verb != "show" or not isinstance(board, str) or not PROFILE_ID.fullmatch(board):
+            raise ValueError("only kanban.show accepts a board slug")
+        head.extend(["--board", board])
     if verb == "list":
         return [*head, "list", "--assignee", bot, "--json"]
     if verb == "show":
@@ -21900,11 +21906,12 @@ class Bridge:
             raise BridgeError("no_hermes", "Hermes is not on this computer.")
         return hermes
 
-    async def _kanban_run(self, bot: str, verb: str, task: str | None = None, text: str | None = None) -> str:
+    async def _kanban_run(self, bot: str, verb: str, task: str | None = None, text: str | None = None,
+                          *, board: str | None = None) -> str:
         """One `hermes -p <bot> kanban <verb>` (kanban_argv through run_hermes_kanban); its stdout, or BridgeError."""
         hermes = self._kanban_hermes()
         try:
-            argv = kanban_argv(hermes, bot, verb, task, text)
+            argv = kanban_argv(hermes, bot, verb, task, text, board=board)
         except ValueError as e:
             raise BridgeError("bad_request", str(e)) from None
         code, out, err = await asyncio.to_thread(run_hermes_kanban, argv, self.home)
@@ -21915,6 +21922,8 @@ class Bridge:
 
     async def op_kanban_list(self, p) -> dict:
         """The bot's tasks (assigned to its profile), each blocked or scheduled one with its waiting line."""
+        if "board" in p:
+            raise BridgeError("bad_request", "only kanban.show accepts a board slug")
         bot = self._profile_bot(p)
         try:
             tasks = kanban_list(await self._kanban_run(bot["name"], "list"))
@@ -21932,19 +21941,30 @@ class Bridge:
 
     async def op_kanban_show(self, p) -> dict:
         bot = self._profile_bot(p)
+        board = p.get("board")
+        if "board" in p and board is None:
+            raise BridgeError("bad_request", "board must be a board slug")
         try:
-            return {"task": kanban_show(await self._kanban_run(bot["name"], "show", p.get("task")))}
+            task = kanban_show(await self._kanban_run(bot["name"], "show", p.get("task"), board=board))
         except ValueError:
             raise BridgeError("hermes", "Hermes' kanban show printed something omher does not read") from None
+        if task["id"] != p.get("task"):
+            raise BridgeError("hermes", "Hermes returned a different Kanban task")
+        # A linked item requires this acknowledgement so an older bridge cannot silently choose the current board.
+        return {"task": task, "board": board} if board is not None else {"task": task}
 
     async def op_kanban_comment(self, p) -> dict:
         """The person's comment on one task: `hermes -p <bot> kanban comment --author user <id> -- <text>`."""
+        if "board" in p:
+            raise BridgeError("bad_request", "only kanban.show accepts a board slug")
         bot = self._profile_bot(p)
         await self._kanban_run(bot["name"], "comment", p.get("task"), p.get("text"))
         return {"task": p["task"]}
 
     async def op_kanban_unblock(self, p) -> dict:
         """The person's Unblock on one blocked task: `hermes -p <bot> kanban unblock <id>`."""
+        if "board" in p:
+            raise BridgeError("bad_request", "only kanban.show accepts a board slug")
         bot = self._profile_bot(p)
         await self._kanban_run(bot["name"], "unblock", p.get("task"))
         return {"task": p["task"]}

@@ -57,6 +57,14 @@ class Argv(unittest.TestCase):
         for t in (PARENT, RUN, BLOCK, REVIEW, DONE, OTHER, SCHED, ELSE):
             self.assertEqual(ob.kanban_task_id(t), t)
 
+    def test_named_board_is_a_show_only_selector(self):
+        for board in ("default", "team-1_ops", "9", "a" * 64):
+            self.assertEqual(ob.kanban_argv("/h", "kami", "show", BLOCK, board=board),
+                             ["/h", "-p", "kami", "kanban", "--board", board, "show", BLOCK, "--json"])
+        for verb in ("list", "comment", "unblock"):
+            with self.assertRaises(ValueError):
+                ob.kanban_argv("/h", "kami", verb, BLOCK, "text", board="team")
+
     def test_profile_and_verb_checked(self):
         for bad in ("Kami", "-p", "a b", "x;y", "", None):
             with self.assertRaises(ValueError):
@@ -177,6 +185,41 @@ class Ops(unittest.TestCase):
         verbs = sorted(a[4] + (":" + a[5] if a[4] == "show" else "") for a in self.fake.argvs)
         self.assertEqual(verbs, sorted(["list", f"show:{BLOCK}", f"show:{SCHED}"]))
 
+    def test_linked_task_echoes_only_the_explicit_board_and_never_switches(self):
+        expected = ob.kanban_show(fx(f"show-{BLOCK}.json"))
+        self.assertEqual(self.op("show", task=BLOCK), {"task": expected})
+        self.assertEqual(self.fake.argvs, [["/stub/hermes", "-p", "kami", "kanban", "show", BLOCK, "--json"]])
+        with mock.patch.object(ob, "run_hermes_kanban", return_value=(0, fx(f"show-{BLOCK}.json"), "")) as run:
+            self.assertEqual(self.op("show", task=BLOCK, board="project_3"), {"task": expected, "board": "project_3"})
+            run.assert_called_once_with(["/stub/hermes", "-p", "kami", "kanban", "--board", "project_3",
+                                         "show", BLOCK, "--json"], self.home)
+
+    def test_invalid_link_never_runs_hermes(self):
+        for bad in ("", " ", None, 7, True, [], "Upper", "-p", "_x", "../team", "a/b", "a b", r"a\b",
+                    "a" * 65, "work\n", " team", "team ", "--board"):
+            with self.subTest(board=bad), self.assertRaises(ob.BridgeError) as error:
+                self.op("show", task=BLOCK, board=bad)
+            self.assertEqual(error.exception.code, "bad_request")
+        for bad in ("dtask:123", "t_123", BLOCK + "\n", None):
+            with self.subTest(task=bad), self.assertRaises(ob.BridgeError) as error:
+                self.op("show", task=bad, board="team")
+            self.assertEqual(error.exception.code, "bad_request")
+        for verb in ("list", "comment", "unblock"):
+            with self.subTest(verb=verb), self.assertRaises(ob.BridgeError) as error:
+                self.op(verb, board="team", task=BLOCK, text="text")
+            self.assertEqual(error.exception.code, "bad_request")
+        self.assertEqual(self.fake.argvs, [])
+
+    def test_no_fallback_to_current_board_on_unsupported_missing_or_mismatched_link(self):
+        for response in ((2, "", "unrecognized arguments: --board"), (1, "", "no such task"),
+                         (0, fx(f"show-{RUN}.json"), "")):
+            with self.subTest(code=response[0]), mock.patch.object(ob, "run_hermes_kanban", return_value=response) as run:
+                with self.assertRaises(ob.BridgeError) as error:
+                    self.op("show", task=BLOCK, board="project-a")
+                self.assertEqual(error.exception.code, "hermes")
+                run.assert_called_once_with(["/stub/hermes", "-p", "kami", "kanban", "--board", "project-a",
+                                             "show", BLOCK, "--json"], self.home)
+
     def test_comment_sends_one_call_with_the_text_as_one_element(self):
         self.op("comment", task=BLOCK, text=NASTY)
         self.assertEqual(self.fake.argvs, [["/stub/hermes", "-p", "kami", "kanban", "comment", "--author", "user", BLOCK, "--", NASTY]])
@@ -196,7 +239,8 @@ class Ops(unittest.TestCase):
 
     def test_old_hermes_makes_no_call(self):
         with mock.patch.object(ob, "kanban_version_ok", lambda v: False):
-            for name, p in (("list", {}), ("show", {"task": BLOCK}), ("comment", {"task": BLOCK, "text": "hi"}), ("unblock", {"task": BLOCK})):
+            for name, p in (("list", {}), ("show", {"task": BLOCK}), ("show", {"task": BLOCK, "board": "ops"}),
+                            ("comment", {"task": BLOCK, "text": "hi"}), ("unblock", {"task": BLOCK})):
                 with self.assertRaises(ob.BridgeError) as e:
                     self.op(name, **p)
                 self.assertEqual(e.exception.code, "old_hermes")

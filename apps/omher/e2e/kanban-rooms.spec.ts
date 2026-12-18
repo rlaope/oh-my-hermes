@@ -254,3 +254,36 @@ test("board search finds rooms by member profiles and display names", async ({ p
   await expect(aliases).toHaveCount(0);
   await expect(work).toHaveCount(0);
 });
+
+test("link a real board entry locally, reopen from the card and unlink without changing the task", async ({ page }) => {
+  const task = { id: "t_97b871c5", assignee: "kami", title: "Release checks", status: "blocked" };
+  await mock("mock.board", { board: { state: "ok", board: "release", tasks: [task] } });
+  await openKanban(page);
+  const link = page.getByTestId("kb-task-room-work");
+  await link.click();
+  const modal = page.getByTestId("kb-task-dialog");
+  await modal.getByRole("searchbox").fill("Release");
+  await modal.getByTestId("kb-task-pick-t_97b871c5").click();
+  await expect(link).toContainText(task.id);
+  await expect(page.getByTestId("kb-task-room-need")).not.toContainText(task.id);
+  await page.getByTestId("kanban-card-room:room-work").click();
+  await expect(page.getByTestId("rooms-page")).toBeVisible();
+  await page.getByTestId("kanban-return-btn").click();
+  await expect(link).toContainText(task.id);
+  await mock("mock.board", { board: { state: "ok", board: "other", tasks: [] } });
+  await link.press("Enter");
+  await expect(modal.getByTestId("items-page-id")).toHaveText(task.id);
+  await expect(modal.getByTestId("items-page-title")).toBeVisible();
+  await expect(modal.getByTestId("items-comment-box")).toHaveCount(0);
+  await expect(modal.getByTestId("items-unblock")).toHaveCount(0);
+  const calls = (await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[];
+  expect(calls.filter((row) => row.op === "kanban.show").map((row) => row.params)).toContainEqual({
+    bot: "kami", board: "release", task: task.id,
+  });
+  await modal.getByTestId("kb-task-unlink").click();
+  await expect(link).not.toContainText(task.id);
+  await expect(modal).toHaveCount(0);
+  const writes = (await mock("mock.calls")).calls.filter((row: { op: string }) =>
+    ["kanban.comment", "kanban.unblock", "rooms.context"].includes(row.op));
+  expect(writes).toEqual([]);
+});
