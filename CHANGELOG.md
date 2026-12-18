@@ -18,6 +18,10 @@ All notable changes will be documented here.
   `[executors.my-agy]`) and update owner references; even `add agy --force`
   will not overwrite a custom entry.
 
+- **Keep the composer still while Vim Space hints are active (#3816 by @DanRioDev).**
+  Space shortcuts now share the info line at every width. Arming and cancelling the leader
+  no longer move the input.
+
 - **Fast DAGs can resume a parent verification after the build settles (#3806, #3808 by @chaneegyu1892).**
   The foreground terminal can prompt the parent to finish its own check when
   no worker is running, even with no free delegate slots or another check queued
