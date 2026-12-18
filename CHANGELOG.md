@@ -127,6 +127,10 @@ All notable changes will be documented here.
   stalls for five seconds or more (#3634), and adding a backup model no
   longer fails on a stale entry that matches the bot's own model (#3633).
 
+- **Keep rule text after Markdown dividers (#3824 by @RobinALG87).**
+  Importing an MDC file now preserves later sections and CRLF text. A delimiter must be on
+  a line of its own.
+
 - **omher: sound volume, hover cards off, and a steady reading position on resize.**
   - Settings › General › Sounds has a 0-100% volume slider. 100% (the default)
     is the old loudness and the -18 dBFS ceiling; every tone's peak is scaled
