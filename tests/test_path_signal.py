@@ -78,6 +78,13 @@ class PathGlobMatchingTests(unittest.TestCase):
 
 
 class PathSignalRoutingTests(unittest.TestCase):
+    def test_literal_escapes_are_not_edit_targets(self) -> None:
+        for token in (r"\n", r"\t", r"\r\n", r"\d+", r"\s+"):
+            with self.subTest(token=token):
+                message = f"clean up the ai slop emails in my inbox containing {token}"
+                self.assertEqual(path_mentions(normalized_phrase(message)), ())
+                self.assertEqual(_route(message)["action"], "clarify")
+
     def test_a_terraform_path_reaches_iac_change_without_the_word(self) -> None:
         for message in (
             "review the change to infra/network/main.tf before we apply it",

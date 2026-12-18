@@ -26,6 +26,9 @@ def path_mentions(normalized_query: str) -> tuple[str, ...]:
     mentions: list[str] = []
     for word in normalized_query.split():
         word = word.lstrip(_PATH_EDGE_CHARACTERS).rstrip(_PATH_TRAILING_CHARACTERS)
+        # A lone escape or regex token is not evidence of an editable path.
+        if word.startswith("\\") and not word.startswith("\\\\") and "." not in word and "/" not in word:
+            continue
         word = word.replace("\\", "/")
         if "/" in word or "." in word:
             mentions.append(word)

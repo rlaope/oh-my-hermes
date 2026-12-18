@@ -79,6 +79,10 @@ All notable changes will be documented here.
   is disabled with "Needs Hermes 1.0.5 or newer". omher never opens Hermes'
   machine registry or its tokens file (BOUNDARY rule 105).
 
+- **Preserve dotfiles and recognize Windows path separators (#3823 by @RobinALG87).**
+  Path-based recommendations keep leading dots and compare Windows paths with slash-based
+  globs. Standalone escape tokens do not become edit targets.
+
 - **Credit for three omher fixes reported by @hajeu.** These omher bugs were
   found and reported by @hajeu on the Windows app (omher 1.3.5) and fixed
   from those reports: a picture sent while a bot works now reaches Hermes'
