@@ -169,7 +169,7 @@ undo. Nothing sends the suggestion: Enter stays the person's.
 
 ## What it sends and answers
 
-It relays only what the person types; on its own it reads Hermes' settings and
+It relays what the person types. On its own it reads Hermes' settings and
 command catalog as a session opens and, at a fresh start, `session.list` to
 name the last session under the banner, reads the config file's mtime
 (`config.get mtime`) and Hermes' configured default model (`model.options`
@@ -252,7 +252,26 @@ The quiet interval for granting starts with the first readable frame
 after opening or resizing. An earlier Enter cannot carry over into that frame.
 The denial keys retain their original timing.
 
-The one prompt it sends that the person did not type is the onboarding prompt.
+On a turn this terminal submitted, Hermes may finish after a DAG settlement
+without a file edit and therefore without calling `pre_verify`. The foreground
+TUI can ask the parent to take the next authorized step when the last tool
+result is a successful `omh_dag` settlement, optionally followed by status
+for the same run. Any observed `patch` or `write_file` call leaves the entire
+turn to Hermes' own verification gate, even if it preceded the settlement.
+The TUI reads the named run in this conversation and shows a
+three-second countdown that Esc cancels. After the default-model check it
+rechecks the same run, progress token and action. A changed or repeated step
+sends nothing. This uses the same limit of two automatic follow-ups between
+user prompts as recovery from a Hermes interruption.
+
+The follow-up carries only the bounded action and validated identifiers.
+It neither answers requests nor dispatches work. A standing Hermes goal,
+a user stop or decision, a draft, a queue, a live child, a pause or an
+exhausted spend limit holds it. Another client's turn, a status-only read,
+a refused next wave and a missing structured tool result cannot start one.
+This applies only while this terminal is open.
+
+The onboarding prompt is also sent automatically.
 It goes only when `omh` was launched with `--onboard model-setup`. The accepted
 "Set up your models now?" question at the end of an interactive `omh setup` is
 its only automatic caller (setup opens the TUI as a child process and waits for
@@ -267,8 +286,8 @@ so it is echoed, queued and checked against the default model like any other.
 It is never sent on a resume, a reconnect, a gateway restart or a session
 switch, and `/new` starts a session without it. `OMH_TUI_ONBOARD` and
 `OMH_TUI_ONBOARD_LANG` are `OMH_TUI_` names, so they never reach the gateway.
-Everything after that first turn is the person's own: Hermes asks, the person
-answers, and every approval and secret request stays theirs to answer.
+Hermes asks the setup questions. Only the person answers them, including
+every approval and secret request.
 
 When the person attaches an image, it also sends `image.render` once for that
 image, naming only the path Hermes staged and answered, to draw a preview under

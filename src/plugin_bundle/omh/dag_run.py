@@ -3614,7 +3614,8 @@ def repair(
     if len(groups) >= cap:
         raise DagRefusal(
             "repair_limit_reached",
-            f"{root} has had {cap} repair cycles; report what is still open instead of repairing again.",
+            f"{root} has had {cap} repair cycles. Keep that failure and check omh_dag action=status "
+            f"run={record['run']} for other work within the remaining limits.",
         )
     strategy_text = (
         _plain(strategy, MAX_STRATEGY_CHARS, "invalid_strategy",
@@ -3711,7 +3712,16 @@ def extend_rounds_left(record: Mapping[str, Any]) -> int:
     return MAX_EXTEND_ROUNDS - len(record.get("extends") or [])
 
 
-def _continuation_refusal_say(reason: str) -> str:
+def continuation_guidance(run: str) -> str:
+    """The parent still has to identify an admissible gap before it can extend the run."""
+    return (
+        "Check the remaining goal for authorized, previously unattempted independent work. "
+        f"If any exists, call omh_dag action=extend run={run} once this turn and dispatch "
+        "the returned work. Keep exhausted nodes failed. If none exists, report the unmet outcomes and why."
+    )
+
+
+def continuation_refusal_say(reason: str) -> str:
     messages = {
         "continuation_limit_reached": (
             f"This stopped run already used its {MAX_STOPPED_CONTINUATIONS} post-exhaustion continuation round; "
@@ -3763,7 +3773,7 @@ def extend(
             record, derived, oneshot_remaining=oneshot_remaining, spend_blocked_reason=spend_blocked_reason,
         )
         if not cont["available"]:
-            raise DagRefusal(cont["reason"], _continuation_refusal_say(cont["reason"]))
+            raise DagRefusal(cont["reason"], continuation_refusal_say(cont["reason"]))
     elif state != "done":
         raise DagRefusal(
             "run_not_done",

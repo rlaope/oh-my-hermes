@@ -31,7 +31,7 @@ is one of its nodes whose child is running. With none, the first of:
   the holder can be this run's own node;
 * a failed or blocked node with a repair cycle left, so the run is
   ``needs_repair`` and nothing else moves it: ``omh_dag action=repair``, or
-  report what is open and cancel.
+  explain the blocker.
 
 And, a child running or not, a node open past the stuck mark (the profile's
 ``dag_stuck_after_s``, ``0`` turns it off): ``omh_dag action=status``.
@@ -81,6 +81,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+import hashlib
 import sqlite3
 import threading
 import time
@@ -195,7 +196,7 @@ def open_run_text(reason: str, run: str, nodes: list[str], mark: str) -> str:
     if reason == "needs_repair":
         target = f"node={nodes[0]}" if one else "node=<id> for each"
         return (f"{head} {named} failed or blocked with a repair cycle left, and {idle}. Call omh_dag action=repair "
-                f"run={run} {target}, or report what is open and cancel the run.")
+                f"run={run} {target}, using a changed approach if safe. Otherwise report the blocker.")
     return f"{head} {named} open past the {mark} stuck mark. Call omh_dag action=status run={run} for what to check."
 
 
@@ -319,6 +320,77 @@ def open_run_line(
         return ""
 
 
+def dag_followup(
+    *, session_id: str, omh_home: str, hermes_home: str, run: str, expected_path: Path | None = None,
+) -> tuple[str, str, str] | None:
+    """Recheck a named run after observed settlement. Never dispatch or pick an unrelated run.
+
+    A changed record or action invalidates the foreground TUI's pending prompt.
+    """
+    if not session_id or not omh_home or not hermes_home or not run:
+        return None
+    try:
+        dag_run.valid_id(run, "invalid_run_id", "")
+        home, hermes = Path(omh_home), Path(hermes_home)
+        durable = reading_session_id(hermes, session_id)
+        if not durable:
+            return None
+        segments = sorted({durable, *conversation_session_ids(hermes, durable)})
+        found = dag_tool._find(home, segments, run)
+        if not found:
+            return None
+        record, path = found
+        if expected_path is not None and path != expected_path:
+            return None
+        if record.get("session_id") not in segments or path != dag_run.record_path(home, record["session_id"], run):
+            return None
+        if record.get("paused_at") is not None or record.get("cancelled_at") is not None:
+            return None
+        now = time.time()
+        children = dag_tool._children(home, segments, hermes)
+        derived = dag_tool.derive_for_dispatch(record, children, now, home)
+        if dag_run.stopped_nodes(record, derived) or any(
+            row["state"] in ("running", "handed_out", "parked") for row in derived.values()
+        ):
+            return None
+        limits, _ = dag_tool.dag_limits(hermes)
+        budget = dag_tool.oneshot_budget(hermes, segments)
+        remaining = dag_tool._wave_budget(record, derived, budget, now, limits=limits)
+        if (remaining is not None and remaining <= 0) or dag_tool._spend_blocked_reason(hermes, record, children):
+            return None
+        state = dag_run.run_state(record, derived)
+        if state == "stopped":
+            if not dag_run.continuation_status(record, derived, oneshot_remaining=remaining)["available"]:
+                return None
+            text = dag_run.continuation_guidance(run)
+        elif state == "done":
+            verdict, reasons = dag_run.goal_verdict(record, derived)
+            if (verdict != "unverified" or reasons == ["no_producers"] or not dag_run.extend_rounds_left(record)
+                    or len(record["nodes"]) >= dag_run.MAX_NODES):
+                return None
+            text = (f"Run {run} still needs verification. Check omh_dag action=status run={run} and use "
+                    "action=extend for the missing verification within the remaining budget.")
+        else:
+            wake = wake_needed(record, derived, now, limits=limits)
+            if not wake or wake[0] not in ("needs_repair", "returned", "ready_idle"):
+                return None
+            reason, nodes = wake
+            if reason == "needs_repair" and len(record["nodes"]) >= dag_run.MAX_NODES:
+                return None
+            if reason == "ready_idle" and (
+                dag_tool.free_slots(hermes)["free"] <= 0 or dag_tool.worktree_isolation_on(hermes)
+                or any(node.get("owner") or node.get("local") for node in record["nodes"] if node["id"] in nodes)
+            ):
+                return None
+            text = open_run_text(reason, run, nodes, dag_run.age_text(limits.stuck_after_s))
+        # Only fixed instructions and validated identifiers enter the prompt. Never copy the goal or a failure.
+        text = f"{text} Stay within existing scope and approvals. Stop for any required decision."
+        token = hashlib.sha256(repr((record["session_id"], run, record["updated_at"], text)).encode()).hexdigest()
+        return run, token, text
+    except (dag_run.DagRefusal, OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error):
+        return None
+
+
 def waiting_run(
     *, session_id: object, omh_home: str, hermes_home: str, now: float | None = None,
 ) -> tuple[str, str, list[str]] | None:
@@ -354,6 +426,7 @@ def reset_open_run_nudge() -> None:
 __all__ = [
     "REASONS",
     "RESUMABLE_REASONS",
+    "dag_followup",
     "open_run_line",
     "open_run_text",
     "reset_open_run_nudge",

@@ -2332,6 +2332,15 @@ def waiting_dag_run(omh_home: str | None, hermes_home: str | None, session: str)
     return waiting_run(session_id=session, omh_home=omh_home, hermes_home=hermes_home)
 
 
+def settled_dag_followup(omh_home: str, hermes_home: str, session: str, run: str) -> tuple[str, str, str] | None:
+    """Recheck only the run this TUI saw settle in this parent turn."""
+    from ..plugin_bundle.omh.dag_open_run_nudge import dag_followup
+
+    if not omh_home or not hermes_home or not session or not run:
+        return None
+    return dag_followup(session_id=session, omh_home=omh_home, hermes_home=hermes_home, run=run)
+
+
 def resume_run_why(reason: str, run: str, nodes: Sequence[str]) -> str:
     """What the resuming row says of a waiting run; "" for a reason a resume does not go on with."""
     template = RESUME_WHY_RUN.get(reason)
@@ -2619,6 +2628,10 @@ class App(ModesMixin, AgentViewMixin):
         self.dag_end_due: dict[str, str] = {}  # run -> its end's title, printed when the turn ends (`_dag_moment`)
         self.read_dag_graph = dag_block.read_graph
         self.read_waiting_run = waiting_dag_run
+        self.read_dag_followup = settled_dag_followup
+        self.turn_dag_run: str | None = None  # None disallows recovery, "" has seen no settlement this turn
+        self.auto_dag: tuple[str, str, str] | None = None  # run, progress token and bounded instruction
+        self.last_dag_sent: tuple[str, str, str] | None = None  # stored session, run and progress token
         # The person's pause, single-child stop and resume of a dag-ulw run: the run's record under the OMH home
         # (`plugin_bundle/omh/dag_pause.py`), written before Hermes is asked to interrupt anything.
         self.pause_dag_run = pause_dag_run
@@ -3681,6 +3694,7 @@ class App(ModesMixin, AgentViewMixin):
 
     def _adopt_session(self, result: Mapping[str, Any], fallback_stored: str = "") -> None:
         self._close_profile_picker()
+        self._drop_dag_followup()
         if self.starting is not None and self.starting[2] != as_text(result.get("session_id")):
             # A prompt held for the default check was typed in the session being left: back to the draft.
             if not self.starting_from_colon:
@@ -5348,6 +5362,8 @@ class App(ModesMixin, AgentViewMixin):
         if not event.type.startswith(contract.GATEWAY_SCOPED_EVENT_PREFIX) and event.session_id != self.sid:
             return
         self._watch_turn(event.type)
+        if event.type in ("error", "session.replay_gap"):
+            self._drop_dag_followup()
         if event.type == "session.info":
             self._on_session_info(payload)
         elif event.type == "session.replay_gap":
@@ -5376,6 +5392,8 @@ class App(ModesMixin, AgentViewMixin):
             if done:
                 self.transcript.add_aside(NoticeBlock(done, NOTICE_OK))  # the row goes; its total stays in the scrollback
             self.goal = goal if isinstance(goal, Mapping) else None
+            if self.goal is not None:
+                self._drop_dag_followup()
         elif event.type == "todo.updated":
             # Hermes' plan changed: the OMH plugin projected it into the session's record as the tool finished
             # (post_tool_call runs before Hermes emits this), so the HUD is read now instead of at its next poll.
@@ -5408,11 +5426,16 @@ class App(ModesMixin, AgentViewMixin):
             self.transcript.apply(event)
             if event.type in ("tool.generating", "tool.start", "tool.complete"):
                 self.turn_had_tool = True
+                # Hermes owns the pre_verify gate on edited turns, even when a later settlement is idle.
+                if isinstance(payload, Mapping) and payload.get("name") in ("patch", "write_file"):
+                    self._drop_dag_followup()
             if event.type == "tool.complete" and self.slot is not None:
                 self.transcript.freeze_chart()
             self._track_sent_now(event.type)
             self._count_streamed(event.type, payload)
             if event.type == "tool.complete" and isinstance(payload, Mapping):
+                if self.turn_dag_run is not None:
+                    self.turn_dag_run = dag_block.settled_run(payload, self.turn_dag_run)
                 self._dag_moment(payload)
                 self._take_waking(payload)
             if event.type in ("tool.complete", "message.complete") and self.git is not None:
@@ -5426,6 +5449,9 @@ class App(ModesMixin, AgentViewMixin):
                 self.suggestion = None  # a suggestion is for the turn it came from, never one running
                 self.hermes_next_due = None  # Hermes' next prompt, or any turn: the queue goes at its end
                 self.turn_ours = self.turn_pending
+                self.auto_dag = None
+                if not self.turn_ours or self.goal is not None:
+                    self.turn_dag_run = None
                 self._note_turn(TURN_OPEN)  # its end, once seen, says how it ended (`turn_ends`)
                 if not self.turn_pending:  # a turn this TUI did not start (a resumed one, a server queue)
                     self.busy_since = self.clock()
@@ -5445,6 +5471,7 @@ class App(ModesMixin, AgentViewMixin):
                 self._alert_turn_end(seconds)
                 self._turn_ended(failed=isinstance(payload, Mapping) and as_text(payload.get("status")) == "error",
                                  steer_next=steer_next)
+                self._arm_dag_followup(payload)
                 self._arm_suggestion(payload)
                 assistant_block = self.transcript.last_completed_assistant
                 self.transcript.last_completed_assistant = None
@@ -5900,6 +5927,7 @@ class App(ModesMixin, AgentViewMixin):
 
     def _on_server_request(self, request: ServerRequest) -> None:
         """Open `request` in the slot, or queue it behind the open one; one the TUI cannot show is declined at once."""
+        self._drop_dag_followup()  # a decision belongs to the person even if the request later disappears
         opened = open_request(request.id, request.method, request.params)
         if isinstance(opened, ImmediateAnswer):
             self._respond(opened.answer)
@@ -9040,6 +9068,8 @@ class App(ModesMixin, AgentViewMixin):
         self.turn_waited = 0.0
         self._count_from_here()
         self.staged, self.claim = list(paths), CLAIM_SUBMITTED
+        # Adopting a busy session also sets turn_pending. Only a local submission allows recovery.
+        self.turn_dag_run = "" if self.goal is None else None
         params: dict[str, Any] = {"session_id": self.sid, "text": text}
         if queued:
             params["queued"] = True  # the busy path holds a drained prompt; it never redirects or steers it
@@ -9128,6 +9158,8 @@ class App(ModesMixin, AgentViewMixin):
     def _on_submitted(self, result: dict[str, Any]) -> None:
         """A turn that streams takes its images when Hermes admits it (`message.start`); any other answer (queued
         behind a turn, steered) took them already."""
+        if as_text(result.get("status")) not in ("streaming", "started"):
+            self._drop_dag_followup()
         if as_text(result.get("status")) != "streaming" and self.claim == CLAIM_SUBMITTED:
             self._claimed()
 
@@ -9425,6 +9457,51 @@ class App(ModesMixin, AgentViewMixin):
             self.queue_held = True
             self.transcript.add_notice(QUEUE_HELD_NOTICE.format(why=why))
 
+    def _drop_dag_followup(self) -> None:
+        self.turn_dag_run = None
+        if self.auto_dag is not None:
+            self.auto_dag = self.auto_continue = None
+
+    def _dag_step(self, run: str) -> tuple[str, str, str] | None:
+        """Never compete with a standing Hermes goal, a child, a pending input or a user decision."""
+        if (not self.sid or not self.stored_id or self.goal is not None or self.plan_mode or self.viewing is not None
+                or self._queue_waits() or self._switching() or self._auto_continue_held() or self._pending_setting_block()
+                or not self._composer_open() or self.pending_queue.paused or self._compression_left() is not None
+                or self.claim != CLAIM_OPEN or self.after_claim or any(item.running for item in self.intakes)
+                or any(agent.finished_at is None for agent in self.roster.agents.values())
+                or self.auto_continues >= AUTO_CONTINUE_LIMIT):
+            return None
+        step = self.read_dag_followup(self.environ.get("OMH_HOME", ""), self.environ.get("HERMES_HOME", ""),
+                                      self.stored_id, run)
+        if step and step[0] == run and self.last_dag_sent != (self.stored_id, run, step[1]):
+            return step
+        return None
+
+    def _arm_dag_followup(self, payload: object) -> None:
+        """A tool-only turn can end without Hermes ever offering its pre_verify hook."""
+        run, self.turn_dag_run = self.turn_dag_run, None
+        if (not run or not isinstance(payload, Mapping) or payload.get("status") != "complete"
+                or any(payload.get(k) for k in ("error", "partial", "paused", "failure_reason", "unsaved"))):
+            return
+        self.auto_dag = self._dag_step(run)
+        if self.auto_dag:
+            self.auto_continue = (self.stored_id, self.clock() + AUTO_CONTINUE_SECONDS)
+            self.transcript.add_notice(
+                f"Continuing DAG {run} in {AUTO_CONTINUE_SECONDS:g} s · Esc cancels", NOTICE_WARN)
+
+    def _send_dag_followup(self, session: str, step: tuple[str, str, str]) -> None:
+        """The default-model check may have taken time. Re-read state immediately before admission."""
+        if self.auto_dag is not step or self.stored_id != session or self._dag_step(step[0]) != step:
+            if self.auto_dag is step:
+                self.auto_dag = None
+            if not self._busy() and not self.hermes_next_due:
+                self._drain_queue()
+            return
+        self.auto_continues += 1
+        self.auto_dag = None
+        self.last_dag_sent = (session, step[0], step[1])
+        self._submit_prompt(step[2])
+
     def _arm_auto_continue(self, payload: Any) -> float:
         """At a `message.complete`: whether this end is a turn Hermes interrupted itself that the TUI goes on with, and
         then after how many seconds (0.0 when it does not).
@@ -9439,6 +9516,8 @@ class App(ModesMixin, AgentViewMixin):
         """
         self.auto_continue = None
         ours, self.turn_ours, self.auto_continue_out = self.turn_ours, False, False
+        if not ours or self.stop_asked or self.interrupting or self.hermes_queued or self.cut_in is not None:
+            self.turn_dag_run = None
         if not ours or not isinstance(payload, Mapping) or as_text(payload.get("status")) != "interrupted":
             return 0.0
         if not self.transcript.hermes_interrupted or as_text(payload.get("error")).strip():
@@ -9465,6 +9544,7 @@ class App(ModesMixin, AgentViewMixin):
     def _hold_auto_continue(self, why: str) -> None:
         """The `continue` that waited is not sent; the transcript says so and what the person can send instead."""
         self.auto_continue = None
+        self.auto_dag = None
         self.transcript.add_notice(AUTO_CONTINUE_HELD_NOTICE.format(why=why), NOTICE_WARN)
         self.dirty = True
 
@@ -9488,6 +9568,14 @@ class App(ModesMixin, AgentViewMixin):
         if why:
             self._hold_auto_continue(why)
             return
+        if self.auto_dag is not None:
+            step = self.auto_dag
+            if self._queue_waits() or self.pending_queue.paused:
+                self._drop_dag_followup()
+                return
+            # No person-authored draft to restore if the session closes during the default check.
+            self._start_turn("", lambda: self._send_dag_followup(session, step))
+            return
         self.auto_continues += 1
         self.dirty = True
         self._send_typed(AUTO_CONTINUE_TEXT)
@@ -9508,6 +9596,7 @@ class App(ModesMixin, AgentViewMixin):
         """The person did something that moves past the waiting `continue`: it is not sent, and a notice says why."""
         if self.auto_continue is not None:
             self._hold_auto_continue(why)
+        self._drop_dag_followup()
 
     def _arm_suggestion(self, payload: Any) -> None:
         """At a `message.complete`: the next-prompt suggestion for this session, while the feature is on (off by
