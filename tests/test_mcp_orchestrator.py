@@ -18,7 +18,7 @@ from omh.mcp.bridge import (
     handle_mcp_request,
     mcp_tool_definitions,
 )
-from omh.mcp.host_config import install_mcp_host_config
+from omh.mcp.host_config import _ensure_codex_toml_server, install_mcp_host_config
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import dag_run
 from omh.plugin_bundle.omh.capability_off import SETUP_PROFILE_NAME
@@ -758,6 +758,85 @@ class McpInstallCliTests(unittest.TestCase):
             self.assertFalse(non_portable_payload["portable"])
             self.assertIn("--omh-home", non_portable_payload["server_args"])
             self.assertIn(str(paths.omh_home.resolve()), non_portable_payload["server_args"])
+
+    def test_ensure_codex_toml_server_replaces_quoted_spaced_and_multiline_array_tables(self) -> None:
+        cases = (
+            (
+                "quoted_header",
+                (
+                    '[mcp_servers.other]\n'
+                    'command = "other"\n'
+                    '\n'
+                    '[mcp_servers."omh"]\n'
+                    'command = "old-omh"\n'
+                    'args = ["mcp", "serve"]\n'
+                    '\n'
+                    '[mcp_servers."omh".env]\n'
+                    'FOO = "bar"\n'
+                ),
+            ),
+            (
+                "spaced_header",
+                (
+                    '[mcp_servers.other]\n'
+                    'command = "other"\n'
+                    '\n'
+                    '[ mcp_servers . omh ] # existing\n'
+                    'command = "old-omh"\n'
+                    'args = ["mcp", "serve"]\n'
+                ),
+            ),
+            (
+                "multiline_nested_array",
+                (
+                    '[mcp_servers.omh]\n'
+                    'command = "old-omh"\n'
+                    'args = ["mcp", "serve"]\n'
+                    'matrix = [\n'
+                    '  ["FOO", "BAR"],\n'
+                    '  ["BAZ", "QUX"],\n'
+                    ']\n'
+                    '\n'
+                    '[mcp_servers.other]\n'
+                    'command = "other"\n'
+                ),
+            ),
+        )
+
+        for label, before in cases:
+            with self.subTest(case=label):
+                after = _ensure_codex_toml_server(
+                    before,
+                    command="omh",
+                    args=["mcp", "serve"],
+                    tools=["omh_status"],
+                )
+                parsed = tomllib.loads(after)
+                self.assertEqual(set(parsed["mcp_servers"].keys()), {"omh", "other"})
+                self.assertEqual(parsed["mcp_servers"]["omh"]["command"], "omh")
+                self.assertEqual(parsed["mcp_servers"]["omh"]["args"], ["mcp", "serve"])
+                self.assertEqual(parsed["mcp_servers"]["omh"]["enabled_tools"], ["omh_status"])
+                self.assertEqual(parsed["mcp_servers"]["other"]["command"], "other")
+
+    def test_ensure_codex_toml_server_preserves_quoted_omh_prefix_sibling(self) -> None:
+        before = (
+            '[mcp_servers."omh.extra"]\n'
+            'command = "extra-omh"\n'
+            '\n'
+            '[mcp_servers.omh]\n'
+            'command = "old-omh"\n'
+            'args = ["mcp", "serve"]\n'
+        )
+        after = _ensure_codex_toml_server(
+            before,
+            command="omh",
+            args=["mcp", "serve"],
+            tools=["omh_status"],
+        )
+        parsed = tomllib.loads(after)
+        self.assertEqual(set(parsed["mcp_servers"].keys()), {"omh", "omh.extra"})
+        self.assertEqual(parsed["mcp_servers"]["omh.extra"]["command"], "extra-omh")
+        self.assertEqual(parsed["mcp_servers"]["omh"]["command"], "omh")
 
 
 if __name__ == "__main__":

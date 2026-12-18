@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -298,21 +297,37 @@ def _json_server_present(server: object, *, command_as_list: bool) -> bool:
 
 
 def _toml_table_header(line: str) -> bool:
-    return _toml_header_name(line) is not None
+    return _toml_header_path(line) is not None
 
 
 def _codex_omh_table_header(line: str) -> bool:
-    name = _toml_header_name(line)
-    return bool(name == "mcp_servers.omh" or (name and name.startswith("mcp_servers.omh.")))
+    path = _toml_header_path(line)
+    return path is not None and path[:2] == ("mcp_servers", "omh")
 
 
-def _toml_header_name(line: str) -> str | None:
+def _toml_header_path(line: str) -> tuple[str, ...] | None:
     stripped = line.strip()
-    if stripped.startswith("[["):
-        match = re.match(r"^\s*\[\[([^\]]+)\]\]", line)
-        return match.group(1).strip() if match else None
-    match = re.match(r"^\s*\[([^\]]+)\]", line)
-    return match.group(1).strip() if match else None
+    if not stripped.startswith("["):
+        return None
+    try:
+        parsed = tomllib.loads(f"{line}\n")
+    except tomllib.TOMLDecodeError:
+        return None
+    segments: list[str] = []
+    current: object = parsed
+    while isinstance(current, dict) and len(current) == 1:
+        key, value = next(iter(current.items()))
+        segments.append(key)
+        if isinstance(value, list):
+            if len(value) == 1 and isinstance(value[0], dict):
+                current = value[0]
+            else:
+                return None
+        else:
+            current = value
+    if not segments or current != {}:
+        return None
+    return tuple(segments)
 
 
 def _toml_string(value: str) -> str:
