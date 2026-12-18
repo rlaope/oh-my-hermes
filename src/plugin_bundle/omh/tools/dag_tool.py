@@ -309,12 +309,23 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
     sends: the record changed whatever became of the answer.
     """
     watched: list[tuple[Path, str, str, tuple[int, int, int] | None]] = []
+    changed = False
     try:
-        return _answer(args, kwargs, watched)
+        answer = _answer(args, kwargs, watched)
     finally:
         for path, run, session_id, before in watched:
             if _stamp(path) != before:
+                changed = True
                 send_dag_changed(path.parent.name, run, session_id)
+    # A refusal or a later decision supersedes a settlement. Reading status never arms the stop check.
+    if not _BUNDLE_IMPORT_FAILURE and args.get("action") != "status":
+        session = host_session_id(dict(kwargs))
+        _nudge_budget.take_settlement(session)
+        if changed and args.get("action") == "settle":
+            result = json.loads(answer)
+            if result.get("status") == "ok" and result.get("settled") and not result.get("next_refused"):
+                _nudge_budget.note_settlement(session, path, run)
+    return answer
 
 
 def _stamp(path: Path) -> tuple[int, int, int] | None:
@@ -409,14 +420,16 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                 say = " ".join(part for part in (say, _export_say(exports), owner_say) if part)
                 status_oneshot: int | None = None
                 status_spend_block = ""
-                if dag_run.run_state(record, derived) == "stopped":
+                state = dag_run.run_state(record, derived)
+                # A repair inside a continuation already passed _continuation_guard above.
+                if state == "stopped" or (state == "needs_repair" and not record.get("continuations")):
                     try:
                         status_budget = oneshot_budget(hermes_home, segments)
                     except dag_run.DagRefusal as refusal:
                         status_spend_block = refusal.reason
                     else:
                         status_oneshot = _wave_budget(record, derived, status_budget, now, limits=limits)
-                    if not status_spend_block:
+                    if state == "stopped" and not status_spend_block:
                         status_spend_block = _spend_blocked_reason(hermes_home, record, children)
                 return _result(action, record, derived, shown, say=say, extra=_export_fields(exports), unavailable=unavailable,
                                now=now, limits=limits, ignored=ignored, spent=(hermes_home, children),
@@ -2007,28 +2020,31 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
     if state == "needs_repair":
         payload["open"] = dag_run.open_failures(record, derived)
         if not say:
-            say = (
-                "A node failed: repair it (two cycles per node at most), or report what is open and cancel the run."
-                if cap == dag_run.MAX_REPAIR_CYCLES else
-                f"A node failed: repair it (at most {cap} cycles per node), or report what is open and cancel the run."
-            )
+            target = next(node for node in payload["open"] if dag_run.cycles_left(record, node))
+            hold = spend_blocked_reason
+            if oneshot_remaining == 0:
+                hold = "oneshot_budget_exhausted"
+            if len(record["nodes"]) >= dag_run.MAX_NODES:
+                hold = "max_nodes_reached"
+            if hold:
+                say = f"Repair held ({hold}). Report the unresolved work and the limit."
+            else:
+                say = (
+                    f"Read the failure and use omh_dag action=repair run={record['run']} node={target} this turn "
+                    "if a safe approach remains. From cycle two, re-plan and describe the changed strategy. "
+                    "If blocked, name the obstacle and keep working on other eligible nodes."
+                )
     elif state == "stopped":
         payload["open"] = dag_run.open_failures(record, derived)
         cont = dag_run.continuation_status(
             record, derived, oneshot_remaining=oneshot_remaining, spend_blocked_reason=spend_blocked_reason,
         )
         payload["continuation"] = cont
-        if not say:
-            if cont["available"]:
-                say = (
-                    "The repair cycles are spent: report what is still open, and do not repair again. "
-                    "One independent continuation round for previously unattempted work is available via extend."
-                )
-            else:
-                say = (
-                    f"The repair cycles are spent: report what is still open, and do not repair again. "
-                    f"No further continuation is admissible ({cont['reason']})."
-                )
+        if cont["available"]:
+            guidance = dag_run.continuation_guidance(record["run"])
+        else:
+            guidance = f"Continuation held ({cont['reason']}). {dag_run.continuation_refusal_say(cont['reason'])}"
+        say = " ".join(filter(None, (guidance, say)))
     elif record.get("continuations") or (
         state in (dag_run.PAUSED, "cancelled") and dag_run.unresolved_diagnostics(record, derived)["exhausted_roots"]
     ):

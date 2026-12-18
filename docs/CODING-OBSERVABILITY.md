@@ -518,7 +518,12 @@ repairing a stalled node. Renaming the same failed work does not count.
 The `stall` field in status identifies unresolved criteria, their producer
 dependencies and the repair cycles used and remaining. When a run stops,
 `continuation.available` describes whether the parent may submit one
-`extend` round for independent, previously unattempted work. Availability
+`extend` round for independent, previously unattempted work. An empty
+`calls` list can still leave the parent a next step. When a repair is
+possible, the response names a node with cycles left. After exhaustion,
+the parent checks for authorized gaps that need no failed node or prior
+write scope and submits them in the same turn. If nothing qualifies, it
+reports the unresolved outcomes and the reason. Availability alone
 does not dispatch a child. The failed verifier and its evidence remain
 in the run. Completing the independent work cannot turn that failure
 into a verified result.
