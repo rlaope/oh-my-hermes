@@ -11,6 +11,8 @@ from _local_package import load_local_package
 load_local_package()
 from omh.install.compression_defaults import (
     compression_fallback_candidates,
+    compression_fallback_chain_lines,
+    remove_compression_fallback_chain,
     compression_settings,
     ensure_compression_defaults,
 )
@@ -34,6 +36,21 @@ skills:
 
 
 class CompressionSettingsTests(unittest.TestCase):
+    def test_uninstall_preserves_a_chain_annotated_after_install(self) -> None:
+        installed = ensure_compression_defaults(SINGLE_ENDPOINT_CONFIG).text
+        saved = compression_fallback_chain_lines(installed)
+        self.assertTrue(saved)
+        self.assertTrue(remove_compression_fallback_chain(installed, saved).changed)
+        annotated = installed.replace("\nskills:", "\n      # keep this chain\nskills:")
+        self.assertNotEqual(installed, annotated)
+        removal = remove_compression_fallback_chain(annotated, saved)
+        self.assertFalse(removal.changed)
+        self.assertEqual(removal.text, annotated)
+
+    def test_scalar_provider_ignores_colon_in_comment(self) -> None:
+        config = "fallback_providers:\n  - local # note: ready\n"
+        self.assertEqual(compression_fallback_candidates(config), [{"provider": "local"}])
+
     def test_reads_pinned_compression_slot(self) -> None:
         settings = compression_settings(SINGLE_ENDPOINT_CONFIG)
 

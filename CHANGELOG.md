@@ -61,6 +61,10 @@ All notable changes will be documented here.
 - **Verification gate.** Run `toolkit/scripts/witness.py` to check a regression
   test against a fix and its base in temporary worktrees and save a JSON receipt.
 
+- **Ignore YAML comments when reading compression defaults (#3821 by @RobinALG87).**
+  A standalone comment no longer ends a configuration block. Inline comments no longer
+  change the selected provider, and quoted hashes remain part of the value.
+
 - **Spec-based local routing recipes.** `docs/LOCAL-MODELS.md` now maps machine
   memory (16 GB, 24–32 GB, 64 GB, 96–128 GB, server) to one `omh model-chains
   preset` command each, with the measured basis per row, and `omh-docs` routes

@@ -30,7 +30,12 @@ def _block_end(lines: list[str], start: int, indent: int) -> int:
     for idx in range(start + 1, len(lines)):
         line = lines[idx]
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            # Comments cannot end a block, but a nested annotation is a user edit.
+            if _indent_of(line) > indent:
+                end = idx + 1
             continue
         if _indent_of(line) <= indent:
             break
@@ -104,7 +109,7 @@ def _fallback_entries(lines: list[str], start: int, indent: int) -> list[dict[st
             item_indent = line_indent
             current = {}
             entries.append(current)
-            inner = stripped[2:].strip()
+            inner = _strip_inline_comment(stripped[2:].strip())
             if inner.startswith("provider:"):
                 current["provider"] = _scalar_value(inner)
             elif ":" not in inner:
