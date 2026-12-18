@@ -4,6 +4,7 @@
   <url><loc>https://omher.app/guide/</loc><xhtml:link rel="alternate" hreflang="en" href="https://omher.app/guide/" /><xhtml:link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/" /><xhtml:link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/" /><xhtml:link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/" /><xhtml:link rel="alternate" hreflang="x-default" href="https://omher.app/guide/" /></url>
   <url><loc>https://omher.app/docs/</loc></url>
   <url><loc>https://omher.app/docs/model-routing/</loc></url>
+  <url><loc>https://omher.app/docs/local-models/</loc></url>
   <url><loc>https://omher.app/docs/skills/</loc></url>
   <url><loc>https://omher.app/docs/hermes-agent-architecture/</loc></url>
   <url><loc>https://omher.app/docs/loop/</loc></url>

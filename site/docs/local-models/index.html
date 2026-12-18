@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Local and open-weight models for Hermes Agent | Oh My Hermes</title>
+    <meta name="description" content="Run Hermes Agent reliably on Ollama, llama.cpp, LM Studio, vLLM, SGLang, or MLX with OMH local middleware, hardware memory recipes (16GB to 128GB), and measured results across 12 open-weight models.">
+    <link rel="canonical" href="https://omher.app/docs/local-models/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="Local and open-weight models for Hermes Agent">
+    <meta property="og:description" content="Run Hermes Agent reliably on Ollama, llama.cpp, LM Studio, vLLM, SGLang, or MLX with OMH local middleware, hardware memory recipes (16GB to 128GB), and measured results across 12 open-weight models.">
+    <meta property="og:url" content="https://omher.app/docs/local-models/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Local and open-weight models for Hermes Agent">
+    <meta name="twitter:description" content="Run Hermes Agent reliably on Ollama, llama.cpp, LM Studio, vLLM, SGLang, or MLX with OMH local middleware, hardware memory recipes (16GB to 128GB), and measured results across 12 open-weight models.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="../../favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="../../assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="../../assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="../../site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="../../styles.css">
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://omher.app/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "Docs",
+              "item": "https://omher.app/docs/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 3,
+              "name": "Local and open-weight models",
+              "item": "https://omher.app/docs/local-models/"
+            }
+          ]
+        },
+        {
+          "@type": "FAQPage",
+          "mainEntity": [
+            {
+              "@type": "Question",
+              "name": "How do I configure Hermes Agent for Ollama, llama.cpp, LM Studio, or MLX?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Run omh local-setup to probe local runtimes over loopback and preview a local-only or hybrid-saver preset without writing files. Run omh local-setup --apply to write OMH model chains and plugin settings; Hermes model keys remain yours to set with the printed hermes config set lines."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "What does OMH change automatically on local model sessions?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "OMH enables a lean 5-tool surface to protect small context windows and KV prefill latency, clamps unsupported reasoning_effort flags, recovers leaked text tool-call blocks (such as XML, Gemma 4, Harmony JSON, and DeepSeek DSML), breaks repeat loops, and flags premature completion after failed tests."
+              }
+            },
+            {
+              "@type": "Question",
+              "name": "Which local model works best on a 24GB to 32GB MacBook or single GPU?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "In OMH's 2026-12-14 Nous Portal measurements (348 runs on live-model-tools/v1), qwen4-35b-a3b reached 18/18 (100%) with -14% tokens and fits as a single resident MoE model, while gemma-4-31b-it reached 12/12 (100%) with -27% cost as the primary dense alternative."
+              }
+            }
+          ]
+        }
+      ]
+    }
+    </script>
+  </head>
+  <body class="docs-page">
+    <a class="skip-link" href="#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/"><span class="brand-mark" aria-hidden="true">O</span>Oh My Hermes</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/">Product</a>
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/docs/model-routing/">Model routing</a>
+        <a aria-current="page" href="/docs/local-models/">Local models</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+
+    <main class="docs-shell" id="content" tabindex="-1">
+      <aside class="docs-toc docs-toc--desktop" aria-label="Local model sections">
+        <a href="#start">Overview</a>
+        <a href="#setup">Quick setup</a>
+        <a href="#protections">Local protections</a>
+        <a href="#recipes">Hardware recipes</a>
+        <a href="#measured">Measured tiers</a>
+        <a href="#serving">Serving flags</a>
+        <a href="#boundary">Claim boundary</a>
+      </aside>
+
+      <article class="docs-content">
+        <header class="docs-hero docs-hero--clean" id="start">
+          <p class="eyebrow">Local &amp; open-weight models</p>
+          <h1>Make local models finish coding tasks reliably.</h1>
+          <p>
+            OMH makes Hermes Agent work cleanly with local inference servers
+            (Ollama, <code>llama.cpp</code>, LM Studio, vLLM, SGLang, MLX/oMLX)
+            and open-weight endpoints without patching Hermes core. It shrinks
+            the tool surface on local sessions, recovers leaked tool-call
+            wrappers, clamps invalid reasoning flags, and pairs hardware-sized
+            presets with measured model calibration.
+          </p>
+        </header>
+
+        <nav class="docs-toc docs-toc--mobile" aria-label="Local model sections">
+          <a href="#start">Overview</a>
+          <a href="#setup">Quick setup</a>
+          <a href="#protections">Local protections</a>
+          <a href="#recipes">Hardware recipes</a>
+          <a href="#measured">Measured tiers</a>
+          <a href="#serving">Serving flags</a>
+          <a href="#boundary">Claim boundary</a>
+        </nav>
+
+        <section class="docs-section docs-two-column" id="setup">
+          <div>
+            <p class="eyebrow">Quick setup</p>
+            <h2>Probe your runtime first, apply only when ready.</h2>
+            <p>
+              <code>omh local-setup</code> checks loopback inference endpoints
+              (<code>127.0.0.1</code>, <code>localhost</code>, <code>::1</code>),
+              inspects configured context size, and previews a
+              <code>local-only</code> or <code>hybrid-saver</code> preset without
+              writing files.
+            </p>
+            <p>
+              Adding <code>--apply</code> writes only OMH's model chains and
+              plugin settings. It never modifies Hermes <code>model.*</code>
+              keys directly; instead it prints the exact
+              <code>hermes config set</code> commands for you to run.
+            </p>
+          </div>
+          <div class="command" role="region" aria-label="Local model setup commands" tabindex="0"><code># Preview local runtimes and recommended preset (writes nothing):
+omh local-setup
+
+# Write OMH chains and local plugin settings:
+omh local-setup --apply
+
+# Or pick a manual preset directly:
+omh model-chains preset local-only --local-model qwen4:35b-a3b
+omh model-chains preset hybrid-saver \
+  --local-model qwen4:35b-a3b \
+  --cloud-model claude-opus-5-5</code></div>
+        </section>
+
+        <section class="docs-section" id="protections">
+          <p class="eyebrow">Automatic runtime posture</p>
+          <h2>What OMH changes on local sessions.</h2>
+          <p>
+            When a Hermes session targets a local provider
+            (<code>ollama</code>, <code>llamacpp</code>, <code>lmstudio</code>,
+            <code>vllm</code>, <code>sglang</code>, <code>mlx</code>), a
+            loopback/LAN/Tailscale <code>base_url</code>, or a local model
+            spelling (<code>:tag</code>, <code>-gguf</code>, <code>-mlx</code>,
+            <code>-q4_K_M</code>), OMH activates its local posture automatically
+            (override with <code>OMH_LOCAL_PROFILE=on|off</code>).
+          </p>
+          <div class="docs-value-rail">
+            <article><span>01</span><strong>Lean 5-tool surface</strong><p>Exposes <code>omh_todo</code>, <code>omh_status</code>, <code>omh_memory</code>, <code>omh_recommend</code>, and <code>omh_delegate_route</code> instead of the full eager schema list, protecting small context windows and KV prefill latency.</p></article>
+            <article><span>02</span><strong>Leaked tool-call recovery</strong><p>Unpacks complete leaked tool batches outside thinking spans: <code>&lt;tool_call&gt;</code>, Gemma 4 calls, Qwen XML <code>&lt;function=...&gt;</code>, Harmony <code>{"calls": [...]}</code>, fenced JSON, and DeepSeek DSML blocks.</p></article>
+            <article><span>03</span><strong>Effort &amp; thinking safety</strong><p>Strips unsupported <code>reasoning_effort</code> on non-thinking models, clamps over-range levels (such as <code>gpt-oss</code> capping <code>xhigh</code> to <code>high</code> and Nemotron 3 Super capping at <code>medium</code>), and honors explicit thinking opt-outs.</p></article>
+            <article><span>04</span><strong>Loop &amp; completion guard</strong><p>Breaks identical repeat loops, shows closest matching lines when a patch misses, and flags premature &ldquo;done&rdquo; claims right after a failed test.</p></article>
+          </div>
+        </section>
+
+        <section class="docs-section" id="recipes">
+          <p class="eyebrow">Spec-based routing recipes</p>
+          <h2>Match a preset to your machine's memory.</h2>
+          <p>
+            Each command writes <code>~/.omh/routing/model-chains.json</code>:
+            the main model takes 14 heavy lanes and the fast model takes 5 fast
+            and fanout lanes. Swap <code>local-only</code> for
+            <code>hybrid-saver --cloud-model &lt;id&gt;</code> on any tier to
+            keep architecture and review on a frontier model while local models
+            handle routine and fanout lanes.
+          </p>
+          <div class="model-chain-table-scroll" role="region" aria-label="Hardware memory routing recipes" tabindex="0">
+            <table class="model-chain-table">
+              <caption>Hardware memory tiers and presets (recipes as of 2026-12-16; use the model ID served by your runtime)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Memory tier</th>
+                  <th scope="col">Recipe</th>
+                  <th scope="col">Command</th>
+                  <th scope="col">Measured basis</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">16 GB (MacBook Air/Pro, 12&ndash;16 GB GPU)</th>
+                  <td>Cloud plans, <code>gpt-oss-20b</code> works (<code>hybrid-saver</code>)</td>
+                  <td><code>omh model-chains preset hybrid-saver --local-model gpt-oss:20b --cloud-model claude-opus-5-5</code></td>
+                  <td><code>gpt-oss-20b</code> 10/12 with <code>local_middleware</code> + calibration; heavy lanes stay on cloud.</td>
+                </tr>
+                <tr>
+                  <th scope="row">24&ndash;32 GB (MacBook Pro, single GPU)</th>
+                  <td>One MoE model everywhere (<code>local-only</code>)</td>
+                  <td><code>omh model-chains preset local-only --local-model qwen4:35b-a3b</code></td>
+                  <td><code>qwen4-35b-a3b</code> 18/18 at <code>high</code>, 9/9 at <code>low</code>; one resident model with no swap.</td>
+                </tr>
+                <tr>
+                  <th scope="row">24&ndash;32 GB (dense alternative)</th>
+                  <td>Gemma 4 dense heavy + MoE fast</td>
+                  <td><code>omh model-chains preset local-only --local-model gemma4:31b --fast-model gemma4:26b-a4b</code></td>
+                  <td><code>gemma-4-31b-it</code> 12/12, <code>gemma-4-26b-a4b-it</code> 12/12 (two models take ~38 GB resident).</td>
+                </tr>
+                <tr>
+                  <th scope="row">64 GB (Mac Studio, 2&times;32 GB GPU)</th>
+                  <td>Dense heavy + MoE fast, both resident</td>
+                  <td><code>omh model-chains preset local-only --local-model gemma4:31b --fast-model qwen4:35b-a3b</code></td>
+                  <td><code>gemma-4-31b-it</code> 12/12, <code>qwen4-35b-a3b</code> 9/9 at <code>low</code>.</td>
+                </tr>
+                <tr>
+                  <th scope="row">96&ndash;128 GB (Mac Studio / workstation)</th>
+                  <td><code>gpt-oss-120b</code> heavy, <code>qwen4-35b-a3b</code> fast</td>
+                  <td><code>omh model-chains preset local-only --local-model gpt-oss:120b --fast-model qwen4:35b-a3b</code></td>
+                  <td><code>gpt-oss-120b</code> 11/12 with calibration + middleware (keep <code>local_middleware=on</code>).</td>
+                </tr>
+                <tr>
+                  <th scope="row">Multi-GPU / hosted open-weight</th>
+                  <td>Server-scale open-weight fanout</td>
+                  <td><code>omh model-chains preset local-only --local-model minimax-m3.1-flash --fast-model glm-5.3-flash</code></td>
+                  <td><code>minimax-m3.1-flash</code> 9/9 (fastest median), <code>glm-5.3-flash</code> 11/12 at 49.7K median tokens.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="boundary-note">
+            Memory figures are approximate 4-bit weight sizes plus a 32K context,
+            not hardware benchmarks; leave headroom for the OS and other apps.
+          </p>
+        </section>
+
+        <section class="docs-section" id="measured">
+          <p class="eyebrow">Measured local model tiers</p>
+          <h2>348 live runs across 12 open-weight models.</h2>
+          <p>
+            Measured on 2026-12-14 against Nous Portal endpoints using OMH's
+            pinned <code>benchmarks/live-model-tools/v1</code> (348 runs) and
+            <code>benchmarks/product-ab/v1</code> (30 runs, 5
+            <code>linked_issue</code> PRs). Quantized local GGUF/MLX builds
+            may differ from hosted BF16/FP8 weights.
+          </p>
+          <div class="model-chain-table-scroll" role="region" aria-label="Measured local model benchmark results" tabindex="0">
+            <table class="model-chain-table">
+              <caption>Tier 1 (24&ndash;32 GB consumer), Tier 2 (64&ndash;128 GB workstation), and Tier 3 (open-weight fanout)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Tier</th>
+                  <th scope="col">Model</th>
+                  <th scope="col">Active / Total</th>
+                  <th scope="col">Measured result</th>
+                  <th scope="col">Recommended OMH role</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Tier 1</td>
+                  <th scope="row"><code>qwen4-35b-a3b</code></th>
+                  <td>3B / 35B MoE</td>
+                  <td>17/18 (94.4%) baseline &rarr; <strong>18/18 (100%)</strong> with calibration (&minus;14% tokens); 9/9 at <code>low</code> (&minus;24% wall clock)</td>
+                  <td>Primary local daily driver (<code>low</code> routine, <code>high</code> complex)</td>
+                </tr>
+                <tr>
+                  <td>Tier 1</td>
+                  <th scope="row"><code>gemma-4-31b-it</code></th>
+                  <td>31B Dense</td>
+                  <td>8/12 baseline &rarr; <strong>12/12 (100%)</strong> with <code>gemma4</code> profile + calibration (&minus;26% tokens, &minus;27% cost)</td>
+                  <td>Primary dense local model for 24&ndash;32 GB memory</td>
+                </tr>
+                <tr>
+                  <td>Tier 1</td>
+                  <th scope="row"><code>gemma-4-26b-a4b-it</code></th>
+                  <td>4B / 26B MoE</td>
+                  <td>7/12 baseline &rarr; <strong>12/12 (100%)</strong> with calibration (&minus;26% cost); <code>omh-lsp</code> cut <code>lsp-ab</code> cost &minus;41% and wall clock &minus;41%</td>
+                  <td>Fast MoE local alternative with <code>lsp_tools: true</code></td>
+                </tr>
+                <tr>
+                  <td>Tier 1</td>
+                  <th scope="row"><code>gpt-oss-20b</code></th>
+                  <td>3.6B / 21B MoE</td>
+                  <td>3/6 baseline &rarr; <strong>10/12 (83%)</strong> with <code>local_middleware</code> + calibration (&minus;57% tokens, &minus;68% wall clock)</td>
+                  <td>Lightweight 16 GB Harmony option (requires middleware)</td>
+                </tr>
+                <tr>
+                  <td>Tier 1</td>
+                  <th scope="row"><code>nemotron-3-nano-30b-a3b</code></th>
+                  <td>3B / 30B MoE</td>
+                  <td>6/9 baseline, 25.8s median wall clock</td>
+                  <td>Fast non-effort local search/edit lane</td>
+                </tr>
+                <tr>
+                  <td>Tier 2</td>
+                  <th scope="row"><code>gpt-oss-120b</code></th>
+                  <td>5.1B / 117B MoE</td>
+                  <td>4/6 baseline &rarr; <strong>11/12 (92%)</strong> with calibration + middleware (median tokens &minus;29%: 150K &rarr; 106K)</td>
+                  <td>Workstation Harmony coding lane</td>
+                </tr>
+                <tr>
+                  <td>Tier 2</td>
+                  <th scope="row"><code>nemotron-3-super-120b-a12b</code></th>
+                  <td>12B / 120B MoE</td>
+                  <td>7/9 baseline at <code>effort=medium</code> (clamped at <code>medium</code>)</td>
+                  <td>Fast workstation coding lane</td>
+                </tr>
+                <tr>
+                  <td>Tier 3</td>
+                  <th scope="row"><code>minimax-m3.1-flash</code></th>
+                  <td>23B / 428B MoE</td>
+                  <td><strong>9/9 (100%)</strong> baseline, 18.8&ndash;24.5s median (fastest); passed <code>PR-912</code> on <code>product-ab</code></td>
+                  <td>Fastest high-accuracy open-weight fanout worker</td>
+                </tr>
+                <tr>
+                  <td>Tier 3</td>
+                  <th scope="row"><code>glm-5.3-flash</code></th>
+                  <td>18B / 320B MoE</td>
+                  <td>8/12 (66.7%) baseline &rarr; <strong>11/12 (91.7%)</strong> with calibration (<code>invalid_final_json</code> 3 &rarr; 0, 49.7K median tokens)</td>
+                  <td>Ultra-lean token budget fanout lane</td>
+                </tr>
+                <tr>
+                  <td>Tier 3</td>
+                  <th scope="row"><code>deepseek-v4.1-flash</code></th>
+                  <td>MoE</td>
+                  <td>8/9 baseline (6/6 control and candidate in 2026-12-15 A/B)</td>
+                  <td>Low-cost general open-weight coding lane</td>
+                </tr>
+                <tr>
+                  <td>Tier 3</td>
+                  <th scope="row"><code>xiaomi/mimo-v2.6-flash</code></th>
+                  <td>15B / 309B MoE</td>
+                  <td>8/9 baseline, 63.5K median tokens (6/6 in 2026-12-15 A/B)</td>
+                  <td>Low-token open-weight worker</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="docs-section" id="serving">
+          <p class="eyebrow">Serving recipes</p>
+          <h2>Verified vLLM, llama.cpp, and Ollama flags.</h2>
+          <p>
+            Wrong tool parsers or greedy sampling on thinking models cause most
+            local coding failures. Keep at least a 32K context window and match
+            the parser and sampling settings to each model family.
+          </p>
+          <div class="model-chain-table-scroll" role="region" aria-label="Verified local model serving flags" tabindex="0">
+            <table class="model-chain-table">
+              <caption>Verified tool/reasoning parsers and sampling rules</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Family / Model</th>
+                  <th scope="col">Min ctx</th>
+                  <th scope="col">vLLM tool / reasoning parser</th>
+                  <th scope="col">Effort ladder</th>
+                  <th scope="col">Key sampling rule</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>qwen4-35b-a3b</code></th>
+                  <td>32K+</td>
+                  <td><code>qwen4</code> / <code>qwen4</code></td>
+                  <td><code>off</code>, <code>low</code>, <code>high</code>, <code>xhigh</code></td>
+                  <td>Never use greedy <code>temp=0</code> in thinking mode (<code>temp=0.6, top_p=0.95, top_k=20</code>)</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>gemma-4-26b/31b-it</code></th>
+                  <td>32K+</td>
+                  <td><code>gemma4</code> / <code>gemma4</code></td>
+                  <td><code>low</code>, <code>medium</code>, <code>high</code></td>
+                  <td>Keep thinking enabled (<code>gemma4</code> profile); stripping it broke <code>E-SCALE</code> (2/2 &rarr; 0/2)</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>gpt-oss-20b/120b</code></th>
+                  <td>32K+</td>
+                  <td><code>openai</code> / <code>openai_gptoss</code></td>
+                  <td><code>low</code>, <code>medium</code>, <code>high</code></td>
+                  <td>Keep <code>local_middleware=on</code> to unpack leaked <code>{"calls": [...]}</code></td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>nemotron-3-super</code></th>
+                  <td>32K+</td>
+                  <td><code>hermes</code> / <code>deepseek_r1</code></td>
+                  <td><code>none</code>, <code>low</code>, <code>medium</code></td>
+                  <td>Clamp <code>high</code> &rarr; <code>medium</code></td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>minimax-m3.1-flash</code></th>
+                  <td>32K+</td>
+                  <td><code>minimax_m2</code> / <code>deepseek_r1</code></td>
+                  <td><code>low</code>..<code>max</code></td>
+                  <td>Interleaved thinking (<code>temp=1.0, top_p=0.95</code>)</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>glm-5.3-flash</code></th>
+                  <td>32K+</td>
+                  <td><code>glm45</code> / <code>glm45</code></td>
+                  <td><code>low</code>, <code>high</code>, <code>max</code></td>
+                  <td>Preserve thinking (<code>clear_thinking: false</code>)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Optional semantic LSP tools can further reduce exploration cost on
+            local models: set <code>plugins.entries.omh.settings.lsp_tools: true</code>
+            in your Hermes profile <code>config.yaml</code>.
+          </p>
+        </section>
+
+        <section class="docs-section" id="boundary">
+          <p class="eyebrow">Claim boundary &amp; sources</p>
+          <h2>Measured on pinned corpora, not universal rankings.</h2>
+          <p class="claim-boundary">
+            All pass rates, token deltas, and wall-clock changes above describe
+            OMH's pinned corpora and endpoints on the stated measurement dates
+            only. Local quantized builds, server flags, and different tasks can
+            behave differently. <code>omh local-setup</code> probes loopback
+            endpoints only and never calls remote APIs or patches Hermes core.
+          </p>
+          <div class="reference-grid">
+            <a class="reference-link" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/LOCAL-MODELS.md"><span>Full guide</span><h3>docs/LOCAL-MODELS.md</h3><p>Complete middleware details, serving recipes, and measurement notes in the repository.</p></a>
+            <a class="reference-link" href="https://github.com/rlaope/oh-my-hermes/blob/main/MODEL_OPTI.md"><span>Calibration map</span><h3>MODEL_OPTI.md</h3><p>Per-family prompt calibration notes and benchmark methodology.</p></a>
+            <a class="reference-link" href="/docs/model-routing/"><span>Model routing</span><h3>Category chains and fallbacks</h3><p>Edit shipped category order, missing-model behavior, and ownership boundaries.</p></a>
+            <a class="reference-link" href="/faq/#local-models"><span>FAQ</span><h3>Local model questions</h3><p>Quick answers on running models locally with Hermes Agent.</p></a>
+          </div>
+        </section>
+      </article>
+    </main>
+
+    <footer class="footer"><span>OMH local model presets configure routing and middleware; Hermes runs the model calls.</span><span><a href="/docs/">Back to docs</a></span></footer>
+  </body>
+</html>
