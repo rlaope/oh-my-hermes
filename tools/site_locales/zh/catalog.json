@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "zh",
-  "source_commit": "27cde66e52c16daa700d7144ef8714b6ec304f06",
+  "source_commit": "6af778e59be2504908fdf6793e88d31bb5b187a6",
   "common": {
     "home_label": "首页",
     "docs_label": "文档",
@@ -74,7 +74,7 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "f57300828cfa49a43c7e3ed5eb779db18b1924f5abbd3434112b39ac0b41924f",
+        "site/index.html": "192b7c0aff6ab34967e9a8d937b1a43fd1ecd898b1fd538043abe4d760adfb99",
         "site/i18n.js": "62b58c5a113bfa62cd7ade6cbac225c8f5714cd47ad1b3523c222dd73384c47c"
       },
       "metadata": {
@@ -821,9 +821,9 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "711131e329dbc5135ee1706bfc5753495dcb4c38a7d3e2a878a703f66dab9848",
+        "site/guide/index.html": "50d604a5317bf9170c5f873b107929aa8e0fb3613c451752b6c972f1c4af81c6",
         "site/i18n.js": "62b58c5a113bfa62cd7ade6cbac225c8f5714cd47ad1b3523c222dd73384c47c",
-        "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
+        "site/guide/guide-i18n.js": "0b98dcba7e78f55a139e0d1428dfd5bcbd0316676c780b81dbc13b66acfd52be"
       },
       "metadata": {
         "title": "Oh My Hermes 入门指南：安装、模型路由与工作流",
@@ -885,7 +885,7 @@
         {
           "selector": ".rail",
           "expect": {
-            "text": "01What it does 02Install 03Categories 04plan · dag-ulw 05Always current 06omh TUI 07omher desktop 08More"
+            "text": "01What it does 02Install 03Categories 04plan · dag-ulw 05Always current 06omh TUI 07omher desktop 08omh-mobile 09More"
           },
           "attrs": {
             "aria-label": "页面章节"
