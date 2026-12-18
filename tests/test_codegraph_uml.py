@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from _cli_harness import run_cli
 from omh.codegraph import build_codegraph, build_uml_model, render_plan, render_plantuml
-from omh.codegraph.uml import OTHER_UNIT_ID, render_uml_text
+from omh.codegraph.uml import OTHER_UNIT_ID, _aliases_for, render_uml_text
 
 
 def _write(path: Path, content: str) -> None:
@@ -203,6 +203,29 @@ class UmlModelTests(unittest.TestCase):
         model = build_uml_model(graph)
         aliases = [node["alias"] for node in model["nodes"]]
         self.assertEqual(len(aliases), len(set(aliases)))
+
+    def test_secondary_alias_collisions_are_deduplicated(self) -> None:
+        for unit_ids in (
+            ["src/a-b", "src/a_b", "src/a_b_2"],
+            ["src/a_b_2", "src/a-b", "src/a_b"],
+        ):
+            aliases = _aliases_for(unit_ids)
+            self.assertEqual(len(aliases), len(unit_ids))
+            self.assertEqual(len(set(aliases.values())), len(unit_ids))
+
+        graph = {
+            "files": [
+                {"path": "src/a-b/mod.py", "imports": [], "defines": [], "entrypoint_tags": []},
+                {"path": "src/a_b/mod.py", "imports": [], "defines": [], "entrypoint_tags": []},
+                {"path": "src/a_b_2/mod.py", "imports": [], "defines": [], "entrypoint_tags": []},
+            ],
+            "symbols": [],
+            "edges": [],
+        }
+        model = build_uml_model(graph)
+        aliases = [node["alias"] for node in model["nodes"]]
+        self.assertEqual(len(aliases), 3)
+        self.assertEqual(len(set(aliases)), 3)
 
     def test_invalid_options_raise_value_error(self) -> None:
         graph = {"files": [], "symbols": [], "edges": []}
