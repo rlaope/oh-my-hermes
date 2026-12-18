@@ -1972,6 +1972,22 @@ def _delegated_status_summary(
         if review_status["status"] in {"failed", "blocked"}:
             return f"The {executor_target} executor is observed as {execution_status}, but review is {review_status['status']}."
         return f"The {executor_target} executor is observed as {execution_status}, but review evidence is still required."
+    # A recorded success with no usable identity differs from a pre-receipt run.
+    for label, gate, success in (
+        ("Review", review_status, "passed"),
+        ("CI", ci_status, "passed"),
+        ("Merge", merge_status, "merged"),
+    ):
+        if not gate["satisfied"]:
+            break
+        receipt = gate["receipt"]
+        if gate["status"] == success and receipt["receipt_count"] and not receipt["observed"]:
+            warning = f"{label} success is unconfirmed because the latest receipt has no valid ID."
+            if ci_status["status"] in {"failed", "blocked"}:
+                return f"{warning} CI is {ci_status['status']}."
+            if ci_status["satisfied"] and merge_status["status"] == "blocked":
+                return f"{warning} The merge is blocked.{cited}"
+            return f"{warning}{cited}"
     if not ci_status["satisfied"]:
         if ci_status["status"] in {"failed", "blocked"}:
             return f"The {executor_target} executor is reviewed, but CI is {ci_status['status']}."

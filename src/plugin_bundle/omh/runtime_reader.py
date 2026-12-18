@@ -955,7 +955,8 @@ def _receipt_backed_effect_kinds(receipts: list[dict[str, Any]], run_id: str) ->
         for kind, receipt in latest.items()
         if str(receipt.get("observed_result", "")) == "succeeded"
         and str(receipt.get("acting_surface", ""))
-        and str(receipt.get("receipt_id", ""))
+        and isinstance(receipt_id := receipt.get("receipt_id"), str)
+        and receipt_id.strip()
     }
 
 
