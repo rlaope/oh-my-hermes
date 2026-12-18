@@ -550,6 +550,42 @@ class DefineTests(unittest.TestCase):
                 self.assertEqual(old.read_bytes(), saved)
                 self.assertEqual(report.read_text(), "keep")
 
+    def test_define_rechecks_the_retention_victim_and_keeps_cleanup_locked(self) -> None:
+        for change in ("unreadable", "run", "session_id", "name", "unchanged"):
+            with self.subTest(change=change), homes() as home:
+                slots_table(home)
+                call(action="define", run="old", nodes=[node("api")])
+                call(action="cancel", run="old")
+                old = dag_run.record_path(home.omh, PARENT, "old")
+                report = handoff(home, "old", "api", "keep")
+                replacement = json.loads(old.read_bytes())
+                if change in ("run", "session_id", "name"):
+                    replacement[change] = "other"
+                incoming = b"{" if change == "unreadable" else json.dumps(replacement).encode()
+                locked = dag_run.locked
+
+                @contextmanager
+                def interleave(path):
+                    if path == old and change != "unchanged":
+                        with locked(path):
+                            old.write_bytes(incoming)
+                    with locked(path) as mechanism:
+                        yield mechanism
+                        if path == old and change == "unchanged":
+                            self.assertFalse(old.exists())
+                            self.assertFalse(report.parent.exists())
+
+                with patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1), patch.object(dag_run, "locked", interleave):
+                    result = call(action="define", run="new", nodes=[node("api")])
+                if change == "unchanged":
+                    self.assertEqual(result["status"], "ok", result)
+                    self.assertFalse(old.exists())
+                else:
+                    self.assertEqual(result["status"], "refused", result)
+                    self.assertEqual(result["reason"], "too_many_runs" if change == "name" else "dag_store_unreadable")
+                    self.assertEqual(old.read_bytes(), incoming)
+                    self.assertEqual(report.read_text(), "keep")
+
     def test_define_preserves_a_record_restored_during_make_room(self) -> None:
         with homes() as home:
             slots_table(home)
@@ -1917,6 +1953,33 @@ class ExtendTests(unittest.TestCase):
         call(action="settle", run="feat", node="api", outcome="accepted")
         handoff(home, "feat", "verify")
         return call(action="settle", run="feat", node="verify", outcome="accepted")
+
+    def test_define_preserves_a_finished_run_extended_before_the_retention_lock(self) -> None:
+        with homes() as home:
+            self.assertEqual(self._done(home)["state"], "done")
+            victim = dag_run.record_path(home.omh, PARENT, "feat")
+            report = dag_run.handoff_path(home.omh, PARENT, "feat", "api")
+            locked = dag_run.locked
+            saved = []
+
+            @contextmanager
+            def extend_before_lock(path):
+                if path == victim:
+                    with patch.object(dag_run, "locked", locked):
+                        extended = call(action="extend", run="feat", nodes=[node("csv", depends_on=("api",))])
+                    self.assertEqual(extended["status"], "ok", extended)
+                    saved.append(path.read_bytes())
+                with locked(path) as mechanism:
+                    yield mechanism
+
+            with patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1), patch.object(dag_run, "locked", extend_before_lock):
+                result = call(action="define", run="new", nodes=[node("api")])
+            self.assertEqual(len(saved), 1)
+            self.assertTrue(victim.exists())
+            self.assertEqual(victim.read_bytes(), saved[0])
+            self.assertEqual(report.read_text(), "done")
+            self.assertEqual(result["reason"], "too_many_runs", result)
+            self.assertFalse(dag_run.record_path(home.omh, PARENT, "new").exists())
 
     def test_extend_takes_a_read_only_node_and_refuses_one_with_a_scope(self) -> None:
         with homes() as home:

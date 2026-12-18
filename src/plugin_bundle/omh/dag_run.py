@@ -601,22 +601,29 @@ def make_room(omh_home: Path, session_id: str, children: Sequence[Mapping[str, A
     """Drop one session's oldest finished runs until a new run fits under `MAX_RUNS_PER_SESSION`.
 
     A finished run is done, cancelled or out of repair cycles; its record and
-    its handoff folder go together. False when the session is full of runs
-    that can still move, which a new run must not push out.
+    its handoff folder go together. Return False if too few finished runs
+    remain unchanged by the time we lock them.
     """
     runs = session_runs(omh_home, session_id)  # newest first
-    while len(runs) >= MAX_RUNS_PER_SESSION:
-        finished = [item for item in runs if run_state(item[0], derive(item[0], children, now)) in FINISHED_STATES]
-        if not finished:
-            return False
-        _record, path = finished[-1]
+    needed = len(runs) - MAX_RUNS_PER_SESSION + 1
+    # Visit each candidate at most once. An extend can reopen it while we wait for its lock.
+    for record, path in reversed(runs):
+        if needed <= 0:
+            break
+        if run_state(record, derive(record, children, now)) not in FINISHED_STATES:
+            continue
         with locked(path):
-            path.unlink(missing_ok=True)
-        folder = path.with_suffix("")
-        if folder.is_dir() and not folder.is_symlink():
-            shutil.rmtree(folder)
-        runs = [item for item in runs if item[1] != path]
-    return True
+            current = read_run(path)
+            if current is None or current["run"] != path.stem or current.get("session_id") != session_id:
+                raise DagRefusal("dag_store_unreadable", "OMH could not verify the stored run. Check it before retrying.")
+            if current != record:
+                continue
+            path.unlink()
+            folder = path.with_suffix("")
+            if folder.is_dir() and not folder.is_symlink():
+                shutil.rmtree(folder)
+            needed -= 1
+    return needed <= 0
 
 
 # ── validation ───────────────────────────────────────────────────────────
