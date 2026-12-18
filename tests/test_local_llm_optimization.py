@@ -24,6 +24,7 @@ load_local_package()
 
 from omh.coding.model_routing import model_family  # noqa: E402
 from omh.commands.model_chains import build_local_preset_overrides  # noqa: E402
+from omh.install.plugin_pack import _manifest_list  # noqa: E402
 from omh.maintenance.doctor import run_doctor  # noqa: E402
 from omh.paths import OmhPaths  # noqa: E402
 from omh.plugin_bundle.omh import (  # noqa: E402
@@ -268,6 +269,9 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
             (self.home / "config.yaml").write_text("model:\n  provider: anthropic\n", encoding="utf-8")
             register(real_ctx)
             register(_CollectorCtx())
+            # Hermes validates these declarations against the kinds actually registered.
+            manifest = Path(__file__).resolve().parents[1] / "src" / "plugin_bundle" / "omh" / "plugin.yaml"
+            self.assertCountEqual(_manifest_list(manifest, "provides_middleware"), manager._middleware.keys())
             # Middleware registered exactly once per kind across dual load.
             self.assertEqual(len(manager._middleware.get("llm_request", [])), 1)
             self.assertEqual(len(manager._middleware.get("llm_execution", [])), 1)

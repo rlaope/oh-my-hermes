@@ -79,7 +79,7 @@ says nothing.
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 import hashlib
 import sqlite3
@@ -319,6 +319,63 @@ def open_run_line(
         return ""
 
 
+def _eligible_parent_open(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Open parent-lane verification nodes on a fast run that hold no delegated child worker."""
+    nodes_by_id = {str(node["id"]): node for node in record["nodes"]}
+    eligible: list[str] = []
+    for node_id in dag_run.parent_lane_open(record):
+        node = nodes_by_id.get(node_id)
+        row = derived.get(node_id)
+        if (
+            node is None
+            or row is None
+            or row.get("state") != "handed_out"
+            or row.get("child") is not None
+            or not dag_run.is_verification(node)
+            or node.get("owner")
+            or node.get("local")
+            or node.get("identity")
+        ):
+            continue
+        eligible.append(node_id)
+    return eligible
+
+
+def _eligible_parent_ready(
+    record: Mapping[str, Any], node_ids: Sequence[str], omh_home: Path, hermes_home: Path,
+) -> bool:
+    """True when every ready node is an eligible fast parent-only verification and no other run holds the parent lane."""
+    if not node_ids:
+        return False
+    parent_set = set(dag_run.parent_nodes(record))
+    if not set(node_ids) <= parent_set:
+        return False
+    nodes_by_id = {str(node["id"]): node for node in record["nodes"]}
+    for node_id in node_ids:
+        node = nodes_by_id.get(node_id)
+        if (
+            node is None
+            or not dag_run.is_verification(node)
+            or node.get("owner")
+            or node.get("local")
+            or node.get("identity")
+        ):
+            return False
+    return not dag_tool._parent_lane_elsewhere(record, omh_home, hermes_home)
+
+
+def _parent_verify_followup_text(run: str, nodes: Sequence[str]) -> str:
+    """Fixed, leak-free follow-up prompt for an eligible fast parent-only verification node."""
+    shown = ", ".join(nodes[:MAX_NODES_NAMED])
+    more = f" +{len(nodes) - MAX_NODES_NAMED}" if len(nodes) > MAX_NODES_NAMED else ""
+    named = f"node {shown}" if len(nodes) == 1 else f"nodes {shown}{more}"
+    return (
+        f"[OMH dag] Run {run}: parent verification {named} is still open with no child running. "
+        f"Recheck omh_dag action=status run={run} and omh_dag action=ready run={run}, run the verification yourself, "
+        "write its handoff, and settle it from observed evidence; do not auto-accept or launch a worker."
+    )
+
+
 def dag_followup(
     *, session_id: str, omh_home: str, hermes_home: str, run: str, expected_path: Path | None = None,
 ) -> tuple[str, str, str] | None:
@@ -348,8 +405,12 @@ def dag_followup(
         now = time.time()
         children = dag_tool._children(home, segments, hermes)
         derived = dag_tool.derive_for_dispatch(record, children, now, home)
+        parent_open = _eligible_parent_open(record, derived)
+        parent_open_set = set(parent_open)
         if dag_run.stopped_nodes(record, derived) or any(
-            row["state"] in ("running", "handed_out", "parked") for row in derived.values()
+            row["state"] in ("running", "parked")
+            or (row["state"] == "handed_out" and node_id not in parent_open_set)
+            for node_id, row in derived.items()
         ):
             return None
         limits, _ = dag_tool.dag_limits(hermes)
@@ -371,17 +432,30 @@ def dag_followup(
                     "action=extend for the missing verification within the remaining budget.")
         else:
             wake = wake_needed(record, derived, now, limits=limits)
-            if not wake or wake[0] not in ("needs_repair", "returned", "ready_idle"):
+            if wake and wake[0] in ("needs_repair", "returned"):
+                reason, nodes = wake
+                if reason == "needs_repair" and len(record["nodes"]) >= dag_run.MAX_NODES:
+                    return None
+                text = open_run_text(reason, run, nodes, dag_run.age_text(limits.stuck_after_s))
+            elif parent_open:
+                text = _parent_verify_followup_text(run, parent_open)
+            elif wake and wake[0] == "ready_idle":
+                reason, nodes = wake
+                parent_set = set(dag_run.parent_nodes(record))
+                if nodes and set(nodes) <= parent_set:
+                    if not _eligible_parent_ready(record, nodes, home, hermes):
+                        return None
+                    text = _parent_verify_followup_text(run, nodes)
+                else:
+                    if (
+                        dag_tool.free_slots(hermes)["free"] <= 0
+                        or dag_tool.worktree_isolation_on(hermes)
+                        or any(node.get("owner") or node.get("local") for node in record["nodes"] if node["id"] in nodes)
+                    ):
+                        return None
+                    text = open_run_text(reason, run, nodes, dag_run.age_text(limits.stuck_after_s))
+            else:
                 return None
-            reason, nodes = wake
-            if reason == "needs_repair" and len(record["nodes"]) >= dag_run.MAX_NODES:
-                return None
-            if reason == "ready_idle" and (
-                dag_tool.free_slots(hermes)["free"] <= 0 or dag_tool.worktree_isolation_on(hermes)
-                or any(node.get("owner") or node.get("local") for node in record["nodes"] if node["id"] in nodes)
-            ):
-                return None
-            text = open_run_text(reason, run, nodes, dag_run.age_text(limits.stuck_after_s))
         # Only fixed instructions and validated identifiers enter the prompt. Never copy the goal or a failure.
         text = f"{text} Stay within existing scope and approvals. Stop for any required decision."
         token = hashlib.sha256(repr((record["session_id"], run, record["updated_at"], text)).encode()).hexdigest()
