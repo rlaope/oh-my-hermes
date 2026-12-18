@@ -2445,8 +2445,10 @@ def export_commands(owner: str, units: list[dict[str, Any]], fanout_id: str, uni
     if len(units) == 1:
         unit = units[0]
         scope = " ".join(f"--file-scope {shlex.quote(path)}" for path in unit["file_scope"])
+        category = unit.get("category")
+        category_arg = f"--category {shlex.quote(category)} " if isinstance(category, str) and category.strip() else ""
         return [f"omh coding run --owner {owner} --unit-id {shlex.quote(unit['unit_id'])} {scope} "
-                f"--goal-file {shlex.quote(str(goal_file))} --repo-root ."]
+                f"{category_arg}--goal-file {shlex.quote(str(goal_file))} --repo-root ."]
     return [
         f'omh coding fanout prepare --goal "$(cat {goal_file})" --units {units_file} --record',
         f"omh coding fanout dispatch {fanout_id} --goal-file {goal_file} --repo-root .",

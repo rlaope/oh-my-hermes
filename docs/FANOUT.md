@@ -838,7 +838,9 @@ of review.
   dispatch), and restore a built-in chain with
   `omh coding category-maestro clear <profile> <category>`. `omh coding run
   --category <category>` routes one run through the same table; an explicit
-  `--model` still wins (requested > chain head). Catalogless profiles are
+  `--model` still wins (requested > chain head). A dag-ulw export passes the
+  node's category via `--category` for a single node or the `category` field
+  in the units file for a larger batch. Catalogless profiles are
   deliberately not configurable here — the local-inventory catalog remains
   their single override source, so "which basis resolved this route" always
   has one answer.
