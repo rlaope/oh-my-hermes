@@ -59,6 +59,21 @@ category used to hide:
 | `fail_open` | A timed-out callback is skipped and the agent continues. A `pre_verify` gate is bounded and fail-open, so a hung gate lets the turn finish. |
 | `not_applicable` | The hook is outside the host's timeout allowlist, so no host timeout applies. Naming a fail mode here would invent one. |
 
+## Diagnosing a slow tool call
+
+A saved working directory can point at an offline drive or network share.
+OMH limits how long the optional workspace snapshot can delay a tool call
+([consistency check](CAPABILITY_IMPACT.md)). It leaves Hermes' hook timeout
+and its safety decisions unchanged.
+
+If a call still stalls, inspect the gateway log for a warning from
+`omh.tool_hooks` containing `slow pre_tool_call`. After a callback returns
+from a stage taking at least one second, OMH reports its slowest stage and
+elapsed milliseconds, at most once per stage per minute. For example,
+`profile_binding` covers profile resolution and `tool_burst` covers the
+usage record. A warning carries no command, path, tool argument or session
+identifier. A callback that never returns cannot emit this timing summary.
+
 ## Reading the result
 
 The `declared_hooks` block carries `declaration_status` (`absent`, `declared`,
