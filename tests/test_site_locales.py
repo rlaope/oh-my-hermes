@@ -416,7 +416,7 @@ class BuildFixtureTests(unittest.TestCase):
             file = self.site / path.strip('/') / 'index.html'
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(source, encoding='utf-8')
-        self.english_paths = list(self.mod.PATHS) + ['/english-only/'] + [f'/extra-{i}/' for i in range(25)]
+        self.english_paths = list(self.mod.PATHS) + ['/english-only/'] + [f'/extra-{i}/' for i in range(26)]
         for path in self.english_paths[10:]:
             file = self.site / path.strip('/') / 'index.html'
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -497,7 +497,7 @@ class BuildFixtureTests(unittest.TestCase):
         output = self.mod.render_all(self.root, self.site)
         self.assertEqual(len([f for f in output if f.endswith('index.html')]), 46)
         self.mod.write_outputs(self.site, output)
-        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 72)
+        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 73)
         self.assertEqual(output, self.mod.render_all(self.root, self.site))
         import render_site_geo as geo
         geo.build(self.site, root=self.root)

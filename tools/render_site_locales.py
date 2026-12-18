@@ -1305,7 +1305,7 @@ def render_sitemap(root, source, catalogs):
     tree = ET.fromstring(source)
     paths = sitemap_paths(source)
     baseline = [p for p in paths if not any(p.startswith('/' + l + '/') for l in TRANSLATIONS)]
-    require(len(baseline) == 36 and set(PATHS) <= set(baseline), 'expected existing 36 English URLs')
+    require(len(baseline) == 37 and set(PATHS) <= set(baseline), 'expected existing 37 English URLs')
     expected = set(baseline) | {localized_path(l, p) for l in TRANSLATIONS for p in paths_for(l)}
     require(set(paths) <= expected, 'unexpected sitemap locale path')
     nodes = {n.findtext('{' + SM + '}loc')[len(ORIGIN):]: n for n in tree}
@@ -1462,7 +1462,7 @@ def verify_outputs(site, output):
     paths = sitemap_paths(output['sitemap.xml'])
     expected_locales = {localized_path(l, p) for l in TRANSLATIONS for p in paths_for(l)}
     actual_locales = {p for p in paths if p.split('/')[1] in TRANSLATIONS}
-    require(len(paths) == 36 + len(expected_locales) and actual_locales == expected_locales, 'unexpected locale sitemap URLs')
+    require(len(paths) == 37 + len(expected_locales) and actual_locales == expected_locales, 'unexpected locale sitemap URLs')
     require(not any('graph-engineering' in p for p in paths), 'unsupported alias URL')
     xml = ET.fromstring(output['sitemap.xml'])
     for node in xml:
