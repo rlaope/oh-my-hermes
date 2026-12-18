@@ -24,8 +24,8 @@ flip a row to validated on documentation alone, and let an installed CLI
 refuse a write by its own policy rather than retrying in a looser permission
 mode to make a lane green.
 
-Sources were read on 2026-11-22; `source_url` records the page that documents
-the flags below, so a later reader can re-check a flag without guessing.
+Sources were read on 2026-11-22 except for `agy` (2026-12-18). Each row's
+`source_url` records the page that documents its flags.
 """
 
 from __future__ import annotations
@@ -138,6 +138,17 @@ PRESETS: Final[Mapping[str, Preset]] = MappingProxyType(
             1,
             ("-m", "{model}"),
             "https://geminicli.com/docs/cli/cli-reference/",
+        ),
+        # `-p` takes the prompt as its value. Headless agy soft-denies an
+        # action it cannot get approval for, but the run still exits 0.
+        "agy": _preset(
+            "agy",
+            "Antigravity CLI",
+            ("agy", "-p", "{prompt}"),
+            1,
+            ("--model", "{model}"),
+            "https://antigravity.google/docs/cli/headless/",
+            effort=("--effort", "{effort}"),
         ),
         # Qwen Code's non-interactive mode mirrors Gemini's; the approval value
         # is spelled `auto-edit` here (hyphen), unlike Gemini's `auto_edit`.
