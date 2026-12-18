@@ -225,10 +225,16 @@ Verify, repair, extend, verify. The verification node runs the real command. Whe
   accepted nodes or on each other. Once the latest repair group is all accepted, a failed producer counts
   as done, and a failed verification node is offered again: only its own accepted re-run says the goal
   holds. A node with no role guessed as verify (`role_guess`) is offered again too.
-- a node gets at most two repair cycles. The last is a re-plan: the engine briefs those nodes with
-  the earlier failure reasons and asks for an approach that differs in kind, not the same retry,
-  unless the failures were infrastructure. After that the run state is `stopped`: report what is
-  still open, and do not repair again.
+- Each failed node gets two repair cycles by default. Only if the person explicitly requests a different
+  limit, set `max_repair_cycles` (2–10) at define. The same limit applies to each root across restarts.
+- From cycle two, re-plan using the earlier failures. Describe the changed approach in `strategy` and
+  change the actual work. Renaming nodes buys no retry. An infrastructure interruption can justify a retry.
+  Read `stall` for unresolved criteria, producer dependencies and remaining cycles.
+- Exhausted nodes stay failed. On a `stopped` run, only when `continuation.available` is true may the
+  parent explicitly call `omh_dag action=extend` once for previously unattempted independent work.
+  Availability alone dispatches nothing. Keep the same authority, write scopes and spending limits.
+  Never reopen a failed check or clear its verdict. Report what is still open and any `continuation.reason`
+  that prevents further work.
 - In a one-shot session, repair and extend are refused as `oneshot_budget_exceeded` when they would need
   more children than the remaining one-shot budget; the record is not changed by a refused call.
 
@@ -249,7 +255,7 @@ Check each node against its SCOPE and the goal criteria too. When work is missin
   the same run, with its own verification node. New nodes may depend on the run's accepted nodes and on
   each other; the whole run passes the same refusals as define (cycles, unknown or self edges, a write
   scope shared with any node of the run without an edge, 48 nodes in all).
-- a run gets at most two extend rounds (`extend_rounds_left`). After that, report what is still open.
+- A `done` run gets at most two extend rounds (`extend_rounds_left`). After that, report what is still open.
 
 To stop early, `omh_dag action=cancel`; the reply names every child still running (node, subagent id,
 how long open) under `still_running`, and they finish on their own unless you stop each with

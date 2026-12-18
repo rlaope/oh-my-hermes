@@ -1,4 +1,4 @@
-"""The last repair briefs a new approach; earlier cycles and verify re-runs stay unchanged."""
+"""Re-planning starts on the second repair. Verify re-runs stay unchanged."""
 
 from __future__ import annotations
 
@@ -16,7 +16,22 @@ from test_dag_tool import PROMPT, call, choose, handoff, node, slots_table  # no
 
 
 class DagReplanTests(unittest.TestCase):
-    def test_only_last_repair_carries_failure_evidence_and_new_approach_instruction(self) -> None:
+    def test_skill_distinguishes_repair_and_stopped_continuation(self) -> None:
+        from omh.skills.dag_ulw_skill import DEFINITION, run_loop_reference
+
+        loop = next(line for line in DEFINITION.quality_bar if line.startswith("Goal loop:"))
+        reference = " ".join(run_loop_reference().split())
+        for text in (loop, reference):
+            self.assertIn(f"`max_repair_cycles` ({dag_run.MAX_REPAIR_CYCLES}–{dag_run.MAX_REPAIR_CYCLES_LIMIT})", text)
+            self.assertIn("From cycle two, re-plan", text)
+            self.assertIn("`strategy`", text)
+            self.assertIn("`continuation.available`", text)
+        self.assertIn("only on explicit request", loop)
+        self.assertIn("once for previously unattempted independent work", reference)
+        self.assertIn("Availability alone dispatches nothing", reference)
+        self.assertIn("Exhausted nodes stay failed", reference)
+
+    def test_only_last_default_repair_carries_failure_evidence_and_new_approach_instruction(self) -> None:
         with homes() as home:
             slots_table(home)
             original = call(action="define", run="feat", nodes=[node("api")])
@@ -106,6 +121,37 @@ class DagReplanTests(unittest.TestCase):
             self.assertNotIn("old root reason", block)
             self.assertNotIn("failure-0:", block)
             self.assertLessEqual(len(block), 1200)
+
+    def test_long_strategy_fits_beside_six_provider_failures_in_an_extended_run(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            root = "a" * 32
+            ids = [f"fail-{i}-" + "z" * 25 for i in range(6)]
+            call(action="define", run="feat", nodes=[node(root)], max_repair_cycles=10)
+            call(action="settle", run="feat", node=root, outcome="failed", reason="old root reason")
+            call(action="repair", run="feat", node=root, nodes=[node(n) for n in ids])
+            for node_id in ids:
+                # A provider failure gets one retry. Only the second attempt belongs in the brief.
+                for _ in range(2):
+                    result = call(action="settle", run="feat", node=node_id, outcome="failed",
+                                  provider_error=True, reason="e" * dag_run.MAX_REASON_CHARS)
+                    self.assertEqual(result["status"], "ok", result)
+            strategy = "switch backend".ljust(dag_run.MAX_STRATEGY_CHARS, "s")
+            second = call(action="repair", run="feat", node=ids[0], nodes=[node("replacement")], strategy=strategy)
+            context = calls_by_node(second)["replacement"]["context"]
+            block = "Re-plan:" + context.split("Re-plan:", 1)[1].split("Handoff:", 1)[0]
+            self.assertLessEqual(len(block), 1200)
+            self.assertIn(f"repair cycle 2 of 10 for {root}", block)
+            self.assertNotIn("old root reason", block)
+            evidence = [line for line in block.splitlines() if line.startswith("failed ")]
+            self.assertEqual(len(evidence), 6)
+            for line, node_id in zip(evidence, ids, strict=True):
+                self.assertTrue(line.startswith(f"failed {node_id} attempt 2: "), line)
+                self.assertTrue(line.endswith(" (provider error)"), line)
+            note = next(line for line in block.splitlines() if line.startswith("Changed strategy: "))
+            self.assertIn("switch backend", note)
+            self.assertTrue(note.endswith("…"), note)
+            self.assertIn("retrying the same approach is right", block)
 
     def test_verification_root_still_reruns_after_last_repair_without_replan(self) -> None:
         with homes() as home:

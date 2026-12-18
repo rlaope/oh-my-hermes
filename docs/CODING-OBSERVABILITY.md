@@ -367,7 +367,8 @@ What it shows, and what it leaves as `?`:
     (the desktop cards under `Outside DAG`), never as a start node of the run.
     With no run drawn it is a plain lane. Nodes of an earlier repair group that were never
     accepted leave the drawing. Each node carries where it came from
-    (`dag_origin`: `define`, `repair:<root>`, `extend:<round>`), and a repair
+    (`dag_origin`: `define`, `repair:<root>`, `extend:<round>`, or
+    `extend:stopped:1` for a post-exhaustion continuation), and a repair
     node its repair cycle (`cycle`: 2 for the second repair of the same
     node), which the TUI's tree draws as `↻ repair 2`. Each node also
     carries its role (`role`: `build`, `baseline`, `verify` or `review`, as
@@ -505,6 +506,32 @@ escape codes around the same text, so it changes no character and no width.
 terminal's background; a printed command cannot ask the terminal for it as
 the TUI does, so with no name, in a pipe, with `NO_COLOR` and with `--json` it
 prints plain text. A chat post is always plain text.
+
+### Repair limits and independent follow-up work
+
+The parent can set `max_repair_cycles` on `omh_dag action=define` when the
+person requests a different limit. The default is two cycles per failed
+root. The allowed range is 2 through 10. From cycle two onward the brief
+includes prior failures. Describe a changed approach in `strategy` when
+repairing a stalled node. Renaming the same failed work does not count.
+
+The `stall` field in status identifies unresolved criteria, their producer
+dependencies and the repair cycles used and remaining. When a run stops,
+`continuation.available` describes whether the parent may submit one
+`extend` round for independent, previously unattempted work. Availability
+does not dispatch a child. The failed verifier and its evidence remain
+in the run. Completing the independent work cannot turn that failure
+into a verified result.
+
+An optional `plugins.entries.omh.settings.dag_max_spend_usd` in the
+Hermes profile limits further continuation work based on the recorded
+cost of the run's Hermes children. Leave it unset for no dollar check,
+or set it to zero to block continuation. If configured, a missing or
+partial child cost holds new work. A later wave checks again before
+handing out more work. Settlements already recorded stand. This check
+does not stop running children, estimate future charges or count the
+parent session and external coding owners. It cannot guarantee a total
+bill. Pauses, cancellation and one-shot child limits still apply.
 
 ## History
 

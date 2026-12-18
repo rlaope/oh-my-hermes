@@ -422,11 +422,15 @@ or Hermes reported the child failed; a failed or blocked node blocks only
 its dependents. Repair nodes stand in for a failed producer once all are
 accepted, and the nodes after it read the repair's handoff files; a failed
 verification node runs again instead, and only its own accepted re-run
-satisfies it; at most two repair cycles a node. When every node passed but
+satisfies it. Each failed root has two repair cycles by default. At define
+time the person can request a per-run cap of 2 to 10 cycles per root.
+Re-planning still starts at cycle two. When every node passed but
 the goal check finds work missing, `extend` adds a round of nodes to the
 same run (at most two rounds a run), under the same refusals as the first
-plan. Each node records where it came from: `define`, `repair:<root>` or
-`extend:<round>`. With a coding owner the person chose (the router's
+plan. After exhaustion the parent may explicitly add one round of new,
+independent work when `continuation.available` permits it. The failed root
+stays failed. Each node records its origin as `define`, `repair:<root>`,
+`extend:<round>` or `extend:stopped:1`. With a coding owner the person chose (the router's
 explicit-choice record, read exactly as the router reads it, and no older
 than a day: an external CLI spends the person's money and quota, so a stale
 choice starts nothing), the ready coding nodes go to that owner's fanout
