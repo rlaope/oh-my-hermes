@@ -165,10 +165,33 @@ class OwnerLaneRoutingTests(unittest.TestCase):
         self.assertEqual(single["fanout"]["commands"], [
             # write_scope is stored sorted, so the scopes come out in that order.
             f"omh coding run --owner codex --unit-id api --file-scope 'src/api test.py' --file-scope src/api.py "
-            f"--goal-file {shlex.quote(goal_file)} --repo-root ."])  # quoted: a Windows temp path has backslashes
+            f"--category quick --goal-file {shlex.quote(goal_file)} --repo-root ."])  # quoted: a Windows temp path has backslashes
         self.assertEqual([command.split()[:4] for command in pair["fanout"]["commands"]],
                          [["omh", "coding", "fanout", "prepare"], ["omh", "coding", "fanout", "dispatch"]])
         self.assertIn(pair["fanout"]["fanout_id"], pair["fanout"]["commands"][1])
+
+    def test_single_export_categories_are_accepted_by_the_fanout_freezer(self) -> None:
+        from omh.coding.model_routing import canonical_model_category
+
+        # Stored runs can still carry the old review alias. Whitespace around a valid category
+        # is trimmed at freeze time, but the command must pass the value as one argument.
+        for category in (*dag_run.CATEGORIES, *dag_run.MIXTURE_CATEGORY_ALIASES, " deep "):
+            with self.subTest(category=category):
+                unit = {"unit_id": "api", "file_scope": ["api.py"], "category": category}
+                command, = dag_tool.export_commands("claude-code", [unit], "batch", Path("units.json"), Path("goal"))
+                args = shlex.split(command)
+                self.assertIn("--category", args)
+                self.assertEqual(args[args.index("--category") + 1], category)
+                self.assertEqual(canonical_model_category(category),
+                                 dag_run.MIXTURE_CATEGORY_ALIASES.get(category, category.strip()))
+
+    def test_single_export_omits_an_absent_or_blank_category(self) -> None:
+        for fields in ({}, {"category": None}, {"category": ""}, {"category": "  "}):
+            with self.subTest(fields=fields):
+                unit = {"unit_id": "api", "file_scope": ["api.py"], **fields}
+                command, = dag_tool.export_commands("codex", [unit], "batch", Path("units.json"), Path("goal"))
+                self.assertEqual(command, "omh coding run --owner codex --unit-id api --file-scope api.py "
+                                          "--goal-file goal --repo-root .")
 
     def test_cross_owner_dependency_waits_but_same_owner_dependencies_share_batch(self) -> None:
         nodes = [owned("api", "codex", scope=("api.py",)),

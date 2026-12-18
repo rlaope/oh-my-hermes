@@ -518,10 +518,32 @@ repairing a stalled node. Renaming the same failed work does not count.
 The `stall` field in status identifies unresolved criteria, their producer
 dependencies and the repair cycles used and remaining. When a run stops,
 `continuation.available` describes whether the parent may submit one
-`extend` round for independent, previously unattempted work. Availability
+`extend` round for independent, previously unattempted work. An empty
+`calls` list can still leave the parent a next step. When a repair is
+possible, the response names a node with cycles left. After exhaustion,
+the parent checks for authorized gaps that need no failed node or prior
+write scope and submits them in the same turn. If nothing qualifies, it
+reports the unresolved outcomes and the reason. Availability alone
 does not dispatch a child. The failed verifier and its evidence remain
 in the run. Completing the independent work cannot turn that failure
 into a verified result.
+
+A profile may set `plugins.entries.omh.settings.dag_default_max_repair_cycles`
+(an integer from 2 through 10) as the cap for `define` calls that omit
+`max_repair_cycles`; an explicit argument on `define` still wins. Unset or
+2 keeps the legacy record and definition digest, while an invalid profile
+value refuses `define` with `invalid_max_repair_cycles` instead of silently
+falling back to 2. Write the setting in block YAML. An unsupported
+inline setting is refused so a requested limit cannot silently disappear.
+An existing run keeps its original limit.
+
+```yaml
+plugins:
+  entries:
+    omh:
+      settings:
+        dag_default_max_repair_cycles: 7
+```
 
 An optional `plugins.entries.omh.settings.dag_max_spend_usd` in the
 Hermes profile limits further continuation work based on the recorded

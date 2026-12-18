@@ -345,7 +345,8 @@ class RepairTests(NudgeTestCase):
             texts = [line(home, moment + 60), line(home, moment + 2 * HOUR), line(home, moment + 24 * HOUR)]
         self.assertEqual(texts, [
             "[OMH dag] Run feat: node a failed or blocked with a repair cycle left, and no node of this run is "
-            "running. Call omh_dag action=repair run=feat node=a, or report what is open and cancel the run.", "", ""])
+            "running. Call omh_dag action=repair run=feat node=a, using a changed approach if safe. "
+            "Otherwise report the blocker.", "", ""])
 
     def test_only_failures_with_a_cycle_left_are_named(self) -> None:
         """Mutation: name every open failure, including one whose repair cycles are spent."""

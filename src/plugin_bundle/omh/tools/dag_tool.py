@@ -309,12 +309,23 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
     sends: the record changed whatever became of the answer.
     """
     watched: list[tuple[Path, str, str, tuple[int, int, int] | None]] = []
+    changed = False
     try:
-        return _answer(args, kwargs, watched)
+        answer = _answer(args, kwargs, watched)
     finally:
         for path, run, session_id, before in watched:
             if _stamp(path) != before:
+                changed = True
                 send_dag_changed(path.parent.name, run, session_id)
+    # A refusal or a later decision supersedes a settlement. Reading status never arms the stop check.
+    if not _BUNDLE_IMPORT_FAILURE and args.get("action") != "status":
+        session = host_session_id(dict(kwargs))
+        _nudge_budget.take_settlement(session)
+        if changed and args.get("action") == "settle":
+            result = json.loads(answer)
+            if result.get("status") == "ok" and result.get("settled") and not result.get("next_refused"):
+                _nudge_budget.note_settlement(session, path, run)
+    return answer
 
 
 def _stamp(path: Path) -> tuple[int, int, int] | None:
@@ -409,14 +420,16 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                 say = " ".join(part for part in (say, _export_say(exports), owner_say) if part)
                 status_oneshot: int | None = None
                 status_spend_block = ""
-                if dag_run.run_state(record, derived) == "stopped":
+                state = dag_run.run_state(record, derived)
+                # A repair inside a continuation already passed _continuation_guard above.
+                if state == "stopped" or (state == "needs_repair" and not record.get("continuations")):
                     try:
                         status_budget = oneshot_budget(hermes_home, segments)
                     except dag_run.DagRefusal as refusal:
                         status_spend_block = refusal.reason
                     else:
                         status_oneshot = _wave_budget(record, derived, status_budget, now, limits=limits)
-                    if not status_spend_block:
+                    if state == "stopped" and not status_spend_block:
                         status_spend_block = _spend_blocked_reason(hermes_home, record, children)
                 return _result(action, record, derived, shown, say=say, extra=_export_fields(exports), unavailable=unavailable,
                                now=now, limits=limits, ignored=ignored, spent=(hermes_home, children),
@@ -695,11 +708,14 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
     budget = oneshot_budget(hermes_home, segments)
     joined = budget is not None or _joined_turn()
     admitted = (*dag_run.EXTERNAL_OWNERS, *sorted(live))
+    repair_cycles = args.get("max_repair_cycles")
+    if repair_cycles is None:
+        repair_cycles = _profile_default_repair_cycles(hermes_home)
     record = dag_run.new_record(durable, run, args.get("name"), args.get("goal"), args.get("nodes"), now,
                                 oneshot_limit=budget["limit"] if budget else None,
                                 oneshot_spent=budget["spent"] if budget else 0, named_roles=False,
                                 criteria=args.get("criteria"), fast=args.get("fast"),
-                                max_repair_cycles=args.get("max_repair_cycles"), owners=admitted)
+                                max_repair_cycles=repair_cycles, owners=admitted)
     # A define that asked for `fast` and did not get it is defined as usual; the reason is in the record's lint.
     ineligible = next((finding for finding in record["lint"] if finding.startswith("fast_ineligible:")), "")
     fast_note = dag_run.fast_say(ineligible.split(":", 1)[1].split(",")) if ineligible else ""
@@ -1920,6 +1936,46 @@ def dag_limits(hermes_home: Path) -> tuple[dag_run.Limits, tuple[str, ...]]:
     return dag_run.Limits(**values), tuple(ignored)
 
 
+def _profile_default_repair_cycles(hermes_home: Path) -> int | None:
+    """Profile default for a run's repair cap when `define` omits `max_repair_cycles`.
+
+    Reads ``plugins.entries.omh.settings.dag_default_max_repair_cycles`` (an integer in
+    ``[MAX_REPAIR_CYCLES, MAX_REPAIR_CYCLES_LIMIT]``). Missing or inaccessible config means the legacy
+    default (None); an out-of-range or non-integer value is refused instead of silently using 2.
+    """
+    try:
+        text = (Path(hermes_home) / "config.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    except UnicodeDecodeError as exc:
+        raise dag_run.DagRefusal(
+            "invalid_max_repair_cycles", "Check the profile encoding or pass max_repair_cycles explicitly on define.",
+        ) from exc
+    try:
+        raw = runtime_paths.plugin_setting_text(text, "dag_default_max_repair_cycles")
+    except runtime_paths.RuntimeBindingError as exc:
+        raise dag_run.DagRefusal(
+            "invalid_max_repair_cycles",
+            "Write dag_default_max_repair_cycles in block YAML under plugins.entries.omh.settings "
+            "or pass max_repair_cycles explicitly on define.",
+        ) from exc
+    if raw is None:
+        return None
+    value: int | None
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = None
+    if value is None or not (dag_run.MAX_REPAIR_CYCLES <= value <= dag_run.MAX_REPAIR_CYCLES_LIMIT):
+        raise dag_run.DagRefusal(
+            "invalid_max_repair_cycles",
+            f"plugins.entries.omh.settings.dag_default_max_repair_cycles must be an integer between "
+            f"{dag_run.MAX_REPAIR_CYCLES} and {dag_run.MAX_REPAIR_CYCLES_LIMIT}; fix it or pass "
+            "max_repair_cycles on define.",
+        )
+    return value
+
+
 def _spend_blocked_reason(hermes_home: Path, record: Mapping[str, Any], children: list[dict[str, Any]]) -> str:
     """Optional per-run limit on recorded child spend for post-exhaustion work."""
     try:
@@ -2007,28 +2063,31 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
     if state == "needs_repair":
         payload["open"] = dag_run.open_failures(record, derived)
         if not say:
-            say = (
-                "A node failed: repair it (two cycles per node at most), or report what is open and cancel the run."
-                if cap == dag_run.MAX_REPAIR_CYCLES else
-                f"A node failed: repair it (at most {cap} cycles per node), or report what is open and cancel the run."
-            )
+            target = next(node for node in payload["open"] if dag_run.cycles_left(record, node))
+            hold = spend_blocked_reason
+            if oneshot_remaining == 0:
+                hold = "oneshot_budget_exhausted"
+            if len(record["nodes"]) >= dag_run.MAX_NODES:
+                hold = "max_nodes_reached"
+            if hold:
+                say = f"Repair held ({hold}). Report the unresolved work and the limit."
+            else:
+                say = (
+                    f"Read the failure and use omh_dag action=repair run={record['run']} node={target} this turn "
+                    "if a safe approach remains. From cycle two, re-plan and describe the changed strategy. "
+                    "If blocked, name the obstacle and keep working on other eligible nodes."
+                )
     elif state == "stopped":
         payload["open"] = dag_run.open_failures(record, derived)
         cont = dag_run.continuation_status(
             record, derived, oneshot_remaining=oneshot_remaining, spend_blocked_reason=spend_blocked_reason,
         )
         payload["continuation"] = cont
-        if not say:
-            if cont["available"]:
-                say = (
-                    "The repair cycles are spent: report what is still open, and do not repair again. "
-                    "One independent continuation round for previously unattempted work is available via extend."
-                )
-            else:
-                say = (
-                    f"The repair cycles are spent: report what is still open, and do not repair again. "
-                    f"No further continuation is admissible ({cont['reason']})."
-                )
+        if cont["available"]:
+            guidance = dag_run.continuation_guidance(record["run"])
+        else:
+            guidance = f"Continuation held ({cont['reason']}). {dag_run.continuation_refusal_say(cont['reason'])}"
+        say = " ".join(filter(None, (guidance, say)))
     elif record.get("continuations") or (
         state in (dag_run.PAUSED, "cancelled") and dag_run.unresolved_diagnostics(record, derived)["exhausted_roots"]
     ):
@@ -2386,8 +2445,10 @@ def export_commands(owner: str, units: list[dict[str, Any]], fanout_id: str, uni
     if len(units) == 1:
         unit = units[0]
         scope = " ".join(f"--file-scope {shlex.quote(path)}" for path in unit["file_scope"])
+        category = unit.get("category")
+        category_arg = f"--category {shlex.quote(category)} " if isinstance(category, str) and category.strip() else ""
         return [f"omh coding run --owner {owner} --unit-id {shlex.quote(unit['unit_id'])} {scope} "
-                f"--goal-file {shlex.quote(str(goal_file))} --repo-root ."]
+                f"{category_arg}--goal-file {shlex.quote(str(goal_file))} --repo-root ."]
     return [
         f'omh coding fanout prepare --goal "$(cat {goal_file})" --units {units_file} --record',
         f"omh coding fanout dispatch {fanout_id} --goal-file {goal_file} --repo-root .",

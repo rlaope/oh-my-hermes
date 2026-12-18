@@ -109,10 +109,11 @@ DEFINITION = SkillDefinition(
         "states the result in plain words (the goal is confirmed; part is not, and which; a check could not run "
         "here, and why; how many criteria were met; name a criterion by what it says, not its id); verified, "
         "unverified, needs_repair, blocked, settle and node ids are record words, not reply wording.",
-        "Goal loop: verify, repair, extend, verify. Default to two repair cycles per node. Set `max_repair_cycles` "
+        "Goal loop: verify, repair, extend, verify. Use the profile repair cap (otherwise two). Set `max_repair_cycles` "
         "(2–10) at define only on explicit request. From cycle two, re-plan and name the changed `strategy` in "
         "`omh_dag action=repair`. Use `omh_dag action=extend` for gaps after all nodes pass (two rounds), or once "
-        "on a stopped run if `continuation.available` permits new independent work. Report unresolved failures.",
+        "on a stopped run if `continuation.available` permits new independent work. Take each safe next step "
+        "in the same turn without asking the person to continue. Preserve and report unresolved failures.",
         "A familiar re-run of the same goal may pass `carry_forward` (the base revision) at define: nodes an earlier "
         "run at that base accepted unchanged are carried, not run again, and listed; the verify node always runs.",
         f"Unknown path: scout first; see 'When the path is unknown' in `{DAG_ULW_RUN_LOOP_REFERENCE}`.",
@@ -158,7 +159,8 @@ DEFINITION = SkillDefinition(
         "that it succeeded (a refusal or exhausted chain stops dispatch), then "
         "`delegate_task` with the tasks unchanged; never more calls than it returned. A call whose route names a "
         "`backend` (Hermes' model_map or profile_routes) runs no route tool: its tasks already carry what that "
-        "backend takes. Then end the turn with one status line; never wait or poll. When `delegate_task` returns "
+        "backend takes. After background dispatch, end the turn with one status line. Never wait or poll. "
+        "When `delegate_task` returns "
         "the children's results inside the call (a one-shot or other finite session), settle them and dispatch what "
         "settle returns in the same turn instead: no completion comes back as a later turn there. "
         "In a joined turn, `delegate_task` joins each call in sequence, so only siblings in the same `tasks` array "
@@ -204,7 +206,7 @@ DEFINITION = SkillDefinition(
         "run-summary not_available line before any specific next-action question.",
     ),
     recovery_notes=(
-        "A node whose child returned blocked or failed blocks only its dependents: repair it, or report it.",
+        "A failed node blocks only its dependents. Continue independent work while respecting holds and approvals.",
         "When `ready` returns no call because no slot is free, end the turn; the next completion frees one.",
         "When the conversation was compacted, `omh_dag action=status` still finds the run.",
     ),
@@ -303,7 +305,8 @@ def run_loop_reference() -> str:
    `for_parent: [...]` and the say tells you to do each node yourself, write its handoff at the path
    the say gives, and settle it, without `delegate_task` -- those nodes are never offered to a child again.
    `held_for_slots` also lists ready nodes left for the next turn when no free background slot remains.
-4. End the turn with one status line. Each completion re-enters as a new turn. When `delegate_task` returns the
+4. After background dispatch, end the turn with one status line. Each completion re-enters as a new turn.
+   When `delegate_task` returns the
    children's results inside the call instead (a finite one-shot session joins them there), nothing re-enters:
    settle each node from its handoff and dispatch what settle returns in the same turn, until the run is done.
 5. On a completion, read the node's handoff file, then `omh_dag action=settle node=<id> outcome=<...>`.
@@ -312,7 +315,8 @@ def run_loop_reference() -> str:
    looks there; when it cannot reach it, `accepted` stands with `handoff_checked: false`, and every view
    says `handoff not checked`. With no terminal up yet, `define` hands out nothing: run one terminal
    command there, then `ready`.
-   The result carries the next `calls`; dispatch them in the same turn.
+   Dispatch the next `calls` in the same turn. If there are no calls, check the state before ending the turn.
+   A repair or an independent extension can still be yours to make without another message from the person.
 6. `omh_dag action=status` at any time; it survives compaction. Every open node carries `open_for_s`, the
    seconds since it first went out. One open past the stuck mark (1 hour) is listed in `stuck`, counted on the
    status line, and named in `say` with what to check: no child took it (dispatch its call again), its child
@@ -453,16 +457,17 @@ Verify, repair, extend, verify. The verification node runs the real command. Whe
   accepted nodes or on each other. Once the latest repair group is all accepted, a failed producer counts
   as done, and a failed verification node is offered again: only its own accepted re-run says the goal
   holds. A node with no role guessed as verify (`role_guess`) is offered again too.
-- Each failed node gets two repair cycles by default. Only if the person explicitly requests a different
-  limit, set `max_repair_cycles` (2–10) at define. The same limit applies to each root across restarts.
+- Each failed node uses the profile’s `dag_default_max_repair_cycles` (otherwise two). Only for an explicit
+  override, set `max_repair_cycles` (2–10) at define. The same limit applies to each root across restarts.
 - From cycle two, re-plan using the earlier failures. Describe the changed approach in `strategy` and
   change the actual work. Renaming nodes buys no retry. An infrastructure interruption can justify a retry.
   Read `stall` for unresolved criteria, producer dependencies and remaining cycles.
-- Exhausted nodes stay failed. On a `stopped` run, only when `continuation.available` is true may the
-  parent explicitly call `omh_dag action=extend` once for previously unattempted independent work.
-  Availability alone dispatches nothing. Keep the same authority, write scopes and spending limits.
-  Never reopen a failed check or clear its verdict. Report what is still open and any `continuation.reason`
-  that prevents further work.
+- Exhausted nodes stay failed. On a `stopped` run, check `continuation.available`. If true, compare the goal
+  with `stall` and the completed work. For a gap within the original authority that needs no failed node
+  or protected write scope, call `omh_dag action=extend` once for previously unattempted independent work.
+  Dispatch what it returns in the same turn. Availability alone dispatches nothing.
+  Honor pauses, cancellation, approvals and spending limits. Never reopen a failed check or clear its verdict.
+  If no safe work remains, report the unresolved outcomes and the concrete blocker or `continuation.reason`.
 - In a one-shot session, repair and extend are refused as `oneshot_budget_exceeded` when they would need
   more children than the remaining one-shot budget; the record is not changed by a refused call.
 

@@ -2192,7 +2192,11 @@ leaves`) and the launch opens once the gateway is back. Past the wait it says
 what to check (`hermes gateway status`) and exits 1. With `TERM=dumb`,
 with `OMH_NO_TUI=1`, or with no Node for Hermes' launcher (Hermes' TUI needs
 it too), it is plain `hermes`, which opens what your `display.interface`
-chooses. `omh` reopens Hermes' terminal only
+chooses. On Windows, when neither `HERMES_NODE` nor `PATH` supplies Node,
+`omh` also checks `tools/node-<version>-win32-x64/node.exe` and
+`tools/node-<version>-win32-arm64/node.exe` under the Hermes home, where
+`<version>` is a three-part number such as `26.7.0`.
+`omh` reopens Hermes' terminal only
 on the TUI's own request (exit 75 together with a file `omh` named for that
 launch and removes afterwards), so a 75 Hermes returns for a reason of its
 own ends the launch like any other exit code. If the gateway stops accepting a method or a key mid-session, the

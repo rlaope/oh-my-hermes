@@ -52,6 +52,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import tempfile
@@ -164,9 +165,16 @@ def node_available(environ: Mapping[str, str], hermes_home: Path) -> bool:
         return True
     if shutil.which("node", path=environ.get("PATH")):
         return True
-    return any(
+    tools = hermes_home / "tools"
+    if any(
         candidate.is_file() and os.access(candidate, os.X_OK)
-        for candidate in sorted((hermes_home / "tools").glob("node-*/bin/node"))
+        for candidate in sorted(tools.glob("node-*/bin/node"))
+    ):
+        return True
+    return os.name == "nt" and any(
+        candidate.is_file() and os.access(candidate, os.X_OK)
+        for candidate in tools.glob("node-*-win32-*/node.exe")
+        if re.fullmatch(r"node-[0-9]+\.[0-9]+\.[0-9]+-win32-(?:x64|arm64)", candidate.parent.name.lower())
     )
 
 

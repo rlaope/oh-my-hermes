@@ -16,6 +16,57 @@ def independent_nodes():
 
 
 class ContinuationLimitsTests(unittest.TestCase):
+    def test_exhaustion_points_to_work_in_the_same_turn_without_dispatching_it(self):
+        with homes() as home:
+            settled = _exhaust_verifier(home)
+            original = record_of(home)
+            refused = call(action="repair", run="feat", node="verify", nodes=independent_nodes())
+            self.assertEqual(refused["reason"], "repair_limit_reached")
+            self.assertIn("omh_dag action=status run=feat", refused["say"])
+            for view in (settled, call(action="status", run="feat"), call(action="ready", run="feat")):
+                self.assertTrue(view["continuation"]["available"])
+                self.assertEqual(view["verdict"], "verify_failed")
+                self.assertFalse(view.get("calls"))
+                self.assertIn("omh_dag action=extend run=feat", view["say"])
+                self.assertIn("this turn", view["say"])
+                self.assertIn("independent", view["say"])
+                self.assertIn("If none", view["say"])
+                self.assertNotIn("do not repair again", view["say"])
+                self.assertNotIn("cancel the run", view["say"])
+            self.assertEqual(record_of(home), original)
+
+    def test_new_failure_targets_only_repairable_work_and_stops_at_the_spend_hold(self):
+        with homes() as home:
+            _exhaust_verifier(home)
+            call(action="extend", run="feat", nodes=independent_nodes())
+            failed = call(action="settle", run="feat", settles=[{"node": "notes", "outcome": "failed"}])
+            self.assertEqual(failed["state"], "needs_repair")
+            self.assertEqual(failed["open"], ["verify", "notes"])
+            self.assertIn("omh_dag action=repair run=feat node=notes", failed["say"])
+            self.assertNotIn("node=verify", failed["say"])
+            self.assertNotIn("cancel the run", failed["say"])
+            _write_settings(home, dag_max_spend_usd=0)
+            held = call(action="status", run="feat")
+            self.assertEqual(held["next_refused"]["reason"], "spend_limit_reached")
+            self.assertNotIn("action=repair", held["say"])
+            self.assertNotIn("action=extend", held["say"])
+
+    def test_empty_budget_or_full_graph_does_not_offer_a_new_repair(self):
+        with homes():
+            call(action="define", run="feat", nodes=[node("api", scope=("src/api.py",))])
+            empty = {"limit": 1, "spent": 1, "remaining": 0}
+            with patch.object(dag_tool, "oneshot_budget", return_value=empty):
+                failed = call(action="settle", run="feat", node="api", outcome="failed")
+                for view in (failed, call(action="status", run="feat"), call(action="ready", run="feat")):
+                    self.assertEqual(view["state"], "needs_repair")
+                    self.assertIn("oneshot_budget_exhausted", view["say"])
+                    self.assertNotIn("action=repair", view["say"])
+            with patch.object(dag_tool.dag_run, "MAX_NODES", 1):
+                full = call(action="status", run="feat")
+                self.assertIn("max_nodes_reached", full["say"])
+                self.assertNotIn("action=repair", full["say"])
+            self.assertIn("action=repair run=feat node=api", call(action="status", run="feat")["say"])
+
     def test_missing_partial_and_invalid_prices_cannot_authorize_more_work(self):
         with homes() as home:
             _exhaust_verifier(home)
@@ -36,6 +87,8 @@ class ContinuationLimitsTests(unittest.TestCase):
                     _write_settings(home, dag_max_spend_usd=limit)
                     status = call(action="status", run="feat")
                     self.assertEqual(status["continuation"]["reason"], reason)
+                    self.assertNotIn("action=extend", status["say"])
+                    self.assertIn(reason, status["say"])
                     result = call(action="extend", run="feat", nodes=independent_nodes())
                     self.assertEqual((result["status"], result["reason"]), ("refused", reason))
                     self.assertEqual(record_of(home), original)
@@ -51,6 +104,9 @@ class ContinuationLimitsTests(unittest.TestCase):
             self.assertTrue(reused["reused"])
             self.assertFalse(reused["continuation"]["available"])
             self.assertEqual(reused["continuation"]["reason"], "spend_limit_reached")
+            self.assertIn("already defined", reused["say"])
+            self.assertIn("spend_limit_reached", reused["say"])
+            self.assertNotIn("action=extend", reused["say"])
             self.assertEqual(record_of(home), record)
 
     def test_settle_persists_but_later_waves_wait_for_budget(self):
