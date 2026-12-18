@@ -37,9 +37,11 @@ through the ``[dag:<run>/<node>]`` goal marker the delegation ledger reads at
 status is a report, and a returned node waits for ``settle``. A child marked
 ``lost`` (`dag_tool` found the Hermes process it ran in gone: a restart ends
 a child and fires no stop) does not count, so its node is out with no child
-and is offered again at once, at most `MAX_LOST_REOFFERS` times per attempt;
-past that the parent settles it. A node out longer than `STUCK_AFTER_SECONDS`
-is named in every view (`stuck`); the profile can move that mark, the
+and waits for the parent to settle it if a current local report survived
+(`dag_tool.derive_for_dispatch`). Otherwise it is offered again at once, at
+most `MAX_LOST_REOFFERS` times per attempt, then left to the parent to settle.
+A node out longer than `STUCK_AFTER_SECONDS` is named in every view (`stuck`);
+the profile can move that mark, the
 re-offer wait and the re-offer bound (`Limits`). A failed or blocked node blocks its
 dependents and nothing else. ``repair`` adds a group
 of repair nodes for a failed or blocked node, at most `MAX_REPAIR_CYCLES` per
@@ -2018,7 +2020,7 @@ def offerable(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]
                 # from the fanout result or the parent's own work, never handed to delegate_task.
                 continue
             if derived[node_id].get("lost"):
-                if int(last.get("lost", 0)) < limits.max_lost_reoffers:
+                if not derived[node_id].get("lost_handoff") and int(last.get("lost", 0)) < limits.max_lost_reoffers:
                     nodes.append(node_id)
             elif now - (_number(last.get("handed_out_at")) or 0.0) > limits.stale_after_s:
                 nodes.append(node_id)
@@ -2031,6 +2033,7 @@ def lost_for_good(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
     not offered again; the parent settles them."""
     return [str(node["id"]) for node in record["nodes"] if derived[str(node["id"])].get("lost")
             and derived[str(node["id"])]["state"] == "handed_out"
+            and not derived[str(node["id"])].get("lost_handoff")
             and int(node["attempts"][-1].get("lost", 0)) >= limits.max_lost_reoffers]
 
 
@@ -3552,6 +3555,8 @@ def node_rows(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]
             row["escalations"] = len(node["escalations"])
             if node.get("defined_category"):
                 row["defined_category"] = node["defined_category"]
+        if info.get("lost_handoff"):
+            row["lost_handoff"] = info["lost_handoff"]
         if info.get("waiting_resume"):
             row["waiting_resume"] = dict(info["waiting_resume"])
         if node_id in ages:
