@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes can validate the middleware OMH already registers (#3807 by @AnthonyFrancis).**
+  The manifest now lists all three middleware kinds, so Hermes 1.0.7 no longer
+  rejects the bundle for missing declarations during an upgrade. No new middleware
+  runs and no additional permissions are requested.
+
 - **Opt-in Antigravity CLI (`agy`) executor preset (#3801, #3802).**
   `omh coding executors add agy` enables an unvalidated local coding preset
   (`agy -p {prompt}`, optional `--model {model}` and `--effort {effort}`)
