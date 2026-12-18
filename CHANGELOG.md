@@ -9,6 +9,11 @@ All notable changes will be documented here.
   rejects the bundle for missing declarations during an upgrade. No new middleware
   runs and no additional permissions are requested.
 
+- **Validate extended repair retries (#3812 by @forgoneops).**
+  From the third scoped repair, native attempts need an observed return. Writers inherit
+  the original scope or use a subset. A refused mixed scope leaves the next valid attempt
+  available.
+
 - **Opt-in Antigravity CLI (`agy`) executor preset (#3801, #3802).**
   `omh coding executors add agy` enables an unvalidated local coding preset
   (`agy -p {prompt}`, optional `--model {model}` and `--effort {effort}`)

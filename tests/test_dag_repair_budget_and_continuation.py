@@ -257,6 +257,17 @@ class ExtendedProducerRepairTests(unittest.TestCase):
             self.assertEqual(result["reason"], "repair_scope_expanded")
             self.assertEqual(path.read_bytes(), before)
 
+    def test_rejected_mixed_scope_preserves_the_next_valid_retry(self):
+        with homes() as home:
+            path = self._two_repairs(home)
+            before = path.read_bytes()
+            result = self._third(node("three", scope=("api.py", "other.py"), prompt=_prompt("third")))
+            self.assertEqual(result["reason"], "repair_scope_expanded")
+            self.assertEqual(path.read_bytes(), before)
+            result = self._third(node("three", scope=("api.py",), prompt=_prompt("third")))
+            self.assertIn("three", calls_by_node(result))
+            self.assertEqual(len(dag_run.read_run(path)["repairs"]["api"]), 3)
+
     def test_inherits_scope_before_dispatch_and_preserves_read_only(self):
         for omitted in (True, False):
             with self.subTest(omitted=omitted), homes() as home:
