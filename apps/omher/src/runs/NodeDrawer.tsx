@@ -151,7 +151,7 @@ export function NodeDrawer({
               <CriterionLine key={c.id} criterion={{ status: c.status, text: lines.get(c.id) ?? c.id }} />
             ))}
           </ul>
-          <CriteriaNote />
+          <CriteriaNote scope="attempt" />
         </section>
       )}
       <LinksBlock urls={links} pr={node.pr} />

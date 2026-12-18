@@ -114,9 +114,8 @@ export interface RunOrigin {
   lineage?: string[];
 }
 
-/** A goal criterion's recorded status (OMH's `criteria_view`): `met`, `unmet` or `unobserved` as the newest verify
- *  read naming it marked it, `unchecked` when no verify attempt was read. What the run's verify node reported, never
- *  CI, review or merge evidence. */
+/** OMH's `criteria_view` for the run, not necessarily the verify attempt's own status. A remote check can be
+ *  `unobserved` even before the first read. Never CI, review or merge evidence. */
 export type CriterionStatus = "met" | "unmet" | "unobserved" | "unchecked";
 export const CRITERION_STATUSES: readonly CriterionStatus[] = ["met", "unmet", "unobserved", "unchecked"];
 /** Each status's word: in English OMH's own (`met`, `unmet`, `unobserved`, `unchecked`). */
@@ -133,7 +132,7 @@ export interface RunCriterion {
   /** Absent from an older bridge (a peer on another computer): the line then shows its text alone, and the page
    *  never makes up `unchecked` for it. */
   status?: CriterionStatus;
-  /** The verify node whose last attempt's read gave the status, and that attempt's number; neither for `unchecked`. */
+  /** The source verify node and attempt number, both absent when no attempt was read. */
   node?: string;
   attempt?: number;
 }

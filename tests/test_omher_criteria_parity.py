@@ -51,7 +51,7 @@ def _new(run: str, nodes: list[dict], criteria: list[dict] | None) -> dict:
     return dag_run.new_record(PARENT, run, "", "Ship the export API with docs", nodes, 1.0, criteria=criteria)
 
 
-def _settle(record: dict, node_id: str, outcome: str, at: float, lines=()) -> None:
+def _settle(record: dict, node_id: str, outcome: str, at: float, lines=(), *, observed=None) -> None:
     """Hand out what is ready at ``at`` and settle ``node_id`` a second later, through OMH's engine. ``lines`` is the
     verify node's handoff (`#T` stands for its attempt's token), or `UNREAD` for a handoff that could not be read."""
     dag_run.calls_for(record, dag_run.derive(record, [], at), free_slots=8, per_call=8, omh_home=Path("/h"), now=at)
@@ -59,7 +59,45 @@ def _settle(record: dict, node_id: str, outcome: str, at: float, lines=()) -> No
     read = (lambda: (False, "backend_unanswered", [])) if lines == UNREAD else (
         lambda: (True, "", [line.replace("#T", f"#{token}") for line in lines]))
     dag_run.settle(record, dag_run.derive(record, [], at + 1), node_id, outcome, "", False,
-                   read_handoff=lambda: (True, ""), now=at + 1, read_criteria=read)
+                   read_handoff=lambda: (True, ""), now=at + 1, read_criteria=read,
+                   verify_observed_criteria=(lambda *_: ("", [], observed)) if observed else None)
+
+
+def _checked(case: str) -> dict:
+    """The same checked criterion, before a remote read or after a local verify reporting met."""
+    command = "python3 -m unittest tests.test_gate"
+    record = _new(f"checked-{case}", [BUILD, CHECK], [dict(API, check=command)])
+    if case in ("docker", "ssh"):
+        record["backend"] = case
+    _settle(record, "build", "accepted", 10.0)
+    if "backend" not in record:
+        outcome = "accepted" if case == "legacy" else case
+        observed = {"api": {"status": "passed", "check": command, "tree_digest": "a" * 64}}
+        _settle(record, "check", outcome, 20.0, [ALL_MET[0]], observed=observed if outcome == "accepted" else None)
+        if case == "legacy":  # simulate an older accepted attempt without the stored summary
+            del record["nodes"][-1]["attempts"][-1]["observed_criteria"]
+    return record
+
+
+def _remote_read() -> dict:
+    """The remote verify reports met and unmet; both keep their source but only unmet stands."""
+    record = _new("remote-read", [BUILD, CHECK], [dict(API, check="make api"), dict(DOCS, check="make docs")])
+    record["backend"] = "ssh"
+    _settle(record, "build", "accepted", 10.0)
+    _settle(record, "check", "failed", 20.0, [ALL_MET[0], "CRITERION docs #T: unmet - 404"])
+    return record
+
+
+def _newer_failed() -> dict:
+    """A newer failed verify cannot borrow an older accepted verify's pass for the same check."""
+    command = "make api"
+    other = node("earlier", depends_on=("build",), role="verify")
+    record = _new("newer-failed", [BUILD, CHECK, other], [dict(API, check=command)])
+    _settle(record, "build", "accepted", 10.0)
+    _settle(record, "earlier", "accepted", 20.0, [ALL_MET[0]],
+            observed={"api": {"status": "passed", "check": command, "tree_digest": "a" * 64}})
+    _settle(record, "check", "failed", 30.0, [ALL_MET[0]])
+    return record
 
 
 def _mixed() -> dict:
@@ -166,7 +204,8 @@ def _no_criteria() -> dict:
 
 
 CASES = (_mixed, _rerun_met, _rerun_unread, _superseded, _newest_check, _same_time, _not_run, _extended, _before_roles,
-         _no_criteria)
+         _no_criteria, lambda: _checked("failed"), lambda: _checked("blocked"), lambda: _checked("accepted"),
+         lambda: _checked("legacy"), lambda: _checked("docker"), lambda: _checked("ssh"), _remote_read, _newer_failed)
 # What OMH's `criteria_view` must say for each run (None: no criteria), spelled out so a change in OMH shows here too.
 WORDS = {
     "mixed": ("1/3 criteria met", {"api": "met", "docs": "unmet", "perf": "unobserved"}),
@@ -179,6 +218,14 @@ WORDS = {
     "extended": ("2/3 criteria met", {"api": "met", "docs": "met", "perf": "unchecked"}),
     "before-roles": ("1/2 criteria met", {"api": "met", "docs": "unmet"}),
     "no-criteria": None,
+    "checked-failed": ("0/1 criteria met", {"api": "unobserved"}),
+    "checked-blocked": ("0/1 criteria met", {"api": "unobserved"}),
+    "checked-accepted": ("1/1 criteria met", {"api": "met"}),
+    "checked-legacy": ("0/1 criteria met", {"api": "unobserved"}),
+    "checked-docker": ("0/1 criteria met", {"api": "unobserved"}),
+    "checked-ssh": ("0/1 criteria met", {"api": "unobserved"}),
+    "remote-read": ("0/2 criteria met", {"api": "unobserved", "docs": "unmet"}),
+    "newer-failed": ("0/1 criteria met", {"api": "unobserved"}),
 }
 # The verify node and attempt each status was read from, as the bridge names them (OMH's view names none).
 READ_FROM = {
@@ -188,6 +235,12 @@ READ_FROM = {
     "same-time": {"api": ("check-b", 1), "docs": ("check-b", 1)},
     "extended": {"api": ("check", 1), "docs": ("check", 1)},
     "before-roles": {"api": ("verify-export", 1), "docs": ("verify-export", 1)},
+    "checked-failed": {"api": ("check", 1)},
+    "checked-blocked": {"api": ("check", 1)},
+    "checked-accepted": {"api": ("check", 1)},
+    "checked-legacy": {"api": ("check", 1)},
+    "remote-read": {"api": ("check", 1), "docs": ("check", 1)},
+    "newer-failed": {"api": ("check", 1)},
 }
 
 
@@ -206,7 +259,9 @@ class CriteriaStatusParity(unittest.TestCase):
         self.assertEqual(set(self.records), set(WORDS))
         for name, words in WORDS.items():
             view = self.view(name)
-            said = None if view is None else (dag_run.criteria_count(view), {i["id"]: i["status"] for i in view["items"]})
+            # Rule 14 shares the count, not OMH's parenthesized observed/reported breakdown.
+            said = None if view is None else (dag_run.criteria_count(view).partition(" (")[0],
+                                              {i["id"]: i["status"] for i in view["items"]})
             self.assertEqual(said, words, name)
         # every status OMH knows is in the fixture
         self.assertEqual({status for words in WORDS.values() if words for status in words[1].values()},
@@ -231,6 +286,35 @@ class CriteriaStatusParity(unittest.TestCase):
         self.assertEqual([c["id"] for c in self.records["extended"]["criteria"]], ["api", "docs", "perf"])
         self.assertTrue(all("role" not in item for item in self.records["before-roles"]["nodes"]))
         self.assertNotIn("criteria", self.records["no-criteria"])
+        for case in ("failed", "blocked", "accepted", "legacy"):
+            attempt = attempts[f"checked-{case}"]["check"][-1]
+            self.assertEqual(attempt["outcome"], "accepted" if case == "legacy" else case)
+            self.assertEqual(attempt["criteria"], {"api": "met"})
+            self.assertEqual("observed_criteria" in attempt, case == "accepted")
+
+    def test_remote_and_newer_reads_preserve_the_reports_but_not_an_earlier_pass(self) -> None:
+        remote = self.records["remote-read"]
+        self.assertEqual(remote["backend"], "ssh")
+        self.assertEqual(remote["nodes"][-1]["attempts"][-1]["criteria"], {"api": "met", "docs": "unmet"})
+        nodes = {n["id"]: n["attempts"][-1] for n in self.records["newer-failed"]["nodes"]}
+        earlier, later = nodes["earlier"], nodes["check"]
+        self.assertLess(earlier["settled_at"], later["settled_at"])
+        self.assertEqual((earlier["outcome"], later["outcome"]), ("accepted", "failed"))
+        self.assertEqual(earlier["observed_criteria"]["api"]["status"], "passed")
+        self.assertEqual(earlier["criteria"], later["criteria"])
+        self.assertEqual(later["criteria"], {"api": "met"})
+        self.assertNotIn("observed_criteria", later)
+
+    def test_only_a_matching_pass_on_the_accepted_attempt_counts(self) -> None:
+        for change in ({"status": "failed"}, {"check": "another command"}, {"tree_digest": ""}):
+            with self.subTest(change=change):
+                record = _checked("accepted")
+                record["nodes"][-1]["attempts"][-1]["observed_criteria"]["api"].update(change)
+                view = dag_run.criteria_view(record, dag_run.derive(record, [], 100.0))
+                self.assertEqual(view["items"][0]["status"], "unobserved")
+                run = self.bridge.dag_to_run(record, "kami")
+                self.assertEqual(run["criteria"][0]["status"], view["items"][0]["status"])
+                self.assertEqual(run["criteriaCount"], {"met": 0, "total": 1})
 
     def test_the_bridge_says_what_omh_says_for_the_same_record(self) -> None:
         for name, run in self.runs.items():
@@ -250,14 +334,14 @@ class CriteriaStatusParity(unittest.TestCase):
                 summary = self.bridge.run_summary(run)
                 self.assertEqual((summary["criteria"], summary["criteriaCount"]), (run["criteria"], run["criteriaCount"]))
 
-    def test_each_status_names_the_read_it_came_from_and_unchecked_names_none(self) -> None:
+    def test_each_status_names_its_source_only_when_there_was_a_read(self) -> None:
         for name, run in self.runs.items():
             record = self.records[name]
             derived = dag_run.derive(record, [], 100.0)
             nodes = {item["id"]: item for item in record["nodes"]}
             for c in run.get("criteria", []):
                 with self.subTest(run=name, criterion=c["id"]):
-                    if c["status"] == "unchecked":
+                    if c["id"] not in READ_FROM.get(name, {}):
                         self.assertEqual(set(c), {"id", "text", "status"})
                         continue
                     self.assertEqual((c["node"], c["attempt"]), READ_FROM[name][c["id"]])
@@ -266,7 +350,9 @@ class CriteriaStatusParity(unittest.TestCase):
                     self.assertTrue(dag_run.is_verification(source))
                     self.assertNotEqual(derived[c["node"]]["state"], "superseded")
                     self.assertEqual(source["attempts"][-1]["n"], c["attempt"])
-                    self.assertEqual(source["attempts"][-1]["criteria"][c["id"]], c["status"])
+                    attempt = source["attempts"][-1]
+                    item = next(i for i in record["criteria"] if i["id"] == c["id"])
+                    self.assertEqual(dag_run.checked_status(item, attempt, attempt["criteria"][c["id"]]), c["status"])
             self.assertEqual({c["id"] for c in run.get("criteria", []) if "node" in c}, set(READ_FROM.get(name, {})), name)
 
     def test_a_verify_attempt_carries_the_status_words_it_read_and_nothing_else(self) -> None:
