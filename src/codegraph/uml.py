@@ -503,15 +503,17 @@ def _aliases_for(unit_ids: list[str]) -> dict[str, str]:
     """
     aliases: dict[str, str] = {}
     taken: set[str] = set()
+    next_suffix: dict[str, int] = {}
     for unit_id in unit_ids:
         cleaned = "".join(ch if ch.isalnum() else "_" for ch in unit_id)
         base = f"u_{cleaned.strip('_') or 'root'}"
         alias = base
         if alias in taken:
-            suffix = 2
+            suffix = next_suffix.get(base, 2)
             while f"{base}_{suffix}" in taken:
                 suffix += 1
             alias = f"{base}_{suffix}"
+            next_suffix[base] = suffix + 1
         taken.add(alias)
         aliases[unit_id] = alias
     return aliases

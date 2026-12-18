@@ -23,6 +23,10 @@ All notable changes will be documented here.
   no worker is running, even with no free delegate slots or another check queued
   behind it. The parent must still verify the result before accepting it.
 
+- **Keep PlantUML aliases distinct after suffix collisions (#3818 by @RobinALG87).**
+  Generated diagram aliases skip names already in use, including names with literal
+  numeric suffixes. Repeated collisions resume at the next candidate.
+
 - **Codegraph now reads Python files with a UTF-8 byte order mark.**
   `omh codegraph tests --changed` keeps tests that import a changed module
   even when the test file starts with a BOM.

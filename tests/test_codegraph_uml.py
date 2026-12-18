@@ -204,6 +204,11 @@ class UmlModelTests(unittest.TestCase):
         aliases = [node["alias"] for node in model["nodes"]]
         self.assertEqual(len(aliases), len(set(aliases)))
 
+    def test_alias_suffix_skips_reserved_numbers_and_keeps_counting(self) -> None:
+        units = ["a-b", "a_b_2", "a_b", "a_b_4", "a.b", "a/b"]
+        self.assertEqual(list(_aliases_for(units).values()),
+                         ["u_a_b", "u_a_b_2", "u_a_b_3", "u_a_b_4", "u_a_b_5", "u_a_b_6"])
+
     def test_secondary_alias_collisions_are_deduplicated(self) -> None:
         for unit_ids in (
             ["src/a-b", "src/a_b", "src/a_b_2"],
