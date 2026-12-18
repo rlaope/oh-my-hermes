@@ -30,7 +30,11 @@ def _block_end(lines: list[str], start: int, indent: int) -> int:
     for idx in range(start + 1, len(lines)):
         line = lines[idx]
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            if _indent_of(line) > indent:
+                end = idx + 1
             continue
         if _indent_of(line) <= indent:
             break

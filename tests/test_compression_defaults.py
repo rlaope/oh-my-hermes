@@ -11,8 +11,10 @@ from _local_package import load_local_package
 load_local_package()
 from omh.install.compression_defaults import (
     compression_fallback_candidates,
+    compression_fallback_chain_lines,
     compression_settings,
     ensure_compression_defaults,
+    remove_compression_fallback_chain,
 )
 
 
@@ -211,6 +213,24 @@ auxiliary:
 
         self.assertTrue(change.changed)
         self.assertIn("    fallback_chain:\n      - provider: openai-codex\n        model: gpt-5.5\n", change.text)
+
+    def test_remove_preserves_fallback_chain_with_trailing_indented_comment(self) -> None:
+        added = ensure_compression_defaults(SINGLE_ENDPOINT_CONFIG)
+        expected = compression_fallback_chain_lines(added.text)
+        annotated = added.text.replace(
+            "        model: gpt-5.5\n",
+            "        model: gpt-5.5\n      # user note\n",
+        )
+
+        removed = remove_compression_fallback_chain(annotated, expected)
+
+        self.assertFalse(removed.changed)
+        self.assertEqual(
+            removed.message,
+            "auxiliary.compression.fallback_chain no longer matches the one OMH wrote; leaving it alone",
+        )
+        self.assertEqual(removed.text, annotated)
+        self.assertIn("      # user note\n", removed.text)
 
 
 class ApplyCompressionDefaultsCliTests(unittest.TestCase):
