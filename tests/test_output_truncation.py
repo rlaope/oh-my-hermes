@@ -113,6 +113,13 @@ class OutputTruncationContractTests(unittest.TestCase):
             f"output_spill:{spill['path']}:sha256:{spill['sha256']}:{spill['byte_count']}",
         )
 
+    def test_spill_reference_round_trips_crlf_and_bare_cr_output(self) -> None:
+        for payload in ("hello\r\nworld\r\n", "step 1\rstep 2"):
+            with self.subTest(payload=payload):
+                spill = write_output_spill(self.paths.runtime_output_spills_dir, payload)
+                self.assertTrue(spill)
+                self.assertEqual(resolve_spill_reference(spill), payload)
+
     def test_resolution_refuses_a_reference_whose_file_changed(self) -> None:
         bounded = truncate_output(
             "z" * 4000,
