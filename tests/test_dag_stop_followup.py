@@ -96,6 +96,33 @@ class DagStopTests(unittest.TestCase):
             self.assertIsNone(verify(home, platform="subagent"))
             self.assertIsNone(verify(home, attempt=-1))
 
+    def test_accepted_production_work_needs_a_real_check_but_read_only_work_does_not(self):
+        for scope in (("src/actual.py",), ()):
+            with self.subTest(scope=scope), homes() as home:
+                slots_table(home)
+                call(action="define", run="feat", nodes=[node("work", scope=scope)])
+                handoff(home, "feat", "work")
+                result = call(action="settle", run="feat", node="work", outcome="accepted")
+                self.assertEqual(result["state"], "done")
+                if scope:
+                    self.assertIn("action=extend", verify(home)["message"])
+                else:
+                    self.assertIsNone(verify(home))
+
+    def test_profile_is_checked_even_for_matching_session_and_run_names(self):
+        with homes() as other:
+            failed(other)
+            with homes() as home:
+                failed(home)
+                self.assertIsNone(verify(other))
+
+    def test_a_refused_repair_does_not_keep_pushing_the_same_step(self):
+        with homes() as home:
+            failed(home)
+            refusal = call(action="repair", run="feat", node="build", nodes=[])
+            self.assertEqual(refusal["status"], "refused")
+            self.assertIsNone(verify(home))
+
     def test_cancelled_paused_and_held_work_stays_put(self):
         with homes() as home:
             failed(home)

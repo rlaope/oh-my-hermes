@@ -79,6 +79,35 @@ def _header_label(block: DagBlock) -> str:
     return f"{INDENT}{block.title}" if block.saved else f"{INDENT}dag-ulw {block.title}"
 
 
+def settled_run(payload: Mapping[str, Any], previous: str) -> str:
+    """The last successful main-turn settlement. A status read can confirm it but cannot create it."""
+    result = payload.get("result")
+    if (payload.get("name") != DAG_TOOL or not isinstance(result, Mapping)
+            or result.get("schema_version") != "omh_dag_result/v1" or result.get("status") != "ok"
+            or result.get("state") not in ("running", "needs_repair", "stopped", "done")
+            or (result.get("state") == "done" and result.get("verdict") != "unverified")
+            or any(result.get(k) for k in ("next_refused", "calls", "exports", "for_parent", "held_for_parent",
+                                           "held_for_slots", "stuck"))):
+        return ""
+    if result.get("state") == "stopped":
+        continuation = result.get("continuation")
+        if not isinstance(continuation, Mapping) or continuation.get("available") is not True:
+            return ""
+    run = result.get("run")
+    if not isinstance(run, str) or not run:
+        return ""
+    if result.get("action") == "status":
+        return previous if previous == run else ""
+    settled = result.get("settled")
+    rows = settled if isinstance(settled, list) else [settled]
+    if result.get("action") != "settle" or not rows or not all(
+        isinstance(row, Mapping) and row.get("node") and row.get("outcome") in ("accepted", "failed", "blocked")
+        for row in rows
+    ):
+        return ""
+    return run
+
+
 def moment(payload: Mapping[str, Any], ended: set[tuple[str, int]]) -> tuple[str, str, list[str]] | None:
     """(title, run, added node ids) when a completed tool call is a print moment, else None.
 
