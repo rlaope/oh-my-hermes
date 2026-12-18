@@ -525,6 +525,12 @@ Rules the code keeps:
   rule 83): live-watched declarative layout file supporting Default, Kanban (`working` / `needs_you` / `done`), and
   Focus Terminals views, optional Live Ops Top Bar (working count, CPU, disk, quick links), compact or hidden sidebar,
   and one-click layout guide export / reset in `Settings › General › Appearance`.
+- **Link a room to a Hermes task** (rule 106). In the Kanban layout, click **Link task** below a room and
+  search the current board by title, task ID or bot. Choose a task assigned to a local bot. Click its ID to
+  open the task read-only on its original board, even after switching boards. **Change task** and **Unlink**
+  affect only this device. Clicking the room itself still opens the chat. Links do not change the room's
+  notes, prompts or task status. Remote-only sessions do not offer this control. If the board or bot is
+  gone, or the installed Hermes cannot select a board, you can still remove or replace the link.
 - **Usage quota readers & Settings › Usage** (`src/sidebar/Usage.tsx`, `src/settings/UsagePage.tsx`): live quota
   tracking across Claude/Anthropic, Codex/OpenAI, OpenCodex (`ocx`), and Antigravity (`agy`), with per-provider
   visibility toggles in `Settings › Usage`.

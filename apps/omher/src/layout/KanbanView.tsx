@@ -13,6 +13,9 @@ import { resolveRoomBot } from "../sidebar/RoomsSection";
 import { Avatar, LiveRing } from "../ui";
 import { t, type Key } from "../i18n";
 import type { KanbanColumn, LayoutConfig } from "./layoutConfig";
+import { useServerMode } from "../app/remote";
+import { kanbanVersionOk } from "../items/items";
+import { RoomTask } from "./RoomTask";
 import { watchKanbanRooms, type RoomSummary } from "./kanbanRooms";
 
 interface BaseCardItem {
@@ -70,6 +73,8 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
   const [query, setQuery] = useState("");
   const host = useMemo(() => pickRoomHost(s.bots), [s.bots]);
   const hostName = s.conn === "open" && host?.status === "online" ? host.name : null;
+  const localBots = useMemo(() => new Set(s.bots.filter((b) => !b.host).map((b) => b.name)), [s.bots]);
+  const hello = useServerMode().mode === "local" && hostName && kanbanVersionOk(s.hello?.hermes.version) ? s.hello : null;
   const [roomStates, setRoomStates] = useState<Map<string, RoomSummary>>(() => new Map());
 
   // The Spaces tab does not mount the sidebar's RoomsSection, which normally loads the room list.
@@ -324,6 +329,10 @@ export function KanbanView({ config, onOpenCard, onOpenRoom, onSwitchDefault }: 
                           )}
                         </div>
                       </button>
+                      {card.kind === "room" && hello?.hermes.home && (
+                        <RoomTask key={JSON.stringify([hello.bridge, hello.hermes.home, card.roomId])}
+                          bridge={hello.bridge} home={hello.hermes.home} room={card.roomId} title={card.title} localBots={localBots} />
+                      )}
                     </li>
                   ))}
                 </ul>

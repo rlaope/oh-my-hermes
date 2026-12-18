@@ -1803,7 +1803,8 @@ class DocPins(unittest.TestCase):
         # 104: bounded local reading positions with hashed conversation and row identifiers.
         # 105: Hermes named machines: the bots' switch on a Remote machines row runs Hermes' own `machines add|allow|deny`
         # (a new write to Hermes state, through rule 41's runner) and reads `machines list --json` back.
-        self.assertTrue(6 <= len(rules) <= 105, len(rules))
+        # 106: local room-to-task bookmarks use only board-scoped Hermes show reads.
+        self.assertTrue(6 <= len(rules) <= 106, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -6945,6 +6946,25 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
         text = _flat(DOC.read_text(encoding="utf-8"))
         for sentence in self.RULE_73:
             self.assertIn(_flat(sentence), text)
+
+    def test_room_task_bookmarks_are_board_scoped_and_read_only(self) -> None:
+        rule = DOC.read_text(encoding="utf-8").split("106. Kanban room cards", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("kanban --board <slug> show <task id> --json", rule)
+        argv = self._body("kanban_argv")
+        self.assertIn("verb != 'show'", argv)
+        self.assertIn("PROFILE_ID.fullmatch(board)", argv)
+        self.assertIn("head.extend(['--board', board])", argv)
+        for op in ("list", "comment", "unblock"):
+            self.assertIn("'board' in p", self._body("op_kanban_" + op))
+        self.assertIn("board=board", self._body("op_kanban_show"))
+        link = (UI_SRC / "layout" / "RoomTask.tsx").read_text(encoding="utf-8")
+        self.assertIn("readBoard(true)", link)
+        self.assertIn("board={link.board}", link)
+        for forbidden in ("pending_actions", "roomsContext", "kanbanComment", "kanbanUnblock", "kanban.db"):
+            self.assertNotIn(forbidden, link)
+        client = (UI_SRC / "items" / "client.ts").read_text(encoding="utf-8")
+        self.assertIn("answer.board !== board", client)
+        self.assertIn("answer.task?.id !== task", client)
 
     def test_four_fixed_argvs_and_one_runner(self) -> None:
         argv = self._body("kanban_argv")
