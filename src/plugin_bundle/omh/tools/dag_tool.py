@@ -60,6 +60,7 @@ import binascii
 from collections.abc import Collection, Mapping, Sequence
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import posixpath
@@ -214,8 +215,8 @@ OMH_DAG_SCHEMA = {
         "settle returns what is next. fast (define): a small graph keeps its verify node for you to run, so it "
         "never goes to delegate_task. settles (settle): several nodes at once, all or none. repair adds nodes "
         "for a failed "
-        "node, at most two cycles. extend adds nodes to an all-passed run when the goal check finds work "
-        "missing, at most two rounds. Past either limit, report what is open. criteria (define, extend): the "
+        "node, two cycles by default. extend adds missing work twice after success or new "
+        "independent work once when continuation.available. Report remaining gaps. criteria (define, extend): the "
         "goal's checkable outcomes, each met only by a verify node's handoff line. Relay any `say` once."
     ),
     "parameters": {
@@ -382,6 +383,19 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
             record = dag_run.read_run(path) or record
             children = _children(omh_home, segments, hermes_home)
             derived = derive_for_dispatch(record, children, now, omh_home)
+            if (record.get("continuations") and action in ("status", "export", "ready", "repair")
+                    and dag_run.run_state(record, derived) in ("running", "needs_repair")):
+                try:
+                    if action in ("status", "export"):
+                        budget = oneshot_budget(hermes_home, segments)
+                    _continuation_guard(record, derived, hermes_home, children,
+                                        _wave_budget(record, derived, budget, now, limits=limits))
+                except dag_run.DagRefusal as refusal:
+                    if action != "status":
+                        raise
+                    return _result(action, record, derived, shown, say=refusal.say, now=now, limits=limits,
+                                   ignored=ignored, spent=(hermes_home, children),
+                                   extra={"next_refused": {"reason": refusal.reason, "say": refusal.say}})
             if action == "status":
                 # As `ready` would split them: a coding node the chosen owner takes is no delegate_task call.
                 offered = dag_run.offerable(record, derived, now, limits=limits)
@@ -719,8 +733,11 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
                 f"Run {run} already exists with other nodes; use repair or extend to add nodes, or a new run id.")
         children = _children(omh_home, segments, hermes_home)
         derived = derive_for_dispatch(existing, children, now, omh_home)
+        stopped = dag_run.run_state(existing, derived) == "stopped"
         return _result("define", existing, derived, shown, say="This run was already defined; nothing changed.",
                        extra={"reused": True}, now=now, limits=limits, ignored=ignored,
+                       oneshot_remaining=_wave_budget(existing, derived, budget, now, limits=limits),
+                       spend_blocked_reason=_spend_blocked_reason(hermes_home, existing, children) if stopped else "",
                        spent=(hermes_home, children))
     dag_run.require_named_roles(args["nodes"])  # a new definition names the role of a node that reads like a check
     if not dag_run.make_room(omh_home, durable, _children(omh_home, segments, hermes_home), now):
@@ -1429,6 +1446,9 @@ def _ready(
     if budget is not None:
         slots["oneshot"] = dict(budget)  # only in a one-shot session: an interactive payload is unchanged
     task_budget = _wave_budget(record, derived, budget, now, limits=limits)
+    if action == "settle":
+        # A refusal here leaves the just-written outcome intact and reaches _settled_next_refused.
+        _continuation_guard(record, derived, hermes_home, children, task_budget)
     nodes = {str(node["id"]): node for node in record["nodes"]}
     # Each ready coding node goes to its chosen owner's fanout, never to delegate_task; checks and readers stay native.
     offered = dag_run.offerable(record, derived, now, limits=limits)
@@ -1900,33 +1920,45 @@ def dag_limits(hermes_home: Path) -> tuple[dag_run.Limits, tuple[str, ...]]:
     return dag_run.Limits(**values), tuple(ignored)
 
 
-def dag_spend_limit_usd(hermes_home: Path) -> float | None:
-    """Optional USD spend cap for post-exhaustion continuation (`plugins.entries.omh.settings.dag_max_spend_usd`)."""
-    try:
-        text = (Path(hermes_home) / "config.yaml").read_text(encoding="utf-8")
-        raw = runtime_paths.plugin_setting_text(text, "dag_max_spend_usd")
-    except (FileNotFoundError, OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
-        return None
-    if raw is None:
-        return None
-    try:
-        number = float(raw.strip())
-    except ValueError:
-        return None
-    if number != number or number in (float("inf"), float("-inf")) or number <= 0:
-        return None
-    return number
-
-
 def _spend_blocked_reason(hermes_home: Path, record: Mapping[str, Any], children: list[dict[str, Any]]) -> str:
-    cap_usd = dag_spend_limit_usd(hermes_home)
-    if cap_usd is None:
+    """Optional per-run limit on recorded child spend for post-exhaustion work."""
+    try:
+        text = (hermes_home / "config.yaml").read_text(encoding="utf-8")
+        raw = runtime_paths.plugin_setting_text(text, "dag_max_spend_usd")
+    except FileNotFoundError:
         return ""
-    usage = closing_usage(hermes_home, record, children)
-    cost = usage.get("cost_usd") if isinstance(usage, Mapping) else None
-    if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= cap_usd:
+    except (OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
+        return "spend_config_unreadable"
+    if raw is None:
+        return ""
+    try:
+        cap = float(raw)
+    except ValueError:
+        return "invalid_spend_limit"
+    if not math.isfinite(cap) or cap < 0:
+        return "invalid_spend_limit"
+    if cap == 0:
         return "spend_limit_reached"
-    return ""
+    usage = closing_usage(hermes_home, record, children)
+    if not usage:
+        return "spend_unobserved"
+    cost = usage.get("cost_usd")
+    if (isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost < 0
+            or usage.get("cost_partial") or usage.get("children_unrecorded") or usage.get("children_unread")
+            or not usage.get("children") or usage.get("priced") != usage["children"]):
+        return "spend_unobserved"
+    return "spend_limit_reached" if cost >= cap else ""
+
+
+def _continuation_guard(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],
+                        hermes_home: Path, children: list[dict[str, Any]], remaining: int | None) -> None:
+    """Recheck before later waves, including after a restart or a newly recorded settlement."""
+    if not record.get("continuations") or dag_run.run_state(record, derived) not in ("running", "needs_repair"):
+        return
+    reason = ("oneshot_budget_exhausted" if remaining is not None and remaining <= 0
+              else _spend_blocked_reason(hermes_home, record, children))
+    if reason:
+        raise dag_run.DagRefusal(reason, f"Continuation held ({reason}). Check the budget and child usage before retrying.")
 
 
 def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],

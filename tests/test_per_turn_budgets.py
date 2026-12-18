@@ -978,9 +978,15 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
             node["description"] = node["description"].replace(clause, "", 1)
             return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
 
-        # Opt-in per-run repair cap and repair strategy change (+228, its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry; #3783).
+        # Opt-in per-run repair cap and repair strategy change (+218, its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry; #3783).
         def without_repair_budget_and_strategy(target: dict) -> int:
             before = len(json.dumps(target, sort_keys=True, ensure_ascii=False))
+            current = ('node, two cycles by default. extend adds missing work twice after success or new '
+                       'independent work once when continuation.available. Report remaining gaps. ')
+            previous = ('node, at most two cycles. extend adds nodes to an all-passed run '
+                        'when the goal check finds work missing, at most two rounds. Past either limit, report what is open. ')
+            self.assertEqual(target["description"].count(current), 1)
+            target["description"] = target["description"].replace(current, previous, 1)
             props = target["parameters"]["properties"]
             self.assertEqual(
                 props.pop("max_repair_cycles"),
@@ -1000,7 +1006,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
             )
             return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
 
-        self.assertEqual(without_repair_budget_and_strategy(legacy), 228)
+        self.assertEqual(without_repair_budget_and_strategy(legacy), 218)
         self.assertEqual(without_wake(legacy), 39)
         self.assertEqual(without_contract(legacy), 134)
         self.assertEqual(without_fast(legacy), 215)
@@ -1032,7 +1038,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         # category values, so category growth cannot spend the parked cap.
         live = copy.deepcopy(schema)
         del live["parameters"]["properties"]["nodes"]["items"]["properties"]["category"]["enum"][-len(recipe):]
-        self.assertEqual(without_repair_budget_and_strategy(live), 228)
+        self.assertEqual(without_repair_budget_and_strategy(live), 218)
         self.assertEqual(without_wake(live), 39)
         self.assertEqual(without_contract(live), 134)
         self.assertEqual(without_fast(live), 215)
@@ -1052,7 +1058,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         delta = len(json.dumps(live, sort_keys=True, ensure_ascii=False)) - len(encoded)
         self.assertEqual(
             per_turn_context.plugin_tool_schema_chars_by_tool()["omh_dag"] - len(encoded) - delta,
-            75 + 20 + 85 + 70 + 62 + 3 + 37 + 145 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39 + 228,
+            75 + 20 + 85 + 70 + 62 + 3 + 37 + 145 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39 + 218,
         )
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, 429)  # Measured feature cap, not general headroom.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import time
 import unittest
@@ -11,7 +12,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from _delegation_state import PARENT, homes  # noqa: E402
+from _delegation_state import PARENT, homes, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_pause, dag_run  # noqa: E402
 from omh.plugin_bundle.omh.dag_open_run_nudge import (  # noqa: E402
     open_run_line,
@@ -21,7 +22,7 @@ from omh.plugin_bundle.omh.dag_open_run_nudge import (  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.tui import dag_block  # noqa: E402
 from test_dag_run_rules import calls_by_node, record_of  # noqa: E402
-from test_dag_tool import call, handoff, node, slots_table  # noqa: E402
+from test_dag_tool import call, child_started, handoff, node, slots_table  # noqa: E402
 
 
 def _prompt(detail: str) -> str:
@@ -308,6 +309,96 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             self.assertEqual(api_node["attempts"][-1]["outcome"], "failed")
             self.assertEqual(fix1_node["attempts"][-1]["outcome"], "failed")
 
+    def test_invalid_repair_edges_are_refused_before_strategy_comparison(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="edges", max_repair_cycles=5, nodes=[node("api")])
+            call(action="settle", run="edges", node="api", outcome="failed")
+            before = record_of(home, "edges")
+            bad = call(action="repair", run="edges", node="api", nodes=[node("fix", depends_on=("fix",))])
+            self.assertEqual(bad.get("reason"), "self_dependency", bad)
+            self.assertEqual(record_of(home, "edges"), before)
+
+    def test_renamed_reordered_repair_graph_does_not_buy_another_cycle(self) -> None:
+        def pair(first: str, second: str, parent: str) -> list[dict]:
+            return [node(first, depends_on=(parent,), prompt=_prompt("prepare input")),
+                    node(second, depends_on=(first,), prompt=_prompt("transform input"))]
+
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="chain", max_repair_cycles=5,
+                 nodes=[node("left"), node("right"), node("api", depends_on=("left", "right"))])
+            for parent in ("left", "right"):
+                handoff(home, "chain", parent)
+                call(action="settle", run="chain", node=parent, outcome="accepted")
+            call(action="settle", run="chain", node="api", outcome="failed", reason="timeout")
+            first = call(action="repair", run="chain", node="api", nodes=pair("a", "b", "left"))
+            self.assertIn("a", calls_by_node(first))
+            handoff(home, "chain", "a")
+            call(action="settle", run="chain", node="a", outcome="accepted")
+            call(action="settle", run="chain", node="b", outcome="failed", reason="timeout")
+            repeated = call(action="repair", run="chain", node="b", strategy="new labels",
+                            nodes=pair("a2", "b2", "left")[::-1])
+            self.assertEqual(repeated.get("reason"), "unchanged_repair_strategy", repeated)
+            self.assertEqual(record_of(home, "chain")["repairs"]["api"], [["a", "b"]])
+            changed = call(action="repair", run="chain", node="b", strategy="use the other input",
+                           nodes=pair("a2", "b2", "right"))
+            self.assertIn("a2", calls_by_node(changed))
+
+    def test_reworded_failure_cannot_substitute_for_progress(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="words", max_repair_cycles=5, nodes=[node("api")])
+            call(action="settle", run="words", node="api", outcome="failed", reason="timeout")
+            call(action="repair", run="words", node="api", nodes=[node("fix1")])
+            call(action="settle", run="words", node="fix1", outcome="failed", reason="request timed out")
+            second = call(action="repair", run="words", node="fix1",
+                          nodes=[node("fix2", prompt=_prompt("different wording"))])
+            self.assertEqual(second.get("reason"), "unchanged_repair_strategy", second)
+            self.assertEqual(record_of(home, "words")["repairs"]["api"], [["fix1"]])
+
+    def test_newly_met_criterion_counts_as_progress_at_the_first_replan(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="progress", max_repair_cycles=5,
+                 nodes=[node("verify", role="verify")],
+                 criteria=[{"id": "one", "text": "alpha"}, {"id": "two", "text": "beta"}])
+            for cycle, status in [(1, "unmet"), (2, "met")]:
+                token = dag_run.attempt_token(record_of(home, "progress")["nodes"][0])
+                handoff(home, "progress", "verify", f"CRITERION one #{token}: {status} - alpha checked\n"
+                        f"CRITERION two #{token}: unmet - beta missing")
+                call(action="settle", run="progress", node="verify", outcome="failed", reason="still missing")
+                repair = call(action="repair", run="progress", node="verify",
+                              nodes=[node(f"fix{cycle}", prompt=_prompt(f"address gap {cycle}"))])
+                self.assertIn(f"fix{cycle}", calls_by_node(repair), repair)
+                if cycle == 1:
+                    handoff(home, "progress", "fix1")
+                    call(action="settle", run="progress", node="fix1", outcome="accepted")
+
+    def test_observed_interruption_permits_retrying_same_approach(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="cut", max_repair_cycles=5, nodes=[node("api")])
+            call(action="settle", run="cut", node="api", outcome="failed")
+            call(action="repair", run="cut", node="api", nodes=[node("fix1")])
+            child_started(home, "cut", "fix1")
+            stop(home, "child-fix1", "interrupted", now=time.time())
+            call(action="settle", run="cut", node="fix1", outcome="blocked")
+            second = call(action="repair", run="cut", node="fix1", nodes=[node("fix2")])
+            self.assertIn("fix2", calls_by_node(second), second)
+
+    def test_provider_cut_does_not_mask_a_failed_peer_in_the_same_group(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="mixed", max_repair_cycles=5, nodes=[node("api")])
+            call(action="settle", run="mixed", node="api", outcome="failed")
+            call(action="repair", run="mixed", node="api", nodes=[node("a"), node("b")])
+            call(action="settle", run="mixed", node="a", outcome="failed", reason="test failure")
+            for _ in range(2):
+                call(action="settle", run="mixed", node="b", outcome="failed", provider_error=True)
+            result = call(action="repair", run="mixed", node="b", nodes=[node("c"), node("d")])
+            self.assertEqual(result.get("reason"), "unchanged_repair_strategy", result)
+
     def test_provider_error_infrastructure_cut_still_permits_retrying_same_approach(self) -> None:
         with homes() as home:
             slots_table(home)
@@ -327,6 +418,39 @@ class PostExhaustionContinuationTests(unittest.TestCase):
         super().setUp()
         reset_open_run_nudge()
         self.addCleanup(reset_open_run_nudge)
+
+    def test_rejected_continuation_never_mutates_the_run(self) -> None:
+        with homes() as home:
+            _exhaust_verifier(home)
+            record = record_of(home)
+            derived = dag_run.derive(record, [], time.time())
+            for expected, proposal in [
+                ("unknown_dependency", node("missing", depends_on=("unknown",))),
+                ("self_dependency", node("self", depends_on=("self",))),
+                ("extend_depends_on_open_node", node("blocked", depends_on=("verify",))),
+                ("write_scope_overlap", node("edit", scope=("src/",), depends_on=("api",))),
+                ("write_scope_overlap", node("rewrite", scope=("./src/api.py",), depends_on=("api",))),
+                ("write_scope_overlap", node("repeat", scope=("src/fix_1.py",), depends_on=("fix-1",))),
+            ]:
+                with self.subTest(proposal=proposal["id"]):
+                    candidate = copy.deepcopy(record)
+                    with self.assertRaises(dag_run.DagRefusal) as exc:
+                        dag_run.extend(candidate, derived, [proposal], None, time.time())
+                    self.assertEqual(exc.exception.reason, expected)
+                    self.assertEqual(candidate, record)
+
+    def test_continuation_repair_cannot_reopen_previous_scopes(self) -> None:
+        with homes() as home:
+            _exhaust_verifier(home)
+            continued = call(action="extend", run="feat", nodes=[node("guide", scope=("docs/",))])
+            self.assertIn("guide", calls_by_node(continued))
+            call(action="settle", run="feat", node="guide", outcome="failed")
+            refused = call(action="repair", run="feat", node="guide",
+                           nodes=[node("edit", depends_on=("api",), scope=("src/api.py",))])
+            self.assertEqual(refused.get("reason"), "write_scope_overlap", refused)
+            repaired = call(action="repair", run="feat", node="guide",
+                            nodes=[node("edit", depends_on=("api",), scope=("docs/guide.md",))])
+            self.assertIn("edit", calls_by_node(repaired), repaired)
 
     def test_independent_unattempted_work_proceeds_once_and_failed_verdict_persists(self) -> None:
         with homes() as home:
@@ -358,28 +482,12 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             )
             self.assertEqual((scope_refused["status"], scope_refused["reason"]), ("refused", "write_scope_overlap"))
 
-            # Repeating already-attempted repair work is refused.
-            repeat_refused = call(
-                action="extend",
-                run="cont",
-                nodes=[
-                    node(
-                        "repeat-fix",
-                        scope=("src/other_only.py",),
-                        depends_on=("api",),
-                        prompt=_prompt("alternate fix approach 1"),
-                    )
-                ],
-            )
-            # Scope didn't overlap, but exact same scope+prompt would repeat; verify exact signature match refuses:
-            repeat_exact = call(
-                action="extend",
-                run="cont",
-                nodes=[node("repeat-exact", role="verify", depends_on=("api",), prompt=_prompt("check feature"))],
-            )
-            self.assertEqual(repeat_refused["status"], "ok")  # distinct scope => genuinely new work
-            # Wait: check continuation spent now on repeat_refused! Use a clean run below for exact-repeat check.
-            self.assertEqual(repeat_exact["status"], "refused")
+            # A distinct scope is genuinely new work, even with a similar prompt.
+            distinct = call(action="extend", run="cont", nodes=[
+                node("repeat-fix", scope=("src/other_only.py",), depends_on=("api",),
+                     prompt=_prompt("alternate fix approach 1")),
+            ])
+            self.assertIn("repeat-fix", calls_by_node(distinct), distinct)
 
         # Clean run: verify exact-repeat refusal, single independent continuation, TUI block, and verdict preservation.
         with homes() as home:
