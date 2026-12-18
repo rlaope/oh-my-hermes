@@ -2,13 +2,14 @@
 
 Every test runs against a disposable OMH home. Nothing reads the developer's
 home, the repository or the cwd, and no vendor CLI is installed or spawned:
-the check test uses a program name that is absent on purpose.
+checks use absent programs or a stubbed version probe.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import tomllib
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -104,6 +105,50 @@ class ExecutorsCliTests(unittest.TestCase):
         self.assertIn("claude-code", listing["builtin"])
         self.assertFalse(listing["probed"])
         self.assertNotIn("devin", {entry["id"] for entry in listing["available_presets"]})
+
+    def test_agy_is_listed_but_only_enabled_by_add(self) -> None:
+        path = self.home / "routing" / "executors.toml"
+        with mock.patch("shutil.which") as which, mock.patch("subprocess.Popen") as spawn:
+            status, listing = self.cli("executors", "list", "--json")
+            self.assertEqual(status, 0)
+            available = {entry["id"]: entry for entry in listing["available_presets"]}
+            self.assertIn("agy", available)
+            self.assertFalse(available["agy"]["validated"])
+            self.assertEqual(available["agy"]["source_url"], "https://antigravity.google/docs/cli/headless/")
+            self.assertFalse(listing["enabled"])
+            self.assertFalse(path.exists())
+            self.assertEqual(self.cli("executors", "add", "agy")[0], 0)
+            which.assert_not_called()
+            spawn.assert_not_called()
+        self.assertEqual(tomllib.loads(path.read_text(encoding="utf-8"))["executors"], {"agy": {"preset": "agy"}})
+        self.assertEqual(self.cli("executors", "remove", "agy")[0], 0)
+        self.assertFalse(self.cli("executors", "list", "--json")[1]["enabled"])
+
+    @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
+    def test_agy_check_only_probes_the_version(self) -> None:
+        self.assertEqual(self.cli("executors", "add", "agy")[0], 0)
+        binary = self.work / "agy"
+        binary.touch(mode=0o755)
+        with mock.patch.dict(os.environ, {"PATH": str(self.work)}), mock.patch(
+            "omh.coding.executor_readiness.bounded_session_probe", return_value=(b"agy 1.0.0", "")
+        ) as probe:
+            status, result = self.cli("executors", "check", "agy")
+        self.assertEqual(status, 0, result)
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args.args[0], [str(binary), "--version"])
+        self.assertFalse(result["checked"][0]["validated"])
+
+    def test_custom_agy_is_reserved_and_never_overwritten(self) -> None:
+        original = 'schema_version = 1\n[executors.agy]\nargv = ["agy", "-p", "{prompt}"]\n'
+        self.write_config(original)
+        path = self.home / "routing" / "executors.toml"
+        before = path.read_bytes()
+        status, listing = self.cli("executors", "list", "--json")
+        self.assertEqual(status, 0)
+        self.assertFalse(listing["enabled"])
+        self.assertIn({"id": "agy", "field": "id", "reason": "shadowed_id"}, listing["rejected"])
+        self.assertNotEqual(self.cli("executors", "add", "agy", "--force")[0], 0)
+        self.assertEqual(path.read_bytes(), before)
 
     def test_add_unknown_preset_fails_and_writes_nothing(self) -> None:
         status, _payload = self.cli("executors", "add", "not-a-harness")

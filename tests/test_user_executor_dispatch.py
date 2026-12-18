@@ -272,6 +272,23 @@ class UserExecutorArgvTests(unittest.TestCase):
         self.assertEqual(argv, ["my-agent", "run", "--", prompt])
         self.assertEqual(argv.count(prompt), 1)
 
+    @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
+    def test_fake_agy_receives_the_prompt_as_one_literal_argument(self) -> None:
+        from omh.coding.user_executors import add_executor_preset
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binaries = _bin_dir(root, "agy", "", "#!{python}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+            spec = add_executor_preset(root / ".omh", "agy")
+            prompt = "line one\n$(id); `pwd` 'quote' {brace} --flag"
+            route = {"selected_model": "m", "selected_reasoning_effort": "high"}
+            for selection, flags in (({}, []), (route, ["--model", "m", "--effort", "high"])):
+                with self.subTest(selection=selection):
+                    argv = build_user_executor_argv("agy", prompt, selection, spec=spec)
+                    assert argv is not None
+                    result = subprocess.run(argv, env={"PATH": str(binaries)}, capture_output=True, text=True, check=True)
+                    self.assertEqual(json.loads(result.stdout), [*flags, "-p", prompt])
+
     def test_no_template_and_no_spec_is_still_unspawnable(self) -> None:
         self.assertIsNone(build_dispatch_argv("generic", "P"))
         self.assertIsNone(build_dispatch_argv("my-agent", "P"))
