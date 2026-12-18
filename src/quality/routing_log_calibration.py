@@ -143,7 +143,7 @@ def _recording_day(recorded_at: str) -> str:
 def _read_routing_record(path: Path) -> tuple[Mapping[str, Any] | None, str]:
     try:
         parsed = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return None, "unreadable_json"
     if not isinstance(parsed, dict):
         return None, "not_an_object"
