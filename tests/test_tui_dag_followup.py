@@ -240,6 +240,30 @@ class DagFollowupTests(unittest.TestCase):
         self.assertEqual(result["for_parent"], ["verify"])
         return result
 
+    def test_fast_verify_queued_behind_an_issued_check_does_not_hide_the_issued_one(self):
+        self._fast_parent_verify_settled(run="pair")
+        handoff(self.home, "pair", "verify")
+        call(action="settle", run="pair", node="verify", outcome="accepted")
+        call(action="extend", run="pair", nodes=[
+            node("extra", scope=("src/extra.py",)),
+            node("first", role="verify", depends_on=("extra",), label="Verify build"),
+            node("second", role="verify", depends_on=("extra",), label="Verify behavior"),
+        ])
+        handoff(self.home, "pair", "extra")
+        result = call(action="settle", run="pair", node="extra", outcome="accepted")
+        self.assertEqual(result.get("for_parent"), ["first"], result)
+        self.assertEqual(result["held_for_parent"], ["second"])
+        waiting = {**result, "for_parent": []}
+        self.assertEqual(dag_block.settled_run({"name": "omh_dag", "result": waiting}, ""), "")
+        self.assertEqual(result["calls"], [])
+        self.observe(result)
+        self.complete()
+        wait_out(self.app, self.now)
+        prompts = sent(self.client)
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("node first", prompts[0])
+        self.assertNotIn("second", prompts[0])
+
     def test_fast_parent_verify_recovers_with_zero_slots_dedups_replay_and_stops_when_completed(self):
         result = self._fast_parent_verify_settled()
         # Occupy all delegate slots with unrelated work.
