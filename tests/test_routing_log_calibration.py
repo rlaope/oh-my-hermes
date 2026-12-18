@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import json
-import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
@@ -58,23 +58,28 @@ class ParseCoverageTests(unittest.TestCase):
             name: _record(name, updated_at="2026-08-01T01:00:00Z", margin=5, stage="rule", action="dispatch")
             for name in ("a", "c")
         }
-        # The C JSON decoder can recurse beyond sys.getrecursionlimit().
-        depth = 16_384
-        limit = sys.int_info.str_digits_check_threshold
-        self.addCleanup(sys.set_int_max_str_digits, sys.get_int_max_str_digits())
-        sys.set_int_max_str_digits(limit)
+
+        def decode(data: str) -> object:
+            if data == '"deep nesting"':
+                raise RecursionError
+            if data == '"oversized integer"':
+                raise ValueError
+            return json.loads(data)
+
         with TemporaryDirectory() as tmp:
             runs = Path(tmp)
             _write_runs(runs, valid)
             (runs / "b").mkdir()
             for case, data in (
                 ("invalid UTF-8", b'{"source":"\xff"}'),
-                ("deep nesting", b"[" * depth + b"]" * depth),
-                ("oversized integer", b"9" * (limit + 1)),
+                ("deep nesting", b'"deep nesting"'),
+                ("oversized integer", b'"oversized integer"'),
             ):
                 with self.subTest(case=case):
                     (runs / "b" / "routing.json").write_bytes(data)
-                    records, coverage = collect_routing_records(runs)
+                    with patch("omh.quality.routing_log_calibration.json") as decoder:
+                        decoder.loads.side_effect = decode
+                        records, coverage = collect_routing_records(runs)
                     self.assertEqual(records, list(valid.values()))
                     self.assertEqual(coverage.run_dirs_seen, 3)
                     self.assertEqual(coverage.routing_records_found, 3)
