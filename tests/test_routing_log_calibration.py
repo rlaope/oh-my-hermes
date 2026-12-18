@@ -86,6 +86,8 @@ class ParseCoverageTests(unittest.TestCase):
                     self.assertEqual(coverage.parsed, 2)
                     self.assertEqual(coverage.skipped, {"unreadable_json": 1})
                     self.assertEqual(coverage.to_payload()["skipped_total"], 1)
+                    self.assertEqual(coverage.to_payload()["parse_coverage_percent"], 66.7)
+                    self.assertEqual((runs / "b" / "routing.json").read_bytes(), data)
 
     def test_every_skipped_record_is_counted_under_a_named_reason(self) -> None:
         with TemporaryDirectory() as tmp:

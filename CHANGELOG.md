@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Keep reports readable after a routing record fails to decode (#3813 by @forgoneops).**
+  Unreadable records count against coverage without hiding the surrounding decisions or
+  changing the source files.
+
 - **Hermes can validate the middleware OMH already registers (#3807 by @AnthonyFrancis).**
   The manifest now lists all three middleware kinds, so Hermes 1.0.7 no longer
   rejects the bundle for missing declarations during an upgrade. No new middleware
