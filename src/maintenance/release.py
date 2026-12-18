@@ -213,7 +213,9 @@ CONCEPTUAL_AWARENESS_SURFACES = ("request-to-handoff", "executor selection", "co
 # 13223 -> 13293: one `heretic` index line plus newline (+70), measured from
 # the producer after its situation was cut to fit the Hermes listing window;
 # no headroom.
-SKILL_INDEX_CHAR_LIMIT = 13293
+# 13293 -> 13367: one `mobile-pair` index line plus newline (+74), measured
+# from the producer; no headroom.
+SKILL_INDEX_CHAR_LIMIT = 13367
 # The longest single skill line in that index. Every description is already cut
 # to 60 characters, so what moves this is a longer skill name.
 # 100 -> 99: same word-boundary cut as above, measured from the producer.
@@ -1180,7 +1182,9 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65077
 # 561782 -> 561783 (2026-12-16): omh-docs routes spec-based local model recipe
 # questions to docs/LOCAL-MODELS.md (+1 in the product-docs row). Measured from
 # the producer. No headroom.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 561783
+# 561783 -> 564614: one `mobile-pair` capability row plus its separator (+2831), measured from the
+# producer. No headroom.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 564614
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three
@@ -1300,7 +1304,9 @@ FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # separator (+943); the templates stay in its on-demand reference.
 # 149250 -> 150167: one standalone `heretic` row plus separator (+917); the
 # scoring scripts stay in its bundled toolkit.
-STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 150167
+# 150167 -> 151107: one 938-character standalone `mobile-pair` row plus
+# separator (+940), measured from the producer.
+STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 151107
 STANDALONE_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 2200
 # ULW fold context ceiling (issue #954, PR D). The limit is the pre-D measured
 # value of the full profile's `skill_body` chars on `main` @ acb9a060, in the

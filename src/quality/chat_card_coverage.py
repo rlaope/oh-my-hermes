@@ -708,6 +708,14 @@ CHAT_CARD_COVERAGE_CASES: tuple[ChatCardCoverageCase, ...] = (
         "apply_capability_toggle",
     ),
     ChatCardCoverageCase(
+        "mobile-pair",
+        "Mobile pair",
+        "pair my phone with this computer",
+        "mobile-pair",
+        "mobile_pair",
+        "run_mobile_pair",
+    ),
+    ChatCardCoverageCase(
         "running-work-board",
         "Running work board",
         "지금 뭐 돌고 있어",

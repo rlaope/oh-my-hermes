@@ -1,0 +1,6 @@
+node_modules/
+dist/
+src-tauri/target/
+# gen/android is the committed Android project (it has its own .gitignore); the capability schemas are generated
+src-tauri/gen/schemas/
+*.tsbuildinfo
