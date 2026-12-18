@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes can validate the middleware OMH already registers (#3807 by @AnthonyFrancis).**
+  The manifest now lists all three middleware kinds, so Hermes 1.0.7 no longer
+  rejects the bundle for missing declarations during an upgrade. No new middleware
+  runs and no additional permissions are requested.
+
 - **Opt-in Antigravity CLI (`agy`) executor preset (#3801, #3802).**
   `omh coding executors add agy` enables an unvalidated local coding preset
   (`agy -p {prompt}`, optional `--model {model}` and `--effort {effort}`)
@@ -12,6 +17,11 @@ All notable changes will be documented here.
   `<omh_home>/routing/executors.toml` to an unused id (such as
   `[executors.my-agy]`) and update owner references; even `add agy --force`
   will not overwrite a custom entry.
+
+- **Fast DAGs can resume a parent verification after the build settles (#3806, #3808 by @chaneegyu1892).**
+  The foreground terminal can prompt the parent to finish its own check when
+  no worker is running, even with no free delegate slots or another check queued
+  behind it. The parent must still verify the result before accepting it.
 
 - **Codegraph now reads Python files with a UTF-8 byte order mark.**
   `omh codegraph tests --changed` keeps tests that import a changed module
