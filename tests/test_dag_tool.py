@@ -1981,6 +1981,74 @@ class ExtendTests(unittest.TestCase):
             self.assertEqual(result["reason"], "too_many_runs", result)
             self.assertFalse(dag_run.record_path(home.omh, PARENT, "new").exists())
 
+    def test_extend_does_not_recreate_a_run_pruned_before_its_lock(self) -> None:
+        with homes() as home:
+            self.assertEqual(self._done(home)["state"], "done")
+            victim = dag_run.record_path(home.omh, PARENT, "feat")
+            report = dag_run.handoff_path(home.omh, PARENT, "feat", "api")
+            locked = dag_run.locked
+
+            def prune_before_lock(path):
+                self.assertEqual(path, victim)
+                with patch.object(dag_run, "locked", locked):
+                    result = call(action="define", run="new", nodes=[node("api")])
+                self.assertEqual(result["status"], "ok", result)
+                self.assertFalse(victim.exists())
+                self.assertFalse(report.exists())
+                return locked(path)
+
+            with patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1), patch.object(dag_run, "locked", prune_before_lock):
+                result = call(action="extend", run="feat", nodes=[node("csv", depends_on=("api",))])
+            self.assertFalse(victim.exists())
+            self.assertFalse(report.exists())
+            self.assertEqual((result["status"], result["reason"]), ("refused", "run_not_found"))
+
+    def test_invalid_stored_identity_is_refused_without_writing(self) -> None:
+        for field, value in (("session_id", None), ("defined_at", None), ("defined_at", True),
+                             ("defined_at", "1"), ("defined_at", float("inf")), ("defined_at", 10**400)):
+            with self.subTest(field=field, value=value), homes() as home:
+                self._done(home)
+                path = dag_run.record_path(home.omh, PARENT, "feat")
+                record = json.loads(path.read_bytes())
+                if value is None:
+                    del record[field]
+                else:
+                    record[field] = value
+                content = json.dumps(record).replace("Infinity", "1e400")
+                path.write_text(content)
+                for action in ("extend", "define"):
+                    nodes = [node("api")] if action == "define" else [node("csv", depends_on=("api",))]
+                    with self.subTest(action=action), patch.object(dag_run, "write_run") as write_run:
+                        result = call(action=action, run="feat", nodes=nodes)
+                        write_run.assert_not_called()
+                        self.assertEqual((result["status"], result["reason"]), ("refused", "dag_store_unreadable"))
+                        self.assertIn(field, result["say"])
+                        self.assertEqual(path.read_text(), content)
+
+    def test_extend_rechecks_identity_but_accepts_updates_before_its_lock(self) -> None:
+        for field in ("defined_at", "session_id", "run", "unreadable", "updated_at"):
+            with self.subTest(field=field), homes() as home:
+                self._done(home)
+                path = dag_run.record_path(home.omh, PARENT, "feat")
+                record = dag_run.read_run(path)
+                record[field] = record[field] + 1 if field.endswith("_at") else "other"
+                record["name"] = "Updated name"
+                content = "{" if field == "unreadable" else json.dumps(record)
+                locked = dag_run.locked
+
+                def replace_before_lock(target):
+                    target.write_text(content)
+                    return locked(target)
+
+                with patch.object(dag_run, "locked", replace_before_lock):
+                    result = call(action="extend", run="feat", nodes=[node("csv", depends_on=("api",))])
+                if field == "updated_at":
+                    self.assertEqual(result["status"], "ok", result)
+                    self.assertEqual(dag_run.read_run(path)["name"], "Updated name")
+                else:
+                    self.assertEqual(result["status"], "refused")
+                    self.assertEqual(path.read_text(), content)
+
     def test_extend_takes_a_read_only_node_and_refuses_one_with_a_scope(self) -> None:
         with homes() as home:
             self._done(home)
