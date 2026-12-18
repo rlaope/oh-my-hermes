@@ -322,7 +322,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             describe="Chat card coverage cases",
             live=_chat_card_case_count,
             # show-reel adds one dedicated production card.
-            expected=91,
+            expected=92,
             sites=(
                 "tests/test_cli.py",
                 "tests/test_hermes_ux_quality.py",
@@ -335,7 +335,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             live=_route_hint_case_count,
             # show-reel adds one coverage hint and seven fixback alignment
             # cases for operations, the static-reference owner and ko/ja/zh.
-            expected=218,
+            expected=219,
             sites=(
                 "tests/test_cli.py",
                 "tests/test_hermes_ux_quality.py",
@@ -1043,7 +1043,8 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # reply, customers' refusals, a plain Korean sycophancy ask and a show flat stay off it (+8).
             # A Russian code-review fragment stays below dispatch (#3604).
             # Story modifiers, a negation, a question and an editing clause stay off the close route (#1789).
-            expected=1647,
+            # mobile-pair: a car over Bluetooth and headphones stay off it (+2).
+            expected=1649,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),
@@ -1690,7 +1691,8 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # fine-tune so a model refuses less keep inference-serving and model-finetuning (+8).
             # A Russian review with a bug check dispatches (#3604).
             # Whole story-close requests reach the checklist (#1789).
-            expected=1513,
+            # mobile-pair: one English and one Korean pairing request reach it (+2).
+            expected=1515,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),

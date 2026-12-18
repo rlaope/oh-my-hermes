@@ -105,9 +105,17 @@ class PhaseBPatchTests(unittest.TestCase):
 class ReviewedModelPatchTests(unittest.TestCase):
     """Exercise reviewed patches, without imposing generated-byte CI gates."""
 
+    def home_skill_count(self, mod):
+        home = mod.Document((ROOT / 'site/index.html').read_text(encoding='utf-8'))
+        counters = [int(node.attrs['data-skn']) for node in home.nodes if 'data-skn' in node.attrs]
+        self.assertEqual(len(counters), 1)
+        self.assertGreater(counters[0], 0)
+        return counters[0]
+
     def test_reviewed_fallbacks_keep_updated_model_order_values_and_effort(self):
         import render_site_guide as producer
         mod = renderer()
+        skill_count = self.home_skill_count(mod)
         source = mod.strip_owned((ROOT / 'site/guide/index.html').read_text(encoding='utf-8'), '/guide/')
         dictionary = {**mod.read_dictionary((ROOT / 'site/i18n.js').read_text(encoding='utf-8')), **mod.read_dictionary((ROOT / 'site/guide/guide-i18n.js').read_text(encoding='utf-8'))}
         for variant in ['order', 'value-effort', 'addition']:
@@ -133,7 +141,7 @@ class ReviewedModelPatchTests(unittest.TestCase):
                             strings[key][locale] = value
                         reference = mod.git_blob(ROOT, catalog['source_commit'], 'site/guide/index.html').decode()
                         localized = mod.bake_i18n(changed, strings, locale)
-                        result = mod.apply_patches(localized, catalog['pages']['/guide/']['patches'], 148, expected_source=changed, reference_source=reference, page_path='/guide/')
+                        result = mod.apply_patches(localized, catalog['pages']['/guide/']['patches'], skill_count, expected_source=changed, reference_source=reference, page_path='/guide/')
                         doc = mod.Document(result)
                         self.assertEqual([doc.outer(n) for n in doc.select('.g-model')], models)
                         for key in ['guide.route.no', 'guide.route.runs']:
@@ -143,6 +151,7 @@ class ReviewedModelPatchTests(unittest.TestCase):
     def test_fallback_attribute_exception_keeps_pinned_expect_and_semantic_guards(self):
         import render_site_guide as producer
         mod = renderer()
+        skill_count = self.home_skill_count(mod)
         source = mod.strip_owned((ROOT / 'site/guide/index.html').read_text(encoding='utf-8'), '/guide/')
         updated = copy.deepcopy(producer.SHIPPED_MODEL_RECOMMENDATIONS)
         chain = updated['categories']['deep']
@@ -164,13 +173,14 @@ class ReviewedModelPatchTests(unittest.TestCase):
                     ('url', changed.replace('../assets/models/openai.svg', '../assets/models/changed.svg', 1), fallback),
                 ]:
                     with self.subTest(locale=locale, case=label), self.assertRaisesRegex(mod.LocaleError, 'stale patch'):
-                        mod.apply_patches(value, [item], 148, expected_source=value, reference_source=reference, page_path='/guide/')
+                        mod.apply_patches(value, [item], skill_count, expected_source=value, reference_source=reference, page_path='/guide/')
                 with self.subTest(locale=locale, case='missing-reference'), self.assertRaisesRegex(mod.LocaleError, 'stale patch'):
-                    mod.apply_patches(changed, [fallback], 148, expected_source=changed, page_path='/guide/')
+                    mod.apply_patches(changed, [fallback], skill_count, expected_source=changed, page_path='/guide/')
 
     def test_reviewed_patches_follow_any_baked_star_count(self):
         from stamp_site_counts import compact, stamp
         mod = renderer()
+        skill_count = self.home_skill_count(mod)
         dictionary = {**mod.read_dictionary((ROOT / 'site/i18n.js').read_text(encoding='utf-8')), **mod.read_dictionary((ROOT / 'site/guide/guide-i18n.js').read_text(encoding='utf-8'))}
         for path, rel in [('/', 'index.html'), ('/guide/', 'guide/index.html')]:
             source = mod.strip_owned((ROOT / 'site' / rel).read_text(encoding='utf-8'), path)
@@ -183,13 +193,15 @@ class ReviewedModelPatchTests(unittest.TestCase):
                     self.assertGreater(n, 0)
                     with self.subTest(path=path, locale=locale, stars=stars):
                         localized = mod.bake_i18n(stamped, dictionary, locale)
-                        result = mod.apply_patches(localized, patches, 148, expected_source=stamped, reference_source=reference, page_path=path)
+                        result = mod.apply_patches(localized, patches, skill_count, expected_source=stamped, reference_source=reference, page_path=path)
                         self.assertIn(f'data-stars="{stars}">{compact(stars)}<', result)
+                        if path == '/':
+                            self.assertIn(f'data-skn="{skill_count}">{skill_count}<', result)
                         self.assertNotIn('>5.3k<', result)
                 drifted = stamp(source, 6600)[0].replace('>Start Guide<', '>Quick Start<', 1)
                 self.assertNotEqual(drifted, stamp(source, 6600)[0])
                 with self.subTest(path=path, locale=locale, case='nav-drift'), self.assertRaisesRegex(mod.LocaleError, 'stale patch'):
-                    mod.apply_patches(mod.bake_i18n(drifted, dictionary, locale), patches, 148, expected_source=drifted, reference_source=reference, page_path=path)
+                    mod.apply_patches(mod.bake_i18n(drifted, dictionary, locale), patches, skill_count, expected_source=drifted, reference_source=reference, page_path=path)
 
 
 class SpanEditingTests(unittest.TestCase):

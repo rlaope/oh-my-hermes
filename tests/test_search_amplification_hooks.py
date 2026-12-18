@@ -33,9 +33,12 @@ class SearchHookTests(unittest.TestCase):
         # router's cue tables); no literal was added.
         # 1296 -> 1297: the code-review hint helper's docstring quotes one Korean
         # fix request as an example; no cue word was added.
-        self.assertEqual(len(rows), 1297)
+        # 1297 -> 1300: mobile-pair's route hint phrases `모바일 페어링` and
+        # `omh 모바일 연결`, and `모바일 페어링` again as a mid-session awareness
+        # marker; no other literal moved.
+        self.assertEqual(len(rows), 1300)
         digest = hashlib.sha256(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
-        self.assertEqual(digest, "4ed830415a38240546f1976108d42ade7786b6954f76c3c441d2b861fcaa71eb")
+        self.assertEqual(digest, "1eb31430a6da471d92ce9fe0bca4b4863fcc58433aa618b17d845a2e3eb592e2")
 
     def test_disabled_awareness_uninstalled_research_and_ambiguous_requests_add_nothing(self):
         from omh.plugin_bundle.omh.hooks import llm_hooks
