@@ -39,6 +39,7 @@ from dataclasses import dataclass
 import json
 from typing import Any
 
+from .gateway_contract import DAG_CONTINUATION_AVAILABLE
 from .style import Line, Span
 from .theme import Theme
 from .width import truncate_line
@@ -91,7 +92,7 @@ def settled_run(payload: Mapping[str, Any], previous: str) -> str:
         return ""
     if result.get("state") == "stopped":
         continuation = result.get("continuation")
-        if not isinstance(continuation, Mapping) or continuation.get("available") is not True:
+        if not isinstance(continuation, Mapping) or continuation.get(DAG_CONTINUATION_AVAILABLE) is not True:
             return ""
     run = result.get("run")
     if not isinstance(run, str) or not run:
