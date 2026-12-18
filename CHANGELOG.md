@@ -77,6 +77,11 @@ All notable changes will be documented here.
     closing the side panel no longer moves the message being read (it slid
     40-100 px before).
 
+- **Local model presets keep a middle effort for Qwen3.8-27B-Uncensored-MLX-4bit.**
+  The local `capable` entry now requests `medium` without promoting it to
+  `high`. Local DeepSeek replies can also recover a complete, standalone
+  DSML batch of declared tool calls without retrying the model.
+
 ## 5.0.7 - 2026-12-15
 
 - **OMH Celestials for Hermes Desktop.** Explore the night valley of Elysium, the moonlit
