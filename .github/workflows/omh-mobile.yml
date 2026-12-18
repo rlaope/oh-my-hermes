@@ -1,0 +1,56 @@
+name: omh-mobile
+
+# omh-mobile (apps/omh-mobile): the page's typecheck and unit tests, then the Rust crate's tests and clippy. macOS,
+# because its runner has /usr/sbin/sshd and needs no WebKitGTK libraries for the Tauri crate: tests/sshd.rs starts
+# its own throwaway sshd there, and OMH_MOBILE_REQUIRE_SSHD=1 turns that test's "sshd could not start" skip into a
+# failure. The iOS and Android builds are not part of this job.
+
+on:
+  pull_request:
+    paths:
+      - "apps/omh-mobile/**"
+      - ".github/workflows/omh-mobile.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: omh-mobile-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install pnpm
+        run: npm install --global pnpm@11
+      - name: Install dependencies
+        working-directory: apps/omh-mobile
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        working-directory: apps/omh-mobile
+        run: pnpm typecheck
+      - name: Unit tests (vitest)
+        working-directory: apps/omh-mobile
+        run: pnpm test
+      # tauri::generate_context! reads the built page (frontendDist) at compile time
+      - name: Build the page
+        working-directory: apps/omh-mobile
+        run: pnpm build
+      - name: Rust tests (with the throwaway sshd required)
+        working-directory: apps/omh-mobile/src-tauri
+        env:
+          OMH_MOBILE_REQUIRE_SSHD: "1"
+        run: cargo test
+      - name: Clippy
+        working-directory: apps/omh-mobile/src-tauri
+        run: cargo clippy --all-targets -- -D warnings

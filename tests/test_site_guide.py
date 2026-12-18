@@ -23,7 +23,7 @@ SITE = ROOT / "site"
 GUIDE = SITE / "guide" / "index.html"
 GUIDE_I18N = SITE / "guide" / "guide-i18n.js"
 LANGS = ("en", "ko", "ja", "zh")
-SECTIONS = ("what", "install", "routing", "dag", "fresh", "tui", "omher", "more")
+SECTIONS = ("what", "install", "routing", "dag", "fresh", "tui", "omher", "mobile", "more")
 
 
 def _guide_strings() -> dict[str, dict[str, str]]:

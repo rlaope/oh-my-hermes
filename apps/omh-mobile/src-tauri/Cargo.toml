@@ -1,0 +1,25 @@
+[package]
+name = "omh-mobile"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "omh_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+# The SSH client. `ring` as its crypto backend rather than the default aws-lc-rs: aws-lc-rs needs CMake and a C
+# toolchain per target, which the iOS and Android builds would have to carry. key-rsa and hash-sha1 stay on: older
+# computers still present an RSA host key or offer only SHA-1 key exchange and MACs.
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "hash-sha1"] }
+# The seed of the app's ed25519 key (the same getrandom russh uses)
+getrandom = "0.4"

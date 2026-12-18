@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One frame of the torus widget: the art's lines and the status line, centred; spans colour the cells. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/frame"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fontFamily="monospace"
+    android:gravity="center"
+    android:includeFontPadding="false"
+    android:textColor="@color/omh_muted"
+    android:textSize="6.5dp" />

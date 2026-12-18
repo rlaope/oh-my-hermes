@@ -1,0 +1,7 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. -->
+    <style name="Theme.omh_mobile" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- the page colour (src/styles.css, page), so nothing light shows before or around it -->
+        <item name="android:windowBackground">@color/omh_page</item>
+    </style>
+</resources>
