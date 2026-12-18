@@ -238,11 +238,12 @@ def _extract_imports(tree: ast.AST, *, rel_path: str, current_module: str) -> li
 def _resolve_from_import_module(node: ast.ImportFrom, *, rel_path: str, current_module: str) -> str:
     if node.level == 0:
         return node.module or ""
-    package = (
-        current_module
-        if rel_path.endswith("/__init__.py") or rel_path == "__init__.py"
-        else current_module.rsplit(".", 1)[0]
-    )
+    if rel_path == "__init__.py":
+        package = "" if current_module == "__init__" else current_module
+    elif rel_path.endswith("/__init__.py"):
+        package = current_module
+    else:
+        package = current_module.rpartition(".")[0]
     package_parts = [part for part in package.split(".") if part]
     drop = node.level - 1
     if drop:
