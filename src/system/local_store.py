@@ -239,7 +239,7 @@ def read_jsonl_objects(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
     if not path.exists():
         return [], []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").split("\n")
     except OSError as exc:
         return [], [f"{path}: {exc}"]
     records: list[dict[str, Any]] = []
