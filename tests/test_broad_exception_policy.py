@@ -408,6 +408,13 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
     ),
     ClassifiedSite(
         "src/plugin_bundle/omh/hooks/tool_hooks.py",
+        "report",
+        INTENTIONAL,
+        "A host-provided log handler can raise arbitrary exceptions. A failed diagnostic after a pre-tool "
+        "decision must never replace a safety veto with a missing directive.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/hooks/tool_hooks.py",
         "_rule_directive_or_recorded_fault",
         INTENTIONAL,
         "The point of the handler is the exception the rules module did not anticipate: a "
@@ -999,6 +1006,13 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
     ),
     ClassifiedSite(
         "src/plugin_bundle/omh/consistency_trigger.py",
+        "run_workspace_probe",
+        INTENTIONAL,
+        "Transfers any workspace reader error through its private future to the observing hook, which keeps "
+        "the same budget and failure handling as inline reads. A worker cannot update turn state on its own.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/consistency_trigger.py",
         "snapshot_before_edit",
         INTENTIONAL,
         "Runs in pre_tool_call before an edit and must never fail or alter that edit. A failure is logged as a "
@@ -1266,8 +1280,10 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # `_resolve_workspace_root` (2 handlers), `emit_session_update`, `post_omh_card`, and `_rpc_dag_state`.
 # 135 -> 136 / 122 -> 123: `local_setup._safe_call`, the `omh local-setup` runtime probe (a non-HTTP
 # listener's http.client error is that engine's `unreachable` row, never a crash that drops the others).
-EXPECTED_HANDLER_COUNT = 136
-EXPECTED_ANCHOR_COUNT = 123
+# 136 -> 137 / 123 -> 124: run_workspace_probe returns a read failure to its original caller (#3721).
+# 137 -> 138 / 124 -> 125: slow-stage diagnostics cannot change pre-tool decisions (#3721).
+EXPECTED_HANDLER_COUNT = 138
+EXPECTED_ANCHOR_COUNT = 125
 
 
 class DerivedSite(NamedTuple):
