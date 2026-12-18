@@ -14,8 +14,10 @@ from fnmatch import fnmatchcase
 PATH_GLOB_SCORE = 20
 
 # Punctuation a sentence wraps around a path: quotes, backticks, brackets, and
-# the comma or full stop that ends the clause.
-_PATH_EDGE_CHARACTERS = "`'\"()[]{}<>,;:!?."
+# the comma or full stop that ends the clause. Leading `.` is kept so dotfiles
+# and dot-directories (`.env`, `.github/workflows/ci.yml`) stay intact.
+_PATH_EDGE_CHARACTERS = "`'\"()[]{}<>,;:!?"
+_PATH_TRAILING_CHARACTERS = f"{_PATH_EDGE_CHARACTERS}."
 
 
 def path_mentions(normalized_query: str) -> tuple[str, ...]:
@@ -23,7 +25,8 @@ def path_mentions(normalized_query: str) -> tuple[str, ...]:
 
     mentions: list[str] = []
     for word in normalized_query.split():
-        word = word.strip(_PATH_EDGE_CHARACTERS)
+        word = word.lstrip(_PATH_EDGE_CHARACTERS).rstrip(_PATH_TRAILING_CHARACTERS)
+        word = word.replace("\\", "/")
         if "/" in word or "." in word:
             mentions.append(word)
     return tuple(mentions)
