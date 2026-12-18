@@ -1068,5 +1068,64 @@ class AgentViewBelowTests(unittest.TestCase):
         self.assertLessEqual(top - output, 4, "the composer follows the output, no pad rows above it")
 
 
+class LeaderHintHoldsTheInputTests(unittest.TestCase):
+    """Vim NORMAL's Space leader arms a follower hint; the input does not move for it (owner, 2026-12-18).
+
+    The caret row and the region's last row are the same idle, armed, after a resize while armed, and after Esc,
+    with the region following short output and pinned to the bottom rows, at every sampled size."""
+
+    SIZES = [(rows, cols) for rows in (6, 7, 10, 13, 24, 50, 80) for cols in (40, 79, 80, 120)]
+
+    def app(self, rows: int, cols: int, *, pinned: bool) -> object:
+        from test_tui_modes import drawn, make_app
+
+        app = make_app(rows=rows, cols=cols)[0]
+        app._take_settings({"config": {"display": {"vim_mode": True}}})
+        app._on_input(Key(CHAR, "l", ctrl=True))
+        drawn(app)
+        app.transcript.add_notice("\n".join(f"line {n}" for n in range(rows * 2 if pinned else 2)))
+        app._on_input(Key(ESCAPE))  # NORMAL
+        drawn(app)
+        return app
+
+    def anchor(self, app: object) -> tuple[tuple[int, int] | None, int]:
+        from test_tui_modes import drawn
+
+        screen = drawn(app)
+        return app.terminal.screen.cursor, info_row_of(screen)  # type: ignore[attr-defined]
+
+    def resize(self, app: object, rows: int, cols: int) -> None:
+        app.terminal.screen.resize(rows, cols)  # type: ignore[attr-defined]
+        app._on_resize()
+        app._full_redraw()
+        app.redraw_at = None
+
+    def test_arming_the_leader_leaves_the_input_where_it_was(self) -> None:
+        for pinned in (False, True):
+            for rows, cols in self.SIZES:
+                with self.subTest(rows=rows, cols=cols, pinned=pinned):
+                    app = self.app(rows, cols, pinned=pinned)
+                    idle = self.anchor(app)
+                    app._on_input(Key(CHAR, " "))
+                    self.assertTrue(app._leader_armed())
+                    self.assertEqual(self.anchor(app), idle, "armed")
+                    app._on_input(Key(ESCAPE))
+                    self.assertFalse(app._leader_armed())
+                    self.assertEqual(self.anchor(app), idle, "after Esc")
+
+    def test_a_resize_across_80_columns_while_armed_leaves_the_input_where_idle_puts_it(self) -> None:
+        for rows in (10, 24, 50):
+            for start, end in ((120, 79), (79, 120), (80, 40), (40, 80)):
+                with self.subTest(rows=rows, start=start, end=end):
+                    app = self.app(rows, start, pinned=True)
+                    app._on_input(Key(CHAR, " "))
+                    self.resize(app, rows, end)
+                    self.assertTrue(app._leader_armed())
+                    armed = self.anchor(app)
+                    app._on_input(Key(ESCAPE))
+                    self.assertEqual(armed[1], self.anchor(app)[1], "the region ends on the same row armed and not")
+                    self.assertEqual(armed, self.anchor(app), "armed after the resize")
+
+
 if __name__ == "__main__":
     unittest.main()
