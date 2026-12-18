@@ -154,6 +154,37 @@ class TextEditTests(unittest.TestCase):
     def test_overlap_rejected(self):
         with self.assertRaises(OverlapError):
             apply_text_edits("abcdef\n", [_edit(0, 0, 3, "x"), _edit(0, 2, 4, "y")])
+        with self.assertRaises(OverlapError):
+            apply_text_edits("abcdef\n", [_edit(0, 1, 3, "x"), _edit(0, 1, 3, "y")])
+        with self.assertRaises(OverlapError):
+            apply_text_edits("abcdef\n", [_edit(0, 1, 4, "x"), _edit(0, 1, 2, "y")])
+
+    def test_same_position_zero_width_inserts_preserve_input_order(self):
+        self.assertEqual(
+            apply_text_edits("hello", [_edit(0, 0, 0, "A"), _edit(0, 0, 0, "B")]),
+            "ABhello",
+        )
+        self.assertEqual(
+            apply_text_edits(
+                "hello",
+                [_edit(0, 0, 0, "1"), _edit(0, 0, 0, "2"), _edit(0, 0, 0, "3")],
+            ),
+            "123hello",
+        )
+        self.assertEqual(
+            apply_text_edits(
+                "hello world",
+                [_edit(0, 5, 5, "A"), _edit(0, 5, 5, "B")],
+            ),
+            "helloAB world",
+        )
+        self.assertEqual(
+            apply_text_edits(
+                "hello world",
+                [_edit(0, 5, 5, "1"), _edit(0, 5, 5, "2"), _edit(0, 5, 5, "3")],
+            ),
+            "hello123 world",
+        )
 
     def test_crlf_and_trailing_newline_preserved(self):
         text = "LIMIT = 1\r\nprint(LIMIT)\r\n"

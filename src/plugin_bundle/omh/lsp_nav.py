@@ -293,11 +293,12 @@ def apply_text_edits(text: str, edits: list[dict[str, Any]]) -> str:
     """Apply LSP TextEdits to ``text`` (all positions relative to the original text).
 
     Edits are applied from the end backwards; overlapping ranges raise ``OverlapError``.
+    Multiple zero-width insertions at the same offset preserve their input order.
     Line endings outside the edited ranges are untouched.
     """
     starts, contents = _offsets(text)
-    spans: list[tuple[int, int, str]] = []
-    for edit in edits:
+    spans: list[tuple[int, int, int, str]] = []
+    for idx, edit in enumerate(edits):
         rng = edit.get("range") if isinstance(edit, dict) else None
         if not isinstance(rng, dict):
             raise UnsupportedEdit("text edit without a range")
@@ -305,13 +306,13 @@ def apply_text_edits(text: str, edits: list[dict[str, Any]]) -> str:
         end = _offset(starts, contents, len(text), rng.get("end") or {})
         if end < start:
             raise UnsupportedEdit("text edit range ends before it starts")
-        spans.append((start, end, str(edit.get("newText", ""))))
-    spans.sort(key=lambda span: (span[0], span[1]), reverse=True)
+        spans.append((start, end, idx, str(edit.get("newText", ""))))
+    spans.sort(key=lambda span: (span[0], span[1], span[2]), reverse=True)
     for later, earlier in zip(spans, spans[1:]):
         if earlier[1] > later[0]:
             raise OverlapError("overlapping text edits")
     out = text
-    for start, end, new in spans:
+    for start, end, _, new in spans:
         out = out[:start] + new + out[end:]
     return out
 
