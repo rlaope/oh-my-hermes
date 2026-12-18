@@ -15,14 +15,17 @@ load_local_package()
 from _delegation_state import PARENT, homes, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_pause, dag_run  # noqa: E402
 from omh.plugin_bundle.omh.dag_open_run_nudge import (  # noqa: E402
+    dag_followup,
+    wake_needed,
     open_run_line,
     reset_open_run_nudge,
     waiting_run,
 )
+from omh.plugin_bundle.omh.delegation_ledger import observe_delegate_call  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.tui import dag_block  # noqa: E402
 from test_dag_run_rules import calls_by_node, record_of  # noqa: E402
-from test_dag_tool import call, child_started, handoff, node, slots_table  # noqa: E402
+from test_dag_tool import call, child_started, choose, handoff, node, slots_table  # noqa: E402
 
 
 def _prompt(detail: str) -> str:
@@ -121,6 +124,173 @@ def _exhaust_verifier(
     return call(action="settle", run=run, node="verify", outcome="failed", reason="c2 still unmet after all repairs")
 
 
+class ExtendedProducerRepairTests(unittest.TestCase):
+    def _offer_two(self, home, evidence, *, independent=False):
+        slots_table(home)
+        if evidence == "fanout":
+            choose(home, "codex")
+        nodes = [node("api", scope=("api.py",))]
+        if independent:
+            nodes.append(node("other", scope=("other.py",)))
+        if evidence == "parent":
+            nodes.append(node("final", role="verify", depends_on=("api",), prompt=_prompt("verify")))
+        call(action="define", run="job", max_repair_cycles=7, nodes=nodes, fast=evidence == "parent")
+        for previous, current in (("api", "one"), ("one", "two")):
+            call(action="settle", run="job", node=previous, outcome="failed", reason="broken")
+            owner = "codex" if current == "two" and evidence == "fanout" else ""
+            repair = node(current, scope=("api.py",), owner=owner, prompt=_prompt(current))
+            if current == "two" and evidence == "parent":
+                repair = node(current, role="verify", prompt=_prompt(current))
+            result = call(action="repair", run="job", node=previous, strategy=f"strategy {current}", nodes=[repair])
+            self.assertEqual(result["status"], "ok", result)
+
+    def _two_repairs(self, home, *, evidence="failed"):
+        self._offer_two(home, evidence)
+        if evidence == "fanout":
+            self.assertEqual(call(action="export", run="job", owner="codex")["status"], "ok")
+        elif evidence not in ("missing", "parent"):
+            target = "one" if evidence == "unrelated" else "two"
+            child_started(home, "job", target, now=time.time() - (1 if evidence == "stale" else 0))
+            if evidence == "result":
+                self._sync_exit(home, time.time())
+            elif evidence not in ("running", "late"):
+                stop(home, f"child-{target}", "failed", now=time.time())
+        settled = call(action="settle", run="job", node="two", outcome="failed", reason="still broken")
+        eligible = evidence in ("failed", "result", "parent", "fanout")
+        self.assertEqual(settled["state"], "needs_repair" if eligible else "stopped")
+        self.assertEqual(settled["stall"]["repair_budget"]["roots"]["api"]["left"], 5)
+        if evidence == "late":
+            stop(home, "child-two", "failed", now=time.time() + 1)
+        return dag_run.record_path(home.omh, PARENT, "job")
+
+    def _sync_exit(self, home, now):
+        observe_delegate_call(
+            {"tool_name": "delegate_task", "session_id": PARENT, "tool_call_id": "sync",
+             "turn_id": "turn-3", "status": "ok", "duration_ms": 5000, **home.hooks(),
+             "result": json.dumps({"results": [{"task_index": 0, "status": "completed",
+                                                "exit_reason": "max_iterations", "truncated": True}]})},
+            now=now,
+        )
+
+    def _third(self, *nodes, target="two"):
+        return call(action="repair", run="job", node=target, strategy="third strategy", nodes=list(nodes))
+
+    def test_settlement_survives_ledger_eviction_and_replacement(self):
+        for started, returned, allowed in ((29, 31, False), (30, 33, False), (30, 31, True)):
+            with self.subTest(started=started, returned=returned), homes() as home:
+                with patch("time.time", return_value=30):
+                    self._offer_two(home, "result")
+                child_started(home, "job", "two", now=started)
+                self._sync_exit(home, returned)
+                with patch("time.time", return_value=32):
+                    settled = call(action="settle", run="job", node="two", outcome="failed", reason="broken")
+                self.assertEqual(settled["state"], "needs_repair" if allowed else "stopped")
+                attempt = record_of(home, "job")["nodes"][-1]["attempts"][-1]
+                self.assertTrue(attempt["child_exit"]["truncated"])
+                later = {"dag": {"run": "job", "node": "two"}, "started_at": 35}
+                with patch.object(dag_tool, "_children", return_value=[later] if allowed else []):
+                    self.assertEqual(call(action="status", run="job")["state"], settled["state"])
+                    result = self._third(node("three", prompt=_prompt("third")))
+                if allowed:
+                    self.assertEqual(result["status"], "ok", result)
+                else:
+                    self.assertEqual(result["status"], "refused", result)
+                    self.assertEqual(result["reason"], "repair_evidence_missing", result)
+
+    def test_status_wake_and_followup_offer_only_actionable_repairs(self):
+        for evidence in ("failed", "missing"):
+            with self.subTest(evidence=evidence), homes() as home:
+                path = self._two_repairs(home, evidence=evidence)
+                status = call(action="status", run="job")
+                record = dag_run.read_run(path)
+                now = time.time()
+                wake = wake_needed(record, dag_run.derive(record, [], now), now)
+                followup = dag_followup(session_id=PARENT, omh_home=str(home.omh),
+                                        hermes_home=str(home.hermes), run="job")
+                if evidence == "failed":
+                    self.assertEqual(status["state"], "needs_repair")
+                    self.assertIn("action=repair run=job node=two", status["say"])
+                    self.assertEqual(wake, ("needs_repair", ["two"]))
+                    self.assertIn("action=repair run=job node=two", followup[2])
+                else:
+                    self.assertEqual(status["state"], "stopped")
+                    self.assertNotIn("action=repair", status["say"])
+                    self.assertIn("repair_evidence_missing", status["say"])
+                    self.assertFalse(status["continuation"]["available"])
+                    self.assertEqual(status["stall"]["exhausted_roots"], [])
+                    self.assertIsNone(wake)
+                    self.assertIsNone(followup)
+                    extended = call(action="extend", run="job", nodes=[node("extra")])
+                    self.assertEqual(extended["reason"], "repair_evidence_missing")
+
+    def test_missing_return_does_not_hide_independent_work(self):
+        with homes() as home:
+            self._offer_two(home, "missing", independent=True)
+            result = call(action="settle", run="job", node="two", outcome="failed", reason="broken")
+            self.assertEqual(result["state"], "running")
+            call(action="settle", run="job", node="other", outcome="failed", reason="broken")
+            status = call(action="status", run="job")
+            self.assertIn("action=repair run=job node=other", status["say"])
+
+    def test_requires_current_dispatch_and_return(self):
+        for evidence in ("missing", "unrelated", "stale", "running", "late"):
+            with self.subTest(evidence=evidence), homes() as home:
+                path = self._two_repairs(home, evidence=evidence)
+                before = path.read_bytes()
+                result = self._third(node("three", scope=("api.py",), prompt=_prompt("third")))
+                self.assertEqual(result["status"], "refused")
+                self.assertEqual(result["reason"], "repair_evidence_missing")
+                self.assertIn("two", result["say"])
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_rejects_stale_root_and_scope_expansion_without_spending_cycle(self):
+        with homes() as home:
+            path = self._two_repairs(home)
+            before = path.read_bytes()
+            for target, scope in (("two", "other.py"), ("api", "api.py"), ("one", "api.py"),
+                                  ("two", "*"), ("two", "**/*.py"), ("two", "../api.py"), ("two", ".")):
+                with self.subTest(target=target, scope=scope):
+                    result = self._third(node("three", scope=(scope,), prompt=_prompt("third")), target=target)
+                    self.assertEqual(result["status"], "refused")
+                    self.assertEqual(path.read_bytes(), before)
+            result = self._third(node("three", scope=("api.py",)), node("extra", scope=("other.py",)))
+            self.assertEqual(result["reason"], "repair_scope_expanded")
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_inherits_scope_before_dispatch_and_preserves_read_only(self):
+        for omitted in (True, False):
+            with self.subTest(omitted=omitted), homes() as home:
+                path = self._two_repairs(home)
+                writer = node("three", prompt=_prompt("third"))
+                if omitted:
+                    del writer["write_scope"]
+                reader = dict(node("audit", role="review", depends_on=("three",)), read_only=True)
+                result = self._third(writer, reader)
+                self.assertIn("three", calls_by_node(result))
+                saved = dag_run.read_run(path)
+                self.assertEqual(len(saved["repairs"]["api"]), 3)
+                writer, reader = saved["nodes"][-2:]
+                self.assertEqual(writer["write_scope"], ["api.py"])
+                self.assertTrue(reader["read_only"])
+                self.assertEqual(reader["write_scope"], [])
+
+    def test_synchronous_exit_without_stop_is_observed(self):
+        with homes() as home:
+            path = self._two_repairs(home, evidence="result")
+            attempt = dag_run.read_run(path)["nodes"][-1]["attempts"][-1]
+            self.assertTrue(attempt["child_exit"]["truncated"])
+            result = self._third(node("three", scope=("api.py",), prompt=_prompt("third")))
+            self.assertEqual(result["status"], "ok", result)
+
+    def test_export_and_fast_parent_attempts_need_no_native_child(self):
+        for lane in ("fanout", "parent"):
+            with self.subTest(lane=lane), homes() as home:
+                path = self._two_repairs(home, evidence=lane)
+                self.assertEqual(dag_run.read_run(path)["nodes"][-1]["attempts"][-1]["lane"], lane)
+                result = self._third(node("three", scope=("api.py",), prompt=_prompt("third")))
+                self.assertEqual(result["status"], "ok", result)
+
+
 class BoundedRepairBudgetTests(unittest.TestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -209,6 +379,8 @@ class BoundedRepairBudgetTests(unittest.TestCase):
                         self.assertIn(f"r{cycle - 1}", block)
                         self.assertIn(f"cycle-failure-{cycle - 1}", block)
                 current = f"r{cycle}"
+                child_started(home, "longjob", current)
+                stop(home, f"child-{current}", "failed", now=time.time())
                 settled = call(action="settle", run="longjob", node=current, outcome="failed", reason=f"cycle-failure-{cycle}")
                 expected_state = "stopped" if cycle == 7 else "needs_repair"
                 self.assertEqual(settled["state"], expected_state)

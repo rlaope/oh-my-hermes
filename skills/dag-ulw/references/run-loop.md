@@ -232,6 +232,11 @@ Verify, repair, extend, verify. The verification node runs the real command. Whe
 - From cycle two, re-plan using the earlier failures. Describe the changed approach in `strategy` and
   change the actual work. Renaming nodes buys no retry. An infrastructure interruption can justify a retry.
   Read `stall` for unresolved criteria, producer dependencies and remaining cycles.
+- From cycle three for a producer with a declared `write_scope`, target the failed or blocked member of
+  the latest group. Native delegation requires a child return or recorded exit for that attempt by settlement.
+  If only an offer or a reason exists, report the missing result. External owners and parent checks need no
+  native child. Reuse only exact entries from the original producer’s `write_scope`. An omitted or empty
+  scope inherits those entries. Set `read_only=true` for a check that writes no workspace files.
 - Exhausted nodes stay failed. On a `stopped` run, check `continuation.available`. If true, compare the goal
   with `stall` and the completed work. For a gap within the original authority that needs no failed node
   or protected write scope, call `omh_dag action=extend` once for previously unattempted independent work.
