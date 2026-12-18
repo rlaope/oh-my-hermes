@@ -838,6 +838,48 @@ class McpInstallCliTests(unittest.TestCase):
         self.assertEqual(parsed["mcp_servers"]["omh.extra"]["command"], "extra-omh")
         self.assertEqual(parsed["mcp_servers"]["omh"]["command"], "omh")
 
+    def test_ensure_codex_toml_server_ignores_headers_inside_multiline_strings(self) -> None:
+        instructions = 'Example:\n"""quoted"""\n[mcp_servers."omh"]\ncommand = "old"\n'
+        literal_note = "[mcp_servers.omh]\ncommand = 'still-literal'\n"
+        before = (
+            '# comment with """ should not start multiline string\n'
+            "single_line = 'keep \"\"\" literal'\n"
+            'developer_instructions = """\n'
+            'Example:\n'
+            '\\"\\"\\"quoted\\"\\"\\"\n'
+            '[mcp_servers."omh"]\n'
+            'command = "old"\n'
+            '"""\n'
+            "literal_note = '''\n"
+            f"{literal_note}"
+            "'''\n"
+            '\n'
+            '[mcp_servers.omh]\n'
+            'command = "old-omh"\n'
+            'args = ["mcp", "serve"]\n'
+            'old_note = """\n'
+            '[mcp_servers.fake_boundary]\n'
+            '"""\n'
+            '\n'
+            '[mcp_servers.other]\n'
+            'command = "other"\n'
+        )
+        after = _ensure_codex_toml_server(
+            before,
+            command="omh",
+            args=["mcp", "serve"],
+            tools=["omh_status"],
+        )
+        parsed = tomllib.loads(after)
+        self.assertEqual(parsed["single_line"], 'keep """ literal')
+        self.assertEqual(parsed["developer_instructions"], instructions)
+        self.assertEqual(parsed["literal_note"], literal_note)
+        self.assertEqual(set(parsed["mcp_servers"].keys()), {"omh", "other"})
+        self.assertEqual(parsed["mcp_servers"]["omh"]["command"], "omh")
+        self.assertEqual(parsed["mcp_servers"]["omh"]["args"], ["mcp", "serve"])
+        self.assertEqual(parsed["mcp_servers"]["omh"]["enabled_tools"], ["omh_status"])
+        self.assertEqual(parsed["mcp_servers"]["other"]["command"], "other")
+
 
 if __name__ == "__main__":
     unittest.main()
