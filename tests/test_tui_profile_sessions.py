@@ -129,6 +129,36 @@ class ProfileSessionsTests(unittest.TestCase):
                     self.assertEqual([method for method, _ in client.calls],
                                      ["session.list", "session.active_list", "session.active_list"])
 
+    def test_arrival_keeps_the_highlighted_row_and_frames_the_filter_row_like_the_composer(self) -> None:
+        # The selected session must already exist in the gateway profile before its reply.
+        with closing(create_store(self.named)) as db:
+            for number in range(12):
+                insert(db, f"chat-{number}", f"Chat {number}", activity=500 - number)
+        app, client = self.open_picker(current="chat-7", command="/sessions")
+        picker = app.picker
+        self.take_inventory(app)
+
+        def drawn() -> list[str]:
+            return [line_text(line) for line in picker.lines(80, DEFAULT_THEME, 12, 700)]
+
+        waiting = drawn()
+        waiting_caret = picker.caret
+        reply(app, client, {"sessions": [{"id": "chat-7", "title": "Chat 7", "activity_at": 493}]})
+        settled = drawn()
+        frame = lambda lines: [index for index, text in enumerate(lines) if text.startswith((" Sessions", " ──", "──"))]
+        self.assertEqual(len(settled), len(waiting))  # the frame keeps its height and its rows as the status clears
+        self.assertEqual(frame(settled), frame(waiting))
+        def selected_row(lines: list[str]) -> int:
+            return next(i for i, row in enumerate(lines) if row.startswith("❯ ") and "Chat 7" in row)
+
+        self.assertEqual(selected_row(settled), selected_row(waiting))
+        self.assertEqual(picker.caret, waiting_caret)
+        self.assertEqual(picker.caret[0], len(settled) - 2)
+        self.assertIn("Chat 7", next(text for text in settled if text.startswith("❯ ")))
+        self.assertEqual(settled[-3], "─" * 80)  # the composer's own rules, full width, over and under the filter row
+        self.assertEqual(settled[-1], "─" * 80)
+        self.assertEqual(settled[-2], "❯ type to filter")
+
     def test_local_current_requires_a_match_in_the_known_gateway_profile(self) -> None:
         with closing(create_store(self.default)) as db:
             insert(db, "current", "Other profile", activity=200)

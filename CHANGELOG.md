@@ -36,6 +36,10 @@ All notable changes will be documented here.
   `omh codegraph tests --changed` keeps tests that import a changed module
   even when the test file starts with a BOM.
 
+- **Keep the session selection still as the gateway replies (#3814 by @DanRioDev).**
+  The session list retains a blank status row when loading finishes. The filter stays
+  between the composer rules when space permits.
+
 - **Opt-in Agent Skills discovery for opencode's repo scope (#1525, #3697).**
   `omh quality-evidence agent-skills --probe-opencode` checks whether
   `opencode debug skill` lists the matching pack's skill definitions in an
