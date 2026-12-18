@@ -523,6 +523,13 @@ does not dispatch a child. The failed verifier and its evidence remain
 in the run. Completing the independent work cannot turn that failure
 into a verified result.
 
+A profile may set `plugins.entries.omh.settings.dag_default_max_repair_cycles`
+(an integer from 2 through 10) as the cap for `define` calls that omit
+`max_repair_cycles`; an explicit argument on `define` still wins. Unset or
+2 keeps the legacy record and definition digest, while an invalid profile
+value refuses `define` with `invalid_max_repair_cycles` instead of silently
+falling back to 2.
+
 An optional `plugins.entries.omh.settings.dag_max_spend_usd` in the
 Hermes profile limits further continuation work based on the recorded
 cost of the run's Hermes children. Leave it unset for no dollar check,

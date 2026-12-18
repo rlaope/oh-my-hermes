@@ -695,11 +695,14 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
     budget = oneshot_budget(hermes_home, segments)
     joined = budget is not None or _joined_turn()
     admitted = (*dag_run.EXTERNAL_OWNERS, *sorted(live))
+    repair_cycles = args.get("max_repair_cycles")
+    if repair_cycles is None:
+        repair_cycles = _profile_default_repair_cycles(hermes_home)
     record = dag_run.new_record(durable, run, args.get("name"), args.get("goal"), args.get("nodes"), now,
                                 oneshot_limit=budget["limit"] if budget else None,
                                 oneshot_spent=budget["spent"] if budget else 0, named_roles=False,
                                 criteria=args.get("criteria"), fast=args.get("fast"),
-                                max_repair_cycles=args.get("max_repair_cycles"), owners=admitted)
+                                max_repair_cycles=repair_cycles, owners=admitted)
     # A define that asked for `fast` and did not get it is defined as usual; the reason is in the record's lint.
     ineligible = next((finding for finding in record["lint"] if finding.startswith("fast_ineligible:")), "")
     fast_note = dag_run.fast_say(ineligible.split(":", 1)[1].split(",")) if ineligible else ""
@@ -1918,6 +1921,40 @@ def dag_limits(hermes_home: Path) -> tuple[dag_run.Limits, tuple[str, ...]]:
         else:
             values[name.removeprefix("dag_")] = max(number, dag_run.MIN_MARK_SECONDS)
     return dag_run.Limits(**values), tuple(ignored)
+
+
+def _profile_default_repair_cycles(hermes_home: Path) -> int | None:
+    """Profile default for a run's repair cap when `define` omits `max_repair_cycles`.
+
+    Reads ``plugins.entries.omh.settings.dag_default_max_repair_cycles`` (an integer in
+    ``[MAX_REPAIR_CYCLES, MAX_REPAIR_CYCLES_LIMIT]``). Missing or unreadable config means the legacy
+    default (None); an out-of-range or non-integer value is refused instead of silently using 2.
+    """
+    try:
+        text = (Path(hermes_home) / "config.yaml").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
+        return None
+    try:
+        raw = runtime_paths.plugin_setting_text(text, "dag_default_max_repair_cycles")
+    except runtime_paths.RuntimeBindingError:
+        return None
+    if raw is None:
+        return None
+    value: int | None
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = None
+    if value is None or not (dag_run.MAX_REPAIR_CYCLES <= value <= dag_run.MAX_REPAIR_CYCLES_LIMIT):
+        raise dag_run.DagRefusal(
+            "invalid_max_repair_cycles",
+            f"plugins.entries.omh.settings.dag_default_max_repair_cycles must be an integer between "
+            f"{dag_run.MAX_REPAIR_CYCLES} and {dag_run.MAX_REPAIR_CYCLES_LIMIT}; fix it or pass "
+            "max_repair_cycles on define.",
+        )
+    return value
 
 
 def _spend_blocked_reason(hermes_home: Path, record: Mapping[str, Any], children: list[dict[str, Any]]) -> str:
