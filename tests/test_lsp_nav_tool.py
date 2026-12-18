@@ -310,6 +310,17 @@ class ApplyWorkspaceEditTests(_Root):
         self.assertEqual(result, [("a.py", 2)])
         self.assertEqual(self.read("a.py"), "CAP = 1\nprint(CAP)\n")
 
+    def test_aliased_uris_recheck_snapshot_before_writing(self):
+        path = self.write("same.py", "OLD = 1\n")
+        uri = path_to_uri(path)
+        head, tail = uri.rsplit("/", 1)
+        expected = self.snapshot(path)
+        self.write("same.py", "NEW = 1\n")
+        targets = {uri: [_edit(0, 0, 3, "VAR")], f"{head}/./{tail}": [_edit(0, 6, 7, "2")]}
+        with self.assertRaises(StaleFile):
+            apply_workspace_edit(self.root, targets, expected)
+        self.assertEqual(self.read("same.py"), "NEW = 1\n")
+
     def test_aliased_uris_overlapping_ranges_rejected(self):
         a = self.write("a.py", "LIMIT = 1\n")
         uri = path_to_uri(a)

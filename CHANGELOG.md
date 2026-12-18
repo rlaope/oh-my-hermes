@@ -58,6 +58,10 @@ All notable changes will be documented here.
   run with no reported usage is marked incomplete, and conversation totals are
   unchanged. No session ids or text are exported.
 
+- **Combine edits that resolve to the same file (#3820 by @RobinALG87).**
+  LSP edits supplied through multiple URIs for one real path are planned together.
+  Conflicting edits are rejected before writing.
+
 - **Verification gate.** Run `toolkit/scripts/witness.py` to check a regression
   test against a fix and its base in temporary worktrees and save a JSON receipt.
 
