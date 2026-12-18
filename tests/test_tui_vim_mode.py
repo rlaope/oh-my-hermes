@@ -5,9 +5,10 @@ before. On, the main composer starts in INSERT and Esc goes to NORMAL, where
 a character is a command and never text (`omh.tui.composer`, Vim mode). The
 app gives Esc to the composer while it is in INSERT, so that press never
 arms the clear or the rewind and never interrupts a turn; from NORMAL, Esc
-does what it does without vim mode. Questions, pickers, the agent list and
-the composers that stand in for the draft (a question's answer, a masked
-secret, a tell row) keep their own keys.
+does what it does without vim mode. A question's text field is modal too:
+Esc leaves INSERT and a second Esc, from NORMAL, cancels the question.
+Question lists, pickers, the agent list and the composers for a masked
+secret or a tell row keep their own keys.
 
 Every NORMAL command the docs list has a test here, with a count where it
 takes one, over plain text, several lines, a paste chip, an image token and
@@ -939,7 +940,7 @@ class AppOwnersTests(unittest.TestCase):
         self.assertEqual(client.answers[0][0], "srq-1")
         self.assertEqual(app.composer.text, "draft")
 
-    def test_a_question_typed_into_is_not_modal_and_esc_declines_it(self) -> None:
+    def test_a_question_typed_into_is_modal_esc_goes_to_normal_and_a_second_esc_declines_it(self) -> None:
         now = [100.0]
         app, client = make_app(clock=lambda: now[0])
         app._take_settings({"config": {"display": {"vim_mode": True}}})
@@ -947,10 +948,34 @@ class AppOwnersTests(unittest.TestCase):
         now[0] += 1.0
         type_text(app, "hjkl")
         self.assertEqual(app.composer.text, "hjkl")
-        self.assertNotIn(VIM_INSERT, info(app))
-        app._on_input(ESC)
+        self.assertTrue(app.composer.vim and not app.composer.normal)
+        app._on_input(ESC)  # INSERT -> NORMAL: the question and what was typed stay
+        self.assertEqual(client.answers, [])
+        self.assertIsNotNone(app.slot)
+        self.assertEqual(app.composer.text, "hjkl")
+        self.assertTrue(app.composer.normal)
+        app._on_input(Key(CHAR, "x"))  # a command now, not text
+        self.assertEqual(app.composer.text, "hjk")
+        app._on_input(ESC)  # already NORMAL: cancels, as Esc on a list row
         self.assertEqual(client.answers[0][0], "srq-1")
         self.assertTrue(app.composer.vim)  # the draft comes back, modal
+
+    def test_a_lone_esc_byte_from_the_decoder_leaves_insert_in_a_question_field(self) -> None:
+        now = [100.0]
+        app, client = make_app(clock=lambda: now[0])
+        app._take_settings({"config": {"display": {"vim_mode": True}}})
+        app._on_server_request(ServerRequest("srq-1", "clarify", CLARIFY))
+        now[0] += 1.0
+        type_text(app, "hi")
+        decoder = KeyDecoder(clock=lambda: now[0])
+        self.assertEqual(decoder.feed(b"\x1b"), [])  # a lone ESC is held until the silence settles it
+        now[0] += 0.5
+        (event,) = decoder.flush()
+        self.assertEqual(event, Key(ESCAPE))
+        app._on_input(event)
+        self.assertEqual(client.answers, [])
+        self.assertTrue(app.composer.normal)
+        self.assertEqual(app.composer.text, "hi")
 
     def test_a_masked_secret_is_not_modal(self) -> None:
         now = [100.0]

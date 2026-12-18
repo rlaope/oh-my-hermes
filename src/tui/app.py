@@ -5962,6 +5962,8 @@ class App(ModesMixin, AgentViewMixin):
         if opened.wants_text:
             # An answer to Hermes is typed into a composer of its own, which records no history.
             self.slot_draft, self.composer = self.composer, Composer(masked=opened.masked, records_history=False)
+            if opened.method == "clarify" and self.slot_draft.vim:
+                self.composer.set_vim(True)  # the question's text field is modal as the draft is; secrets stay plain
 
     def _request_owner(self, params: Mapping[str, Any]) -> str:
         """The session a server request came from: its `session_id`, main's when it names none."""
@@ -6212,11 +6214,20 @@ class App(ModesMixin, AgentViewMixin):
                 self.proofread_intent = True
                 self._start_proofread()
             return
+        if (
+            self.slot is not None and self.slot.method == "clarify" and not self.slot.picking and self.composer.vim
+            and isinstance(event, Key) and event.name == ESCAPE
+            and (not self.composer.normal or self.composer.pending)
+        ):
+            self.composer.handle(event)  # a modal text field: Esc leaves INSERT (or drops a half-typed command); the question stays
+            return
         if self.slot is not None and _slot_owns(self.slot, event, self.composer.text):
             question = self.slot.question_index
             self._sync_draft(self.slot)  # the clarify field's words, which a Submit row sends
             answer = self.slot.handle_key(event)
             if isinstance(answer, TypeIt):
+                if self.composer.vim and self.composer.normal:
+                    self.composer.set_vim(True)  # a field reopened from the list starts in INSERT
                 self.composer.handle(answer.key)  # the key that opened the clarify's text field is its first text
             elif answer is not None:
                 if self.slot.method == "approval" and not answer.stops and not answer.tell:
