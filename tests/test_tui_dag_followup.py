@@ -1,14 +1,18 @@
 """Bounded recovery for a foreground DAG turn that settled work without an edit."""
 from __future__ import annotations
 
+import os
 import unittest
+from unittest.mock import patch
 
 from _delegation_state import PARENT, homes
 from test_dag_repair_budget_and_continuation import _exhaust_verifier, _write_settings
-from test_dag_tool import call, node, slots_table
+from test_dag_tool import call, handoff, node, slots_table
 from test_tui_gateway_recovery import sent, streaming, wait_out
 from test_tui_modes import SID, answer, make_app, notices, type_text
 from omh.plugin_bundle.omh import dag_pause
+from omh.plugin_bundle.omh.tools import dag_tool
+from omh.tui import dag_block
 from omh.tui.app import AUTO_CONTINUE_LIMIT, AUTO_CONTINUE_SECONDS, QueuedLine
 from omh.tui.gateway import Event, ServerRequest
 from omh.tui.keys import ESCAPE, Key
@@ -217,3 +221,131 @@ class DagFollowupTests(unittest.TestCase):
                     self.complete()
                     wait_out(self.app, self.now)
                     self.assertEqual(sent(self.client), [])
+
+    def _fast_parent_verify_settled(self, *, run: str = "feat"):
+        self.begin()
+        slots_table(self.home)
+        call(
+            action="define",
+            run=run,
+            fast=True,
+            nodes=[
+                node("build", scope=("src/app.py",)),
+                node("verify", role="verify", depends_on=("build",), label="Verify build"),
+            ],
+        )
+        handoff(self.home, run, "build")
+        result = call(action="settle", run=run, node="build", outcome="accepted")
+        self.assertEqual(result["calls"], [])
+        self.assertEqual(result["for_parent"], ["verify"])
+        return result
+
+    def test_fast_verify_queued_behind_an_issued_check_does_not_hide_the_issued_one(self):
+        self._fast_parent_verify_settled(run="pair")
+        handoff(self.home, "pair", "verify")
+        call(action="settle", run="pair", node="verify", outcome="accepted")
+        call(action="extend", run="pair", nodes=[
+            node("extra", scope=("src/extra.py",)),
+            node("first", role="verify", depends_on=("extra",), label="Verify build"),
+            node("second", role="verify", depends_on=("extra",), label="Verify behavior"),
+        ])
+        handoff(self.home, "pair", "extra")
+        result = call(action="settle", run="pair", node="extra", outcome="accepted")
+        self.assertEqual(result.get("for_parent"), ["first"], result)
+        self.assertEqual(result["held_for_parent"], ["second"])
+        waiting = {**result, "for_parent": []}
+        self.assertEqual(dag_block.settled_run({"name": "omh_dag", "result": waiting}, ""), "")
+        self.assertEqual(result["calls"], [])
+        self.observe(result)
+        self.complete()
+        wait_out(self.app, self.now)
+        prompts = sent(self.client)
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("node first", prompts[0])
+        self.assertNotIn("second", prompts[0])
+
+    def test_fast_parent_verify_recovers_with_zero_slots_dedups_replay_and_stops_when_completed(self):
+        result = self._fast_parent_verify_settled()
+        # Occupy all delegate slots with unrelated work.
+        slots_table(self.home, running=[(f"busy{i}", os.getpid()) for i in range(50)])
+        self.assertEqual(dag_tool.free_slots(self.home.hermes)["free"], 0)
+        self.observe(result)
+        self.complete()
+        wait_out(self.app, self.now)
+        prompt, = sent(self.client)
+        self.assertIn("action=status run=feat", prompt)
+        self.assertIn("action=ready run=feat", prompt)
+        self.assertIn("verify", prompt)
+        self.assertIn("do not auto-accept", prompt)
+
+        # Replaying the unchanged settlement result must not trigger another turn.
+        streaming(self.app)
+        self.observe(result)
+        self.complete()
+        wait_out(self.app, self.now)
+        self.assertEqual(sent(self.client), [prompt])
+
+        # Once the parent runs and settles verify accepted, the completed run triggers no further turn.
+        streaming(self.app)
+        handoff(self.home, "feat", "verify")
+        done = call(action="settle", run="feat", node="verify", outcome="accepted")
+        self.assertEqual((done["state"], done["verdict"]), ("done", "verified"))
+        self.observe(done)
+        self.complete()
+        wait_out(self.app, self.now)
+        self.assertEqual(sent(self.client), [prompt])
+
+    def test_fast_parent_verify_respects_real_worker_late_pause_cancel_and_budget(self):
+        # Real non-fast verify worker handed out -> negative control: no follow-up armed.
+        self.begin()
+        slots_table(self.home)
+        call(
+            action="define",
+            run="realworker",
+            fast=False,
+            nodes=[
+                node("build", scope=("src/w.py",)),
+                node("verify", role="verify", depends_on=("build",), label="Verify worker"),
+            ],
+        )
+        handoff(self.home, "realworker", "build")
+        settled = call(action="settle", run="realworker", node="build", outcome="accepted")
+        self.assertEqual(len(settled["calls"]), 1)
+        self.observe(settled)
+        self.complete()
+        self.assertIsNone(self.app.auto_continue)
+
+        # Late pause during delay suppresses submission.
+        res_pause = self._fast_parent_verify_settled(run="fpause")
+        self.observe(res_pause)
+        self.complete()
+        self.assertIsNotNone(self.app.auto_continue)
+        self.assertEqual(dag_pause.pause_run(self.home.omh, self.home.hermes, PARENT, "fpause")["status"], "paused")
+        wait_out(self.app, self.now)
+        self.assertEqual(sent(self.client), [])
+        # Release the parent lane held through pause before exercising the next independent run.
+        call(action="cancel", run="fpause")
+
+        # Late cancellation during delay suppresses submission.
+        res_cancel = self._fast_parent_verify_settled(run="fcancel")
+        self.observe(res_cancel)
+        self.complete()
+        self.assertIsNotNone(self.app.auto_continue)
+        call(action="cancel", run="fcancel")
+        wait_out(self.app, self.now)
+        self.assertEqual(sent(self.client), [])
+
+        # Exhausted oneshot budget suppresses submission.
+        res_budget = self._fast_parent_verify_settled(run="fbudget")
+        self.observe(res_budget)
+        with patch.object(dag_tool, "oneshot_budget", return_value={"remaining": 0}):
+            self.complete()
+            wait_out(self.app, self.now)
+        self.assertEqual(sent(self.client), [])
+
+        # Non-fast `for_parent` settlement remains excluded by `dag_block.settled_run`.
+        non_fast_for_parent = {k: v for k, v in res_budget.items() if k != "fast"}
+        self.assertEqual(
+            dag_block.settled_run({"name": "omh_dag", "result": non_fast_for_parent}, ""),
+            "",
+        )
