@@ -6467,43 +6467,6 @@ class App(ModesMixin, AgentViewMixin):
         items.append(("Esc", "cancel"))
         return tuple(items)
 
-    def _leader_below_lines(self, cols: int) -> list[Line]:
-        """One armed-only Space follower row above the info line at 80+ columns."""
-        followers = self._leader_followers()
-        budget = max(cols - INFO_INSET - 5, 1)  # `SPC: ` is 5 cells
-        full_width = sum(cell_width(f"{k} {d}") for k, d in followers) + 3 * max(len(followers) - 1, 0)
-        shown: Sequence[tuple[str, str]]
-        omitted = 0
-        if full_width <= budget:
-            shown = followers
-        else:
-            esc = followers[-1]
-            head = followers[:-1]
-            chosen: list[tuple[str, str]] = [esc]
-            omitted = len(head)
-            for k in range(len(head), -1, -1):
-                cand = [*head[:k], esc]
-                rem = len(head) - k
-                suffix = f"+{rem} in Vim help" if rem else ""
-                width = sum(cell_width(f"{key} {desc}") for key, desc in cand) + 3 * max(len(cand) - 1, 0)
-                if suffix:
-                    width += 3 + cell_width(suffix)
-                if width <= budget:
-                    chosen = cand
-                    omitted = rem
-                    break
-            shown = chosen
-        spans: list[Span] = [Span(" " * INFO_INSET), Span("SPC:", self.theme.label), Span(" ")]
-        for index, (key, desc) in enumerate(shown):
-            if index:
-                spans.append(Span(" · ", self.theme.dim))
-            spans.append(Span(key, self.theme.user))
-            spans.append(Span(f" {desc}", self.theme.hint))
-        if omitted:
-            spans.append(Span(" · ", self.theme.dim))
-            spans.append(Span(f"+{omitted} in Vim help", self.theme.hint))
-        return [truncate_line(tuple(spans), cols)]
-
     def _leader_inline_forms(self) -> tuple[str, ...]:
         """Compact Space follower forms for narrow widths or tiny terminals, longest first."""
         followers = self._leader_followers()
@@ -12416,18 +12379,7 @@ class App(ModesMixin, AgentViewMixin):
             # The plan breathes: a blank row over it (where the tail does not end blank) and one between it and the rule.
             gaps=(self.panel_shown, self.panel_shown),
             gap_reserve=1 + int(rows >= TIP_MIN_ROWS),  # the working row and its tip, kept free as the turn ends
-            below=(
-                self._leader_below_lines(cols)
-                if (
-                    not self.menu_under
-                    and not self._menu_rows()
-                    and self._leader_armed()
-                    and cols >= 80
-                    and not is_tiny(rows, cols)
-                    and not self._composer_hidden()
-                )
-                else self.menu_under  # read after `_slot_lines` made it
-            ),
+            below=self.menu_under,  # read after `_slot_lines` made it; the Space followers ride the info line
             agents=self._drawn("the agent view", lambda: self._agent_view(cols, rows), cols),
             tail_floor=self._working_rows(),
             known_slash=self.known_slash,
@@ -12681,7 +12633,7 @@ class App(ModesMixin, AgentViewMixin):
                 say = proofread.HINT_CORRECT
             else:
                 say = proofread.HINT_REMOVE if spelling.word in self.proofread_words else proofread.HINT_ADD
-        if not say and self._leader_armed() and (cols < 80 or is_tiny(self.size[1], cols)):
+        if not say and self._leader_armed():
             say = self._leader_inline_forms()
         if not say and self._busy() and self._composer_open():
             say = self._busy_send_keys()
