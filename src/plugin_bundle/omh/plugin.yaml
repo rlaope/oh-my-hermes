@@ -39,6 +39,10 @@ provides_tools:
 capabilities:
   - llm.session_fork
   - conversation.cards
+provides_middleware:
+  - llm_execution
+  - llm_request
+  - tool_request
 provides_hooks:
   - kanban_task_blocked
   - kanban_task_claimed
