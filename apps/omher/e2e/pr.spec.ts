@@ -4,6 +4,7 @@
 // the node. The demo plan (mock.demo): Color tokens merged #2353, Theme toggle merged #2352, Page styles open
 // #2359, Code block colors draft #2360, the rest none.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -20,7 +21,7 @@ const WANT: Record<string, [number, string, string] | null> = {
 const COLORS: Record<string, [string, string]> = {
   open: ["rgb(63, 185, 80)", "rgb(26, 127, 55)"],
   merged: ["rgb(163, 113, 247)", "rgb(130, 80, 223)"],
-  draft: ["rgb(145, 152, 161)", "rgb(89, 99, 110)"],
+  draft: ["rgb(139, 150, 168)", "rgb(89, 99, 110)"],
 };
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -55,6 +56,7 @@ async function openDemo(page: Page, theme: "dark" | "light" = "dark") {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("places").click();
+  await dockPanel(page);
   // the tabs slide in with the panel: press one once it has stopped
   await motionDone(page);
   await page.getByTestId("panel-tab-runs").click();

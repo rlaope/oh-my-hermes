@@ -91,6 +91,7 @@ DEFINITION = SkillDefinition(
         "The ask is training a model for new behavior on your own data with SFT, DPO, RLVR or a LoRA adapter; use `model-finetuning`.",
         "The ask is turning lessons from OMH sessions into rules or guidance; use `rules-distill`.",
         "The ask is onboarding a new model generation into OMH's routing, calibration, or pricing; use `model-optimization`.",
+        "The ask is changing the model's behavior, not its size, by a training-free weight edit; use `heretic`.",
     ),
     good_example=SkillExample(
         prompt="Quantize our Llama 3.1 8B support classifier so it fits on one 16 GB GPU under vLLM, and tell me how much accuracy we lose.",

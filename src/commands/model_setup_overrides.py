@@ -9,7 +9,7 @@ from ..coding.model_recommendations import (
     MODEL_RECOMMENDATION_OVERRIDE_SCHEMA_VERSION,
     load_recommendation_overrides,
 )
-from ..coding.model_routing import MODEL_CATEGORIES, model_family
+from ..coding.model_routing import MODEL_CATEGORIES, canonical_model_category, model_family
 from ..coding.pi_family_interop import RUNTIME_CONFIG_FILES, RUNTIME_HOME
 
 
@@ -35,6 +35,13 @@ def load_category_overrides(home: Path) -> tuple[dict[str, object] | None, str]:
             candidates = _category_override_candidates(raw)
             if candidates:
                 overrides[category] = candidates
+        # A key under a retired name (`review`, split on 2026-12-10) fills its successor unless that key is set.
+        for name, raw in categories.items():
+            category = canonical_model_category(name)
+            if category and category != name and category not in overrides and isinstance(raw, dict):
+                candidates = _category_override_candidates(raw)
+                if candidates:
+                    overrides[category] = candidates
         if not overrides:
             return None, str(path)
         return load_recommendation_overrides(

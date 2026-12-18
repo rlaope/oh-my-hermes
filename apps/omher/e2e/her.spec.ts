@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -28,6 +29,7 @@ async function openHer(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-her").click();
   await expect(page.getByTestId("details-panel")).toHaveAttribute("data-tab", "her");
   await expect(page.getByTestId("her-dock")).toBeVisible();
@@ -37,6 +39,7 @@ async function openHer(page: Page) {
 async function reopenHer(page: Page) {
   await expect(page.getByTestId("bot-kami")).toBeVisible();
   if (!(await page.getByTestId("window").getAttribute("class"))?.includes("panel-open")) await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-her").click();
   await expect(page.getByTestId("her-dock")).toBeVisible();
 }
@@ -68,6 +71,26 @@ test("her tab has its own icon in the panel's row: the character on top, the sma
   await expect(page.getByTestId("her-tab")).toHaveCount(0);
   await page.getByTestId("panel-tab-her").click();
   await expect(page.getByTestId("her-dock")).toBeVisible();
+});
+
+test("an IME commit in oh-my-her keeps the draft until a separate Enter", async ({ page }) => {
+  await openHer(page);
+  const input = page.getByTestId("her-input");
+  await input.fill("반가워요");
+  await input.evaluate((el) => {
+    el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    // WebKit reports 229 with isComposing already false in the same task.
+    const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    Object.defineProperty(event, "keyCode", { value: 229 });
+    el.dispatchEvent(event);
+  });
+  await expect(input).toHaveValue("반가워요");
+  await input.press("Shift+Enter");
+  await expect(input).toHaveValue("반가워요\n");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(page.locator('[data-testid="her-msg"][data-role="user"]').last()).toHaveText("반가워요");
 });
 
 test("a line said in oh-my-her stays in its own separate chat and never goes to the bot's main chat", async ({ page }) => {
@@ -112,6 +135,7 @@ test("a model of the person's own that cannot load leaves the shipped one; no mo
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
   if (!(await page.getByTestId("window").getAttribute("class"))?.includes("panel-open")) await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-her").click();
   await expect(page.getByTestId("her-dock")).toHaveAttribute("data-status", "failed", { timeout: 15_000 });
   await expect(page.getByTestId("her-note")).toBeVisible();
@@ -142,6 +166,7 @@ test("fold and the options are remembered; hide takes the tab away and Settings 
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
   if (!(await page.getByTestId("window").getAttribute("class"))?.includes("panel-open")) await page.getByTestId("places").click();
+  await dockPanel(page);
   await expect(page.getByTestId("panel-tab-her")).toBeVisible();
 });
 
@@ -209,9 +234,7 @@ test.describe("the character picker", () => {
     }
   });
 
-  test("search narrows the list; an added VRM file is drawn at once, kept over a reload, and removing it brings Nous back", async ({ page }) => {
-    // Loads and reloads full VRM models ~10 times (add, keyboard pick, reload, 4-switch GPU leak check, remove, reload)
-    test.slow();
+  async function openWithMina(page: Page) {
     await openHer(page);
     const dock = page.getByTestId("her-dock");
     await expect(dock).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
@@ -235,6 +258,12 @@ test.describe("the character picker", () => {
     await expect(panel).toHaveCount(0);
     await expect(button).toHaveText("Mina");
     const mina = (await dock.getAttribute("data-character"))!;
+    return { dock, button, panel, items, shipped, mina };
+  }
+
+  test("search narrows the list; an added VRM file is drawn at once, kept over a reload, and removing it brings Nous back", async ({ page }) => {
+    test.slow();
+    const { dock, button, panel, items, shipped, mina } = await openWithMina(page);
 
     // search: by part of the name, any case; nothing found says so
     await button.click();
@@ -273,18 +302,6 @@ test.describe("the character picker", () => {
     await expect(dock).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
     await expect(button).toHaveText("Mina");
 
-    // switching back and forth holds no more on the GPU than one character does
-    await expect.poll(async () => (await gpu(page)).textures).toBeGreaterThan(0);
-    const one = await gpu(page);
-    for (const id of ["nous", mina, "nous", mina]) {
-      await button.click();
-      await page.locator(`[data-testid="her-pick-item"][data-id="${id}"]`).click();
-      await expect(dock).toHaveAttribute("data-character", id);
-      await expect(dock).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-    }
-    await expect.poll(async () => (await gpu(page)).textures).toBe(one.textures);
-    expect((await gpu(page)).geometries).toBe(one.geometries);
-
     // removing the one drawn brings Nous back, also after a restart
     await button.click();
     await page.locator(`[data-testid="her-pick-item"][data-id="${mina}"]`).getByTestId("her-pick-remove").click();
@@ -297,6 +314,30 @@ test.describe("the character picker", () => {
     await expect(dock).toHaveAttribute("data-character", "nous");
     await button.click();
     await expect(items).toHaveCount(shipped);
+  });
+
+  test("four switches between Nous and the added VRM retain only one character on the GPU", async ({ page }) => {
+    test.slow();
+    const { dock, button, mina } = await openWithMina(page);
+
+    // Start with a fresh renderer holding only the saved character.
+    await page.reload();
+    await reopenHer(page);
+    await expect(dock).toHaveAttribute("data-character", mina);
+    await expect(dock).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+    await expect(dock).not.toHaveAttribute("data-fallback");
+    await expect.poll(async () => (await gpu(page)).textures).toBeGreaterThan(0);
+    const one = await gpu(page);
+    expect(one.geometries).toBeGreaterThan(0);
+    for (const id of ["nous", mina, "nous", mina]) {
+      await button.click();
+      await page.locator(`[data-testid="her-pick-item"][data-id="${id}"]`).click();
+      await expect(dock).toHaveAttribute("data-character", id);
+      await expect(dock).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+      await expect(dock).not.toHaveAttribute("data-fallback");
+    }
+    await expect.poll(async () => (await gpu(page)).textures).toBe(one.textures);
+    expect((await gpu(page)).geometries).toBe(one.geometries);
   });
 
   test("a file that is not a VRM is refused; a kept file that does not load leaves Nous and says so", async ({ page }) => {

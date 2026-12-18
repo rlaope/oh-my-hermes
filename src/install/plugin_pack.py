@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 import importlib.resources as resources
 import importlib.util
 import io
@@ -220,7 +221,13 @@ def _dangling_link_target(target: Path) -> str | None:
     return pointed.removeprefix("\\\\?\\")
 
 
-def install_plugin_bundle(paths: OmhPaths, *, force: bool = False, dry_run: bool = False) -> dict[str, Any]:
+def install_plugin_bundle(
+    paths: OmhPaths,
+    *,
+    force: bool = False,
+    dry_run: bool = False,
+    smoke_cache: dict[tuple[Any, ...], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     target = paths.hermes_plugin_dir
     source_records = bundled_plugin_records()
     host_install = host_managed_plugin(target)
@@ -304,20 +311,39 @@ def install_plugin_bundle(paths: OmhPaths, *, force: bool = False, dry_run: bool
         if site is not None:
             moved[PACKAGE_SITE_KEY] = site
         atomic_write_json(target / PLUGIN_MANAGED_MANIFEST, moved)
-    smoke = inspect_plugin_bundle(paths)
+    cache_key = (
+        tuple((record["path"], record["sha256"]) for record in source_records),
+        json.dumps(site, sort_keys=True),
+    )
+    if (
+        smoke_cache is not None
+        and cache_key in smoke_cache
+        and (target / "plugin.yaml").is_file()
+        and (target / "__init__.py").is_file()
+    ):
+        smoke = smoke_cache[cache_key]
+    else:
+        smoke = inspect_plugin_bundle(paths, include_enforcement=False)
+        if (
+            smoke_cache is not None
+            and smoke["plugin_import_smoke"]
+            and smoke["plugin_register_smoke"]
+            and not smoke["tool_schema_failures"]
+        ):
+            smoke_cache[cache_key] = smoke
     result.update(
         {
             "import_smoke": smoke["plugin_import_smoke"],
             "register_smoke": smoke["plugin_register_smoke"],
-            "registered_tools": smoke["registered_tools"],
-            "registered_hooks": smoke["registered_hooks"],
-            "tool_schema_failures": smoke["tool_schema_failures"],
+            "registered_tools": list(smoke["registered_tools"]),
+            "registered_hooks": list(smoke["registered_hooks"]),
+            "tool_schema_failures": [dict(item) for item in smoke["tool_schema_failures"]],
         }
     )
     return result
 
 
-def inspect_plugin_bundle(paths: OmhPaths) -> dict[str, Any]:
+def inspect_plugin_bundle(paths: OmhPaths, *, include_enforcement: bool = True) -> dict[str, Any]:
     target = paths.hermes_plugin_dir
     manifest = read_plugin_manifest(target)
     host_install = host_managed_plugin(target)
@@ -348,17 +374,23 @@ def inspect_plugin_bundle(paths: OmhPaths) -> dict[str, Any]:
         errors.append(f"{init_py} is missing")
     if target.exists() and not conformance["ok"]:
         errors.extend(f"plugin.yaml conformance: {field}" for field in conformance["invalid_fields"])
-    smoke = _register_smoke(target) if target.exists() and plugin_yaml.exists() and init_py.exists() else {}
+    if target.exists() and plugin_yaml.exists() and init_py.exists():
+        smoke = _register_smoke(target, include_enforcement=include_enforcement)
+        if "_enforcement" in smoke:
+            enforcement = smoke.pop("_enforcement")
+        elif not include_enforcement:
+            enforcement = _enforcement_unknown("local enforcement smoke was skipped (not requested)")
+        else:
+            enforcement = _enforcement_unknown("the installed plugin bundle has not passed local import smoke")
+    else:
+        smoke = {}
+        enforcement = _enforcement_unknown(
+            "local enforcement smoke was skipped (not requested)"
+            if not include_enforcement
+            else "the installed plugin bundle has not passed local import smoke"
+        )
     import_smoke = bool(smoke.get("import_smoke", False))
     register_smoke = bool(smoke.get("register_smoke", False))
-    # Only after the bundle has been proven to import. A probe against a
-    # bundle that does not load would report `unknown` for a reason the import
-    # tier already named, which is noise, not a second finding.
-    enforcement = (
-        _enforcement_smoke(target)
-        if import_smoke
-        else _enforcement_unknown("the installed plugin bundle has not passed local import smoke")
-    )
     if target.exists() and smoke.get("error"):
         errors.append(str(smoke["error"]))
     missing_tools = [str(item) for item in smoke.get("missing_registered_tools", [])]
@@ -486,11 +518,16 @@ def _manifest_list(plugin_yaml: Path, key: str) -> list[str]:
     return values
 
 
-def bundled_plugin_records() -> list[dict[str, str]]:
+@lru_cache(maxsize=1)
+def _bundled_plugin_records_cached() -> tuple[PluginFileRecord, ...]:
     root = resources.files("omh.plugin_bundle.omh")
     records: list[PluginFileRecord] = []
     _collect_resource_records(root, Path("."), records)
-    return [record.__dict__ for record in sorted(records, key=lambda item: item.path)]
+    return tuple(sorted(records, key=lambda item: item.path))
+
+
+def bundled_plugin_records() -> list[dict[str, str]]:
+    return [dict(record.__dict__) for record in _bundled_plugin_records_cached()]
 
 
 def read_plugin_manifest(plugin_dir: Path) -> dict[str, Any] | None:
@@ -814,7 +851,7 @@ def _manifest_valid(manifest: dict[str, Any] | None, target: Path) -> bool:
     return not plugin_local_modifications(manifest, target)
 
 
-def _register_smoke(plugin_dir: Path) -> dict[str, Any]:
+def _register_smoke(plugin_dir: Path, *, include_enforcement: bool = False) -> dict[str, Any]:
     module_name = "_omh_plugin_smoke"
     _clear_smoke_modules(module_name)
     try:
@@ -831,29 +868,35 @@ def _register_smoke(plugin_dir: Path) -> dict[str, Any]:
         ctx = _SmokeContext()
         register = getattr(module, "register", None)
         if not callable(register):
-            return {"import_smoke": True, "register_smoke": False, "error": "register(ctx) is missing"}
-        register(ctx)
-        required_tools = set(PROVIDED_TOOLS)
-        required_hooks = set(REQUIRED_HOOKS)
-        missing_tools = sorted(required_tools.difference(ctx.tools))
-        missing_hooks = sorted(required_hooks.difference(ctx.hooks))
-        schema_failures = validate_tool_definitions(ctx.tool_definitions)
-        return {
-            "import_smoke": True,
-            "register_smoke": not missing_tools and not missing_hooks and not schema_failures,
-            "registered_tools": sorted(ctx.tools),
-            "registered_hooks": sorted(ctx.hooks),
-            "missing_registered_tools": missing_tools,
-            "missing_registered_hooks": missing_hooks,
-            "tool_schema_failures": schema_failures,
-        }
+            smoke: dict[str, Any] = {"import_smoke": True, "register_smoke": False, "error": "register(ctx) is missing"}
+        else:
+            register(ctx)
+            required_tools = set(PROVIDED_TOOLS)
+            required_hooks = set(REQUIRED_HOOKS)
+            missing_tools = sorted(required_tools.difference(ctx.tools))
+            missing_hooks = sorted(required_hooks.difference(ctx.hooks))
+            schema_failures = validate_tool_definitions(ctx.tool_definitions)
+            smoke = {
+                "import_smoke": True,
+                "register_smoke": not missing_tools and not missing_hooks and not schema_failures,
+                "registered_tools": sorted(ctx.tools),
+                "registered_hooks": sorted(ctx.hooks),
+                "missing_registered_tools": missing_tools,
+                "missing_registered_hooks": missing_hooks,
+                "tool_schema_failures": schema_failures,
+            }
+        # Only after the bundle has been proven to import. Reuse the already-loaded
+        # package in `sys.modules` instead of cold-importing the whole bundle twice.
+        if include_enforcement and smoke.get("import_smoke"):
+            smoke["_enforcement"] = _enforcement_smoke(plugin_dir, _loaded_module_name=module_name)
+        return smoke
     except Exception as exc:
         return {"import_smoke": False, "register_smoke": False, "error": f"plugin smoke failed: {exc}"}
     finally:
         _clear_smoke_modules(module_name)
 
 
-def _enforcement_smoke(plugin_dir: Path) -> dict[str, Any]:
+def _enforcement_smoke(plugin_dir: Path, *, _loaded_module_name: str | None = None) -> dict[str, Any]:
     """Ask the INSTALLED bundle for a decision and report the one it gave.
 
     The third tier proves `register()` is callable. It says nothing about
@@ -879,32 +922,29 @@ def _enforcement_smoke(plugin_dir: Path) -> dict[str, Any]:
     (a `repeat="always"` rule never touches the once-per-session ledger) and
     nothing outside the temporary directory is written.
     """
-    module_name = "_omh_plugin_enforcement_smoke"
-    _clear_smoke_modules(module_name)
+    standalone = _loaded_module_name is None
+    module_name = "_omh_plugin_enforcement_smoke" if standalone else _loaded_module_name
+    if standalone:
+        _clear_smoke_modules(module_name)
     try:
-        package = _load_installed_module(
-            module_name,
-            plugin_dir / "__init__.py",
-            search_locations=[str(plugin_dir)],
-        )
-        if package is None:
-            return _enforcement_unknown("could not load plugin spec for the enforcement probe")
-        # The rules module by FILE, through the same loader the register tier
-        # uses. INVARIANT 1 of
-        # `tests/test_handoff_safety_contract_enforcement.py` allowlists both
-        # spellings, and this file is on its path-load allowlist for the reason
-        # recorded there: the path is COMPUTED, never caller-supplied. It is
-        # `paths.hermes_plugin_dir` -- the managed directory OMH writes itself
-        # -- plus a literal filename. Not because a path is inherently safer
-        # than a name: a path load executes the file it names, and that file is
-        # outside `src/`, so no static gate sees what it imports either. Note
-        # also what this does not claim. The tiers run against the installed
-        # bundle even when the manifest was already recorded invalid, which is
-        # the point of a readiness probe, so these bytes are not
-        # manifest-verified first.
-        rules_module = _load_installed_module(
-            f"{module_name}.toolcall_rules", plugin_dir / "toolcall_rules.py"
-        )
+        if standalone:
+            package = _load_installed_module(
+                module_name,
+                plugin_dir / "__init__.py",
+                search_locations=[str(plugin_dir)],
+            )
+            if package is None:
+                return _enforcement_unknown("could not load plugin spec for the enforcement probe")
+        rules_module = sys.modules.get(f"{module_name}.toolcall_rules")
+        if rules_module is None:
+            # The rules module by FILE, through the same loader the register tier
+            # uses. INVARIANT 1 of
+            # `tests/test_handoff_safety_contract_enforcement.py` allowlists both
+            # spellings, and this file is on its path-load allowlist for the reason
+            # recorded there: the path is COMPUTED, never caller-supplied.
+            rules_module = _load_installed_module(
+                f"{module_name}.toolcall_rules", plugin_dir / "toolcall_rules.py"
+            )
         if rules_module is None:
             return _enforcement_unknown(
                 "the installed bundle has no loadable toolcall_rules module, so no decision "
@@ -942,7 +982,8 @@ def _enforcement_smoke(plugin_dir: Path) -> dict[str, Any]:
         # pass is the exact failure this tier exists to prevent.
         return _enforcement_unknown(f"plugin enforcement probe failed: {exc}")
     finally:
-        _clear_smoke_modules(module_name)
+        if standalone:
+            _clear_smoke_modules(module_name)
     scoped_action = str(scoped.get("action", "")) if isinstance(scoped, Mapping) else ""
     unscoped_action = str(unscoped.get("action", "")) if isinstance(unscoped, Mapping) else ""
     decision = f"scoped={scoped_action or 'proceed'} unscoped={unscoped_action or 'proceed'}"

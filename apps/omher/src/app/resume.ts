@@ -4,6 +4,7 @@
 // folder, account, view, the agent's own conversation id, whether it was running, and the last messages of its
 // chat, which omher draws itself). These functions are pure; resumeBoot.ts reads, writes and applies them.
 import type { PanelTabId } from "../state/store";
+import { isRoomDraftKey } from "./drafts";
 import { continues, isAgentId, isShell, type AgentId } from "../sessions/agents";
 import { isLinkId } from "../sessions/termLink";
 import { cleanShellId } from "../sessions/term/settings";
@@ -93,11 +94,13 @@ export interface ResumeSnap {
   bot: string | null;
   view: "chat" | "session";
   session: string | null;
+  /** The bot's thread open in the chat (`ui.thread`); none = its main chat. */
+  thread?: string | null;
   panelOpen: boolean;
   panelTab: PanelTabId;
   runsFull: boolean;
   runId: string | null;
-  /** Unsent composer text by chat key (a bot's name, or a session chat's `agent:<id>`). */
+  /** Unsent composer text by chat key (a bot's name, a session chat's `agent:<id>`, or a room's `room/<id>`). */
   drafts: Record<string, string>;
   sessions: SavedSession[];
 }
@@ -190,6 +193,7 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
     bot: v.bot || null,
     view: v.view === "session" && session ? "session" : "chat",
     session,
+    thread: v.view !== "session" && typeof v.thread === "string" && v.thread && v.thread.length <= 200 ? v.thread : null,
     panelOpen: v.panelOpen === true,
     panelTab: PANEL_TABS.includes(v.panelTab as PanelTabId) ? (v.panelTab as PanelTabId) : "details",
     runsFull: v.runsFull === true,
@@ -211,10 +215,10 @@ function isBotDraftKey(k: string, bots: readonly string[]): boolean {
 export function forBots(snap: ResumeSnap, bots: readonly string[]): ResumeSnap {
   const known = !!snap.bot && bots.includes(snap.bot);
   const sessionKeys = new Set(snap.sessions.map((s) => `agent:${s.id}`));
-  const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => isBotDraftKey(k, bots) || sessionKeys.has(k)));
+  const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => isBotDraftKey(k, bots) || sessionKeys.has(k) || isRoomDraftKey(k)));
   return known
     ? { ...snap, drafts }
-    : { ...snap, bot: null, panelOpen: false, runsFull: false, runId: null, drafts };
+    : { ...snap, bot: null, thread: null, panelOpen: false, runsFull: false, runId: null, drafts };
 }
 
 /** What the snapshot is built from (resumeBoot.ts reads the app store, SESSIONS and the drafts). */
@@ -223,6 +227,8 @@ export interface ResumeInput {
   bots: readonly string[];
   view: "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads" | "rooms";
   session: string | null;
+  /** The thread open in the bot's chat (`ui.thread`). */
+  thread?: string | null;
   panelOpen: boolean;
   panelTab: PanelTabId;
   runsFull: boolean;
@@ -245,7 +251,7 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
   });
   const ids = new Set(sessions.map((s) => s.id));
   const session = i.view === "session" && i.session && ids.has(i.session) ? i.session : null;
-  const keep = (k: string) => isBotDraftKey(k, i.bots) || (k.startsWith("agent:") && ids.has(k.slice(6)));
+  const keep = (k: string) => isBotDraftKey(k, i.bots) || isRoomDraftKey(k) || (k.startsWith("agent:") && ids.has(k.slice(6)));
   return {
     v: RESUME_VERSION,
     at: now,
@@ -253,6 +259,8 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
     // Settings is a place you pass through: a restart opens the chat (or session) behind it
     view: session ? "session" : "chat",
     session,
+    // only the bot's chat view reopens a thread: Settings and the other pages come back as the bot's chat
+    thread: !session && i.view === "chat" && i.bot ? (i.thread ?? null) : null,
     panelOpen: i.panelOpen,
     panelTab: i.panelTab,
     runsFull: i.runsFull,

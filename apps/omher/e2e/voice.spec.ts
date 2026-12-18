@@ -81,14 +81,17 @@ async function fake(page: Page, opts: Fakes = {}) {
           v.recorders += 1;
           v.types.push(this.mimeType);
         }
+        id = v.recorders;
         start() {
           this.state = "recording";
         }
         stop() {
           if (this.state === "inactive") return;
           this.state = "inactive";
+          // like a real recorder, only its first bytes carry the file's header: a slice is a whole file only when
+          // it comes from a recorder of its own
           setTimeout(() => {
-            this.ondataavailable?.({ data: new Blob(o.silent ? [] : ["fake audio bytes"], { type: this.mimeType }) });
+            this.ondataavailable?.({ data: new Blob(o.silent ? [] : [`HDR${this.id}|fake audio bytes`], { type: this.mimeType }) });
             this.onstop?.();
           }, 10);
         }
@@ -211,6 +214,54 @@ test("Cancel and Escape discard a recording: nothing is transcribed and the micr
   await page.getByTestId("mic-cancel").click();
   await page.waitForTimeout(1800);
   await expect(page.getByTestId("composer")).toHaveValue("");
+});
+
+test("live: while it records, slices go to Hermes one at a time and fill the draft; a stop waits for the tail only", async ({ page }) => {
+  await mock("mock.voice", { ms: 600, transcripts: ["check the deploy logs", "and rerun the tests", "then tell me"] });
+  await page.clock.install();
+  await open(page);
+  await page.evaluate(() => localStorage.setItem("omher.voice.ok", JSON.stringify({ mic: ["kami"], read: [] })));
+  const box = page.getByTestId("composer");
+  const mic = page.getByTestId("mic");
+  await mic.click();
+  await expect(page.getByTestId("mic-recording")).toBeVisible();
+  // the fake stream gives no sound level: slices are cut every 5 s; two come at once, and still only one request runs
+  await page.clock.runFor(5_100);
+  await page.clock.runFor(5_100);
+  // the first words are in the draft while it still records
+  await expect(box).toHaveValue("check the deploy logs and rerun the tests");
+  await expect(page.getByTestId("mic-recording")).toBeVisible();
+  expect((await voice(page)).live).toBe(1);
+  // stop: the microphone closes at once and a short "transcribing" stands for the last slice only
+  await mic.click();
+  await expect(page.getByTestId("mic-transcribing")).toBeVisible();
+  expect((await voice(page)).live).toBe(0);
+  await expect(box).toHaveValue("check the deploy logs and rerun the tests then tell me");
+  await expect(page.getByTestId("mic-done")).toHaveText("Transcribed by local");
+  const sent = await calls("voice.transcribe");
+  expect(sent).toHaveLength(3);
+  // each slice is a file of its own (its own recorder's header), in order
+  const heads = sent.map((c) => Buffer.from(String(c.params.data_base64), "base64").toString().split("|")[0]);
+  expect(heads).toEqual(["HDR0", "HDR1", "HDR2"]);
+  expect((await mock("mock.voice")).busyMax).toBe(1);
+  expect(await calls("chat.send")).toEqual([]);
+});
+
+test("live: a failing slice ends the recording with one line and the microphone closes", async ({ page }) => {
+  await mock("mock.voice", { next: { op: "transcribe", code: "voice_timeout", message: "Hermes did not answer in 180 seconds." } });
+  await page.clock.install();
+  await open(page);
+  await page.evaluate(() => localStorage.setItem("omher.voice.ok", JSON.stringify({ mic: ["kami"], read: [] })));
+  await page.getByTestId("mic").click();
+  await expect(page.getByTestId("mic-recording")).toBeVisible();
+  await page.clock.runFor(5_100);
+  const err = page.getByTestId("mic-error");
+  await expect(err.locator("b")).toHaveText("Hermes took too long");
+  await expect(err).toContainText("Hermes did not answer in 180 seconds.");
+  await expect(page.getByTestId("mic-recording")).toHaveCount(0);
+  expect((await voice(page)).live).toBe(0);
+  await page.clock.runFor(6_000);
+  expect(await calls("voice.transcribe")).toHaveLength(1);
 });
 
 test("the first-use notice keeps the keyboard, Escape is Cancel, and the keyboard goes where it is needed after", async ({ page }) => {

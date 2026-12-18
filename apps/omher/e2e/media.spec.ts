@@ -2,11 +2,11 @@
 // player and a file card, read through the read-only `media.read` op. The line itself is never shown.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-const SHOTS = process.env.OMHER_SHOTS || join(homedir(), ".hermes/profiles/kami/cache/scratch/omher-v02");
+// screenshots stay in the app's own ignored test-results/, never under anyone's Hermes home
+const SHOTS = process.env.OMHER_SHOTS || join(process.cwd(), "test-results", "shots", "omher-v02");
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -235,6 +235,23 @@ test("a file the bot sends in a thread plays in that thread, read as the bot's o
   for (const c of reads) expect(c.params.bot).toBe("default");
   // a browser has nothing to open the file with: the bare player, no actions row
   await expect(pane.getByTestId("media-actions")).toHaveCount(0);
+});
+
+test("an image the bot sends in a thread shows as a picture there, never as the MEDIA line", async ({ page }) => {
+  const { result } = await mock("mock.threads", { bot: "default", threads: [{ title: "Draw the chart", ago: 60 }] });
+  const thread = result.threads[0];
+  await mock("mock.threadAnswer", { bot: "default", thread, text: "Here it is.\n\nMEDIA:/w/media/chart.png" });
+  await page.goto("/");
+  await page.getByText("Draw the chart", { exact: true }).click();
+  const pane = page.getByTestId("thread-chat");
+  await expect(pane).toHaveAttribute("data-thread", thread);
+  const img = pane.getByTestId("media-image");
+  await expect(img).toBeVisible();
+  await expect.poll(() => img.locator("img").first().evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  await expect(pane).not.toContainText("MEDIA:");
+  const reads = (await mock("mock.calls")).result.calls.filter((c: any) => c.op === "media.read" && c.params.path === "/w/media/chart.png");
+  expect(reads.length).toBeGreaterThan(0);
+  for (const c of reads) expect(c.params.bot).toBe("default");
 });
 
 test("screenshots: media in the chat, dark and light", async ({ page }) => {

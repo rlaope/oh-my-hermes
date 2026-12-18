@@ -194,11 +194,12 @@
 }
 .pv-act.primary {
   border-color: transparent;
-  background: var(--g-accent);
+  background: var(--accent-fill);
   color: var(--on-accent);
 }
 .pv-act.primary:hover {
-  filter: brightness(1.06);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .pv-pick-note {
   font-size: 11px;

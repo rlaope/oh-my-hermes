@@ -4,7 +4,9 @@
 import { Terminal, type IBufferCell } from "@xterm/xterm";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { writeSnapshot } from "./engine";
+import { parkSnapshot } from "./park-snapshot";
 import { PARK_HIDDEN_MS, PARK_IDLE_MS, PARK_SWEEP_MS, cannotPark, carriedOf, dueToPark, extras, innerOf, putCarried, type Inner } from "./park";
 
 const MIN = 60_000;
@@ -79,8 +81,8 @@ describe("extras", () => {
 });
 
 const write = (t: Terminal, d: string) => new Promise<void>((r) => t.write(d, r));
-const make = () => {
-  const t = new Terminal({ cols: 60, rows: 12, scrollback: 200, allowProposedApi: true });
+const make = (scrollback = 200) => {
+  const t = new Terminal({ cols: 60, rows: 12, scrollback, allowProposedApi: true });
   t.loadAddon(new Unicode11Addon());
   t.unicode.activeVersion = "11";
   return t;
@@ -136,6 +138,116 @@ async function roundTrip(bytes: string, more = "\x1b[1;31mnext\x1b[0m line\r\n$ 
   await write(twin, more);
   expect(state(b)).toEqual(state(twin));
 }
+
+describe("saving a long scrollback", () => {
+  const line = (i: number) => `\x1b[32m${i}\x1b[0m 한글 😀 ${"text ".repeat(7)}\r\n`;
+  const text = Array.from({ length: 620 }, (_, i) => line(i)).join("");
+
+  it.each(["", "\x1b[?1049h\x1b[Halternate"])("keeps the add-on's exact bytes, including the last screen %j", async (screen) => {
+    const term = make(800);
+    const ser = new SerializeAddon();
+    term.loadAddon(ser);
+    await write(term, text + screen + "\x1b[?2004h\x1b[?25l");
+    const suffix = "\x1b[3;4H\x1b]2;title\x07";
+    const expected = ser.serialize() + suffix;
+    const calls = vi.spyOn(ser, "serialize");
+    const snapshot = parkSnapshot(term, ser, suffix);
+    expect(new TextDecoder().decode(snapshot)).toBe(expected);
+    const ranges = calls.mock.calls.flatMap(([opts]) => (opts?.range ? [opts.range] : []));
+    expect(ranges.length).toBeGreaterThan(1);
+    expect(ranges.every(({ start, end }) => Number(end) - Number(start) < 128)).toBe(true);
+    expect(calls.mock.calls.at(-1)?.[0]?.scrollback).toBeGreaterThan(0);
+    term.dispose();
+  });
+
+  it("finishes a wrapped row before cutting and retains blank rows at the bottom", async () => {
+    const term = make(800);
+    const ser = new SerializeAddon();
+    term.loadAddon(ser);
+    await write(term, "line\r\n".repeat(127) + "x".repeat(66) + "\r\n" + "more\r\n".repeat(128) + "\r\n".repeat(12));
+    const expected = ser.serialize();
+    const calls = vi.spyOn(ser, "serialize");
+    expect(new TextDecoder().decode(parkSnapshot(term, ser, ""))).toBe(expected);
+    expect(calls.mock.calls[0]?.[0]?.range).toEqual({ start: 0, end: 128 });
+    expect(calls.mock.calls.at(-1)?.[0]?.scrollback).toBe(1);
+    term.dispose();
+  });
+
+  it.each([
+    ["one long wrapped line", "word ".repeat(4100)],
+    ["current style", text + "\x1b[31m"],
+    ["style across lines", "\x1b[2m" + "dimmed history\r\n".repeat(350) + "\x1b[0m"],
+    ["coloured erase", "start\r\n" + ("ordinary\r\n".repeat(4) + "\x1b[42m\x1b[K\x1b[0m\r\n").repeat(80)],
+  ])("keeps a single pass when no boundary is safe (%s)", async (_, body) => {
+    const term = make(800);
+    const ser = new SerializeAddon();
+    term.loadAddon(ser);
+    await write(term, body);
+    const expected = ser.serialize();
+    const calls = vi.spyOn(ser, "serialize");
+    expect(new TextDecoder().decode(parkSnapshot(term, ser, ""))).toBe(expected);
+    expect(calls).toHaveBeenCalledExactlyOnceWith();
+    term.dispose();
+  });
+});
+
+describe("replaying a parked terminal", () => {
+  it.each([true, false])("queues the snapshot before program output with document.hidden = %s", async (hidden) => {
+    const term = make(800);
+    const writes = vi.spyOn(term, "write");
+    const n = 16 * 1024;
+    const bytes = new Uint8Array(2 * n + 7).fill(120);
+    const order: string[] = [];
+    const taken = () => order.push("snapshot");
+    vi.stubGlobal("document", { hidden });
+    try {
+      writeSnapshot(term, bytes, taken);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const queued = writes.mock.calls.slice();
+    await new Promise<void>((resolve) => term.write("next", () => {
+      order.push("program");
+      resolve();
+    }));
+    term.dispose();
+    expect(queued.map(([part]) => part.length)).toEqual(hidden ? [bytes.length] : [n, n, 7]);
+    if (hidden) expect(queued[0][0]).toBe(bytes);
+    expect(queued.at(-1)?.[1]).toBe(taken);
+    expect(order).toEqual(["snapshot", "program"]);
+  });
+
+  it("bounds xterm's retained parser buffer while preserving split UTF-8, escapes and write order", async () => {
+    const term = make(800);
+    const twin = make(800);
+    const encoder = new TextEncoder();
+    // Split a Korean character and a colour sequence across successive 16 KiB boundaries.
+    const n = 16 * 1024;
+    const bytes = encoder.encode("x".repeat(8 * n - 1) + "한" + " ".repeat(n - 4) + "\x1b[31m끝");
+    const order: string[] = [];
+    const more = "\x1b[0m next";
+    await new Promise<void>((resolve) => {
+      writeSnapshot(term, bytes, () => order.push("snapshot"));
+      term.write(more, () => {
+        order.push("program");
+        resolve();
+      });
+    });
+    expect(order).toEqual(["snapshot", "program"]);
+    await new Promise<void>((resolve) => twin.write(bytes, resolve));
+    await write(twin, more);
+    const replayed = state(term);
+    expect(replayed.lines.join("")).toContain("한");
+    expect(replayed.lines.join("")).toContain("끝 next");
+    expect(replayed).toEqual(state(twin));
+    // The parked handle keeps the disposed xterm until it is reopened. Its parser scratch survives reset.
+    term.reset();
+    term.dispose();
+    twin.dispose();
+    const core = (term as unknown as { _core: { _inputHandler: { _parseBuffer: Uint32Array } } })._core;
+    expect(core._inputHandler._parseBuffer.byteLength).toBeLessThanOrEqual(64 * 1024);
+  });
+});
 
 describe("snapshot round trip (xterm 6 + addon-serialize 0.14)", () => {
   const plain = Array.from({ length: 40 }, (_, i) => `line ${i} of plain output`).join("\r\n");

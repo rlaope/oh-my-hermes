@@ -150,6 +150,38 @@ class NormalizedMedianTests(unittest.TestCase):
 
 
 class SinceWindowTests(unittest.TestCase):
+    def test_since_includes_equal_instants_and_later_fractions(self) -> None:
+        stamps = {
+            "before": "2026-01-02T04:04:04.999+01:00",
+            "equal": "2026-01-02T02:04:05-01:00",
+            "later": "2026-01-02T03:04:05.500Z",
+        }
+        with TemporaryDirectory() as tmp:
+            runs = Path(tmp)
+            _write_runs(runs, {
+                name: _record(name, updated_at=stamp, margin=1, stage="rule", action="dispatch")
+                for name, stamp in stamps.items()
+            })
+            for since in ("2026-01-02T03:04:05Z", "2026-01-02T03:04:05.000Z"):
+                with self.subTest(since=since):
+                    records, coverage = collect_routing_records(runs, since=since)
+                    self.assertEqual([r["run_id"] for r in records], ["equal", "later"])
+                    self.assertEqual(coverage.skipped, {"recorded_before_since": 1})
+
+    def test_legacy_timestamps_keep_string_order(self) -> None:
+        with TemporaryDirectory() as tmp:
+            runs = Path(tmp)
+            _write_runs(runs, {
+                run_id: _record(run_id, updated_at=stamp, margin=1, stage="rule", action="dispatch")
+                for run_id, stamp in (
+                    ("legacy-a", "a"),
+                    ("legacy-b", "b"),
+                    ("extreme-offset", "0001-01-01T00:00:00+01:00"),
+                )
+            })
+            records, _ = collect_routing_records(runs, since="b")
+            self.assertEqual([r["updated_at"] for r in records], ["b"])
+
     def test_since_defaults_to_the_router_source_mtime(self) -> None:
         # A decision made by a router that has since changed is evidence about a
         # router that no longer exists.

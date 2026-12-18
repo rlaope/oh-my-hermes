@@ -1,0 +1,115 @@
+// Run the real sessions lifecycle and xterm parser without attaching a renderer to the page.
+import { Terminal } from "@xterm/xterm";
+import { afterEach, expect, it, vi } from "vitest";
+import { createStore } from "../state/store";
+import { MockHost } from "./host";
+import { createSessions } from "./sessions";
+import { termActs } from "./termActivity";
+import { termAsks } from "./termAsks";
+
+vi.mock("./term/engine", async (actual) => ({
+  ...(await actual<typeof import("./term/engine")>()),
+  afterOpen: () => vi.fn(),
+}));
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function terminalRow(agent: "codex" | "grok" = "grok") {
+  const host = new MockHost({});
+  const store = createStore({ connect: async () => {}, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as never });
+  const ss = createSessions(host, () => store);
+  const id = ss.startTerminal(agent, "/work")!;
+  const start = vi.spyOn(host, "start");
+  const box = { appendChild: vi.fn() } as unknown as HTMLElement;
+  vi.spyOn(Terminal.prototype, "open").mockImplementation(() => {});
+  vi.spyOn(Terminal.prototype, "focus").mockImplementation(() => {});
+  vi.stubGlobal("document", { visibilityState: "visible", hasFocus: () => true, createElement: () => Object.assign(new EventTarget(), { remove: vi.fn() }) });
+  vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+  vi.stubGlobal("ResizeObserver", class {
+    observe = vi.fn();
+    disconnect = vi.fn();
+  });
+  return { id, ss, host, start, attach: () => ss.attach(id, box, "dark") };
+}
+
+it("translates each row once on confirmation and reads fresh output on the next scan", async () => {
+  const { ss, id, start, attach } = terminalRow("codex");
+  start.mockResolvedValueOnce(19);
+  const detach = attach();
+  await vi.waitFor(() => expect(ss.getState().list[0]?.status).toBe("running"));
+  const term = vi.mocked(Terminal.prototype.open).mock.contexts[0] as Terminal;
+  const read = vi.spyOn(term.buffer.active, "getLine");
+  const data = start.mock.calls[0][4];
+  vi.useFakeTimers();
+  try {
+    data("\x1b[" + (term.rows - 5) + ";1HDetails\r\nBuild output\r\nChoose a target?\r\n› 1. Debug\r\n  2. Release\r\nEnter to select");
+    await vi.advanceTimersByTimeAsync(500); // initial dialog read at 250 ms, sidebar line at 500 ms
+    expect(termAsks()).toEqual([]);
+    read.mockClear();
+    await vi.advanceTimersByTimeAsync(50); // confirmation 300 ms after the first read
+    expect(read).toHaveBeenCalledTimes(term.rows);
+    expect(new Set(read.mock.calls.map(([y]) => y)).size).toBe(term.rows);
+    expect(termAsks()[0]).toMatchObject({ session: id, context: ["Details", "Build output"], menu: { cursor: 0, options: [{ label: "Debug" }, { label: "Release" }] } });
+    read.mockClear();
+    data("\x1b[2J\x1b[" + term.rows + ";1Hdone");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(termAsks()).toEqual([]);
+  } finally {
+    ss.close(id);
+    ss.close(id);
+    detach();
+  }
+});
+
+it("closes a PTY that starts late and ignores its data after the row is gone", async () => {
+  const { id, ss, host, start, attach } = terminalRow();
+  let finish!: (pty: number) => void;
+  start.mockReturnValueOnce(new Promise<number>((resolve) => (finish = resolve)));
+  const close = vi.spyOn(host, "close");
+  const detach = attach();
+  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+  expect(termActs.get(id).runAt).toBeDefined();
+  ss.close(id);
+  detach();
+  start.mock.calls[0][4]("late output");
+  finish(17);
+  await vi.waitFor(() => expect(close).toHaveBeenCalledWith(17));
+  expect(termActs.get(id)).toBe(termActs.get("unknown"));
+  expect(ss.getState().list).toEqual([]);
+});
+
+it("keeps activity through restart and Undo and forgets it only after a permanent close", async () => {
+  const { id, ss, host, start, attach } = terminalRow();
+  start.mockRejectedValueOnce(new Error("start interrupted")).mockResolvedValueOnce(18);
+  const ack = vi.spyOn(host, "ack");
+  const detachFirst = attach();
+  await vi.waitFor(() => expect(ss.getState().list[0]?.status).toBe("failed"));
+  detachFirst();
+  termActs.patch(id, { lastLine: "work in progress" });
+  await ss.restart(id);
+  expect(ss.termRun(id)).toBe(1);
+  const detach = attach();
+  await vi.waitFor(() => expect(ss.getState().list[0]?.status).toBe("running"));
+  const before = termActs.get(id);
+  expect(before.lastLine).toBe("work in progress");
+  start.mock.calls[0][4]("old program");
+  expect(termActs.get(id)).toBe(before);
+  ss.close(id);
+  expect(termActs.get(id)).toBe(before);
+  start.mock.calls[1][4]("한");
+  await vi.waitFor(() => expect(ack).toHaveBeenCalledWith(18, 3));
+  expect(ss.undoClose(id)).toBe(true);
+  expect(termActs.get(id).lastOut).toBeDefined();
+  ss.close(id);
+  ss.close(id); // finish the undo window
+  detach();
+  start.mock.calls[1][4]("late output");
+  expect(termActs.get(id)).toBe(termActs.get("unknown"));
+  expect(ss.termRun(id)).toBe(0);
+  expect(ss.getState().list).toEqual([]);
+});

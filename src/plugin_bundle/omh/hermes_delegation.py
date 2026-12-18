@@ -67,12 +67,29 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # organizations Anthropic has verified, so no shipped chain names them;
     # they stay recognized, priced, and routable for a user who asks by name.
     #
+    # The Google AI Ultra plan models joined on 2026-12-10 at the owner's
+    # positions (see model_recommendations.py). Every plan model is followed,
+    # somewhere behind it, by a non-Google entry, because one pooled monthly
+    # allowance 429s every plan model together; google-search and swarm name
+    # none. Their projections: (gemini-4-neon, high) heads deep and artistry
+    # and labels "deep" (a new head collision: artistry is a label only a
+    # routed lane carries); (gemini-4-carbon, high) labels "deep" (second
+    # there, deep earliest in canonical order among its second places);
+    # (gemini-4-hydrogen, high) labels "unspecified-high" and
+    # (gemini-4-hydrogen, medium) "capable"; (gemini-3.5-flash-lite, low)
+    # labels "unspecified-low". Three existing pairs move:
+    # (claude-opus-5-5, high) deep -> artistry (second there, third in deep
+    # and visual-engineering); (gemini-4-argon, high) artistry -> synthesize,
+    # its one remaining `high` slot; (kimi-k3.1-pro, medium)
+    # unspecified-high -> writing (third there, fourth in unspecified-high).
+    #
     # Two heads collide in `mixture_category_for`, which labels a child by the
     # first category in canonical order whose head matches (model, effort).
     # The owner accepted the collision (2026-10-13):
     #   (claude-opus-5-5, medium) heads writing and capable -> "writing"
     # (claude-opus-5-5, high) headed deep and visual-engineering too, labelled
-    # "deep", until Fable 5.2 took visual-engineering's head on 2026-11-10.
+    # "deep", until Fable 5.2 took visual-engineering's head on 2026-11-10
+    # (and Gemini 4 Neon took deep's on 2026-12-10).
     # Routing is unaffected, and so is a lane routed through
     # `omh_delegate_route`: its route-provenance record overrides the
     # projection (see the reader below), so that row keeps the lane's own
@@ -104,21 +121,29 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # xhigh still labels "ultrabrain" there.
     "ultrabrain": (
         ("claude-fable-5-2", "xhigh"),
-        ("gpt-6.2-astra", "xhigh"),
+        ("gpt-6.3-astra", "xhigh"),
+        ("gemini-4-carbon", "high"),
         ("claude-opus-5-5", "xhigh"),
     ),
     # DeepSeek V4.1 Flash left `deep`: a Flash budget model does not fit the
     # strong tier, and Opus 5.5 and Kimi K3.1 Pro now carry its cross-ecosystem
-    # fallback. (claude-opus-5-5, high), second in visual-engineering, labels
-    # "deep".
-    "deep": (("claude-opus-5-5", "high"), ("gpt-6.2-sol", "high"), ("kimi-k3.1-pro", "high")),
+    # fallback. Gemini 4 Neon then Carbon lead it (owner decision, 2026-12-10).
+    "deep": (
+        ("gemini-4-neon", "high"),
+        ("gemini-4-carbon", "high"),
+        ("claude-opus-5-5", "high"),
+        ("gpt-6.2-sol", "high"),
+        ("kimi-k3.1-pro", "high"),
+    ),
     # Architecture/system-design lanes: full-depth effort across three
-    # provider ecosystems. A fall-through child is labelled by the chain its
+    # provider ecosystems; Gemini 4 Carbon (third, owner decision 2026-12-10)
+    # runs `high`, its top rung. A fall-through child is labelled by the chain its
     # pair heads: Astra at xhigh projects to forensics and Fable at xhigh to
     # ultrabrain (both since 2026-11-09).
     "architect": (
         ("claude-opus-5-5", "xhigh"),
-        ("gpt-6.2-astra", "xhigh"),
+        ("gpt-6.3-astra", "xhigh"),
+        ("gemini-4-carbon", "high"),
         ("claude-fable-5-2", "xhigh"),
         ("kimi-k3.1-pro", "xhigh"),
     ),
@@ -132,6 +157,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # corpus.
     "unspecified-high": (
         ("gpt-6.2-sol", "medium"),
+        ("gemini-4-hydrogen", "high"),
         ("claude-opus-5-5", "medium"),
         ("kimi-k3.1-pro", "medium"),
     ),
@@ -141,6 +167,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # tail: a frontier model at the end of a cheap lane inverts cost order.
     "unspecified-low": (
         ("glm-5.3", "low"),
+        ("gemini-3.5-flash-lite", "low"),
         ("deepseek-flash", "low"),
         ("gpt-6.2-sol", "low"),
         ("claude-sonnet-5-5", "low"),
@@ -149,12 +176,14 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # the Claude entry at this tier.
     "quick": (
         ("glm-5.3-flash", "low"),
+        ("gemini-3.5-flash-lite", "low"),
         ("gpt-6-luna", "low"),
         ("claude-haiku-5-5", "low"),
         ("kimi-k3.1-pro", "low"),
     ),
     # Writing keeps the (claude-opus-5-5, medium) label: it is earlier in
-    # canonical order than capable, whose head is the same pair.
+    # canonical order than capable, whose head is the same pair. Since
+    # 2026-12-10 it also carries (kimi-k3.1-pro, medium), third here.
     "writing": (
         ("claude-opus-5-5", "medium"),
         ("claude-sonnet-5-5", "medium"),
@@ -164,16 +193,19 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # Fable 5.2 heads visual-engineering ahead of Opus 5.5 (owner decision,
     # 2026-11-10), the second exception to the Opus 5.5 -> Fable order. No
     # other chain heads (claude-fable-5-2, high), so it labels
-    # "visual-engineering" (it did before too, from second place); Opus 5.5
-    # at high, now second here, keeps deep's label.
+    # "visual-engineering" (it did before too, from second place). Gemini 4
+    # Hydrogen replaced Argon as its Gemini entry (owner decision, 2026-12-10).
     "visual-engineering": (
         ("claude-fable-5-2", "high"),
+        ("gemini-4-hydrogen", "high"),
         ("claude-opus-5-5", "high"),
-        ("gemini-4-argon", "high"),
         ("kimi-k3.1-pro", "high"),
     ),
+    # Gemini 4 Neon is the Gemini entry at the head (owner decision,
+    # 2026-12-10, replacing Argon). Its pair is deep's head too, so deep keeps
+    # the label; (claude-opus-5-5, high), second here, labels "artistry".
     "artistry": (
-        ("gemini-4-argon", "high"),
+        ("gemini-4-neon", "high"),
         ("claude-opus-5-5", "high"),
         ("claude-fable-5-2", "high"),
         ("kimi-k3.1-pro", "high"),
@@ -189,6 +221,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # collision).
     "capable": (
         ("claude-opus-5-5", "medium"),
+        ("gemini-4-hydrogen", "medium"),
         ("gpt-6.2-sol", "medium"),
         ("claude-fable-5-2", "medium"),
         ("kimi-k3.1-pro", "medium"),
@@ -202,6 +235,7 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # "low") sits third in quick but second here, the shallower slot.
     "simple-work": (
         ("gpt-6-luna", "low"),
+        ("gemini-3.5-flash-lite", "low"),
         ("claude-haiku-5-5", "low"),
         ("deepseek-flash", "low"),
     ),
@@ -209,8 +243,16 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # label survives (owner choice, 2026-10-13): at `high` the head would be
     # deep's, and because a head match resolves in canonical order deep-work
     # would be a label nothing could ever carry. `max` is a documented rung of
-    # both entries' ladders.
-    "deep-work": (("claude-opus-5-5", "max"), ("gpt-6.2-sol", "max")),
+    # every max-effort entry's ladder. GPT-6.3 Astra heads it at `max` ahead of
+    # Claude Opus 5.5 (owner decision, 2026-12-12): (gpt-6.3-astra, max) labels
+    # "deep-work" as head and (claude-opus-5-5, max) keeps the "deep-work" label
+    # from second place.
+    "deep-work": (
+        ("gpt-6.3-astra", "max"),
+        ("claude-opus-5-5", "max"),
+        ("gemini-4-carbon", "high"),
+        ("gpt-6.2-sol", "max"),
+    ),
     # The six routing-recipe categories (owner recipe, 2026-10-28), appended
     # after deep-work for the same tie-break reason. Heads are the owner's;
     # each tail crosses into another provider ecosystem (owner rule above).
@@ -233,48 +275,87 @@ HERMES_MIXTURE_CATEGORY_CHAINS: dict[str, tuple[tuple[str, str], ...]] = {
     # review and x-search; (kimi-k3.1-pro, high) deep -> x-search and
     # (kimi-k3.1-pro, xhigh) architect -> review, because the shallower
     # chain position wins (second in x-search against third in deep; third
-    # in review against fourth in architect).
+    # in review against fourth in architect). Since 2026-12-10 `review` is
+    # `review-deep`, which carries the Sol xhigh label, and (kimi-k3.1-pro,
+    # xhigh) labels "forensics" (see review-deep).
     "google-search": (
         ("gemini-4-argon", "medium"),
         ("gpt-6.2-sol", "medium"),
         ("claude-opus-5-5", "medium"),
     ),
     # Grok 4.7 is a separate entry from the x_platform_data affinity, which
-    # keeps Grok Build 0.1.
+    # keeps Grok Build 0.1. Gemini 4 Hydrogen replaced Argon (owner decision,
+    # 2026-12-10), ahead of Kimi so a non-Google entry closes the chain.
     "x-search": (
         ("grok-4.7", "high"),
+        ("gemini-4-hydrogen", "high"),
         ("kimi-k3.1-pro", "high"),
-        ("gemini-4-argon", "high"),
     ),
-    # A category, not the `review` role: the role still resolves through
-    # unspecified-high/unspecified-low and never reaches this chain.
-    "review": (
+    # review-deep: diff-level correctness, a different model trying to break
+    # the diff (owner decision, 2026-12-10). It took the slot and the label of
+    # `review`, which stays an accepted alias (MIXTURE_CATEGORY_ALIASES), and
+    # it is a category, not the `review` role: the role still resolves
+    # through unspecified-high/unspecified-low and never reaches this chain.
+    # Kimi K3.1 Pro left the tail, so (kimi-k3.1-pro, xhigh) projects to
+    # forensics (third there, against fifth in architect) where it projected
+    # to review before.
+    "review-deep": (
         ("gpt-6.2-sol", "xhigh"),
         ("claude-opus-5-5", "xhigh"),
-        ("kimi-k3.1-pro", "xhigh"),
     ),
+    # No Google AI Ultra plan model (owner decision, 2026-12-10): parallel
+    # workers would hit the plan's per-minute limit and pooled 429 together.
     "swarm": (
         ("deepseek-flash", "low"),
         ("glm-5.3-flash", "low"),
         ("gpt-6-luna", "low"),
     ),
     # Since 2026-11-09 its head no longer collides in the shipped chains:
-    # (gpt-6.2-astra, xhigh) labels "forensics" (gpt-6-astra did until it
-    # retired on 2026-11-18 and now labels nothing), including a child that fell
-    # through ultrabrain or architect to Astra, unless the machine's recorded
-    # providers shape ultrabrain so that Astra leads it (see ultrabrain).
+    # (gpt-6.3-astra, xhigh) labels "forensics" (gpt-6.2-astra did until it
+    # retired on 2026-12-12 and now labels nothing, like gpt-6-astra before it),
+    # including a child that fell through ultrabrain or architect to Astra,
+    # unless the machine's recorded providers shape ultrabrain so that Astra
+    # leads it (see ultrabrain).
     "forensics": (
-        ("gpt-6.2-astra", "xhigh"),
+        ("gpt-6.3-astra", "xhigh"),
         ("claude-opus-5-5", "xhigh"),
         ("kimi-k3.1-pro", "xhigh"),
     ),
     # Labelled "architect" by projection: its head is architect's.
     "synthesize": (
         ("claude-opus-5-5", "xhigh"),
+        ("gemini-4-carbon", "high"),
         ("gpt-6.2-sol", "xhigh"),
         ("gemini-4-argon", "high"),
     ),
+    # review-wide: the second review lane (owner decision, 2026-12-10). It
+    # reads the code around the diff through a 1M-token window: cross-file
+    # contracts, call-site regressions, docs and tests that no longer agree.
+    # Appended after synthesize for the tie-break reason above. Opus 5.5
+    # closes it so a non-Google entry follows the plan model. Its head
+    # (gemini-4-neon, high) is deep's head, so deep keeps that label
+    # (accepted collision, 2026-12-10): review-wide is a label only a lane
+    # routed through `omh_delegate_route` carries. (claude-opus-5-5, high),
+    # second here, keeps labelling "artistry", second there and earlier in
+    # order. No shipped pair's label moves.
+    "review-wide": (
+        ("gemini-4-neon", "high"),
+        ("claude-opus-5-5", "high"),
+    ),
 }
+
+# Category names that still resolve after a rename. `review` split into
+# `review-deep` and `review-wide` (2026-12-10): a unit, script, CLI argument,
+# or override document that says `review` means the diff-level lane it always
+# had. An alias is never a chain of its own.
+MIXTURE_CATEGORY_ALIASES: dict[str, str] = {"review": "review-deep"}
+
+
+def canonical_mixture_category(name: object) -> str:
+    """The chain category ``name`` names, through `MIXTURE_CATEGORY_ALIASES`; "" when it names none."""
+    text = str(name or "").strip()
+    text = MIXTURE_CATEGORY_ALIASES.get(text, text)
+    return text if text in HERMES_MIXTURE_CATEGORY_CHAINS else ""
 
 # User-editable chain overrides. The document replaces only the chains of the
 # categories it names; the category vocabulary itself stays closed (an unknown
@@ -335,7 +416,7 @@ def parse_mixture_chain_overrides(
         return {}, f"invalid: unsupported fields {unknown}"
     overrides: dict[str, tuple[tuple[str, str], ...]] = {}
     for name, entries in categories.items():
-        if name not in HERMES_MIXTURE_CATEGORY_CHAINS:
+        if name not in HERMES_MIXTURE_CATEGORY_CHAINS and name not in MIXTURE_CATEGORY_ALIASES:
             return {}, f"invalid: unknown category {name!r}"
         if not isinstance(entries, list) or not entries:
             return {}, f"invalid: category {name!r} must list at least one entry"
@@ -356,6 +437,14 @@ def parse_mixture_chain_overrides(
                 return {}, f"invalid: category {name!r} names a non-token effort"
             chain.append((model, effort))
         overrides[name] = tuple(chain)
+    # A document written before a rename (`review`, before the 2026-12-10
+    # split) reads as the category the alias names, until `omh update` or
+    # `omh model-chains` rewrites it (`migrate_review_split` in
+    # commands/model_chains.py). A key spelled the new way wins over the alias.
+    for alias, canonical in MIXTURE_CATEGORY_ALIASES.items():
+        if alias in overrides:
+            chain = overrides.pop(alias)
+            overrides.setdefault(canonical, chain)
     return overrides, "applied"
 
 
@@ -443,6 +532,7 @@ PROVIDER_FAMILY_VOCABULARY: tuple[str, ...] = (
     "deepseek",
     "gemini",
     "google",
+    "google-ai-ultra",
     "kimi-coding",
     "openai",
     "openai-codex",
@@ -463,6 +553,135 @@ MULTI_VENDOR_PROVIDER_KINDS: frozenset[str] = frozenset(
     {"openrouter", "opencode", PROVIDER_KIND_GATEWAY, PROVIDER_KIND_UNKNOWN}
 )
 SUBSCRIPTION_CLI_PROFILES: tuple[str, ...] = ("claude-code",)
+
+# Which Google route serves the Gemini models when a machine links both the
+# Google AI Ultra plan (`google-ai-ultra`) and a Gemini API key (`gemini` /
+# `google`). They are two billing paths for the same models (one pooled plan
+# allowance under the Unpaid Services terms, or per-token Paid Services), so
+# the operator picks: `gemini_route` in providers.json, written by
+# `omh model-chains provider gemini-route plan|api-key`. Unset, the plan
+# serves them (owner decision, 2026-12-10: the subscription goes first) and
+# every surface that settles the tie says so (`GEMINI_ROUTE_NOTICE`). One
+# model can still name its own route in routing/model-providers.json, which
+# wins over this setting.
+GEMINI_ROUTE_PLAN = "plan"
+GEMINI_ROUTE_API_KEY = "api_key"
+GEMINI_ROUTE_CHOICES: tuple[str, ...] = (GEMINI_ROUTE_PLAN, GEMINI_ROUTE_API_KEY)
+GEMINI_ROUTE_DEFAULT = GEMINI_ROUTE_PLAN
+GEMINI_PLAN_PROVIDER_ID = "google-ai-ultra"
+GEMINI_PLAN_PROVIDER_KINDS: frozenset[str] = frozenset({GEMINI_PLAN_PROVIDER_ID})
+GEMINI_API_KEY_PROVIDER_KINDS: frozenset[str] = frozenset({"google", "gemini"})
+GEMINI_ROUTE_NOTICE = (
+    "Both Google routes are linked (the Google AI Ultra plan and a Gemini API key); "
+    "the plan serves the Gemini models. Pick one with "
+    "`omh model-chains provider gemini-route plan` or `... gemini-route api-key`, "
+    "or route one model in ~/.omh/routing/model-providers.json."
+)
+
+
+GEMINI_ROUTE_IGNORED_STATUS = "applied; gemini_route ignored"
+GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE = (
+    "The chosen Gemini route is the API key (`gemini_route: api_key`), but no Gemini API key is linked; "
+    "the Google AI Ultra plan serves the Gemini models. Link a key or run "
+    "`omh model-chains provider gemini-route plan`."
+)
+GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE = (
+    "The chosen Gemini route is the Google AI Ultra plan (`gemini_route: plan`), but the plan is not linked; "
+    "the Gemini API key serves the Gemini models. Sign in to the plan or run "
+    "`omh model-chains provider gemini-route api-key`."
+)
+GEMINI_ROUTE_KEY_EXCLUDED_NOTICE = (
+    "The chosen Gemini route is the API key (`gemini_route: api_key`), but the Gemini API key is excluded in "
+    "providers.json; the Google AI Ultra plan serves the Gemini models. Run "
+    "`omh model-chains provider gemini-route plan`, or stop excluding the key."
+)
+GEMINI_ROUTE_PLAN_EXCLUDED_NOTICE = (
+    "The chosen Gemini route is the Google AI Ultra plan (`gemini_route: plan`), but the plan is excluded in "
+    "providers.json; the Gemini API key serves the Gemini models. Run "
+    "`omh model-chains provider gemini-route api-key`, or stop excluding the plan."
+)
+
+
+def gemini_route_unavailable_notice(entitlements: Mapping[str, Any] | None, route: str) -> str:
+    """Why the chosen Google route cannot serve, from real link state, else ``""``.
+
+    Empty when the chosen route is linked: then it simply does not serve the
+    model at hand (Gemini 4 Argon is not on the plan), which is no news. An
+    excluded route (`excluded_provider_kinds`, the detected rows the record
+    clears) has its own wording.
+    """
+    plan_ids, key_ids = gemini_routes_linked(entitlements)
+    excluded = set(((entitlements or {}).get("excluded_provider_kinds") or {}).values())
+    if route == GEMINI_ROUTE_API_KEY and not key_ids:
+        if excluded & GEMINI_API_KEY_PROVIDER_KINDS:
+            return GEMINI_ROUTE_KEY_EXCLUDED_NOTICE
+        return GEMINI_ROUTE_KEY_NOT_LINKED_NOTICE
+    if route == GEMINI_ROUTE_PLAN and not plan_ids:
+        if excluded & GEMINI_PLAN_PROVIDER_KINDS:
+            return GEMINI_ROUTE_PLAN_EXCLUDED_NOTICE
+        return GEMINI_ROUTE_PLAN_NOT_LINKED_NOTICE
+    return ""
+
+
+def normalize_gemini_route(value: object) -> str | None:
+    """`plan` / `api_key` from a recorded value (`api-key`, any case), else None."""
+    if not isinstance(value, str):
+        return None
+    route = value.strip().casefold().replace("-", "_")
+    return route if route in GEMINI_ROUTE_CHOICES else None
+
+
+def gemini_route_choice(entitlements: Mapping[str, Any] | None) -> tuple[str, bool]:
+    """``(route, chosen)``: the recorded Gemini route, else the default and False."""
+    value = (entitlements or {}).get("gemini_route")
+    if value in GEMINI_ROUTE_CHOICES:
+        return str(value), True
+    return GEMINI_ROUTE_DEFAULT, False
+
+
+def gemini_routes_linked(entitlements: Mapping[str, Any] | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(plan_ids, api_key_ids)``: the counted providers on each Google route."""
+    providers = (entitlements or {}).get("providers", {})
+    if not isinstance(providers, Mapping):
+        return (), ()
+    plan = tuple(str(pid) for pid, kind in providers.items() if kind in GEMINI_PLAN_PROVIDER_KINDS)
+    key = tuple(str(pid) for pid, kind in providers.items() if kind in GEMINI_API_KEY_PROVIDER_KINDS)
+    return plan, key
+
+
+def settle_gemini_route(
+    pinnable: tuple[str, ...], entitlements: Mapping[str, Any] | None
+) -> tuple[tuple[str, ...], str]:
+    """Narrow the pinnable providers to the chosen Google route.
+
+    Returns ``(pinnable, notice)``. Applies only when every pinnable
+    provider is on one of the two Google routes; anything else comes back
+    unchanged with no notice.
+
+    - Both routes present: the chosen one (default the plan) stays, with
+      `GEMINI_ROUTE_NOTICE` when the operator has not chosen.
+    - Only the route the operator did NOT choose is present: it still
+      serves (never an error), with a notice that the chosen one is not
+      linked.
+
+    Several plan ids (a canonical `google-ai-ultra` beside an id mapped to
+    the same kind) narrow to the canonical one.
+    """
+    providers = (entitlements or {}).get("providers", {})
+    if not isinstance(providers, Mapping) or not pinnable:
+        return pinnable, ""
+    plan = tuple(item for item in pinnable if providers.get(item) in GEMINI_PLAN_PROVIDER_KINDS)
+    key = tuple(item for item in pinnable if providers.get(item) in GEMINI_API_KEY_PROVIDER_KINDS)
+    if len(plan) + len(key) != len(pinnable):
+        return pinnable, ""
+    if len(plan) > 1 and GEMINI_PLAN_PROVIDER_ID in plan:
+        plan = (GEMINI_PLAN_PROVIDER_ID,)
+    route, chosen = gemini_route_choice(entitlements)
+    if plan and key:
+        return (plan if route == GEMINI_ROUTE_PLAN else key), ("" if chosen else GEMINI_ROUTE_NOTICE)
+    if chosen and ((route == GEMINI_ROUTE_API_KEY and plan) or (route == GEMINI_ROUTE_PLAN and key)):
+        return (plan or key), gemini_route_unavailable_notice(entitlements, route)
+    return (plan or key), ""
 
 # Mirrors each shipped candidate's `preferred_provider_families` (parity
 # gate: tests/test_provider_entitlements.py). An alias absent here is served
@@ -491,12 +710,15 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     "kimi-k3.1-pro-highspeed": ("kimi-coding",),
     # Recognition-only, retired 2026-10-24 behind kimi-k3.1-pro.
     "kimi-k3": ("apitopia", "kimi-coding", "openrouter", "opencode"),
-    # GPT-6.2 Astra and GPT-6.2 Sol (released 2026-11-17) hold every slot
-    # GPT-6 Astra and GPT-6.1 Sol held (owner decision, 2026-11-18). The
-    # families are the vendor's statement: the API serves both ids, and the
-    # Codex client's served catalog (0.169.0, read 2026-11-18) lists both.
-    "gpt-6.2-astra": ("openai-codex", "openai"),
+    # GPT-6.3 Astra (released 2026-12-11) holds every Astra shipped slot and
+    # heads deep-work (owner decision, 2026-12-12); API model and announced
+    # Codex rollout, not an account-level serving claim. GPT-6.2 Sol (released
+    # 2026-11-17) holds every slot GPT-6.1 Sol held (owner decision, 2026-11-18).
+    "gpt-6.3-astra": ("openai-codex", "openai"),
     "gpt-6.2-sol": ("openai-codex", "openai"),
+    # Recognition-only, retired 2026-12-12 behind gpt-6.3-astra under the
+    # superseded-generation rule.
+    "gpt-6.2-astra": ("openai-codex", "openai"),
     # Recognition-only, retired 2026-11-18 behind gpt-6.2-astra and
     # gpt-6.2-sol under the superseded-generation rule.
     "gpt-6-astra": ("openai-codex", "openai"),
@@ -578,30 +800,29 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     # Google's own API serves it (`google` / `gemini` in Hermes), and
     # OpenRouter lists `google/gemini-4-argon` (catalog snapshot, 2026-10-28).
     "gemini-4-argon": ("google", "gemini", "openrouter"),
-    # Recognition-only, in no shipped chain (catalog sync, 2026-11-11):
-    # Google's own API serves `gemini-4-carbon` (aistudio.google.com/docs/
-    # models/gemini-4-carbon, GA 2026-11-10), and OpenRouter lists
-    # `google/gemini-4-carbon` (catalog snapshot, 2026-11-11).
-    "gemini-4-carbon": ("google", "gemini", "openrouter"),
-    # Recognition-only, in no shipped chain (catalog sync, 2026-11-13):
-    # Google's own API serves `gemini-4-hydrogen` (aistudio.google.com/docs/
-    # models/gemini-4-hydrogen, stable), and OpenRouter lists
-    # `google/gemini-4-hydrogen` (catalog snapshot, 2026-11-13).
-    "gemini-4-hydrogen": ("google", "gemini", "openrouter"),
-    # Recognition-only, in no shipped chain (catalog sync, 2026-11-20):
-    # Google's own API serves `gemini-4-neon` (aistudio.google.com/docs/
-    # models/gemini-4-neon, stable), and OpenRouter lists
-    # `google/gemini-4-neon` (catalog snapshot, 2026-11-20).
-    "gemini-4-neon": ("google", "gemini", "openrouter"),
+    # The four Google AI Ultra plan models are in shipped chains since
+    # 2026-12-10 (recognition-only before). Google's own API serves each
+    # (aistudio.google.com/docs/models/<id>; Carbon GA 2026-11-10), OpenRouter
+    # lists `google/<id>` (catalog snapshots 2026-10-28 to 2026-11-20), and the
+    # Google AI Ultra plan (`google-ai-ultra`, Hermes' official Google plugin
+    # 1.0.2) serves exactly these four plus `gemini-flash-lite-latest`. Argon
+    # above is not on the plan, so its row does not name the plan family.
+    # The plan is listed first because it is the default Gemini route when a
+    # machine links both (`GEMINI_ROUTE_DEFAULT`); `gemini_route` in
+    # providers.json picks the API key instead.
+    "gemini-4-carbon": ("google-ai-ultra", "google", "gemini", "openrouter"),
+    "gemini-4-hydrogen": ("google-ai-ultra", "google", "gemini", "openrouter"),
+    "gemini-4-neon": ("google-ai-ultra", "google", "gemini", "openrouter"),
     # Retired on 2026-10-28 under the same rule (superseded by gemini-4-argon).
     "gemini-3.1-pro": ("google", "gemini", "openrouter"),
-    # Recognition-only, in no shipped chain (catalog sync, 2026-10-28): the
-    # Gemini API pricing page lists each id and OpenRouter lists
-    # `google/<id>`. Gemini 3.7 Flash and 3.5 Flash were deprecated on
-    # 2026-10-08 and route to 3.8 Flash and 3.6 Flash; they get no row.
+    # Catalog sync, 2026-10-28: the Gemini API pricing page lists each id and
+    # OpenRouter lists `google/<id>`. Gemini 3.7 Flash and 3.5 Flash were
+    # deprecated on 2026-10-08 and route to 3.8 Flash and 3.6 Flash; they get
+    # no row. 3.8 and 3.6 Flash stay recognition-only; 3.5 Flash-Lite is a
+    # plan model (above) in shipped chains since 2026-12-10.
     "gemini-3.8-flash": ("google", "gemini", "openrouter"),
     "gemini-3.6-flash": ("google", "gemini", "openrouter"),
-    "gemini-3.5-flash-lite": ("google", "gemini", "openrouter"),
+    "gemini-3.5-flash-lite": ("google-ai-ultra", "google", "gemini", "openrouter"),
     # Recognition-only, retired 2026-11-10 behind claude-fable-5-2.
     "claude-fable-5-1": ("ccapi", "anthropic", "openrouter"),
     # Retired on 2026-10-13 under the same rule: Claude Haiku 4.5 behind
@@ -615,11 +836,12 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
 # stale provider/category metadata until its own rows are added here.
 EXACT_MODEL_CONTRACT_ALIASES: frozenset[str] = frozenset(
     {
-        "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra",
+        "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.3-astra",
         "gpt-6-cyber", "gpt-6-luna",
         "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "claude-fable-5-2",
         "deepseek-v4.1-flash",
         "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "gemini-4-argon", "grok-4.7",
+        "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite",
         "qwen4-max", "qwen4-35b-a3b",
         "jev-1.13.0",
     }
@@ -644,14 +866,17 @@ DECLARED_MODEL_ALIAS_PROJECTIONS: dict[str, tuple[str, str, str]] = {
     # DeepSeek-V4.1-Flash. The pointer moves with the next Flash release, so
     # it is a declared projection with a read date, not an exact contract.
     "deepseek-flash": ("deepseek-v4.1-flash", "thinking", "standard"),
-    # The 2026-10-17 upgrade the pointer now serves, under a relay's
-    # spelling (DeepSeek accepts no such model name); same contract, price,
-    # and calibration. Its row equals the pointer's, so it also labels the
-    # pointer's category; it is not a pointer itself, so nothing reaches it.
-    # It inherits the base's provider families, DeepSeek's own API included,
-    # as `deepseek-v4.1-flash` already does although DeepSeek rejects both
-    # spellings.
+    # The 2026-10-17 and 2026-12-14 upgrades the pointer served/now serves,
+    # under relay spellings (DeepSeek accepts neither model name; OpenRouter
+    # lists both `deepseek/deepseek-v4.1-flash-1017` and
+    # `deepseek/deepseek-v4.1-flash-1214` at unchanged peak/off-peak rates);
+    # same contract, price, and calibration. Each row equals the pointer's, so
+    # it also labels the pointer's category; neither is a pointer itself, so
+    # nothing reaches it in reverse. Both inherit the base's provider families,
+    # DeepSeek's own API included, as `deepseek-v4.1-flash` already does
+    # although DeepSeek rejects those spellings.
     "deepseek-v4.1-flash-1017": ("deepseek-v4.1-flash", "thinking", "standard"),
+    "deepseek-v4.1-flash-1214": ("deepseek-v4.1-flash", "thinking", "standard"),
     # Claude Opus 5.5's Bedrock id (the contract's `served_ids.bedrock`) and
     # its dotted gateway spelling (OpenRouter's live listing, 2026-09-23):
     # second spellings of the same model at the contract's mode and tier.
@@ -801,7 +1026,9 @@ def parse_provider_entitlements(raw: object) -> tuple[dict[str, Any] | None, str
         return None, "invalid: document must be a JSON object"
     if raw.get("schema_version") != PROVIDER_ENTITLEMENTS_SCHEMA_VERSION:
         return None, f"invalid: schema_version must be {PROVIDER_ENTITLEMENTS_SCHEMA_VERSION}"
-    unknown = sorted(set(raw) - {"schema_version", "providers", "subscription_clis", "excluded_providers"})
+    unknown = sorted(
+        set(raw) - {"schema_version", "providers", "subscription_clis", "excluded_providers", "gemini_route"}
+    )
     if unknown:
         return None, f"invalid: unsupported fields {unknown}"
     providers = raw.get("providers", {})
@@ -844,11 +1071,24 @@ def parse_provider_entitlements(raw: object) -> tuple[dict[str, Any] | None, str
             return None, f"invalid: provider {provider_id!r} is both recorded and excluded"
         if provider_id not in normalized_excluded:
             normalized_excluded.append(provider_id)
-    return {
+    document: dict[str, Any] = {
         "providers": normalized_providers,
         "subscription_clis": normalized_clis,
         "excluded_providers": normalized_excluded,
-    }, "applied"
+    }
+    # Optional, written only when the operator picked a Google route (see
+    # GEMINI_ROUTE_CHOICES), so every earlier document keeps its shape. Read
+    # leniently and on its own: a hand-written `api-key` is `api_key`, and a
+    # null or unknown value counts as unset with a warning in the status
+    # instead of invalidating the document, because an invalid document
+    # would drop the operator's exclusions too (an excluded plan would come
+    # back through detection and receive the work they kept off it).
+    if "gemini_route" in raw:
+        route = normalize_gemini_route(raw["gemini_route"])
+        if route is None:
+            return document, f"{GEMINI_ROUTE_IGNORED_STATUS}: {raw['gemini_route']!r} is not plan or api_key, so it counts as unset"
+        document["gemini_route"] = route
+    return document, "applied"
 
 
 PROVIDER_ENTITLEMENT_SOURCE_RECORDED = "recorded"
@@ -899,11 +1139,13 @@ def effective_provider_entitlements(
     recorded, status = load_provider_entitlements(omh_home)
     excluded = set(recorded.get("excluded_providers", [])) if recorded is not None else set()
     recorded_providers: dict[str, str] = dict(recorded["providers"]) if recorded is not None else {}
+    detected = detect_linked_providers(hermes_home)
     rows: dict[str, dict[str, str]] = {
         row["id"]: {"id": row["id"], "kind": row["kind"], "source": row["source"], "evidence": row["evidence"]}
-        for row in detect_linked_providers(hermes_home)
+        for row in detected
         if row["id"] not in excluded and not env_row_is_covered(row, recorded_providers)
     }
+    excluded_kinds = {row["id"]: row["kind"] for row in detected if row["id"] in excluded}
     clis: list[str] = []
     if recorded is not None:
         for provider_id, kind in recorded["providers"].items():
@@ -918,9 +1160,15 @@ def effective_provider_entitlements(
         return None, status, ()
     ordered = tuple(sorted(rows.values(), key=lambda row: (_PROVIDER_SOURCE_RANK.get(row["source"], 9), row["id"])))
     entitlements: dict[str, Any] = {"providers": {row["id"]: row["kind"] for row in ordered}, "subscription_clis": clis}
+    if recorded is not None and "gemini_route" in recorded:
+        entitlements["gemini_route"] = recorded["gemini_route"]
     route_only = sorted(route_only_provider_ids(hermes_home) - excluded)
     if route_only:
         entitlements["route_only_providers"] = route_only
+    # The linked rows the record clears, with their kinds, so a surface can
+    # tell an excluded Google route from one that is not linked at all.
+    if excluded_kinds:
+        entitlements["excluded_provider_kinds"] = excluded_kinds
     return entitlements, status, ordered
 
 
@@ -1679,6 +1927,11 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # retired gpt-6-astra and gpt-6.1-sol keep their own rows above.
     "gpt-6.2-astra": (8.0, 40.0),
     "gpt-6.2-sol": (2.0, 10.0),
+    # OpenAI list price (developers.openai.com/api/docs/models/gpt-6.3-astra,
+    # read 2026-12-12): short-context Standard pricing only (8/40, cached input
+    # 0.40 = 5% in APPROX_CACHE_READ_RATIO). Cache writes, long context, Batch,
+    # and Fast rates stay in the exact contract.
+    "gpt-6.3-astra": (8.0, 40.0),
     # OpenAI list prices for the access-gated models (developers.openai.com
     # /api/docs/pricing and each model page, read 2026-11-06), in no shipped
     # chain. GPT-6 Cyber 20/100, cached input 2 (the default tenth); only a
@@ -1800,9 +2053,9 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # off-peak. Peak is 01:00-04:00 and 06:00-10:00 UTC, Monday-Friday,
     # excluding Chinese public holidays; every other hour, weekends, and
     # those holidays are off-peak. Peak is the honest approximation because a
-    # fanout wave has no off-peak guarantee. Since 2026-10-17 the
-    # `deepseek-flash` pointer serves DeepSeek-V4.1-Flash-1017 at unchanged
-    # prices.
+    # fanout wave has no off-peak guarantee. The `deepseek-flash` pointer moved
+    # to DeepSeek-V4.1-Flash-1017 on 2026-10-17 and to DeepSeek-V4.1-Flash-1214
+    # on 2026-12-14 (pricing page re-read 2026-12-14) at unchanged prices.
     "deepseek-v4.1-flash": (0.30, 1.20),
     # DeepSeek list price (api-docs.deepseek.com/quick_start/pricing, read
     # 2026-10-28): peak cache-miss input 1.32 / output 3.96, cache-hit input
@@ -1856,15 +2109,16 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # change on the card: Gemini 4 Hydrogen 1.50/7.50, cached input 0.075
     # (APPROX_CACHE_READ_RATIO), implicit caching only. The model page lists
     # a stable `gemini-4-hydrogen` with a 1,048,576-token unified context and
-    # 65,536 output per synchronous request. Recognition-only, in no shipped
-    # chain.
+    # 65,536 output per synchronous request. In shipped chains since
+    # 2026-12-10 (a Google AI Ultra plan model; the plan bills an allowance).
     "gemini-4-hydrogen": (1.5, 7.5),
     # Google list price (aistudio.google.com/docs/pricing, read 2026-11-20),
     # Standard paid tier, no prompt-size tier and no dated change on the
     # card: Gemini 4 Neon 3/15, cached input 0.15 (APPROX_CACHE_READ_RATIO),
     # implicit caching only. The model page lists a stable `gemini-4-neon`
     # with a 1,048,576-token unified context and 65,536 output per
-    # synchronous request. Recognition-only, in no shipped chain.
+    # synchronous request. In shipped chains since 2026-12-10 (a Google AI
+    # Ultra plan model; the plan bills an allowance).
     "gemini-4-neon": (3.0, 15.0),
     # Google list price (aistudio.google.com/docs/pricing, re-read
     # 2026-11-18), paid tier, no prompt-size tier: Gemini 3.8 Flash and 3.6
@@ -1883,7 +2137,8 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # Google list price (the same page, read 2026-10-28): Gemini 3.5
     # Flash-Lite 0.30/2.50, cached input 0.03 (the default tenth), no
     # introductory mark. GA 2026-07-21; thinking `minimal` to `high`, default
-    # `minimal`. Recognition-only, in no shipped chain.
+    # `minimal` (the Google AI Ultra plan's default is `low`). In shipped
+    # chains since 2026-12-10 (a plan model; the plan bills an allowance).
     "gemini-3.5-flash-lite": (0.30, 2.50),
     # Alibaba Cloud Model Studio list price (alibabacloud.com pricing, 2026-08).
     # The id left the shipped chains on 2026-10-13 and stays priced for
@@ -2183,6 +2438,8 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # page and the pricing page, read 2026-11-18).
     "gpt-6.2-astra": 0.05,
     "gpt-6.2-sol": 0.05,
+    # GPT-6.3 Astra: 0.40 against 8 (OpenAI API model page, read 2026-12-12).
+    "gpt-6.3-astra": 0.05,
     # Qwen4-Max explicit/implicit cache hit 0.075 against 1.50 input
     # (Singapore; docs.qwencloud.com explicit-cache-qwen4 billing, read
     # 2026-11-19). Beijing/Global's 0.071 against 1.413 is the same 5%.
@@ -2417,6 +2674,7 @@ COMPLETED_LINGER_SECONDS = 15 * 60
 # Children older than this are history, not HUD material, regardless of state.
 _SESSION_WINDOW_SECONDS = 6 * 3600
 _ACTION_LIMIT = 140
+_PARENT_TITLE_LIMIT = 80
 _ROW_LIMIT = 8
 # How many delegate children one state.db read selects, newest first.
 _CHILD_SELECT_LIMIT = 32
@@ -2470,8 +2728,9 @@ def _model_alias_candidates(observed_model: str) -> list[str]:
     # through its snapshot base; a mode or tier variant's projected base is
     # deliberately not a root here, or `-fast` would reach the pointer. A
     # declared second spelling whose row equals one of its contract's pointer
-    # rows (`deepseek-v4.1-flash-1017`, the snapshot `deepseek-flash` serves)
-    # is the same model at the same mode and tier, so its base is a root.
+    # rows (`deepseek-v4.1-flash-1017`, `deepseek-v4.1-flash-1214` — the dated
+    # snapshots `deepseek-flash` has served) is the same model at the same mode
+    # and tier, so its base is a root.
     roots = [observed_model, snapshot_base]
     declared = DECLARED_MODEL_ALIAS_PROJECTIONS.get(observed_model)
     if declared is not None and any(
@@ -3082,6 +3341,8 @@ def _query_state_db(
         "children": [],
         "delegation_states": {},
         "parent_models": {},
+        # The delegating chat's title, where Hermes named it: a global row says which chat it works for.
+        "parent_titles": {},
         "owners": frozenset(),
         "scope": "global",
         # How the read went, so a caller that lists children can say a read
@@ -3168,13 +3429,16 @@ def _query_state_db(
         result["children"] = children
         children_read = True
 
+        title_column = "title" if "title" in session_columns else "NULL"
         for parent_id in parents_needed:
             cursor = connection.execute(
-                "SELECT model FROM sessions WHERE id = ?", (parent_id,)
+                f"SELECT model, {title_column} FROM sessions WHERE id = ?", (parent_id,)
             )
             row = cursor.fetchone()
             if row:
                 result["parent_models"][parent_id] = _text(row[0])
+                if row[1]:
+                    result["parent_titles"][parent_id] = _text(row[1], limit=_PARENT_TITLE_LIMIT)
 
         if children:
             placeholders = ",".join("?" for _ in children)
@@ -3610,6 +3874,11 @@ def read_hermes_native_subagents(
             "delegation_id": delegation_id,
             "model_attestation": attestation,
         }
+        if payload["scope"] == "global":
+            # Rows of every chat: each names the chat that delegated it, so a surface can label it.
+            row["parent_session"] = child["parent_id"]
+            if state["parent_titles"].get(child["parent_id"]):
+                row["parent_title"] = state["parent_titles"][child["parent_id"]]
         if route_provider:
             row["provider_source"] = "model_provider_routes"
         elif usage.get("billing_provider"):

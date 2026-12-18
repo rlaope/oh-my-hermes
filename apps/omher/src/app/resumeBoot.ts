@@ -7,6 +7,7 @@
 // snapshot taken before the terminals were torn down. After an unclean end (a crash, a kill, a power loss) the saved
 // TERMINALS rows wait for the person's choice instead (restoreAsk.ts); the snapshot keeps carrying them meanwhile.
 import { getStore, heldDrafts, readSavedHeldQueues, stripSavedHeldFromDrafts, type AppState } from "../state/store";
+import { flushScroll } from "../chat/parts/scrollMemory";
 import { getSessions } from "../sessions/sessions";
 import { isShell } from "../sessions/agents";
 import { isFgCli } from "../sessions/fgResume";
@@ -50,6 +51,7 @@ function snapshot(): ResumeSnap {
       bots: st.bots.map((b) => b.name),
       view: st.ui.view,
       session: st.ui.session,
+      thread: st.ui.thread,
       panelOpen: st.ui.panelOpen,
       panelTab: st.ui.panelTab,
       runsFull: st.ui.panelMax, // the maximised panel (the key predates it)
@@ -113,15 +115,16 @@ function snapshot(): ResumeSnap {
   if (held.length) snap.sessions = [...snap.sessions, ...held];
   // no bot list (the bridge is not up): keep the bot, panel and drafts the last snapshot had
   if (st.bots.length === 0 && previous) {
-    const { bot, panelOpen, panelTab, runsFull, runId } = previous;
-    return { ...snap, bot, panelOpen, panelTab, runsFull, runId, drafts: { ...previous.drafts, ...snap.drafts } };
+    const { bot, thread, panelOpen, panelTab, runsFull, runId } = previous;
+    return { ...snap, bot, thread, panelOpen, panelTab, runsFull, runId, drafts: { ...previous.drafts, ...snap.drafts } };
   }
   return snap;
 }
 
 /** Write the snapshot now (the shell's save request; the update button calls this right before it restarts omher). */
-export function saveResumeNow(): void {
-  if (!live) return;
+export function saveResumeNow(): Promise<void> | undefined {
+  const written = flushScroll();
+  if (!live) return written;
   if (timer) {
     clearTimeout(timer);
     timer = null;
@@ -133,6 +136,7 @@ export function saveResumeNow(): void {
   } catch {
     /* no storage, or full: the next change tries again */
   }
+  return written;
 }
 
 /** A save nobody asked for (the debounce, the page going away): none while the session ends. */
@@ -172,6 +176,8 @@ export function bootResume(): void {
     onDraftChange(schedule);
     window.addEventListener("beforeunload", autosave);
     window.addEventListener("pagehide", autosave);
+    window.addEventListener("blur", flushScroll);
+    document.addEventListener("scrollend", flushScroll, true);
     onEndSave(saveResumeNow);
     autosave();
   });

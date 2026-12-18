@@ -348,16 +348,20 @@ pub fn resolve_script<X: Fn(&Path) -> bool>(
     Err(format!("omher bridge script not found (looked in: {})", list.join(", ")))
 }
 
-pub fn bridge_args(script: &Path, token: &str) -> Vec<String> {
+/// The bridge's argv. The launch token is not in it: it rides `OMHER_BRIDGE_TOKEN` in the child's environment
+/// (`BRIDGE_TOKEN_ENV`), so another process of this user cannot read it off the process list. `--app` tells the
+/// bridge the omher app started it, the one launch allowed to change the person's own Hermes (BOUNDARY rule 97).
+pub fn bridge_args(script: &Path) -> Vec<String> {
     vec![
         script.display().to_string(),
         "--port".into(),
         "0".into(),
-        "--token".into(),
-        token.into(),
+        "--app".into(),
         "--exit-on-stdin-eof".into(),
     ]
 }
+
+pub const BRIDGE_TOKEN_ENV: &str = "OMHER_BRIDGE_TOKEN";
 
 pub fn bridge_ws_url(port: u16, token: &str) -> String {
     format!("ws://127.0.0.1:{port}/?token={token}")
@@ -660,7 +664,8 @@ impl Bridge {
         let token = new_token().map_err(|e| format!("could not make a bridge token: {e}"))?;
 
         let mut cmd = Command::new(&python);
-        cmd.args(bridge_args(&script, &token))
+        cmd.args(bridge_args(&script))
+            .env(BRIDGE_TOKEN_ENV, &token) // never on the argv: `ps` would show it to any process of this user
             .env("PYTHONUTF8", "1") // the bridge's stdio stays UTF-8 on Windows code pages too
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1265,8 +1270,10 @@ mod tests {
 
     #[test]
     fn child_args_ask_for_a_free_port_and_stdin_eof_exit() {
-        let a = bridge_args(Path::new("/b/omher_bridge.py"), "abc");
-        assert_eq!(a, ["/b/omher_bridge.py", "--port", "0", "--token", "abc", "--exit-on-stdin-eof"]);
+        let a = bridge_args(Path::new("/b/omher_bridge.py"));
+        assert_eq!(a, ["/b/omher_bridge.py", "--port", "0", "--app", "--exit-on-stdin-eof"]);
+        assert!(!a.iter().any(|w| w == "--token"), "the token rides the environment, never the argv");
+        assert_eq!(BRIDGE_TOKEN_ENV, "OMHER_BRIDGE_TOKEN");
     }
 
     #[test]

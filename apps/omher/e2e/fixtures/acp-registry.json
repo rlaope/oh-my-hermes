@@ -1,0 +1,480 @@
+[
+  {
+    "id": "amp-acp",
+    "name": "Amp",
+    "version": "0.13.0",
+    "description": "ACP wrapper for Amp - the frontier coding agent",
+    "license": "Apache-2.0",
+    "website": "",
+    "repository": "https://github.com/tao12345666333/amp-acp",
+    "distribution": {
+      "binary": {
+        "darwin-aarch64": {
+          "program": "amp-acp",
+          "args": [],
+          "archive": "https://github.com/tao12345666333/amp-acp/releases/download/v0.13.0/amp-acp-darwin-aarch64.tar.gz"
+        },
+        "darwin-x86_64": {
+          "program": "amp-acp",
+          "args": [],
+          "archive": "https://github.com/tao12345666333/amp-acp/releases/download/v0.13.0/amp-acp-darwin-x86_64.tar.gz"
+        },
+        "linux-aarch64": {
+          "program": "amp-acp",
+          "args": [],
+          "archive": "https://github.com/tao12345666333/amp-acp/releases/download/v0.13.0/amp-acp-linux-aarch64.tar.gz"
+        },
+        "linux-x86_64": {
+          "program": "amp-acp",
+          "args": [],
+          "archive": "https://github.com/tao12345666333/amp-acp/releases/download/v0.13.0/amp-acp-linux-x86_64.tar.gz"
+        },
+        "windows-x86_64": {
+          "program": "amp-acp",
+          "args": [],
+          "archive": "https://github.com/tao12345666333/amp-acp/releases/download/v0.13.0/amp-acp-windows-x86_64.zip"
+        }
+      }
+    }
+  },
+  {
+    "id": "auggie",
+    "name": "Auggie CLI",
+    "version": "0.37.0",
+    "description": "Augment Code's powerful software agent, backed by industry-leading context engine",
+    "license": "proprietary",
+    "website": "https://www.augmentcode.com/",
+    "repository": "https://github.com/augmentcode/auggie",
+    "distribution": {
+      "npx": {
+        "package": "@augmentcode/auggie@0.37.0",
+        "args": [
+          "--acp"
+        ]
+      }
+    }
+  },
+  {
+    "id": "claude-acp",
+    "name": "Claude Agent",
+    "version": "0.115.1",
+    "description": "ACP wrapper for Anthropic's Claude",
+    "license": "proprietary",
+    "website": "",
+    "repository": "https://github.com/agentclientprotocol/claude-agent-acp",
+    "distribution": {
+      "npx": {
+        "package": "@agentclientprotocol/claude-agent-acp@0.115.1",
+        "args": []
+      },
+      "binary": {
+        "darwin-aarch64": {
+          "program": "claude-agent-acp",
+          "args": [],
+          "archive": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.115.1/claude-agent-acp-darwin-arm64.zip"
+        },
+        "darwin-x86_64": {
+          "program": "claude-agent-acp",
+          "args": [],
+          "archive": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.115.1/claude-agent-acp-darwin-x64.zip"
+        },
+        "linux-aarch64": {
+          "program": "claude-agent-acp",
+          "args": [],
+          "archive": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.115.1/claude-agent-acp-linux-arm64.tar.gz"
+        },
+        "linux-x86_64": {
+          "program": "claude-agent-acp",
+          "args": [],
+          "archive": "https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.115.1/claude-agent-acp-linux-x64.tar.gz"
+        }
+      }
+    }
+  },
+  {
+    "id": "cline",
+    "name": "Cline",
+    "version": "3.0.76",
+    "description": "Autonomous coding agent CLI - capable of creating/editing files, running commands, using the browser, and more",
+    "license": "Apache-2.0",
+    "website": "https://cline.bot/cli",
+    "repository": "https://github.com/cline/cline",
+    "distribution": {
+      "npx": {
+        "package": "cline@3.0.76",
+        "args": [
+          "--acp"
+        ]
+      }
+    }
+  },
+  {
+    "id": "codex-acp",
+    "name": "Codex",
+    "version": "2.13.0",
+    "description": "ACP adapter for OpenAI's coding assistant",
+    "license": "Apache-2.0",
+    "website": "",
+    "repository": "https://github.com/agentclientprotocol/codex-acp",
+    "distribution": {
+      "npx": {
+        "package": "@agentclientprotocol/codex-acp@2.13.0",
+        "args": []
+      }
+    }
+  },
+  {
+    "id": "cursor",
+    "name": "Cursor",
+    "version": "2026.12.04",
+    "description": "Cursor's coding agent",
+    "license": "proprietary",
+    "website": "https://cursor.com/docs/cli/acp",
+    "repository": "",
+    "distribution": {
+      "binary": {
+        "darwin-aarch64": {
+          "program": "cursor-agent",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://downloads.cursor.com/lab/2026.12.04-3564be9/darwin/arm64/agent-cli-package.tar.gz"
+        },
+        "darwin-x86_64": {
+          "program": "cursor-agent",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://downloads.cursor.com/lab/2026.12.04-3564be9/darwin/x64/agent-cli-package.tar.gz"
+        },
+        "linux-aarch64": {
+          "program": "cursor-agent",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://downloads.cursor.com/lab/2026.12.04-3564be9/linux/arm64/agent-cli-package.tar.gz"
+        },
+        "linux-x86_64": {
+          "program": "cursor-agent",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://downloads.cursor.com/lab/2026.12.04-3564be9/linux/x64/agent-cli-package.tar.gz"
+        }
+      }
+    }
+  },
+  {
+    "id": "factory-droid",
+    "name": "Factory Droid",
+    "version": "1.29.0",
+    "description": "Factory Droid - AI coding agent powered by Factory AI",
+    "license": "proprietary",
+    "website": "https://factory.ai/product/cli",
+    "repository": "",
+    "distribution": {
+      "npx": {
+        "package": "droid@1.29.0",
+        "args": [
+          "exec",
+          "--output-format",
+          "acp-daemon"
+        ]
+      }
+    }
+  },
+  {
+    "id": "fast-agent",
+    "name": "fast-agent",
+    "version": "0.10.66",
+    "description": "Code and build agents with comprehensive multi-provider support",
+    "license": "Apache 2.0",
+    "website": "https://fast-agent.ai",
+    "repository": "https://github.com/evalstate/fast-agent",
+    "distribution": {
+      "uvx": {
+        "package": "fast-agent-acp==0.10.66",
+        "args": [
+          "-x"
+        ]
+      }
+    }
+  },
+  {
+    "id": "gemini",
+    "name": "Gemini CLI",
+    "version": "0.72.1",
+    "description": "Google's official CLI for Gemini",
+    "license": "Apache-2.0",
+    "website": "https://geminicli.com",
+    "repository": "https://github.com/google-gemini/gemini-cli",
+    "distribution": {
+      "npx": {
+        "package": "@google/gemini-cli@0.72.1",
+        "args": [
+          "--acp"
+        ]
+      }
+    }
+  },
+  {
+    "id": "github-copilot-cli",
+    "name": "GitHub Copilot",
+    "version": "1.0.123",
+    "description": "GitHub's AI pair programmer",
+    "license": "proprietary",
+    "website": "https://github.com/features/copilot/cli/",
+    "repository": "https://github.com/github/copilot-cli",
+    "distribution": {
+      "npx": {
+        "package": "@github/copilot@1.0.123",
+        "args": [
+          "--acp"
+        ]
+      }
+    }
+  },
+  {
+    "id": "goose",
+    "name": "goose",
+    "version": "1.62.0",
+    "description": "A local, extensible, open source AI agent that automates engineering tasks",
+    "license": "Apache-2.0",
+    "website": "https://block.github.io/goose/",
+    "repository": "https://github.com/block/goose",
+    "distribution": {
+      "binary": {
+        "darwin-aarch64": {
+          "program": "goose",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/block/goose/releases/download/v1.62.0/goose-aarch64-apple-darwin.tar.bz2"
+        },
+        "darwin-x86_64": {
+          "program": "goose",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/block/goose/releases/download/v1.62.0/goose-x86_64-apple-darwin.tar.bz2"
+        },
+        "linux-aarch64": {
+          "program": "goose",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/block/goose/releases/download/v1.62.0/goose-aarch64-unknown-linux-gnu.tar.bz2"
+        },
+        "linux-x86_64": {
+          "program": "goose",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/block/goose/releases/download/v1.62.0/goose-x86_64-unknown-linux-gnu.tar.bz2"
+        }
+      }
+    }
+  },
+  {
+    "id": "kilo",
+    "name": "Kilo",
+    "version": "7.8.32",
+    "description": "The open source coding agent",
+    "license": "MIT",
+    "website": "https://kilo.ai/",
+    "repository": "https://github.com/Kilo-Org/kilocode",
+    "distribution": {
+      "npx": {
+        "package": "@kilocode/cli@7.8.32",
+        "args": [
+          "acp"
+        ]
+      },
+      "binary": {
+        "darwin-aarch64": {
+          "program": "kilo",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/Kilo-Org/kilocode/releases/download/v7.8.32/kilo-darwin-arm64.zip"
+        },
+        "darwin-x86_64": {
+          "program": "kilo",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/Kilo-Org/kilocode/releases/download/v7.8.32/kilo-darwin-x64.zip"
+        },
+        "linux-aarch64": {
+          "program": "kilo",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/Kilo-Org/kilocode/releases/download/v7.8.32/kilo-linux-arm64.tar.gz"
+        },
+        "linux-x86_64": {
+          "program": "kilo",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/Kilo-Org/kilocode/releases/download/v7.8.32/kilo-linux-x64.tar.gz"
+        },
+        "windows-x86_64": {
+          "program": "kilo",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/Kilo-Org/kilocode/releases/download/v7.8.32/kilo-windows-x64.zip"
+        }
+      }
+    }
+  },
+  {
+    "id": "kimi-code",
+    "name": "Kimi Code",
+    "version": "2.9.1",
+    "description": "Moonshot AI's next-gen coding agent",
+    "license": "MIT",
+    "website": "https://moonshotai.github.io/kimi-code/",
+    "repository": "https://github.com/MoonshotAI/kimi-code",
+    "distribution": {
+      "npx": {
+        "package": "@moonshot-ai/kimi-code@2.9.1",
+        "args": [
+          "acp"
+        ]
+      }
+    }
+  },
+  {
+    "id": "opencode",
+    "name": "OpenCode",
+    "version": "2.4.6",
+    "description": "The open source coding agent",
+    "license": "MIT",
+    "website": "https://opencode.ai",
+    "repository": "https://github.com/anomalyco/opencode",
+    "distribution": {
+      "binary": {
+        "darwin-aarch64": {
+          "program": "opencode",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-darwin-arm64.zip"
+        },
+        "darwin-x86_64": {
+          "program": "opencode",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-darwin-x64.zip"
+        },
+        "linux-aarch64": {
+          "program": "opencode",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-linux-arm64.tar.gz"
+        },
+        "linux-x86_64": {
+          "program": "opencode",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-linux-x64.tar.gz"
+        },
+        "windows-aarch64": {
+          "program": "opencode",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-windows-arm64.zip"
+        },
+        "windows-x86_64": {
+          "program": "opencode",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-windows-x64.zip"
+        }
+      }
+    }
+  },
+  {
+    "id": "qoder",
+    "name": "Qoder CLI",
+    "version": "1.1.108",
+    "description": "AI coding assistant with agentic capabilities",
+    "license": "proprietary",
+    "website": "https://qoder.com",
+    "repository": "",
+    "distribution": {
+      "npx": {
+        "package": "@qoder-ai/qodercli@1.1.108",
+        "args": [
+          "--acp"
+        ]
+      }
+    }
+  },
+  {
+    "id": "qwen-code",
+    "name": "Qwen Code",
+    "version": "0.29.7",
+    "description": "Alibaba's Qwen coding assistant",
+    "license": "Apache-2.0",
+    "website": "https://qwenlm.github.io/qwen-code-docs/en/users/overview",
+    "repository": "https://github.com/QwenLM/qwen-code",
+    "distribution": {
+      "npx": {
+        "package": "@qwen-code/qwen-code@0.29.7",
+        "args": [
+          "--acp",
+          "--experimental-skills"
+        ]
+      }
+    }
+  },
+  {
+    "id": "vtcode",
+    "name": "VT Code",
+    "version": "0.96.14",
+    "description": "An open-source coding agent with LLM-native code understanding and robust shell safety. Supports multiple LLM providers with automatic failover and efficient context management.",
+    "license": "MIT",
+    "website": "https://github.com/vinhnx/VTCode/blob/main/docs/guides/zed-acp.md",
+    "repository": "https://github.com/vinhnx/VTCode",
+    "distribution": {
+      "binary": {
+        "darwin-aarch64": {
+          "program": "vtcode",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/vinhnx/VTCode/releases/download/0.96.14/vtcode-0.96.14-aarch64-apple-darwin.tar.gz"
+        },
+        "darwin-x86_64": {
+          "program": "vtcode",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/vinhnx/VTCode/releases/download/0.96.14/vtcode-0.96.14-x86_64-apple-darwin.tar.gz"
+        },
+        "linux-x86_64": {
+          "program": "vtcode",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/vinhnx/VTCode/releases/download/0.96.14/vtcode-0.96.14-x86_64-unknown-linux-gnu.tar.gz"
+        },
+        "windows-x86_64": {
+          "program": "vtcode",
+          "args": [
+            "acp"
+          ],
+          "archive": "https://github.com/vinhnx/VTCode/releases/download/0.96.14/vtcode-0.96.14-x86_64-pc-windows-msvc.zip"
+        }
+      }
+    }
+  }
+]

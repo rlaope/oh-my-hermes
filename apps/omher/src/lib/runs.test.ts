@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { setLang } from "../i18n";
+import { DICT, LANGS, setLang, t as tr } from "../i18n";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { markFor } from "../ui/ModelIcon";
-import { attachDelegations, attachOwners, attachPlanned, cliName, countsOf, fromDag, isCliRun, fromDelegation, layerOf, nodeModel, routeTable, sortRuns, span, summary, type AgentRun, type DagRecord, type Delegation, type RouteRecord, liveSpan, lengthOf, firstUnitOf } from "./runs";
+import { attachDelegations, attachOwners, attachPlanned, cliName, countsOf, criteriaCount, criterionStatus, CRITERION_KEY, CRITERION_STATUSES, fromDag, isCliRun, fromDelegation, layerOf, nodeModel, routeTable, sortRuns, span, summary, type AgentRun, type DagRecord, type Delegation, type RouteRecord, liveSpan, lengthOf, firstUnitOf } from "./runs";
 
 const fx = (name: string) => readFileSync(fileURLToPath(new URL(`./__fixtures__/${name}`, import.meta.url)), "utf-8");
 const rec = (name: string) => JSON.parse(fx(name)) as DagRecord;
@@ -112,6 +112,89 @@ describe("fromDag on real (redacted) runs", () => {
   });
   it("a record cut mid-write does not parse (the bridge keeps the last good one)", () => {
     expect(() => JSON.parse(fx("dag-truncated.json"))).toThrow();
+  });
+});
+
+// The runs `tests/test_omher_criteria_parity.py` builds through OMH's own engine and the bridge's `dag_to_run`, with
+// the words OMH's `criteria_view` said for each (the count line, each criterion's status).
+describe("goal criteria status, on the fixture pinned against OMH's criteria_view", () => {
+  const fixture = JSON.parse(fx("dag-criteria.json")) as {
+    runs: AgentRun[];
+    words: Record<string, { count: string; criteria: Record<string, string> } | null>;
+  };
+  const nameOf = (r: AgentRun) => r.id.split("/")[1];
+  const by = Object.fromEntries(fixture.runs.map((r) => [nameOf(r), r]));
+
+  it("says OMH's word for each criterion and OMH's count line, and nothing for a run without criteria", () => {
+    setLang("en");
+    expect(Object.keys(by).sort()).toEqual(Object.keys(fixture.words).sort());
+    for (const [name, run] of Object.entries(by)) {
+      const words = fixture.words[name];
+      const count = criteriaCount(run);
+      if (!words) {
+        expect(run.criteria, name).toBeUndefined();
+        expect(count, name).toBeNull();
+        continue;
+      }
+      expect(tr("crit.count", count!), name).toBe(words.count);
+      expect(Object.fromEntries(run.criteria!.map((c) => [c.id, tr(CRITERION_KEY[criterionStatus(c)!])])), name).toEqual(words.criteria);
+      // the count is the bridge's, and it is the number of lines that read met
+      expect(count, name).toEqual({ met: run.criteria!.filter((c) => c.status === "met").length, total: run.criteria!.length });
+    }
+    // every status is in the fixture, so each word is checked against OMH's
+    expect(new Set(fixture.runs.flatMap((r) => (r.criteria ?? []).map((c) => c.status)))).toEqual(new Set(CRITERION_STATUSES));
+  });
+  it("names the verify node and attempt a status was read from, and none for unchecked", () => {
+    expect(by.mixed.criteria!.map((c) => [c.status, c.node, c.attempt])).toEqual([
+      ["met", "check", 1],
+      ["unmet", "check", 1],
+      ["unobserved", "check", 1],
+    ]);
+    // the check ran twice: only its last attempt's read is the run's
+    expect(by["rerun-met"].criteria!.map((c) => [c.status, c.attempt])).toEqual([["met", 2], ["met", 2]]);
+    for (const name of ["rerun-unread", "superseded", "not-run"])
+      expect(by[name].criteria!.map((c) => [c.status, "node" in c, "attempt" in c]), name).toEqual([["unchecked", false, false], ["unchecked", false, false]]);
+    for (const name of ["checked-docker", "checked-ssh"])
+      expect(by[name].criteria!.map((c) => [c.status, "node" in c, "attempt" in c]), name).toEqual([["unobserved", false, false]]);
+    expect(by["remote-read"].criteria!.map((c) => [c.status, c.node, c.attempt])).toEqual([
+      ["unobserved", "check", 1],
+      ["unmet", "check", 1],
+    ]);
+    expect(by["newer-failed"].criteria![0]).toMatchObject({ status: "unobserved", node: "check", attempt: 1 });
+    expect(by.extended.criteria!.map((c) => c.status)).toEqual(["met", "met", "unchecked"]);
+  });
+  it("a verify node's attempt carries what it read, an attempt with no read carries nothing", () => {
+    const check = (name: string, id = "check") => by[name].nodes.find((n) => n.id === id)!;
+    expect(check("rerun-met").attempts.map((a) => a.criteria?.map((c) => c.status))).toEqual([["met", "unmet"], ["met", "met"]]);
+    expect(check("rerun-unread").attempts.map((a) => a.criteria?.map((c) => c.status))).toEqual([["met", "met"], undefined]);
+    expect(check("superseded", "reverify").attempts[0].criteria).toEqual([{ id: "api", status: "met" }, { id: "docs", status: "met" }]);
+    expect(by.mixed.nodes.find((n) => n.id === "build")!.attempts[0].criteria).toBeUndefined();
+  });
+  it("an older bridge's criteria (no status, no count) stay plain: no status and no count are made up", () => {
+    const old = { criteria: [{ id: "c1", text: "The tool is opt-in" }] } as Pick<AgentRun, "criteria" | "criteriaCount">;
+    expect(old.criteria!.map((c) => criterionStatus(c))).toEqual([undefined]);
+    expect(criteriaCount(old)).toBeNull();
+    // fromDag keeps a record's criteria as id and text: a status is the bridge's to read, never derived in the page
+    const run = fromDag({ ...rec("codex-coexist.json"), criteria: [{ id: "c1", text: "x" }] }, "kami");
+    expect(run.criteria).toEqual([{ id: "c1", text: "x" }]);
+    expect("criteriaCount" in run).toBe(false);
+  });
+  it("takes only a status and a count it knows", () => {
+    expect(CRITERION_STATUSES.map((s) => criterionStatus({ status: s }))).toEqual(["met", "unmet", "unobserved", "unchecked"]);
+    for (const status of ["verified", "passed", "", "MET", null, undefined, 1, {}]) expect(criterionStatus({ status }), String(status)).toBeUndefined();
+    expect(criterionStatus(null)).toBeUndefined();
+    expect(criteriaCount({ criteriaCount: { met: 2, total: 3 } })).toEqual({ met: 2, total: 3 });
+    expect(criteriaCount({ criteriaCount: { met: 0, total: 1 } })).toEqual({ met: 0, total: 1 });
+    for (const bad of [undefined, null, 2, "2/3", {}, { met: 1 }, { met: 4, total: 3 }, { met: -1, total: 3 }, { met: 0, total: 0 }, { met: 1.5, total: 3 }, { met: "1", total: "3" }])
+      expect(criteriaCount({ criteriaCount: bad }), JSON.stringify(bad)).toBeNull();
+    expect(criteriaCount(null)).toBeNull();
+  });
+  it("has four different status words in every language, and the count line keeps both numbers", () => {
+    for (const l of LANGS) {
+      expect(new Set(CRITERION_STATUSES.map((s) => DICT[l][CRITERION_KEY[s]])).size, l).toBe(4);
+      expect(tr("crit.count", { met: 2, total: 3 }, l), l).toMatch(/2.*3|3.*2/);
+    }
+    expect(tr("crit.count", { met: 2, total: 3 }, "en")).toBe("2/3 criteria met");
   });
 });
 

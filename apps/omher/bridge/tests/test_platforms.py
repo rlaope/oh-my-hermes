@@ -81,11 +81,12 @@ class Answer(unittest.TestCase):
 class FindAndRun(unittest.TestCase):
     def test_the_one_argv(self):
         home = Path("/h") / ".hermes"
-        # rule 43's entry, rule 44's (the Add bot gallery's templates, test_bot_create) and rule 77's (the Kanban
-        # board, test_kanban_board)
+        # rule 43's entry, rule 44's (the Add bot gallery's templates, test_bot_create), rule 77's (the Kanban
+        # board, test_kanban_board) and rule 95's (multi-profile cron proof, test_cron_proof_bridge)
         self.assertEqual(ob.OMH_READS, {"platforms": ("hermes", "platforms"),
                                         "bot_templates": ("profile", "bot-templates", "--json"),
-                                        "kanban_board": ("hermes", "kanban")})
+                                        "kanban_board": ("hermes", "kanban"),
+                                        "cron_proof": ("hermes", "cron-proof")})
         self.assertEqual(ob.omh_read_argv("/x/omh", home, "platforms"),
                          ["/x/omh", "--hermes-home", str(home), "hermes", "platforms"])
         with self.assertRaises(KeyError):

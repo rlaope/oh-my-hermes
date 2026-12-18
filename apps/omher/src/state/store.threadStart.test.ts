@@ -4,7 +4,7 @@ import { createStore, type BridgeLike } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 
-function fixture(opts: { refuse?: string } = {}) {
+function fixture(opts: { refuse?: string; waitForCreate?: (bot: string) => Promise<void> } = {}) {
   const calls: { op: string; params: any }[] = [];
   let made = 0;
   const bridge: BridgeLike = {
@@ -15,10 +15,12 @@ function fixture(opts: { refuse?: string } = {}) {
       calls.push({ op, params });
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")
-        return { bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
-      if (op === "chat.open") return { session_id: "s-kami", messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "high" };
+        return { bots: ["kami", "friren"].map((name) => ({ name, display_name: name, is_default: false, model: "m", provider: "p", description: "", status: "online", running: false })) };
+      if (op === "chat.open") return { session_id: `s-${params.bot}`, messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "high" };
+      if (op === "thread.list") return { threads: [] };
       if (op === "thread.create") {
-        await new Promise((r) => setTimeout(r, 20));
+        if (opts.waitForCreate) await opts.waitForCreate(params.bot);
+        else await new Promise((r) => setTimeout(r, 20));
         if (opts.refuse) throw { code: "thread_limit", message: opts.refuse };
         return { thread: `th${(made += 1)}`, title: "", cwd: "/w", started_at: 1, running: false, needs: false, message_count: 0, model: "m", provider: "p", reasoning: "" };
       }
@@ -46,6 +48,58 @@ it("a second press while the create is out reuses it: one thread", async () => {
   await f.store.actions.newThread("kami");
   expect(f.creates()).toHaveLength(2);
 });
+
+function heldCreates(refuse?: string) {
+  const release = new Map<string, () => void>();
+  const f = fixture({ refuse, waitForCreate: (bot) => new Promise<void>((done) => release.set(bot, done)) });
+  return { ...f, finish: (bot: string) => release.get(bot)!() };
+}
+
+it("a later main chat selection supersedes a create, even after returning to the original bot", async () => {
+  const f = heldCreates();
+  await f.store.actions.init();
+  const made = f.store.actions.newThread("kami");
+  await f.store.actions.selectBot("friren");
+  await f.store.actions.selectBot("kami");
+  f.finish("kami");
+  const thread = await made;
+  expect(f.store.getState()).toMatchObject({ selectedBot: "kami", ui: { thread: null } });
+  expect(f.store.getState().threads.kami).toMatchObject([{ thread }]);
+});
+
+it("a delayed refusal leaves the newer selection in place", async () => {
+  const f = heldCreates("thread limit");
+  await f.store.actions.init();
+  const made = f.store.actions.newThread("kami");
+  await f.store.actions.selectBot("friren");
+  f.finish("kami");
+  expect(await made).toBeNull();
+  expect(f.store.getState()).toMatchObject({ selectedBot: "friren", ui: { thread: null } });
+  expect(lines(f, "kami").some((l) => l.includes("thread limit"))).toBe(true);
+});
+
+for (const first of ["kami", "friren"]) {
+  it(`the later + opens its thread even when ${first} finishes first`, async () => {
+    const f = heldCreates();
+    await f.store.actions.init();
+    const kami = f.store.actions.newThread("kami");
+    const friren = f.store.actions.newThread("friren");
+    f.finish(first);
+    if (first === "kami") {
+      await kami;
+      expect(f.store.getState().ui.thread).toBeNull();
+      f.finish("friren");
+    } else {
+      await friren;
+      f.finish("kami");
+    }
+    const [a, b] = await Promise.all([kami, friren]);
+    expect(f.store.getState()).toMatchObject({
+      selectedBot: "friren", ui: { thread: b },
+      threads: { kami: [{ thread: a }], friren: [{ thread: b }] },
+    });
+  });
+}
 
 it("a refused create shows a line in the bot's chat and returns null", async () => {
   const f = fixture({ refuse: "48 threads are open" });

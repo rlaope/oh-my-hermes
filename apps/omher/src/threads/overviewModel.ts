@@ -4,7 +4,7 @@ import { matchesSearch, searchKey } from "../lib/textMatch";
 import { plain } from "../sidebar/BotRow";
 import { t } from "../i18n";
 import type { HarnessFacts } from "../harness/registry";
-import { liveSubagents, threadHarness, threadHasLiveWork, threadLiveStartedAt } from "./ThreadTree";
+import { liveSubagents, threadEmptyText, threadHarness, threadHasLiveWork, threadLiveStartedAt, threadWaitingBg } from "./ThreadTree";
 import { threadStatus, type ThreadStatus } from "./status";
 import { threadKey, type ThreadRow } from "./types";
 
@@ -69,9 +69,10 @@ export type OverviewData = {
 const STATUS_RANK: Record<ThreadStatus, number> = {
   needs_you: 0,
   running: 1,
-  failed: 2,
-  done: 3,
-  idle: 4,
+  waiting: 2,
+  failed: 3,
+  done: 4,
+  idle: 5,
 };
 
 function latestSteps(chat: Chat | undefined): Step[] {
@@ -135,6 +136,7 @@ function recentMessages(chat: Chat | undefined, limit = 5): OverviewMessage[] {
 function previewFrom(
   botName: string,
   row: ThreadRow,
+  chat: Chat | undefined,
   recent: OverviewMessage[],
   ask: string | null,
 ): { text: string; ts: number } {
@@ -151,7 +153,7 @@ function previewFrom(
   if (preview) {
     return { text: t("thread.said", { name: row.split ? botName : t("thread.you"), text: preview }), ts };
   }
-  return { text: t("thread.empty"), ts };
+  return { text: threadEmptyText(chat) || t("threads.ov.notLoaded"), ts };
 }
 
 function matchesFilter(entry: ThreadOverviewEntry, filter: OverviewFilter): boolean {
@@ -159,7 +161,7 @@ function matchesFilter(entry: ThreadOverviewEntry, filter: OverviewFilter): bool
     case "all":
       return true;
     case "active":
-      return entry.status === "running" || entry.status === "needs_you";
+      return entry.status === "running" || entry.status === "waiting" || entry.status === "needs_you";
     case "needs_you":
       return entry.status === "needs_you";
     case "unread":
@@ -197,7 +199,7 @@ export function threadsBadgeState(state: AppState): "needs" | "running" | "idle"
       const chat = state.chats[key];
       const hasAsk = chat ? askKeys.has(key) : row.needs;
       if (hasAsk) return "needs";
-      if (chat ? threadHasLiveWork(chat) : row.running) running = true;
+      if ((chat ? threadHasLiveWork(chat) : row.running) || threadWaitingBg(chat, row) > 0) running = true;
     }
   }
   return running ? "running" : "idle";
@@ -234,18 +236,19 @@ export function buildOverview(
       const ask = asksByKey.get(key) ?? null;
       const status = threadStatus({
         running: chat ? threadHasLiveWork(chat) : row.running,
+        waitingBg: threadWaitingBg(chat, row),
         asks: chat ? (ask !== null ? 1 : 0) : row.needs ? 1 : 0,
         lastOutcome: chat?.lastTurn?.outcome ?? null,
       });
       const unread = status === "needs_you" ? 0 : (state.unread[key] ?? 0);
       const recent = recentMessages(chat);
-      const pv = previewFrom(botDisplay, row, recent, ask);
+      const pv = previewFrom(botDisplay, row, chat, recent, ask);
       const startedAtMs = threadLiveStartedAt(chat);
 
-      if (status === "running") workingCount += 1;
+      if (status === "running" || status === "waiting") workingCount += 1;
       if (status === "needs_you") needsCount += 1;
       counts.total += 1;
-      if (status === "running") counts.working += 1;
+      if (status === "running" || status === "waiting") counts.working += 1;
       else if (status === "needs_you") counts.needs += 1;
       else counts.done += 1;
       if (unread > 0 || status === "needs_you") counts.unread += 1;

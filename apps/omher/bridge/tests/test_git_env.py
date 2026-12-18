@@ -159,7 +159,8 @@ class RealGit(unittest.TestCase):
 
         reads = [["worktree", "list", "--porcelain"], ["rev-parse", "--path-format=absolute", "--git-common-dir"],
                  ["status", "--porcelain", "-z", "--ignore-submodules=all"], ["diff", "HEAD", *ob._DIFF_FLAGS],
-                 ["log", "-1", "--format=%h %s", "--patch", *ob._DIFF_FLAGS], ["version"], ob._FILTER_QUERY]
+                 ["log", "-1", "--format=%h %s", "--patch", *ob._DIFF_FLAGS], ["merge-base", "HEAD", "HEAD"],
+                 ["version"], ob._FILTER_QUERY]
         for repo in (main, linked, shared):
             (repo / "a.txt").write_text("two\n", encoding="utf-8")
             (repo / "new.txt").write_text("n\n", encoding="utf-8")

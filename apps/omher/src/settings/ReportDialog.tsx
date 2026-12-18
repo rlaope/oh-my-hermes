@@ -7,7 +7,7 @@
 // It opens from Settings › General's row, from the macOS app menu's Help › Report a Problem… and from the tray menu
 // (src-tauri app_menu.rs / tray.rs: `menu-report-problem`, which also brings Settings › General up; the mock host gets
 // `window.__omherMenuReport()` instead).
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { t, type Key } from "../i18n";
 import { getStore, useStore } from "../state/store";
@@ -114,15 +114,24 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
       else next.add(id);
       return next;
     });
-  const [copied, setCopied] = useState(false);
-  // a Copy names what it copied: a change of the text after it is not copied yet
-  useEffect(() => setCopied(false), [body]);
+  const [copyResult, setCopyResult] = useState<"copied" | "failed" | null>(null);
+  const copyAttempt = useRef(0);
+  // A preview change invalidates every outstanding write, even if the same text comes back.
+  useLayoutEffect(() => {
+    copyAttempt.current++;
+    setCopyResult(null);
+  }, [body]);
   const [err, setErr] = useState("");
-  const copy = () =>
-    void navigator.clipboard.writeText(body).then(
-      () => setCopied(true),
-      () => setErr(t("report.copyFailed")),
-    );
+  const copy = async () => {
+    const attempt = ++copyAttempt.current;
+    setCopyResult(null);
+    try {
+      await navigator.clipboard.writeText(body);
+      if (attempt === copyAttempt.current) setCopyResult("copied");
+    } catch {
+      if (attempt === copyAttempt.current) setCopyResult("failed");
+    }
+  };
   const go = () =>
     void openExternal(url).then(onClose, (e) => setErr(t("report.failed", { error: e instanceof Error ? e.message : String(e) })));
 
@@ -193,6 +202,11 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
         <pre className="rep-text" data-testid="report-body" tabIndex={0}>
           {body}
         </pre>
+        {copyResult === "failed" && (
+          <p className="peer-warn" role="alert">
+            {t("report.copyFailed")}
+          </p>
+        )}
         {err && (
           <p className="peer-warn" role="alert">
             {err}
@@ -203,7 +217,7 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
             {t("report.cancel")}
           </button>
           <button type="button" className="upd-dlg-btn" onClick={copy} data-testid="report-copy">
-            {copied ? t("report.copied") : t("report.copy")}
+            {copyResult === "copied" ? t("report.copied") : t("report.copy")}
           </button>
           <button type="button" className="upd-dlg-btn primary" onClick={go} data-testid="report-go">
             {t("report.go")}

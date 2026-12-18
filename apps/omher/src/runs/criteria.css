@@ -1,0 +1,42 @@
+/* A goal criterion's recorded status (criteria.tsx): a mark and a word before the criterion's line. Colour only adds
+   to the word; green is for `met` alone, an unobserved or unchecked criterion is never green. */
+.crit-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  list-style: none;
+}
+.crit-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.crit-st {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.crit-st i {
+  font-style: normal;
+  width: 1em;
+  text-align: center;
+}
+.crit-st.s-met {
+  color: var(--ok-text);
+}
+.crit-st.s-unmet {
+  color: var(--danger);
+}
+.crit-st.s-unobserved {
+  color: var(--warn-text);
+}
+.crit-note {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--quiet);
+}

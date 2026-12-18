@@ -13,6 +13,8 @@ metadata:
 
 # Design Orchestration
 
+Let the brief set the direction. Keep the model free to invent a better approach within the locked constraints. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
+
 This is an OMH `design-orchestration` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists
@@ -69,7 +71,7 @@ Reasoning demand: `standard`
 Quality bar:
 
 - Make the design job, context boundary, direction, downstream lane ownership, and visual evidence requirements readable before handoff.
-- Reject generic default drift by naming hierarchy, palette, typography, layout, signature element, and avoid patterns deliberately — the direction vocabulary and anti-slop patterns live in the frontend skill's `omh-frontend/references/taste-foundations.md`; prepared directions inherit its named bar (technically clean but flat fails).
+- Judge hierarchy, palette, typography, layout and identity against the audience's task. Use `omh-frontend/references/taste-foundations.md` for possible directions. Preserve a deliberate convention or propose a different solution when the brief warrants it.
 - Require the selected executor and fresh visual evidence separately before any implementation or quality completion claim.
 - The options in `design_direction_set/v1` are shown as rendered images; an option described only in words is not yet an option.
 - Running to the end without asking is for runs nobody can answer (scheduled, batch) or when the user handed the choice over.

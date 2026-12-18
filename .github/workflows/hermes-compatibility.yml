@@ -7,11 +7,22 @@ name: Hermes compatibility
 # OMH stable/candidate x Hermes stable/main.  There is no stub host and no
 # skipped leg here: `tools/check_hermes_compatibility.py` loads the built
 # plugin bundle through Hermes' own PluginManager in a disposable home, runs a
-# harmless tool handler and hook, and fails the job when any observation is
+# harmless tool handler, hook and cross-session plan recovery, and fails when any observation is
 # missing.
 
 on:
   pull_request:
+    paths-ignore:
+      - "apps/omher/**"
+      - "docs/OMHER-BOUNDARY.md"
+      - "docs/omher/**"
+      - "tests/test_omher_boundary.py"
+      - "site/app-preview/**"
+      - "assets/omher-**"
+      - ".github/workflows/omher.yml"
+      - ".github/workflows/omher-ci.yml"
+      - ".github/workflows/omher-release.yml"
+      - "CHANGELOG.md"
   schedule:
     - cron: "23 4 * * *"
   workflow_dispatch:
@@ -25,9 +36,9 @@ concurrency:
 
 env:
   HERMES_REPOSITORY: https://github.com/NousResearch/hermes-agent.git
-  HERMES_STABLE_TAG: v0.22.5
+  HERMES_STABLE_TAG: v1.0.0
   HERMES_MAIN_REF: main
-  OMH_STABLE_TAG: v4.0.2
+  OMH_STABLE_TAG: v5.0.4
   PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
@@ -82,7 +93,19 @@ jobs:
           print(f"staged {len(members)} files from {wheel.name}")
           PY
           echo "OMH_SHA=$OMH_SHA" >> "$GITHUB_ENV"
+      - name: Cache immutable stable Hermes host and PM runtime
+        id: hermes-host-cache
+        if: matrix.host == 'stable'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/hermes-host
+            ${{ runner.temp }}/host-bootstrap-home
+            !${{ runner.temp }}/host-bootstrap-home/cache
+            ${{ runner.temp }}/host-os-home
+          key: hermes-compat-host-${{ runner.os }}-${{ env.HERMES_STABLE_TAG }}-py312-v2
       - name: Acquire the immutable Hermes host and bootstrap its PM environment
+        if: steps.hermes-host-cache.outputs.cache-hit != 'true'
         env:
           HOST_REF: ${{ matrix.host == 'stable' && env.HERMES_STABLE_TAG || env.HERMES_MAIN_REF }}
           HOST_DIR: ${{ runner.temp }}/hermes-host
@@ -116,10 +139,32 @@ jobs:
           HOST_PYTHON="$("$BOOTSTRAP_PYTHON" -c 'from pathlib import Path; from pm.environments import committed_venv, venv_python; v = committed_venv(Path.cwd()); assert v is not None, "PM runtime not committed"; print(venv_python(v))')"
           [ -x "$HOST_PYTHON" ] || { echo "no committed PM interpreter" >&2; exit 1; }
           echo "HOST_PYTHON=$HOST_PYTHON" >> "$GITHUB_ENV"
+      - name: Resolve cached stable Hermes host identity
+        if: steps.hermes-host-cache.outputs.cache-hit == 'true'
+        env:
+          HOST_DIR: ${{ runner.temp }}/hermes-host
+        run: |
+          set -euo pipefail
+          HOST_SHA="$(git -C "$HOST_DIR" rev-parse HEAD)"
+          case "$HOST_SHA" in
+            (*[!0-9a-f]*|"") echo "Cached Hermes checkout is not bound to an immutable SHA: $HOST_SHA" >&2; exit 1 ;;
+          esac
+          [ "${#HOST_SHA}" -eq 40 ] || { echo "Cached Hermes SHA is not 40 hex characters: $HOST_SHA" >&2; exit 1; }
+          echo "HOST_SHA=$HOST_SHA" >> "$GITHUB_ENV"
+          export HOME="$RUNNER_TEMP/host-os-home"
+          export HERMES_HOME="$RUNNER_TEMP/host-bootstrap-home"
+          export OMH_HOME="$RUNNER_TEMP/host-bootstrap-omh"
+          mkdir -p "$OMH_HOME"
+          cd "$HOST_DIR"
+          . ./scripts/_activation.sh
+          BOOTSTRAP_PYTHON="$(hermes_bootstrap_python "$HOST_DIR")"
+          HOST_PYTHON="$("$BOOTSTRAP_PYTHON" -c 'from pathlib import Path; from pm.environments import committed_venv, venv_python; v = committed_venv(Path.cwd()); assert v is not None, "PM runtime not committed"; print(venv_python(v))')"
+          [ -x "$HOST_PYTHON" ] || { echo "no committed PM interpreter" >&2; exit 1; }
+          echo "HOST_PYTHON=$HOST_PYTHON" >> "$GITHUB_ENV"
       - name: Record the host identity receipt
         run: |
           set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/ci-evidence/home"
+          mkdir -p "$RUNNER_TEMP/probe-home" "$GITHUB_WORKSPACE/ci-evidence"
           {
             echo "omh_sha=$OMH_SHA"
             echo "host_ref=${{ matrix.host }}"
@@ -141,7 +186,8 @@ jobs:
             --omh-bundle "$OMH_BUNDLE" \
             --omh-source-root "$GITHUB_WORKSPACE/bundle-source" \
             --omh-sha "$OMH_SHA" \
-            --home "$GITHUB_WORKSPACE/ci-evidence/home" \
+            --resume-check "${{ matrix.omh }}" \
+            --home "$RUNNER_TEMP/probe-home" \
             --json-out "$GITHUB_WORKSPACE/ci-evidence/receipt.json" | tee "$GITHUB_WORKSPACE/ci-evidence/gate-stdout.json"
       - name: Upload the observed receipt
         if: always()
@@ -157,7 +203,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         omh: [stable, candidate]
         host: [stable, main]
@@ -202,7 +248,19 @@ jobs:
           print(f"staged {len(members)} files from {wheel.name}")
           PY
           echo "OMH_SHA=$OMH_SHA" >> "$GITHUB_ENV"
+      - name: Cache immutable stable Hermes host and PM runtime
+        id: hermes-host-cache
+        if: matrix.host == 'stable'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/hermes-host
+            ${{ runner.temp }}/host-bootstrap-home
+            !${{ runner.temp }}/host-bootstrap-home/cache
+            ${{ runner.temp }}/host-os-home
+          key: hermes-compat-host-${{ runner.os }}-${{ env.HERMES_STABLE_TAG }}-py312-v2
       - name: Acquire the immutable Hermes host and bootstrap its PM environment
+        if: steps.hermes-host-cache.outputs.cache-hit != 'true'
         env:
           HOST_REF: ${{ matrix.host == 'stable' && env.HERMES_STABLE_TAG || env.HERMES_MAIN_REF }}
           HOST_DIR: ${{ runner.temp }}/hermes-host
@@ -236,10 +294,32 @@ jobs:
           HOST_PYTHON="$("$BOOTSTRAP_PYTHON" -c 'from pathlib import Path; from pm.environments import committed_venv, venv_python; v = committed_venv(Path.cwd()); assert v is not None, "PM runtime not committed"; print(venv_python(v))')"
           [ -x "$HOST_PYTHON" ] || { echo "no committed PM interpreter" >&2; exit 1; }
           echo "HOST_PYTHON=$HOST_PYTHON" >> "$GITHUB_ENV"
+      - name: Resolve cached stable Hermes host identity
+        if: steps.hermes-host-cache.outputs.cache-hit == 'true'
+        env:
+          HOST_DIR: ${{ runner.temp }}/hermes-host
+        run: |
+          set -euo pipefail
+          HOST_SHA="$(git -C "$HOST_DIR" rev-parse HEAD)"
+          case "$HOST_SHA" in
+            (*[!0-9a-f]*|"") echo "Cached Hermes checkout is not bound to an immutable SHA: $HOST_SHA" >&2; exit 1 ;;
+          esac
+          [ "${#HOST_SHA}" -eq 40 ] || { echo "Cached Hermes SHA is not 40 hex characters: $HOST_SHA" >&2; exit 1; }
+          echo "HOST_SHA=$HOST_SHA" >> "$GITHUB_ENV"
+          export HOME="$RUNNER_TEMP/host-os-home"
+          export HERMES_HOME="$RUNNER_TEMP/host-bootstrap-home"
+          export OMH_HOME="$RUNNER_TEMP/host-bootstrap-omh"
+          mkdir -p "$OMH_HOME"
+          cd "$HOST_DIR"
+          . ./scripts/_activation.sh
+          BOOTSTRAP_PYTHON="$(hermes_bootstrap_python "$HOST_DIR")"
+          HOST_PYTHON="$("$BOOTSTRAP_PYTHON" -c 'from pathlib import Path; from pm.environments import committed_venv, venv_python; v = committed_venv(Path.cwd()); assert v is not None, "PM runtime not committed"; print(venv_python(v))')"
+          [ -x "$HOST_PYTHON" ] || { echo "no committed PM interpreter" >&2; exit 1; }
+          echo "HOST_PYTHON=$HOST_PYTHON" >> "$GITHUB_ENV"
       - name: Record the host identity receipt
         run: |
           set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/ci-evidence/home"
+          mkdir -p "$RUNNER_TEMP/probe-home" "$GITHUB_WORKSPACE/ci-evidence"
           {
             echo "omh_sha=$OMH_SHA"
             echo "host_ref=${{ matrix.host }}"
@@ -261,7 +341,8 @@ jobs:
             --omh-bundle "$OMH_BUNDLE" \
             --omh-source-root "$GITHUB_WORKSPACE/bundle-source" \
             --omh-sha "$OMH_SHA" \
-            --home "$GITHUB_WORKSPACE/ci-evidence/home" \
+            --resume-check "${{ matrix.omh }}" \
+            --home "$RUNNER_TEMP/probe-home" \
             --json-out "$GITHUB_WORKSPACE/ci-evidence/receipt.json" | tee "$GITHUB_WORKSPACE/ci-evidence/gate-stdout.json"
       - name: Upload the observed receipt
         if: always()

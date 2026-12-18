@@ -101,7 +101,7 @@ def _contract(task: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _evidence(task: dict[str, Any], contract: dict[str, Any] | None) -> str:
-    """The evidence word: `verified` only on Hermes' own successful exact-head PR acceptance."""
+    """The evidence word: `verified` on Hermes' exact-head PR acceptance or a valid verification receipt."""
     status = _word(task.get("status"))
     if not int(task.get("run_count") or 0):
         # A task closed by hand with no run (Hermes synthesizes a zero-length run then, so this is rare) is
@@ -110,6 +110,8 @@ def _evidence(task: dict[str, Any], contract: dict[str, Any] | None) -> str:
     if status in reader.FINISHED_STATUSES:
         receipt = task.get("acceptance_event") or {}
         if contract and contract["ci"] == "success" and receipt.get("ok") is True:
+            return CONFIDENCE_VERIFIED
+        if _word(task.get("verification_status")) == "verified":
             return CONFIDENCE_VERIFIED
         return CONFIDENCE_REPORTED_DONE
     outcome = _word(task.get("run_outcome"))
@@ -203,9 +205,20 @@ def counts_by_status(tasks: list[dict[str, Any]]) -> dict[str, int]:
     return counts
 
 
-def kanban_board_payload(hermes_home: Path, *, board: str = "", now: float | None = None) -> dict[str, Any]:
+def kanban_board_payload(
+    hermes_home: Path,
+    *,
+    board: str = "",
+    now: float | None = None,
+    omh_home: Path | None = None,
+) -> dict[str, Any]:
     """`omh hermes kanban`'s answer. `board` is a slug (checked by the reader); empty means the current board."""
-    read = reader.read_kanban_board(hermes_home, now=now if now is not None else time.time(), board=board)
+    read = reader.read_kanban_board(
+        hermes_home,
+        now=now if now is not None else time.time(),
+        board=board,
+        omh_home=omh_home,
+    )
     status = read["read_status"]
     state = {"read": "ok", "absent": "no_board", "old_schema": "needs_hermes", "refused": "refused"}.get(
         status, "unreadable")

@@ -1,15 +1,13 @@
 # Chart Styling
 
-A chart is a component, and it answers to the same token system as every other
-component. A chart themed by hand - colors pasted into a config object, fonts
-set in a stylesheet the chart library never reads - is the first surface to
-drift when the theme changes, and the first to break in dark mode.
+A chart should preserve the meaning of its marks across themes and exports.
 
 ## Chart tokens
 
-Define the chart's tokens beside the rest of the palette - `colors:` entries
-in `DESIGN.md`, then CSS variables under `:root` redefined under the dark
-theme - never inline in a chart config:
+For a themed web app, define the roles beside the palette in `DESIGN.md`.
+Use CSS variables when the renderer can read them. For canvas, a native
+renderer or a standalone export, resolve the same roles through its own
+configuration. Check the rendered result after a theme change or export.
 
 - **Categorical** - `chart-1` .. `chart-N`, one hue per series, chosen to be
   distinguishable from each other and from the status colors.
@@ -68,11 +66,11 @@ with color-vision deficiency, and marks need their own contrast.
 
 ## Categorical slot exhaustion
 
-When the series outnumber the categorical slots, do not generate more hues.
+When the series outnumber the categorical slots, do not generate more hues by reflex.
 Near-duplicate colors are worse than no color, because they invite a reader
 to match the wrong series. Instead:
 
-- group the long tail into an "Other" series;
+- group the long tail into an "Other" series only if aggregation is valid and preserves the comparison;
 - use direct labels at the line ends or bar tips instead of a color legend;
 - or split into small multiples that share an axis.
 
@@ -123,4 +121,4 @@ documentation text is reproduced.
 Chart tokens, a mapping choice, or a prepared handoff are not a rendered
 chart, a measured contrast ratio, or a visual-QA PASS. Those stay
 `prepared_not_observed` until the selected coding owner supplies captures in
-both color modes and in the loading, no-data, and error states.
+the supported modes and applicable loading, no-data, and error states.

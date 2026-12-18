@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 
 from ..maintenance.cache_report import CacheReportError, build_cache_report, render_cache_report
@@ -8,8 +9,8 @@ from .common import _paths, _print_json, _wants_json
 
 
 def cmd_cache(args: argparse.Namespace) -> int:
-    if args.days <= 0:
-        print("omh cache: --days must be positive", file=sys.stderr)
+    if not math.isfinite(args.days) or args.days <= 0:
+        print("omh cache: --days must be a finite positive number", file=sys.stderr)
         return 2
     try:
         report = build_cache_report(_paths(args).hermes_home, days=args.days)

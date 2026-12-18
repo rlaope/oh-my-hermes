@@ -10,17 +10,6 @@
 .act-step.has-diff:focus-visible .k {
   color: var(--body);
 }
-.act-step.has-diff .act-chev {
-  align-self: center;
-}
-/* only an opened step's own chevron turns (the line's open state must not turn them all) */
-.act.open .act-step.has-diff .act-chev {
-  transform: none;
-}
-.act.open .act-step.has-diff.open .act-chev {
-  transform: rotate(90deg);
-}
-
 /* the diff: per file, monospace, capped in height with its own scroll */
 .dv-body {
   padding-bottom: 6px;

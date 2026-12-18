@@ -11,7 +11,7 @@ sys.path.insert(0, str(BASE / "lib"))
 
 from common import CONDITIONS, load_object  # noqa: E402
 from corpus import SPLITS, generate_public  # noqa: E402
-from runner import doctor, execute_one, run_matrix  # noqa: E402
+from runner import doctor, execute_one, require_search_templates, run_matrix  # noqa: E402
 
 
 def emit(value: object) -> None:
@@ -111,6 +111,14 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("live harness requires --allow-paid-live")
         if args.harness in {"omh", "hermes_current_session", "omp"} and args.max_paid_calls < 1:
             parser.error("live harness requires --max-paid-calls")
+        templates = args.templates.split(",") if args.templates else None
+        if args.condition == "unit_search_kinds":
+            if args.command != "run":
+                parser.error("unit_search_kinds requires run (smoke uses a rename task)")
+            try:
+                require_search_templates(args.split, templates)
+            except ValueError as exc:
+                parser.error(str(exc))
         manifest = load_object(args.manifest)
         live_models = [item for item in manifest["models"] if item.get("live")]
         if args.extra_model:
@@ -181,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
                 git_init_workspace=args.git_init_workspace,
                 test_env=args.test_env,
                 max_paid_calls=args.max_paid_calls,
-                templates=args.templates.split(",") if args.templates else None,
+                templates=templates,
                 seeds=[int(seed) for seed in args.seeds.split(",")] if args.seeds else None,
                 omp_executable=args.omp_executable,
             )

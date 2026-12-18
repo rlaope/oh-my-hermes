@@ -20,8 +20,8 @@
   /* the textarea's own type and wrapping (.composer textarea), so every line breaks at the same place */
   font: inherit;
   font-size: var(--fs-msg);
-  line-height: 20px;
-  padding: 5px 0;
+  line-height: 21px;
+  padding: 2px 4px;
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }
@@ -132,4 +132,41 @@
 .sk-thread .nt-ic {
   flex: none;
   color: var(--muted);
+}
+
+/* the opt-in next-prompt suggestion (BOUNDARY rule 96): ghost text in the empty box, drawn under the textarea in its
+   own type and wrapping, with the key that fills it after it */
+.cm-mirror.ghosted {
+  display: flex;
+  align-items: center;
+}
+/* one line: a long suggestion ends in an ellipsis and the key stays in sight */
+.cm-ghost {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--quiet);
+}
+/* the box's description of the suggestion (aria-describedby): read aloud, never drawn */
+.cm-ghost-say {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.cm-ghost-k {
+  flex: none;
+  margin-left: 8px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--quiet);
 }

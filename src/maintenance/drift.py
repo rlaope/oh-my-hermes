@@ -164,34 +164,33 @@ class GeneratedArtifact:
 
 
 def _chat_card_case_count() -> int:
-    from ..quality.chat_card_coverage import build_chat_card_coverage_demo
+    from ..quality.chat_card_coverage import CHAT_CARD_COVERAGE_CASES
 
-    return int(build_chat_card_coverage_demo()["summary"]["case_count"])
+    return len(CHAT_CARD_COVERAGE_CASES)
 
 
 def _route_hint_case_count() -> int:
-    from ..quality.route_hint_alignment import build_route_hint_alignment_demo
+    from ..quality.route_hint_alignment import route_hint_alignment_cases
 
-    return int(build_route_hint_alignment_demo()["summary"]["case_count"])
+    return len(route_hint_alignment_cases())
 
 
 def _routing_precision_case_count() -> int:
-    from ..quality.routing_precision import build_routing_precision_demo
+    from ..quality.routing_precision import ROUTING_PRECISION_CASES
 
-    return int(build_routing_precision_demo()["summary"]["case_count"])
+    return len(ROUTING_PRECISION_CASES)
 
 
 def _routing_precision_intervention_case_count() -> int:
-    from ..quality.routing_precision import build_routing_precision_demo
+    from ..quality.routing_precision import ROUTING_INTERVENTION_CASES
 
-    count = build_routing_precision_demo()["summary"]["intervention_case_count"]
-    return count if not isinstance(count, bool) else 0
+    return len(ROUTING_INTERVENTION_CASES)
 
 
 def _common_request_case_count() -> int:
-    from ..quality.common_request_coverage import build_common_request_coverage_demo
+    from ..quality.common_request_coverage import COMMON_REQUEST_COVERAGE_CASES
 
-    return int(build_common_request_coverage_demo()["summary"]["case_count"])
+    return len(COMMON_REQUEST_COVERAGE_CASES)
 
 
 def _ulw_canonical_engine_count() -> int:
@@ -323,7 +322,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             describe="Chat card coverage cases",
             live=_chat_card_case_count,
             # show-reel adds one dedicated production card.
-            expected=91,
+            expected=92,
             sites=(
                 "tests/test_cli.py",
                 "tests/test_hermes_ux_quality.py",
@@ -336,7 +335,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             live=_route_hint_case_count,
             # show-reel adds one coverage hint and seven fixback alignment
             # cases for operations, the static-reference owner and ko/ja/zh.
-            expected=218,
+            expected=219,
             sites=(
                 "tests/test_cli.py",
                 "tests/test_hermes_ux_quality.py",
@@ -1040,7 +1039,12 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # named like a template id (release-notes, pr-review) stay off it (+4). Its verification round: deleting,
             # removing, exporting a template and building one in Python stay off it (+4). Its last round: a
             # pr-review and a meeting-to-issues bot template written in Python stay off it (+2).
-            expected=1632,
+            # heretic: a manga page, a news site, a heretic on trial, an antenna array, the assistant's own
+            # reply, customers' refusals, a plain Korean sycophancy ask and a show flat stay off it (+8).
+            # A Russian code-review fragment stays below dispatch (#3604).
+            # Story modifiers, a negation, a question and an editing clause stay off the close route (#1789).
+            # mobile-pair: a car over Bluetooth and headphones stay off it (+2).
+            expected=1649,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),
@@ -1683,7 +1687,12 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # round: a Korean template file edit keeps content-operator and a Korean ask to recommend one reaches it (+2).
             # Its verification round: a Korean ask to delete a template keeps code-review (+1). Its last round: Korean
             # Python code for a pr-review bot template keeps code-review (+1).
-            expected=1496,
+            # heretic: six steering requests (three Korean) reach it, and serving an abliterated model and a
+            # fine-tune so a model refuses less keep inference-serving and model-finetuning (+8).
+            # A Russian review with a bug check dispatches (#3604).
+            # Whole story-close requests reach the checklist (#1789).
+            # mobile-pair: one English and one Korean pairing request reach it (+2).
+            expected=1515,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),

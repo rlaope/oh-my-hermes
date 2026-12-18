@@ -78,16 +78,16 @@ test("select Kami shows history as filled bubbles; switching bots swaps the chat
   await expect(tl.getByText("Thanks. Ping me when the retry fix is up.")).toBeVisible();
   // markdown: inline code inside the bot bubble
   await expect(tl.getByTestId("bubble-bot").locator("code").first()).toHaveText("/v1/responses");
-  // filled bubbles, no border, radius <= 10px
+  // filled soft bubbles by default, deep neutral charcoal bot bubble + subtle mauve-charcoal user bubble
   const style = await tl.getByTestId("bubble-bot").first().locator(".b").evaluate((el) => {
     const cs = getComputedStyle(el);
     return { bg: cs.backgroundColor, border: cs.borderTopWidth, radius: parseFloat(cs.borderTopLeftRadius) };
   });
-  expect(style.bg).toBe("rgb(29, 26, 32)"); // #1d1a20
+  expect(style.bg).toBe("rgb(23, 25, 30)"); // #17191e
   expect(style.border).toBe("0px");
   expect(style.radius).toBeLessThanOrEqual(10);
   const me = await tl.getByTestId("bubble-user").first().locator(".b").evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(me).toBe("rgb(60, 42, 59)"); // #3c2a3b (OMH soft tint)
+  expect(me).toBe("rgb(35, 34, 43)"); // #23222b
   await expect(page.getByTestId("header").getByText("Kami", { exact: true })).toBeVisible();
 });
 
@@ -130,18 +130,22 @@ test("slash shows the skill hint when the bot has no skill list", async ({ page 
   await expect(page.getByTestId("skill-hint")).toHaveCount(0);
 });
 
-test("header right holds the model pill and the panel button; name toggles the details column", async ({ page }) => {
+test("header right holds the panel button and composer holds the model pill; name toggles the details column", async ({ page }) => {
   await open(page);
   const right = page.getByTestId("head-right");
-  await expect(right.locator(":scope > *")).toHaveCount(2);
-  await expect(right).toContainText("Opus 5.5");
-  await expect(right).toContainText("high");
-  // two controls: the model picker's one button and the panel button
-  expect(await right.locator("button, a, [role=button], input, select").count()).toBeLessThanOrEqual(2);
+  await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
+  await expect(right.locator(":scope > *")).toHaveCount(1);
+  // one control in header right: the panel button; model pill sits in the composer
+  expect(await right.locator("button, a, [role=button], input, select").count()).toBe(1);
   await expect(right.locator(":scope > *").last()).toHaveAttribute("data-testid", "panel-button");
+  await expect(page.getByTestId("model-pill")).toContainText("Opus 5.5");
+  await expect(page.getByTestId("model-pill")).toContainText("high");
   const details = page.getByTestId("details");
   expect((await details.boundingBox())?.width ?? 0).toBeLessThan(2);
   await page.getByTestId("who").click();
+  await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "overview");
+  await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBe(288);
+  await page.getByTestId("overview-details").click();
   await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBe(300);
   await page.getByTestId("who").click();
   await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBeLessThan(2);
@@ -165,7 +169,7 @@ test("theme follows the store; dark and light screenshots", async ({ page }) => 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
   const bg = await page.getByTestId("bubble-bot").first().locator(".b").evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(bg).toBe("rgb(242, 240, 244)"); // #f2f0f4
+  expect(bg).toBe("rgb(242, 243, 246)"); // #f2f3f6 (neutral slate light bot bubble)
   await page.getByTestId("composer").blur();
   await page.waitForTimeout(400); // let the 0.2s colour transitions settle
   await page.screenshot({ path: join(SHOTS, "shell-light.png") });

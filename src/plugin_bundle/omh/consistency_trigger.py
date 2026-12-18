@@ -16,6 +16,8 @@ deterministically and from the disk alone, whether such a thing exists:
      does the same for every such file the call's arguments name (``printf ... >> tests/test_x.py``,
      ``sed -i ... a.py``), within a budget of their own; at the next tool call the ones the command left
      unchanged are dropped.
+   - Root resolution, indexing and file reads share one caller-side deadline per call. An expired
+     probe cannot publish a late baseline, even if a mounted directory eventually responds.
    - A file that changed since the index before its first snapshot (a command that did not name it,
      or a delegated child's edit) is marked as having no turn-start text.
    - No index is taken for a session whose platform never gets the check (``note_turn_posture``, from
@@ -77,6 +79,7 @@ at the turn's first stop. Nothing here raises into a hook.
 from __future__ import annotations
 
 import ast
+import contextvars
 import difflib
 import hashlib
 import json
@@ -87,11 +90,13 @@ import shlex
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import PurePosixPath
-from typing import Any, Final, NamedTuple
+from typing import Any, Final, NamedTuple, TypeVar
 
 from . import call_shape, export_check, lang_check, lsp_nav
-from .impact_check import _imports_from, module_names
+from .impact_check import _imports_from, is_v4a_patch, module_names
 from .lsp_nav import LspNavError, inside
 from .tools.lsp_nav_tool import _workspace_root, workspace_relative
 
@@ -193,6 +198,41 @@ class _Budget(Exception):
 
 class _OutsideLink(Exception):
     """A Python file or a directory under the root is a symlink that leaves it."""
+
+
+# A blocked syscall cannot be interrupted safely. Limit outstanding reads across
+# sessions, with no queue and no executor shutdown that waits for a hung mount.
+_PROBE_SLOTS = threading.BoundedSemaphore(4)
+_T = TypeVar("_T")
+
+
+def _bounded_probe(read: Callable[[], _T], deadline: float) -> _T:
+    """Only the caller can publish a result. A late read releases its slot and is discarded."""
+    if time.monotonic() >= deadline:
+        raise _Budget("deadline")
+    result: Future[_T] = Future()
+    slots = _PROBE_SLOTS
+
+    def run_workspace_probe() -> None:
+        try:
+            result.set_result(read())
+        except Exception as exc:  # noqa: BLE001 - return the original exception to the observing hook
+            result.set_exception(exc)
+        finally:
+            slots.release()
+
+    worker = threading.Thread(target=run_workspace_probe, name="omh-workspace-probe", daemon=True)
+    if not slots.acquire(blocking=False):
+        raise _Budget("busy")
+    try:
+        worker.start()
+    except RuntimeError:
+        slots.release()
+        raise _Budget("busy") from None
+    worker.join(max(0.0, deadline - time.monotonic()))
+    if not result.done() or time.monotonic() >= deadline:
+        raise _Budget("deadline")
+    return result.result()
 
 
 # Single-segment shell commands that cannot mutate workspace files, shared by
@@ -311,7 +351,10 @@ def snapshot_before_edit(kwargs: dict[str, Any], tool_input: object) -> None:
         session_id = str(kwargs.get("session_id", "") or kwargs.get("task_id", "") or "")
         if not session_id:
             return
-        state = _turn_state(session_id, kwargs)
+        deadline = time.monotonic() + INDEX_SECONDS
+        state = _turn_state(session_id, kwargs, deadline)
+        if state["root"] is None:
+            return
         tool_name = kwargs.get("tool_name")
         if tool_name in _EDIT_TOOLS:
             with _lock:
@@ -320,8 +363,8 @@ def snapshot_before_edit(kwargs: dict[str, Any], tool_input: object) -> None:
             with _lock:
                 state["other_tool"] = True
         if tool_name not in _READ_TOOLS:
-            _take_index(session_id, state)
-        _prune_named(state)
+            _take_index(session_id, state, deadline)
+        _prune_named(state, deadline)
         if not isinstance(tool_input, dict):
             return
         if tool_name in _EDIT_TOOLS:
@@ -339,71 +382,96 @@ def snapshot_before_edit(kwargs: dict[str, Any], tool_input: object) -> None:
         named = tool_name in _COMMAND_TOOLS
         if named and index is None:
             return  # without an index every verdict fires anyway; a command's snapshot buys nothing
-        for requested in requested_paths:
-            if not requested.endswith(PYTHON_SUFFIXES):
-                if not named and lang_check.language_for(requested) is not None:
-                    lpath = _resolve(requested, root)
-                    if lpath is not None:
-                        with _lock:
-                            seen_lang = lpath in state["lang_before"]
-                        if not seen_lang:
-                            ltext = _read(lpath, missing="")
-                            if ltext is not None:
-                                with _lock:
-                                    if (
-                                        lpath not in state["lang_before"]
-                                        and len(state["lang_before"]) < MAX_SNAPSHOT_FILES
-                                        and state["lang_bytes"] + len(ltext) <= MAX_SNAPSHOT_BYTES
-                                    ):
-                                        state["lang_before"][lpath] = ltext
-                                        state["lang_bytes"] += len(ltext)
-                continue
-            path = _resolve(requested, root)
-            if path is None:
-                continue
-            with _lock:
+        if not requested_paths:
+            return
+        with _lock:
+            known = set(state["before"]).union(state["named"], state["opaque"], state["lang_before"])
+        snapshots, opaque = _bounded_probe(
+            lambda: _snapshot_paths(root, requested_paths, known, index, named, deadline), deadline)
+        with _lock:
+            state["opaque"].update(opaque)
+            for path, text, python in snapshots:
                 if path in state["before"] or path in state["named"] or path in state["opaque"]:
                     continue
-            if index is not None and _differs(index.get(path), _stat(path), path):
-                # Changed since the turn began, by a call that did not name it: the text on disk now
-                # is not the turn's starting text.
-                with _lock:
-                    state["opaque"].add(path)
-                continue
-            text = _read(path, missing="")
-            with _lock:
-                if text is None:
-                    continue
-                if named:
-                    # A budget of their own, so files a read-only command names never take the slots
-                    # an edit needs; `_prune_named` frees the ones the command left unchanged.
-                    if len(state["named"]) >= MAX_NAMED_SNAPSHOTS \
-                            or state["named_bytes"] + len(text) > MAX_NAMED_SNAPSHOT_BYTES:
-                        continue
-                    state["named"][path] = text
-                    state["named_bytes"] += len(text)
-                    state["pending"].append(path)
-                    continue
-                if len(state["before"]) >= MAX_SNAPSHOT_FILES or state["bytes"] + len(text) > MAX_SNAPSHOT_BYTES:
-                    continue
-                state["before"][path] = text
-                state["bytes"] += len(text)
+                if not python:
+                    if (path not in state["lang_before"] and len(state["lang_before"]) < MAX_SNAPSHOT_FILES
+                            and state["lang_bytes"] + len(text) <= MAX_SNAPSHOT_BYTES):
+                        state["lang_before"][path] = text
+                        state["lang_bytes"] += len(text)
+                elif named:
+                    # A command's snapshots never take slots an edit needs.
+                    if (len(state["named"]) < MAX_NAMED_SNAPSHOTS
+                            and state["named_bytes"] + len(text) <= MAX_NAMED_SNAPSHOT_BYTES):
+                        state["named"][path] = text
+                        state["named_bytes"] += len(text)
+                        state["pending"].append(path)
+                elif len(state["before"]) < MAX_SNAPSHOT_FILES and state["bytes"] + len(text) <= MAX_SNAPSHOT_BYTES:
+                    state["before"][path] = text
+                    state["bytes"] += len(text)
+    except _Budget:
+        # A missing pre-edit snapshot is conservative: a later change is opaque.
+        return
     except Exception as exc:  # noqa: BLE001 - never fail the call; a missing snapshot fires the check
         _LOG.warning("consistency_trigger snapshot failed=%s: %s", type(exc).__name__, exc)
 
 
-def _prune_named(state: dict[str, Any]) -> None:
-    """At the next tool call, drop the command-named snapshots the command left unchanged: only a file
-    the command changed needs its turn-start text, and the rest would sit in memory for nothing."""
+def _snapshot_paths(root: str, requested_paths: list[str], known: set[str],
+                    index: dict[str, tuple[Any, ...]] | None, named: bool,
+                    deadline: float) -> tuple[list[tuple[str, str, bool]], set[str]]:
+    """Collect a bounded batch privately, without mutating shared turn state."""
+    snapshots: list[tuple[str, str, bool]] = []
+    opaque: set[str] = set()
+    sizes = {True: 0, False: 0}
+    counts = {True: 0, False: 0}
+    for requested in requested_paths:
+        if time.monotonic() >= deadline:
+            raise _Budget("deadline")
+        python = requested.endswith(PYTHON_SUFFIXES)
+        if not python and (named or lang_check.language_for(requested) is None):
+            continue
+        path = _resolve(requested, root)
+        if path is None or path in known:
+            continue
+        known.add(path)
+        if python and index is not None and _differs(index.get(path), _stat(path), path):
+            # Already changed since the index: the text on disk is not the turn's starting text.
+            opaque.add(path)
+            continue
+        if counts[python] >= MAX_SNAPSHOT_FILES:
+            continue
+        if time.monotonic() >= deadline:
+            raise _Budget("deadline")
+        text = _read(path, missing="")
+        if text is not None and sizes[python] + len(text) <= (MAX_NAMED_SNAPSHOT_BYTES if named else MAX_SNAPSHOT_BYTES):
+            snapshots.append((path, text, python))
+            counts[python] += 1
+            sizes[python] += len(text)
+    return snapshots, opaque
+
+
+def _prune_named(state: dict[str, Any], deadline: float) -> None:
+    """Drop the command-named snapshots the previous command left unchanged."""
     index = state["index"]
     with _lock:
         pending, state["pending"] = state["pending"], []
-    for path in pending:
-        if index is not None and not _differs(index.get(path), _stat(path), path):
-            with _lock:
-                text = state["named"].pop(path, None)
-                if text is not None:
-                    state["named_bytes"] -= len(text)
+    if not pending or index is None:
+        return
+
+    def unchanged() -> list[str]:
+        matches = []
+        for path in pending:
+            if time.monotonic() >= deadline:
+                raise _Budget("deadline")
+            if not _differs(index.get(path), _stat(path), path):
+                matches.append(path)
+        return matches
+
+    paths = _bounded_probe(unchanged, deadline)
+    with _lock:
+        for path in paths:
+            text = state["named"].pop(path, None)
+            if text is not None:
+                state["named_bytes"] -= len(text)
 
 
 def round_end_trigger(session_id: str, code_paths: tuple[str, ...]) -> Verdict:
@@ -503,7 +571,8 @@ def shell_changed_files(session_id: object, turn_id: object, tool_call_id: objec
                     or state["edit_tool"] or state["shell_closed"] or state["shell_spent"] >= SHELL_NOTE_KINDS:
                 return ()
             start, last, root = state["index"], state["shell_index"] or state["index"], state["root"]
-        current = _index(root, time.monotonic() + INDEX_SECONDS)
+        deadline = time.monotonic() + INDEX_SECONDS
+        current = _bounded_probe(lambda: _index(root, deadline), deadline)
         with _lock:
             state["shell_index"] = current
         if not any(_differs(last.get(path), current.get(path), path) for path in set(last) | set(current)):
@@ -623,20 +692,41 @@ def _end_turn(session_id: str, turn: str) -> None:
         _ended.popitem(last=False)
 
 
-def _turn_state(session_id: str, kwargs: dict[str, Any]) -> dict[str, Any]:
+def _turn_state(session_id: str, kwargs: dict[str, Any], deadline: float) -> dict[str, Any]:
     """The session's state for this turn, started over when a new turn id arrives. Its index is not
     taken here: `_take_index` takes it at the turn's first call that is not a read."""
     turn = str(kwargs.get("turn_id", "") or "")
     with _lock:
-        state = _sessions.get(session_id)
-        if state is not None and state["turn"] == turn:
-            return state
-    root = os.path.realpath(_workspace_root(kwargs.get("task_id")) or os.getcwd())
+        prior = _sessions.get(session_id)
+        if prior is not None and prior["turn"] == turn:
+            return prior
+    # On Windows a previous turn's cwd can be an offline share. Even canonicalizing
+    # it may block. Preserve Hermes' task-local context in the resolver only.
+    task = kwargs.get("task_id")
+    context = contextvars.copy_context()
+    unindexed = ("", "")
+
+    def resolve() -> str:
+        base = context.run(_workspace_root, task)
+        if time.monotonic() >= deadline:
+            raise _Budget("deadline")
+        return os.path.realpath(base or os.getcwd())
+
+    try:
+        root = _bounded_probe(resolve, deadline)
+    except _Budget as exc:
+        # No fallback to the gateway's own cwd, and no retry after a tool could have edited files.
+        root = None
+        unindexed = ("index_budget", f"root_{exc}")
     with _lock:
         state = _sessions.get(session_id)
         if state is not None and state["turn"] == turn:  # a parallel first call got here first
             return state
-        state = {"turn": turn, "root": root, "indexed": False, "index": None, "unindexed": ("", ""), "before": {},
+        if state is not prior:
+            # A different turn claimed the session during resolution. Neither overwrite
+            # its baseline nor let the older call add snapshots to the newer turn.
+            raise _Budget("stale_turn")
+        state = {"turn": turn, "root": root, "indexed": root is None, "index": None, "unindexed": unindexed, "before": {},
                  "opaque": set(), "bytes": 0, "named": {}, "named_bytes": 0, "pending": [],
                  "lang_before": {}, "lang_bytes": 0,
                  "edit_tool": False, "other_tool": False, "shell_index": None, "shell_spent": set(),
@@ -648,7 +738,7 @@ def _turn_state(session_id: str, kwargs: dict[str, Any]) -> dict[str, Any]:
         return state
 
 
-def _take_index(session_id: str, state: dict[str, Any]) -> None:
+def _take_index(session_id: str, state: dict[str, Any], deadline: float) -> None:
     """Index the turn's root once, before the turn's first call that can change a file runs."""
     with _lock:
         if state["indexed"]:
@@ -664,14 +754,15 @@ def _take_index(session_id: str, state: dict[str, Any]) -> None:
         unindexed = cached[1]
     else:
         try:
-            index = _index(root, time.monotonic() + INDEX_SECONDS)
+            index = _bounded_probe(lambda: _index(root, deadline), deadline)
         except (_Budget, _OutsideLink) as exc:
             unindexed = ("outside_link", str(exc)) if isinstance(exc, _OutsideLink) else ("index_budget", str(exc))
-            with _lock:
-                _over_budget[root] = (time.monotonic(), unindexed)
-                _over_budget.move_to_end(root)
-                while len(_over_budget) > _MAX_SESSIONS:
-                    _over_budget.popitem(last=False)
+            if unindexed != ("index_budget", "busy"):  # contention says nothing about this workspace
+                with _lock:
+                    _over_budget[root] = (time.monotonic(), unindexed)
+                    _over_budget.move_to_end(root)
+                    while len(_over_budget) > _MAX_SESSIONS:
+                        _over_budget.popitem(last=False)
     with _lock:
         if not state["indexed"]:  # a parallel call may have indexed first; the first index stands
             state["indexed"], state["index"], state["unindexed"] = True, index, unindexed
@@ -681,6 +772,8 @@ def _decide(state: dict[str, Any] | None, code_paths: tuple[str, ...], deadline:
     if state is None:
         return Verdict(True, "no_snapshot")
     root = state["root"]
+    if root is None:
+        return Verdict(True, *state["unindexed"])
     reported: set[str] = set()
     clean_non_python = False
     for item in code_paths:
@@ -1041,12 +1134,19 @@ def _walk(root: str, suffixes: tuple[str, ...], deadline: float):
         if time.monotonic() >= deadline:
             raise _Budget("deadline")
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS and not d.startswith(".")
-                             and not _build_output(dirpath, d))
+                             and not _build_output(dirpath, d, deadline))
+        visited += len(dirnames)
+        if visited > MAX_SCAN_ENTRIES:
+            raise _Budget("entries")
+        # A wide level can spend the entire budget on link checks without visiting a file.
+        if time.monotonic() >= deadline:
+            raise _Budget("deadline")
         for name in dirnames:
             linked = os.path.join(dirpath, name)
             if os.path.islink(linked) and not inside(os.path.realpath(linked), root):
                 raise _OutsideLink(workspace_relative(linked, root))
-        visited += len(dirnames)
+            if time.monotonic() >= deadline:
+                raise _Budget("deadline")
         for filename in sorted(filenames):
             visited += 1
             if visited > MAX_SCAN_ENTRIES:
@@ -1076,7 +1176,7 @@ def _covers_home(root: str) -> bool:
     return real_root == home or home.startswith(real_root.rstrip(os.sep) + os.sep)
 
 
-def _build_output(dirpath: str, name: str) -> bool:
+def _build_output(dirpath: str, name: str, deadline: float) -> bool:
     """A `build` or `dist` directory a build tool wrote, not source. A `build` is output when it holds
     a `lib`, `lib.*`, `bdist.*`, `temp.*` or `__editable__*` directory (setuptools and distutils work
     directories), or no Python file in its first two levels (a CMake or JS build tree); a `dist` when
@@ -1085,7 +1185,7 @@ def _build_output(dirpath: str, name: str) -> bool:
     if name not in ("build", "dist"):
         return False
     directory = os.path.join(dirpath, name)
-    children = _children(directory)
+    children = _children(directory, deadline)
     if children is None:
         return False
     if name == "dist":
@@ -1101,18 +1201,30 @@ def _build_output(dirpath: str, name: str) -> bool:
     if len(subdirectories) > _BUILD_PEEK_DIRS:
         return False
     for child in subdirectories:
-        grandchildren = _children(os.path.join(directory, child))
+        grandchildren = _children(os.path.join(directory, child), deadline)
         if grandchildren is None or any(item.endswith(PYTHON_SUFFIXES) and not is_dir
                                         for item, is_dir in grandchildren):
             return False
     return True
 
 
-def _children(directory: str) -> list[tuple[str, bool]] | None:
+def _children(directory: str, deadline: float) -> list[tuple[str, bool]] | None:
     """``(name, is_dir)`` per entry of ``directory``, or None when it cannot be listed."""
+    if time.monotonic() >= deadline:
+        raise _Budget("deadline")
     try:
         with os.scandir(directory) as entries:
-            return [(entry.name, entry.is_dir()) for entry in entries]
+            children = []
+            if time.monotonic() >= deadline:
+                raise _Budget("deadline")
+            for entry in entries:
+                if time.monotonic() >= deadline:
+                    raise _Budget("deadline")
+                children.append((entry.name, entry.is_dir()))
+                # is_dir() can consume the remaining time before the next iterator read.
+                if time.monotonic() >= deadline:
+                    raise _Budget("deadline")
+            return children
     except OSError:
         return None
 
@@ -1280,7 +1392,7 @@ def _named_python_files(args: dict[str, Any]) -> list[str]:
 
 
 def _edit_targets(tool_name: str, args: dict[str, Any]) -> list[str]:
-    if tool_name == "patch" and args.get("mode") == "patch":
+    if tool_name == "patch" and is_v4a_patch(args):
         body = args.get("patch")
         if not isinstance(body, str):
             return []

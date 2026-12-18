@@ -54,6 +54,7 @@ def cmd_visual_prompt_card(args: argparse.Namespace) -> int:
             aspect_ratio=args.aspect_ratio,
             visual_format=args.visual_format,
             poster_archetype=args.poster_archetype,
+            minimal=args.minimal,
             sections=sections,
             source_text=source_text,
             capability_state=args.capability_state,
@@ -238,7 +239,11 @@ def _print_prompt_card_summary(card: dict[str, object]) -> None:
         domain_key = str(theme.get("domain_key", "")).strip()
         suffix = f" ({domain_key})" if domain_key else ""
         print(f"Visual domain: {theme['label']}{suffix}")
-    print(f"Poster archetype: {card['poster_archetype']}")
+    style = card.get("style_direction", {})
+    if isinstance(style, dict) and style.get("guidance") == "minimal":
+        print("Minimal prompt. Only an explicitly requested archetype guides composition.")
+    else:
+        print(f"Poster archetype: {card['poster_archetype']}")
     print(f"Aspect ratio: {card['aspect_ratio']}")
     print(f"Image generator: {state}")
     print("")
@@ -400,6 +405,8 @@ def _add_visual_parser(sub, name: str, *, help: str, hidden: bool = False) -> No
     prompt_card.add_argument("--aspect-ratio", choices=ASPECT_RATIO_CHOICES, default="auto")
     prompt_card.add_argument("--visual-format", choices=VISUAL_FORMAT_CHOICES, default="auto")
     prompt_card.add_argument("--poster-archetype", choices=POSTER_ARCHETYPE_CHOICES, default="auto")
+    prompt_card.add_argument("--minimal", action="store_true",
+                             help="Leave visual choices open. Keep the copy, format, ratio and explicitly requested archetype.")
     prompt_card.add_argument("--section", action="append", metavar="ROLE:TITLE:TEXT")
     prompt_card.add_argument("--from-file", default="")
     prompt_card.add_argument("--capability-state", choices=CAPABILITY_STATES, default="unknown")

@@ -20,6 +20,29 @@ async function screen(bytes: Uint8Array | string, rows = 30, cols = 100): Promis
 }
 
 describe("screenAsk", () => {
+  it("reads only the tail of ordinary output and no rows of a different program", () => {
+    const read: number[] = [];
+    const at = (y: number) => {
+      read.push(y);
+      return y < 96 ? "building the project" : " ";
+    };
+    const rows = { length: 96, at };
+    expect(screenAsk(rows, "shell")).toBeNull();
+    expect(read).toEqual([]);
+    expect(screenAsk(rows, "codex")).toBeNull();
+    expect(read).toEqual([95]);
+    read.length = 0;
+    expect(screenAsk({ length: 98, at }, "claude")).toBeNull();
+    expect(read).toEqual([97, 96, 95]);
+  });
+
+  it.each([["claude", "claude-bash-dialog.bin"], ["codex", "codex-exec-dialog.bin"]])("detects the recorded %s dialog from lazy rows", async (agent, file) => {
+    const lines = await screen(fixture(file));
+    const lazy = screenAsk({ length: lines.length, at: (y) => lines[y] }, agent);
+    expect(lazy).not.toBeNull();
+    expect(lazy).toEqual(screenAsk(lines, agent));
+  });
+
   it("reads Claude Code's Bash permission dialog", async () => {
     const a = screenAsk(await screen(fixture("claude-bash-dialog.bin")), "claude");
     expect(a).toMatchObject({ kind: "approve", title: "Bash command: touch probe.txt" });

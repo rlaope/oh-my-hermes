@@ -10,13 +10,90 @@ what a user sees is in [Installation](INSTALLATION.md).
 
 ## Launch and the gateway child
 
+The OMH TUI is the frontend bare `omh` opens. `omh` runs the user's own `hermes
+--tui` with `HERMES_TUI_DIR` pointing at OMH's packaged frontend, so Hermes'
+launcher still resolves the profile, resume target, working directory,
+worktree (`-w` / `--worktree`), and session ownership, then starts OMH's
+frontend in place of its own. A session the person closes there exits with
+OMH's own code (`CLOSED_EXIT`) instead of 0, which Hermes' launcher prints no
+exit summary for (it prints one, naming `hermes --tui --resume`, only for 0 and
+130); `omh` then prints its exit card, with only the `omh` way back, and
+returns 0. When launched with `-w` / `--worktree`, `omh` forwards `--worktree` to
+`hermes --tui` (rejecting `--resume` and `--continue`, skipping dropped-session
+auto-resume and claiming, and omitting `--worktree` on update relaunch) and
+sets `OMH_TUI_WORKTREE_LAUNCH=1` (`WORKTREE_LAUNCH_ENV`). Normal close then
+exits `0` instead of `CLOSED_EXIT`, so Hermes' launcher runs
+`session_worktree.finish(..., ask=True)` for clean-worktree removal or its
+`keep / archive / discard` prompt before `omh` prints its exit card. That
+frontend spawns one child at a time, with the interpreter, import path and
+environment the launcher handed it, and speaks the stdio JSON-RPC of Hermes'
+`tui_gateway` to it. The child is `src/tui/attach/gateway_attach.py`, run by
+path on Hermes' interpreter and imported by nothing in OMH. On a Hermes that
+has the shared-gateway attach API (Hermes 9595c3f345 and later refuse the stdio
+entry beside a running gateway) it reaches the profile's gateway as Hermes' own
+Ink TUI does, whether or not one was running: Hermes' `ensure_gateway_runtime`
+finds it or starts it (an unmanaged gateway daemon with idle exit, or the
+gateway service the person installed, which Hermes starts through launchctl or
+systemd), a session ticket comes from the home's private control socket (on
+Windows, where that endpoint is a named pipe, Hermes' own `attach_gateway`
+ensures the gateway and mints the ticket, as Ink's bootstrap does), and
+`websockets.asyncio.client.connect` dials the loopback socket Hermes names. It
+translates between the stdio wire and the gateway's canonical one only where
+they differ (the launch policy riding `session.create`, a detach for a close, a
+rewind as Hermes' revision-fenced `session.mutate`, a steer or a stop carrying
+the execution generation of the turn it acts on, images staged through
+Hermes' `image.attach_bytes`, approvals and clarify questions the gateway asks
+as events, and a command the person typed that the gateway's `slash.exec`
+refuses but runs through a call of its own, `/compress` and `/undo` among
+them, sent as that call, as Ink sends it), and passes everything else as it
+is. On any other Hermes it runs
+Hermes' stdio entry in its own process, as before. Which one is decided by what
+imports in that Hermes, never by an error's wording. When that child exits on
+its own with a failure (never after a normal exit, after the person quits, or
+for a gateway another runtime owns), it spawns it again the same way and
+resumes the session that was open (`session.resume`), at most 3 times in 60 s,
+as Hermes' own TUI does: the open question and those waiting behind it close
+unanswered, a turn that was running is reported lost and never sent again, and
+past that limit it exits as it would without recovery, naming `omh --resume
+<id>` (with `-p` for a named profile) when `omh` launched it, and `hermes --tui`
+otherwise. A reply that shows the gateway no longer speaks the declared
+contract ends the session the same way. The attach refusal still names Hermes'
+own terminal: the OMH TUI cannot open a session another runtime's gateway owns.
+
+### Launch skills
+
+The launch card reads the skill groups from session creation and
+`session.info`. A lazy placeholder is pending. A completed empty report
+replaces older groups, even though it cannot distinguish an empty profile
+from a failed scan. Missing or malformed data never becomes an installed
+count. Without a matching snapshot, the loading label has a five-second
+limit. A skill command count from `commands.catalog` describes commands
+only. Late session data can still replace a temporary status on the live
+card. Once the card enters scrollback, a redraw keeps the skill information
+shown at that point. Later reports still update the preview and snapshot.
+
+The optional `tui/launch-skills.json` snapshot is scoped to the Hermes
+home and profile. The first frame reads at most 1 MiB of snapshot data from
+a regular file. It skips links, pipes, oversized files and invalid records.
+Only session reports can populate the snapshot.
+
 ### Proofreading
 
-Proofreading is opt-in. Alt+P explicitly checks the draft. With
-`OMH_PROOFREAD=1`, the main or clarify free-text composer also checks after
-600 ms quiet; any other value, or none, sends nothing until Alt+P. Only
+Proofreading is opt-in. The first successful Alt+P check on an eligible draft
+creates `<omh_home>/proofread/config.json` with `{"enabled": true}` if absent.
+The TUI shows a one-time notice after saving. A background task reads the
+preference on the first eligible draft and saves it after explicit
+success. Automatic checks wait for the preference to settle. Manual checks
+and typing remain available. When enabled, the main or clarify free-text
+composer checks after 600 ms quiet. A valid saved `true` or `false` wins over
+`OMH_PROOFREAD=1`. The environment variable remains the fallback. Saved
+`false` disables automatic checks but not Alt+P. Missing OMH homes preserve the
+non-persistent behavior. Passive startup and idle never create the file, and a
+malformed, oversized, unreadable or non-regular existing file is left unchanged. Only
 unprotected draft text is sent to a local LanguageTool server for inline
 underlines (portable SGR 4, including NO_COLOR). Cursor motion alone never starts a check.
+If Alt+P is refused locally or LanguageTool is unavailable or returns an error,
+the config is not written and automatic checking is not enabled yet.
 Only plain HTTP to a loopback IP literal is accepted; `localhost` is pinned to
 127.0.0.1. Proxy variables are bypassed and redirects refused. A daemon worker
 allows one pending request with a five-second elapsed deadline, a 512 KiB reply
@@ -55,52 +132,44 @@ One in-flight request finishes before the latest eligible generation is checked.
 No per-keystroke or stale-result transcript notices are added. No server
 installation or startup happens automatically. Only tui/app.py imports the client.
 
-The OMH TUI is the frontend bare `omh` opens. `omh` runs the user's own `hermes
---tui` with `HERMES_TUI_DIR` pointing at OMH's packaged frontend, so Hermes'
-launcher still resolves the profile, resume target, working directory and
-session ownership, then starts OMH's frontend in place of its own. A session
-the person closes there exits with OMH's own code (`CLOSED_EXIT`) instead of
-0, which Hermes' launcher prints no exit summary for (it prints one, naming
-`hermes --tui --resume`, only for 0 and 130); `omh` then prints its exit
-card, with only the `omh` way back, and returns 0. That
-frontend spawns one child at a time, with the interpreter, import path and
-environment the launcher handed it, and speaks the stdio JSON-RPC of Hermes'
-`tui_gateway` to it. The child is `src/tui/attach/gateway_attach.py`, run by
-path on Hermes' interpreter and imported by nothing in OMH. On a Hermes that
-has the shared-gateway attach API (Hermes 9595c3f345 and later refuse the stdio
-entry beside a running gateway) it reaches the profile's gateway as Hermes' own
-Ink TUI does, whether or not one was running: Hermes' `ensure_gateway_runtime`
-finds it or starts it (an unmanaged gateway daemon with idle exit, or the
-gateway service the person installed, which Hermes starts through launchctl or
-systemd), a session ticket comes from the home's private control socket (on
-Windows, where that endpoint is a named pipe, Hermes' own `attach_gateway`
-ensures the gateway and mints the ticket, as Ink's bootstrap does), and
-`websockets.asyncio.client.connect` dials the loopback socket Hermes names. It
-translates between the stdio wire and the gateway's canonical one only where
-they differ (the launch policy riding `session.create`, a detach for a close, a
-rewind as Hermes' revision-fenced `session.mutate`, a steer or a stop carrying
-the execution generation of the turn it acts on, images staged through
-Hermes' `image.attach_bytes`, approvals and clarify questions the gateway asks
-as events, and a command the person typed that the gateway's `slash.exec`
-refuses but runs through a call of its own, `/compress` and `/undo` among
-them, sent as that call, as Ink sends it), and passes everything else as it
-is. On any other Hermes it runs
-Hermes' stdio entry in its own process, as before. Which one is decided by what
-imports in that Hermes, never by an error's wording. When that child exits on
-its own with a failure (never after a normal exit, after the person quits, or
-for a gateway another runtime owns), it spawns it again the same way and
-resumes the session that was open (`session.resume`), at most 3 times in 60 s,
-as Hermes' own TUI does: the open question and those waiting behind it close
-unanswered, a turn that was running is reported lost and never sent again, and
-past that limit it exits as it would without recovery, naming `omh --resume
-<id>` (with `-p` for a named profile) when `omh` launched it, and `hermes --tui`
-otherwise. A reply that shows the gateway no longer speaks the declared
-contract ends the session the same way. The attach refusal still names Hermes'
-own terminal: the OMH TUI cannot open a session another runtime's gateway owns.
+### Next-prompt suggestion
+
+The next-prompt suggestion is opt-in and off by default: `OMH_SUGGEST=1`
+(`hermes`), `OMH_SUGGEST=state`, or `omh theme suggest on|hermes|state`, with
+`OMH_SUGGEST=0` holding it off in one terminal. `OMH_SUGGEST` is read by the
+TUI in that terminal only: the OMH plugin inside Hermes asks for a block only
+when the saved choice is `hermes`, whatever a terminal says, so `OMH_SUGGEST=1`
+over a saved `off` shows state suggestions only, and `OMH_SUGGEST=0` over a
+saved `hermes` hides them while Hermes is still asked. The plugin tells
+platforms apart by Hermes' `platform` value alone, and Hermes' own `hermes
+--tui` reports `tui` as the OMH TUI does: with the saved choice `hermes`, its
+turns get the instruction too, and only its final text, not its stream, loses
+the block. So do omher's chats: its bridge opens sessions with no source, which
+Hermes resolves to `tui`, and it reads this same contract, so omher hides the
+block while it streams and offers the suggestion in its own composer, which it
+only fills ([omher Boundary](OMHER-BOUNDARY.md), rule 96). After a turn ends complete, the
+TUI shows one suggested next prompt as ghost text in the empty main composer,
+in the placeholder's place. In `hermes` mode it is the reply's own fenced
+`omh-next` block, which the OMH plugin asked for in the same turn and which the
+TUI hides while it streams and does not draw once it ends the reply
+(`plugin_bundle/omh/next_prompt.py`); without a
+block, and always in `state` mode, it is built from OMH's state (the session's
+DAG run, then its plan's next item) with no model call. The TUI makes no call
+for it either way.
+
+Tab on the empty composer fills the composer with it, and so does Right; an
+open `/` or `@` menu keeps Tab, as do Vim's leader and the `:` line. Esc
+dismisses it, and any other key drops it. It applies only to the turn it came
+from: a turn that starts or another session drops it, and it does not show
+while a draft, a queued line or an open question is pending, while a turn runs,
+or in a subagent's view. An IME's committed syllable reaches the composer
+before the key that committed it, so that Tab finds the composer no longer empty
+and does not fill the suggestion. Filling is one `Composer.replace` with its
+undo. Nothing sends the suggestion: Enter stays the person's.
 
 ## What it sends and answers
 
-It relays only what the person types; on its own it reads Hermes' settings and
+It relays what the person types. On its own it reads Hermes' settings and
 command catalog as a session opens and, at a fresh start, `session.list` to
 name the last session under the banner, reads the config file's mtime
 (`config.get mtime`) and Hermes' configured default model (`model.options`
@@ -176,7 +245,33 @@ last row, "no, and tell Hermes what to do instead", sends the explicit deny at
 once, interrupts nothing, and then opens the composer for what the person tells
 Hermes instead; Esc there sends nothing more.
 
-The one prompt it sends that the person did not type is the onboarding prompt.
+A grant requires a readable command preview (or the supplied description for
+a non-command request) and the current approval scope on screen. Empty or
+invisible targets can be denied but cannot be granted.
+The quiet interval for granting starts with the first readable frame
+after opening or resizing. An earlier Enter cannot carry over into that frame.
+The denial keys retain their original timing.
+
+On a turn this terminal submitted, Hermes may finish after a DAG settlement
+without a file edit and therefore without calling `pre_verify`. The foreground
+TUI can ask the parent to take the next authorized step when the last tool
+result is a successful `omh_dag` settlement, optionally followed by status
+for the same run. Any observed `patch` or `write_file` call leaves the entire
+turn to Hermes' own verification gate, even if it preceded the settlement.
+The TUI reads the named run in this conversation and shows a
+three-second countdown that Esc cancels. After the default-model check it
+rechecks the same run, progress token and action. A changed or repeated step
+sends nothing. This uses the same limit of two automatic follow-ups between
+user prompts as recovery from a Hermes interruption.
+
+The follow-up carries only the bounded action and validated identifiers.
+It neither answers requests nor dispatches work. A standing Hermes goal,
+a user stop or decision, a draft, a queue, a live child, a pause or an
+exhausted spend limit holds it. Another client's turn, a status-only read,
+a refused next wave and a missing structured tool result cannot start one.
+This applies only while this terminal is open.
+
+The onboarding prompt is also sent automatically.
 It goes only when `omh` was launched with `--onboard model-setup`. The accepted
 "Set up your models now?" question at the end of an interactive `omh setup` is
 its only automatic caller (setup opens the TUI as a child process and waits for
@@ -191,8 +286,8 @@ so it is echoed, queued and checked against the default model like any other.
 It is never sent on a resume, a reconnect, a gateway restart or a session
 switch, and `/new` starts a session without it. `OMH_TUI_ONBOARD` and
 `OMH_TUI_ONBOARD_LANG` are `OMH_TUI_` names, so they never reach the gateway.
-Everything after that first turn is the person's own: Hermes asks, the person
-answers, and every approval and secret request stays theirs to answer.
+Hermes asks the setup questions. Only the person answers them, including
+every approval and secret request.
 
 When the person attaches an image, it also sends `image.render` once for that
 image, naming only the path Hermes staged and answered, to draw a preview under
@@ -222,13 +317,19 @@ the filesystem check and SQLite open are not atomic if the last writer closes
 at the same time. A failed profile read or a local
 limit is shown alongside the authenticated gateway results.
 
-The table starts on All local profiles, one block per bot: a blank row
-between blocks, the bot's name in its bot-board face colour with its session
-count, then its sessions newest first; the current session's bot comes first,
-then the bot active most recently. Tab and Shift+Tab cycle profiles in
-either direction without clearing the search (one profile is a plain list); Ctrl+G loads older gateway rows
-when offered. A Last active cell that reads `running` reports only the gateway's current
-turn state; they do not establish that another client holds the session.
+The table starts on All local profiles. With an empty filter, every `needs you`
+row comes before ordinary rows. Within each section, profile blocks are ordered by their newest
+activity in that section. Within each block the current session comes first,
+followed by the other sessions newest first. The heading shows the bot's name
+in its bot-board colour and a session count. The table highlights and scrolls
+to the current session as soon as its matching gateway row or local history
+arrives. Local history must match both the known gateway profile and the
+current session's lineage. The table skips this initial focus if the person
+has already moved, filtered, changed scope, or acted on the selection.
+Highlighting a row does not switch sessions. Tab and Shift+Tab cycle profiles
+without clearing the search (one profile is a plain list); Ctrl+G loads older gateway rows when
+offered. A Last active cell that reads `running` reports only the gateway's
+current turn state; it does not establish that another client holds the session.
 Only the gateway list can authorize a switch, rename or delete.
 It is matched to local rows by the gateway-reported profile and session lineage;
 an unknown gateway profile stays unknown. Enter on a local row in the gateway's
@@ -246,7 +347,12 @@ record only opaque IDs, `message_uid`, and `display_identity` (no message
 text), advance monotonically on a background worker only after foreground
 paint, and fail closed for remote gateways or unverified layouts.
 Bare `/resume` and Ctrl+X use this table; the launcher's resume picker keeps
-its gateway-only scope. Exact-title lookups still go through the gateway.
+its gateway-only scope. Both pickers search loaded rows case-insensitively.
+An exact title comes first, followed by title prefixes, other title substrings,
+literal preview or ID matches, then scattered characters in a single field.
+The usual profile or day ordering applies within each match level. A better
+match arriving while the person types takes the highlight until they navigate
+or act on a row. Exact-title lookups still go through the gateway.
 
 Leaving a session (`/new`, a switch) declines that session's open requests and
 says so in the new transcript. `/yolo` (with explicit local confirmation) is
@@ -328,7 +434,8 @@ in its mark's glyph and colour as the dag view draws it (running blue `○`, don
 green `●`, failed red `✗`), its name in its tool family's hue at 4.5:1 on dark
 and light, consecutive skill loads and tool-detail reads folded into one row,
 consecutive calls of one other tool folded into one row over their commands,
-and the composer between two full-width rules with no side edges; none of it
+the composer between two full-width rules with no side edges, and a framed
+clarify question's key row immediately inside its lower rule; none of it
 changes what the TUI sends or answers.
 
 Every escape sequence in text is still removed before it reaches the terminal
@@ -386,10 +493,10 @@ latest attempt outcome/reason, explicit `Unavailable (ledger pruned >24h)`
 telemetry status, `handoff_checked: false` warning, and no live worktree diff
 substitution), attempt-bound criteria (declared stored criterion outcomes shown
 only when the actual latest attempt has a valid attempt number and token,
-labeled as self-reported attempt prose rather than receipt proof, and failing
-closed without backfilling from earlier attempts), structured receipts (no DAG
-producer emits receipt bindings in this slice, so structured receipts always
-render `Unavailable / Not emitted · Unverified`), and the bounded local
+without backfilling from earlier attempts), structured receipts (a checked
+criterion shows as observed only with its own accepted attempt's stored
+passing summary, and prose remains self-reported. Without such a summary
+the receipts section shows `Unavailable / Not emitted · Unverified`), and the bounded local
 node-level mutable handoff preview (explicitly labeled as not bound to an
 attempt and possibly from an earlier attempt). For a saved run, the owner
 segment must belong to the current conversation. The pager does not open links,
@@ -568,6 +675,11 @@ platform's classified state, Hermes' bounded and cleaned reason and the fix,
 never a log line. It reads on one thread for the session, never on the render path,
 and reads nothing while the board is closed.
 
+Watch detail also reads bounded regular recurring intent records from the
+launcher's `OMH_HOME` (or `~/.omh` when unset) on that thread. It shows only linked intent IDs and drift
+labels for the selected watch. No reconciliation is recorded, and the raw
+Hermes cron proof is unchanged.
+
 ## The reasoning before a silent question
 
 When Hermes opens a clarify question, the TUI reads its own session's newest
@@ -579,6 +691,88 @@ call id), wrote no reply text and carries reasoning does the question show
 that reasoning, dim, above itself. It writes nothing, sends nothing to the
 gateway, keeps the text only while the question is open, and draws nothing
 when anything is missing or the read fails.
+
+## Kanban actions
+
+Down or Ctrl+N on an empty composer focuses the existing Kanban activity rows
+when `↓ Kanban` is shown. Actions (`a`), read-only details (`Enter`), and
+replies open beneath the selected row without an alternate screen. `/kanban`,
+`/kanban needs`, and `/kanban resume` open or resume the inline board workspace
+beneath the composer (`Tab`/`n` lenses, `b` local board pin, `/` search across
+active and archived tickets, `f` status filter, `c` triage capture without
+dispatch, `o` board/worker operations, `?` help, `r` refresh). Local board
+pinning and browsing never change Hermes' global `kanban/current` board, and
+ticket input/drafts stay separate from the chat composer (surviving refresh,
+resize, and preemption with explicit `/kanban resume`).
+
+The inline views (`src/tui/kanban_actions.py`, `src/tui/kanban_query.py`,
+`src/tui/kanban_view.py`, and `src/tui/kanban_ticket.py`) read the selected
+board's `kanban.db` (and symlink-checked local attachments/logs) in SQLite
+`mode=ro` off the UI thread with bounded slices and never write SQLite directly.
+Ticket drilldown shows a command for live diagnostics rather than running it
+from browsing: stock Hermes diagnostics can initialize or migrate a board.
+
+`Ctrl+Q` in the capture form opens a read-only **Queue for Hermes** preview.
+Only `y` confirms it. OMH rechecks the draft and the board state it could read
+before calling stock `hermes kanban create`. The preview estimates initial
+status; Hermes resolves its configured default owner at creation. OMH reports
+the returned status and owner, not whether a worker launched.
+
+Only Hermes' own stock `hermes kanban --board <slug> ...` CLI makes operator
+writes, invoked off the UI thread with `HERMES_KANBAN_HOME` pinned to the same
+root as the read, `DEVNULL` stdin, no shell, bounded timeout, and fenced worker
+environments refused:
+
+- **Snapshot-checked writes (`src/tui/kanban_guards.py`,
+  `src/tui/kanban_lifecycle.py`, `src/tui/kanban_ticket.py`,
+  `src/tui/kanban_operations.py`)**: `GuardedHermesClient` snapshots the ticket
+  from read-only SQLite (`PreconditionPin`) and re-verifies status, revision,
+  claim, and parent links immediately before invoking stock `hermes kanban`
+  subcommands. This is an OMH pre-submit check, not a SQLite lock held across
+  the CLI call. A timeout or incomplete result calls for refresh, never an
+  automatic retry. OMH never falls back to `--force`, `--delete`, `--rm`, or
+  `--switch`.
+- **Actions OMH does not run**: Stock Hermes cannot safely bind certain
+  lifecycle writes to the run the operator saw. OMH does not run block,
+  schedule, archive, reclaim, worker reassign, or active-review request
+  changes inline. The operations menu provides copy-only commands for worker
+  recovery and archive, as well as board administration. Per-task reasoning
+  effort and archive restore are unavailable.
+
+## Watch actions
+
+The strip has keyboard focus without changing the chat draft. Enter selects an
+operation. Only a fresh `y` after the confirmation is painted submits it; Esc
+returns without submitting, and any other key only takes the confirmation back.
+With nothing armed, Esc or Ctrl+C during a running turn stops the turn in one
+press, as without the strip. Losing focus or resizing disarms confirmation.
+The narrow strip keeps the short outcome and refresh key visible.
+
+`src/tui/watch_actions.py` is the bounded operator adapter for Hermes' native
+cron CLI (`hermes -p <profile> cron ...`). Before mutating, it reads the watch
+target read-only through `cron_proof_payload()` (`src/maintenance/cron_proof.py`)
+and never writes `jobs.json`, `executions.db`, or incident state directly.
+
+- Fast verbs (`pause`, `resume`, `cancel`, `incidents ack`, `doctor`) run with
+  `shell=False`, `stdin=DEVNULL`, `timeout=30`, explicit `-p <profile>`
+  (including `-p default`), `HERMES_HOME` pinned to the inspected root, and
+  `GATEWAY_MARKERS` stripped from the child environment.
+- It refuses to run whenever any worker or cron fencing marker is set
+  (`HERMES_KANBAN_TASK`, `HERMES_DELEGATED_CHILD_CONTEXT`, `HERMES_KANBAN_DB`,
+  `HERMES_CRON_SESSION`, `_HERMES_CRON_WORKER_BOOT`).
+- Before executing a job-targeted fast verb with a checkpoint, it rereads
+  `cron_proof_payload()` and raises `RefreshRequired` if the job's state moved;
+  this preflight is not an atomic compare-and-swap against concurrent Hermes
+  cron writes.
+- Post-write verification distinguishes real mutations from Hermes exit-0 no-ops
+  (`cancel` "Nothing to cancel", `incidents ack` "not found or already closed",
+  and unchanged `pause`/`resume` enabled state), and treats `cron doctor` exit 1
+  with findings as `status="findings"` rather than a crash.
+- Synchronous `hermes -p <profile> cron run <job_id>` is refused under a 30s
+  timeout and refused whenever running inside the OMH TUI
+  (`OMH_TUI_SESSION_FILE`); it requires explicit `foreground=True` from a CLI
+  surface because Hermes executes `cron run` inline up to `HERMES_CRON_TIMEOUT`
+  (600s default).
 
 ## Sessions it refuses, and what it writes
 
@@ -607,7 +801,10 @@ on Linux `wl-paste`, `xclip` or `xsel`, each with a one-second timeout (the
 first that runs past it ends the search), never reading more than 4 MiB and
 a byte of it; text past 4 MiB counts as none. The text goes nowhere but the
 composer: a prompt the person sent before Hermes answered goes as they typed
-it, and the text waits in the composer with a notice. Proofreading's dictionary, `<omh_home>/proofread/dictionary.txt`
+it, and the text waits in the composer with a notice. Proofreading's preference,
+`<omh_home>/proofread/config.json`, is written once by the first successful Alt+P check
+under its shared lock and by atomic private replacement. Proofreading's dictionary,
+`<omh_home>/proofread/dictionary.txt`
 (mode 0600, at most 64 KiB) and its `.dictionary.txt.lock` sidecar, is written
 only by an explicit Add or Remove ([Proofreading](#proofreading)). The explicit `/omh-model` save also edits the person's existing
 `routing/identities.json` under the active OMH home: only the chosen identities'
@@ -623,7 +820,7 @@ file `omh` named in `OMH_TUI_SESSION_FILE`, in `omh`'s private 0700 launch
 directory (opened `O_NOFOLLOW`, mode 0600), holding the open session's id, the
 Hermes home it runs on and the ids of the sessions this launch had open
 before, which `omh` reads for its exit card and removes with the directory;
-the relaunch marker beside it, when the person picked a restart after an update;
+the relaunch marker beside it, when a confirmed or automatic update restart is due;
 and what OMH's own HUD reader
 and model-chain picker already write under the OMH home (the HUD fan-out cache
 and its lock, and the chains `/omh-model` saves); the models the person last
@@ -755,6 +952,24 @@ reports from then on (measured on herdr 0.9.5: the pane stayed at `working`,
 or left the list); a gateway daemon started from the child would also keep the
 pane's id after the pane closed.
 
+## herdr-core (the Herdr app)
+
+The Herdr desktop app runs its terminals in herdr-core (`hc`), which sets
+`HC_TERMINAL_ID` (not `HERDR_ENV`/`HERDR_PANE_ID`) and counts a pane as an
+agent only from the program's own OSC 7501 Program Status reports; the app
+rings and posts its notice when one says `done` while the person looks
+elsewhere. Where `HC_TERMINAL_ID` is set, or anywhere with
+`OMH_TUI_PROGRAM_STATUS=1` (never with `=0`), the TUI writes the state its
+title shows as `ESC ] 7501 ; state=<word>:app=omh ST`: `working` as the state
+turns `running`, `blocked` with `:kind=permission` (an approval), `:kind=auth`
+(a password or a secret) or `:kind=question` (anything else) while a request
+waits on the person, and `done` once either ends; each time that changes and
+never per frame. Idle before any report says nothing, so a launch with no turn
+yet is not called finished. It never sends a `msg`, so no session text leaves
+the TUI. The way out, and a Ctrl+Z suspend, write `state=clear` once something
+was reported, so the pane back at its shell is no agent. It is state, not a
+ring: `OMH_TUI_BELL=0` leaves it on.
+
 ## Restarting Hermes' gateway
 
 `/gateway restart`, typed by the person or offered once after an update (see
@@ -806,17 +1021,24 @@ that link at most every 5 s (`src/tui/generation_watch.py`: one `readlink`; once
 it differs, also the update's state file; no network call, nothing written). A
 move counts only once that file names the generation active: the pointer moves
 before the update has finished, and a failed update moves it back and deletes
-that generation. Then the info line says `restart to update`, and a TUI `omh`
-launched asks once, in the slot, with Not now first, and only when a restart
-could go at once. The same check holds the question and a Restart already
-picked: a running turn, one about to start (the TUI's own `continue`, Hermes'
+that generation. Then the info line says `restart to update`.
+
+For a TUI launched by `omh`, a valid `OMH_TUI_RELAUNCH_MODE` overrides
+`relaunch_on_update` in `<omh_home>/tui/theme.json`. If neither is valid,
+`prompt` is the default. It asks once per update, with Not now first.
+`auto` skips the question and requests the same restart. With `never`, the
+launcher supplies no relaunch marker path and the TUI shows only the hint.
+
+The question and both kinds of restart wait for the same conditions to clear.
+These include a running turn, one about to start (the TUI's own `continue`, Hermes'
 queued redirect), a `/compress`, a session switch, what the session waits on
 between turns (background processes that wake it, delegated children), a `!`
 line or a slash command still out, Hermes' gateway restarting, another open
 question, an open pager or picker, and what the person typed or queued. A `/bg`
-or `/btw` answer still out does not hold it, since a task may never answer: the
-question and the farewell say that answer will not show. A pointer that moves
-back closes the question, or cancels a Restart still waiting, and says so.
+or `/btw` answer still out does not delay a restart. The farewell and, in
+`prompt` mode, the question warn that the answer will not appear after restart.
+If the pointer moves back, the TUI closes the question or cancels a pending
+restart and says so.
 
 The TUI restarts nothing itself. It creates the marker `omh` named
 (`RELAUNCH_FILE_ENV`, in `omh`'s private launch directory, opened `O_NOFOLLOW`,
@@ -842,7 +1064,7 @@ Every TUI that takes a stored session records it in
 `omh_tui_live_sessions/v1`, written 0600, at most 64 entries): the session id,
 the Hermes home it runs in, the folder, the terminal it runs in as `NAME=value`
 of the first terminal variable set (`OMHER_TERMINAL_LINK`, `CMUX_SURFACE_ID`,
-`HERDR_PANE_ID`, `ITERM_SESSION_ID`, `TERM_SESSION_ID`, `KITTY_WINDOW_ID`,
+`HERDR_PANE_ID`, `HC_TERMINAL_ID`, `ITERM_SESSION_ID`, `TERM_SESSION_ID`, `KITTY_WINDOW_ID`,
 `WEZTERM_PANE`, `WT_SESSION`, `OTTY_PANE_ID`, `TMUX_PANE`; only read, no
 terminal's own files are written), the pid and boot of each TUI that holds it
 open, and how the session ended. Nothing said in a session is recorded, and nothing leaves

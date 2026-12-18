@@ -185,10 +185,16 @@ impl Scanner {
     pub fn feed(&mut self, mut bytes: &[u8], found: &mut dyn FnMut(&[u8])) {
         while !bytes.is_empty() {
             if self.st == St::Ground {
-                match bytes.iter().position(|b| *b == 0x1b) {
+                match crate::osc7501::next_osc_start(bytes) {
                     Some(i) => {
-                        self.st = St::Esc;
                         bytes = &bytes[i + 1..];
+                        // Consume a complete header at once. Split or unrelated headers still use the streaming states.
+                        if let Some(body) = bytes.strip_prefix(b"]").and_then(|rest| rest.strip_prefix(PREFIX)) {
+                            self.st = St::Body;
+                            bytes = body;
+                        } else {
+                            self.st = St::Esc;
+                        }
                     }
                     None => return,
                 }

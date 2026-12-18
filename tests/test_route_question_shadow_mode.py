@@ -660,13 +660,54 @@ class ShadowReportTests(unittest.TestCase):
         self.assertEqual(report["answers"]["joined"], 1)
         self.assertEqual((report["rates"]["agreement_rate"]["numerator"], report["rates"]["agreement_rate"]["denominator"]), (1, 1))
 
+    def test_wrapper_routes_and_answers_share_an_inclusive_window(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = root / "sessions" / "one"
+            session.mkdir(parents=True)
+            events = []
+            for index, stamp in enumerate((
+                "2026-01-02T03:04:04.999Z",
+                "2026-01-02T03:04:05.000Z",
+                "2026-01-02T03:04:05.500Z",
+            )):
+                digest = message_digest(str(index))
+                events.append(json.dumps({
+                    "event": SESSION_EVENT, "timestamp": stamp,
+                    "data": {"message_sha256": digest, "action": "fallback"},
+                }))
+                write_route_answer(root, build_route_answer_record(
+                    question_digest=digest, message_sha256=digest, recorded_at=stamp,
+                    answered_by="main_model", route_choice="code-review", fits={"code-review": 0.6},
+                ))
+            (session / "events.jsonl").write_text("\n".join(events) + "\n", encoding="utf-8")
+            for since in ("2026-01-02T03:04:05Z", "2026-01-02T03:04:05.000Z", "2026-01-02T04:04:05+01:00"):
+                with self.subTest(since=since):
+                    report = build_route_question_shadow_report(
+                        root / "runtime" / "route-questions", root / "runs",
+                        sessions_dir=root / "sessions", since=since,
+                    )
+                    self.assertEqual(report["routes"]["by_lane"]["wrapper_session"], 2)
+                    self.assertEqual(report["answers"]["recorded_before_since"], 1)
+                    self.assertEqual(report["answers"]["joined"], 2)
+
     def test_the_newest_route_for_a_request_wins_the_join(self) -> None:
+        for first, second in (
+            ("2026-09-01T00:00:00Z", "2026-09-02T00:00:00Z"),
+            ("2026-01-02T03:04:05Z", "2026-01-02T03:04:05.500Z"),
+            ("2026-01-02T03:04:05Z", "2026-01-02T02:04:05-01:00"),  # tie, last wins
+            ("legacy-a", "legacy-b"),
+        ):
+            with self.subTest(first=first, second=second):
+                self._assert_second_route_wins(first, second)
+
+    def _assert_second_route_wins(self, first: str, second: str) -> None:
         digest = message_digest("some request")
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name, stamp, action, candidate in (
-                ("a", "2026-09-01T00:00:00Z", "fallback", ""),
-                ("b", "2026-09-02T00:00:00Z", "clarify", "code-review"),
+                ("a", first, "fallback", ""),
+                ("b", second, "clarify", "code-review"),
             ):
                 (root / "runs" / name).mkdir(parents=True)
                 (root / "runs" / name / "routing.json").write_text(

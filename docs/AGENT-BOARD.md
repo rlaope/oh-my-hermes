@@ -262,6 +262,115 @@ Each observed operation records only its own fact: `create`, `link`,
 not dispatch proof. `complete` proves the completion call landed; it implies
 no review approval, CI result, or merge.
 
+### Identify a verified deliverable
+
+An operator can declare one file on a node's `verify_commands` entry when
+registering a DAG with `omh coding compile-dag --register`. The same field
+works in a direct `register_task_contract` call. For example, this integration
+check requires the worker to commit `dist/result.bin` before verification.
+
+```json
+{
+  "check_id": "result",
+  "tier": "integration",
+  "argv": ["git", "ls-files", "--error-unmatch", "dist/result.bin"],
+  "deliverable": "dist/result.bin"
+}
+```
+
+Run `omh coding verify-task --board <board> --task-id <id> --json` in the
+normal task lifecycle. On success, the check's `artifact_refs` contains one
+object with the workspace-relative `path`, `size_bytes` and lowercase hex
+`sha256` of the file. A check without a declaration keeps its empty list.
+The path is part of the checks digest and stays out of native create
+arguments. The receipt also identifies the task, run and `commit_sha`.
+After workspace cleanup, a parent with access to the commit can read the
+blob at that path and compare its byte count and SHA-256. OMH stores no
+copy, uploads nothing and adds no file contents to prompts.
+
+Use a literal slash-separated path within the task workspace. Verification
+requires a singly linked regular file with exactly the committed bytes.
+Missing files, links, traversal, ignored untracked files, checkout filters
+that change the bytes and replacements during checks fail verification.
+The host must support descriptor-relative opens without following links.
+Completion and review recheck the output against the recorded reference.
+A new claim requires fresh verification.
+
+### Require a worker's DAG verification before completion
+
+To opt in, set `OMH_KANBAN_DAG_GUARD=on` in the worker environment before
+the worker defines a run. Keep it set through completion. The default is off.
+At `omh_dag` definition, OMH saves a digest of the dispatcher-owned task,
+native run ID, board and pinned database with the DAG. The guard requires a
+Hermes host that exposes `agent.delegation_context.owned_kanban_task` and
+those dispatcher pins. It never infers a link from a title or workspace.
+
+When the worker calls `kanban_complete` or `kanban_request_review`, the
+plugin checks matching DAGs in that conversation. Each active `verify`
+node needs an accepted attempt.
+If a verifier is held, inspect `omh_dag action=status` for the named run.
+A node with `local=true` needs eligible local inference even when the tests
+run in the workspace. Parent test results alone cannot settle a held node.
+Use `kanban_block` to report a hold you cannot resolve.
+
+This check skips cancelled, unreadable and unbound runs, including DAGs
+defined before opt-in. It leaves other dispatches and manual board edits
+alone. Existing task receipt and lineage checks still apply independently.
+
+### Back a criterion with an observed check
+
+An `omh_dag` goal criterion is `{id, text}` with an optional `check`:
+
+```json
+{"id": "tests", "text": "The parser tests pass.", "check": "python3 -m unittest tests.test_parser"}
+```
+
+`check` is one plain line of at most 240 characters, without shell
+metacharacters (`; & | $ < > ( ) { }`, backticks or line breaks); any
+other key is refused with `invalid_criteria`. `omh_gather_evidence` compares
+parsed arguments, preserving spaces inside quoted values. Kanban receipt
+reuse compares command strings after trimming leading and trailing whitespace.
+The tool schema still lists only
+`id` and `text`; the handler accepts `check`.
+
+On every local run, a verify handoff still needs a marked line with evidence
+for each criterion. A criterion with a `check` also needs a passing receipt
+before the verifier can settle as `accepted`. The Kanban completion guard
+continues to require that evidence on bound runs.
+
+- An `omh_gather_evidence` command with the same parsed arguments as the
+  `check` (including spaces inside quoted arguments), run while
+  that verify attempt is open and without the tree changing during the run.
+  The parent (including a fast run) or the ledger-bound verifier calls the
+  tool explicitly at the workspace root. Declaring a check never runs it.
+  The receipt is bound to the durable session or Kanban dispatch, run, criterion, check, verify node,
+  current attempt, and a digest of the workspace tree including staged,
+  unstaged and untracked changes; all of them must still match. The command
+  must pass that tool's allowlist (by default prefixes such as
+  `python3 -m unittest`, `python3 -m compileall`, `git diff --check` and
+  some `omh` commands), so a `check` outside it never gets a receipt.
+- On Kanban-bound runs only, an existing `kanban_verification_receipt/v1` for the same task and native
+  run that is `verified` and passed the same command, reused only while the
+  worktree is clean at that receipt's `head_sha`.
+
+Receipts are kept under `<omh-home>/runtime/kanban_dag_evidence/`, where
+the model's `write_file` and `patch` are blocked; shell writes are not.
+A missing, stale, failed or skipped receipt is refused with
+`criteria_evidence_missing`, `criteria_evidence_stale`,
+`criteria_evidence_failed` or `criteria_evidence_skipped`. Exit code 5, or a
+zero exit that reports no passed tests, counts as skipped. A unittest run
+that skips every test counts as skipped. A partial skip can still pass.
+
+The runner hashes untracked files in full. It reads up to 4,000 files and
+64 MiB total per snapshot of untracked files or a non-Git directory.
+Exceeding either limit leaves the check unobserved.
+
+`define` and `extend` name checks the configured runner cannot observe.
+Docker and SSH checks stay `unobserved` because a host probe cannot attest
+the remote tree. Runs with checks distinguish observed passes from reported
+prose in status. These labels describe the accepted attempt at settle time.
+Prose-only runs keep the handoff contract and their existing display.
+
 ## Native boundaries (observed on the reviewed host)
 
 These are host facts recorded as data, not OMH failures.

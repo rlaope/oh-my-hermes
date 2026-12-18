@@ -140,11 +140,22 @@ and evidence obvious to a reviewer reading the PR without the chat history.
   `docs/IMPLEMENTATION-BOUNDARIES.md`; read it before touching one:
   - **Fanout dispatch bridge** (`omh coding fanout dispatch`, `omh coding run`)
     and **Fanout diagnostics** (`--diagnostics`).
+  - **Agent Skills repo discovery** (`omh quality-evidence agent-skills
+    --probe-codex` or `--probe-opencode`), an explicit network-denied listing in a disposable
+    project only, with no unconfined fallback.
   - **Local proofreader** (`src/tui/proofread.py`, loopback LanguageTool).
+  - **Next-prompt suggestion** (`src/plugin_bundle/omh/next_prompt.py`), opt-in
+    and off by default: one `pre_llm_call` instruction in `hermes` mode, the
+    block stripped before persistence, and a TUI or omher composer fill
+    (omher's BOUNDARY rule 96) the person sends.
   - **`omh_jev_ask`** (`src/plugin_bundle/omh/jev_ask_client.py`), a scoped
     network integration.
   - **The OMH TUI's update notice** (`src/tui/update_notice.py`), a scoped
     network integration.
+  - **`omh local-setup`'s runtime probe** (`src/commands/local_runtime_probe.py`),
+    a scoped loopback-only network integration: plain HTTP to 127.0.0.1,
+    localhost or ::1 only, redirects refused, proxies off, 256 KB reply cap,
+    short timeout; imported only by `src/commands/local_setup.py`.
   - **Show-reel provider scripts**, the **Channel watch collector**, the
     **PR watch monitor and event guard**, and the **monitor-recipe scripts**
     (`api_watch.py`, `google_watch.py`, `vault_watch.py`): inert package data
@@ -164,7 +175,7 @@ and evidence obvious to a reviewer reading the PR without the chat history.
     [`docs/OMH-TUI-BOUNDARY.md`](docs/OMH-TUI-BOUNDARY.md) before touching
     `src/tui/`.
   - **Auto-resume shell hook** (`src/tui/shell_hook.py`): opt-in, default No;
-    the one place OMH writes outside its own and Hermes' homes, one marked
+    one of two writes outside OMH and Hermes homes (see mobile pairing), one marked
     block in the shell rc that `omh auto-resume shell remove` takes back byte
     for byte.
   - **omher** (`apps/omher/`): not core; every widening is a numbered rule in
@@ -172,6 +183,15 @@ and evidence obvious to a reviewer reading the PR without the chat history.
     `tests/test_omher_boundary.py`; read it before touching app behavior, and
     read [`apps/omher/DESIGN.md`](apps/omher/DESIGN.md) before touching desktop
     UI tokens, themes, brand marks, or surfaces.
+  - **omh-mobile** (`apps/omh-mobile/`): not core; over the person's own SSH
+    it runs `omh mobile status` (local reads, fixed read-only host probes)
+    and `omh mobile session` (one foreground tmux session running the OMH
+    TUI, or with `--hermes` the Hermes Agent TUI). Only with the person's
+    explicit consent, `omh mobile pair --allow-interactive` can grant the phone
+    interactive account access by adding a tagged line to `~/.ssh/authorized_keys`.
+    `omh mobile unpair` removes tagged lines. The SSH command filter does
+    not isolate the interactive terminal. See the contract in
+    [docs/OMH-MOBILE.md](docs/OMH-MOBILE.md).
 - No Hermes core patching.
 - Runtime artifacts are local, deterministic, schema-versioned, and
   metadata-only by default.

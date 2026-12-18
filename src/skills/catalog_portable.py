@@ -128,6 +128,8 @@ _PORTABILITY: dict[str, str] = {
     # required_inputs: the failing task and held-out examples, what cheaper fixes scored, the data's shape, the base model; expected_outputs: a fine-tune decision, method, data plan, baseline comparison and promotion gate prepared for an operator, so no Hermes runtime is needed.
     'omh-model-finetuning': PORTABILITY_PORTABLE,
     'omh-model-compression': PORTABILITY_PORTABLE,
+    # required_inputs: the model, its license, the person's contrast prompt sets and held-out task score; expected_outputs: a steering target, damage gate and trial pick scored by the offline toolkit, so no Hermes runtime is needed.
+    'omh-heretic': PORTABILITY_PORTABLE,
     # required_inputs: platforms and build numbers, how signing is held, the shipped SDKs, the beta and its testers, observed crash figures; expected_outputs: signing, privacy, beta, rollout and hotfix plans prepared for an operator, so no Hermes runtime is needed.
     'omh-mobile-release': PORTABILITY_PORTABLE,
     # required_inputs: the control, its population, sampling guidance, materiality, observed evidence; expected_outputs: control, sample design, evidence requests, re-performance record and a criteria-derived grade prepared for an auditor, so no Hermes runtime is needed.
@@ -220,6 +222,8 @@ _PORTABILITY: dict[str, str] = {
     'omh-doctor': PORTABILITY_HERMES_ONLY,
     # expected_outputs remove/retain managed Hermes skills and reverse capability policy.
     'omh-capability-toggle': PORTABILITY_HERMES_ONLY,
+    # required_inputs: the pasted app key; expected_outputs come from `omh mobile pair --allow-interactive --json` (omh_mobile_pair/v1), a local CLI any coding agent on the computer can run.
+    'omh-mobile-pair': PORTABILITY_REQUIRES_OMH_CLI,
     # required_inputs are local coding artifacts; expected_outputs read per-unit runtime/model and observed accounting.
     'omh-running-work-board': PORTABILITY_REQUIRES_OMH_CLI,
     # expected_outputs configure native role aliases/providers or Maestro recommendations.
@@ -350,6 +354,46 @@ def portable_skill_names() -> tuple[str, ...]:
 # native campaign/TDD RPC guidance, route-capacity host injection, ecosystem
 # installation recipes, and progressive full-contracts (inlined for this target).
 PORTABLE_REFERENCE_PATHS = frozenset({
+    'accessibility-audit/references/design-study.md',
+    'accessibility-audit/references/interaction-engineering.md',
+    'ai-slop-cleaner/references/design-study.md',
+    'apple-design/references/design-study.md',
+    'apple-design/references/interaction-engineering.md',
+    'award-bar-score/references/design-study.md',
+    'codebase-uml/references/design-study.md',
+    'content-operator/references/design-study.md',
+    'curriculum-design/references/design-study.md',
+    'data-analysis/references/design-study.md',
+    'decision-prototype/references/design-study.md',
+    'decision-prototype/references/interaction-engineering.md',
+    'deliverable-package/references/design-study.md',
+    'design-orchestration/references/design-study.md',
+    'design-orchestration/references/interaction-engineering.md',
+    'design-quality-gate/references/design-study.md',
+    'design-quality-gate/references/interaction-engineering.md',
+    'frontend/references/design-study.md',
+    'frontend/references/interaction-engineering.md',
+    'frontend-refactor/references/design-study.md',
+    'frontend-refactor/references/interaction-engineering.md',
+    'geospatial-analysis/references/design-study.md',
+    'idea-to-deploy/references/design-study.md',
+    'img-summary/references/design-study.md',
+    'localization-review/references/design-study.md',
+    'loop/references/design-study.md',
+    'materials-package/references/design-study.md',
+    'media-input-operator/references/design-study.md',
+    'report-package/references/design-study.md',
+    'research/references/design-study.md',
+    'show-reel/references/design-study.md',
+    'skill-eval/references/design-study.md',
+    'source-finder/references/design-study.md',
+    'sprite-forge/references/design-study.md',
+    'ultraqa/references/design-study.md',
+    'ultraqa/references/interaction-engineering.md',
+    'verification-gate/references/design-study.md',
+    'visual-qa/references/design-study.md',
+    'visual-qa/references/interaction-engineering.md',
+    'web-research/references/design-study.md',
     'ai-job-search/references/procedure.md',
     'ai-job-search/references/profile-and-discovery.md',
     'ai-job-search/references/fit-and-drafting.md',
@@ -537,6 +581,8 @@ PORTABLE_REFERENCE_PATHS = frozenset({
 
 # Reviewed companion paths, independent of Markdown references and Hermes runtime.
 PORTABLE_SUPPORT_PATHS = frozenset({
+    'verification-gate/toolkit/README.md',
+    'verification-gate/toolkit/scripts/witness.py',
     'ai-job-search/toolkit/README.md',
     'ai-job-search/toolkit/scripts/job_state.py',
     'ai-job-search/toolkit/examples/synthetic-captures.json',
@@ -601,6 +647,9 @@ PORTABLE_SUPPORT_PATHS = frozenset({
     'commit-pr-authoring/toolkit/scripts/merge_danger_scan.py',
     'inference-serving/toolkit/README.md',
     'inference-serving/toolkit/scripts/vram_kv_calc.py',
+    'heretic/toolkit/README.md',
+    'heretic/toolkit/scripts/marker_rate.py',
+    'heretic/toolkit/scripts/pareto_pick.py',
 })
 
 

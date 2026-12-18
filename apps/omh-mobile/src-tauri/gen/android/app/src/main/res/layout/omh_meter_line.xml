@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One meter line of the list widgets ("mem   74% ■■■■■■■■"): the label and value come first, and a meter longer than
+     the widget is cut at its edge, with no "…". -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/line"
+    style="@style/OmhFetchLine"
+    android:ellipsize="none"
+    android:singleLine="true" />

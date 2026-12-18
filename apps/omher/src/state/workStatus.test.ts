@@ -2,6 +2,7 @@
 // overview's working / quiet counts.
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type AppState } from "./store";
+import { lang, setLang } from "../i18n";
 import type { BridgeEvent } from "../lib/protocol";
 import { nowView } from "../chat/parts/NowLine";
 import { doneMark, doneNow, isStalled, nextWorking, quietMinutes, sleptFor, STALL_MS, workCounts, workingBots } from "./workStatus";
@@ -249,12 +250,48 @@ describe("NowLine nowView", () => {
   it("hidden while the live activity is in view; the step when it is not", () => {
     const s = k(start(), { event: "tool.start", tool_id: "t1", name: "read_file", detail: "gateway.log" }, T0 + 2_000);
     expect(nowView(s.chats.kami, T0 + 5_000, true)).toBeNull();
-    // the activity line's words: its verb and the path in code, timed from the step's start
-    expect(nowView(s.chats.kami, T0 + 40_000, false)).toMatchObject({ kind: "live", verb: "Reading", code: "gateway.log", ms: 38_000 });
+    // the activity line's verb without its path, timed from the step's start
+    expect(nowView(s.chats.kami, T0 + 40_000, false)).toEqual({ kind: "live", verb: "Reading", ms: 38_000 });
+  });
+
+  it("shows the latest active action without arguments and drops its label when the step ends", () => {
+    let s = k(start(), { event: "tool.start", tool_id: "t1", name: "terminal", label: "Checking the build", detail: "pnpm build" }, T0 + 1_000);
+    s = k(s, { event: "tool.start", tool_id: "t2", name: "web_search", detail: "query for this project" }, T0 + 2_000);
+    expect(nowView(s.chats.kami, T0 + 3_000, false)).toEqual({ kind: "live", verb: "Searching the web", ms: 1_000 });
+    s = k(s, { event: "tool.end", tool_id: "t2", name: "web_search", ok: true }, T0 + 4_000);
+    expect(nowView(s.chats.kami, T0 + 5_000, false)).toEqual({ kind: "live", verb: "Checking the build", ms: 4_000 });
+    s = toolEnd(s, "t1", T0 + 6_000, "kami");
+    expect(nowView(s.chats.kami, T0 + 7_000, false)).toEqual({ kind: "live", verb: "Working…", ms: 7_000 });
+    s = k(s, { event: "status", text: "Retrying the model" }, T0 + 8_000);
+    expect(nowView(s.chats.kami, T0 + 9_000, false)).toMatchObject({ verb: "Retrying the model" });
+  });
+
+  it("a retry supersedes an ongoing action, a path falls back to the safe verb", () => {
+    let s = k(start(), { event: "tool.start", tool_id: "t1", name: "read_file", detail: "report" }, T0 + 100);
+    s = k(s, { event: "status", text: "Retrying the connection" }, T0 + 200);
+    expect(nowView(s.chats.kami, T0 + 300, false)).toMatchObject({ verb: "Retrying the connection" });
+    s = k(s, { event: "status", text: "Reading /private/workspace/file" }, T0 + 400);
+    expect(nowView(s.chats.kami, T0 + 500, false)).toMatchObject({ verb: "Reading" });
+  });
+
+  it("keeps a tool's original path private after a diff changes the step detail", () => {
+    let s = k(start(), { event: "tool.start", tool_id: "t1", name: "patch", detail: "/tmp/work/src/file.ts" }, T0 + 1_000);
+    s = k(s, { event: "tool.diff", tool_id: "t1", files: [{ path: "src/file.ts", added: 3, lines: [] }] }, T0 + 2_000);
+    expect(nowView(s.chats.kami, T0 + 3_000, false)).toEqual({ kind: "live", verb: "Editing", ms: 2_000 });
   });
 
   it("no step yet: the activity line's placeholder, timed from the turn's start", () => {
     expect(nowView(start().chats.kami, T0 + 3_000, false)).toMatchObject({ kind: "live", verb: "Working…", ms: 3_000 });
+  });
+
+  it("scrolled up with an interim progress note: shows the latest note's first line instead of generic Working…", () => {
+    const s = k(
+      k(start(), { event: "progress", id: "p1", text: "First interim step.", already_streamed: false }, T0 + 1_000),
+      { event: "progress", id: "p2", text: "- Re-running crop script\nThen launching dag-ulw.", already_streamed: false },
+      T0 + 2_000,
+    );
+    expect(nowView(s.chats.kami, T0 + 4_000, true)).toBeNull();
+    expect(nowView(s.chats.kami, T0 + 4_000, false)).toMatchObject({ kind: "live", verb: "Re-running crop script", ms: 4_000 });
   });
 
   it("quiet shows even with the live line in view; a running tool is never quiet", () => {
@@ -266,19 +303,68 @@ describe("NowLine nowView", () => {
   });
 
   it("an open approval: the waiting state (the activity line's static dot), never the working spinner", () => {
-    const s = k(start(), { event: "approval.request", request_id: "r1", title: "Allow?", command: "rm x", choices: ["once", "deny"] }, T0 + 1_000);
-    expect(nowView(s.chats.kami, T0 + 5_000, false)).toMatchObject({ kind: "live", waiting: true });
+    const s = k(tool(start(), "t1", T0 + 500, "kami"), { event: "approval.request", request_id: "r1", title: "Allow?", command: "rm x", choices: ["once", "deny"] }, T0 + 1_000);
+    expect(s.chats.kami.turn?.toolStatus).toBe(false);
+    expect(nowView(s.chats.kami, T0 + 5_000, false)).toMatchObject({ kind: "live", waiting: true, verb: "Waiting for approval" });
     // answered: working again
     const after = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "r1", choice: "once" } as never);
-    expect(nowView(after.chats.kami, T0 + 6_000, false)?.kind).toBe("live");
-    expect(nowView(after.chats.kami, T0 + 6_000, false)).not.toHaveProperty("waiting");
+    expect(after.chats.kami.turn?.toolStatus).toBe(true);
+    expect(nowView(after.chats.kami, T0 + 6_000, false)).toEqual({ kind: "live", verb: "Running a command", ms: 5_500 });
   });
 
-  it("Done · length for 6 s after the end, then hidden", () => {
+  it("a later status event cannot hide a question still waiting for the person", () => {
+    let s = k(start(), { event: "clarify.request", request_id: "q1", question: "Which?", choices: ["A", "B"] }, T0 + 1_000);
+    s = k(s, { event: "status", text: "Still here" }, T0 + 2_000);
+    expect(nowView(s.chats.kami, T0 + 3_000, false)).toMatchObject({ kind: "live", waiting: true, verb: "Waiting for your answer" });
+  });
+
+  it("only shows a clean finish away from the bottom, for 6 s", () => {
     const s = k(k(start(), { event: "tool.start", tool_id: "t1", name: "terminal", detail: "ls" }, T0 + 1_000), { event: "turn.end", outcome: "done" }, T0 + 252_000);
-    expect(nowView(s.chats.kami, T0 + 253_000, true)).toMatchObject({ kind: "done", text: "Done · 4m 12s" });
-    expect(nowView(s.chats.kami, T0 + 258_000, true)).toBeNull();
+    expect(nowView(s.chats.kami, T0 + 253_000, true)).toBeNull();
+    expect(nowView(s.chats.kami, T0 + 253_000, false)).toMatchObject({ kind: "done", tone: "ok", text: "Done · 4m 12s" });
+    expect(nowView(s.chats.kami, T0 + 258_000, false)).toBeNull();
     const failed = k(start(), { event: "turn.end", outcome: "error" }, T0 + 9_000);
-    expect(nowView(failed.chats.kami, T0 + 10_000, true)).toMatchObject({ kind: "done", outcome: "error", text: "Failed · 9s" });
+    expect(nowView(failed.chats.kami, T0 + 10_000, true)).toMatchObject({ kind: "done", outcome: "error", tone: "bad", text: "Failed · 9s" });
+  });
+
+  it("a normal response with failed steps reports the count even without error output or after a later success", () => {
+    let s = start();
+    for (const [i, ok] of [false, false, true].entries()) {
+      const id = `t${i}`;
+      s = tool(s, id, T0 + i * 1_000 + 100, "kami");
+      s = k(s, { event: "tool.end", tool_id: id, name: "terminal", ok, ms: 100 }, T0 + i * 1_000 + 200);
+    }
+    s = k(s, { event: "turn.end", outcome: "done" }, T0 + 4_000);
+    expect(s.chats.kami.lastDone).toMatchObject({ outcome: "done", failedSteps: 2 });
+    const before = lang();
+    try {
+      for (const [language, text] of [
+        ["en", "Response ended · 2 steps failed"],
+        ["ko", "응답 종료 · 단계 실패 2건"],
+        ["ja", "応答終了 · 2 ステップ失敗"],
+        ["zh", "回复结束 · 2 个步骤失败"],
+      ] as const) {
+        setLang(language);
+        expect(nowView(s.chats.kami, T0 + 5_000, true)).toEqual({ kind: "done", outcome: "done", tone: "warn", text });
+      }
+    } finally {
+      setLang(before);
+    }
+    expect(nowView({ ...s.chats.kami, bgWaiting: 1 }, T0 + 5_000, true)).toBeNull();
+    s = k(s, { event: "turn.start" }, T0 + 6_000);
+    s = k(s, { event: "turn.end", outcome: "done" }, T0 + 10_000);
+    expect(nowView(s.chats.kami, T0 + 11_000, false)).toMatchObject({ tone: "ok", text: "Done · 4s" });
+  });
+
+  it("response errors and stops take precedence over a failed step, even with a late tool end", () => {
+    const failed = k(tool(start(), "t1", T0 + 500, "kami"), { event: "tool.end", tool_id: "t1", name: "terminal", ok: false }, T0 + 1_000);
+    const finish = (outcome: string) => k(tool(failed, "t2", T0 + 2_000, "kami"), { event: "turn.end", outcome }, T0 + 4_000);
+    const view = (s: AppState) => nowView(s.chats.kami, T0 + 5_000, false);
+    expect(view(finish("done"))).toMatchObject({ tone: "warn", text: "Response ended · 1 step failed" });
+    expect(view(finish("error"))).toMatchObject({ tone: "bad", text: "Failed · 4s" });
+    expect(view(finish("ended"))).toMatchObject({ tone: "stopped", text: "Ended after 4s" });
+    const stopped = k(finish("interrupted"), { event: "tool.end", tool_id: "t2", name: "terminal", ok: false, ms: 2_500 }, T0 + 4_500);
+    expect(stopped.chats.kami.lastDone?.failedSteps).toBe(1);
+    expect(view(stopped)).toMatchObject({ tone: "stopped", text: "Stopped · 4s" });
   });
 });

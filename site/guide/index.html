@@ -128,7 +128,7 @@ section[id]{scroll-margin-top:40px}
 h2{margin:0 0 22px;font:500 clamp(36px,4.6vw,62px)/1.06 var(--sans);letter-spacing:-.04em;text-wrap:balance}
 h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-repeat;padding-bottom:4px}
 .body{color:var(--ink-2);font-size:19px;font-weight:300;line-height:1.65;max-width:720px;margin:0 0 36px;text-wrap:pretty}
-.body code,.g-card p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
+.body code,.g-card p code,.g-step p code,.g-mlist p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
 .rv{opacity:0;transform:translateY(26px);filter:blur(10px);transition:opacity var(--scene) var(--ease),transform var(--scene) var(--ease),filter var(--scene) var(--ease)}
 .rv.in{opacity:1;transform:none;filter:none}
 :lang(ko) .body,:lang(ko) h1,:lang(ko) h2,:lang(ko) h3,:lang(ko) p{word-break:keep-all}
@@ -190,6 +190,9 @@ h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-
 .g-step p{margin:0 0 24px;color:var(--ink-2);font-size:16.5px;font-weight:300;min-height:3.2em}
 .g-step .cmd{width:100%}
 .g-step .cmd > div{flex:1;padding:14px 16px;font-size:14px}
+.install-help{display:flex;flex-wrap:wrap;gap:8px 26px;margin:24px 0 0}
+.install-help a{color:var(--ink-2);font:500 14px/1.6 var(--sans);text-decoration:underline;text-decoration-color:var(--pink);text-underline-offset:4px;padding:4px 0}
+.install-help a:is(:hover,:focus-visible){color:var(--pink)}
 details.g-det{margin-top:28px;border:1px solid var(--line);border-radius:18px;padding:0 26px;background:rgba(17,14,24,.5)}
 details.g-det summary{cursor:pointer;list-style:none;padding:22px 0;font:500 16px var(--sans);color:var(--ink-2)}
 details.g-det summary::-webkit-details-marker{display:none}
@@ -442,6 +445,12 @@ kbd{margin:0 2px}
 .g-four .g-card{display:flex;flex-direction:column}
 .g-four .g-card .g-more{margin-top:auto;padding-top:22px}
 
+/* 08 omh-mobile: commands sit at the bottom of each step and wrap instead of scrolling */
+#mobile .g-step{display:flex;flex-direction:column}
+#mobile .g-step .cmd{margin-top:auto}
+#mobile .g-step .cmd > div{white-space:normal;-webkit-mask-image:none;mask-image:none}
+#mobile .g-step .cmd code{white-space:normal}
+
 </style>
 <!-- locale:owned:seo:begin --><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><meta property="og:locale" content="en_US"><!-- locale:owned:seo:end --><!-- locale:owned:css:begin --><link rel="stylesheet" href="/locales.css"><!-- locale:owned:css:end --><!-- locale:owned:runtime:begin --><script src="/locale-runtime.js"></script><!-- locale:owned:runtime:end --></head>
 <body class="guide-page">
@@ -463,7 +472,7 @@ kbd{margin:0 2px}
         </ul>
       </div><!-- locale:owned:picker:begin --><nav class="locale-picker" data-locale-picker aria-label="Language"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">English</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/guide/" aria-current="page">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/guide/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/guide/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/guide/">中文</a></li></ul></nav><!-- locale:owned:picker:end -->
       <a class="pill" href="https://discord.gg/SuwJxE84j" aria-label="Discord: Oh-My-Hermes Community"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
-      <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Star oh-my-hermes on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><b data-stars="5311">5.3k</b></a>
+      <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Star oh-my-hermes on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><b data-stars="6773">6.8k</b></a>
     </nav>
   </div>
 </header>
@@ -476,7 +485,8 @@ kbd{margin:0 2px}
   <a href="#fresh">05<i data-i18n="guide.toc.fresh">Always current</i></a>
   <a href="#tui">06<i data-i18n="guide.toc.tui">omh TUI</i></a>
   <a href="#omher">07<i data-i18n="guide.toc.omher">omher desktop</i></a>
-  <a href="#more">08<i data-i18n="guide.toc.more">More</i></a>
+  <a href="#mobile">08<i data-i18n="guide.toc.mobile">omh-mobile</i></a>
+  <a href="#more">09<i data-i18n="guide.toc.more">More</i></a>
 </nav>
 
 <main id="content">
@@ -514,6 +524,11 @@ kbd{margin:0 2px}
     <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.install.s2.t">Connect it to Hermes</h3><p data-i18n="guide.install.s2.d">Installs the skills and registers OMH with Hermes.</p><div class="cmd"><div><span class="p">$</span><code>omh setup</code></div><button class="copy" type="button" data-copy-text="omh setup" data-i18n="hero.copy">Copy</button></div></div>
     <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.install.s3.t">Pick your models</h3><p data-i18n="guide.install.s3.d">Opens the picker, one row per category. The arrow keys change the model and the effort.</p><div class="cmd"><div><span class="p">$</span><code>omh model</code></div><button class="copy" type="button" data-copy-text="omh model" data-i18n="hero.copy">Copy</button></div></div>
   </div>
+  <p class="install-help">
+    <a href="/faq/#first-task">What should I ask Hermes first?</a>
+    <a href="/faq/#setup-check">Why can’t Hermes see OMH?</a>
+    <a href="/faq/#model-usage">Why do I see another model?</a>
+  </p>
   <details class="g-det rv">
     <summary data-i18n="guide.install.more">Windows, or Hermes + OMH + the desktop app in one go</summary>
     <div class="g-det__body">
@@ -532,34 +547,37 @@ kbd{margin:0 2px}
     <header><code>quick</code><span data-i18n="guide.route.cat.quick">Short tasks</span></header>
     <ol class="g-chain">
       <li><b>1</b><span class="g-model"><img src="../assets/models/zhipu-color.svg" alt="" width="20" height="20"><span>GLM 5.3 Flash</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>2</b><span class="g-model"><img src="../assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6 Luna</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>3</b><span class="g-model"><img src="../assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Haiku 5.5</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>4</b><span class="g-model"><img src="../assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>2</b><span class="g-model"><img src="../assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 3.5 Flash-Lite</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>3</b><span class="g-model"><img src="../assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6 Luna</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>4</b><span class="g-model"><img src="../assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Haiku 5.5</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>5</b><span class="g-model"><img src="../assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--low">low</em></span></li>
     </ol>
   </article>
   <article class="g-cat rv">
     <header><code>deep</code><span data-i18n="guide.route.cat.deep">Strong default</span></header>
     <ol class="g-chain">
-      <li><b>1</b><span class="g-model"><img src="../assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>2</b><span class="g-model"><img src="../assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6.2 Sol</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>3</b><span class="g-model"><img src="../assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>1</b><span class="g-model"><img src="../assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Neon</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>2</b><span class="g-model"><img src="../assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Carbon</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>3</b><span class="g-model"><img src="../assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>4</b><span class="g-model"><img src="../assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6.2 Sol</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>5</b><span class="g-model"><img src="../assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--high">high</em></span></li>
     </ol>
   </article>
   <article class="g-cat rv">
     <header><code>visual-engineering</code><span data-i18n="guide.route.cat.visual">Screens and frontend</span></header>
     <ol class="g-chain">
       <li><b>1</b><span class="g-model"><img src="../assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Fable 5.2</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>2</b><span class="g-model"><img src="../assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>3</b><span class="g-model"><img src="../assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Argon</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>2</b><span class="g-model"><img src="../assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Hydrogen</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>3</b><span class="g-model"><img src="../assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
       <li><b>4</b><span class="g-model"><img src="../assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--high">high</em></span></li>
     </ol>
   </article>
 </div>
 <div class="g-fall rv" aria-label="Fallback example" data-fall>
   <span class="g-fall__lab caps"><code>deep</code></span>
-  <div class="g-fall__step g-fall__step--no"><span class="g-model"><img src="../assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.no">Provider said no</small></div>
+  <div class="g-fall__step g-fall__step--no"><span class="g-model"><img src="../assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Neon</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.no">Provider said no</small></div>
   <span class="g-fall__arrow" aria-hidden="true"></span>
-  <div class="g-fall__step g-fall__step--go"><span class="g-model"><img src="../assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6.2 Sol</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.runs">Next in line runs</small></div>
+  <div class="g-fall__step g-fall__step--go"><span class="g-model"><img src="../assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Carbon</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.runs">Next in line runs</small></div>
 </div>
 <!-- omh:guide-chains:end -->
   <p class="body rv" data-i18n="guide.route.rule" style="margin-top:30px">If a provider refuses a model, the next one in the list takes over. OMH never quietly swaps in something weaker.</p>
@@ -662,8 +680,23 @@ kbd{margin:0 2px}
   </div>
 </section>
 
+<section class="s" id="mobile" aria-labelledby="mobile-t">
+  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="mobile-t" data-i18n="guide.mobile.title">omh-mobile on your phone</h2><p class="body" data-i18n="guide.mobile.body">An Android app that links to one computer you own over SSH. It shows the computer's state and OMH's state, opens the OMH TUI in a terminal on the phone, and shows the state on home-screen widgets. It makes no model or API call.</p></div>
+  <div class="g-steps">
+    <div class="g-step rv"><span class="g-step__n">1</span><h3 data-i18n="guide.mobile.s1.t">Build and install the app</h3><p data-i18n-html="guide.mobile.s1.d">There is no store listing or prebuilt APK yet. In <code>apps/omh-mobile</code>, run <code>pnpm install</code> and this build (Android SDK, NDK and JDK 17), then install the APK with <code>adb install</code>.</p><div class="cmd"><div><span class="p">$</span><code>pnpm tauri android build <span class="nw">--debug</span> <span class="nw">--apk</span> <span class="nw">--target aarch64</span></code></div><button class="copy" type="button" data-copy-text="pnpm tauri android build --debug --apk --target aarch64" data-i18n="hero.copy">Copy</button></div></div>
+    <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.mobile.s2.t">Pair it with your computer</h3><p data-i18n="guide.mobile.s2.d">Pair only a phone you trust. The phone can run commands as your account. To allow this, copy the command with the phone’s public key from setup and run it on your computer.</p><div class="cmd"><div><span class="p">$</span><code>omh mobile pair --allow-interactive '&lt;key&gt;'</code></div></div></div>
+    <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.mobile.s3.t">Pin the host key and open</h3><p data-i18n-html="guide.mobile.s3.d">Enter the host, port and user it printed, compare the fingerprint, and pin it. The terminal attaches to the tmux session <code>omh-mobile</code>, which keeps running while the phone is away.</p><div class="cmd"><div><span class="p">$</span><code>omh mobile session</code></div></div></div>
+  </div>
+  <div class="g-mlist g-mlist--3 rv" style="margin-top:56px">
+    <div><h3 data-i18n="guide.mobile.widgets.t">Home-screen widgets</h3><p data-i18n-html="guide.mobile.widgets">18 Android widgets: status, todo, DAG runs, sessions, gauges and ASCII arts. The four gold Hermes widgets open the Hermes Agent TUI in <code>hermes-mobile</code>.</p></div>
+    <div><h3 data-i18n="guide.mobile.away.t">Away from home</h3><p data-i18n="guide.mobile.away">Bring your own route to the computer, such as Tailscale. The app opens no port and runs no relay.</p></div>
+    <div><h3 data-i18n="guide.mobile.not.t">Not yet</h3><p data-i18n="guide.mobile.not">iOS is not available yet, and the app does not reach Windows computers. The computer needs macOS or Linux, OMH, an SSH server and tmux.</p></div>
+  </div>
+  <a class="g-link rv" style="margin-top:30px" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMH-MOBILE.md#install-and-set-up"><span data-i18n="guide.mobile.docs">Install guide and troubleshooting</span> ↗</a>
+</section>
+
 <section class="s" id="more" aria-labelledby="more-t">
-  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="more-t" data-i18n="guide.more.title">More features</h2></div>
+  <div class="rv"><div class="kicker caps"><b>09</b></div><h2 id="more-t" data-i18n="guide.more.title">More features</h2></div>
   <div class="g-mlist g-mlist--3 rv">
     <div><h3 data-i18n="guide.more.maestro.t">ulw-maestro</h3><p data-i18n="guide.more.maestro">Hands a coding task to Claude Code or Codex, and lets you steer it while it runs.</p></div>
     <div><h3 data-i18n="guide.more.evidence.t">Verification status</h3><p data-i18n="guide.more.evidence">A run counts as verified only when a test, a review or CI actually passed.</p></div>

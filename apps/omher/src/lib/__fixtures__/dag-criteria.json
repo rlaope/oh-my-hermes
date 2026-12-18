@@ -1,0 +1,1806 @@
+{
+  "runs": [
+    {
+      "criteria": [
+        {
+          "attempt": 1,
+          "id": "api",
+          "node": "check",
+          "status": "met",
+          "text": "The export API returns CSV"
+        },
+        {
+          "attempt": 1,
+          "id": "docs",
+          "node": "check",
+          "status": "unmet",
+          "text": "The docs page names the API"
+        },
+        {
+          "attempt": 1,
+          "id": "perf",
+          "node": "check",
+          "status": "unobserved",
+          "text": "An export of 10k rows takes under 2 s"
+        }
+      ],
+      "criteriaCount": {
+        "met": 1,
+        "total": 3
+      },
+      "ended": 21.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/mixed",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                },
+                {
+                  "id": "docs",
+                  "status": "unmet"
+                },
+                {
+                  "id": "perf",
+                  "status": "unobserved"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "failed"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "failed",
+      "title": "mixed",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "attempt": 2,
+          "id": "api",
+          "node": "check",
+          "status": "met",
+          "text": "The export API returns CSV"
+        },
+        {
+          "attempt": 2,
+          "id": "docs",
+          "node": "check",
+          "status": "met",
+          "text": "The docs page names the API"
+        }
+      ],
+      "criteriaCount": {
+        "met": 2,
+        "total": 2
+      },
+      "ended": 41.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/rerun-met",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                },
+                {
+                  "id": "docs",
+                  "status": "unmet"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            },
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                },
+                {
+                  "id": "docs",
+                  "status": "met"
+                }
+              ],
+              "ended": 41.0,
+              "n": 2,
+              "outcome": "accepted",
+              "started": 40.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 41.0,
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "ended": 31.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 30.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 31.0,
+          "id": "fix",
+          "label": "Node fix",
+          "layer": 2,
+          "repairOf": "check",
+          "role": "build",
+          "route": "quick",
+          "started": 30.0,
+          "state": "done"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "done",
+      "title": "rerun-met",
+      "updated": 25.0
+    },
+    {
+      "criteria": [
+        {
+          "id": "api",
+          "status": "unchecked",
+          "text": "The export API returns CSV"
+        },
+        {
+          "id": "docs",
+          "status": "unchecked",
+          "text": "The docs page names the API"
+        }
+      ],
+      "criteriaCount": {
+        "met": 0,
+        "total": 2
+      },
+      "ended": 41.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/rerun-unread",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                },
+                {
+                  "id": "docs",
+                  "status": "met"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            },
+            {
+              "ended": 41.0,
+              "n": 2,
+              "outcome": "accepted",
+              "started": 40.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 41.0,
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "ended": 31.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 30.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 31.0,
+          "id": "fix",
+          "label": "Node fix",
+          "layer": 2,
+          "repairOf": "check",
+          "role": "build",
+          "route": "quick",
+          "started": 30.0,
+          "state": "done"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "done",
+      "title": "rerun-unread",
+      "updated": 25.0
+    },
+    {
+      "criteria": [
+        {
+          "id": "api",
+          "status": "unchecked",
+          "text": "The export API returns CSV"
+        },
+        {
+          "id": "docs",
+          "status": "unchecked",
+          "text": "The docs page names the API"
+        }
+      ],
+      "criteriaCount": {
+        "met": 0,
+        "total": 2
+      },
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/superseded",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "failed"
+        },
+        {
+          "attempts": [],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "state": "waiting"
+        },
+        {
+          "attempts": [
+            {
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 21.0,
+          "id": "fix",
+          "label": "Node fix",
+          "layer": 1,
+          "repairOf": "build",
+          "role": "build",
+          "route": "quick",
+          "started": 20.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                },
+                {
+                  "id": "docs",
+                  "status": "met"
+                }
+              ],
+              "ended": 31.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 30.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "fix"
+          ],
+          "ended": 31.0,
+          "id": "reverify",
+          "label": "Node reverify",
+          "layer": 2,
+          "repairOf": "build",
+          "role": "verify",
+          "route": "quick",
+          "started": 30.0,
+          "state": "failed"
+        },
+        {
+          "attempts": [
+            {
+              "ended": 41.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 40.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 41.0,
+          "id": "fix2",
+          "label": "Node fix2",
+          "layer": 1,
+          "repairOf": "build",
+          "role": "build",
+          "route": "quick",
+          "started": 40.0,
+          "state": "done"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "running",
+      "title": "superseded",
+      "updated": 35.0
+    },
+    {
+      "criteria": [
+        {
+          "attempt": 1,
+          "id": "api",
+          "node": "check-a",
+          "status": "met",
+          "text": "The export API returns CSV"
+        },
+        {
+          "attempt": 1,
+          "id": "docs",
+          "node": "check-a",
+          "status": "unobserved",
+          "text": "The docs page names the API"
+        }
+      ],
+      "criteriaCount": {
+        "met": 1,
+        "total": 2
+      },
+      "ended": 41.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/newest-check",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                },
+                {
+                  "id": "docs",
+                  "status": "unobserved"
+                }
+              ],
+              "ended": 41.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 41.0,
+          "id": "check-a",
+          "label": "Node check-a",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "failed"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "unmet"
+                },
+                {
+                  "id": "docs",
+                  "status": "unmet"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "check-b",
+          "label": "Node check-b",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "failed"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "failed",
+      "title": "newest-check",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "attempt": 1,
+          "id": "api",
+          "node": "check-b",
+          "status": "unmet",
+          "text": "The export API returns CSV"
+        },
+        {
+          "attempt": 1,
+          "id": "docs",
+          "node": "check-b",
+          "status": "met",
+          "text": "The docs page names the API"
+        }
+      ],
+      "criteriaCount": {
+        "met": 1,
+        "total": 2
+      },
+      "ended": 21.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/same-time",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                },
+                {
+                  "id": "docs",
+                  "status": "unmet"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "check-a",
+          "label": "Node check-a",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "failed"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "unmet"
+                },
+                {
+                  "id": "docs",
+                  "status": "met"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "check-b",
+          "label": "Node check-b",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "failed"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "failed",
+      "title": "same-time",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "id": "api",
+          "status": "unchecked",
+          "text": "The export API returns CSV"
+        },
+        {
+          "id": "docs",
+          "status": "unchecked",
+          "text": "The docs page names the API"
+        }
+      ],
+      "criteriaCount": {
+        "met": 0,
+        "total": 2
+      },
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/not-run",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "n": 1,
+              "outcome": "open",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "running"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "running",
+      "title": "not-run",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "attempt": 1,
+          "id": "api",
+          "node": "check",
+          "status": "met",
+          "text": "The export API returns CSV"
+        },
+        {
+          "attempt": 1,
+          "id": "docs",
+          "node": "check",
+          "status": "met",
+          "text": "The docs page names the API"
+        },
+        {
+          "id": "perf",
+          "status": "unchecked",
+          "text": "An export of 10k rows takes under 2 s"
+        }
+      ],
+      "criteriaCount": {
+        "met": 2,
+        "total": 3
+      },
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/extended",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                },
+                {
+                  "id": "docs",
+                  "status": "met"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "done"
+        },
+        {
+          "attempts": [],
+          "category": "quick",
+          "deps": [],
+          "id": "tune",
+          "label": "Node tune",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "state": "waiting"
+        },
+        {
+          "attempts": [],
+          "category": "quick",
+          "deps": [
+            "tune"
+          ],
+          "id": "recheck",
+          "label": "Node recheck",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "state": "waiting"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "running",
+      "title": "extended",
+      "updated": 30.0
+    },
+    {
+      "criteria": [
+        {
+          "attempt": 1,
+          "id": "api",
+          "node": "verify-export",
+          "status": "met",
+          "text": "The export API returns CSV"
+        },
+        {
+          "attempt": 1,
+          "id": "docs",
+          "node": "verify-export",
+          "status": "unmet",
+          "text": "The docs page names the API"
+        }
+      ],
+      "criteriaCount": {
+        "met": 1,
+        "total": 2
+      },
+      "ended": 41.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/before-roles",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                },
+                {
+                  "id": "docs",
+                  "status": "unmet"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "verify-export",
+          "label": "Node verify-export",
+          "layer": 1,
+          "route": "quick",
+          "started": 20.0,
+          "state": "failed"
+        },
+        {
+          "attempts": [
+            {
+              "ended": 41.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 41.0,
+          "id": "baseline-audit",
+          "label": "Node baseline-audit",
+          "layer": 1,
+          "route": "quick",
+          "started": 20.0,
+          "state": "failed"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "failed",
+      "title": "before-roles",
+      "updated": 1.0
+    },
+    {
+      "ended": 21.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/no-criteria",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "done"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "done",
+      "title": "no-criteria",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "attempt": 1,
+          "id": "api",
+          "node": "check",
+          "status": "unobserved",
+          "text": "The export API returns CSV"
+        }
+      ],
+      "criteriaCount": {
+        "met": 0,
+        "total": 1
+      },
+      "ended": 21.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/checked-failed",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "failed"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "failed",
+      "title": "checked-failed",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "attempt": 1,
+          "id": "api",
+          "node": "check",
+          "status": "unobserved",
+          "text": "The export API returns CSV"
+        }
+      ],
+      "criteriaCount": {
+        "met": 0,
+        "total": 1
+      },
+      "ended": 21.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/checked-blocked",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "blocked",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "blocked"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "failed",
+      "title": "checked-blocked",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "attempt": 1,
+          "id": "api",
+          "node": "check",
+          "status": "met",
+          "text": "The export API returns CSV"
+        }
+      ],
+      "criteriaCount": {
+        "met": 1,
+        "total": 1
+      },
+      "ended": 21.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/checked-accepted",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "done"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "done",
+      "title": "checked-accepted",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "attempt": 1,
+          "id": "api",
+          "node": "check",
+          "status": "unobserved",
+          "text": "The export API returns CSV"
+        }
+      ],
+      "criteriaCount": {
+        "met": 0,
+        "total": 1
+      },
+      "ended": 21.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/checked-legacy",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "done"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "done",
+      "title": "checked-legacy",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "id": "api",
+          "status": "unobserved",
+          "text": "The export API returns CSV"
+        }
+      ],
+      "criteriaCount": {
+        "met": 0,
+        "total": 1
+      },
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/checked-docker",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "state": "waiting"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "running",
+      "title": "checked-docker",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "id": "api",
+          "status": "unobserved",
+          "text": "The export API returns CSV"
+        }
+      ],
+      "criteriaCount": {
+        "met": 0,
+        "total": 1
+      },
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/checked-ssh",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "state": "waiting"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "running",
+      "title": "checked-ssh",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "attempt": 1,
+          "id": "api",
+          "node": "check",
+          "status": "unobserved",
+          "text": "The export API returns CSV"
+        },
+        {
+          "attempt": 1,
+          "id": "docs",
+          "node": "check",
+          "status": "unmet",
+          "text": "The docs page names the API"
+        }
+      ],
+      "criteriaCount": {
+        "met": 0,
+        "total": 2
+      },
+      "ended": 21.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/remote-read",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                },
+                {
+                  "id": "docs",
+                  "status": "unmet"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "failed"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "failed",
+      "title": "remote-read",
+      "updated": 1.0
+    },
+    {
+      "criteria": [
+        {
+          "attempt": 1,
+          "id": "api",
+          "node": "check",
+          "status": "unobserved",
+          "text": "The export API returns CSV"
+        }
+      ],
+      "criteriaCount": {
+        "met": 0,
+        "total": 1
+      },
+      "ended": 31.0,
+      "goal": "Ship the export API with docs",
+      "id": "dag:20261020_140200_parent/newer-failed",
+      "kind": "dag",
+      "nodes": [
+        {
+          "attempts": [
+            {
+              "ended": 11.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 10.0
+            }
+          ],
+          "category": "quick",
+          "deps": [],
+          "ended": 11.0,
+          "id": "build",
+          "label": "Node build",
+          "layer": 0,
+          "role": "build",
+          "route": "quick",
+          "started": 10.0,
+          "state": "done"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                }
+              ],
+              "ended": 31.0,
+              "n": 1,
+              "outcome": "failed",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 31.0,
+          "id": "check",
+          "label": "Node check",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "failed"
+        },
+        {
+          "attempts": [
+            {
+              "criteria": [
+                {
+                  "id": "api",
+                  "status": "met"
+                }
+              ],
+              "ended": 21.0,
+              "n": 1,
+              "outcome": "accepted",
+              "started": 20.0
+            }
+          ],
+          "category": "quick",
+          "deps": [
+            "build"
+          ],
+          "ended": 21.0,
+          "id": "earlier",
+          "label": "Node earlier",
+          "layer": 1,
+          "role": "verify",
+          "route": "quick",
+          "started": 20.0,
+          "state": "done"
+        }
+      ],
+      "owner": {
+        "id": "kami",
+        "type": "bot"
+      },
+      "started": 1.0,
+      "state": "failed",
+      "title": "newer-failed",
+      "updated": 1.0
+    }
+  ],
+  "words": {
+    "before-roles": {
+      "count": "1/2 criteria met",
+      "criteria": {
+        "api": "met",
+        "docs": "unmet"
+      }
+    },
+    "checked-accepted": {
+      "count": "1/1 criteria met",
+      "criteria": {
+        "api": "met"
+      }
+    },
+    "checked-blocked": {
+      "count": "0/1 criteria met",
+      "criteria": {
+        "api": "unobserved"
+      }
+    },
+    "checked-docker": {
+      "count": "0/1 criteria met",
+      "criteria": {
+        "api": "unobserved"
+      }
+    },
+    "checked-failed": {
+      "count": "0/1 criteria met",
+      "criteria": {
+        "api": "unobserved"
+      }
+    },
+    "checked-legacy": {
+      "count": "0/1 criteria met",
+      "criteria": {
+        "api": "unobserved"
+      }
+    },
+    "checked-ssh": {
+      "count": "0/1 criteria met",
+      "criteria": {
+        "api": "unobserved"
+      }
+    },
+    "extended": {
+      "count": "2/3 criteria met",
+      "criteria": {
+        "api": "met",
+        "docs": "met",
+        "perf": "unchecked"
+      }
+    },
+    "mixed": {
+      "count": "1/3 criteria met",
+      "criteria": {
+        "api": "met",
+        "docs": "unmet",
+        "perf": "unobserved"
+      }
+    },
+    "newer-failed": {
+      "count": "0/1 criteria met",
+      "criteria": {
+        "api": "unobserved"
+      }
+    },
+    "newest-check": {
+      "count": "1/2 criteria met",
+      "criteria": {
+        "api": "met",
+        "docs": "unobserved"
+      }
+    },
+    "no-criteria": null,
+    "not-run": {
+      "count": "0/2 criteria met",
+      "criteria": {
+        "api": "unchecked",
+        "docs": "unchecked"
+      }
+    },
+    "remote-read": {
+      "count": "0/2 criteria met",
+      "criteria": {
+        "api": "unobserved",
+        "docs": "unmet"
+      }
+    },
+    "rerun-met": {
+      "count": "2/2 criteria met",
+      "criteria": {
+        "api": "met",
+        "docs": "met"
+      }
+    },
+    "rerun-unread": {
+      "count": "0/2 criteria met",
+      "criteria": {
+        "api": "unchecked",
+        "docs": "unchecked"
+      }
+    },
+    "same-time": {
+      "count": "1/2 criteria met",
+      "criteria": {
+        "api": "unmet",
+        "docs": "met"
+      }
+    },
+    "superseded": {
+      "count": "0/2 criteria met",
+      "criteria": {
+        "api": "unchecked",
+        "docs": "unchecked"
+      }
+    }
+  }
+}

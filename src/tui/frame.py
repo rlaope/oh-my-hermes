@@ -117,6 +117,7 @@ def build_frame(
     slot_limit: int = 0,
     diagnostics: Sequence[tuple[int, int]] = (),
     rule_label: str = "",
+    below_caret: tuple[int, int] | None = None,
 ) -> Frame:
     """The region for one repaint; `min_height` rows at least, pad rows under the live block making up the rest.
 
@@ -230,8 +231,11 @@ def build_frame(
         below=below,
         agents=agents,
     )
-    if composer is not None and not composer_blank:
-        cursor: tuple[int, int] | None = (caret_row(budget, caret_line), caret_col)
+    if below_caret is not None and 0 <= below_caret[0] < budget.below:
+        below_top = budget.composer_top + budget.composer + budget.bottom_rule
+        cursor: tuple[int, int] | None = (below_top + below_caret[0], min(max(below_caret[1], 0), max(cols - 1, 0)))
+    elif composer is not None and not composer_blank:
+        cursor = (caret_row(budget, caret_line), caret_col)
     elif slot_caret is not None and 0 <= slot_caret[0] < budget.slot:
         cursor = (budget.slot_top + slot_caret[0], slot_caret[1])
     else:

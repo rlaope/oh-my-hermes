@@ -77,15 +77,18 @@ class SceneCraftTests(unittest.TestCase):
         self.assertIn("## The first frame is the product", content)
         self.assertIn("Boot on the view the scene's own words promise", content)
         self.assertIn("a count the HUD prints matches what the scene draws", content)
-        self.assertIn("The hero subject is framed whole at the default camera", content)
+        self.assertIn("check the silhouette", content)
+        self.assertIn("intentional crop", content)
+        self.assertIn("transition in playback", content)
 
-    def test_light_comes_before_geometry(self) -> None:
+    def test_lighting_techniques_are_scoped_to_naturalistic_scenes(self) -> None:
         content = _reference()
-        self.assertIn("More geometry does not fix a flat frame; light does", content)
+        self.assertIn("For a naturalistic scene", content)
+        self.assertIn("For unlit graphics", content)
         for clause in (
             "One key light with a colour temperature chosen for the time of day",
             "hemisphere-style light",
-            "Tone mapping set explicitly",
+            "compare tone mapping",
             "Shadows from the key light",
             "fog or depth haze coloured from the sky gradient",
             "need value separation",
@@ -96,7 +99,7 @@ class SceneCraftTests(unittest.TestCase):
     def test_small_things_read_as_what_they_are(self) -> None:
         content = _reference()
         self.assertIn("A single dark cube reads as floating debris, even when the code calls it a bird", content)
-        self.assertIn("Pure black or unlit instances are a defect until the code shows they were intended", content)
+        self.assertIn("separation from the background throughout the motion", content)
         self.assertIn("Advertised quantities are visible quantities", content)
 
     def test_the_capture_matrix_and_the_evidence_boundary(self) -> None:

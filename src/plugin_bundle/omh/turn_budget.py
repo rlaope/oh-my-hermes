@@ -170,7 +170,10 @@ ROLE_CONTEXT_CHAR_LIMIT = 2600
 # 140 characters ending in ?, the recommended choice first): 407 -> 460
 # (+53), on the same console first turn. Its re-ask variant grows 255 -> 287
 # (+32), still under `all_surfaces`. Re-derived from the producer.
-PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 6030
+# 6030 -> 6001 (2026-12-09): `skill_candidate_line` tightened wording (-29) to
+# scope loading to work the user asked to do and skip simple/settled follow-ups.
+# Re-derived from the producer.
+PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 6001
 # The same scenario set on the fallback: a session the awareness section did
 # not render for (a restart resume, a legacy id-rotating compaction, a refused
 # section, an older host) still gets the primer in the fenced context, so its
@@ -210,7 +213,9 @@ PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 6030
 # limit above does not move. Re-derived from the producer.
 # 7646 -> 7699 (2026-11-30): the same ask-shape rule in the console choices
 # line (+53). Re-derived from the producer.
-PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 7699
+# 7699 -> 7674 (2026-12-09): tightened `skill_candidate_line` (-29) plus primer
+# scope clause (+4) on `all_surfaces_without_section`. Re-derived from producer.
+PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 7674
 
 SLOT_LIMITS: dict[str, int] = {
     "primer": AWARENESS_PRIMER_CONTEXT_CHAR_LIMIT,

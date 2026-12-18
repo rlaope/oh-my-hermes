@@ -62,3 +62,22 @@ export function mouthAt(env: Envelope, time: number): Mouth {
   const ih = clamp01((z - 0.11) / 0.09);
   return { aa: open * (1 - 0.6 * oh - 0.6 * ih), ih: open * ih * 0.7, oh: open * oh * 0.8 };
 }
+
+/** Real-time mouth shape from a live Web Audio AnalyserNode (speak-stream PCM or GPT-Live WebRTC remote audio). */
+export function mouthFromSamples(samples: Float32Array): Mouth {
+  if (!samples.length) return { aa: 0, ih: 0, oh: 0 };
+  let sum = 0;
+  let cross = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    const v = samples[i];
+    sum += v * v;
+    if (i > 0 && v >= 0 !== samples[i - 1] >= 0) cross += 1;
+  }
+  const rmsVal = Math.sqrt(sum / samples.length);
+  const open = clamp01((rmsVal - 0.015) / 0.14) ** 0.75;
+  if (open <= 0.01) return { aa: 0, ih: 0, oh: 0 };
+  const z = cross / samples.length;
+  const oh = clamp01((0.045 - z) / 0.03);
+  const ih = clamp01((z - 0.11) / 0.09);
+  return { aa: open * (1 - 0.6 * oh - 0.6 * ih), ih: open * ih * 0.7, oh: open * oh * 0.8 };
+}

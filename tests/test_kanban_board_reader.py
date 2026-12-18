@@ -823,5 +823,198 @@ class WholeBoardQuery(unittest.TestCase):
         self.assertEqual(len(reader._query_tasks(self.db, now=NOW)), 1)
 
 
+class VerificationReceiptProjection(unittest.TestCase):
+    """ORP-1 / ORP-4: read-only projection of host ``verification_receipt`` events."""
+
+    _COMMIT_SHA = "0123456789abcdef0123456789abcdef01234567"
+    _STALE_SHA = "1111111111111111111111111111111111111111"
+    _DIGEST = "a" * 64
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.db = self.home / "kanban.db"
+
+    @classmethod
+    def _receipt(
+        cls,
+        *,
+        run_id: int = 42,
+        commit_sha: str | None = None,
+        snapshot_mode: str = "detached_commit",
+        dirty: bool = False,
+        ok: bool = True,
+        status: str = "passed",
+        exit_code: int = 0,
+        verified_at: str = "2026-12-10T12:00:00Z",
+    ) -> dict:
+        return {
+            "schema_version": "kanban_verification_receipt/v1",
+            "task_id": "t_1a2b3c4d",
+            "run_id": run_id,
+            "commit_sha": commit_sha or cls._COMMIT_SHA,
+            "snapshot_mode": snapshot_mode,
+            "dirty": dirty,
+            "checks_digest": cls._DIGEST,
+            "checks": [
+                {
+                    "check_id": "unit_tests",
+                    "tier": "unit",
+                    "exit_code": exit_code,
+                    "duration_ms": 1240,
+                    "status": status,
+                    "artifact_refs": [] if ok else ["attachments/t_1a2b3c4d/run_42_unit_tests.log"],
+                }
+            ],
+            "ok": ok,
+            "verified_at": verified_at,
+        }
+
+    def _seed_task(self, *, event_payload: dict | str | None = None, run_metadata: dict | None = None) -> None:
+        if self.db.exists():
+            self.db.unlink()
+        runs: list[dict] = [
+            {"id": 42, "task_id": "t_1a2b3c4d", "status": "completed", "started_at": NOW - 20, "outcome": "completed"}
+        ]
+        if run_metadata is not None:
+            runs[0]["metadata"] = json.dumps(run_metadata)
+        build_board(
+            self.db,
+            [task("t_1a2b3c4d", "review", created_at=NOW - 30, started_at=NOW - 20)],
+            runs=runs,
+        )
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS task_events "
+                "(id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, run_id INTEGER, "
+                "kind TEXT NOT NULL, payload TEXT, created_at REAL)"
+            )
+            if event_payload is not None:
+                raw = event_payload if isinstance(event_payload, str) else json.dumps(event_payload)
+                connection.execute(
+                    "INSERT INTO task_events (task_id, run_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+                    ("t_1a2b3c4d", 42, "verification_receipt", raw, NOW - 10),
+                )
+
+    def test_valid_pass_projects_verified_and_zero_sidecars(self) -> None:
+        self._seed_task(event_payload=self._receipt())
+        lanes = reader.read_kanban_lanes(self.home, now=NOW)
+        self.assertEqual(len(lanes["rows"]), 1)
+        row = lanes["rows"][0]
+        self.assertEqual(row["verification_status"], "verified")
+        self.assertEqual(row["verified_commit_sha"], self._COMMIT_SHA)
+        # Readonly guarantee: zero -wal/-shm/-journal sidecars created.
+        for suffix in ("-wal", "-shm", "-journal"):
+            self.assertFalse(Path(f"{self.db}{suffix}").exists(), suffix)
+
+    def test_check_fail_and_dirty_rejected_project_failed(self) -> None:
+        for fixture in (
+            self._receipt(ok=False, status="failed", exit_code=1),
+            self._receipt(snapshot_mode="clean_worktree", dirty=True, ok=False),
+        ):
+            with self.subTest(fixture=fixture):
+                self._seed_task(event_payload=fixture)
+                row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
+                self.assertEqual(row["verification_status"], "failed")
+                self.assertEqual(row["verified_commit_sha"], "")
+
+    def test_stale_run_id_and_invalid_verified_at_project_unverified(self) -> None:
+        for fixture in (
+            self._receipt(run_id=41),
+            self._receipt(verified_at="2026-12-10T24:00:00Z"),
+            "not valid json {",
+        ):
+            with self.subTest(fixture=fixture):
+                self._seed_task(event_payload=fixture)
+                row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
+                self.assertEqual(row["verification_status"], "unverified")
+                self.assertEqual(row["verified_commit_sha"], "")
+
+    def test_spoofed_metadata_only_projects_none(self) -> None:
+        self._seed_task(event_payload=None, run_metadata={"verification_receipt": self._receipt()})
+        row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
+        self.assertEqual(row["verification_status"], "none")
+        self.assertEqual(row["verified_commit_sha"], "")
+
+    def test_stale_commit_sha_against_run_head_sha_projects_unverified(self) -> None:
+        stale_sha = "1111111111111111111111111111111111111111"
+        self._seed_task(
+            event_payload=self._receipt(commit_sha=stale_sha),
+            run_metadata={"head_sha": self._COMMIT_SHA},
+        )
+        row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
+        self.assertEqual(row["verification_status"], "unverified")
+        self.assertEqual(row["verified_commit_sha"], "")
+
+    def test_contradictory_ok_true_receipt_projects_unverified(self) -> None:
+        for fixture in (
+            self._receipt(ok=True, status="failed", exit_code=1),
+            self._receipt(ok=True, status="passed", exit_code=1),
+            self._receipt(ok=True, status="failed", exit_code=0),
+        ):
+            with self.subTest(fixture=fixture):
+                self._seed_task(event_payload=fixture)
+                row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
+                self.assertEqual(row["verification_status"], "unverified")
+                self.assertEqual(row["verified_commit_sha"], "")
+
+    def test_manual_review_approval_prefers_latest_head_sha_over_review_requested_head_sha(self) -> None:
+        v1_sha = "1111111111111111111111111111111111111111"
+        v2_sha = self._COMMIT_SHA
+        self._seed_task(event_payload=None, run_metadata={"head_sha": v1_sha, "commit_sha": v1_sha})
+        connection = sqlite3.connect(self.db)
+        try:
+            with connection:
+                connection.execute(
+                    "INSERT INTO task_events (task_id, run_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+                    ("t_1a2b3c4d", 42, "review_requested", json.dumps({"implementer": "dev"}), NOW - 20),
+                )
+                connection.execute(
+                    "INSERT INTO task_events (task_id, run_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+                    ("t_1a2b3c4d", 42, "verification_receipt", json.dumps(self._receipt(commit_sha=v2_sha)), NOW - 10),
+                )
+                connection.execute(
+                    "INSERT INTO task_runs (id, task_id, profile, status, outcome, started_at, ended_at, metadata) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        43,
+                        "t_1a2b3c4d",
+                        "reviewer",
+                        "completed",
+                        "completed",
+                        NOW - 5,
+                        NOW - 5,
+                        json.dumps(
+                            {
+                                "head_sha": v2_sha,
+                                "commit_sha": v2_sha,
+                                "source_status": "review",
+                                "approval": "manual",
+                            }
+                        ),
+                    ),
+                )
+        finally:
+            connection.close()
+        row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
+        self.assertEqual(row["verification_status"], "verified")
+        self.assertEqual(row["verified_commit_sha"], v2_sha)
+
+        # If the receipt is stale at v1 while the final approval run recorded v2, fail closed.
+        connection = sqlite3.connect(self.db)
+        try:
+            with connection:
+                connection.execute(
+                    "UPDATE task_events SET payload = ? WHERE task_id = ? AND kind = 'verification_receipt'",
+                    (json.dumps(self._receipt(commit_sha=v1_sha)), "t_1a2b3c4d"),
+                )
+        finally:
+            connection.close()
+        stale_row = reader.read_kanban_lanes(self.home, now=NOW)["rows"][0]
+        self.assertEqual(stale_row["verification_status"], "unverified")
+        self.assertEqual(stale_row["verified_commit_sha"], "")
+
+
 if __name__ == "__main__":
     unittest.main()

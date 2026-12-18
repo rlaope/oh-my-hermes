@@ -17,6 +17,7 @@
 //    and the Hand card closed with Escape, Cancel or Open thread, give the keyboard back to the row's or cell's face;
 //    a press outside the card leaves it where that press put it.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { dragRowOnto } from "./split-drag-helpers";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -164,6 +165,7 @@ test("a Worktrees row hands its worktree to the bot picked on the card", async (
   await open(page, "/home/you/code/web-app");
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-worktrees").click();
   const trees = page.getByTestId("panel-tree");
   await expect(trees).toHaveCount(2);
@@ -196,6 +198,7 @@ test("a Worktrees row hands its worktree to the bot picked on the card", async (
 async function openWorktrees(page: Page) {
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-worktrees").click();
 }
 
@@ -245,6 +248,7 @@ test("no Hand on a Worktrees row of a bot over SSH", async ({ page }) => {
   await page.getByTestId("bot-mac-mini:mini").click();
   // a bot with no other places opens its panel from its name in the header
   await page.getByTestId("places").or(page.getByTestId("who")).first().click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-worktrees").click();
   const row = page.getByTestId("panel-tree");
   await expect(row).toHaveCount(1);

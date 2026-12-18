@@ -69,6 +69,8 @@ class FastDispatchTableTests(unittest.TestCase):
     def test_the_same_argv_parses_to_the_same_namespace(self) -> None:
         cases = [
             ["hud", "--limit", "5", "--preset", "full"],
+            ["--pretty", "hud", "--json"],
+            ["--pretty", "chat", "route-hint", "review this PR", "--json"],
             ["runtime", "status"],
             ["memory", "status"],
             ["hud", "--json"],
@@ -83,14 +85,33 @@ class FastDispatchTableTests(unittest.TestCase):
                 fast = vars(build_fast_parser(registrar_for(argv)).parse_args(argv))
                 self.assertEqual(fast, full)
 
-    def test_only_a_leading_exact_subcommand_takes_the_fast_path(self) -> None:
-        for argv in ([], ["--help"], ["--version"], ["--pretty", "hud"], ["hu"], ["status"], ["nope"]):
+    def test_only_an_exact_subcommand_with_an_unambiguous_prefix_takes_the_fast_path(self) -> None:
+        for argv in ([], ["--help"], ["--version"], ["--pretty"], ["--pre", "hud"], ["--pretty", "--help"],
+                     ["--pretty", "hu"], ["--omh-home", "hud"], ["hu"], ["status"], ["nope"]):
             with self.subTest(argv=argv):
                 self.assertIsNone(registrar_for(argv))
         self.assertIsNotNone(registrar_for(["hud"]))
+        self.assertIs(registrar_for(["--pretty", "hud"]), registrar_for(["hud"]))
 
 
 class FastDispatchImportTests(unittest.TestCase):
+    def test_standalone_help_version_and_noninteractive_launch_avoid_installer_and_registry(self) -> None:
+        probe = """
+import contextlib, io, sys
+from omh.cli import main
+for argv in ([], ["-h"], ["--help"], ["help"], ["--version"], ["-V"]):
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        code = main(argv)
+    if code or not output.getvalue():
+        raise SystemExit(f"empty or failed response to {argv}")
+    for name in ("omh.commands.main", "omh.install.installer", "omh.commands.common"):
+        if name in sys.modules:
+            raise SystemExit(f"{argv} loaded {name}")
+"""
+        done = subprocess.run([sys.executable, "-P", "-c", probe], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_a_subcommand_does_not_import_the_full_command_tree(self) -> None:
         probe = (
             "import sys, contextlib, io\nfrom omh.cli import main\nbuf = io.StringIO()\n"
@@ -109,7 +130,8 @@ class FastDispatchImportTests(unittest.TestCase):
         full = "import sys; from omh.commands.main import main; sys.exit(main(sys.argv[1:]))"
         fast = "import sys; from omh.cli import main; sys.exit(main(sys.argv[1:]))"
         env = {**os.environ, "COLUMNS": "100", "NO_COLOR": "1"}
-        for argv in (["hud", "--help"], ["runtime", "--help"], ["runtime", "nope"], ["hud", "--limit", "x"]):
+        for argv in (["--help"], ["--version"], ["--pretty", "hud", "--help"], ["--pretty", "hud", "--limit", "x"],
+                     ["hud", "--help"], ["runtime", "--help"], ["runtime", "nope"], ["hud", "--limit", "x"]):
             with self.subTest(argv=argv):
                 a = subprocess.run([sys.executable, "-c", full, *argv], capture_output=True, text=True, timeout=120, env=env)
                 b = subprocess.run([sys.executable, "-c", fast, *argv], capture_output=True, text=True, timeout=120, env=env)

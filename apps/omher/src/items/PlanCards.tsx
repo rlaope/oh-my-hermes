@@ -1,17 +1,19 @@
 // The bot's dag-ulw plans as cards in Tasks › Items › This bot (K3), in a group of their own after the Kanban groups.
-// A card shows the plan's goal (its name when it has none), its state and \"3/5 done\", with a `plan` tag where the
-// Kanban rows carry `board`. Its title opens the existing Plans tab on that run (no second run page); the chevron
-// opens Done means (the run's criteria, read with `runs.get` only then) and its links (the nodes' pull requests, with
-// GitHub's state from `runs.prs`). Reads only.
+// A card shows the plan's goal (its name when it has none), its state and \"3/5 done\", then \"2/3 criteria met\" for
+// a run with goal criteria, with a `plan` tag where the Kanban rows carry `board`. Its title opens the existing Plans
+// tab on that run (no second run page); the chevron opens Done means (the run's criteria, read with `runs.get` only
+// then, each with its status from OMH's criteria view) and its links (the nodes' pull requests, with GitHub's state
+// from `runs.prs`). Reads only.
 import { useEffect, useState } from "react";
 import type { Bot } from "../lib/protocol";
-import type { AgentRun, NodePr } from "../lib/runs";
+import { criterionStatus, type AgentRun, type AgentRunSummary, type NodePr, type RunCriterion } from "../lib/runs";
 import { getStore } from "../state/store";
 import { t } from "../i18n";
 import { ChevronDown, PrIcon, Spinner } from "../ui";
 import { refreshRuns, useBotRuns } from "../runs/live";
 import { openPr, prLink, prState, prText } from "../runs/pr";
-import { planCard, planDetail, planRuns, type PlanCard } from "./plans";
+import { CriteriaNote, CriterionLine } from "../runs/criteria";
+import { planCard, planCriteria, planDetail, planRuns } from "./plans";
 
 /** Where a card comes from: Hermes' Kanban board, or an OMH plan (a dag-ulw run). */
 export function SourceTag({ kind }: { kind: "board" | "plan" }) {
@@ -35,13 +37,14 @@ export function PlanCards({ bot }: { bot: Bot }) {
         {t("kv.g.plans")} <span>{plans.length}</span>
       </div>
       {plans.map((r) => (
-        <PlanRow key={r.id} bot={bot} card={planCard(r)} />
+        <PlanRow key={`${bot.name}:${r.id}`} bot={bot} summary={r} />
       ))}
     </section>
   );
 }
 
-function PlanRow({ bot, card }: { bot: Bot; card: PlanCard }) {
+function PlanRow({ bot, summary }: { bot: Bot; summary: AgentRunSummary }) {
+  const card = planCard(summary);
   const [open, setOpen] = useState(false);
   const go = async () => {
     const a = getStore().actions;
@@ -62,32 +65,64 @@ function PlanRow({ bot, card }: { bot: Bot; card: PlanCard }) {
             <span data-testid="items-plan-state">{t(card.stateKey)}</span>
             {" · "}
             <span data-testid="items-plan-count">{t("kv.planCount", { done: card.done, total: card.total })}</span>
+            {card.criteriaCount && (
+              <>
+                {" · "}
+                <span data-testid="items-plan-criteria-count">{t("crit.count", card.criteriaCount)}</span>
+              </>
+            )}
           </span>
         </button>
+        {card.origin && (
+          <span className="it-origin" data-testid="items-plan-origin" data-kind={card.origin.kind} title={t("origin.tip", { where: t(card.origin.key) })}>
+            {t(card.origin.key)}
+          </span>
+        )}
         <SourceTag kind="plan" />
         <button type="button" className="it-plan-more" aria-expanded={open} aria-label={t("kv.planMore")} title={t("kv.planMore")} onClick={() => setOpen((v) => !v)} data-testid="items-plan-more">
           <ChevronDown size={10} />
         </button>
       </div>
-      {open && <PlanMore bot={bot.name} run={card.id} />}
+      {open && <PlanMore bot={bot.name} summary={summary} />}
     </div>
   );
 }
 
-/** Done means and links, read when the card opens. */
-function PlanMore({ bot, run }: { bot: string; run: string }) {
-  const [got, setGot] = useState<{ run: AgentRun; prs: Record<string, NodePr> | null } | null>(null);
+/** Done means: the run's criteria, each opening with its status from OMH's criteria view when the bridge sends one
+ *  (an older bridge on another computer sends none: the plain lines, as before). */
+export function PlanDoneMeans({ criteria }: { criteria: RunCriterion[] }) {
+  if (!criteria.length) return <p className="tk-quiet">{t("kv.noCriteria")}</p>;
+  const marked = criteria.some((c) => criterionStatus(c));
+  return (
+    <>
+      <ul className={marked ? "it-crit marked" : "it-crit"} data-testid="items-plan-criteria">
+        {criteria.map((c) => (
+          <CriterionLine key={c.id} criterion={c} />
+        ))}
+      </ul>
+      {marked && <CriteriaNote scope="run" />}
+    </>
+  );
+}
+
+/** Read links on open. A new run revision retries an unsuccessful read, but a successful one is reused:
+ *  the list already carries fresh criteria, so a poll never needs another GitHub lookup. */
+function PlanMore({ bot, summary }: { bot: string; summary: AgentRunSummary }) {
+  const run = summary.id;
+  const [got, setGot] = useState<{ revision: number; run: AgentRun; prs: Record<string, NodePr> | null } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const revision = got?.revision ?? summary.updated;
   useEffect(() => {
     let live = true;
+    setErr(null);
     const a = getStore().actions;
     a.runsGet(bot, run).then(
       (d) => {
         if (!live) return;
-        setGot({ run: d.run, prs: null });
+        setGot({ revision, run: d.run, prs: null });
         if (d.run.nodes.some((n) => n.pr))
           a.runsPrs(bot, run).then(
-            (r) => live && setGot({ run: d.run, prs: r.prs }),
+            (r) => live && setGot({ revision, run: d.run, prs: r.prs }),
             () => undefined,
           );
       },
@@ -96,7 +131,7 @@ function PlanMore({ bot, run }: { bot: string; run: string }) {
     return () => {
       live = false;
     };
-  }, [bot, run]);
+  }, [bot, run, revision]);
   if (err) return <p className="tk-err it-plan-body">{t("page.failed", { error: err })}</p>;
   if (!got)
     return (
@@ -104,19 +139,12 @@ function PlanMore({ bot, run }: { bot: string; run: string }) {
         <Spinner size={12} />
       </div>
     );
-  const { criteria, links } = planDetail(got.run, got.prs);
+  const criteria = planCriteria(summary, got.run);
+  const { links } = planDetail(got.run, got.prs);
   return (
     <div className="it-plan-body" data-testid="items-plan-body">
       <div className="tk-dr-sh">{t("items.doneMeans")}</div>
-      {criteria.length ? (
-        <ul className="it-crit" data-testid="items-plan-criteria">
-          {criteria.map((c) => (
-            <li key={c.id}>{c.text}</li>
-          ))}
-        </ul>
-      ) : (
-        <p className="tk-quiet">{t("kv.noCriteria")}</p>
-      )}
+      <PlanDoneMeans criteria={criteria} />
       {links.length > 0 && (
         <>
           <div className="tk-dr-sh">{t("items.links")}</div>

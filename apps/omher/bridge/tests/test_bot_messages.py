@@ -17,6 +17,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -929,7 +931,7 @@ class QuietWake(unittest.TestCase):
         return sent, conn
 
     def test_live_a_silent_completion_turn_ends_quiet_and_draws_no_message(self):
-        for answer in ("", "[SILENT]"):
+        for answer in ("", "[SILENT]", "`NO_REPLY`"):
             sent, conn = self.frames(answer)
             self.assertNotIn("message", [e for e, _ in sent], answer)
             self.assertEqual(sent[-1], ("turn.end", {"outcome": "done", "quiet": True}))
@@ -941,6 +943,17 @@ class QuietWake(unittest.TestCase):
         self.assertEqual(sent[-1], ("turn.end", {"outcome": "done"}))
         sent, _ = self.frames("", kind=None)
         self.assertEqual(sent[-1], ("turn.end", {"outcome": "done"}))
+
+    def test_inline_code_only_unwraps_a_known_whole_marker(self):
+        # Some Hermes versions strip punctuation but leave backticks intact.
+        native = SimpleNamespace(is_intentional_silence_response=lambda text: text in {"[SILENT]", "NO_REPLY", "[OTHER]"})
+        for matcher in (native, None):
+            with patch.dict(sys.modules, {"gateway.response_filters": matcher}):
+                self.assertTrue(ob.silence_marker(" `[SILENT]` "))
+                self.assertTrue(ob.silence_marker("`NO_REPLY`"))
+                self.assertEqual(ob.silence_marker("[OTHER]"), matcher is native)
+                for answer in ("`[OTHER]`", "`NO_REPLY` is a marker", "`[SILENT] but broken`", "`NO_REPLY", "``NO_REPLY``"):
+                    self.assertFalse(ob.silence_marker(answer), answer)
 
     def test_the_marker_test_is_exact(self):
         for yes in ("[SILENT]", "silent", " NO REPLY ", "`NO_REPLY`"):

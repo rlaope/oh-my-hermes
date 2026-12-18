@@ -97,8 +97,13 @@ export function attachImages(term: Terminal, Ctor: ImageCtor, placeholdersSeen =
       // the add-on also grows its store without adding a picture: it keeps a rescaled copy beside each picture it
       // draws at a new cell size (font size, pixel ratio). Its render listener runs before these (it was registered
       // first), so the usage read here is the rescaled one; the store is fitted again only when it changed
-      let seen = addonBytes(a);
+      let seen: number | undefined;
       const recheck = () => {
+        // storageUsage walks every add-on picture. Only virtual pictures can be evicted here.
+        if (!v.store.images.size) {
+          seen = undefined;
+          return;
+        }
         const now = addonBytes(a);
         if (now === seen) return;
         seen = now;

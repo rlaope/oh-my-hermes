@@ -5,7 +5,7 @@ import { hhmm } from "../app/time";
 import { t } from "../i18n";
 import { BRIEF_JOB, notUsefulQuote } from "../pages/watch";
 import type { Bot } from "../lib/protocol";
-import { useStore } from "../state/store";
+import { getStore, useStore } from "../state/store";
 import "./routines.css";
 
 /** `text`: the answer under the line. "Not useful" tells the bot once, as one chat message naming the watch and the
@@ -14,6 +14,17 @@ export function WatchLine({ name, ts, text }: { name: string; ts: number; text: 
   const s = useStore();
   const [sent, setSent] = useState(false);
   const first = notUsefulQuote(text);
+  const inspect = async () => {
+    if (!s.automations) await s.loadAutomations();
+    const list = getStore().getState().automations ?? [];
+    const bot = s.selectedBot;
+    const match = list.find((a) => (!bot || a.bot === bot) && a.name === name) ?? list.find((a) => a.name === name);
+    s.openAutomations(match ? `${match.bot}:${match.id}` : null, match?.bot ?? bot ?? null, {
+      openProof: true,
+      proofApprox: true,
+      approxTs: ts,
+    });
+  };
   return (
     <div className="routine watch-line" data-testid="watch-line">
       <span className="routine-row">
@@ -23,6 +34,14 @@ export function WatchLine({ name, ts, text }: { name: string; ts: number; text: 
         <span className="routine-t">
           {t(name === BRIEF_JOB ? "brief.line" : "watch.line")} · <span className="routine-name">{name}</span> · {hhmm(new Date(ts * 1000))}
         </span>
+        <button
+          type="button"
+          className="watch-nu"
+          data-testid="watch-inspect"
+          onClick={() => void inspect()}
+        >
+          {t("watch.inspect")}
+        </button>
         <button
           type="button"
           className="watch-nu"

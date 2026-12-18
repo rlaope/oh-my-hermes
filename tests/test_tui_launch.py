@@ -77,6 +77,30 @@ class NodeAvailabilityTests(unittest.TestCase):
             _executable(home / "tools" / "node-26.7.0-darwin-arm64" / "bin" / "node", "#!/bin/sh\n")
             self.assertTrue(launch.node_available({"PATH": ""}, home))
 
+    def test_windows_tools_node_counts_only_on_windows(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            _executable(home / "tools" / "node-26.7.0-win32-x64" / "node.exe", "")
+            self.assertEqual(launch.node_available({"PATH": ""}, home), os.name == "nt")
+
+    def test_windows_tools_node_accepts_mixed_case_arm64_on_windows(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            _executable(home / "tools" / "Node-24.1.0-Win32-ARM64" / "Node.exe", "")
+            self.assertEqual(launch.node_available({"PATH": ""}, home), os.name == "nt")
+
+    def test_windows_tools_node_requires_a_version_and_windows_target(self) -> None:
+        for package in (
+            "node-backup",
+            "node-backup-win32-x64",
+            "node-26.12.1-linux-x64",
+            "node-26.12.1-win32-x64-backup",
+        ):
+            with self.subTest(package=package), TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                _executable(home / "tools" / package / "node.exe", "")
+                self.assertFalse(launch.node_available({"PATH": ""}, home))
+
     def test_no_node_anywhere_is_reported(self) -> None:
         with TemporaryDirectory() as tmp:
             self.assertFalse(launch.node_available({"PATH": "", "HERMES_NODE": str(Path(tmp) / "missing")}, Path(tmp)))

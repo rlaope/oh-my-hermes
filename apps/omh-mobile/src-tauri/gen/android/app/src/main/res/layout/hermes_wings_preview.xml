@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget picker's still of the hermes wings widget: the art in gold over the one-line wordmark. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/omh_hermes_widget_bg"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fontFamily="monospace"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:text="@string/hermes_wings_preview"
+        android:textColor="@color/omh_gold_amber"
+        android:textSize="6.5dp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:fontFamily="monospace"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:letterSpacing="0.15"
+        android:maxLines="1"
+        android:text="@string/hermes_wordmark_compact"
+        android:textColor="@color/omh_gold"
+        android:textSize="11dp"
+        android:textStyle="bold" />
+</LinearLayout>

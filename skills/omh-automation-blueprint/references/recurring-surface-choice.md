@@ -73,6 +73,21 @@ ignored:
 | Backfill | None; missed windows are never replayed one by one. One extra run is `cronjob_manage` action `run`, which fires at once in the background, or `hermes cron run`, which runs it on the scheduler's next tick. | `no_backfill` is native. `backfill_bounded_window` means the user asking for each of those runs. |
 | Failure pause | No automatic pause. After several failures in a row (`cron.failure_nudge_threshold`, default 3, one value for every job) the failure notice suggests pausing; the pause is `cronjob_manage` action `pause` or `hermes cron pause`. `failure_deliver` sends failure notices somewhere other than `deliver`. | `pause_after_consecutive_failures` holds only when someone acts on that notice. |
 
+### Opt-in `quiet_swe_watch` preset
+
+When the person opts in to `quiet_swe_watch` (`--policy-preset quiet_swe_watch`
+or `policy_preset="quiet_swe_watch"`), all five failure-policy postures are
+filled in at once while bare recurring intents keep `unspecified` defaults:
+
+- `overlap`: `skip_when_running`
+- `missed_run`: `run_once_when_late`
+- `retry`: `no_retry` (max attempts `0`)
+- `backfill`: `no_backfill` (max windows `0`)
+- `failure_pause`: `pause_after_consecutive_failures` (`threshold=3`)
+
+`pause_after_consecutive_failures` still holds only when someone acts on
+Hermes's review notice; Hermes cron does not auto-pause on its own.
+
 ## Delivery target
 
 Name the destination, the silence rule, and what a no-change occurrence does.
@@ -90,6 +105,24 @@ only on change becomes the prompt's last instruction - a final reply of
 previous output, which "changed since last time" needs. A `monitor` source (a
 URL, or a script whose output is deterministic) skips the model entirely when
 nothing changed; it is the user's source, never one OMH writes.
+
+## One-off to ongoing watch graduation
+
+When a one-off check (CI status, PR state, logs, inbox, or issues) is worth
+repeating, offer a **"Keep watching this?"** card before preparing a recurring
+job:
+
+- **Scope**: what is checked and what counts as a change worth reporting.
+- **Cadence**: the interval or schedule in one of Hermes' forms.
+- **Quiet by default**: `[SILENT]` when nothing changed plus `continuity`
+  (`only_report_changes`).
+- **One confirmation**: wait for a single yes before preparing or creating the
+  job; Activation is never OMH's.
+
+Opt-in `watch_graduation` (`--watch-graduation` or `watch_graduation=True` on
+the scheduled ops blueprint) defaults silence to `only_report_changes`
+(`[SILENT]` + `continuity=True`) and suggests `quiet_swe_watch`, while bare
+blueprints keep `report_each_run`.
 
 ## The native blueprint
 
@@ -144,6 +177,9 @@ Status comes from Hermes, never from the blueprint:
 - `hermes cron runs <job_id>` - the attempts Hermes recorded.
 - `hermes cron incidents` - failures grouped by job and error. `detected` and
   `alerted` are open; `hermes cron incidents ack <id>` closes one.
+- `omh hermes cron-proof` - read-only proof across the default profile and
+  `profiles/*` (`jobs`, `runs`, `incidents`, delivery/output summaries) without
+  modifying Hermes state.
 
 An occurrence of a saved recurring intent links to a Hermes run only through
 that run's own reference.

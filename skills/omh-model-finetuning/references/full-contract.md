@@ -13,6 +13,7 @@ sibling routing boundaries, and expanded input/output/artifact lists.
 - The ask is building an application on top of a hosted model -- RAG, structured output, prompt versions; use `omh-llm-app-dev`.
 - The ask is learning from an OMH run, a missed route, or a skill improvement candidate; use `omh-workflow-learning`.
 - The ask is a smaller or cheaper copy of an existing network -- quantization, pruning, or distillation into a student whose goal is size; use `omh-model-compression`.
+- The ask is removing a behavior such as sycophancy or refusals without a training run, by ablating a direction in the weights; use `omh-heretic`.
 
 ## Examples
 

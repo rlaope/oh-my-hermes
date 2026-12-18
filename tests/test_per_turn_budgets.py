@@ -281,6 +281,26 @@ def _hermes_source(relative: str) -> Path | None:
     return None
 
 
+def _config_default(source: Path, *keys: str) -> object:
+    """Read one DEFAULT_CONFIG leaf without evaluating unrelated defaults."""
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        if not any(isinstance(t, ast.Name) and t.id == "DEFAULT_CONFIG" for t in targets):
+            continue
+        value = node.value
+        for key in keys:
+            if not isinstance(value, ast.Dict):
+                break
+            matches = [v for k, v in zip(value.keys, value.values) if isinstance(k, ast.Constant) and k.value == key]
+            if len(matches) != 1:
+                break
+            value = matches[0]
+        else:
+            return ast.literal_eval(value)
+    raise AssertionError(f"{source} no longer defines DEFAULT_CONFIG.{'.'.join(keys)}")
+
+
 class UpstreamDescriptionLimitPinTests(unittest.TestCase):
     """`SKILL_PROMPT_DESC_LIMIT` is copied from Hermes; this is where the copy is checked.
 
@@ -296,12 +316,59 @@ class UpstreamDescriptionLimitPinTests(unittest.TestCase):
         upstream = _hermes_source("agent/skill_utils.py")
         if upstream is None:
             self.skipTest("no Hermes checkout is importable; agent/skill_utils.py cannot be compared")
-        source = upstream.read_text(encoding="utf-8")
+        defaults = upstream.parent.parent / "hermes_cli/config_defaults.py"
+        self._assert_description_limit(upstream.read_text(encoding="utf-8"), defaults)
+
+    def _assert_description_limit(self, source: str, defaults: Path | None) -> None:
         match = re.search(r"^SKILL_PROMPT_DESC_LIMIT = (\d+)$", source, re.MULTILINE)
-        self.assertIsNotNone(match, f"{upstream} no longer defines SKILL_PROMPT_DESC_LIMIT")
+        self.assertIsNotNone(match, "agent/skill_utils.py no longer defines SKILL_PROMPT_DESC_LIMIT")
         assert match is not None
         self.assertEqual(int(match.group(1)), skill_index.SKILL_PROMPT_DESC_LIMIT)
-        self.assertIn('desc[:SKILL_PROMPT_DESC_LIMIT - 3] + "..."', source)
+        functions = {n.name: n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)}
+        if "get_skill_desc_limit" not in functions:
+            self.assertIn('desc[:SKILL_PROMPT_DESC_LIMIT - 3] + "..."', source)
+            return
+
+        # Hermes profiles may now widen the index. OMH measures the default.
+        self.assertIsNotNone(defaults)
+        assert defaults is not None
+        self.assertEqual(_config_default(defaults, "skills", "index_desc_limit"), skill_index.SKILL_PROMPT_DESC_LIMIT)
+        getter = ast.unparse(functions["get_skill_desc_limit"])
+        self.assertIn("val = _skills_cfg_get('index_desc_limit')", getter)
+        self.assertIn("return SKILL_PROMPT_DESC_LIMIT", getter)
+        self.assertIn("return max(SKILL_PROMPT_DESC_LIMIT, min(val, _SKILL_PROMPT_DESC_LIMIT_MAX))", getter)
+        clip = functions["clip_skill_description"]
+        self.assertEqual(clip.args.args[-1].arg, "limit")
+        self.assertIsNone(ast.literal_eval(clip.args.defaults[-1]))
+        body = ast.unparse(clip)
+        self.assertIn("max_len = limit if limit is not None else get_skill_desc_limit()", body)
+        self.assertIn("return desc[:max_len - 3] + '...'", body)
+
+    def test_fixed_and_configurable_widths_keep_the_default_and_ellipsis(self) -> None:
+        fixed = 'SKILL_PROMPT_DESC_LIMIT = 60\ndef clip(desc): return desc[:SKILL_PROMPT_DESC_LIMIT - 3] + "..."'
+        self._assert_description_limit(fixed, None)
+        with self.assertRaises(AssertionError):
+            self._assert_description_limit(fixed.replace("- 3", "- 2"), None)
+        configurable = """SKILL_PROMPT_DESC_LIMIT = 60
+def get_skill_desc_limit():
+    val = _skills_cfg_get("index_desc_limit")
+    if val is None:
+        return SKILL_PROMPT_DESC_LIMIT
+    return max(SKILL_PROMPT_DESC_LIMIT, min(val, _SKILL_PROMPT_DESC_LIMIT_MAX))
+def clip_skill_description(desc, limit=None):
+    max_len = limit if limit is not None else get_skill_desc_limit()
+    return desc[:max_len - 3] + "..."
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            defaults = Path(tmp) / "config_defaults.py"
+            config = 'DEFAULT_CONFIG: dict = {"skills": {"index_desc_limit": 60}}'
+            defaults.write_text(config, encoding="utf-8")
+            self._assert_description_limit(configurable, defaults)
+            with self.assertRaises(AssertionError):
+                self._assert_description_limit(configurable.replace("- 3", "- 2"), defaults)
+            defaults.write_text(config.replace("60", "96"), encoding="utf-8")
+            with self.assertRaises(AssertionError):
+                self._assert_description_limit(configurable, defaults)
 
 
 def _module_literals(tree: ast.Module) -> dict[str, object]:
@@ -414,7 +481,8 @@ def _imported_literal_names(source: Path, tree: ast.Module) -> dict[str, object]
     for node in tree.body:
         if not isinstance(node, ast.ImportFrom) or not node.module:
             continue
-        for candidate in (source.parent / f"{node.module}.py", source.parent.parent / f"{node.module}.py"):
+        relative = Path(*node.module.split(".")).with_suffix(".py")
+        for candidate in (source.parent / relative, source.parent.parent / relative):
             if candidate.is_file():
                 break
         else:
@@ -430,7 +498,7 @@ def _imported_literal_names(source: Path, tree: ast.Module) -> dict[str, object]
 
 
 def _direct_surface_toolsets(source: Path) -> set[str]:
-    """The resolved `_DIRECT_SURFACE_TOOLSETS` of a Hermes `tools/tool_search.py`."""
+    """The resolved `_DIRECT_SURFACE_TOOLSETS` of the Hermes tool search implementation."""
     tree = ast.parse(source.read_text(encoding="utf-8"))
     assignments = [
         node for node in tree.body
@@ -443,28 +511,16 @@ def _direct_surface_toolsets(source: Path) -> set[str]:
     return _eval_toolset_expr(assignments[-1].value, names)
 
 
-def _tool_search_default_enabled(source: Path) -> str:
-    """`DEFAULT_CONFIG["tools"]["tool_search"]["enabled"]`, read from the AST.
-
-    The surrounding defaults mapping is not a pure literal, so walk mappings
-    for the `tool_search` block instead of parsing one indentation spelling.
-    """
+def _tool_search_implementation(source: Path) -> Path:
+    """Follow only the known module forwarder, never execute the shim or trust a sibling by existence."""
     tree = ast.parse(source.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Dict):
-            continue
-        for key, value in zip(node.keys, node.values):
-            if not (isinstance(key, ast.Constant) and key.value == "tool_search" and isinstance(value, ast.Dict)):
-                continue
-            for inner_key, inner_value in zip(value.keys, value.values):
-                if (
-                    isinstance(inner_key, ast.Constant)
-                    and inner_key.value == "enabled"
-                    and isinstance(inner_value, ast.Constant)
-                    and isinstance(inner_value.value, str)
-                ):
-                    return inner_value.value
-    raise AssertionError(f"{source} no longer defines a tool_search.enabled default")
+    forward = "return None if __name__ == '__main__' else importlib.import_module('tools.deferral')"
+    if any(isinstance(n, ast.FunctionDef) and n.name == "_forward" and ast.unparse(n.body[-1]) == forward
+           for n in ast.walk(tree)) and any(
+        isinstance(n, ast.Assign) and ast.unparse(n) == "_module = _forward()" for n in ast.walk(tree)
+    ):
+        return source.with_name("deferral.py")
+    return source
 
 
 class UpstreamToolDeferralPinTests(unittest.TestCase):
@@ -479,10 +535,14 @@ class UpstreamToolDeferralPinTests(unittest.TestCase):
     """
 
     def test_the_omh_toolset_is_deferrable_by_default_upstream(self) -> None:
-        tool_search = _hermes_source("tools/tool_search.py")
-        defaults = _hermes_source("hermes_cli/config_defaults.py")
-        if tool_search is None or defaults is None:
+        upstream = _hermes_source("agent/skill_utils.py")
+        if upstream is None:
             self.skipTest("no Hermes checkout is importable; tools/tool_search.py cannot be compared")
+        root = upstream.parent.parent
+        self._assert_deferral(root / "tools/tool_search.py", root / "hermes_cli/config_defaults.py")
+
+    def _assert_deferral(self, entry: Path, defaults: Path) -> None:
+        tool_search = _tool_search_implementation(entry)
         direct = _direct_surface_toolsets(tool_search)
         self.assertIsInstance(direct, set)
         self.assertNotIn("omh", direct)
@@ -490,7 +550,37 @@ class UpstreamToolDeferralPinTests(unittest.TestCase):
         source = tool_search.read_text(encoding="utf-8")
         # The rule's wording has changed between Hermes versions; its name has not.
         self.assertIn("def is_deferrable_tool_name(", source)
-        self.assertIn(_tool_search_default_enabled(defaults), {"auto", "on"})
+        self.assertIn(_config_default(defaults, "tools", "tool_search", "enabled"), {"auto", "on"})
+
+    def test_direct_and_forwarded_tool_search_pin_the_active_implementation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp) / "tools"
+            tools.mkdir()
+            entry = tools / "tool_search.py"
+            defaults = Path(tmp) / "config_defaults.py"
+            defaults.write_text('DEFAULT_CONFIG = {"tools": {"tool_search": {"enabled": "auto"}}}', encoding="utf-8")
+            rule = "\ndef is_deferrable_tool_name(name): return name not in _DIRECT_SURFACE_TOOLSETS"
+            entry.write_text('_DIRECT_SURFACE_TOOLSETS = frozenset({"desktop"})' + rule, encoding="utf-8")
+            self._assert_deferral(entry, defaults)
+            shim = """def _forward():
+    return None if __name__ == "__main__" else importlib.import_module("tools.deferral")
+_module = _forward()
+"""
+            entry.write_text(shim, encoding="utf-8")
+            (tools / "deferral.py").write_text(
+                "from tools.toolsets import CLIENT_SURFACE_TOOLSETS, TOOLSET_SESSION_PLATFORMS\n"
+                "_DIRECT_SURFACE_TOOLSETS = CLIENT_SURFACE_TOOLSETS | TOOLSET_SESSION_PLATFORMS.keys()" + rule,
+                encoding="utf-8",
+            )
+            sets = tools / "toolsets.py"
+            definitions = 'CLIENT_SURFACE_TOOLSETS = frozenset({"desktop"})\nTOOLSETS = {"ui": {"platforms": ["cli"]}}'
+            sets.write_text(definitions, encoding="utf-8")
+            self._assert_deferral(entry, defaults)
+            sets.write_text(definitions.replace('"ui"', '"omh"'), encoding="utf-8")
+            with self.assertRaises(AssertionError):
+                self._assert_deferral(entry, defaults)
+            entry.write_text(shim.replace("tools.deferral", "tools.other"), encoding="utf-8")
+            self.assertEqual(_tool_search_implementation(entry), entry)
 
     def test_the_budget_is_described_as_an_eager_ceiling(self) -> None:
         metric = next(m for m in budget_metrics() if m.name == "plugin_tool_schema_chars")
@@ -715,11 +805,13 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(properties["outcome"]["enum"].count("parked"), 1)
         properties["outcome"]["enum"].remove("parked")
         # The node `category` enum is the routable vocabulary, which grew by
-        # the six routing-recipe categories on 2026-10-28 (+75, funded by its
-        # own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry). Strip exactly those so the
+        # the six routing-recipe categories on 2026-10-28 (+75) and by the
+        # review split on 2026-12-10 (`review` -> `review-deep`, and
+        # `review-wide` appended: +20), each funded by its own
+        # PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry. Strip exactly those so the
         # approved schema below is still compared intact.
         category_enum = properties["nodes"]["items"]["properties"]["category"]["enum"]
-        recipe = ["google-search", "x-search", "review", "swarm", "forensics", "synthesize"]
+        recipe = ["google-search", "x-search", "review-deep", "swarm", "forensics", "synthesize", "review-wide"]
         self.assertEqual(category_enum[-len(recipe):], recipe)
         del category_enum[-len(recipe):]
         # The node `role` field (+85, its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry) is stripped the same way, from
@@ -771,11 +863,15 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
                 "write_scope, role, owner, local, read_only)", "write_scope, role, owner, local)", 1)
             return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
 
-        # The node `local` field (+37, its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry) is stripped next, then `owner`.
+        # The node `local` field (+37) and inference description (+145, #3602) are stripped next, then `owner`.
         def without_local(target: dict) -> int:
             before = len(json.dumps(target, sort_keys=True, ensure_ascii=False))
             local = target["parameters"]["properties"]["nodes"]["items"]["properties"].pop("local")
-            self.assertEqual(local, {"type": "boolean"})
+            self.assertEqual(local, {
+                "type": "boolean",
+                "description": "True requires an eligible local model_map option for inference, "
+                               "even for verify. It does not control where shell commands run.",
+            })
             self.assertEqual(target["description"].count("write_scope, role, owner, local)"), 1)
             target["description"] = target["description"].replace(
                 "write_scope, role, owner, local)", "write_scope, role, owner)", 1)
@@ -882,6 +978,35 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
             node["description"] = node["description"].replace(clause, "", 1)
             return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
 
+        # Opt-in per-run repair cap and repair strategy change (+218, its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry; #3783).
+        def without_repair_budget_and_strategy(target: dict) -> int:
+            before = len(json.dumps(target, sort_keys=True, ensure_ascii=False))
+            current = ('node, two cycles by default. extend adds missing work twice after success or new '
+                       'independent work once when continuation.available. Report remaining gaps. ')
+            previous = ('node, at most two cycles. extend adds nodes to an all-passed run '
+                        'when the goal check finds work missing, at most two rounds. Past either limit, report what is open. ')
+            self.assertEqual(target["description"].count(current), 1)
+            target["description"] = target["description"].replace(current, previous, 1)
+            props = target["parameters"]["properties"]
+            self.assertEqual(
+                props.pop("max_repair_cycles"),
+                {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 10,
+                    "description": "define, opt-in: per-run repair cycle cap.",
+                },
+            )
+            self.assertEqual(
+                props.pop("strategy"),
+                {
+                    "type": "string",
+                    "description": "repair: what changed from the failed approach.",
+                },
+            )
+            return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
+
+        self.assertEqual(without_repair_budget_and_strategy(legacy), 218)
         self.assertEqual(without_wake(legacy), 39)
         self.assertEqual(without_contract(legacy), 134)
         self.assertEqual(without_fast(legacy), 215)
@@ -892,7 +1017,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(without_criteria(legacy), 226 + 95 + 8)
         self.assertEqual(without_identity(legacy), 122)
         self.assertEqual(without_read_only(legacy), 45)
-        self.assertEqual(without_local(legacy), 37)
+        self.assertEqual(without_local(legacy), 37 + 145)
         # The approved (pre-change) node owner enum and its description clause are stripped as before; this is the
         # approved baseline the hash pins, so its size is not a funded delta.
         approved_owner = legacy["parameters"]["properties"]["nodes"]["items"]["properties"].pop("owner")
@@ -913,6 +1038,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         # category values, so category growth cannot spend the parked cap.
         live = copy.deepcopy(schema)
         del live["parameters"]["properties"]["nodes"]["items"]["properties"]["category"]["enum"][-len(recipe):]
+        self.assertEqual(without_repair_budget_and_strategy(live), 218)
         self.assertEqual(without_wake(live), 39)
         self.assertEqual(without_contract(live), 134)
         self.assertEqual(without_fast(live), 215)
@@ -923,7 +1049,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(without_criteria(live), 226 + 95 + 8)
         self.assertEqual(without_identity(live), 122)
         self.assertEqual(without_read_only(live), 45)
-        self.assertEqual(without_local(live), 37)
+        self.assertEqual(without_local(live), 37 + 145)
         # The node `owner` field, with its clause, is 132 characters now (114 for the pattern field, 18 for the clause);
         # the approved enum form was 70, so the funded growth is 62.
         self.assertEqual(without_owner(live), 132)
@@ -932,7 +1058,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         delta = len(json.dumps(live, sort_keys=True, ensure_ascii=False)) - len(encoded)
         self.assertEqual(
             per_turn_context.plugin_tool_schema_chars_by_tool()["omh_dag"] - len(encoded) - delta,
-            75 + 85 + 70 + 62 + 3 + 37 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39,
+            75 + 20 + 85 + 70 + 62 + 3 + 37 + 145 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39 + 218,
         )
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, 429)  # Measured feature cap, not general headroom.

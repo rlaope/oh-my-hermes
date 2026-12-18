@@ -185,6 +185,59 @@ test("a route block asks first; Send there moves the message into that thread; s
   await expect(page.getByTestId("thread-chat").getByTestId("timeline")).toContainText(ask);
 });
 
+test("Reply from a thread link sends only to that thread, Escape keeps the text, main draft stays", async ({ page }) => {
+  const { tree, links } = await splitIntoTwo(page);
+  await expect.poll(async () => tree.getByRole("treeitem").evaluateAll((els) => els.map((e) => e.getAttribute("data-state")))).toEqual(["done", "done"]);
+  const targetId = await links.nth(0).getAttribute("data-thread");
+  expect(targetId).toBeTruthy();
+  const mainBox = page.getByTestId("composer");
+  await mainBox.fill("main draft stays");
+  const before = (await calls("chat.send")).length;
+
+  const replyBtn = page.getByTestId("thread-link-reply-btn").first();
+  await expect(replyBtn).toBeVisible();
+  await replyBtn.click();
+  const form = page.getByTestId("thread-link-reply").first();
+  await expect(form).toBeVisible();
+  await expect(form).toContainText("To thread: OG 대시보드 502 원인 찾기");
+  const input = form.getByTestId("thread-link-reply-input");
+  await input.fill("also translate the error message");
+  const ime = await input.evaluate((el) => {
+    el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const key = (key: string, isComposing: boolean) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing });
+      if (!isComposing) Object.defineProperty(event, "keyCode", { value: 229 });
+      el.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const escape = key("Escape", true);
+    const enter = key("Enter", true);
+    el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    // WebKit can send the committing Enter after compositionend, still in the same task.
+    return { escape, enter, webkitEnter: key("Enter", false) };
+  });
+  expect(ime).toEqual({ escape: false, enter: true, webkitEnter: true });
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("also translate the error message");
+  expect(await calls("chat.send")).toHaveLength(before);
+  await input.press("Escape");
+  await expect(form).toHaveCount(0);
+  await expect(replyBtn).toBeFocused();
+  await expect(mainBox).toHaveValue("main draft stays");
+
+  await replyBtn.click();
+  await expect(input).toHaveValue("also translate the error message");
+  await input.press("Enter");
+  await expect.poll(async () => (await calls("chat.send")).slice(before).map((c) => c.params)).toEqual([
+    { bot: "kami", session: targetId, text: "also translate the error message" },
+  ]);
+  await expect(page.getByTestId("thread-link-reply-status").first()).toContainText("Sent to OG 대시보드 502 원인 찾기");
+  await expect(replyBtn).toBeFocused();
+  await expect(mainBox).toHaveValue("main draft stays");
+  expect((await calls("chat.send")).slice(before).every((c) => c.params.session === targetId)).toBe(true);
+  await expect(links).toHaveCount(2);
+});
+
 test("Keep here moves nothing; a simple answer opens nothing; a route to an unknown id shows no card", async ({ page }) => {
   await setup(page);
   // a simple question: answered directly, no block, no thread

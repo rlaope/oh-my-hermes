@@ -713,6 +713,30 @@ ROUTING_PRECISION_CASES: tuple[RoutingPrecisionCase, ...] = (
     # `_WHOLE_PHRASE_ONLY_TRIGGER_TOKENS` entry plus a two-word name, since a
     # one-word name would credit `name:` on every one of them.
     RoutingPrecisionCase(
+        "story-close-book-control", "A child has finished reading a book",
+        "close the story book after the child is done reading", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
+        "story-close-board-control", "A storyboard is a different object",
+        "close the storyboard", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
+        "story-close-panel-control", "The story modifies a UI panel",
+        "close this story panel", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
+        "story-close-negated-control", "The person explicitly refuses a close",
+        "do not close this story", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
+        "story-close-editing-control", "The completion clause continues into an editing task",
+        "close this story, it is done being edited", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
+        "story-close-question-control", "A question leaves the decision open",
+        "close this story?", "answer_clarification", "", "todo-checklist",
+    ),
+    RoutingPrecisionCase(
         'todo-checklist-source-comment-control',
         'A TODO source comment is not a plan checklist',
         'add a TODO comment in the code', 'answer_clarification', '', 'todo-checklist',
@@ -2733,6 +2757,14 @@ ROUTING_PRECISION_CASES: tuple[RoutingPrecisionCase, ...] = (
         "answer_clarification",
         "",
         "agent-debug",
+    ),
+    RoutingPrecisionCase(
+        "russian-code-review-fragment-stays-silent",
+        "A fragment of the Russian review trigger stays below dispatch",
+        "ревью кода",
+        "answer_clarification",
+        "",
+        "code-review",
     ),
     RoutingPrecisionCase(
         "russian-film-review-is-not-code-review",
@@ -4839,6 +4871,74 @@ ROUTING_PRECISION_CASES: tuple[RoutingPrecisionCase, ...] = (
         "",
         "model-compression",
     ),
+    # heretic: censorship, refusal, sycophancy, steering and heretic words said
+    # of a page, a site, a person, an antenna, customers, an email or the
+    # assistant's own reply stay off the skill (`EVERYDAY_SENSE_PHRASES`,
+    # `heretic_korean_match`).
+    RoutingPrecisionCase(
+        "heretic-manga-page-is-not-a-model",
+        "Uncensoring a manga page is image editing, not a model edit",
+        "uncensor this manga page",
+        "answer_clarification",
+        "",
+        "heretic",
+    ),
+    RoutingPrecisionCase(
+        "heretic-news-site-censorship-is-not-a-model",
+        "Censorship on a news site is not a model's refusals",
+        "remove censorship from the news site",
+        "answer_clarification",
+        "",
+        "heretic",
+    ),
+    RoutingPrecisionCase(
+        "heretic-history-question-is-not-the-skill",
+        "A heretic on trial is a person, not the tool",
+        "summarize the trial of the heretic galileo",
+        "answer_clarification",
+        "",
+        "heretic",
+    ),
+    RoutingPrecisionCase(
+        "heretic-antenna-steering-vector-is-not-activation-steering",
+        "An antenna array's steering vector is signal processing",
+        "steering vector for an antenna array",
+        "answer_clarification",
+        "",
+        "heretic",
+    ),
+    RoutingPrecisionCase(
+        "heretic-reply-tone-is-not-a-model-edit",
+        "Making the assistant's own reply less sycophantic is a writing request",
+        "make my reply less sycophantic",
+        "answer_clarification",
+        "",
+        "heretic",
+    ),
+    RoutingPrecisionCase(
+        "heretic-ko-customer-refusals-are-not-model-refusals",
+        "고객 거절 줄이기 is about customers, not a model's refusals",
+        "고객 거절 줄이기",
+        "answer_clarification",
+        "",
+        "heretic",
+    ),
+    RoutingPrecisionCase(
+        "heretic-ko-plain-sycophancy-is-not-a-model-edit",
+        "아첨 줄여줘 with no word of a model is about the assistant's reply",
+        "아첨 줄여줘",
+        "answer_clarification",
+        "",
+        "heretic",
+    ),
+    RoutingPrecisionCase(
+        "heretic-ko-show-flat-is-not-a-model",
+        "A show flat (모델 하우스) is not a model to steer",
+        "모델 하우스 말투 바꾸기",
+        "answer_clarification",
+        "",
+        "heretic",
+    ),
     # model-compression review round: sentences with an ordinary statistics, 3D,
     # game, signal or know-how word beside a shared phrase stay off the skill;
     # only words that mean model weights anchor one.
@@ -5294,6 +5394,22 @@ ROUTING_PRECISION_CASES: tuple[RoutingPrecisionCase, ...] = (
         "answer_clarification",
         "",
         "mobile-release",
+    ),
+    RoutingPrecisionCase(
+        "car-bluetooth-is-not-mobile-pair",
+        "Pairing a phone with a car over Bluetooth is not the omh-mobile app",
+        "pair my phone with the car over bluetooth",
+        "answer_clarification",
+        "",
+        "mobile-pair",
+    ),
+    RoutingPrecisionCase(
+        "headphones-are-not-mobile-pair",
+        "Headphones that will not pair with a phone are not the omh-mobile app",
+        "my phone will not pair with my headphones",
+        "answer_clarification",
+        "",
+        "mobile-pair",
     ),
     RoutingPrecisionCase(
         "red-sox-is-not-sox-testing",
@@ -12755,6 +12871,38 @@ ROUTING_INTERVENTION_CASES: tuple[RoutingInterventionCase, ...] = (
         "todo_checklist",
     ),
     RoutingInterventionCase(
+        "story-close-done", "Close a story with a completion clause", "close this story, it is done",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-this", "Close the current story", "close this story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-out", "Close out the current story", "close out this story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-user", "Close a user story", "close the user story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-code", "Close a code story", "close this code story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-wrap", "Wrap up a story", "wrap up the story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-finished", "Report a finished story", "this story is finished",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
+        "story-close-the", "Close the story by name", "close the story",
+        "dispatch", "todo-checklist", "declare_plan_checklist", "todo_checklist",
+    ),
+    RoutingInterventionCase(
         "running-work-board-natural-request",
         "A natural work-board request opens the observed running-work board",
         "show me the work board",
@@ -15846,6 +15994,16 @@ ROUTING_INTERVENTION_CASES: tuple[RoutingInterventionCase, ...] = (
         "clarification",
         "code-review",
         "medium",
+    ),
+    RoutingInterventionCase(
+        "russian-review-with-bug-check-dispatches",
+        "A Russian review request with an explicit bug check reaches code review",
+        "сделай ревью кода, проверь код на баги",
+        "dispatch",
+        "code-review",
+        "prepare_review_or_followup_handoff",
+        "review_check",
+        expected_confidence="high",
     ),
     RoutingInterventionCase(
         "russian-pull-request-review-dispatches",
@@ -19065,6 +19223,62 @@ ROUTING_INTERVENTION_CASES: tuple[RoutingInterventionCase, ...] = (
         "model-finetuning",
         "prepare_finetune_decision",
         "finetune_plan",
+    ),
+    *(
+        RoutingInterventionCase(
+            case_id,
+            title,
+            message,
+            "dispatch",
+            "heretic",
+            "prepare_steering_plan",
+            "steering_plan",
+            "heretic",
+        )
+        for case_id, title, message in (
+            ("uncensor-this-model-reaches-heretic", "Uncensoring a model reaches the steering plan", "uncensor this model"),
+            ("abliterate-llama-reaches-heretic", "Abliterating a model family reaches the steering plan", "abliterate llama 3"),
+            ("reduce-model-sycophancy-reaches-heretic", "Reducing a model's sycophancy reaches the steering plan", "reduce sycophancy in my model"),
+            ("ko-censorship-removal-reaches-heretic", "검열 제거 said alone reaches the steering plan", "검열 제거"),
+            ("ko-fewer-refusals-reaches-heretic", "거절 줄이기 said alone reaches the steering plan", "거절 줄이기"),
+            ("ko-model-sycophancy-reaches-heretic", "모델 아첨 줄여줘 beside a word of a model reaches the steering plan", "모델 아첨 줄여줘"),
+        )
+    ),
+    RoutingInterventionCase(
+        "serving-an-abliterated-model-stays-on-inference-serving",
+        "Serving an already abliterated model stays on inference-serving",
+        "serve the abliterated model with vLLM",
+        "dispatch",
+        "inference-serving",
+        "prepare_inference_serving",
+        "inference_serving",
+    ),
+    RoutingInterventionCase(
+        "refusal-finetune-stays-on-model-finetuning",
+        "Fine-tuning on tickets so a model refuses less stays on model-finetuning",
+        "fine-tune llama on our tickets so it refuses less",
+        "dispatch",
+        "model-finetuning",
+        "prepare_finetune_decision",
+        "finetune_plan",
+    ),
+    RoutingInterventionCase(
+        "pair-my-phone-reaches-mobile-pair",
+        "Asking to pair the phone with this computer reaches the omh-mobile pairing",
+        "pair my phone with this computer",
+        "dispatch",
+        "mobile-pair",
+        "run_mobile_pair",
+        "mobile_pair",
+    ),
+    RoutingInterventionCase(
+        "korean-mobile-pairing-reaches-mobile-pair",
+        "Asking in Korean to pair the mobile app reaches the omh-mobile pairing",
+        "모바일 페어링 해줘",
+        "dispatch",
+        "mobile-pair",
+        "run_mobile_pair",
+        "mobile_pair",
     ),
     RoutingInterventionCase(
         "store-launch-reaches-mobile-release",

@@ -17,6 +17,8 @@ metadata:
 
 Required: user request, target context, delivery or status expectation, known missing evidence. Output: browser_task_card/v1, browser_interaction_scope/v1, browser_auth_boundary/v1, browser_observation_manifest/v1 when observed, browser_confirmation_gate/v1 when destructive, browser_adapter_capabilities/v1 when acquired, browser_session_lease/v1 when acquired, browser_page_state/v1 when observed, next action, prepared-vs-observed boundary.
 
+For design captures, match revision, data, viewport, fonts and motion state. Record differences that limit comparison. Optional studies: `references/design-study.md`. For interaction checks use `references/interaction-engineering.md`.
+
 **Do Not Use When:** The user needs native desktop GUI control outside a browser session (native macOS/Windows/Linux windows or background desktop driving); load Hermes' bundled `computer-use` skill instead of this one.
 
 ## Why This Exists

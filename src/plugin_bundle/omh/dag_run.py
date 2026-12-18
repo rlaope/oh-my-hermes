@@ -37,22 +37,25 @@ through the ``[dag:<run>/<node>]`` goal marker the delegation ledger reads at
 status is a report, and a returned node waits for ``settle``. A child marked
 ``lost`` (`dag_tool` found the Hermes process it ran in gone: a restart ends
 a child and fires no stop) does not count, so its node is out with no child
-and is offered again at once, at most `MAX_LOST_REOFFERS` times per attempt;
-past that the parent settles it. A node out longer than `STUCK_AFTER_SECONDS`
-is named in every view (`stuck`); the profile can move that mark, the
+and waits for the parent to settle it if a current local report survived
+(`dag_tool.derive_for_dispatch`). Otherwise it is offered again at once, at
+most `MAX_LOST_REOFFERS` times per attempt, then left to the parent to settle.
+A node out longer than `STUCK_AFTER_SECONDS` is named in every view (`stuck`);
+the profile can move that mark, the
 re-offer wait and the re-offer bound (`Limits`). A failed or blocked node blocks its
 dependents and nothing else. ``repair`` adds a group
-of repair nodes for a failed or blocked node, at most `MAX_REPAIR_CYCLES` per
-original node. Its last repair cycle briefs a re-plan from the earlier
-failures, not another retry of the same approach. Once its latest group is
+of repair nodes for a failed or blocked node. Each original node has the
+run's repair cap, defaulting to `MAX_REPAIR_CYCLES`. From `REPLAN_CYCLE`
+onward the repair brief includes evidence of earlier failures. Once its latest group is
 all accepted the original counts as satisfied and the nodes after it read
 the group's handoff files, except a verification node (or a role-less writer
 guessed as one, ``role_guess``): it runs again, and only its own accepted
 re-run satisfies it. Nodes of an earlier group that never got accepted are
 superseded. ``extend`` adds a round of nodes to a run whose every node passed
 when the goal check finds work missing, at most `MAX_EXTEND_ROUNDS` per run.
-Each node records where it came from (``origin``): ``define``,
-``repair:<root>`` or ``extend:<round>``.
+After exhaustion, the parent can explicitly add one independent round
+while the exhausted root stays terminal. Node origins are ``define``,
+``repair:<root>``, ``extend:<round>`` and ``extend:stopped:<round>``.
 
 A re-run can carry work forward, only when the parent asks
 (``carry_forward``, the base revision the run builds on): a node accepted in
@@ -119,10 +122,10 @@ import time
 from typing import Any, Final
 import unicodedata
 
-from . import dag_core
+from . import dag_core, dag_workspace
 from .awareness_delivery import _awareness_delivery_lock, _with_windows_retry
 from .delegation_ledger import ledger_key
-from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS
+from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS, MIXTURE_CATEGORY_ALIASES
 from .iso_datetime import strict_fromisoformat
 from .omh_identities import IDENTITY_REFERENCE_RE, resolve_identity
 
@@ -144,7 +147,10 @@ MAX_REASON_CHARS: Final = 200
 # The goal split into separately checkable outcomes (`criteria`), each an id and one line, given at define or extend.
 MAX_CRITERIA: Final = 12
 MAX_CRITERION_CHARS: Final = MAX_GOAL_CHARS
+MAX_CRITERION_CHECK_CHARS: Final = 240
 CRITERION_FIELDS: Final = frozenset({"id", "text"})
+CRITERION_OPTIONAL_FIELDS: Final = frozenset({"check"})
+_CRITERION_CHECK_SHELL_META: Final = re.compile(r"[\n\r;&|`$<>(){}]")
 # What a verify node's handoff says per criterion (`criterion_statuses`); a view adds `unchecked` (no read yet).
 CRITERION_STATUSES: Final = ("met", "unmet", "unobserved")
 # How much of a verify node's handoff is read for its criterion lines; the rest is ignored.
@@ -160,7 +166,10 @@ SCOPE_MAP_CHARS: Final = 600
 LEFTOVER_PATHS_CHARS: Final = 300
 MAX_REPAIR_CYCLES: Final = 2
 REPLAN_CYCLE: Final = MAX_REPAIR_CYCLES
+MAX_REPAIR_CYCLES_LIMIT: Final = 10
 MAX_EXTEND_ROUNDS: Final = 2
+MAX_STOPPED_CONTINUATIONS: Final = 1
+MAX_STRATEGY_CHARS: Final = 240
 MAX_PROVIDER_RETRIES: Final = 1
 MAX_PARKS: Final = 3
 # A child cannot be woken (Hermes arms no completion notice for a delegated child), so a wait it sits through is a
@@ -185,6 +194,9 @@ MAX_LOST_REOFFERS_LIMIT: Final = 10
 # A child counts for an attempt when it started no earlier than this before the attempt was handed out.
 BIND_SLACK_SECONDS: Final = 2.0
 CATEGORIES: Final = tuple(HERMES_MIXTURE_CATEGORY_CHAINS)
+# The two review lanes (`review` split on 2026-12-10): a `role=review` node takes one of them, and a review step runs
+# both side by side, review-deep on the diff and review-wide on the code around it, the parent merging what each finds.
+REVIEW_CATEGORIES: Final = frozenset({"review-deep", "review-wide"})
 DEEP_CATEGORIES: Final = frozenset({"deep", "deep-work"})
 # The categories that carry the one judgement deciding a run (a design decision, a root cause, a contested
 # trade-off); a graph this wide with none of them is told to give that node `ultrabrain` (`no_judgement_node`).
@@ -278,6 +290,14 @@ MAX_CONTRACT_LINE_CHARS: Final = 200
 # The lines a child gets for its contract, right after its prompt (native task and external export alike).
 FORBIDDEN_PREFIX: Final = "Do not (your contract forbids it; if the task needs it, stop and say so): "
 STOP_PREFIX: Final = "Stop and report instead of continuing when: "
+# Named node lifecycle stages (#3309), mapped from derived state and stamped on attempts at dispatch/settle.
+LIFECYCLE_STAGES: Final = ("defined", "dispatched", "running", "terminal", "settled")
+# Tools that count as executing a check for a verify node when `tool_call_history` is reported (#3309).
+VERIFY_TOOLS: Final = frozenset({"terminal", "execute_code", "process", "omh_browser"})
+_HANDOFF_REF: Final = re.compile(r"\{\{handoff(?::([a-z0-9][a-z0-9-]{0,31}))?\}\}")
+_TYPED_HANDOFF_PATH: Final = re.compile(
+    r"(?:[~/][^\s`'\"),;<>]*|\.{1,2}/[^\s`'\"),;<>]*)?(?:runtime/dag/|\.omh/dag/)[^\s`'\"),;<>]+\.md"
+)
 # What a node is for, as the parent declares it (``build`` when it names none). A ``build`` node with a write scope is a
 # producer; baseline, verify and review nodes stay native whoever builds, and only a ``verify`` node verifies the goal.
 ROLES: Final = ("build", "baseline", "verify", "review")
@@ -416,7 +436,13 @@ def read_run(path: Path) -> dict[str, Any] | None:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return None
-    return raw if _record_shape_ok(raw) else None
+    if not _record_shape_ok(raw):
+        return None
+    # A run defined before a category rename stores the old name (`review` before the 2026-12-10 split); it reads as
+    # the category the name became, so the run keeps going across the update.
+    for node in raw["nodes"]:
+        node["category"] = MIXTURE_CATEGORY_ALIASES.get(node["category"], node["category"])
+    return raw
 
 
 def _record_shape_ok(raw: object) -> bool:
@@ -433,6 +459,16 @@ def _record_shape_ok(raw: object) -> bool:
     # The fast mark `define` decided once (`fast_ineligible`); a run defined without it has no key.
     if "fast" in raw and not isinstance(raw["fast"], bool):
         return False
+    if "max_repair_cycles" in raw and (
+        isinstance(raw["max_repair_cycles"], bool)
+        or not isinstance(raw["max_repair_cycles"], int)
+        or not MAX_REPAIR_CYCLES <= raw["max_repair_cycles"] <= MAX_REPAIR_CYCLES_LIMIT
+    ):
+        return False
+    if "kanban_dispatch" in raw and not (
+        isinstance(raw["kanban_dispatch"], str) and re.fullmatch(r"[0-9a-f]{64}", raw["kanban_dispatch"])
+    ):
+        return False
     # The person's pause (`pause`); a run never paused, or resumed since, has no key.
     if "paused_at" in raw and _number(raw["paused_at"]) is None:
         return False
@@ -445,11 +481,16 @@ def _record_shape_ok(raw: object) -> bool:
     admitted = {*EXTERNAL_OWNERS, *snapshot}
     if not isinstance(owners, list) or not all(isinstance(owner, str) and owner in admitted for owner in owners):
         return False
+    default_owner = raw.get("default_build_owner")
+    if default_owner is not None and (not isinstance(default_owner, str) or default_owner not in admitted):
+        return False
     # The goal criteria (`_validated_criteria`); a run defined without them has no key.
     criteria = raw.get("criteria", [])
     if not isinstance(criteria, list) or not all(
             isinstance(item, dict) and isinstance(item.get("id"), str) and _ID.fullmatch(item["id"])
-            and isinstance(item.get("text"), str) for item in criteria):
+            and isinstance(item.get("text"), str)
+            and ("check" not in item or (isinstance(item["check"], str) and bool(item["check"].strip())))
+            for item in criteria):
         return False
     if len({item["id"] for item in criteria}) != len(criteria):
         return False
@@ -459,7 +500,10 @@ def _record_shape_ok(raw: object) -> bool:
             return False
         if not isinstance(node.get("attempts"), list) or not all(isinstance(item, dict) for item in node["attempts"]):
             return False
-        if not isinstance(node.get("prompt"), str) or node.get("category") not in CATEGORIES:
+        if any("stage" in item and item["stage"] not in LIFECYCLE_STAGES for item in node["attempts"]):
+            return False
+        if not isinstance(node.get("prompt"), str) or (
+                node.get("category") not in CATEGORIES and node.get("category") not in MIXTURE_CATEGORY_ALIASES):
             return False
         if "role" in node and node["role"] not in ROLES:
             return False
@@ -471,18 +515,33 @@ def _record_shape_ok(raw: object) -> bool:
         for key in ("forbidden", "stop"):
             if key in node and (not isinstance(node[key], list) or not all(isinstance(i, str) for i in node[key])):
                 return False
+        if "strategy" in node and (not isinstance(node["strategy"], str) or len(node["strategy"]) > MAX_STRATEGY_CHARS):
+            return False
+        if "strategy_fingerprint" in node and (
+            not isinstance(node["strategy_fingerprint"], str) or not node["strategy_fingerprint"]
+        ):
+            return False
     if dag_core.layers(ids, {node["id"]: node["depends_on"] for node in nodes}) is None:
         return False
     repairs = raw.get("repairs")
     extends = raw.get("extends", [])
+    continuations = raw.get("continuations", [])
     return isinstance(repairs, dict) and all(
         isinstance(groups, list) and all(isinstance(group, list) and set(group) <= known for group in groups)
         for groups in repairs.values()
-    ) and isinstance(extends, list) and all(isinstance(group, list) and set(group) <= known for group in extends)
+    ) and isinstance(extends, list) and all(
+        isinstance(group, list) and set(group) <= known for group in extends
+    ) and isinstance(continuations, list) and len(continuations) <= MAX_STOPPED_CONTINUATIONS and all(
+        isinstance(group, list) and bool(group) and all(isinstance(key, str) and key in known for key in group)
+        for group in continuations
+    )
 
 
-def write_run(path: Path, record: Mapping[str, Any]) -> None:
-    data = json.dumps(record, sort_keys=True).encode("utf-8")
+def write_run(path: Path, record: dict[str, Any]) -> None:
+    data = json.dumps(record, sort_keys=True).encode("utf-8") + b"\n"
+    if len(data) > MAX_RECORD_BYTES:
+        dag_workspace.make_room(record, len(data) - MAX_RECORD_BYTES)
+        data = json.dumps(record, sort_keys=True).encode("utf-8") + b"\n"
     if len(data) > MAX_RECORD_BYTES:
         raise DagRefusal("record_too_large", "This run's plan is too large to keep; use fewer or shorter nodes.")
     if path.is_symlink():
@@ -492,7 +551,7 @@ def write_run(path: Path, record: Mapping[str, Any]) -> None:
         # Created 0600: the record holds the node prompts, so it is never readable to others, not even briefly.
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data + b"\n")
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         # Windows denies the replace while another settle or ready transiently has the record open (WinError 5/32):
@@ -563,10 +622,10 @@ def make_room(omh_home: Path, session_id: str, children: Sequence[Mapping[str, A
 # ── validation ───────────────────────────────────────────────────────────
 
 
-def _plain(value: object, limit: int, reason: str, say: str) -> str:
+def _plain(value: object, limit: int, reason: str, say: str, *, preserve_spaces: bool = False) -> str:
     if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit or _CONTROL.search(value):
         raise DagRefusal(reason, say)
-    return " ".join(value.split())
+    return value.strip() if preserve_spaces else " ".join(value.split())
 
 
 def valid_id(value: object, reason: str, say: str) -> str:
@@ -588,6 +647,8 @@ def _validated_node(raw: object, owners: Collection[str] = EXTERNAL_OWNERS) -> d
         raise DagRefusal("invalid_label",
                          f"Node {node_id}: a label cannot hold a [dag:...] or [omh-team:...] marker; OMH adds its own.")
     category = raw.get("category")
+    # `review` (before the 2026-12-10 split) is review-deep.
+    category = MIXTURE_CATEGORY_ALIASES.get(category, category) if isinstance(category, str) else category
     if category not in CATEGORIES:
         raise DagRefusal("invalid_category", f"Node {node_id} needs a category: {', '.join(CATEGORIES)}.")
     prompt = raw.get("prompt")
@@ -722,6 +783,115 @@ def child_exit(child: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return dict(value) if isinstance(value, Mapping) and value else None
 
 
+def child_tools(child: Mapping[str, Any] | None) -> dict[str, int] | None:
+    """Metadata-only tool call counts from `subagent_stop`'s `tool_call_history`, or None when not reported."""
+    if not isinstance(child, Mapping):
+        return None
+    stop = child.get("stop")
+    if not isinstance(stop, Mapping):
+        return None
+    tools = stop.get("tools")
+    if not isinstance(tools, Mapping) or not tools:
+        return None
+    return {str(k): int(v) for k, v in tools.items() if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0} or None
+
+
+def verify_ran(tools: Mapping[str, int]) -> bool:
+    """Whether a verify child's observed tool calls include an execution/check tool (#3309)."""
+    return any(name in VERIFY_TOOLS or name.startswith("browser_") for name in tools)
+
+
+def lifecycle_stage(state: str) -> str:
+    """Map a derived node state to one of the five named lifecycle stages (#3309)."""
+    if state in ("ready", "waiting", "held"):
+        return "defined"
+    if state == "handed_out":
+        return "dispatched"
+    if state == "running":
+        return "running"
+    if state in ("returned", STOPPED):
+        return "terminal"
+    return "settled"
+
+
+def attempt_stage(attempt: Mapping[str, Any], child: Mapping[str, Any] | None = None) -> str:
+    """The named lifecycle stage of one attempt record, including legacy attempts without a stored ``stage`` (#3309)."""
+    if attempt.get("outcome"):
+        return "settled"
+    if isinstance(child, Mapping) and not child.get("lost"):
+        if isinstance(child.get("stop"), Mapping):
+            return "terminal"
+        return "running"
+    stored = attempt.get("stage")
+    if isinstance(stored, str) and stored in LIFECYCLE_STAGES:
+        return stored
+    return "dispatched"
+
+
+def expand_handoffs(text: str, record: Mapping[str, Any], node: Mapping[str, Any], omh_home: Path) -> str:
+    """Expand ``{{handoff}}`` and ``{{handoff:<node_id>}}`` through `node_handoff` / `read_handoff_path` (#3309).
+
+    Unknown node ids are left untouched so `run_lint` can warn on them without guessing.
+    """
+    if "{{handoff" not in text:
+        return text
+    known = {str(item["id"]) for item in record["nodes"]}
+    self_id = str(node["id"])
+
+    def _replace(match: re.Match[str]) -> str:
+        ref = match.group(1)
+        if ref is None:
+            return node_handoff(record, omh_home, self_id)
+        if ref not in known:
+            return match.group(0)
+        return read_handoff_path(record, omh_home, ref)
+
+    return _HANDOFF_REF.sub(_replace, text)
+
+
+def _handoff_lint(record: Mapping[str, Any]) -> list[str]:
+    """Advisory warnings for hand-typed handoff paths that disagree with `node_handoff` and unknown placeholders."""
+    findings: list[str] = []
+    known = {str(item["id"]) for item in record["nodes"]}
+    key = ledger_key(str(record["session_id"]))
+    run = str(record["run"])
+    valid_suffixes = tuple(f"/{key}/{run}/{nid}.md" for nid in known)
+    carried_paths: set[str] = set()
+    for item in record["nodes"]:
+        last = (item.get("attempts") or [None])[-1]
+        if isinstance(last, Mapping) and last.get("outcome") == CARRIED and isinstance(last.get("carried_from"), Mapping):
+            handoff = last["carried_from"].get("handoff")
+            if isinstance(handoff, str) and handoff:
+                carried_paths.add(handoff.replace("\\", "/"))
+    root = record.get("handoff_root")
+    root_prefix = root.replace("\\", "/").rstrip("/") + "/" if isinstance(root, str) and root else ""
+    for node in record["nodes"]:
+        node_id = str(node["id"])
+        prompt = str(node["prompt"])
+        seen_refs: set[str] = set()
+        for match in _HANDOFF_REF.finditer(prompt):
+            ref = match.group(1)
+            if ref is not None and ref not in known and ref not in seen_refs:
+                seen_refs.add(ref)
+                findings.append(f"handoff_ref_unknown:{node_id}:{ref}")
+        seen_paths: set[str] = set()
+        candidates = [m.group(0) for m in _TYPED_HANDOFF_PATH.finditer(prompt)]
+        if root_prefix and root_prefix in prompt:
+            for m in re.finditer(re.escape(root_prefix) + r"[^\s`'\"),;<>]+\.md", prompt):
+                if m.group(0) not in candidates:
+                    candidates.append(m.group(0))
+        for raw_path in candidates:
+            cleaned = raw_path.rstrip(".,;:)")
+            normalized = cleaned.replace("\\", "/")
+            if normalized in seen_paths:
+                continue
+            seen_paths.add(normalized)
+            if normalized in carried_paths or normalized.endswith(valid_suffixes):
+                continue
+            findings.append(f"handoff_path_mismatch:{node_id}:{cleaned[:120]}")
+    return findings
+
+
 def _review_focus(value: object, node_id: str) -> str:
     """A node's review focus as one line: absent (``""``) when left out, null, empty or spaces only. Refused when it
     is no string, holds a control character, is only line breaks or tabs, or runs past `MAX_REVIEW_FOCUS_CHARS`."""
@@ -753,8 +923,12 @@ def _validated_criteria(raw: object, taken: Sequence[str] = ()) -> list[dict[str
     criteria: list[dict[str, str]] = []
     seen = set(taken)
     for item in raw:
-        if not isinstance(item, Mapping) or set(item) != CRITERION_FIELDS:
-            raise DagRefusal("invalid_criteria", "Each criterion takes exactly id and text.")
+        if (
+            not isinstance(item, Mapping)
+            or not CRITERION_FIELDS <= set(item)
+            or set(item) - (CRITERION_FIELDS | CRITERION_OPTIONAL_FIELDS)
+        ):
+            raise DagRefusal("invalid_criteria", "Each criterion takes id, text, and optional check.")
         raw_id = item.get("id")
         # Read in lower case (`C1` is `c1`), here and in the handoff lines (`criterion_status`).
         criterion_id = valid_id(raw_id.lower() if isinstance(raw_id, str) else raw_id, "invalid_criteria",
@@ -767,15 +941,35 @@ def _validated_criteria(raw: object, taken: Sequence[str] = ()) -> list[dict[str
         text = item.get("text")
         if isinstance(text, str) and "\n" in text:
             text = None
-        criteria.append({"id": criterion_id, "text": _plain(
+        cleaned: dict[str, str] = {"id": criterion_id, "text": _plain(
             text, MAX_CRITERION_CHARS, "invalid_criteria",
-            f"Criterion {criterion_id}: text is one plain line of at most {MAX_CRITERION_CHARS} characters.")})
+            f"Criterion {criterion_id}: text is one plain line of at most {MAX_CRITERION_CHARS} characters.")}
+        if "check" in item and item["check"] is not None:
+            raw_check = item["check"]
+            if isinstance(raw_check, str) and ("\n" in raw_check or _CRITERION_CHECK_SHELL_META.search(raw_check)):
+                raw_check = None
+            cleaned["check"] = _plain(
+                raw_check, MAX_CRITERION_CHECK_CHARS, "invalid_criteria",
+                f"Criterion {criterion_id}: check is one plain command or check identity without shell "
+                f"metacharacters, at most {MAX_CRITERION_CHECK_CHARS} characters.", preserve_spaces=True)
+        criteria.append(cleaned)
     return criteria
 
 
 def run_criteria(record: Mapping[str, Any]) -> list[dict[str, str]]:
     """The run's goal criteria, in the order given; ``[]`` for a run defined without them."""
     return list(record.get("criteria") or [])
+
+
+def check_instructions(record: Mapping[str, Any]) -> list[str]:
+    """Shared by the verify child's brief and the parent's own verify turn."""
+    return [
+        f"Check {item['id']} ({item['check']}): " + (
+            "report unobserved on this remote backend." if record.get("backend") else
+            "use omh_gather_evidence with this exact command in the workspace root during this attempt. "
+            "A passing receipt on the unchanged tree is required. The handoff line alone cannot meet it.")
+        for item in run_criteria(record) if item.get("check")
+    ]
 
 
 def criterion_lines(data: bytes) -> list[str]:
@@ -883,7 +1077,7 @@ def require_named_roles(raw_nodes: Sequence[Mapping[str, Any]]) -> None:
 
 def _require_graph(
     nodes: Sequence[Mapping[str, Any]], *, editable: Iterable[str] | None = None, involving: Iterable[str] = (),
-    before: Mapping[str, Iterable[str]] | None = None,
+    before: Mapping[str, Iterable[str]] | None = None, protected: Collection[str] = (),
 ) -> None:
     """The hard rejects over a whole graph: references, cycles, and write scopes shared without an edge.
 
@@ -899,7 +1093,8 @@ def _require_graph(
     not the run against itself again (two earlier nodes are not the new
     nodes' to change). ``before`` adds orderings the scope check counts as
     edges, {node: nodes ordered before it}: a repair group runs before every
-    node that waits on the node it repairs.
+    node that waits on the node it repairs. A continuation can read earlier
+    results but cannot claim a ``protected`` write scope, even with an edge.
     """
     ids = [str(node["id"]) for node in nodes]
     if len(set(ids)) != len(ids):
@@ -923,9 +1118,16 @@ def _require_graph(
         f"{first} writes {', '.join(entry for entry in shared if entry in scopes[first])} and "
         f"{second} writes {', '.join(entry for entry in shared if entry in scopes[second])}"
         for first, second, shared, joined in dag_core.shared_scope_pairs(list(scopes.items()), ordered, as_paths=True)
-        if not joined and first in checked and second in checked and (not new or first in new or second in new)
+        if first in checked and second in checked and (not new or first in new or second in new)
+        and (not joined or first in protected or second in protected)
     ]
     if overlaps:
+        if protected:
+            raise DagRefusal(
+                "write_scope_overlap",
+                f"These scopes overlap: {'; '.join(overlaps[:OVERLAPS_NAMED])}. A continuation and its repairs "
+                "must keep earlier scopes separate. Order shared writes within the new group by dependency.",
+            )
         raise DagRefusal(
             "write_scope_overlap",
             f"These nodes write overlapping paths with no edge between them: {'; '.join(overlaps[:OVERLAPS_NAMED])}"
@@ -1028,7 +1230,7 @@ def lint(nodes: Sequence[Mapping[str, Any]], *, defining: bool = True) -> list[s
     # Only a declared review: a guessed one (a role-less or stored node) is not asked to move. Verify nodes are left
     # alone: they judge the run goal, which can need a high category.
     findings += [f"review_not_review_category:{node['id']}" for node in nodes
-                 if node.get("role") == "review" and node["category"] != "review"]
+                 if node.get("role") == "review" and node["category"] not in REVIEW_CATEGORIES]
     # A build node that writes code and says nothing about what the parent will check when it reads the work.
     findings += [f"no_review_focus:{node['id']}" for node in nodes
                  if node_role(node) == DEFAULT_ROLE and node["write_scope"] and writes_code(node)
@@ -1167,7 +1369,7 @@ def fast_say(reasons: Sequence[str]) -> str:
 
 def run_lint(record: Mapping[str, Any], *, defining: bool = True) -> list[str]:
     """The run's lint as its record keeps it: `lint`, less what a fast run does not need (`FAST_QUIET_LINT`)."""
-    findings = lint(record["nodes"], defining=defining)
+    findings = [*lint(record["nodes"], defining=defining), *_handoff_lint(record)]
     if record.get("fast"):
         findings = [finding for finding in findings if finding not in FAST_QUIET_LINT]
     return findings
@@ -1235,6 +1437,49 @@ def define_fast_lint(record: Mapping[str, Any]) -> list[str]:
     return [] if fast_ineligible(record["nodes"]) else ["fast_eligible"]
 
 
+def joined_batch_lint(record: Mapping[str, Any]) -> list[str]:
+    """Advisory define-time lint for joined turns (one-shot / Kanban) where each `delegate_task` call runs serially.
+
+    Only siblings in the same `tasks` array run concurrently, and `calls_for` groups ready nodes by
+    `(category, fallback, retries, local, identity)`. When independent nodes in the same topological layer share
+    the same `local` setting (so no local-only boundary separates them) yet split into separate calls due to
+    differing `category` or optional `identity`, emit an advisory finding suggesting matching category and
+    identity for comparable independent tasks while keeping distinct routes, effort, or identity instructions
+    separate when needed.
+    """
+    # This is a planning hint. Slots, retries and local model availability can still
+    # change the actual number of calls. A requested owner outside the admitted set
+    # falls back to native delegation, just as in dag_tool._owner_exports.
+    owners = set(record.get("owners") or ())
+    skip = set(parent_nodes(record))
+    native = {node["id"]: node for node in record["nodes"]
+              if node["id"] not in skip and node.get("owner") not in owners
+              and not any(attempt.get("outcome") == CARRIED for attempt in node["attempts"])}
+    findings: list[str] = []
+    for layer_idx, layer in enumerate(record["topology"]["layers"]):
+        for is_local in (False, True):
+            part = [native[key] for key in layer if key in native and bool(native[key].get("local")) == is_local]
+            groups = {(node["category"], node.get("identity") or "") for node in part}
+            if len(groups) < 2:
+                continue
+            categories = {cat for cat, _ in groups}
+            identities = {ident for _, ident in groups}
+            reasons: list[str] = []
+            if len(categories) > 1:
+                reasons.append("category")
+            if len(identities) > 1:
+                reasons.append("identity")
+            node_list = ",".join(str(node["id"]) for node in part)
+            why = " and ".join(reasons)
+            findings.append(
+                f"joined_batch_split:layer {layer_idx} ({node_list}) has {len(groups)} groups by {why}. "
+                "In a joined turn delegate_task runs one call at a time, so only siblings in the same tasks array "
+                "run concurrently. Match category and optional identity for comparable independent nodes, or keep "
+                "separate calls when distinct routes, effort, or identity instructions are needed."
+            )
+    return findings
+
+
 def verification_misses(nodes: Sequence[Mapping[str, Any]], verifiers: Sequence[Mapping[str, Any]], *,
                         skip: Iterable[str] = ()) -> list[str]:
     """The producers (`is_producer`) no node of ``verifiers`` follows, sorted; ``skip`` names nodes left out.
@@ -1272,8 +1517,27 @@ def topology(nodes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def repair_limit(record: Mapping[str, Any]) -> int:
+    """This run's validated repair-cycle cap, defaulting to `MAX_REPAIR_CYCLES`."""
+    raw = record.get("max_repair_cycles")
+    if isinstance(raw, int) and not isinstance(raw, bool) and MAX_REPAIR_CYCLES <= raw <= MAX_REPAIR_CYCLES_LIMIT:
+        return raw
+    return MAX_REPAIR_CYCLES
+
+
+def _validated_max_repair_cycles(value: object) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not MAX_REPAIR_CYCLES <= value <= MAX_REPAIR_CYCLES_LIMIT:
+        raise DagRefusal(
+            "invalid_max_repair_cycles",
+            f"max_repair_cycles must be an integer between {MAX_REPAIR_CYCLES} and {MAX_REPAIR_CYCLES_LIMIT}.",
+        )
+    return None if value == MAX_REPAIR_CYCLES else value
+
+
 def definition_digest(nodes: Sequence[Mapping[str, Any]], criteria: Sequence[Mapping[str, str]] = (),
-                      *, fast: bool = False) -> str:
+                      *, fast: bool = False, max_repair_cycles: int | None = None) -> str:
     # A build role is left out, so a run stored before nodes carried a role, defined again unchanged, is the same run.
     shape: object = [{key: node[key] for key in sorted(NODE_FIELDS)
                       if key in node and (key != "role" or node[key] != DEFAULT_ROLE)}
@@ -1285,12 +1549,16 @@ def definition_digest(nodes: Sequence[Mapping[str, Any]], criteria: Sequence[Map
         # A fast run of the same nodes is a different run (the parent checks it itself), and only then: a run defined
         # without `fast` keeps the digest it always had.
         shape = {"fast": True, "nodes": shape}
+    if max_repair_cycles is not None and max_repair_cycles != MAX_REPAIR_CYCLES:
+        # An opt-in extended repair budget changes the run's contract; default runs keep the digest they always had.
+        shape = {"max_repair_cycles": max_repair_cycles, "nodes": shape}
     return hashlib.sha256(json.dumps(shape, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
 def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes: object, now: float, *,
                oneshot_limit: int | None = None, oneshot_spent: int = 0,
                named_roles: bool = True, criteria: object = None, fast: object = False,
+               max_repair_cycles: object = None,
                owners: Collection[str] = EXTERNAL_OWNERS) -> dict[str, Any]:
     """A validated run record. ``oneshot_limit`` and ``oneshot_spent``: the one-shot child budget and the children
     this process already started against it; a graph over what is left is refused. ``named_roles=False`` leaves
@@ -1298,11 +1566,14 @@ def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes:
     before nodes carried a role, defined again unchanged, is the same run). ``criteria``: the goal's separately
     checkable outcomes (`_validated_criteria`); ``None`` keeps the record as it was before criteria existed.
     ``fast``: the parent asked for the fast path. The record gets ``fast: true`` only when `fast_ineligible` passes;
-    a graph that does not qualify is defined as it always was, with ``fast_ineligible:<reasons>`` in its lint."""
+    a graph that does not qualify is defined as it always was, with ``fast_ineligible:<reasons>`` in its lint.
+    ``max_repair_cycles``: optional per-run repair cap in ``[MAX_REPAIR_CYCLES, MAX_REPAIR_CYCLES_LIMIT]``; omitted
+    when absent or equal to the default."""
     if not isinstance(raw_nodes, list) or not raw_nodes:
         raise DagRefusal("empty_graph", "A run needs at least one node.")
     if fast is not None and not isinstance(fast, bool):
         raise DagRefusal("invalid_fast", "fast is true or false.")
+    repair_cap = _validated_max_repair_cycles(max_repair_cycles)
     if len(raw_nodes) > MAX_NODES:
         raise DagRefusal("too_many_nodes", f"A run holds at most {MAX_NODES} nodes; split the goal into phases.")
     remaining = None if oneshot_limit is None else max(0, oneshot_limit - oneshot_spent)
@@ -1333,7 +1604,7 @@ def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes:
         "run": run,
         "name": title,
         "goal": stated,
-        "digest": definition_digest(nodes, checks, fast=adopt_fast),
+        "digest": definition_digest(nodes, checks, fast=adopt_fast, max_repair_cycles=repair_cap),
         "defined_at": now,
         "updated_at": now,
         "cancelled_at": None,
@@ -1344,6 +1615,8 @@ def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes:
     }
     if adopt_fast:
         record["fast"] = True
+    if repair_cap is not None:
+        record["max_repair_cycles"] = repair_cap
     record["lint"] = run_lint(record)
     if fast is True and ineligible:
         record["lint"].append(f"fast_ineligible:{','.join(ineligible)}")
@@ -1510,13 +1783,106 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
             info["state"] = "held" if info["held_by"] else "waiting"
         else:
             info["state"] = "ready"
+    for info in base.values():
+        info["stage"] = lifecycle_stage(info["state"])
     return base
 
 
 def cycles_left(record: Mapping[str, Any], node_id: str) -> int:
     nodes = {str(node["id"]): node for node in record["nodes"]}
     root = _root(nodes[node_id]) if node_id in nodes else node_id
-    return MAX_REPAIR_CYCLES - len((record.get("repairs") or {}).get(root, []))
+    return max(0, repair_limit(record) - len((record.get("repairs") or {}).get(root, [])))
+
+
+def unresolved_diagnostics(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Leak-free stall diagnostics: unresolved criteria, actual producer dependencies, and per-root repair counts.
+
+    Carries only node ids, criterion ids/status words, and integer counts — never raw prompts or handoff text.
+    """
+    failures = open_failures(record, derived)
+    nodes_by_id = {str(node["id"]): node for node in record["nodes"]}
+    parents = {str(node["id"]): list(node.get("depends_on") or []) for node in record["nodes"]}
+    groups: Mapping[str, list[list[str]]] = record.get("repairs") or {}
+    cap = repair_limit(record)
+    exhausted_roots: list[str] = []
+    open_roots: list[str] = []
+    seen_roots: set[str] = set()
+    for node_id in failures:
+        root = _root(nodes_by_id[node_id]) if node_id in nodes_by_id else node_id
+        if root in seen_roots:
+            continue
+        seen_roots.add(root)
+        if cycles_left(record, node_id) <= 0:
+            exhausted_roots.append(root)
+        else:
+            open_roots.append(root)
+    exhausted_roots.sort()
+    open_roots.sort()
+
+    cview = criteria_view(record, derived)
+    unresolved_criteria = (
+        [{"id": str(item["id"]), "status": str(item["status"])}
+         for item in cview["items"] if item["status"] in ("unmet", "unobserved")]
+        if cview is not None else []
+    )
+
+    ancestor_ids: set[str] = set()
+    for node_id in failures:
+        ancestor_ids.add(node_id)
+        ancestor_ids.update(ancestors(node_id, parents))
+        if node_id in nodes_by_id:
+            root = _root(nodes_by_id[node_id])
+            ancestor_ids.add(root)
+            ancestor_ids.update(ancestors(root, parents))
+    producer_dependencies = [
+        str(node["id"]) for node in record["nodes"]
+        if derived[str(node["id"])]["state"] != "superseded"
+        and is_producer(node)
+        and (str(node["id"]) in ancestor_ids or str(node.get("repairs") or "") in ancestor_ids)
+    ]
+
+    budget_roots = {
+        root: {"used": len(groups.get(root, [])), "left": max(0, cap - len(groups.get(root, [])))}
+        for root in sorted(seen_roots)
+    }
+    return {
+        "exhausted_roots": exhausted_roots,
+        "open_roots": open_roots,
+        "unresolved_criteria": unresolved_criteria,
+        "producer_dependencies": producer_dependencies,
+        "repair_budget": {"cap": cap, "roots": budget_roots},
+    }
+
+
+def continuation_status(
+    record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], *,
+    oneshot_remaining: int | None = None, spend_blocked_reason: str = "",
+) -> dict[str, Any]:
+    """Whether one bounded post-exhaustion continuation round is admissible, and the actionable reason otherwise."""
+    state = run_state(record, derived)
+    used = len(record.get("continuations") or [])
+    remaining = max(0, MAX_STOPPED_CONTINUATIONS - used)
+    exhausted = unresolved_diagnostics(record, derived)["exhausted_roots"]
+    if record.get("cancelled_at") is not None:
+        return {"available": False, "reason": "run_cancelled", "remaining": 0, "exhausted_roots": exhausted}
+    if record.get("paused_at") is not None:
+        return {"available": False, "reason": "run_paused", "remaining": 0, "exhausted_roots": exhausted}
+    if state != "stopped":
+        return {"available": False, "reason": f"run_{state}", "remaining": remaining, "exhausted_roots": exhausted}
+    if remaining <= 0:
+        return {"available": False, "reason": "continuation_limit_reached", "remaining": 0, "exhausted_roots": exhausted}
+    if spend_blocked_reason:
+        return {"available": False, "reason": spend_blocked_reason, "remaining": 0, "exhausted_roots": exhausted}
+    if oneshot_remaining is not None and oneshot_remaining <= 0:
+        return {"available": False, "reason": "oneshot_budget_exhausted", "remaining": 0, "exhausted_roots": exhausted}
+    if len(record["nodes"]) >= MAX_NODES:
+        return {"available": False, "reason": "max_nodes_reached", "remaining": 0, "exhausted_roots": exhausted}
+    return {
+        "available": True,
+        "reason": "unattempted_independent_work_allowed",
+        "remaining": remaining,
+        "exhausted_roots": exhausted,
+    }
 
 
 def open_failures(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> list[str]:
@@ -1556,6 +1922,10 @@ def goal_verdict(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, A
     """
     verdict, reasons = _checks_verdict(record, derived)
     missing = criteria_reasons(record, derived) if verdict != "verify_failed" else []
+    if dag_workspace.pending(record):
+        reasons.append("workspace_changes_unverified")
+        if verdict == "verified":
+            verdict = "unverified"
     return ("unverified", [*reasons, *missing]) if missing else (verdict, reasons)
 
 
@@ -1601,6 +1971,19 @@ def _checks_verdict(record: Mapping[str, Any], derived: Mapping[str, Mapping[str
     return ("unverified", reasons) if reasons else ("verified", [])
 
 
+def checked_status(item: Mapping[str, str], attempt: Mapping[str, Any], status: str) -> str:
+    """A checked met needs the same attempt's stored pass, even on failed or older handoffs."""
+    if not item.get("check") or status != "met":
+        return status
+    observed = attempt.get("observed_criteria")
+    entry = observed.get(item["id"]) if isinstance(observed, Mapping) else None
+    if (isinstance(entry, Mapping) and entry.get("status") == "passed"
+            and entry.get("check") == item["check"] and entry.get("tree_digest")
+            and attempt.get("outcome") == "accepted"):
+        return "met"
+    return "unobserved"
+
+
 def _criterion_reads(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], *,
                      accepted_only: bool) -> dict[str, str]:
     """Each criterion's status as the newest verify read naming it says (by ``settled_at``, then record order).
@@ -1613,7 +1996,7 @@ def _criterion_reads(record: Mapping[str, Any], derived: Mapping[str, Mapping[st
     failed or blocked check still gives its count. A criterion no read names
     is left out.
     """
-    ids = [item["id"] for item in run_criteria(record)]
+    criteria = run_criteria(record)
     reads: list[tuple[float, int, Mapping[str, Any]]] = []
     for order, node in enumerate(record["nodes"]):
         node_id = str(node["id"])
@@ -1623,10 +2006,13 @@ def _criterion_reads(record: Mapping[str, Any], derived: Mapping[str, Mapping[st
             continue
         last = (node.get("attempts") or [None])[-1]
         if isinstance(last, Mapping) and isinstance(last.get("criteria"), Mapping):
-            reads.append((_number(last.get("settled_at")) or 0.0, order, last["criteria"]))
+            reads.append((_number(last.get("settled_at")) or 0.0, order, last))
     found: dict[str, str] = {}
-    for _settled, _order, statuses in sorted(reads, key=lambda read: (read[0], read[1])):
-        found.update({key: str(statuses[key]) for key in ids if statuses.get(key) in CRITERION_STATUSES})
+    for _settled, _order, attempt in sorted(reads, key=lambda read: (read[0], read[1])):
+        for item in criteria:
+            status = attempt["criteria"].get(item["id"])
+            if status in CRITERION_STATUSES:
+                found[item["id"]] = checked_status(item, attempt, status)
     return found
 
 
@@ -1649,8 +2035,19 @@ def criteria_view(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
     if not criteria:
         return None
     found = _criterion_reads(record, derived, accepted_only=False)
-    items = [{"id": item["id"], "text": item["text"], "status": found.get(item["id"], "unchecked")}
-             for item in criteria]
+    checked = any(item.get("check") for item in criteria)
+    items = []
+    for item in criteria:
+        status = found.get(item["id"], "unchecked")
+        if item.get("check") and record.get("backend") and status != "unmet":
+            status = "unobserved"
+        row = {"id": item["id"], "text": item["text"], "status": status}
+        if item.get("check"):
+            row["check"] = item["check"]
+        if checked:
+            row["evidence"] = ("observed" if item.get("check") and status == "met" else
+                               "reported" if status in ("met", "unmet") else "unobserved")
+        items.append(row)
     return {
         "total": len(items),
         "met": sum(1 for item in items if item["status"] == "met"),
@@ -1662,7 +2059,12 @@ def criteria_view(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
 
 def criteria_count(view: Mapping[str, Any]) -> str:
     """``2/3 criteria met``: what the status line, the done say and the run's end views add for a run with criteria."""
-    return f"{view['met']}/{view['total']} criteria met"
+    count = f"{view['met']}/{view['total']} criteria met"
+    items = view.get("items")
+    if isinstance(items, list) and any(isinstance(i, Mapping) and i.get("check") for i in items):
+        met = [i.get("evidence") for i in items if isinstance(i, Mapping) and i.get("status") == "met"]
+        count += f" ({met.count('observed')} observed, {met.count('reported')} reported)"
+    return count
 
 
 def counts(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
@@ -1767,7 +2169,7 @@ def offerable(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]
                 # from the fanout result or the parent's own work, never handed to delegate_task.
                 continue
             if derived[node_id].get("lost"):
-                if int(last.get("lost", 0)) < limits.max_lost_reoffers:
+                if not derived[node_id].get("lost_handoff") and int(last.get("lost", 0)) < limits.max_lost_reoffers:
                     nodes.append(node_id)
             elif now - (_number(last.get("handed_out_at")) or 0.0) > limits.stale_after_s:
                 nodes.append(node_id)
@@ -1780,6 +2182,7 @@ def lost_for_good(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
     not offered again; the parent settles them."""
     return [str(node["id"]) for node in record["nodes"] if derived[str(node["id"])].get("lost")
             and derived[str(node["id"])]["state"] == "handed_out"
+            and not derived[str(node["id"])].get("lost_handoff")
             and int(node["attempts"][-1].get("lost", 0)) >= limits.max_lost_reoffers]
 
 
@@ -1938,6 +2341,7 @@ def resume(record: dict[str, Any], children: Sequence[Mapping[str, Any]], now: f
         if info["state"] == STOPPED or idle:
             _ask_stop(last, [str(child["subagent_id"]) for child in bound.get(node_id, []) if child.get("subagent_id")],
                       now)
+            dag_workspace.discard(record, last)
             last.update(settled_at=now, outcome=STOPPED, reason=STOPPED_REASON, provider_error=False)
             redo.append((node_id, int(last.get("n") or len(attempts))))
         elif info["state"] == "running":
@@ -2100,7 +2504,8 @@ def _barred_children(attempts: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool = False, token: bool = False,
-             omh_home: Path | None = None) -> dict[str, Any]:
+             omh_home: Path | None = None, record: dict[str, Any] | None = None,
+             read_workspace: dag_workspace.Reader | None = None) -> dict[str, Any]:
     """Write-ahead: the attempt exists before its goal leaves this tool, so a marker always finds it.
 
     ``lost``: the attempt is offered again because a restart ended its child, which the attempt counts.
@@ -2118,11 +2523,12 @@ def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool
     if derived_state == "handed_out" and attempts:
         attempts[-1].setdefault("opened_at", attempts[-1].get("handed_out_at"))
         attempts[-1]["handed_out_at"] = now
+        attempts[-1]["stage"] = "dispatched"
         attempts[-1]["reoffered"] = int(attempts[-1].get("reoffered", 0)) + 1
         if lost:
             attempts[-1]["lost"] = int(attempts[-1].get("lost", 0)) + 1
         return attempts[-1]
-    attempt = {"n": len(attempts) + 1, "handed_out_at": now, "fallback": on_fallback(attempts),
+    attempt = {"n": len(attempts) + 1, "handed_out_at": now, "stage": "dispatched", "fallback": on_fallback(attempts),
                "settled_at": None, "outcome": "", "reason": "", "provider_error": False}
     handle = resume_handle_for(attempts)
     if handle:
@@ -2135,6 +2541,8 @@ def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool
     if selected is not None:
         attempt.update(identity=selected["reference"], identity_digest=selected["fingerprint"]["digest"])
     attempts.append(attempt)
+    if record is not None and read_workspace is not None:
+        dag_workspace.begin(record, node, attempt, read_workspace)
     return attempt
 
 
@@ -2180,7 +2588,7 @@ def _producer_focus(record: Mapping[str, Any], node: Mapping[str, Any], precedin
 
 def _producer_scopes(record: Mapping[str, Any], node: Mapping[str, Any], preceding: set[str]) -> str:
     """``id: path, path; ...`` for the producers a verify node follows (and their repairs, and its own), cut at
-    `SCOPE_MAP_CHARS` on whole paths and producers. Attribution by declared scope only: no write is observed."""
+    `SCOPE_MAP_CHARS` on whole paths and producers. A scope never identifies the actual writer."""
     holders = preceding | {str(node["id"])}
     rows = []
     for item in record["nodes"]:
@@ -2271,7 +2679,7 @@ def task_for(
     # some nodes get and others do not belongs to the node block, or siblings part at that line.
     head.append("Stay inside your SCOPE: other parts of this run work at the same time. If you cannot finish, "
                 "say plainly that you are blocked and why; do not report blocked work as done.")
-    lines = [str(node["prompt"]), ""]
+    lines = [expand_handoffs(str(node["prompt"]), record, node, omh_home), ""]
     if node.get("review_focus"):
         lines.extend([f"{REVIEW_FOCUS_PREFIX}{node['review_focus']}", ""])
     contract = contract_lines(node)
@@ -2298,10 +2706,12 @@ def task_for(
                       f"previous attempt stopped on this question: {question}{stop} Read its handoff at "
                       f"{node_handoff(record, omh_home, str(node['id']))} for what it found, decide the question, "
                       "then do the task.", ""])
-    if node.get("cycle") == REPLAN_CYCLE:
+    cycle = int(node.get("cycle") or 0)
+    if cycle >= REPLAN_CYCLE:
         root = _root(node)
+        cap = repair_limit(record)
         earlier = {root}
-        for group in (record.get("repairs") or {}).get(root, [])[:REPLAN_CYCLE - 1]:
+        for group in (record.get("repairs") or {}).get(root, [])[:max(0, cycle - 1)]:
             earlier.update(group)
         failures = [
             (str(item["id"]), attempt)
@@ -2312,10 +2722,16 @@ def task_for(
         recent = [
             (f"{attempt['outcome']} {node_id} attempt {attempt.get('n', 1)}: ",
              " ".join(str(attempt.get("reason") or "").split()),
-             " (provider error)" if attempt.get("provider_error") else "")
+             " (provider error)" if attempt.get("provider_error") else
+             " (interrupted child)" if attempt.get("child_interrupted") else "")
             for node_id, attempt in failures[-6:]
         ]
-        intro = f"Re-plan: last repair cycle for {root}. Earlier failures (newest last):"
+        intro = (
+            f"Re-plan: last repair cycle for {root}. Earlier failures (newest last):"
+            if cycle == cap else
+            f"Re-plan: repair cycle {cycle} of {cap} for {root}. Earlier failures (newest last):"
+        )
+        strategy_note = f"Changed strategy: {node['strategy']}" if node.get("strategy") else ""
         guidance = (
             "Do not retry the same approach; before editing, write two or three approaches that differ in kind "
             "into the handoff, rule out what the failures refute, and take the one that remains. "
@@ -2323,12 +2739,20 @@ def task_for(
             "not for their plan. If every listed failure is an infrastructure cut (provider error, interrupted child), "
             "retrying the same approach is right; say so in the handoff."
         )
-        # Keep all six identities and provider flags; share the remaining space between settle reasons.
-        reason_limit = max(0, (1180 - len(intro) - len(guidance)
-                              - sum(len(prefix) + len(flag) + 1 for prefix, _, flag in recent)) // max(1, len(recent)))
+        # Keep the latest six identities, flags and a reason excerpt even for a long strategy.
+        # The intro and guidance each end in a newline, followed by one blank line before Handoff.
+        room = 1200 - len(intro) - len(guidance) - 3 - sum(
+            len(prefix) + len(flag) + 1 for prefix, _, flag in recent
+        )
+        if strategy_note:
+            available = max(0, room - 1 - 12 * len(recent))
+            if len(strategy_note) > available:
+                strategy_note = strategy_note[:available - 1] + "…" if available else ""
+            room -= len(strategy_note) + 1
+        reason_limit = max(0, room // max(1, len(recent)))
         evidence = [prefix + (reason if len(reason) <= reason_limit else reason[:max(0, reason_limit - 1)] + "…") + flag
                     for prefix, reason, flag in recent]
-        lines.extend([intro, *evidence, guidance, ""])
+        lines.extend([intro, *evidence, *([strategy_note] if strategy_note else []), guidance, ""])
     lines.extend([
         f"Handoff: before you stop, write your report to {node_handoff(record, omh_home, str(node['id']))}: "
         "what you did, the files you changed, what VERIFY showed, and anything still open. The parent reads that "
@@ -2367,6 +2791,7 @@ def task_for(
             lines.extend([
                 "Goal criteria:",
                 *(f"- {item['id']}: {item['text']}" for item in criteria),
+                *check_instructions(record),
                 "In the handoff, write one line per criterion, each at the start of a line, with one status word:",
                 f"CRITERION <id> #{token}: met | unmet | unobserved - <the command you ran and what it showed>",
                 f"`#{token}` is this attempt's mark: a line without it, or with another, does not count. `met` needs "
@@ -2378,6 +2803,8 @@ def task_for(
         if scopes:
             lines.append("In the handoff, name for each failing check the producer whose declared write_scope holds "
                          f"its failing path, or `unattributed`: by declared scope, not proven cause. Scopes: {scopes}")
+        if warning := dag_workspace.brief(record):
+            lines.append(warning)
     if node.get("repairs") and node["write_scope"]:
         lines.append(_leftovers_line(record, node))
     if can_escalate(node):
@@ -2504,6 +2931,7 @@ def calls_for(
     record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], *, free_slots: int, per_call: int,
     omh_home: Path, now: float, skip: Iterable[str] = (), task_budget: int | None = None,
     backend: Mapping[str, Any] | None = None, limits: Limits = DEFAULT_LIMITS, separate: bool = False,
+    read_workspace: dag_workspace.Reader | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Ready nodes as `delegate_task` calls, one per category (and route fallback), at most ``free_slots`` calls.
 
@@ -2586,7 +3014,7 @@ def calls_for(
             for node_id in chunk:
                 attempt = hand_out(nodes[node_id], derived[node_id]["state"], now,
                                    lost=bool(derived[node_id].get("lost")), token=wants_token(record, nodes[node_id]),
-                                   omh_home=omh_home)
+                                   omh_home=omh_home, record=record, read_workspace=read_workspace)
                 if "backend" in route:
                     attempt.update(backend=route["backend"], option=option)
             tasks = [task_for(record, nodes[node_id], omh_home, derived, hand_back=task_budget is None)
@@ -2695,6 +3123,8 @@ def settle(
     provider_error: bool, *, read_handoff: Callable[[], tuple[bool, str]], now: float,
     handle: object = None, wake_at: object = None,
     read_criteria: Callable[[], tuple[bool, str, list[str]]] | None = None,
+    read_workspace: dag_workspace.Reader | None = None,
+    verify_observed_criteria: Callable[[Mapping[str, Any], Mapping[str, Any]], tuple[str, list[str], dict[str, dict[str, str]]]] | None = None,
 ) -> str:
     """Close the node's open attempt. Returns what happened: the outcome, or ``retry`` (a provider error's one retry).
 
@@ -2747,7 +3177,9 @@ def settle(
             raise DagRefusal("invalid_handle", "parked needs a nonempty handle of at most 120 characters on one line.")
         wake_at = _park_deadline(wake_at, now)
     if outcome == "escalated":
-        return _escalate(nodes[node_id], reason, now)
+        result = _escalate(nodes[node_id], reason, now)
+        dag_workspace.finish(record, nodes[node_id], outcome, child_tools(info["child"]), read_workspace)
+        return result
     child = info["child"]
     waiting = info.get("waiting_resume")
     if isinstance(waiting, Mapping) and isinstance(child, Mapping):
@@ -2781,6 +3213,19 @@ def settle(
             "child_output_invalid",
             f"Hermes reported node {node_id}'s child answer does not satisfy the output schema it was given "
             "(schema_valid false). Settle it failed or blocked, not accepted.",
+        )
+    checked = [item["id"] for item in run_criteria(record) if item.get("check")]
+    tools = child_tools(child)
+    ran_verify = verify_ran(tools) if is_verification(nodes[node_id]) and tools is not None else None
+    # Only declared checks have the independent receipt gate below.
+    if ran_verify is False and checked and tools and "omh_gather_evidence" in tools:
+        ran_verify = True
+    if outcome == "accepted" and ran_verify is False:
+        raise DagRefusal(
+            "verify_never_ran",
+            f"Hermes reported node {node_id}'s verify child ran tools ({', '.join(sorted(tools or ()))}) without "
+            f"calling an execution tool ({', '.join(sorted(VERIFY_TOOLS))}), so VERIFY never ran. Settle it failed "
+            "or blocked, not accepted.",
         )
     if reason and record.get("backend"):
         # A run on a Docker or SSH terminal checks the reason before its backend is asked, so a bad one sends nothing.
@@ -2845,12 +3290,39 @@ def settle(
                 f"accepted. Settle it failed and repair it so they are checked ({again}), or settle it blocked when "
                 "they cannot be checked here.",
             )
+    observed_summary: dict[str, dict[str, str]] = {}
+    if outcome == "accepted" and is_verification(nodes[node_id]) and checked:
+        if record.get("backend") or record.get("handoff_root"):
+            raise DagRefusal("criteria_unobserved",
+                             f"Checks {', '.join(checked)} are unobserved on a remote backend. Settle blocked.")
+        if verify_observed_criteria is None:
+            raise DagRefusal("criteria_evidence_missing", f"No runner evidence for {', '.join(checked)}.")
+        ev_reason, ev_ids, observed_summary = verify_observed_criteria(record, nodes[node_id])
+        if not ev_reason:
+            ev_ids = [cid for cid in checked if observed_summary.get(cid, {}).get("status") != "passed"]
+            if ev_ids:
+                ev_reason = "criteria_evidence_missing"
+        if ev_reason:
+            again = _checked_again(nodes, nodes[node_id])
+            raise DagRefusal(
+                ev_reason,
+                f"Node {node_id} cannot be accepted: observed runner evidence for criteria {', '.join(ev_ids)} "
+                f"failed validation ({ev_reason}) for attempt #{attempt_token(nodes[node_id])} on the current tree. "
+                f"Run the declared check through a trusted runner on this exact tree ({again}), or settle failed/blocked.",
+            )
     attempt = nodes[node_id]["attempts"][-1]
     note = _plain(reason, MAX_REASON_CHARS, "invalid_reason", "The reason is one short line.") if reason else ""
-    attempt.update(settled_at=now, reason=note, provider_error=bool(provider_error))
+    dag_workspace.finish(record, nodes[node_id], outcome, tools, read_workspace)
+    attempt.update(settled_at=now, stage="settled", reason=note, provider_error=bool(provider_error))
+    if isinstance(stop, Mapping) and stop.get("status") == "interrupted":
+        attempt["child_interrupted"] = True
     if ended is not None:
         # How the child ended, as Hermes reported it: the settled outcome is the parent's judgement beside it.
         attempt["child_exit"] = ended
+    if tools is not None:
+        attempt["child_tools"] = tools
+        if ran_verify is not None:
+            attempt["verify_ran"] = ran_verify
     if retrying:
         attempt["outcome"] = "retry"
         return "retry"
@@ -2861,6 +3333,8 @@ def settle(
         attempt.update(handoff_checked=False, handoff_unread=unread)
     if statuses is not None:
         attempt["criteria"] = statuses  # the status words only: no evidence text, no handoff content
+    if observed_summary:
+        attempt["observed_criteria"] = observed_summary
     return str(outcome)
 
 
@@ -2868,6 +3342,8 @@ def settle_many(
     record: dict[str, Any], items: object, *, children: Sequence[Mapping[str, Any]],
     read_handoff_for: Callable[[str], tuple[bool, str]],
     read_criteria_for: Callable[[str], tuple[bool, str, list[str]]], now: float,
+    read_workspace: dag_workspace.Reader | None = None,
+    verify_observed_criteria: Callable[[Mapping[str, Any], Mapping[str, Any]], tuple[str, list[str], dict[str, dict[str, str]]]] | None = None,
 ) -> list[dict[str, str]]:
     """Close several nodes' open attempts in one call, all of them or none (``settles``).
 
@@ -2912,7 +3388,8 @@ def settle_many(
             happened = settle(
                 working, derive(working, children, now), node_id, outcome, reason, provider_error,
                 read_handoff=lambda node=node_id: read_handoff_for(node), now=now,
-                read_criteria=lambda node=node_id: read_criteria_for(node))
+                read_criteria=lambda node=node_id: read_criteria_for(node),
+                read_workspace=read_workspace, verify_observed_criteria=verify_observed_criteria)
         except DagRefusal as refusal:
             raise DagRefusal(
                 refusal.reason,
@@ -2945,7 +3422,7 @@ def _escalate(node: dict[str, Any], reason: object, now: float) -> str:
                          "blocked.")
     note = _plain(reason, MAX_REASON_CHARS, "invalid_reason", "The reason is one short line.")
     higher = ESCALATION_LADDER[category]
-    node["attempts"][-1].update(settled_at=now, outcome="escalated", reason=note, provider_error=False,
+    node["attempts"][-1].update(settled_at=now, stage="settled", outcome="escalated", reason=note, provider_error=False,
                                 escalated_from=category, escalated_to=higher)
     node.setdefault("defined_category", category)
     node.setdefault("escalations", []).append({"from": category, "to": higher, "at": now})
@@ -3054,13 +3531,71 @@ def _require_fast_verify(record: Mapping[str, Any], added: Sequence[Mapping[str,
             )
 
 
+def _node_approach_signature(node: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Canonical approach signature of a node, independent of its node id."""
+    return (
+        node_role(node),
+        str(node["category"]),
+        str(node.get("owner") or ""),
+        tuple(sorted(str(path) for path in (node.get("write_scope") or ()))),
+        " ".join(str(node.get("prompt") or "").lower().split()),
+    )
+
+
+def _group_strategy_fingerprint(group_nodes: Sequence[Mapping[str, Any]]) -> str:
+    """Hash each internal dependency by its approach and ancestry, retaining external input ids."""
+    nodes = {str(node["id"]): node for node in group_nodes}
+    parents = {key: node["depends_on"] for key, node in nodes.items()}
+    order, stuck = dag_core.layer_of(list(nodes), parents)
+    if stuck:
+        raise DagRefusal("dependency_cycle", f"These nodes depend on each other in a circle: {', '.join(stuck)}.")
+    hashes: dict[str, str] = {}
+    for key in order:  # layer_of inserts parents before their dependents
+        inputs = sorted(("internal", hashes[dep]) if dep in nodes else ("external", dep) for dep in parents[key])
+        payload = (_node_approach_signature(nodes[key]), inputs)
+        hashes[key] = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(sorted(hashes.values())).encode()).hexdigest()[:16]
+
+
+def _latest_cycle_is_infra_only(
+    nodes: Mapping[str, Mapping[str, Any]], root: str, groups: Sequence[Sequence[str]],
+) -> bool:
+    """A later provider cut must not hide an ordinary failure in the same repair group."""
+    members = [nodes[key] for key in groups[-1]]
+    # A verifier that ran again after its fixes passed has a newer result than the group.
+    if not _group_answers_last_failure(nodes[root], members, len(groups)):
+        members = [nodes[root]]
+    failures = [attempt for node in members for attempt in (node.get("attempts") or [])[-1:]
+                if attempt.get("outcome") in ("blocked", "failed")]
+    return bool(failures) and all(a.get("provider_error") or a.get("child_interrupted") for a in failures)
+
+
+def _repair_made_progress(record: Mapping[str, Any], root: Mapping[str, Any]) -> bool:
+    """Count newly met criteria without losing previous ones. Failure prose carries no progress evidence."""
+    failures = [a for a in root.get("attempts") or [] if a.get("outcome") in ("failed", "blocked")]
+    if len(failures) < 2:
+        return False
+
+    def met(attempt: Mapping[str, Any]) -> set[str]:
+        statuses = attempt.get("criteria")
+        if not isinstance(statuses, Mapping):
+            return set()
+        return {item["id"] for item in run_criteria(record)
+                if checked_status(item, attempt, statuses.get(item["id"], "unobserved")) == "met"}
+
+    return met(failures[-2]) < met(failures[-1])
+
+
 def repair(
     record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], node_id: str, raw_nodes: object, now: float,
     *, oneshot_remaining: int | None = None, owners: Collection[str] = EXTERNAL_OWNERS,
+    strategy: object = None,
 ) -> list[str]:
     """Add a group of repair nodes for a failed or blocked node. Returns the new ids.
 
     ``oneshot_remaining``: the children a one-shot session can still start; a group larger than that is refused.
+    ``strategy``: optional short summary of what changed from the failed approach; required to avoid unchanged
+    retry loops on extended budgets or repeated failures without progress.
     """
     nodes = {str(node["id"]): node for node in record["nodes"]}
     if node_id not in nodes:
@@ -3074,12 +3609,19 @@ def repair(
     if derived[node_id]["state"] not in ("failed", "blocked"):
         raise DagRefusal("not_failed", f"Node {node_id} is {derived[node_id]['state']}; only a failed or blocked node is repaired.")
     root = _root(nodes[node_id])
-    groups = record.setdefault("repairs", {}).setdefault(root, [])
-    if len(groups) >= MAX_REPAIR_CYCLES:
+    cap = repair_limit(record)
+    groups = (record.get("repairs") or {}).get(root, [])
+    if len(groups) >= cap:
         raise DagRefusal(
             "repair_limit_reached",
-            f"{root} has had {MAX_REPAIR_CYCLES} repair cycles; report what is still open instead of repairing again.",
+            f"{root} has had {cap} repair cycles. Keep that failure and check omh_dag action=status "
+            f"run={record['run']} for other work within the remaining limits.",
         )
+    strategy_text = (
+        _plain(strategy, MAX_STRATEGY_CHARS, "invalid_strategy",
+               "strategy is one short line explaining what changed from the failed approach.")
+        if strategy is not None else ""
+    )
     if not isinstance(raw_nodes, list) or not raw_nodes:
         raise DagRefusal("empty_graph", "A repair needs at least one node.")
     added = [_validated_node(raw, owners) for raw in raw_nodes]
@@ -3097,19 +3639,69 @@ def repair(
                 "repair_depends_on_open_node",
                 f"Repair node {node['id']} may depend only on accepted nodes or its own group, not {', '.join(outside)}.",
             )
-        # ``answers``: the root's failure this group answers (`_group_answers_last_failure`); not in the digest.
-        node.update(repairs=root, cycle=len(groups) + 1, origin=f"repair:{root}", answers=_root_failures(nodes[root]))
-        if nodes[root].get("role_guess") == "verify":
-            node["reruns_root"] = True  # `derive` runs the root again once this group is accepted; not in the digest
     runnable = {key for key, info in derived.items() if info["state"] in LIVE | {"ready", "waiting", "held"}}
     # The group runs before every node that waits on the root (they wait on the root, the root on the group), so a
     # dependent writing what the group writes is ordered, not an overlap.
     every = {str(node["id"]): node["depends_on"] for node in record["nodes"]}
     below = {key: sorted(group) for key in every if root in ancestors(key, every)}
-    _require_graph(list(record["nodes"]) + added, editable=group | runnable, involving=group, before=below)
+    # A repair of new work must not reopen earlier scopes through an accepted dependency.
+    continued = {key for round_ids in record.get("continuations", []) for key in round_ids}
+    protected = {key for key, item in nodes.items() if _root(item) not in continued} if root in continued else set()
+    _require_graph(list(record["nodes"]) + added, editable=group | runnable | protected,
+                   involving=group, before=below, protected=protected)
     _require_oneshot_room(record, added, oneshot_remaining, "repair")
+    next_cycle = len(groups) + 1
+    new_fp = _group_strategy_fingerprint(added)
+    if groups and not _latest_cycle_is_infra_only(nodes, root, groups):
+        progressed = node_id == root and _repair_made_progress(record, nodes[root])
+        prior_fps: set[str] = set()
+        prior_strategies: set[str] = set()
+        for prev_group in groups:
+            prev_nodes = [nodes[nid] for nid in prev_group if nid in nodes]
+            if not prev_nodes:
+                continue
+            stored_fp = str(prev_nodes[0].get("strategy_fingerprint") or "")
+            prior_fps.add(stored_fp or _group_strategy_fingerprint(prev_nodes))
+            for pn in prev_nodes:
+                prev_strat = " ".join(str(pn.get("strategy") or "").lower().split())
+                if prev_strat:
+                    prior_strategies.add(prev_strat)
+        norm_strategy = " ".join(strategy_text.lower().split())
+        if norm_strategy and (norm_strategy in prior_strategies or (new_fp in prior_fps and not progressed)):
+            raise DagRefusal(
+                "unchanged_repair_strategy",
+                "That repair repeats an earlier failed strategy without progress; provide a distinct strategy and "
+                "changed approach.",
+            )
+        if cap > MAX_REPAIR_CYCLES and next_cycle >= REPLAN_CYCLE:
+            if new_fp in prior_fps or (norm_strategy and norm_strategy in prior_strategies):
+                raise DagRefusal(
+                    "unchanged_repair_strategy",
+                    "Repeating an unchanged repair approach without progress is refused; change the repair nodes and "
+                    "state what changed in `strategy`.",
+                )
+            if not strategy_text and (not progressed or next_cycle > MAX_REPAIR_CYCLES):
+                raise DagRefusal(
+                    "unchanged_repair_strategy",
+                    "Progress stalled on the prior failure: state what changed in `strategy` before spending another "
+                    "repair cycle.",
+                )
+        elif cap == MAX_REPAIR_CYCLES and strategy is None and run_criteria(record) and not progressed and new_fp in prior_fps:
+            raise DagRefusal(
+                "unchanged_repair_strategy",
+                "Unresolved criteria did not advance and the repair nodes repeat the prior failed attempt; change "
+                "approach before retrying.",
+            )
+    for node in added:
+        # ``answers``: the root's failure this group answers (`_group_answers_last_failure`); not in the digest.
+        node.update(repairs=root, cycle=next_cycle, origin=f"repair:{root}", answers=_root_failures(nodes[root]),
+                    strategy_fingerprint=new_fp)
+        if strategy_text:
+            node["strategy"] = strategy_text
+        if nodes[root].get("role_guess") == "verify":
+            node["reruns_root"] = True  # `derive` runs the root again once this group is accepted; not in the digest
     record["nodes"].extend(added)
-    groups.append([str(node["id"]) for node in added])
+    record.setdefault("repairs", {}).setdefault(root, []).append([str(node["id"]) for node in added])
     record["topology"] = topology(record["nodes"])
     record["lint"] = run_lint(record, defining=False)
     record["updated_at"] = now
@@ -3120,11 +3712,38 @@ def extend_rounds_left(record: Mapping[str, Any]) -> int:
     return MAX_EXTEND_ROUNDS - len(record.get("extends") or [])
 
 
+def continuation_guidance(run: str) -> str:
+    """The parent still has to identify an admissible gap before it can extend the run."""
+    return (
+        "Check the remaining goal for authorized, previously unattempted independent work. "
+        f"If any exists, call omh_dag action=extend run={run} once this turn and dispatch "
+        "the returned work. Keep exhausted nodes failed. If none exists, report the unmet outcomes and why."
+    )
+
+
+def continuation_refusal_say(reason: str) -> str:
+    messages = {
+        "continuation_limit_reached": (
+            f"This stopped run already used its {MAX_STOPPED_CONTINUATIONS} post-exhaustion continuation round; "
+            "report what is still open instead of extending again."
+        ),
+        "spend_limit_reached": "The run reached its configured spend limit, so post-exhaustion continuation is refused.",
+        "spend_unobserved": "Child spend is incomplete. Check usage and pricing before continuing this run.",
+        "invalid_spend_limit": "Set dag_max_spend_usd to a finite nonnegative number before continuing this run.",
+        "spend_config_unreadable": "Check that the Hermes profile config.yaml is readable before continuing this run.",
+        "oneshot_budget_exhausted": "The one-shot child budget is exhausted, so post-exhaustion continuation is refused.",
+        "max_nodes_reached": f"This run already holds the maximum {MAX_NODES} nodes; no further continuation is admissible.",
+    }
+    return messages.get(reason, f"Post-exhaustion continuation is not admissible ({reason}); report what is still open.")
+
+
 def extend(
     record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], raw_nodes: object, found_by: object, now: float,
     *, oneshot_remaining: int | None = None, criteria: object = None, owners: Collection[str] = EXTERNAL_OWNERS,
+    spend_blocked_reason: str = "",
 ) -> list[str]:
-    """Add a round of nodes to a run whose every node passed but whose goal check found work missing.
+    """Add a round of nodes to a run whose every node passed (`done`), or one bounded round of previously
+    unattempted independent work after repair exhaustion (`stopped`).
 
     ``criteria`` adds goal criteria the run does not have yet (new ids only,
     `MAX_CRITERIA` in all); nothing rewrites or removes one.
@@ -3133,8 +3752,10 @@ def extend(
     The whole run then passes define's hard rejects: unknown or self edges, a
     cycle, `MAX_NODES` over every round, and a write scope a new node shares
     without an edge with any node of the run, finished ones included (a
-    superseded repair node excepted). ``found_by`` names the node whose check
-    found the gap; without it, the run's last accepted verification node.
+    superseded repair node excepted). On a stopped run, every old scope
+    stays protected even with an edge. ``found_by`` names the node whose check
+    found the gap; without it, the run's last accepted verification node (or
+    last exhausted/failed verification node on a stopped continuation).
     ``oneshot_remaining``: the children a one-shot session can still start;
     a round larger than that is refused. Returns the new ids.
     """
@@ -3146,24 +3767,32 @@ def extend(
             "run_paused", f"The person paused this run, so no node is added to it now: they resume it with "
                           f"{RESUME_HOW}.")
     state = run_state(record, derived)
-    if state != "done":
+    stopped = state == "stopped"
+    if stopped:
+        cont = continuation_status(
+            record, derived, oneshot_remaining=oneshot_remaining, spend_blocked_reason=spend_blocked_reason,
+        )
+        if not cont["available"]:
+            raise DagRefusal(cont["reason"], continuation_refusal_say(cont["reason"]))
+    elif state != "done":
         raise DagRefusal(
             "run_not_done",
-            f"The run is {state.replace('_', ' ')}: extend adds work only once every node is accepted. Finish the "
-            "run, or repair the failed node.",
+            f"The run is {state.replace('_', ' ')}. Finish the run or repair the failed node before extending it.",
         )
-    rounds = record.setdefault("extends", [])
-    if len(rounds) >= MAX_EXTEND_ROUNDS:
+    rounds_key = "continuations" if stopped else "extends"
+    rounds = record.get(rounds_key, [])
+    if not stopped and len(rounds) >= MAX_EXTEND_ROUNDS:
         raise DagRefusal(
             "extend_limit_reached",
-            f"This run has had {MAX_EXTEND_ROUNDS} extend rounds; report what is still open instead of extending again.",
+            f"This run has had {MAX_EXTEND_ROUNDS} extend rounds. Please report what is still open.",
         )
     if found_by not in (None, ""):
         origin = valid_id(found_by, "invalid_node_id", "Name the node whose check found the missing work.")
         if origin not in nodes:
             raise DagRefusal("unknown_node", f"Node {origin} is not in run {record['run']}.")
     else:
-        checks = [key for key, node in nodes.items() if is_verification(node) and derived[key]["state"] in SATISFIED]
+        outcomes = SATISFIED | {"failed", "blocked"} if stopped else SATISFIED
+        checks = [key for key, node in nodes.items() if is_verification(node) and derived[key]["state"] in outcomes]
         origin = checks[-1] if checks else ""
     if not isinstance(raw_nodes, list) or not raw_nodes:
         raise DagRefusal("empty_graph", "An extend round needs at least one node.")
@@ -3176,7 +3805,12 @@ def extend(
             "too_many_nodes", f"A run holds at most {MAX_NODES} nodes, extend rounds included; report what is open.")
     group = {str(node["id"]) for node in added}
     live = {key for key, info in derived.items() if info["state"] != "superseded"}
-    _require_graph(list(record["nodes"]) + added, editable=live | group, involving=group)
+    # Validate all references before looking up dependency states. A stopped run also
+    # protects the scopes of superseded repairs and the work they already attempted.
+    _require_graph(list(record["nodes"]) + added, editable=None if stopped else live | group,
+                   involving=group, protected=nodes.keys() if stopped else ())
+    attempted = {_node_approach_signature(node) for node in record["nodes"]} if stopped else set()
+    origin_tag = "extend:stopped" if stopped else "extend"
     for node in added:
         outside = [parent for parent in node["depends_on"]
                    if parent not in group and derived[parent]["state"] not in SATISFIED]
@@ -3185,12 +3819,17 @@ def extend(
                 "extend_depends_on_open_node",
                 f"Node {node['id']} may depend only on accepted nodes or on this round's own, not {', '.join(outside)}.",
             )
-        node.update(origin=f"extend:{len(rounds) + 1}", found_by=origin)
+        if stopped and _node_approach_signature(node) in attempted:
+            raise DagRefusal(
+                "continuation_repeats_attempted_work",
+                f"Node {node['id']} repeats work already in this run. Continue only with independent new work.",
+            )
+        node.update(origin=f"{origin_tag}:{len(rounds) + 1}", found_by=origin)
     _require_oneshot_room(record, added, oneshot_remaining, "extend round")
     more = (_validated_criteria(criteria, [item["id"] for item in run_criteria(record)])
             if criteria is not None and criteria != [] else [])
     record["nodes"].extend(added)
-    rounds.append([str(node["id"]) for node in added])
+    record.setdefault(rounds_key, []).append([str(node["id"]) for node in added])
     if more:
         record["criteria"] = [*run_criteria(record), *more]
     record["topology"] = topology(record["nodes"])
@@ -3211,7 +3850,7 @@ def node_rows(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]
         attempts = node.get("attempts") or []
         row: dict[str, Any] = {
             "id": node_id, "label": node["label"], "category": node["category"], "state": info["state"],
-            "attempts": len(attempts), "depends_on": list(node["depends_on"]),
+            "stage": info["stage"], "attempts": len(attempts), "depends_on": list(node["depends_on"]),
         }
         if info["waits_on"]:
             row["waits_on"] = list(info["waits_on"])
@@ -3225,6 +3864,12 @@ def node_rows(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]
             row["found_by"] = node["found_by"]
         if node.get("identity"):
             row["identity"] = node["identity"]
+        if (attempts and info["state"] != CARRIED and not record.get("kanban_dispatch")
+                and attempts[-1].get("lane") != "fanout"):
+            row["workspace"] = dag_workspace.view(attempts[-1])
+            previous = [dag_workspace.view(a) for a in attempts[:-1] if "workspace" in a]
+            if previous:
+                row["previous_workspaces"] = previous
         if attempts and attempts[-1].get("reason"):
             row["reason"] = attempts[-1]["reason"]
         if info["state"] == CARRIED and isinstance(attempts[-1].get("carried_from"), Mapping):
@@ -3239,6 +3884,8 @@ def node_rows(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]
             row["escalations"] = len(node["escalations"])
             if node.get("defined_category"):
                 row["defined_category"] = node["defined_category"]
+        if info.get("lost_handoff"):
+            row["lost_handoff"] = info["lost_handoff"]
         if info.get("waiting_resume"):
             row["waiting_resume"] = dict(info["waiting_resume"])
         if node_id in ages:

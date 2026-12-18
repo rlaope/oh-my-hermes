@@ -80,6 +80,18 @@ def at(text: str, caret: int) -> Composer:
     return Composer(text=text, caret=caret)
 
 
+class JoinerTests(unittest.TestCase):
+    def test_joiner_between_syllables_keeps_both_caret_stops(self) -> None:
+        composer = Composer()
+        composer.handle(Paste("가\u200d나"))
+        self.assertEqual(composer.render(80, 3)[1], (0, 6))
+        composer.handle(Key(BACKSPACE))
+        self.assertEqual(composer.text, "가\u200d")
+        self.assertEqual(composer.render(80, 3)[1], (0, 4))
+        composer.handle(Key(BACKSPACE))
+        self.assertEqual(composer.text, "")
+
+
 class ComposerLeaderTests(unittest.TestCase):
     def normal_composer(self) -> Composer:
         composer = Composer(vim=True)
@@ -1983,6 +1995,14 @@ class ActionKeyTests(unittest.TestCase):
         self.assertEqual(composer.handle(Key(TAB, shift=True)), ComposerAction(NONE))
         self.assertEqual(composer.text, "/he")
 
+    def test_tab_and_right_on_an_empty_composer_change_nothing(self) -> None:
+        # The app's next-prompt suggestion takes these two keys on an empty composer: Tab arrives as COMPLETE
+        # (`App._accept_completion` fills it first) and Right moves nothing, so neither key ever edited a thing here.
+        composer = at("", 0)
+        self.assertEqual(composer.handle(Key(TAB)), ComposerAction(COMPLETE))
+        self.assertEqual(composer.handle(Key(RIGHT)), ComposerAction(NONE))
+        self.assertEqual((composer.text, composer.caret), ("", 0))
+
     def test_escape_cancels_and_keeps_the_text(self) -> None:
         composer = at("draft", 5)
         self.assertEqual(composer.handle(Key(ESCAPE)), ComposerAction(CANCEL))
@@ -2112,6 +2132,64 @@ class SubmittedChipsTests(unittest.TestCase):
     """A submit reports its chips (label and text), and `restore` puts a submitted text back with them as chips."""
 
     PASTE = "line one\nline two\nline three\nline four\n"
+
+    def test_literal_chip_labels_stay_literal_on_either_side_and_through_undo_and_restore(self) -> None:
+        for before in (False, True):
+            for as_paste in (False, True):
+                with self.subTest(before=before, as_paste=as_paste):
+                    composer = Composer()
+                    composer.handle(Paste(self.PASTE))
+                    label = composer.shown()
+                    literal = " + literal " + label
+                    if before:
+                        composer.handle(Key(HOME))
+                    if as_paste:
+                        composer.handle(Paste(literal))
+                    else:
+                        typed(composer, literal)
+                    expected = literal + self.PASTE if before else self.PASTE + literal
+                    self.assertEqual(composer.expanded(), expected)
+                    self.assertEqual(len(composer._chip_spans()), 1)
+                    composer.handle(ctrl("_"))
+                    self.assertEqual(composer.expanded(), self.PASTE)
+                    composer.handle(ctrl("y"))
+                    action = composer.handle(Key(ENTER))
+                    self.assertEqual(action.text, expected)
+                    composer.restore(action.shown, action.chips)
+                    self.assertEqual(composer.expanded(), expected)
+
+    def test_a_literal_label_formed_by_deletion_cannot_turn_into_a_second_chip(self) -> None:
+        composer = Composer()
+        composer.handle(Paste(self.PASTE))
+        label = composer.shown()
+        composer.handle(Paste(label[:-1] + "x]"))
+        press(composer, Key(LEFT), Key(BACKSPACE))
+        self.assertEqual(composer.expanded(), self.PASTE + label)
+        press(composer, Key(HOME), Key(DELETE))
+        self.assertEqual((composer.text, composer.pastes), (label, {}))
+
+    def test_history_and_restored_chips_do_not_take_over_literal_text(self) -> None:
+        action = self.submitted()
+        label = action.chips[0][0]
+        composer = Composer(history=[label])
+        composer.handle(Paste(self.PASTE))
+        composer.handle(Key(UP))
+        self.assertEqual(composer.expanded(), label)
+        composer.handle(Key(DOWN))
+        self.assertEqual(composer.expanded(), self.PASTE)
+        restored = at(label, len(label))
+        restored.restore(action.shown, action.chips)
+        self.assertEqual(restored.expanded(), label + action.text)
+
+    def test_a_second_chip_keeps_its_payload_when_its_neighbour_is_renumbered(self) -> None:
+        composer = Composer()
+        composer.handle(Paste(self.PASTE))
+        label = composer.shown()
+        other = "one\ntwo\nthree\nfour"
+        composer.handle(Paste(other))
+        composer.handle(Key(LEFT))
+        composer.handle(Paste(label))
+        self.assertEqual(composer.handle(Key(ENTER)).text, self.PASTE + label + other)
 
     def submitted(self) -> ComposerAction:
         composer = Composer()
@@ -2446,6 +2524,33 @@ class ChunkedShapeTests(unittest.TestCase):
         shape = composer._measured()
         self.assertEqual((shape.units, shape.bounds, shape.shown, shape.widths), whole_text_shape(composer))
 
+    def test_last_line_edits_reuse_the_unchanged_rows_including_a_full_width_line(self) -> None:
+        prefix = ("abcde\n\n" + FAMILY + " 한글\tword\n") * 25
+        composer = at(prefix + "last", len(prefix) + 4)
+        composer.render(7, 6)
+        with patch.object(composer_module, "_layout", wraps=composer_module._layout) as layout:
+            typed(composer, "!")
+            composer.render(7, 6)
+            self.assertEqual(len(layout.call_args.args[0]), len("last!"))
+        self.assert_matches_whole_text(composer)
+        for key in (Key(ENTER, shift=True), Key(CHAR, "한"), Key(BACKSPACE), Key(BACKSPACE), ctrl("_"), ctrl("y")):
+            composer.handle(key)
+            expected = at(composer.text, composer.caret)
+            expected._scroll = composer._scroll
+            self.assertEqual(composer.render(7, 6), expected.render(7, 6))
+            self.assertEqual(composer._rows(5), expected._rows(5))
+
+    def test_edits_before_the_last_line_and_a_resize_discard_stale_rows(self) -> None:
+        composer = at("label\n" + FAMILY + " 한글\ntrailing", 1)
+        composer.render(8, 4)
+        for insert in ("a", "b", "\u0301", "한"):
+            typed(composer, insert)
+        for width in (8, 10, 6):
+            reference = at(composer.text, composer.caret)
+            reference._scroll = composer._scroll
+            self.assertEqual(composer.render(width, 4), reference.render(width, 4))
+            self.assertEqual(composer._rows(width - 2), reference._rows(width - 2))
+
     def test_every_edit_of_a_random_sequence_measures_what_the_whole_text_measures(self) -> None:
         rng = random.Random(20261103)
         for masked in (False, True):
@@ -2484,12 +2589,22 @@ class ChunkedShapeTests(unittest.TestCase):
     def test_a_relabelled_token_is_drawn_with_its_new_label_after_the_next_edit(self) -> None:
         composer = Composer()
         self.assertTrue(composer.insert_image("[Image #1]", "a"))
-        composer._measured()
+        composer.handle(Key(ENTER, shift=True))
+        composer.render(15, 6)
         token = next(iter(composer.images))
+        typed(composer, "tail")  # the cached layout now predates the measured shape
         composer.images[token] = ("[Image #22]", "a")
         typed(composer, "x")
         self.assertIn("[Image #22]", composer._measured().shown)
         self.assert_matches_whole_text(composer)
+        self.assertIn("[Image #22]", lines_text(composer.render(15, 6)[0])[0])
+        typed(composer, "y")
+        composer.images.clear()  # the text prefix still matches, but its old label and wrap must go
+        typed(composer, "z")
+        self.assert_matches_whole_text(composer)
+        expected = at(composer.text, composer.caret)
+        self.assertEqual(composer.render(15, 6), expected.render(15, 6))
+        self.assertEqual(composer._rows(13), expected._rows(13))
 
     def test_the_kept_chunks_never_outnumber_the_distinct_chunks_of_the_text(self) -> None:
         composer = Composer()

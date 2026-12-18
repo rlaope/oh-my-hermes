@@ -13,6 +13,8 @@ metadata:
 
 # Content Operator
 
+Polish Korean or English in the author's voice. Test visible copy and the next action at reading size. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `content-operator` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

@@ -25,7 +25,7 @@
 import { useSyncExternalStore } from "react";
 import type { ITerminalInitOnlyOptions, ITerminalOptions, Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
-import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, type Remake } from "./term/engine";
+import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, writeSnapshot, type Remake } from "./term/engine";
 import { TERM_INPUT_EVENT } from "./term/paste-guard";
 import { setTermAgent } from "./term/engine-input";
 import { setTermPlace } from "./term/engine-file-links";
@@ -214,6 +214,20 @@ export const ANSWER_STEP_MS = 500;
 const ANSWER_LOOK_MS = 25;
 export const ANSWER_ENTER_MS = 150;
 export const ANSWER_GAP_MS = 1_200;
+
+/** A synchronous read of the current screen. Translating one row never touches the rows above it. */
+function screenRows(term: Terminal) {
+  const b = term.buffer.active;
+  return { length: term.rows, at: (y: number) => b.getLine(b.baseY + y)?.translateToString(true) ?? "" };
+}
+
+/** Cache only this scan, by distance from the bottom. Ordinary output needs one entry, and
+ *  confirming a dialog can reuse the same translated rows when filling its full context. */
+function dialogRows(term: Terminal) {
+  const { length, at } = screenRows(term);
+  const tail: string[] = [];
+  return { length, at: (y: number) => (tail[length - 1 - y] ??= at(y)) };
+}
 
 /** A dialog's menu as its card keeps it: each option with whether the card may answer it. */
 const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: onceOnly(kind, o, m.options, [m.title, ...m.context]) })) });
@@ -1678,7 +1692,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    */
   const startTerm = async (id: string, t: Term) => {
     const r = rec(id);
-    if (!r) return;
+    if (!r || terms.get(id) !== t) return; // the reset may have finished after close or restart
     const run = ++t.run;
     const shell = isShell(r.agent);
     // a row on another computer (rule 68): the person's own `ssh` there, through the agent pty host
@@ -1826,10 +1840,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     let lineTimer: ReturnType<typeof setTimeout> | null = null;
     const readLine = () => {
       lineTimer = null;
-      const b = t.term.buffer.active;
-      const lines: string[] = [];
-      for (let y = 0; y < t.term.rows; y++) lines.push(b.getLine(b.baseY + y)?.translateToString(true) ?? "");
-      const line = lastPrintedLine(lines) || undefined;
+      if (t.run !== run) return;
+      // Read from the bottom only as far as the card needs, including on hidden, streaming terminals.
+      const line = lastPrintedLine(screenRows(t.term)) || undefined;
       // its own small store: a line change re-renders that one row, never the sessions list
       if (rec(id)) termActs.patch(id, { lastLine: line });
     };
@@ -1852,15 +1865,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (terms.get(id) !== t || t.run !== run || t.closed) return;
       const r = rec(id);
       const agent = r ? termMarkAgent(r) : null;
-      const lines: string[] = [];
-      if (agent && ASK_AGENTS.includes(agent)) {
-        const b = t.term.buffer.active;
-        for (let y = 0; y < t.term.rows; y++) lines.push(b.getLine(b.baseY + y)?.translateToString(true) ?? "");
-      }
-      const seen = askSeen.read(screenAsk(lines, agent), Date.now());
+      const rows = agent && ASK_AGENTS.includes(agent) ? dialogRows(t.term) : null;
+      const seen = askSeen.read(rows && screenAsk(rows, agent), Date.now());
       if (seen.confirmIn !== undefined) askTimer = setTimeout(readAsk, seen.confirmIn);
       // only the screen's own ask leaves here: one the CLI's words told of (agentState.ts) leaves with them
-      if (!seen.live || !r) return clearTermAsk(id, "screen");
+      if (!seen.live || !r || !rows) return clearTermAsk(id, "screen");
+      // Only a confirmed dialog needs its full context and the cursor for the answer card.
+      const lines = Array.from({ length: rows.length }, (_, y) => rows.at(y));
       const name = `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(agent!, state.agents)}`;
       const m = screenMenu(lines, agent);
       if (setTermAsk(id, { agent: agent!, kind: seen.live.kind, title: seen.live.title, options: seen.live.options, name, context: m?.context, menu: m && askMenu(seen.live.kind, m) })) {
@@ -1886,12 +1897,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     let said = "";
     const sayText = new TextDecoder();
     const onData = (d: Uint8Array | string) => {
+      if (t.run !== run) return;
       // every message is acknowledged once the terminal has taken it, in order: the shell reads the program
       // no further ahead of the page than its credit allows (to this program only: a replaced one is gone)
       const bytes = typeof d === "string" ? utf8.encode(d).length : d.byteLength;
-      if (t.run === run) t.heard = true;
+      t.heard = true;
       // a row on another computer: its `ssh` printed, so it is through (a refusal prints and ends within moments)
-      if (remote && t.run === run && rec(id)?.remote?.state !== "connected") patchRec(id, { remote: { state: "connected" } });
+      if (remote && rec(id)?.remote?.state !== "connected") patchRec(id, { remote: { state: "connected" } });
       if (t.restore && t.run === run) readyIn(RESTORE_QUIET_MS);
       if (again) {
         // only the end of a large message can be the end of the output
@@ -2012,6 +2024,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // a Shell row is the person's login shell (the bottom panel's `shell_start`: only a folder and a size go out)
       // this computer's name first, so the program's first OSC 7 already counts as local
       await learnThisHost();
+      if (t.run !== run) return;
       let hostId: number;
       // the size a kept program's terminal had: told again below, so it redraws in this one
       let keptSize: { cols: number; rows: number } | null = null;
@@ -2179,6 +2192,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const disposeTerm = (id: string) => {
     const t = terms.get(id);
     if (!t) return;
+    // Invalidate pending starts and late PTY output before close can call back into this terminal.
+    t.run++;
     // its history keeping follows the next terminal of the session (Restart), or ends with it
     histOf.get(id)?.stop();
     histOf.delete(id);
@@ -2452,7 +2467,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       ro = new ResizeObserver(refit);
       ro.observe(container);
       // the kept text, and no cursor: nothing runs here
-      t.write(`${text}\x1b[?25l`);
+      writeSnapshot(t, `${text}\x1b[?25l`);
       shown(true);
     });
     return () => {
@@ -3295,6 +3310,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     if (r && isTerminalRec(state.agents, { ...r, status: "exited" })) forgetHistory(host, id);
     disposeTerm(id);
+    // The row is permanently gone. Restart and Undo keep this activity with the same session.
+    termActs.forget(id);
+    termRuns.delete(id);
+    answeredAt.delete(id);
+    keptBack.delete(id);
+    keptFallback.delete(id);
     void stopChat(id).then(() => host.removeFiles(id).catch(() => undefined));
     forgetSentFiles(id);
     const key = keys.get(id);

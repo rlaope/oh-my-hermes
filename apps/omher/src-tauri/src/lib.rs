@@ -5,6 +5,7 @@ mod acp_chat;
 mod agent_chat;
 mod app_menu;
 mod appimage;
+mod autostart;
 mod bridge;
 mod claude_hooks;
 mod claude_usage;
@@ -25,6 +26,7 @@ mod git_branch;
 mod hermes_auth;
 mod keep;
 mod layout;
+mod note_click;
 mod osc7501;
 mod past_chats;
 mod peers;
@@ -34,6 +36,7 @@ mod preview;
 mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
+mod reading_positions;
 mod remote;
 mod report;
 mod run_mark;
@@ -54,6 +57,7 @@ mod term_share;
 mod this_host;
 mod tray;
 mod updates;
+mod user_device;
 mod voice;
 mod window_state;
 
@@ -381,6 +385,13 @@ async fn custom_agent_bot_preview(label: String, program: String, args: Vec<Stri
     tauri::async_runtime::spawn_blocking(move || custom_agents::bot_preview_here(&label, &program, &args, &install).map_err(|w| format!("why:{}", w.code())))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Settings › Agents' ACP registry browser (BOUNDARY rule 94): whether each bare program name is on the search path
+/// now. Reads file metadata only; runs nothing, writes nothing.
+#[tauri::command]
+async fn custom_agents_found(programs: Vec<String>) -> Result<Vec<bool>, String> {
+    tauri::async_runtime::spawn_blocking(move || custom_agents::found_here(&programs)).await.map_err(|e| e.to_string())
 }
 
 /// The remove confirm: agent `id` leaves omher's own file (a broken entry too).
@@ -1441,8 +1452,24 @@ fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, report: Option
         s.set_hides(hide && tray.is_some());
     }
     if let Some(t) = tray {
-        t.apply(hide, open.as_deref().unwrap_or(""), report.as_deref().unwrap_or(""), quit.as_deref().unwrap_or(""));
+        // Keep the tray visible whenever the main window is hidden (e.g. `--background` login boot with close=quit)
+        // so the user is never stranded with an unreachable hidden process.
+        let main_hidden = app.get_webview_window("main").is_some_and(|w| !w.is_visible().unwrap_or(true));
+        t.apply(hide || main_hidden, open.as_deref().unwrap_or(""), report.as_deref().unwrap_or(""), quit.as_deref().unwrap_or(""));
     }
+}
+
+/// Settings › General "Start at login" (BOUNDARY rule 91): pure file-based autostart entry (`autostart.rs`).
+#[tauri::command]
+fn autostart_get() -> Result<autostart::AutostartState, String> {
+    let home = user_home().map_err(|e| e.to_string())?;
+    Ok(autostart::get_state(&home))
+}
+
+#[tauri::command]
+fn autostart_set(enabled: bool) -> Result<autostart::AutostartState, String> {
+    let home = user_home().map_err(|e| e.to_string())?;
+    autostart::set_state(&home, enabled)
 }
 
 /// The remote machines (`~/.omher/peers.json`, checked on read) and each link's state.
@@ -1692,6 +1719,8 @@ pub fn run() {
             remote_use,
             remote_leave,
             remote_status,
+            autostart_get,
+            autostart_set,
             open_external,
             install_engine,
             install_engine_command,
@@ -1706,6 +1735,7 @@ pub fn run() {
             custom_agent_preview,
             custom_agent_bot_preview,
             custom_agent_confirm,
+            custom_agents_found,
             custom_agent_remove,
             session_start,
             shell_start,
@@ -1729,6 +1759,8 @@ pub fn run() {
             session_file_read,
             session_files_remove,
             session_files_prune,
+            reading_positions::reading_positions_load,
+            reading_positions::reading_positions_save,
             term_history_save,
             term_history_read,
             term_history_remove,
@@ -1811,7 +1843,14 @@ pub fn run() {
             layout::layout_read,
             layout::layout_write,
             layout::layout_reset,
-            layout::layout_write_guide
+            layout::layout_write_guide,
+            user_device::user_device_state,
+            user_device::user_device_set_mode,
+            user_device::user_device_mint_grant,
+            user_device::user_device_exec,
+            user_device::user_device_cancel,
+            user_device::user_device_release,
+            user_device::user_device_revoke_all
         ])
         .setup(|app| {
             // a keeper's terminals wait for this omher (rule 69): the old omher lets go of the run lock only as it ends,
@@ -1860,6 +1899,8 @@ pub fn run() {
                 }
             }
             app.manage(Arc::new(tasks::Tasks::default()));
+            // Reverse remote/Cloud agent -> local PC execution authority (rule 92, default off)
+            app.manage(Arc::new(user_device::UserDevice::new(home.clone(), env!("CARGO_PKG_VERSION"))));
             let bridge_for_preview = Arc::clone(&bridge);
             let remote_for_preview = Arc::clone(&remote);
             app.manage(Arc::new(preview::PreviewProxies::with_forbidden_check(move |port| {
@@ -1874,12 +1915,25 @@ pub fn run() {
             app.manage(layout::LayoutWatcher::start(app.handle().clone(), user_home().ok()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
+            // a click on one of omher's notifications brings the window up and tells the page which note (note_click.rs)
+            note_click::watch(app.handle());
             app.manage(updates::Updates::new(updates::this_mode()));
             app.manage(power::Power::start());
-            if let Err(e) = tray::build(app.handle()) {
-                // no tray (a Linux desktop without one): the close quits, as before
-                app.state::<tray::TrayState>().set_hides(false);
-                eprintln!("omher: no tray icon: {e}");
+            let tray_ok = match tray::build(app.handle()) {
+                Ok(()) => true,
+                Err(e) => {
+                    // no tray (a Linux desktop without one): the close quits, as before
+                    app.state::<tray::TrayState>().set_hides(false);
+                    eprintln!("omher: no tray icon: {e}");
+                    false
+                }
+            };
+            // Launch at login (`--background`, rule 91): start quietly in the tray when a tray icon exists.
+            let launch_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+            if tray_ok && autostart::launched_in_background(&launch_args) {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
             }
             // omher://terminal/<id> links: the one omher was opened with, and each one after
             app.manage(term_link::TermLinks::default());
@@ -1961,6 +2015,9 @@ pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
     }
     if let Some(proxies) = handle.try_state::<Arc<preview::PreviewProxies>>() {
         proxies.stop_all();
+    }
+    if let Some(dev) = handle.try_state::<Arc<user_device::UserDevice>>() {
+        dev.quit();
     }
     if let Some(watcher) = handle.try_state::<layout::LayoutWatcher>() {
         watcher.quit();

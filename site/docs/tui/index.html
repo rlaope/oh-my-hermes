@@ -128,6 +128,7 @@ omh -p &lt;profile&gt;</code></pre>
 </section><section class="docs-section" id="recovery"><h2>Gateway loss and platform limits</h2>
 <p>For an eligible failed gateway child, recovery can restart the connection and resume the open session within bounded retry limits. Open questions close unanswered, and a running turn is reported lost. Recovery never automatically resends that lost turn. Inspect history and any external effects before explicitly submitting again, because an uncertain acknowledgment does not establish that nothing happened.</p>
 <p>If recovery cannot continue, reopen with the resume command and correct profile. Read <a href="/docs/plugin/">plugin diagnostics</a> when the gateway still has old plugin code. Documented Windows console paths and source tests do not establish observed real-console behavior on every platform; this guide makes no such guarantee.</p>
+<p>Before you retry a send or a file change, <a href="/faq/#restart-check">check what finished before the restart</a>.</p>
 </section><section class="docs-section" id="faq"><h2>Questions</h2>
 <h3>Does Esc stop every dag-ulw child?</h3><p>No. When used as the stop key, Esc stops the parent turn only; running children can continue. Use the confirmed run-pause control for that run.</p>
 <h3>Does gateway recovery automatically resend a lost turn?</h3><p>No. Recovery can resume the session, but a lost running turn is not automatically sent again. Inspect history and effects before explicitly retrying.</p>

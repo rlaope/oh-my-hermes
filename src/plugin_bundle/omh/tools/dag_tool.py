@@ -60,6 +60,7 @@ import binascii
 from collections.abc import Collection, Mapping, Sequence
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import posixpath
@@ -70,7 +71,8 @@ import stat
 import time
 from typing import Any
 
-from .. import dag_run, omh_identities as _omh_identities, runtime_paths
+from .. import dag_run, dag_workspace, omh_identities as _omh_identities, runtime_paths
+from ..capability_off import default_build_owner
 from ..delegation_graph import closing_usage, run_usage_text
 from ..delegation_ledger import exit_of, oneshot_children_spawned, read_ledger, with_unjoined_stop
 from ..delegation_snapshot import dag_added_clause, shown_lanes
@@ -89,10 +91,14 @@ from ..delegation_routing import _config_path, _read_config_snapshot, read_deleg
 from ..hermes_delegation import effective_mixture_category_chains, load_model_provider_routes
 from ..host_observation import host_session_id
 from ..host_process import process_alive
+from .. import kanban_dag_evidence
+from ..kanban_dag_guard import worker_binding
+from ..local_deliverable import open_workspace_file, workspace_file_stamp
 from ..named_owner_choice import turn_owners
 from .. import user_owner_ids
 from ..user_owner_ids import configured_owner_ids
 from ..sqlite_readonly import connect_readonly
+from . import evidence_tool
 from .lsp_nav_tool import _workspace_root
 
 DEFAULT_MAX_CONCURRENT_CHILDREN = 10  # Hermes' `_DEFAULT_MAX_CONCURRENT_CHILDREN` (tools/delegate_tool_config.py)
@@ -209,8 +215,8 @@ OMH_DAG_SCHEMA = {
         "settle returns what is next. fast (define): a small graph keeps its verify node for you to run, so it "
         "never goes to delegate_task. settles (settle): several nodes at once, all or none. repair adds nodes "
         "for a failed "
-        "node, at most two cycles. extend adds nodes to an all-passed run when the goal check finds work "
-        "missing, at most two rounds. Past either limit, report what is open. criteria (define, extend): the "
+        "node, two cycles by default. extend adds missing work twice after success or new "
+        "independent work once when continuation.available. Report remaining gaps. criteria (define, extend): the "
         "goal's checkable outcomes, each met only by a verify node's handoff line. Relay any `say` once."
     ),
     "parameters": {
@@ -237,7 +243,9 @@ OMH_DAG_SCHEMA = {
                         "role": {"type": "string", "enum": list(dag_run.ROLES)},
                         "owner": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$",
                                   "description": "Coding owner: built-in or configured id."},
-                        "local": {"type": "boolean"},
+                        "local": {"type": "boolean",
+                                  "description": "True requires an eligible local model_map option for inference, "
+                                                 "even for verify. It does not control where shell commands run."},
                         "read_only": {"type": "boolean"},
                         "identity": {"type": "string",
                                      "description": "Optional identity reference: builtin:<name> or custom:<name>."},
@@ -262,6 +270,14 @@ OMH_DAG_SCHEMA = {
                         "description": "settle: several nodes at once, all applied together or none."},
             "fast": {"type": "boolean",
                      "description": "define, opt-in: a small graph whose verify node you run yourself."},
+            "max_repair_cycles": {
+                "type": "integer",
+                "minimum": dag_run.MAX_REPAIR_CYCLES,
+                "maximum": dag_run.MAX_REPAIR_CYCLES_LIMIT,
+                "description": "define, opt-in: per-run repair cycle cap.",
+            },
+            "strategy": {"type": "string",
+                         "description": "repair: what changed from the failed approach."},
             "reason": {"type": "string"},
             "handle": {"type": "string", "maxLength": dag_run.MAX_HANDLE_CHARS,
                        "description": "settle parked: the still-running background process or CI run handle."},
@@ -293,12 +309,23 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
     sends: the record changed whatever became of the answer.
     """
     watched: list[tuple[Path, str, str, tuple[int, int, int] | None]] = []
+    changed = False
     try:
-        return _answer(args, kwargs, watched)
+        answer = _answer(args, kwargs, watched)
     finally:
         for path, run, session_id, before in watched:
             if _stamp(path) != before:
+                changed = True
                 send_dag_changed(path.parent.name, run, session_id)
+    # A refusal or a later decision supersedes a settlement. Reading status never arms the stop check.
+    if not _BUNDLE_IMPORT_FAILURE and args.get("action") != "status":
+        session = host_session_id(dict(kwargs))
+        _nudge_budget.take_settlement(session)
+        if changed and args.get("action") == "settle":
+            result = json.loads(answer)
+            if result.get("status") == "ok" and result.get("settled") and not result.get("next_refused"):
+                _nudge_budget.note_settlement(session, path, run)
+    return answer
 
 
 def _stamp(path: Path) -> tuple[int, int, int] | None:
@@ -366,7 +393,20 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
         with dag_run.locked(path):
             record = dag_run.read_run(path) or record
             children = _children(omh_home, segments, hermes_home)
-            derived = dag_run.derive(record, children, now)
+            derived = derive_for_dispatch(record, children, now, omh_home)
+            if (record.get("continuations") and action in ("status", "export", "ready", "repair")
+                    and dag_run.run_state(record, derived) in ("running", "needs_repair")):
+                try:
+                    if action in ("status", "export"):
+                        budget = oneshot_budget(hermes_home, segments)
+                    _continuation_guard(record, derived, hermes_home, children,
+                                        _wave_budget(record, derived, budget, now, limits=limits))
+                except dag_run.DagRefusal as refusal:
+                    if action != "status":
+                        raise
+                    return _result(action, record, derived, shown, say=refusal.say, now=now, limits=limits,
+                                   ignored=ignored, spent=(hermes_home, children),
+                                   extra={"next_refused": {"reason": refusal.reason, "say": refusal.say}})
             if action == "status":
                 # As `ready` would split them: a coding node the chosen owner takes is no delegate_task call.
                 offered = dag_run.offerable(record, derived, now, limits=limits)
@@ -378,18 +418,35 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                     say = (WORKTREE_ISOLATION_CHILDREN_HELD if dag_run.parent_lane_open(record)
                            else WORKTREE_ISOLATION_HELD)
                 say = " ".join(part for part in (say, _export_say(exports), owner_say) if part)
+                status_oneshot: int | None = None
+                status_spend_block = ""
+                state = dag_run.run_state(record, derived)
+                # A repair inside a continuation already passed _continuation_guard above.
+                if state == "stopped" or (state == "needs_repair" and not record.get("continuations")):
+                    try:
+                        status_budget = oneshot_budget(hermes_home, segments)
+                    except dag_run.DagRefusal as refusal:
+                        status_spend_block = refusal.reason
+                    else:
+                        status_oneshot = _wave_budget(record, derived, status_budget, now, limits=limits)
+                    if state == "stopped" and not status_spend_block:
+                        status_spend_block = _spend_blocked_reason(hermes_home, record, children)
                 return _result(action, record, derived, shown, say=say, extra=_export_fields(exports), unavailable=unavailable,
-                               now=now, limits=limits, ignored=ignored, spent=(hermes_home, children))
+                               now=now, limits=limits, ignored=ignored, spent=(hermes_home, children),
+                               oneshot_remaining=status_oneshot, spend_blocked_reason=status_spend_block)
             if action == "cancel":
                 # Derive reports a cancelled run's running nodes as `cancelled`, so the live children are
                 # read with the mark lifted: a repeated cancel names the same children the first one did.
                 unmarked = {**record, "cancelled_at": None}
                 live = dag_run.running_children(unmarked, dag_run.derive(unmarked, children, now), now)
                 if record.get("cancelled_at") is None:
+                    for node in record["nodes"]:
+                        for attempt in node["attempts"]:
+                            dag_workspace.discard(record, attempt)
                     record["cancelled_at"] = now
                     record["updated_at"] = now
                     dag_run.write_run(path, record)
-                derived = dag_run.derive(record, children, now)
+                derived = derive_for_dispatch(record, children, now, omh_home)
                 if live:
                     named = ", ".join(
                         f"{row['id']} as subagent {row['subagent_id']} ({dag_run.age_text(row['open_for_s'])} open)"
@@ -412,7 +469,7 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                     if changed:
                         record["updated_at"] = now
                         dag_run.write_run(path, record)
-                        derived = dag_run.derive(record, children, now)
+                        derived = derive_for_dispatch(record, children, now, omh_home)
                     return _ready(action, record, path, derived, children, omh_home, hermes_home, now, shown,
                                   task=task, live=live, budget=budget, limits=limits, ignored=ignored, note=late)
                 return _ready(action, record, path, derived, children, omh_home, hermes_home, now, shown, task=task, live=live,
@@ -440,14 +497,28 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                     child = derived[node].get("child") or {}
                     return read_handoff_criteria(record, omh_home, node, str(child.get("subagent_id") or task))
 
+                def check_observed(rec: Mapping[str, Any], vnode: Mapping[str, Any]) -> tuple[str, list[str], dict[str, dict[str, str]]]:
+                    ws = str(rec.get("workspace_root") or "") or _workspace_root(task) or os.getcwd()
+                    return kanban_dag_evidence.verify_observed_criteria(
+                        rec,
+                        vnode,
+                        omh_home=omh_home,
+                        workspace=ws,
+                        board=os.environ.get("HERMES_KANBAN_BOARD", "").strip(),
+                        task_id=os.environ.get("HERMES_KANBAN_TASK", "").strip(),
+                        kanban_run_id=os.environ.get("HERMES_KANBAN_RUN_ID", "").strip(),
+                    )
+
                 happened = dag_run.settle(
                     record, derived, node, args.get("outcome"), args.get("reason"), _flag(args.get("provider_error")),
+                    read_workspace=dag_workspace.reader(record, omh_home, kanban_dag_evidence),
                     read_handoff=read, now=now, handle=args.get("handle"), wake_at=args.get("wake_at"),
                     read_criteria=read_criteria,
+                    verify_observed_criteria=check_observed,
                 )
                 record["updated_at"] = now
                 dag_run.write_run(path, record)
-                derived = dag_run.derive(record, children, now)
+                derived = derive_for_dispatch(record, children, now, omh_home)
                 say = ("The child hit a provider error: its node is offered once more on the route's fallback."
                        if happened == "retry" else "")
                 if happened == "escalated":
@@ -475,25 +546,46 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                 node = dag_run.valid_id(args.get("node"), "invalid_node_id", "Name the failed node to repair.")
                 added = dag_run.repair(record, derived, node, args.get("nodes"), now,
                                        oneshot_remaining=_wave_budget(record, derived, budget, now, limits=limits),
-                                       owners=_admitted_owners(record))
+                                       owners=_admitted_owners(record), strategy=args.get("strategy"))
+                _apply_run_default_build_owner(record, added)
                 dag_run.write_run(path, record)
-                derived = dag_run.derive(record, children, now)
+                derived = derive_for_dispatch(record, children, now, omh_home)
                 group_node = next(item for item in record["nodes"] if item["id"] == added[0])
-                replan = (f"This is {group_node['repairs']}'s last repair cycle; its nodes are briefed to re-plan "
-                          "from the earlier failures."
-                          if group_node["cycle"] == dag_run.REPLAN_CYCLE else "")
+                cap = dag_run.repair_limit(record)
+                cycle = int(group_node.get("cycle") or 0)
+                if cycle == cap:
+                    replan = (f"This is {group_node['repairs']}'s last repair cycle; its nodes are briefed to re-plan "
+                              "from the earlier failures.")
+                elif cycle >= dag_run.REPLAN_CYCLE:
+                    replan = (f"This is repair cycle {cycle} of {cap} for {group_node['repairs']}; its nodes are "
+                              "briefed to re-plan with a changed strategy from the earlier failures.")
+                else:
+                    replan = ""
                 return _ready(action, record, path, derived, children, omh_home, hermes_home, now, shown, task=task, live=live,
                               settled={"node": node, "repair_nodes": added}, budget=budget, limits=limits,
                               ignored=ignored, note=replan)
             if action == "extend":
+                was_stopped = dag_run.run_state(record, derived) == "stopped"
+                spend_block = _spend_blocked_reason(hermes_home, record, children) if was_stopped else ""
                 added = dag_run.extend(record, derived, args.get("nodes"), args.get("node"), now,
                                        oneshot_remaining=_wave_budget(record, derived, budget, now, limits=limits),
-                                       criteria=args.get("criteria"), owners=_admitted_owners(record))
+                                       criteria=args.get("criteria"), owners=_admitted_owners(record),
+                                       spend_blocked_reason=spend_block)
+                _apply_run_default_build_owner(record, added)
+                if (not record.get("workspace_root") and not record.get("backend")
+                        and any(item.get("check") for item in dag_run.run_criteria(record))):
+                    record["workspace_root"] = os.path.realpath(_workspace_root(task) or os.getcwd())
                 dag_run.write_run(path, record)
-                derived = dag_run.derive(record, children, now)
+                derived = derive_for_dispatch(record, children, now, omh_home)
+                settled_info = (
+                    {"continuation_round": len(record.get("continuations") or []), "extend_nodes": added,
+                     "found_by": record["nodes"][-1]["found_by"]}
+                    if was_stopped else
+                    {"extend_round": len(record["extends"]), "extend_nodes": added,
+                     "found_by": record["nodes"][-1]["found_by"]}
+                )
                 return _ready(action, record, path, derived, children, omh_home, hermes_home, now, shown, task=task, live=live,
-                              settled={"extend_round": len(record["extends"]), "extend_nodes": added,
-                                       "found_by": record["nodes"][-1]["found_by"]}, budget=budget, limits=limits, ignored=ignored)
+                              settled=settled_info, budget=budget, limits=limits, ignored=ignored)
             if record.get("paused_at") is not None and record.get("cancelled_at") is None:
                 raise dag_run.DagRefusal(
                     "run_paused", f"The person paused this run, so nothing is exported: they resume it with "
@@ -536,6 +628,21 @@ def _single_query_session() -> bool:
             "define a dag run without knowing the child budget. Retry the define in a fresh session; "
             "if this repeats, repair the Hermes install that provides the one-shot detector.",
         ) from None
+
+
+def _joined_turn() -> bool:
+    """Kanban workers and uncapped one-shots also join children in the current turn.
+
+    The budget limits spawns, independently of delivery. Hermes also marks
+    finite gateway turns in gateway.session_finite, including non-CLI workers.
+    """
+    if os.environ.get("HERMES_KANBAN_TASK") or _single_query_session():
+        return True
+    try:
+        from gateway.session_finite import finite_turn_required
+    except ImportError:
+        return False
+    return finite_turn_required() is True
 
 
 def oneshot_child_limit(hermes_home: Path) -> int | None:
@@ -599,11 +706,16 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
     # Opt-in only: without carry_forward the record is what it always was.
     base = dag_run.valid_base(args["carry_forward"]) if args.get("carry_forward") is not None else None
     budget = oneshot_budget(hermes_home, segments)
+    joined = budget is not None or _joined_turn()
     admitted = (*dag_run.EXTERNAL_OWNERS, *sorted(live))
+    repair_cycles = args.get("max_repair_cycles")
+    if repair_cycles is None:
+        repair_cycles = _profile_default_repair_cycles(hermes_home)
     record = dag_run.new_record(durable, run, args.get("name"), args.get("goal"), args.get("nodes"), now,
                                 oneshot_limit=budget["limit"] if budget else None,
                                 oneshot_spent=budget["spent"] if budget else 0, named_roles=False,
-                                criteria=args.get("criteria"), fast=args.get("fast"), owners=admitted)
+                                criteria=args.get("criteria"), fast=args.get("fast"),
+                                max_repair_cycles=repair_cycles, owners=admitted)
     # A define that asked for `fast` and did not get it is defined as usual; the reason is in the record's lint.
     ineligible = next((finding for finding in record["lint"] if finding.startswith("fast_ineligible:")), "")
     fast_note = dag_run.fast_say(ineligible.split(":", 1)[1].split(",")) if ineligible else ""
@@ -636,9 +748,12 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
                 "run_exists",
                 f"Run {run} already exists with other nodes; use repair or extend to add nodes, or a new run id.")
         children = _children(omh_home, segments, hermes_home)
-        derived = dag_run.derive(existing, children, now)
+        derived = derive_for_dispatch(existing, children, now, omh_home)
+        stopped = dag_run.run_state(existing, derived) == "stopped"
         return _result("define", existing, derived, shown, say="This run was already defined; nothing changed.",
                        extra={"reused": True}, now=now, limits=limits, ignored=ignored,
+                       oneshot_remaining=_wave_budget(existing, derived, budget, now, limits=limits),
+                       spend_blocked_reason=_spend_blocked_reason(hermes_home, existing, children) if stopped else "",
                        spent=(hermes_home, children))
     dag_run.require_named_roles(args["nodes"])  # a new definition names the role of a node that reads like a check
     if not dag_run.make_room(omh_home, durable, _children(omh_home, segments, hermes_home), now):
@@ -653,14 +768,23 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
         if backend:
             record["backend"] = backend  # where the children's handoff files land; `settle` reads them there
         owners = sorted(owner for owner in set(chosen) if owner in admitted)
+        standing_owner = "" if chosen else default_build_owner(omh_home)
+        if standing_owner and standing_owner in admitted:
+            owners = [standing_owner]
+            record["default_build_owner"] = standing_owner
+            _apply_default_build_owner(record, standing_owner)
         if owners:
-            # The coding owners this turn's request named: the run keeps them, and nothing else chooses one.
+            # The coding owners this turn's request named, or the person's standing default build owner.
             record["owners"] = owners
             configured = [owner for owner in owners if owner not in dag_run.EXTERNAL_OWNERS]
             if configured:
-                # The configured ids the request named, frozen now: a later edit to the operator file cannot retarget it.
+                # The configured ids frozen now: a later edit to the operator file cannot retarget the run.
                 record["registered_owners"] = sorted({*record.get("registered_owners", []), *configured})
+        if binding := worker_binding():
+            record["kanban_dispatch"] = binding
         workspace = _workspace_root(task)
+        if not workspace and not backend and any(item.get("check") for item in dag_run.run_criteria(record)):
+            workspace = os.getcwd()
         if workspace:
             # The root a node's write_scope is read against (`dag_scope_guard`), fixed here so a child's `cd` cannot
             # move it.
@@ -675,7 +799,7 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
         dag_run.write_run(path, record)
         derived = dag_run.derive(record, [], now)
         return _ready("define", record, path, derived, [], omh_home, hermes_home, now, shown, task=task, live=live, budget=budget,
-                      limits=limits, ignored=ignored, carry=carry, say=fast_note)
+                      limits=limits, ignored=ignored, carry=carry, say=fast_note, joined=joined)
 
 
 def _prior_handoff(omh_home: Path, prior: Mapping[str, Any], node: str) -> str:
@@ -1099,17 +1223,75 @@ def _left_by_stopped_attempt(record: Mapping[str, Any], path: Path, node: str) -
 
 def _host_head(path: Path) -> bytes | None:
     """The first `dag_run.MAX_HANDOFF_READ_BYTES` of a regular file, never through a link; None when it cannot be."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
-    except OSError:
-        return None
-    try:
-        with os.fdopen(descriptor, "rb") as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode):
+            return None
+        with os.fdopen(os.open(path, flags), "rb") as handle:
+            current = os.fstat(handle.fileno())
+            if not stat.S_ISREG(current.st_mode) or not os.path.samestat(before, current):
                 return None
             return handle.read(dag_run.MAX_HANDOFF_READ_BYTES)
     except OSError:
         return None
+
+
+def _current_report(omh_home: Path, path: Path, since: float) -> bool:
+    """Read only a whole, bounded report from this attempt. An incomplete read could hide a PARKED line."""
+    try:
+        root = omh_home.resolve()
+        relative = path.relative_to(omh_home)
+        # A filesystem may keep only whole seconds, as in _left_by_stopped_attempt.
+        since -= 1.0
+        if os.name == "nt":
+            # No descriptor-relative open on Windows. Refuse links before opening and check the opened identity.
+            if path.resolve(strict=True) != root / relative:
+                return False
+            info = path.lstat()
+            if info.st_nlink != 1 or info.st_mtime < since or not 0 < info.st_size <= dag_run.MAX_HANDOFF_READ_BYTES:
+                return False
+            head = _host_head(path)
+            after = path.lstat()
+            if (not head or len(head) != info.st_size or not os.path.samestat(info, after)
+                    or info.st_mtime_ns != after.st_mtime_ns or info.st_size != after.st_size):
+                return False
+        else:
+            stamp = workspace_file_stamp(str(root), relative.as_posix())
+            if stamp.mtime_ns / 1e9 < since or not 0 < stamp.size <= dag_run.MAX_HANDOFF_READ_BYTES:
+                return False
+            with open_workspace_file(str(root), relative.as_posix(), stamp) as handle:
+                head = handle.read(stamp.size)
+            if len(head) != stamp.size:
+                return False
+        head = head.removeprefix(b"\xef\xbb\xbf")
+        return bool(head.decode("utf-8").strip()) and b"\0" not in head and not dag_run.hands_a_wait_back(head)
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def derive_for_dispatch(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now: float,
+                        omh_home: Path) -> dict[str, dict[str, Any]]:
+    """A lost child may have written its report before the restart. Leave that attempt open for explicit settle.
+
+    Only a report visible on this host can be checked here. A pinned terminal path belongs to the backend alone,
+    and a backend existence probe cannot say whether the report is current or still hands back a wait.
+    """
+    derived = dag_run.derive(record, children, now)
+    if record.get("handoff_root") or record.get("paused_at") is not None:
+        return derived
+    for node in record["nodes"]:
+        info = derived[node["id"]]
+        if not info.get("lost") or info["state"] != "handed_out":
+            continue
+        attempt = node["attempts"][-1]
+        since = dag_run.opened_at(attempt)  # Re-offering the same attempt moves handed_out_at only.
+        if since <= 0 or attempt.get("lane") in ("parent", "fanout"):
+            continue
+        path = dag_run.handoff_path(omh_home, record["session_id"], record["run"], node["id"])
+        if _current_report(omh_home, path, since):
+            info["lost_handoff"] = str(path)
+    return derived
 
 
 def backend_handoff(path: str, task_id: str) -> tuple[bool, str]:
@@ -1271,7 +1453,7 @@ def _ready(
     task: str, live: Collection[str], say: str = "",
     settled: Mapping[str, Any] | Sequence[Mapping[str, str]] | None = None, budget: Mapping[str, int] | None = None,
     limits: dag_run.Limits = dag_run.DEFAULT_LIMITS, ignored: tuple[str, ...] = (), note: str = "",
-    carry: Mapping[str, Any] | None = None,
+    carry: Mapping[str, Any] | None = None, joined: bool = False,
 ) -> str:
     """``note`` is appended after every instruction the reply builds, so it never stands in for one of them.
     ``carry``: what a define's ``carry_forward`` carried and did not (`dag_run.carry_forward`). ``settled``: the one
@@ -1280,6 +1462,9 @@ def _ready(
     if budget is not None:
         slots["oneshot"] = dict(budget)  # only in a one-shot session: an interactive payload is unchanged
     task_budget = _wave_budget(record, derived, budget, now, limits=limits)
+    if action == "settle":
+        # A refusal here leaves the just-written outcome intact and reaches _settled_next_refused.
+        _continuation_guard(record, derived, hermes_home, children, task_budget)
     nodes = {str(node["id"]): node for node in record["nodes"]}
     # Each ready coding node goes to its chosen owner's fanout, never to delegate_task; checks and readers stay native.
     offered = dag_run.offerable(record, derived, now, limits=limits)
@@ -1301,9 +1486,11 @@ def _ready(
     local_held = [node_id for node_id in dag_run.local_blocked(record, offered, backend) if node_id not in coding]
     # One completion per call (Hermes' default): the nodes of a category go apart where one finishing first lets
     # other work start (`dag_run.calls_for`). With a completion per node there is nothing to wait for in a call.
+    read_workspace = dag_workspace.reader(record, omh_home, kanban_dag_evidence)
     calls, held = ([], []) if waits or isolated else dag_run.calls_for(
         record, derived, free_slots=slots["free"], per_call=slots["cap"], omh_home=omh_home, now=now, skip=coding,
-        task_budget=task_budget, backend=backend, limits=limits, separate=not slots["independent_completions"])
+        task_budget=task_budget, backend=backend, limits=limits, read_workspace=read_workspace,
+        separate=not slots["independent_completions"])
     # With the one-shot budget spent, a held node never gets a child: once nothing else is out, it is the parent's.
     spent_out = task_budget is not None and held and task_budget - sum(len(call["tasks"]) for call in calls) <= 0
     mine: list[str] = []
@@ -1315,7 +1502,8 @@ def _ready(
                 "The child budget is spent; this session cannot apply a selected node's prompt and model policy.")
         for node_id in mine:
             attempt = dag_run.hand_out(nodes[node_id], derived[node_id]["state"], now,
-                                       token=dag_run.wants_token(record, nodes[node_id]), omh_home=omh_home)
+                                       token=dag_run.wants_token(record, nodes[node_id]), omh_home=omh_home,
+                                       record=record, read_workspace=read_workspace)
             attempt["lane"] = "parent"
         held = []
     # A fast run keeps its verify node for the parent (`dag_run.parent_nodes`): no child takes it, so the parent's
@@ -1347,7 +1535,8 @@ def _ready(
                 parent_waiting = candidates[len(parent_handed):]
                 for node_id in parent_handed:
                     attempt = dag_run.hand_out(nodes[node_id], derived[node_id]["state"], now,
-                                               token=dag_run.wants_token(record, nodes[node_id]), omh_home=omh_home)
+                                               token=dag_run.wants_token(record, nodes[node_id]), omh_home=omh_home,
+                                               record=record, read_workspace=read_workspace)
                     attempt["lane"] = "parent"
                 if parent_handed:
                     record["updated_at"] = now
@@ -1355,7 +1544,7 @@ def _ready(
     if calls or pinned or mine or parent_handed:
         record["updated_at"] = now
         dag_run.write_run(path, record)
-        derived = dag_run.derive(record, children, now)
+        derived = derive_for_dispatch(record, children, now, omh_home)
     extra: dict[str, Any] = {"calls": calls, "slots": slots}
     backend_say = _backend_say(calls)
     if backend_say:
@@ -1392,6 +1581,8 @@ def _ready(
                 extra["lint"] = [*extra["lint"], "no_goal_criteria"]
             # A graph that could have run fast is told so once, on the reply that defined it.
             extra["lint"] = [*extra["lint"], *dag_run.define_fast_lint(record)]
+            if joined:
+                extra["lint"] = [*extra["lint"], *dag_run.joined_batch_lint(record)]
     if carry is not None:
         extra["carry_forward"] = dict(carry)
         moved = carry["carried"]
@@ -1419,6 +1610,8 @@ def _ready(
             "session.")) if part)
     if on_parent:
         say = " ".join(part for part in (say, _fast_parent_say(record, nodes, on_parent, omh_home)) if part)
+    if any(dag_run.is_verification(nodes[node_id]) for node_id in for_parent):
+        say = " ".join(part for part in (say, dag_workspace.brief(record)) if part)
     if parent_waiting:
         first = parent_busy[0] if parent_busy else parent_handed[0]
         say = " ".join(part for part in (say, (
@@ -1440,8 +1633,13 @@ def _ready(
         say = " ".join(part for part in (
             say, WORKTREE_ISOLATION_CHILDREN_HELD if on_parent else WORKTREE_ISOLATION_HELD) if part)
     say = " ".join(part for part in (say, note) if part)
+    ready_spend_block = (
+        _spend_blocked_reason(hermes_home, record, children)
+        if dag_run.run_state(record, derived) == "stopped" else ""
+    )
     return _result(action, record, derived, shown, say=say, extra=extra, now=now, limits=limits, ignored=ignored,
-                   unavailable=unavailable, spent=(hermes_home, children))
+                   unavailable=unavailable, spent=(hermes_home, children),
+                   oneshot_remaining=task_budget, spend_blocked_reason=ready_spend_block)
 
 
 def _batch_settle(args: Mapping[str, object], record: dict[str, Any], path: Path,
@@ -1459,14 +1657,28 @@ def _batch_settle(args: Mapping[str, object], record: dict[str, Any], path: Path
         child = derived[node_id].get("child") or {}
         return str(child.get("subagent_id") or task)
 
+    def check_observed(rec: Mapping[str, Any], vnode: Mapping[str, Any]) -> tuple[str, list[str], dict[str, dict[str, str]]]:
+        ws = str(rec.get("workspace_root") or "") or _workspace_root(task) or os.getcwd()
+        return kanban_dag_evidence.verify_observed_criteria(
+            rec,
+            vnode,
+            omh_home=omh_home,
+            workspace=ws,
+            board=os.environ.get("HERMES_KANBAN_BOARD", "").strip(),
+            task_id=os.environ.get("HERMES_KANBAN_TASK", "").strip(),
+            kanban_run_id=os.environ.get("HERMES_KANBAN_RUN_ID", "").strip(),
+        )
+
     settled = dag_run.settle_many(
         record, args.get("settles"), children=children,
+        read_workspace=dag_workspace.reader(record, omh_home, kanban_dag_evidence),
         read_handoff_for=lambda node_id: read_handoff(record, omh_home, node_id, handoff_task(node_id)),
         read_criteria_for=lambda node_id: read_handoff_criteria(record, omh_home, node_id, handoff_task(node_id)),
-        now=now)
+        now=now,
+        verify_observed_criteria=check_observed)
     record["updated_at"] = now
     dag_run.write_run(path, record)
-    derived = dag_run.derive(record, children, now)
+    derived = derive_for_dispatch(record, children, now, omh_home)
     try:
         return _ready("settle", record, path, derived, children, omh_home, hermes_home, now, shown, task=task,
                       live=live, settled=settled, budget=budget, limits=limits, ignored=ignored)
@@ -1568,7 +1780,8 @@ def _criterion_lines_say(record: Mapping[str, Any], nodes: Mapping[str, Mapping[
         return ""
     return (f"In {node_id}'s handoff write one line per criterion ({', '.join(criteria)}): "
             f"`CRITERION <id> #{dag_run.attempt_token(nodes[node_id])}: met | unmet | unobserved - "
-            "<the command you ran and what it showed>`.")
+            "<the command you ran and what it showed>`."
+            + "".join(f" {line}" for line in dag_run.check_instructions(record)))
 
 
 def _fast_parent_say(record: Mapping[str, Any], nodes: Mapping[str, Mapping[str, Any]], ids: Sequence[str],
@@ -1636,16 +1849,17 @@ def _local_say(held: list[str], backend: Mapping[str, Any] | None) -> str:
 
 def served_lint(findings: list[str], omh_home: Path, hermes_home: Path) -> list[str]:
     """The run's lint as the parent reads it, so the advice never moves a node to a category the user's options cannot
-    run: under Hermes' model_map backend, `review_not_review_category` is dropped where no option serves `review` but
-    some serve `unspecified-high`, and `no_judgement_node` where no option serves `ultrabrain`, the category its
-    advice names (an `architect` or `forensics` option does not run an `ultrabrain` node). The stored record keeps
-    both findings."""
+    run: under Hermes' model_map backend, `review_not_review_category` is dropped where no option serves either review
+    lane (`review-deep`, `review-wide`) but some serve `unspecified-high`, and `no_judgement_node` where no option
+    serves `ultrabrain`, the category its advice names (an `architect` or `forensics` option does not run an
+    `ultrabrain` node). The stored record keeps both findings."""
     marker = "review_not_review_category:"
     if not any(finding.startswith(marker) or finding == "no_judgement_node" for finding in findings):
         return findings
     # Empty unless model_map options were read; once read, every category has a (possibly empty) list.
     options = (delegation_backend(omh_home, hermes_home) or {}).get("options") or {}
-    drop_review = bool(options.get("unspecified-high")) and not options.get("review")
+    drop_review = bool(options.get("unspecified-high")) and not any(
+        options.get(lane) for lane in dag_run.REVIEW_CATEGORIES)
     drop_judgement = bool(options) and not options.get("ultrabrain")
     return [finding for finding in findings
             if not (drop_review and finding.startswith(marker))
@@ -1722,15 +1936,98 @@ def dag_limits(hermes_home: Path) -> tuple[dag_run.Limits, tuple[str, ...]]:
     return dag_run.Limits(**values), tuple(ignored)
 
 
+def _profile_default_repair_cycles(hermes_home: Path) -> int | None:
+    """Profile default for a run's repair cap when `define` omits `max_repair_cycles`.
+
+    Reads ``plugins.entries.omh.settings.dag_default_max_repair_cycles`` (an integer in
+    ``[MAX_REPAIR_CYCLES, MAX_REPAIR_CYCLES_LIMIT]``). Missing or inaccessible config means the legacy
+    default (None); an out-of-range or non-integer value is refused instead of silently using 2.
+    """
+    try:
+        text = (Path(hermes_home) / "config.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    except UnicodeDecodeError as exc:
+        raise dag_run.DagRefusal(
+            "invalid_max_repair_cycles", "Check the profile encoding or pass max_repair_cycles explicitly on define.",
+        ) from exc
+    try:
+        raw = runtime_paths.plugin_setting_text(text, "dag_default_max_repair_cycles")
+    except runtime_paths.RuntimeBindingError as exc:
+        raise dag_run.DagRefusal(
+            "invalid_max_repair_cycles",
+            "Write dag_default_max_repair_cycles in block YAML under plugins.entries.omh.settings "
+            "or pass max_repair_cycles explicitly on define.",
+        ) from exc
+    if raw is None:
+        return None
+    value: int | None
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = None
+    if value is None or not (dag_run.MAX_REPAIR_CYCLES <= value <= dag_run.MAX_REPAIR_CYCLES_LIMIT):
+        raise dag_run.DagRefusal(
+            "invalid_max_repair_cycles",
+            f"plugins.entries.omh.settings.dag_default_max_repair_cycles must be an integer between "
+            f"{dag_run.MAX_REPAIR_CYCLES} and {dag_run.MAX_REPAIR_CYCLES_LIMIT}; fix it or pass "
+            "max_repair_cycles on define.",
+        )
+    return value
+
+
+def _spend_blocked_reason(hermes_home: Path, record: Mapping[str, Any], children: list[dict[str, Any]]) -> str:
+    """Optional per-run limit on recorded child spend for post-exhaustion work."""
+    try:
+        text = (hermes_home / "config.yaml").read_text(encoding="utf-8")
+        raw = runtime_paths.plugin_setting_text(text, "dag_max_spend_usd")
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
+        return "spend_config_unreadable"
+    if raw is None:
+        return ""
+    try:
+        cap = float(raw)
+    except ValueError:
+        return "invalid_spend_limit"
+    if not math.isfinite(cap) or cap < 0:
+        return "invalid_spend_limit"
+    if cap == 0:
+        return "spend_limit_reached"
+    usage = closing_usage(hermes_home, record, children)
+    if not usage:
+        return "spend_unobserved"
+    cost = usage.get("cost_usd")
+    if (isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost < 0
+            or usage.get("cost_partial") or usage.get("children_unrecorded") or usage.get("children_unread")
+            or not usage.get("children") or usage.get("priced") != usage["children"]):
+        return "spend_unobserved"
+    return "spend_limit_reached" if cost >= cap else ""
+
+
+def _continuation_guard(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],
+                        hermes_home: Path, children: list[dict[str, Any]], remaining: int | None) -> None:
+    """Recheck before later waves, including after a restart or a newly recorded settlement."""
+    if not record.get("continuations") or dag_run.run_state(record, derived) not in ("running", "needs_repair"):
+        return
+    reason = ("oneshot_budget_exhausted" if remaining is not None and remaining <= 0
+              else _spend_blocked_reason(hermes_home, record, children))
+    if reason:
+        raise dag_run.DagRefusal(reason, f"Continuation held ({reason}). Check the budget and child usage before retrying.")
+
+
 def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],
             shown: set[str] | None, *, say: str = "", extra: Mapping[str, Any] | None = None,
             now: float | None = None, limits: dag_run.Limits = dag_run.DEFAULT_LIMITS,
             unavailable: Mapping[str, str] | None = None, ignored: tuple[str, ...] = (),
-            spent: tuple[Path, list[dict[str, Any]]] | None = None) -> str:
+            spent: tuple[Path, list[dict[str, Any]]] | None = None,
+            oneshot_remaining: int | None = None, spend_blocked_reason: str = "") -> str:
     """``spent`` is the Hermes home and the ledger children: with it, a finished run carries what its children
     used (`closing_usage`)."""
     now = time.time() if now is None else now
     state = dag_run.run_state(record, derived)
+    cap = dag_run.repair_limit(record)
     payload: dict[str, Any] = {
         "schema_version": dag_run.DAG_RESULT_SCHEMA_VERSION,
         "action": action,
@@ -1749,6 +2046,8 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
     if record.get("fast"):
         # The run's fast mark (`dag_run.fast_ineligible` decided it at define): its verify node is the parent's.
         payload["fast"] = True
+    if cap != dag_run.MAX_REPAIR_CYCLES:
+        payload["max_repair_cycles"] = cap
     for row in payload["nodes"]:
         if unavailable and row["id"] in unavailable:
             row["reason"] = unavailable[row["id"]]
@@ -1758,13 +2057,43 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
     carried = dag_run.carried_nodes(record, derived)
     if carried:
         payload["carried"] = carried  # every view lists them, with the run each came from and why
+    stall = dag_run.unresolved_diagnostics(record, derived) if state in ("needs_repair", "stopped") else None
+    if stall is not None:
+        payload["stall"] = stall
     if state == "needs_repair":
         payload["open"] = dag_run.open_failures(record, derived)
-        say = say or ("A node failed: repair it (two cycles per node at most), or report what is open and cancel "
-                      "the run.")
+        if not say:
+            target = next(node for node in payload["open"] if dag_run.cycles_left(record, node))
+            hold = spend_blocked_reason
+            if oneshot_remaining == 0:
+                hold = "oneshot_budget_exhausted"
+            if len(record["nodes"]) >= dag_run.MAX_NODES:
+                hold = "max_nodes_reached"
+            if hold:
+                say = f"Repair held ({hold}). Report the unresolved work and the limit."
+            else:
+                say = (
+                    f"Read the failure and use omh_dag action=repair run={record['run']} node={target} this turn "
+                    "if a safe approach remains. From cycle two, re-plan and describe the changed strategy. "
+                    "If blocked, name the obstacle and keep working on other eligible nodes."
+                )
     elif state == "stopped":
         payload["open"] = dag_run.open_failures(record, derived)
-        say = say or "The repair cycles are spent: report what is still open, and do not repair again."
+        cont = dag_run.continuation_status(
+            record, derived, oneshot_remaining=oneshot_remaining, spend_blocked_reason=spend_blocked_reason,
+        )
+        payload["continuation"] = cont
+        if cont["available"]:
+            guidance = dag_run.continuation_guidance(record["run"])
+        else:
+            guidance = f"Continuation held ({cont['reason']}). {dag_run.continuation_refusal_say(cont['reason'])}"
+        say = " ".join(filter(None, (guidance, say)))
+    elif record.get("continuations") or (
+        state in (dag_run.PAUSED, "cancelled") and dag_run.unresolved_diagnostics(record, derived)["exhausted_roots"]
+    ):
+        payload["continuation"] = dag_run.continuation_status(
+            record, derived, oneshot_remaining=oneshot_remaining, spend_blocked_reason=spend_blocked_reason,
+        )
     if state in ("needs_repair", "stopped") and criteria is not None and any(
             item["status"] != "unchecked" for item in criteria["items"]):
         # A failed or blocked check read some criteria: the parent reports how far the goal got, not only the state.
@@ -1793,7 +2122,7 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
                 "goal criteria, then report the goal met or what is still open.")
         elif reasons == ["no_producers"]:
             say = say or (
-                "Every node is accepted. No node wrote files, so nothing was built for a verify node to check: "
+                "Every node is accepted. The run has no declared producers or verification node: "
                 "report what the nodes found, and the goal as unverified, not as met.")
         elif left:
             built = [str(node["id"]) for node in record["nodes"]
@@ -1813,8 +2142,16 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
     if state not in dag_run.FINISHED_STATES:
         # First in whatever the reply says, on every action: the person holds the run, or stopped a node of it.
         say = " ".join(part for part in (dag_run.paused_say(record, derived), say) if part)
+    reports = [f"{node_id}: {info['lost_handoff']}" for node_id, info in derived.items() if info.get("lost_handoff")]
+    if reports:
+        paths = "; ".join(reports[:3])
+        if len(reports) > 3:
+            paths += f"; {len(reports) - 3} more in the nodes' lost_handoff fields"
+        say = (f"{say} A Hermes restart left work to review. Read each handoff ({paths}), check the work and "
+               f"call omh_dag action=settle run={record['run']} node=<id> for each. Do not dispatch these nodes "
+               "again.").strip()
     lost = dag_run.lost_for_good(record, derived, limits=limits)
-    if lost:
+    if lost and state != dag_run.PAUSED:
         # Added to whatever else the reply says, on every action: nothing offers these nodes again.
         one = len(lost) == 1
         say = " ".join(part for part in (say, (
@@ -1839,8 +2176,27 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
                              "max_lost_reoffers": limits.max_lost_reoffers}
         if ignored:
             payload["limits"]["ignored"] = list(ignored)
+    if action in ("define", "extend"):
+        checks = [item for item in dag_run.run_criteria(record) if item.get("check")]
+        if checks:
+            allowlist = evidence_tool._allowlist()
+            root = Path(record.get("workspace_root") or os.getcwd())
+            for item in checks:
+                reason = ("remote backend" if record.get("backend") else
+                          evidence_tool.parse_probe(item["check"], allowlist, root)[1])
+                if reason:
+                    warning = f"omh_gather_evidence cannot observe criterion {item['id']} here ({reason})."
+                    say = " ".join(filter(None, (say, warning)))
     if extra:
         payload.update(extra)
+    if action == "settle" and extra and extra.get("settled"):
+        closed = extra["settled"]
+        for item in closed if isinstance(closed, list) else [closed]:
+            node = next(n for n in record["nodes"] if n["id"] == item["node"])
+            attempt = next(a for a in reversed(node["attempts"]) if a.get("outcome"))
+            if "workspace" in attempt:
+                message = f"{node['id']}: {dag_workspace.describe(dag_workspace.view(attempt))}"
+                say = (f"{say} {message}" if item["outcome"] == "retry" else f"{message} {say}").strip()
     if say:
         payload["say"] = say
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)
@@ -1880,6 +2236,30 @@ def owner_choices(record: Mapping[str, Any]) -> tuple[str, ...]:
 def _admitted_owners(record: Mapping[str, Any]) -> tuple[str, ...]:
     """The owners this run admitted at define: the built-ins and its frozen configured snapshot."""
     return (*dag_run.EXTERNAL_OWNERS, *(record.get("registered_owners") or ()))
+
+
+def _apply_default_build_owner(
+    record: dict[str, Any], default_owner: str, node_ids: Collection[str] | None = None
+) -> None:
+    """Assign the standing default build owner to eligible coding nodes that omitted `owner`."""
+    scoped = set(node_ids) if node_ids is not None else None
+    for item in record["nodes"]:
+        if scoped is not None and str(item["id"]) not in scoped:
+            continue
+        if (
+            dag_run.is_coding(item)
+            and "owner" not in item
+            and not item.get("local")
+            and not item.get("identity")
+        ):
+            item["owner"] = default_owner
+
+
+def _apply_run_default_build_owner(record: dict[str, Any], added: Sequence[str]) -> None:
+    """Apply a run's frozen standing default build owner to newly repaired or extended coding nodes."""
+    standing = str(record.get("default_build_owner") or "")
+    if standing and standing in owner_choices(record):
+        _apply_default_build_owner(record, standing, added)
 
 
 def _owner_exports(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],
@@ -1977,7 +2357,7 @@ def export_units(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, A
     return units
 
 
-def export_goal(record: Mapping[str, Any], units: list[dict[str, Any]]) -> str:
+def export_goal(record: Mapping[str, Any], units: list[dict[str, Any]], *, omh_home: Path | None = None) -> str:
     """The goal text frozen into the contract: the run's goal, then each unit's own instructions under its id."""
     nodes = {str(node["id"]): node for node in record["nodes"]}
     lines = [f"dag-ulw run {record['name']}: {record.get('goal') or record['name']}",
@@ -1988,7 +2368,9 @@ def export_goal(record: Mapping[str, Any], units: list[dict[str, Any]]) -> str:
         lines += ["", dag_run.CRITERIA_HEAD_LINE, *(f"- {item['id']}: {item['text']}" for item in criteria)]
     for unit in units:
         node = nodes[unit["unit_id"]]
-        lines += ["", f"## {unit['unit_id']}", str(node["prompt"])]
+        prompt = (dag_run.expand_handoffs(str(node["prompt"]), record, node, omh_home)
+                  if omh_home is not None else str(node["prompt"]))
+        lines += ["", f"## {unit['unit_id']}", prompt]
         # An exported builder gets the focus the verifier will judge it on, as a native one does in `task_for`.
         # The shared-machine line is not repeated here: the fanout unit prompt carries its own
         # (`unit.shared_machine`), and a second copy in the goal section was the g62 verifier's duplicate.
@@ -2026,7 +2408,7 @@ def _export(args: Mapping[str, object], record: dict[str, Any], path: Path,
                 "spawn_plan_required",
                 f"{len(units)} units need a spawn_plan answering {', '.join(SPAWN_PLAN_FIELDS)}.")
         payload["spawn_plan"] = {field: str(plan[field]) for field in SPAWN_PLAN_FIELDS}
-    goal = export_goal(record, units)
+    goal = export_goal(record, units, omh_home=omh_home)
     fanout_id = "fanout-" + hashlib.sha256(" ".join(goal.split()).encode("utf-8")).hexdigest()[:12]
     folder = dag_run.handoff_path(omh_home, str(record["session_id"]), str(record["run"]), "x").parent
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -2040,7 +2422,7 @@ def _export(args: Mapping[str, object], record: dict[str, Any], path: Path,
         attempt["lane"] = "fanout"
     record["updated_at"] = now
     dag_run.write_run(path, record)
-    derived = dag_run.derive(record, children, now)
+    derived = derive_for_dispatch(record, children, now, omh_home)
     offered = dag_run.offerable(record, derived, now, limits=limits)
     exports, unavailable, owner_say = _owner_exports(record, derived, offered, live)
     say = " ".join(part for part in (
@@ -2063,8 +2445,10 @@ def export_commands(owner: str, units: list[dict[str, Any]], fanout_id: str, uni
     if len(units) == 1:
         unit = units[0]
         scope = " ".join(f"--file-scope {shlex.quote(path)}" for path in unit["file_scope"])
+        category = unit.get("category")
+        category_arg = f"--category {shlex.quote(category)} " if isinstance(category, str) and category.strip() else ""
         return [f"omh coding run --owner {owner} --unit-id {shlex.quote(unit['unit_id'])} {scope} "
-                f"--goal-file {shlex.quote(str(goal_file))} --repo-root ."]
+                f"{category_arg}--goal-file {shlex.quote(str(goal_file))} --repo-root ."]
     return [
         f'omh coding fanout prepare --goal "$(cat {goal_file})" --units {units_file} --record',
         f"omh coding fanout dispatch {fanout_id} --goal-file {goal_file} --repo-root .",

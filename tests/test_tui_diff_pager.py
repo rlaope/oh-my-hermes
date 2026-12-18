@@ -29,9 +29,10 @@ from omh.tui.diff_pager import (
 )
 from omh.tui.diff_view import DIFF_ADDED, DIFF_CONTEXT, DIFF_FILE, DIFF_NOTE, DiffLine
 from omh.tui.gateway import Event, Response
-from omh.tui.keys import CHAR, ESCAPE, Key
+from omh.tui.keys import CHAR, ENTER, ESCAPE, Key
 from omh.tui.screen import strip_escapes
 from omh.tui.slash import COMMANDS, LOCAL, RUNS_DURING_TURN, parse_slash
+from omh.tui.style import Span
 from omh.tui.theme import DEFAULT_THEME
 
 
@@ -690,6 +691,32 @@ class AsyncReaderAndInvariantTests(unittest.TestCase):
             self.assertEqual(app.waiting_requests[0]["request_id"], "req-1")
             self.assertEqual(client.sent, [])
             app.diff_reader.close()
+
+
+class TestDiffPagerSearch(unittest.TestCase):
+    def test_slash_search_accepts_s_and_r_and_esc_clears_before_closing(self) -> None:
+        refreshes: list[str] = []
+        pager = DiffPager(
+            title="diff",
+            mode="unstaged",
+            cwd="/tmp/repo",
+            on_mode_change=lambda m: refreshes.append(f"mode:{m}"),
+            on_refresh=lambda: refreshes.append("refresh"),
+        )
+        pager.lines = [(Span("first line"),), (Span("src/alpha"),), (Span("rust_file"),), (Span("end"),)]
+        self.assertTrue(pager.handle_key(Key(CHAR, "/"), 5))
+        self.assertTrue(pager.search_active)
+        # Typing 's' and 'r' during search must not switch mode or refresh
+        self.assertTrue(pager.handle_key(Key(CHAR, "s"), 5))
+        self.assertTrue(pager.handle_key(Key(CHAR, "r"), 5))
+        self.assertEqual(refreshes, [])
+        self.assertTrue(pager.handle_key(Key(ENTER), 5))
+        self.assertFalse(pager.search_active)
+        self.assertEqual(pager.top, 1)
+        # First Esc clears search, second Esc closes
+        self.assertTrue(pager.handle_key(Key(ESCAPE), 5))
+        self.assertEqual(pager._search_query, "")
+        self.assertFalse(pager.handle_key(Key(ESCAPE), 5))
 
 
 DiffModeCall = tuple[str, int]

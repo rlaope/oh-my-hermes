@@ -54,8 +54,19 @@ Hermes. The person's `~/.omher`, `~/.hermes` and installed omher are not read.
 
 ```
 CARGO_TARGET_DIR=... /usr/bin/lockf -k <lock> node bench/many/window.mjs --n 20 --mb 2 --secs 8 --runs 3 --label n20-mb2 \
-  [--bin <built omher>] [--port 5315] [--hold 5000]
+  [--bin <built omher>] [--port 5315] [--hold 5000] [--observe 30000] [--cycles 5] [--no-park] [--out <directory>]
 ```
+
+For a paired run use separate labels, keeping all other options fixed. With parking enabled (default),
+`--cycles 5` records five parked windows with four restores in between. For every hidden terminal the runner
+waits up to 60 seconds for xterm to finish parsing the snapshot, then checks the fill marker. A timeout
+leaves marker retention unknown. A missing marker after completion fails the run separately. This checks
+retention of that marker only. `--no-park`
+keeps the terminals live for the same total observation time, excluding the time spent parking and restoring.
+`--observe` gives milliseconds per parked window (defaults to `--hold`). Allow several seconds for sampling.
+`--out` defaults to `raw/` beside the runner. For each process group the JSON includes peak and final sampled
+RSS as well as the median. Compare raw samples and check the source revision and dirty flag before drawing
+conclusions. A debug WebKit RSS spike alone cannot establish a leak in the release app.
 
 Each shell fills itself by running a `perl` loop (`--mb` MiB of 120-column coloured lines); then the N-1 hidden ones
 run a `perl` loop that rewrites a status line every 100 ms for `--secs` (a new line every fifth tick); then the park

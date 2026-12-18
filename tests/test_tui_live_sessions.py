@@ -106,6 +106,8 @@ class TerminalKeyTests(unittest.TestCase):
         self.assertEqual(terminal_key({"OMHER_TERMINAL_LINK": "abcdefgh23", **environ}),
                          "OMHER_TERMINAL_LINK=abcdefgh23")
         self.assertEqual(terminal_key({"TMUX_PANE": "%3"}), "TMUX_PANE=%3")
+        self.assertEqual(terminal_key({"ITERM_SESSION_ID": "w0t0p0:ABC", "HC_TERMINAL_ID": "t2c"}), "HC_TERMINAL_ID=t2c")
+        self.assertEqual(terminal_key({"HERDR_PANE_ID": "w1:p1", "HC_TERMINAL_ID": "t2c"}), "HERDR_PANE_ID=w1:p1")
         self.assertEqual(terminal_key({}), "")
 
     def test_empty_non_printable_and_oversize_values_are_skipped(self) -> None:
@@ -230,6 +232,19 @@ class ClaimTests(LiveSessionsCase):
         self.assertEqual(claimed and claimed["session_id"], "by-key")
         self.assertEqual(claimed and claimed["state"], "resumed")
         self.assertEqual(self.states(), {"by-cwd": "dropped", "by-key": "resumed"})
+
+    def test_each_herdr_core_terminal_gets_back_its_own_session(self) -> None:
+        # Two Herdr (herdr-core) panes in one folder, both lost to a core restart; each comes back as a shell with
+        # its old address, and an outer terminal's id the core inherited is the same in both.
+        here, leaked = str(self.project), {"TERM_SESSION_ID": "w0t0p0:OUTER"}
+        self.write(self.entry("first", "dropped", cwd=here, key="HC_TERMINAL_ID=t1v", age=timedelta(hours=2)),
+                   self.entry("second", "dropped", cwd=here, key="HC_TERMINAL_ID=t2c"))
+        self.assertEqual(terminal_key({**leaked, "HC_TERMINAL_ID": "t1v"}), "HC_TERMINAL_ID=t1v")
+        claimed = self.claim({**leaked, "HC_TERMINAL_ID": "t1v"}, cwd=here, strict_keys=True)
+        self.assertEqual(claimed and claimed["session_id"], "first")
+        claimed = self.claim({**leaked, "HC_TERMINAL_ID": "t2c"}, cwd=here, strict_keys=True)
+        self.assertEqual(claimed and claimed["session_id"], "second")
+        self.assertIsNone(self.claim({**leaked, "HC_TERMINAL_ID": "t9z"}, cwd=here, strict_keys=True))
 
     def test_the_directory_is_the_fallback_compared_by_realpath(self) -> None:
         link = self.root / "link"

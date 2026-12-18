@@ -14,18 +14,20 @@
 
 **Hermes Agent를 위한 올인원 패키지. 한 번 설치하고 `dag-ulw`만 입력하세요.**
 
-[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=58a6ff&labelColor=black&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
-[![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=3fb950&labelColor=black&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
-[![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=bc8cff&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors)
-[![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=e3b341&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers)
-[![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=white&labelColor=black&style=flat-square)](LICENSE)
-[![Docs](https://img.shields.io/badge/docs-omher.app-58a6ff?labelColor=black&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/)
+[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
+[![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
+[![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=B9A3E9&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors)
+[![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=EAAF55&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers)
+[![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=DDD7E9&labelColor=08070D&style=flat-square)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-omher.app-CE8FD2?labelColor=08070D&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/ko/)
 
 [English](README.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | [Русский](README.ru.md) | [한국어](README.ko.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md) | [Italiano](README.it.md)
 
 **oh-my-hermes**는 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 위의 운영층입니다.<br>
 대화는 계속 Hermes와 하고, OMH가 스킬과 lane마다 모델을 골라 일을 병렬로 돌립니다.<br>
 Hermes를 패치하거나 대체하지 않고, 계획만 된 일을 완료로 보고하지 않습니다.
+
+[자주 묻는 질문](https://omher.app/ko/faq/)
 
 </div>
 
@@ -74,6 +76,20 @@ omh setup
 
 <br>
 
+<div align="center">
+
+### omher desktop
+
+<a href="https://omher.app/ko/#omher"><img src="assets/omher-hero.webp" alt="다크 모드의 omher 데스크톱 앱: 왼쪽 사이드바의 Tasks, 봇 Kami(스레드 포함)와 Friren·Juno·Pip, web-app의 Claude Code·Codex 터미널, 가운데 프로스트 입력창 위 Kami 채팅, 오른쪽 6노드 Docs dark mode DAG 계획 그래프" width="1000"></a>
+
+Hermes 봇과 코딩 에이전트를 한 창에서 — 봇별 스레드 모드 ON/OFF, 메인 채팅 답변 미리보기, 공식 `/new` · `/undo` 세션 제어까지.
+
+[라이브 미리보기 →](https://omher.app/ko/#omher) · [macOS (Apple silicon)](https://omher.app/ko/#omher) · [macOS (Intel)](https://omher.app/ko/#omher) · [Linux](https://omher.app/ko/#omher) · [Windows](https://omher.app/ko/#omher) · [전체 릴리스 →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+
+</div>
+
+<br>
+
 ## Graph Engineering
 
 **`/dag-ulw`만 입력하세요. 그래프 엔지니어링 마스터가 됩니다.**
@@ -82,7 +98,7 @@ omh setup
 별도 노드가 목표를 검증한 뒤에 보고가 옵니다.
 
 <p align="center">
-  <img src="assets/omh-dag-ulw-tui.gif" alt="/dag-ulw를 실행하는 OMH TUI: 프롬프트를 입력하면 레인 7개의 박스 그래프가 정의되고, 레인이 Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3, Kimi K3.1 Pro로 레이어마다 실행된 뒤 모두 accepted로 끝납니다" width="900">
+  <img src="assets/omh-dag-ulw-tui.gif" alt="/dag-ulw를 실행하는 OMH TUI: 프롬프트를 입력하면 레인 7개의 박스 그래프가 정의되고, 레인이 Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3, Kimi K3.1 Pro로 레이어마다 실행된 뒤 모두 accepted로 끝납니다" width="1000">
 </p>
 
 > **기반 프로젝트**

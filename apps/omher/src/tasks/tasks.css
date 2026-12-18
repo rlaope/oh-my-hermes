@@ -76,7 +76,7 @@
   background: var(--accent);
 }
 .tk-bar-dot.needs {
-  background: #d39b2a;
+  background: var(--needs);
 }
 
 /* ---- page ---- */
@@ -95,15 +95,17 @@
   padding: 0 9px;
   border-radius: var(--r);
   font-size: 12px;
+  font-weight: 500;
   color: var(--muted);
   white-space: nowrap;
+  transition: background var(--dur-focus) var(--ease-out-quint), color var(--dur-focus) var(--ease-out-quint);
 }
 .tk-src-b:hover {
   color: var(--ink);
   background: var(--hover);
 }
 .tk-src-b.on {
-  background: var(--raise2);
+  background: var(--active-row);
   color: var(--ink);
 }
 .tk-body {
@@ -155,6 +157,7 @@
   height: 26px;
   padding: 0 9px;
   border-radius: var(--r);
+  background: var(--raise);
   box-shadow: inset 0 0 0 1px var(--line);
   font-size: 12px;
   color: var(--body);
@@ -387,7 +390,7 @@
   color: var(--ok);
 }
 .tk-issue[data-state="closed"] {
-  color: #a371f7;
+  color: var(--pr-merged);
 }
 .tk-empty {
   padding: 40px 12px;
@@ -764,7 +767,7 @@
   color: var(--src-slack);
 }
 .tk-chip[data-tone="warn"] {
-  color: #d4a72c;
+  color: var(--needs-text);
 }
 .tk-chip[data-tone="quiet"] {
   color: var(--quiet);
@@ -1160,7 +1163,7 @@
   color: var(--danger);
 }
 .tk-dash-rv[data-tone="asked"] {
-  color: #d4a72c;
+  color: var(--needs-text);
 }
 
 /* right: Actions above Releases */
@@ -1254,7 +1257,7 @@
   color: var(--ok);
 }
 .tk-dash-pre {
-  color: #d4a72c;
+  color: var(--needs-text);
 }
 .tk-dash-rel-l2 {
   max-width: 100%;

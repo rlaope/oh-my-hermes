@@ -126,6 +126,66 @@ test("Copy puts the shown text on the clipboard; Cancel and Esc open nothing", a
   expect(opened).toEqual([]);
 });
 
+test("only the latest Copy of the current preview can report success or failure", async ({ page }) => {
+  type Writes = { pending: { text: string; done: (ok: boolean) => void }[] };
+  await page.addInitScript(() => {
+    const w = window as unknown as Writes;
+    w.pending = [];
+    navigator.clipboard.writeText = (text) => new Promise<void>((resolve, reject) => {
+      w.pending.push({ text, done: (ok) => ok ? resolve() : reject(new DOMException("Denied", "NotAllowedError")) });
+    });
+  });
+  const finish = (index: number, ok: boolean) => page.evaluate(async ({ index, ok }) => {
+    const write = (window as unknown as Writes).pending[index];
+    write.done(ok);
+    // Allow the promise handler and the resulting render to finish before checking for absent feedback.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return write.text;
+  }, { index, ok });
+  const opened = await open(page);
+  await general(page);
+  await page.getByTestId("report-open").click();
+  await expect(page.getByTestId("report-line-system")).toBeChecked();
+  const copy = page.getByTestId("report-copy");
+  const alert = page.getByTestId("report-dialog").getByRole("alert");
+  const body = page.getByTestId("report-body");
+  const lang = page.getByTestId("report-line-lang");
+  const a = await body.textContent();
+
+  await copy.click();
+  expect(await finish(0, false)).toBe(a);
+  await expect(alert).toContainText("Could not copy");
+  await copy.click();
+  expect(await finish(1, true)).toBe(a);
+  await expect(copy).toHaveText("Copied");
+  await expect(alert).toHaveCount(0);
+  await copy.click();
+  await finish(2, false);
+  await expect(copy).toHaveText("Copy");
+  await expect(alert).toContainText("Could not copy");
+
+  await copy.click();
+  await lang.uncheck();
+  const b = await body.textContent();
+  expect(b).not.toBe(a);
+  expect(await finish(3, true)).toBe(a);
+  await expect(copy).toHaveText("Copy");
+  await expect(alert).toHaveCount(0);
+  await copy.click();
+  await lang.check();
+  expect(await finish(4, false)).toBe(b);
+  await expect(alert).toHaveCount(0);
+
+  await lang.uncheck();
+  await copy.click();
+  await copy.click();
+  expect(await finish(6, true)).toBe(b);
+  expect(await finish(5, false)).toBe(b);
+  await expect(copy).toHaveText("Copied");
+  await expect(alert).toHaveCount(0);
+  expect(opened).toEqual([]);
+});
+
 test("private values reach neither the shown text nor the address, with the trace ticked too", async ({ page }) => {
   const SECRET = "hunter2-private-typed";
   const opened = await open(page, {

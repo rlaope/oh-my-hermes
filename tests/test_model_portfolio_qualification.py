@@ -108,11 +108,14 @@ class PortfolioTests(unittest.TestCase):
         ids = ("gpt-6-astra", "gpt-6-astra-pro-flex", "gpt-6-astra-pro-max",
                "gpt-6-astra-turbo", "anthropic.claude-fable-5-1", "claude-fable-5-1",
                "gpt-6-astra-2026-09-03", "gpt-6-astra-pro-fast", "anthropic/claude-fable-5.1")
-        rows = rows_for(*ids, "gpt-6.2-astra")
-        # GPT-6 Astra retired on 2026-11-18, so its own row reads as the
-        # retirement; its successor carries the exact calibration pair.
+        rows = rows_for(*ids, "gpt-6.2-astra", "gpt-6.3-astra")
+        # GPT-6 Astra retired on 2026-11-18 and GPT-6.2 Astra on 2026-12-12,
+        # so both read as superseded; GPT-6.3 Astra carries the exact
+        # calibration pair.
         self.assertEqual(rows[ids[0]]["disposition"], "excluded_superseded")
-        self.assertEqual(rows["gpt-6.2-astra"]["calibration_coverage"], "exact")
+        self.assertEqual(rows["gpt-6.2-astra"]["disposition"], "excluded_superseded")
+        self.assertEqual(rows["gpt-6.2-astra"]["calibration_coverage"], "intentional_exclusion")
+        self.assertEqual(rows["gpt-6.3-astra"]["calibration_coverage"], "exact")
         self.assertEqual(rows[ids[1]]["contract_coverage"], "declared_inheritance")
         self.assertEqual(rows[ids[1]]["contract_projection"]["reasoning_mode"], "pro")
         self.assertEqual(rows[ids[1]]["evidence"]["cost"]["service_tier_multiplier"], 0.5)

@@ -91,6 +91,10 @@ What the agreement figure licenses:
 | 0.4 to 0.6 | usable only to compare two runs against the same rubric, never as an absolute score |
 | above 0.6 | usable as an absolute score, reported with the agreement figure beside it |
 
+For visual preference, no agreement band grants a universal aesthetic score.
+Calibrate to the audience and task. Blind the labels, reverse the order and
+leave inconsistent preferences unresolved. Check task failures separately.
+
 Where those bands come from: they are the conventional reading of a
 chance-corrected agreement statistic, not a figure measured here. No judge
 this repository uses has been checked against them, and none can be yet - OMH's

@@ -1,0 +1,41 @@
+{
+  "schema_version": "design_pairs/v1",
+  "cases": [
+    {
+      "id": "synthetic-01",
+      "family": "synthetic-exhibit",
+      "split": "heldout",
+      "input_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "attempts": 1,
+      "checks": ["date", "venue"]
+    }
+  ],
+  "pairs": [
+    {
+      "case": "synthetic-01",
+      "attempt": 1,
+      "before": {
+        "input_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "model": "example-model",
+        "toolset": "example-renderer",
+        "budget": "one-shot",
+        "target": "portrait-1080x1350",
+        "seed": "217",
+        "artifact_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "checks": {"date": false, "venue": true}
+      },
+      "after": {
+        "input_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "model": "example-model",
+        "toolset": "example-renderer",
+        "budget": "one-shot",
+        "target": "portrait-1080x1350",
+        "seed": "217",
+        "artifact_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "checks": {"date": true, "venue": true}
+      },
+      "ab": "second",
+      "ba": "first"
+    }
+  ]
+}

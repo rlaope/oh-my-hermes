@@ -1,8 +1,16 @@
 # Support
 
-Use GitHub issues for bugs, feature requests, and documentation gaps.
+## Where to ask
 
-Before opening an issue:
+For questions, early ideas, and sharing workflows, join the [Oh-My-Hermes Community on Discord](https://discord.gg/SuwJxE84j).
+
+For concrete bugs, feature proposals, or documentation problems, use the [GitHub issue chooser](https://github.com/rlaope/oh-my-hermes/issues/new/choose). Before posting diagnostic output, remove credentials, personal file paths, and unrelated output.
+
+For security vulnerabilities, follow the [private reporting instructions](SECURITY.md) instead of opening a public issue.
+
+## What to include in a bug report
+
+Run these commands before filing a bug report.
 
 ```sh
 omh doctor
@@ -10,9 +18,9 @@ omh list
 omh apply --dry-run
 ```
 
-Include command output, OS, Python version, Hermes config location, and whether
-the issue affects install, routing, generated skill text, or config
-registration.
+Include the relevant output, your OS and Python version, and the Hermes config
+location with personal paths redacted. Mention whether the issue affects
+installation, routing, generated skill text, or config registration.
 
 ## Chat-native issue intake
 

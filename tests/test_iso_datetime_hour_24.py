@@ -111,6 +111,17 @@ UNGUARDED: dict[tuple[str, str], tuple[int, str]] = {
 }
 
 
+def _self_check_history(module: Any, stamp: str) -> object:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "history.json"
+        path.write_text(json.dumps({
+            "schema_version": "omh_self_check_history/v1",
+            "runs": [{"observed_at": stamp, "omh_version": "1.0.0", "platform": "linux",
+                      "seed": 0, "trials": 1, "checks": {}}],
+        }), encoding="utf-8")
+        return module._prior(path)
+
+
 def _explicit_identity(module: Any, stamp: str) -> str:
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "project-identity.json"
@@ -182,6 +193,12 @@ def _stale_override(module: Any, *, deadline: str, expires: str) -> dict[str, ob
 # Each case maps a stamp to the site's observable result.
 Case = Callable[[Any], Callable[[str], object]]
 SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
+    ("src/quality/routing_log_calibration.py", "routing_time_key"): (
+        "omh.quality.routing_log_calibration", [lambda m: m.routing_time_key]),
+    ("src/quality/self_check_history.py", "_prior"): (
+        "omh.quality.self_check_history", [lambda m: lambda s: _self_check_history(m, s)]),
+    ("src/workflows/recurring_intent_reconcile.py", "_instant"): (
+        "omh.workflows.recurring_intent_reconcile", [lambda m: m._instant]),
     ("src/coding/action_gate.py", "_stamp_age_seconds._parse"): (
         "omh.coding.action_gate", [lambda m: lambda s: m._stamp_age_seconds(s, "2020-01-03T00:00:00Z")]),
     ("src/tui/bot_board.py", "_record_time"): ("omh.tui.bot_board", [lambda m: m._record_time]),
@@ -320,6 +337,8 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
         [lambda m: lambda s: m._host_observations([{"kind": "host-kind", "reference": "host-ref", "observed_at": s}])]),
     ("src/workflows/realtime_voice_trial_receipts.py", "_parse_stamp"): (
         "omh.workflows.realtime_voice_trial_receipts", [lambda m: m._parse_stamp]),
+    ("src/workflows/recurring_intents.py", "_valid_cron_binding_time"): (
+        "omh.workflows.recurring_intents", [lambda m: m._valid_cron_binding_time]),
     ("src/workflows/recurring_intents.py", "_stamp"): ("omh.workflows.recurring_intents", [lambda m: m._stamp]),
     ("src/workflows/rejected_decision_evidence.py", "_timestamp"): (
         "omh.workflows.rejected_decision_evidence", [lambda m: m._timestamp]),

@@ -19,6 +19,8 @@
 // mock.threadCreate {delay_ms?, line?} (thread.create takes delay_ms to answer and/or is refused with `line`, as the
 // gateway's error or the 48-open-thread cap; no params = back to normal),
 // mock.threadOpen {delay_ms?} (thread.open takes delay_ms to answer, as a slow session.resume; no params = at once),
+// mock.threadList {delay_ms?, fails?, bot?} (every thread.list takes delay_ms to answer, as Hermes' slow session.list, and
+// the next `fails` ones fail with a gateway error; fails: -1 = every one; `bot`: only that bot's; no params = normal),
 // mock.restart {bot, outcome: "ok"|"refused"|"failed"|"slow", work?, line?} (what Hermes' restart answers next),
 // mock.pluginLoad {load: "live"|"reload"|"restart"|"failed"} (what the next plugin install / reload says),
 // mock.pluginsList {ms?, code?, line?} (every plugins.list from now on takes `ms` to answer and, with `code`, fails with
@@ -31,10 +33,13 @@
 // left as it was (with `unknown`, left unreadable); `ms` is how long a run takes; `busy` n: the next n computer.status
 // asks answer `busy`; status fields `codeFocus` [names] (bots whose config sets agent.coding_context: focus) and
 // `noHermes` (a toggle finds no Hermes to run) shape computer.bot and computer.toggle),
+// mock.machines {machines?, old?, next?} (rule 105: Hermes' saved machines, a Hermes before 1.0.5, `next` {line} makes
+// the next machines.set fail with Hermes' text),
 // mock.voice {info?, transcript?, provider?, next?, ms?, parts?} (voice, rule 54: `info` merges into what voice.info
 // answers, `transcript` and `provider` are what the next voice.transcribe gives, `next` {op, code, message} makes the
 // next voice.<op> fail with the bridge's code and Hermes' words, `ms` is how long a request takes, `parts` how many
-// parts voice.speak says an answer has),
+// parts voice.speak says an answer has, `transcripts` [..] what the next transcribes give one by one (a live recording's
+// slices) before `transcript` again; it answers `busyMax`, the most voice.transcribe requests that ran at once),
 // mock.botStatus {bot, status} (a bot goes offline or online),
 // mock.manual {bot, on} (a message to that bot, or to its folder chats, starts a turn that runs no script: the test
 // drives it with mock.emit),
@@ -131,6 +136,12 @@ const BOT_SEED = [
 // Link chips (e2e/fixtures/links.json): a real answer listing six Slack threads as bare URLs, one answer with a
 // link of every service, and a user message with two links.
 const LINKS = JSON.parse(readFileSync(new URL("./fixtures/links.json", import.meta.url), "utf-8"));
+// The official ACP registry (rule 94) as the real bridge projects it (bridge/tests/fixtures/acp_registry.json through
+// parse_acp_registry) and its sanitized icons. mock.registry {mode: "ok"|"stale"|"fail", noIcon?: [ids]} shapes the
+// next acp.registry / acp.icon answers; mock.reset puts it back to "ok".
+const ACP_REGISTRY = JSON.parse(readFileSync(new URL("./fixtures/acp-registry.json", import.meta.url), "utf-8"));
+const ACP_ICONS = JSON.parse(readFileSync(new URL("./fixtures/acp-registry-icons.json", import.meta.url), "utf-8"));
+let registryMock = { mode: "ok", noIcon: [] };
 // links.places: the channel names the bridge reads from the bot's own Slack / Discord sessions. One of the
 // six channels is left out on purpose, so its chip shows the fallback.
 const LINK_PLACES = {
@@ -361,6 +372,24 @@ const PANEL_TREES = {
 // worktrees removed on disk since the list was read: still listed, but panel.diff fails for them with the code
 // mock.treeGone names (`not_found` once the bridge's scan no longer lists it, `unavailable` inside that scan's 10 s)
 const goneTrees = new Map();
+// rule 93's ship row: per worktree, what a press changed (committed: the diff is the last commit; pushed: an upstream)
+const shipped = new Map();
+let shipFail = null; // mock.shipFail: the next write of that step fails with git's own words
+const SHIP_REMOTE = { "/w/gateway-keepalive": "acme/gateway", "/w/gateway": "acme/gateway" };
+function shipTree(p) {
+  const w = (PANEL_TREES[needBot(p).name] ?? []).find((t) => t.path === p.path);
+  if (!w) throw new OpError("not_found", "not a worktree this bot worked in");
+  return w;
+}
+function shipState(w) {
+  const s = shipped.get(w.path) ?? {};
+  const block = !w.branch ? "detached" : ["main", "master"].includes(w.branch) ? "protected" : null;
+  return {
+    branch: w.branch || null, commit: (s.sha ?? w.head).slice(0, 7), upstream: s.sent ? `origin/${w.branch}` : null,
+    ahead: s.sent ? 0 : null, behind: s.sent ? 0 : null, changed: s.committed ? 0 : w.dirty ?? 0,
+    remote: "origin", default: "main", github: SHIP_REMOTE[w.path] ?? null, block,
+  };
+}
 const PANEL_DIFF = {
   "/w/gateway-keepalive": {
     scope: "uncommitted",
@@ -388,6 +417,65 @@ const PANEL_DIFF = {
     ].join("\n"),
   },
   "/w/gateway": { scope: "last commit", files: [{ path: "README.md", add: 1, del: 0 }], patch: "a91b0c2 docs: note the 60s upstream limit\n\ndiff --git a/README.md b/README.md\n@@ -1 +1,2 @@\n # gateway\n+Upstream closes idle connections after 60s." },
+  "/home/demo/build": { scope: "uncommitted", files: [{ path: "Makefile", add: 1, del: 0 }], patch: "diff --git a/Makefile b/Makefile\n@@ -1 +1,2 @@\n build:\n+\techo ok" },
+};
+const PANEL_BRANCH_DIFF = {
+  "/w/gateway-keepalive": {
+    scope: "branch",
+    base: "a91b0c2d3e4f5678901234567890abcdef123456",
+    head: "f1234567890abcdef1234567890abcdef9876543",
+    baseRef: "origin/main",
+    baseSource: "remote_head",
+    files: [
+      { path: "gateway/upstream.py", add: 2, del: 1 },
+      { path: "tests/test_upstream.py", add: 3, del: 0 },
+      { path: "gateway/config.py", add: 1, del: 0 },
+    ],
+    patch: [
+      "diff --git a/gateway/upstream.py b/gateway/upstream.py",
+      "--- a/gateway/upstream.py",
+      "+++ b/gateway/upstream.py",
+      "@@ -38,7 +38,8 @@ class Upstream:",
+      "     pool_size = 32",
+      "-    idle_timeout = 75",
+      "+    idle_timeout = 55  # under upstream's 60s",
+      "+    keepalive = True",
+      "     retries = 2",
+      "diff --git a/tests/test_upstream.py b/tests/test_upstream.py",
+      "--- a/tests/test_upstream.py",
+      "+++ b/tests/test_upstream.py",
+      "@@ -1,3 +1,6 @@",
+      "+def test_idle_timeout_is_below_upstream():",
+      "+    assert Upstream().idle_timeout < 60",
+      "+",
+      "diff --git a/gateway/config.py b/gateway/config.py",
+      "--- a/gateway/config.py",
+      "+++ b/gateway/config.py",
+      "@@ -1,2 +1,3 @@",
+      " DEFAULTS = {}",
+      "+DEFAULTS['keepalive'] = True",
+    ].join("\n"),
+  },
+  "/w/gateway": {
+    scope: "branch",
+    head: "a91b0c2d3e4f5678901234567890abcdef123456",
+    baseRef: "origin/main",
+    baseSource: "fallback",
+    files: [],
+    patch: "",
+    uncommittedCount: 0,
+    unavailable: "on_base",
+  },
+  "/home/demo/build": {
+    scope: "branch",
+    base: "1111111222222233333334444444555555566666",
+    head: "aaaaaaa111111122222223333333444444455555",
+    baseRef: "origin/main",
+    baseSource: "fallback",
+    files: [{ path: "Makefile", add: 1, del: 0 }],
+    patch: "diff --git a/Makefile b/Makefile\n@@ -1 +1,2 @@\n build:\n+\techo branch",
+    uncommittedCount: 1,
+  },
 };
 
 // Runs tab: what the real bridge's dag_to_run returns for three real (redacted) dag runs plus a live variant
@@ -684,13 +772,18 @@ let calls = [];
 // What the bridge would hand Hermes' prompt.submit (the text after the reply-target block is added).
 let submits = [];
 let stagedAttachments = new Map(); // attachment_id -> bot name (single-use, main chat only)
+// Pictures a person sent, as Hermes keeps them in the profile cache: path -> { bot, name, bytes }. A saved user row
+// names them (Msg.files, as the bridge's split_user_images reads Hermes' row) and media.read serves them.
+let stagedPictures = new Map(); // attachment_id -> { name, bytes }
+let userPictures = new Map();
 let bots, history, models, profiles, turns, pending, idSeq, queues, avatars, folders, runs, cliRuns, cliTitles, peers, peerBots;
 // Automations and plugins: what the pages read and change (reset with everything else).
-let automations, plugins, inspected, offlineWrites;
+let automations, automationsProof, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
 let threadCreateRule = null; // mock.threadCreate: {delay_ms, line}
 let threadOpenDelay = 0; // mock.threadOpen: ms a thread.open takes to answer
+let threadListRule = { delay_ms: 0, fails: 0, bot: "" }; // mock.threadList: thread.list's delay and failures still to come
 const STANDALONE = new Set(["omh-tui"]);
 const gatewayOf = (name) => (STANDALONE.has(name) ? name : "default");
 const gatewayBots = (gw) => Object.values(bots).filter((x) => gatewayOf(x.name) === gw);
@@ -743,6 +836,9 @@ let steerMode = new Map();
 let steers = [];
 // chat.command: every mid-turn /usage or /status the mock ran (mock.commands)
 let commands = [];
+// Rule 92: reverse user_device declarations and responses recorded for E2E verification.
+let deviceDeclarations = [];
+let deviceResponses = [];
 // #3123: a turn Hermes lost when its gateway was killed (`mock.lostTurn`), chat key (the bot, or its thread's
 // folderTurnKey) -> [{ id, text }], and the messages Hermes keeps queued behind it, chat key -> [{ id, text, ts }].
 // Nothing runs until `chat.discard`.
@@ -841,11 +937,13 @@ let notReady = new Map();
 // Computer use (computer.*, BOUNDARY rule 52): what Hermes' `computer-use permissions status --json` answers (kept as the
 // bridge keeps it), each bot's computer_use switch, the next failing run, and how long a run takes.
 let computerState, computerBots, computerNext, computerMs, computerBusy;
+// rule 105: Hermes' saved machines as `hermes machines list --json` gives them; `machinesOld`: a Hermes before 1.0.5
+let hermesMachines = [], machinesOld = false, machinesNext = null;
 // A bot's backup models (fallback.*, BOUNDARY rule 71): bot -> { chain, editable, fail } in memory; `fail` is the line
 // Hermes refuses the next set with. mock.fallback seeds or changes one.
 let fallbacks;
 // Voice (voice.*, BOUNDARY rule 54): what voice.info answers, the next transcript, the next failure, and the delay.
-let voiceInfo, voiceTranscript, voiceProvider, voiceNext, voiceMs, voiceParts;
+let voiceInfo, voiceTranscript, voiceProvider, voiceNext, voiceMs, voiceParts, voiceQueue, voiceBusy, voiceBusyMax;
 const VOICE_INFO = () => ({
   supported: true, line: "", stt: { enabled: true, provider: "", where: "auto" }, tts: { provider: "edge", where: "edge" }, text_max: 20000,
 });
@@ -1175,6 +1273,13 @@ function kanbanCheck(p, needTask = true) {
 }
 
 let memoryState = {};
+let cloudState = null;
+let mcpLiveState = null;
+let mockRooms = new Map();
+let mockRoomsCanEdit = true;
+// BOUNDARY rule 98: the ids omher made (rooms/created.json); null = no record, so rooms.list marks no origin
+let mockRoomsMade = null;
+let mockDelegation = null;
 function memoryReset() {
   memoryState = {
     approved_count: 14,
@@ -1188,10 +1293,47 @@ function memoryReset() {
   };
 }
 
+function v1AdoptionReset() {
+  cloudState = {
+    supported: true,
+    line: "",
+    portal_base_url: "https://cloud.nousresearch.com",
+    self_machine_id: null,
+    accounts: [],
+  };
+  mcpLiveState = { supported: false, servers: {}, probes: {} };
+  mockRooms = new Map();
+  mockRoomsCanEdit = true;
+  mockRoomsMade = null;
+  mockDelegation = { supported: false, paused: false, max_spawn_depth: 2, max_concurrent_children: 3, active: [], roster: [] };
+}
+
+// thread.list as the bridge answers it (mock.threadList wraps it with a delay or failures)
+function listThreads(p) {
+  const b = needBot(p);
+  threadsShown.add(b.name);
+  const threads = [...folders.entries()]
+    .filter(([, f]) => f.thread && f.bot === b.name && !f.archived)
+    .map(([thread, f]) => ({ thread, title: f.title, cwd: f.listedCwd ?? f.cwd, started_at: f.started, running: Boolean(turns[folderTurnKey(b.name, thread)]),
+      ...(f.bg_waiting > 0 ? { bg_waiting: f.bg_waiting } : {}),
+      needs: [...pending.values()].some((w) => w.bot === folderTurnKey(b.name, thread)), message_count: threadHistory.get(thread)?.length ?? 0,
+      // as Hermes' session.list: the session's first user message; the bridge takes the split head off it
+      ...(() => {
+        const first = threadHistory.get(thread)?.find((m) => m.role === "user")?.text ?? "";
+        // omher's record says the bot opened it; the words of the row never do
+        return { preview: f.split && first.startsWith(SPLIT_HEAD) ? first.slice(SPLIT_HEAD.length).trim().slice(0, 120) : first, split: !!f.split };
+      })() }))
+    .sort((x, y) => y.started_at - x.started_at);
+  return { threads };
+}
+
 function reset() {
   kanbanReset();
   memoryReset();
+  v1AdoptionReset();
   goneTrees.clear();
+  shipped.clear();
+  shipFail = null;
   usageFixture = "default";
   gitFolders = {};
   skillsLater = { add: [], after: 0 };
@@ -1239,6 +1381,7 @@ function reset() {
   cliTitles = new Map(); // `<agent>:<session id>` -> the title in the agent's own files (cli.title)
   if (DEMO) seedDemo();
   automations = structuredClone(AUTOMATION_SEED);
+  automationsProof = null;
   plugins = { kami: structuredClone(PLUGIN_SEED), friren: structuredClone(PLUGIN_SEED.filter((x) => x.source === "bundled")),
     default: structuredClone(PLUGIN_SEED.filter((x) => x.source === "bundled")), "omh-tui": structuredClone(PLUGIN_SEED.filter((x) => x.source === "bundled")) };
   inspected = new Map(); // `<bot>:<catalog name>` -> the sha plugins.inspect handed out
@@ -1248,6 +1391,7 @@ function reset() {
   restartNext = new Map();
   threadCreateRule = null;
   threadOpenDelay = 0;
+  threadListRule = { delay_ms: 0, fails: 0, bot: "" };
   for (const h of restartTimers) clearTimeout(h);
   restartTimers.clear();
   restartRefused = new Set();
@@ -1259,6 +1403,8 @@ function reset() {
   steerMode = new Map();
   steers = [];
   commands = [];
+  deviceDeclarations = [];
+  deviceResponses = [];
   lostTurns = new Map();
   lostQueue = new Map();
   noSkills = new Set();
@@ -1283,6 +1429,9 @@ function reset() {
   mediaNamed = new Set();
   appsHold = new Map(); // bot -> { arrived, release }: its next apps.list waits for mock.appsRelease
   computerState = COMPUTER_READY();
+  hermesMachines = [];
+  machinesOld = false;
+  machinesNext = null;
   computerBots = new Map(); // bot -> "on" | "off" | "unknown" (absent: off)
   computerNext = {};
   computerMs = 200;
@@ -1294,11 +1443,16 @@ function reset() {
   voiceNext = {};
   voiceMs = 150;
   voiceParts = null;
+  voiceQueue = [];
+  voiceBusy = 0;
+  voiceBusyMax = 0;
   notReady = new Map(); // bot -> the sign-in provider that now passes its strict check ("" = none)
   idSeq = 0;
   calls = [];
   submits = [];
   stagedAttachments = new Map();
+  stagedPictures = new Map();
+  userPictures = new Map();
   peers = new Map(); // SSH peer id -> { label, host }
   peerBots = null; // the mock other computer's bots (null: PEER_BOTS_SEED)
 }
@@ -1739,6 +1893,12 @@ function nodeSessionOp(p) {
 }
 
 const OPS = {
+  "updates.component": ({ component, mode }) => ({
+    installed: component === "omh" ? "5.0.0" : "0.20.0",
+    available: mode === "inspect" ? null : component === "omh" ? "5.0.1" : "0.21.0",
+    source: component === "omh" ? "npm" : "source",
+    status: mode === "inspect" ? "unchecked" : "available",
+  }),
   hello: () => ({ bridge: "mock", version: "0.1.0", hermes: { home: "/mock/.hermes", version: "mock" } }),
   "bots.list": () => ({ bots: Object.values(bots).map(publicBot) }),
   "peers.probe": (p) => {
@@ -1852,20 +2012,26 @@ const OPS = {
       ...threadModel(b.name, f) };
   },
   "thread.list": (p) => {
-    const b = needBot(p);
-    threadsShown.add(b.name);
-    const threads = [...folders.entries()]
-      .filter(([, f]) => f.thread && f.bot === b.name && !f.archived)
-      .map(([thread, f]) => ({ thread, title: f.title, cwd: f.listedCwd ?? f.cwd, started_at: f.started, running: Boolean(turns[folderTurnKey(b.name, thread)]),
-        needs: [...pending.values()].some((w) => w.bot === folderTurnKey(b.name, thread)), message_count: threadHistory.get(thread)?.length ?? 0,
-        // as Hermes' session.list: the session's first user message; the bridge takes the split head off it
-        ...(() => {
-          const first = threadHistory.get(thread)?.find((m) => m.role === "user")?.text ?? "";
-          // omher's record says the bot opened it; the words of the row never do
-          return { preview: f.split && first.startsWith(SPLIT_HEAD) ? first.slice(SPLIT_HEAD.length).trim().slice(0, 120) : first, split: !!f.split };
-        })() }))
-      .sort((x, y) => y.started_at - x.started_at);
-    return { threads };
+    const { delay_ms, fails, bot } = threadListRule;
+    if ((!delay_ms && !fails) || (bot && p.bot !== bot)) return listThreads(p);
+    const fail = fails !== 0;
+    if (fails > 0) threadListRule.fails = fails - 1;
+    const answer = () => {
+      if (fail) throw new OpError("gateway_error", "session.list timed out");
+      return listThreads(p);
+    };
+    if (!delay_ms) return answer();
+    return new Promise((resolve, reject) => setTimeout(() => {
+      try {
+        resolve(answer());
+      } catch (e) {
+        reject(e);
+      }
+    }, delay_ms));
+  },
+  "mock.threadList": (p) => {
+    threadListRule = { delay_ms: Number(p.delay_ms) || 0, fails: Number(p.fails) || 0, bot: typeof p.bot === "string" ? p.bot : "" };
+    return {};
   },
   "her.open": (p) => {
     const b = needBot(p);
@@ -1899,6 +2065,7 @@ const OPS = {
     return { thread: p.thread, session_id: p.thread, title: f.title, cwd: f.cwd,
       messages: [...threadRows(threadHistory.get(p.thread) ?? [], f), ...(lostQueue.get(key) ?? []).map((q) => ({ id: q.id, role: "user", text: q.text, ts: q.ts, queued: true }))],
       split: !!f.split,
+      ...(f.bg_waiting > 0 ? { bg_waiting: f.bg_waiting } : {}),
       lost: lostTurns.get(key) ?? [],
       running: Boolean(turns[key]), ...threadModel(b.name, f) };
   },
@@ -1960,6 +2127,17 @@ const OPS = {
       }
       for (const aid of p.attachment_ids) stagedAttachments.delete(aid);
     }
+    // the pictures this send carries, where Hermes keeps them (the bridge reads them back from the saved row)
+    const files = (p.attachment_ids ?? []).flatMap((aid) => {
+      const pic = stagedPictures.get(aid);
+      stagedPictures.delete(aid);
+      if (!pic) return [];
+      const path = `/h/profiles/${b.name}/cache/documents/native-inputs/${aid}/${pic.name}`;
+      userPictures.set(path, { bot: b.name, name: pic.name, bytes: pic.bytes });
+      return [{ name: pic.name, kind: "image", path }];
+    });
+    // the saved row as the bridge shows it: the typed words, without the attach call's stand-in line
+    const shownText = files.length ? text.split("\n").filter((l) => !/^\[User attached image: [^\]]*\]$/.test(l.trim())).join("\n").trim() : text;
     // Same as the real bridge: a reply_to session adds one context block for the bot. Nothing is posted.
     let submitted = text;
     let reply_to = null;
@@ -2011,7 +2189,7 @@ const OPS = {
       return { input_id, paused: true };
     }
     const rowId = nextId("u");
-    history[b.name].push({ id: rowId, role: "user", text, ts: now(), ...(reply_to ? { reply_to } : {}) });
+    history[b.name].push({ id: rowId, role: "user", text: shownText, ts: now(), ...(reply_to ? { reply_to } : {}), ...(files.length ? { files } : {}) });
     // the bridge's split_asked: the words, Hermes' row id and the input id, for the turn that answers this message
     const said = !text.trimStart().startsWith("/") ? { text: text.trim(), id: rowId, input: input_id } : null;
     if (turns[b.name]) {
@@ -2088,6 +2266,20 @@ const OPS = {
       resumeClarify(b.name, `${given} of ${wait.qids.length} answers`);
     } else resumeClarify(b.name, p.answer ?? Object.values(answers).find((v) => v !== null) ?? "");
     return {};
+  },
+  "device.declare": (p) => {
+    deviceDeclarations.push({ bot: p.bot ?? null, device: p.device ?? null });
+    const declared = p.bot ? [p.bot] : bots.map((b) => b.name);
+    return { ok: true, declared, unsupported: [] };
+  },
+  "device.respond": (p) => {
+    deviceResponses.push({
+      bot: p.bot,
+      request_id: p.request_id,
+      ...(p.result !== undefined ? { result: p.result } : {}),
+      ...(p.error !== undefined ? { error: p.error } : {}),
+    });
+    return { ok: true };
   },
   "elsewhere.list": (p) => ({ sessions: awayFor(needBot(p).name) }),
   "bots.rename": (p) => {
@@ -2264,6 +2456,270 @@ const OPS = {
   "apps.install": (p) => appRun(p, "install"),
   "apps.login": (p) => appRun(p, "login"),
   "apps.remove": (p) => appRun(p, "remove"),
+  "mcp.status": (p) => {
+    const b = needBotAny(p);
+    if (!mcpLiveState?.supported) return { supported: false, servers: [], checked_at: null };
+    const list = mcpLiveState.servers[b.name] ?? mcpLiveState.servers["*"] ?? [];
+    return { supported: true, servers: structuredClone(list), checked_at: Math.floor(Date.now() / 1000) };
+  },
+  "mcp.test": (p) => {
+    const b = needBotAny(p);
+    const name = String(p.name ?? "").trim();
+    if (!name) throw new OpError("bad_request", "valid MCP server name is required");
+    if (!mcpLiveState?.supported) return { supported: false, name, ok: false, tools: [], oauth_needed: false };
+    const hit = mcpLiveState.probes[`${b.name}:${name}`] ?? mcpLiveState.probes[name];
+    if (hit) return structuredClone({ supported: true, name, ...hit });
+    return {
+      supported: true,
+      name,
+      ok: true,
+      tools: [{ name: `${name}_ping`, description: "Check connectivity", read_only: true }],
+      error: null,
+      prompts: 0,
+      resources: 0,
+      oauth_needed: false,
+      oauth_tokens_present: true,
+    };
+  },
+  "mcp.reload": (p) => {
+    const b = needBotAny(p);
+    if (!mcpLiveState?.supported) return { supported: false, status: "unsupported", unavailable: [], session_servers: [] };
+    const list = mcpLiveState.servers[b.name] ?? mcpLiveState.servers["*"] ?? [];
+    const active = list.filter((s) => !s.disabled && s.status !== "failed").map((s) => s.name);
+    const unavail = list.filter((s) => s.status === "failed").map((s) => s.name);
+    return { supported: true, status: "reloaded", message: null, unavailable: unavail, session_servers: active };
+  },
+  "subagents.list": () => ({ subagents: [] }),
+  "subagents.roster": () => {
+    if (!mockDelegation?.supported) return { supported: false, sessions: [] };
+    return { supported: true, sessions: structuredClone(mockDelegation.roster ?? []) };
+  },
+  "delegation.status": () => {
+    if (!mockDelegation?.supported) {
+      return { supported: false, paused: false, max_spawn_depth: 0, max_concurrent_children: 0, active: [] };
+    }
+    return {
+      supported: true,
+      paused: !!mockDelegation.paused,
+      max_spawn_depth: mockDelegation.max_spawn_depth ?? 2,
+      max_concurrent_children: mockDelegation.max_concurrent_children ?? 3,
+      active: structuredClone(mockDelegation.active ?? []),
+    };
+  },
+  "delegation.pause": (p) => {
+    if (typeof p.paused !== "boolean") throw new OpError("bad_request", "paused must be a boolean");
+    if (!mockDelegation?.supported) return { supported: false, paused: false };
+    mockDelegation.paused = p.paused;
+    return { supported: true, paused: mockDelegation.paused };
+  },
+  "acp.registry": () => {
+    if (registryMock.mode === "fail") throw new OpError("registry_unreachable", "omher could not reach the ACP registry.");
+    const stale = registryMock.mode === "stale";
+    return { agents: structuredClone(ACP_REGISTRY), fetched_at: 1796000000, source: stale ? "cache" : "network", stale, error: stale ? "registry_unreachable" : "" };
+  },
+  "acp.icon": (p) => {
+    const id = String(p.agent ?? "");
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(id)) throw new OpError("bad_request", "An ACP registry agent id is lowercase letters, digits and . _ -.");
+    const icon = !registryMock.noIcon.includes(id) && ACP_ICONS[id];
+    return icon ? { id, ...icon } : { id, svg: "", mono: false };
+  },
+  "cloud.machines": () => structuredClone(cloudState),
+  "cloud.refresh": () => structuredClone(cloudState),
+  "cloud.start": (p) => {
+    const aid = String(p.agent_id ?? "").trim();
+    if (!aid) throw new OpError("bad_request", "valid cloud agent_id is required");
+    for (const acc of cloudState.accounts ?? []) {
+      for (const m of acc.machines ?? []) {
+        if (m.id === aid) {
+          m.asleep = false;
+          m.status = "RUNNING";
+          return { ok: true, agent_id: aid, status: "RUNNING", asleep: false, message: `Started ${m.name}.` };
+        }
+      }
+    }
+    return { ok: true, agent_id: aid, status: "STARTING", asleep: false, message: "" };
+  },
+  "cloud.connect": (p) => {
+    const aid = String(p.agent_id ?? "").trim();
+    if (!aid) throw new OpError("bad_request", "valid cloud agent_id is required");
+    for (const acc of cloudState.accounts ?? []) {
+      for (const m of acc.machines ?? []) {
+        if (m.id === aid) {
+          m.connection_id = m.connection_id || `conn-${aid}`;
+          m.disconnected = false;
+          return {
+            ok: true,
+            agent_id: aid,
+            status: "RUNNING",
+            connection_id: m.connection_id,
+            dashboard_url: m.dashboard_url || "",
+            message: `Connected ${m.name}.`,
+          };
+        }
+      }
+    }
+    return { ok: true, agent_id: aid, status: "RUNNING", connection_id: `conn-${aid}`, dashboard_url: "", message: "" };
+  },
+  "rooms.list": () => {
+    const list = [...mockRooms.values()].map((r) => ({
+      room_id: r.room_id,
+      name: r.name,
+      members: r.members.map((m) => m.profile),
+      disbanded: !!r.disbanded,
+      revision: r.revision,
+      ...(typeof r.updated_at === "number" ? { updated_at: r.updated_at } : {}),
+      ...(mockRoomsMade ? { origin: mockRoomsMade.has(r.room_id) ? "omher" : "elsewhere" } : {}),
+    }));
+    return {
+      rooms: list,
+      seatable: Object.values(bots).filter((b) => !b.host).map((b) => b.name),
+      can_edit_members: mockRoomsCanEdit,
+    };
+  },
+  "rooms.create": (p) => {
+    const name = String(p.name ?? "").trim();
+    const members = Array.isArray(p.members) ? p.members.map((m) => String(m).trim()).filter(Boolean) : [];
+    if (!name || members.length < 2) throw new OpError("bad_request", "need room name and 2..6 members");
+    const rid = `room-${++idSeq}`;
+    const meta = members.map((m) => ({
+      member_id: m,
+      profile: m,
+      handle: m.toLowerCase(),
+      display_name: bots[m]?.display_name ?? m,
+    }));
+    const room = {
+      room_id: rid,
+      name,
+      revision: 1,
+      updated_at: Date.now() / 1000,
+      disbanded: false,
+      driver_status: "idle",
+      members: meta,
+      context: { purpose: "", notes: "", routing: "everyone", lead_member_id: "" },
+      events: [],
+    };
+    mockRooms.set(rid, room);
+    (mockRoomsMade ??= new Set()).add(rid);
+    return { room_id: rid, name, members };
+  },
+  "rooms.state": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    return {
+      room_id: r.room_id,
+      name: r.name,
+      revision: r.revision,
+      members: r.members.map((m) => m.profile),
+      room_members: structuredClone(r.members),
+      context: structuredClone(r.context),
+      routing_modes: ["everyone", "auto", "lead"],
+      driver_status: r.driver_status,
+      member_activity: structuredClone(r.member_activity ?? []),
+      max_rounds: 6,
+      max_continues: 3,
+      last_error: null,
+      pending_actions_count: (r.pending_actions ?? []).length,
+      pending_actions: structuredClone(r.pending_actions ?? []),
+      change_events: false,
+    };
+  },
+  "rooms.log": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    const since = Number(p.since_seq ?? 0);
+    const evs = r.events.filter((e) => e.seq > since);
+    const latest = r.events.reduce((m, e) => Math.max(m, e.seq), 0);
+    return { events: structuredClone(evs), cursor: latest, latest_seq: latest, has_more: false };
+  },
+  "rooms.send": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    const seq = r.events.length + 1;
+    r.events.push({
+      seq,
+      event_id: `ev-${seq}`,
+      sender: "user",
+      profile: "user",
+      kind: "message.user",
+      text: String(p.text ?? ""),
+      created_at: Math.floor(Date.now() / 1000),
+    });
+    return { accepted: true, driver_started: false };
+  },
+  "rooms.attachUpload": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    const name = String(p.name ?? "file");
+    return {
+      attachment_id: nextId("att"),
+      name,
+      mime: String(p.mime ?? "application/octet-stream"),
+      kind: String(p.kind ?? "file"),
+      size_bytes: Buffer.from(String(p.data_base64 ?? ""), "base64").length,
+    };
+  },
+  "rooms.attachDownload": (p) => ({
+    attachment_id: String(p.attachment_id ?? ""),
+    name: "file",
+    mime: "application/octet-stream",
+    data_base64: "",
+  }),
+  "rooms.rename": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    r.name = String(p.name ?? r.name).trim() || r.name;
+    return { room_id: r.room_id, name: r.name };
+  },
+  "rooms.context": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    r.context = {
+      purpose: String(p.purpose ?? r.context.purpose),
+      notes: String(p.notes ?? r.context.notes),
+      routing: String(p.routing ?? r.context.routing),
+      lead_member_id: String(p.lead_member_id ?? r.context.lead_member_id),
+    };
+    return structuredClone(r.context);
+  },
+  "rooms.disband": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (r) r.disbanded = true;
+    return { disbanded: true };
+  },
+  "rooms.update_members": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    if (r.driver_status !== "idle") throw new OpError("room_busy", "room has an active discussion");
+    if (typeof p.expected_revision === "number" && p.expected_revision !== r.revision) {
+      throw new OpError("revision_conflict", "room revision changed");
+    }
+    const members = Array.isArray(p.members) ? p.members.map((m) => String(m).trim()).filter(Boolean) : [];
+    if (members.length < 2 || members.length > 6) throw new OpError("bad_request", "a room requires 2 to 6 members");
+    r.members = members.map((m) => ({
+      member_id: m,
+      profile: m,
+      handle: m.toLowerCase(),
+      display_name: bots[m]?.display_name ?? m,
+    }));
+    r.revision += 1;
+    const seq = r.events.length + 1;
+    r.events.push({
+      seq,
+      event_id: `ev-${seq}`,
+      sender: "system",
+      kind: "members.updated",
+      text: "",
+      member_ids: members,
+      created_at: Math.floor(Date.now() / 1000),
+    });
+    return {
+      room_id: r.room_id,
+      name: r.name,
+      revision: r.revision,
+      members,
+      room_members: structuredClone(r.members),
+    };
+  },
   "computer.status": () => {
     if (computerBusy > 0) {
       computerBusy -= 1;
@@ -2300,13 +2756,47 @@ const OPS = {
     });
   },
   "computer.install": () => computerDriver("install"),
+  // rule 105: Hermes' own `machines` list and one SSH machine's bot switch (add + allow, or deny), read back
+  "machines.list": () =>
+    machinesOld ? { supported: false, why: "old", machines: [] } : { supported: true, why: "", machines: structuredClone(hermesMachines) },
+  "machines.set": (p) => {
+    if (typeof p.label !== "string" || !p.label.trim() || p.label.length > 40) throw new OpError("bad_request", "label must be 1 to 40 characters and not start with -");
+    if (typeof p.host !== "string" || !/^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,31}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(p.host))
+      throw new OpError("bad_request", "host must be an ssh alias or user@host");
+    if (typeof p.on !== "boolean") throw new OpError("bad_request", "on is true or false");
+    if (machinesOld) throw new OpError("old_hermes", "Needs Hermes 1.0.5 or newer.");
+    const key = p.label.trim().toLowerCase();
+    let m = hermesMachines.find((x) => x.label.trim().toLowerCase() === key);
+    const read = () => ({ supported: true, why: "", machines: structuredClone(hermesMachines) });
+    if (machinesNext) {
+      const line = machinesNext.line;
+      machinesNext = null;
+      return { ...read(), outcome: "failed", on: !!m?.agent_exec, line };
+    }
+    if (p.on && !m) {
+      const id = key.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "ssh";
+      m = { id, label: p.label.trim(), target: `ssh://${p.host}${p.port ? `:${p.port}` : ""}`, agent_exec: false };
+      hermesMachines.push(m);
+    }
+    if (m) m.agent_exec = p.on;
+    return { ...read(), outcome: "ok", on: !!m?.agent_exec };
+  },
+  "mock.machines": (p) => {
+    if (Array.isArray(p.machines)) hermesMachines = structuredClone(p.machines);
+    if (typeof p.old === "boolean") machinesOld = p.old;
+    machinesNext = p.next ?? null;
+    return {};
+  },
   // voice: a bot on another computer is refused with the bridge's reason; the rest answer as the bridge does
   "voice.info": (p) => voiceOp(p, "info", () => structuredClone(voiceInfo)),
   "voice.transcribe": (p) =>
     voiceOp(p, "transcribe", () => {
       if (typeof p.data_base64 !== "string" || !p.data_base64) throw new OpError("bad_request", "no recording");
       if (typeof p.mime !== "string" || !/^(audio\/|video\/webm)/.test(p.mime)) throw new OpError("bad_request", "the recording's type is not one Hermes takes");
-      return { transcript: voiceTranscript, provider: voiceProvider };
+      voiceBusy += 1;
+      voiceBusyMax = Math.max(voiceBusyMax, voiceBusy);
+      setTimeout(() => (voiceBusy -= 1), voiceMs);
+      return { transcript: voiceQueue.length ? voiceQueue.shift() : voiceTranscript, provider: voiceProvider };
     }),
   "voice.speak": (p) =>
     voiceOp(p, "speak", () => {
@@ -2315,12 +2805,60 @@ const OPS = {
       if (!Number.isInteger(p.part) || p.part < 0 || p.part >= parts) throw new OpError("bad_request", `this text has ${parts} parts`);
       return { part: p.part, parts, cut: false, text_max: 20000, empty: false, mime: "audio/wav", data_base64: VOICE_AUDIO, provider: "edge" };
     }),
+  "voice.live_status": (p) =>
+    voiceOp(p, "live_status", () => ({
+      supported: true,
+      mode: voiceInfo.mode || "chained",
+      available: Boolean(voiceInfo.liveAvailable),
+      reason: voiceInfo.liveAvailable ? null : "no OpenAI API key (set OPENAI_API_KEY or voice.gpt_live.api_key)",
+      model: "gpt-live-1",
+      voice: "marin",
+      stt: structuredClone(voiceInfo.stt),
+      tts: structuredClone(voiceInfo.tts),
+    })),
+  "voice.live_session": (p) =>
+    voiceOp(p, "live_session", () => {
+      if (typeof p.sdp !== "string" || !p.sdp.trim()) throw new OpError("bad_request", "missing sdp offer");
+      if (!voiceInfo.liveAvailable) throw new OpError("voice_no_provider", "GPT-Live needs an OpenAI API key");
+      return { session_id: "mock-live-1", sdp: "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n" };
+    }),
+  "voice.lease": (p) => voiceOp(p, "lease", () => ({ supported: true, active: Boolean(p.active) })),
+  "voice.set_mode": (p) =>
+    voiceOp(p, "set_mode", () => {
+      voiceInfo.mode = p.mode === "gpt-live" ? "gpt-live" : "chained";
+      return {
+        supported: true,
+        mode: voiceInfo.mode,
+        available: Boolean(voiceInfo.liveAvailable),
+        reason: voiceInfo.liveAvailable ? null : "no OpenAI API key (set OPENAI_API_KEY or voice.gpt_live.api_key)",
+        model: "gpt-live-1",
+        voice: "marin",
+        stt: structuredClone(voiceInfo.stt),
+        tts: structuredClone(voiceInfo.tts),
+      };
+    }),
+  "voice.stt.start": (p) => voiceOp(p, "stt.start", () => ({ stream_id: "mock-stt-1" })),
+  "voice.stt.chunk": () => ({}),
+  "voice.stt.stop": () => ({}),
+  "voice.stt.cancel": () => ({}),
+  "voice.tts.start": (p) => voiceOp(p, "tts.start", () => {
+    if (voiceInfo.ttsStream) return { stream_id: "mock-tts-1" };
+    throw new OpError("voice_unsupported", "mock uses batch voice.speak");
+  }),
+  "voice.tts.feed": () => ({}),
+  "voice.tts.finish": (p) => {
+    if (voiceInfo.ttsStream) {
+      setTimeout(() => broadcast({ event: "voice.tts.fallback", stream_id: p.stream_id || "mock-tts-1", reason: "empty" }), 10);
+    }
+    return {};
+  },
+  "voice.tts.stop": () => ({}),
   "fallback.get": (p) => fallbackRead(fallbackBot(p)),
   "kanban.list": (p) => {
     kanbanCheck(p, false);
     return { tasks: p.bot === "kami" ? Object.values(kanban).map(kanbanRow) : [] };
   },
-  "kanban.show": (p) => ({ task: structuredClone(kanbanCheck(p)) }),
+  "kanban.show": (p) => ({ task: structuredClone(kanbanCheck(p)), ...(p.board ? { board: p.board } : {}) }),
   "kanban.comment": (p) => {
     const task = kanbanCheck(p);
     if (typeof p.text !== "string" || !p.text.trim() || p.text.length > 4000) throw new OpError("bad_request", "a comment is text of 1 to 4000 characters");
@@ -2415,7 +2953,47 @@ const OPS = {
     const w = (PANEL_TREES[b.name] ?? []).find((t) => t.path === p.path);
     if (!w || goneTrees.get(w.path) === "not_found") throw new OpError("not_found", "not a worktree this bot worked in");
     if (goneTrees.has(w.path)) throw new OpError("unavailable", "git could not read this worktree");
-    return { path: w.path, branch: w.branch, repo: w.repo, truncated: false, ...PANEL_DIFF[w.path] };
+    if (p.scope === "branch") {
+      const br = PANEL_BRANCH_DIFF[w.path];
+      if (!br) return { path: w.path, branch: w.branch, repo: w.repo, scope: "branch", files: [], patch: "", truncated: false, uncommittedCount: 0, unavailable: "no_ref" };
+      const uncommittedCount = br.uncommittedCount ?? (shipped.get(w.path)?.committed ? 0 : (PANEL_DIFF[w.path]?.files?.length ?? 0));
+      return { path: w.path, branch: w.branch, repo: w.repo, truncated: false, ...br, uncommittedCount };
+    }
+    const d = { path: w.path, branch: w.branch, repo: w.repo, truncated: false, ...PANEL_DIFF[w.path] };
+    // after a ship-row commit the tree is clean: the diff is the last commit (tracked files only)
+    if (shipped.get(w.path)?.committed) return { ...d, scope: "last commit", files: d.files.filter((f) => !f.untracked) };
+    return d;
+  },
+  "panel.ship_state": (p) => shipState(shipTree(p)),
+  "panel.commit": (p) => {
+    const w = shipTree(p);
+    const message = needStr(p, "message").trim();
+    if (shipFail === "commit") {
+      shipFail = null;
+      throw new OpError("git_failed", "lint failed: gateway/upstream.py:41 line too long");
+    }
+    if (shipped.get(w.path)?.committed || PANEL_DIFF[w.path]?.scope !== "uncommitted") throw new OpError("git_failed", "nothing to commit, working tree clean");
+    const sha = "c0ffee1";
+    shipped.set(w.path, { committed: true, sha, message, files: p.files ?? null });
+    return { sha, subject: message.split("\n")[0], output: `[${w.branch} ${sha}] ${message.split("\n")[0]}` };
+  },
+  "panel.push": (p) => {
+    const w = shipTree(p);
+    if (shipState(w).block === "protected") throw new OpError("refused", `omher never pushes ${w.branch}: start a feature branch first.`);
+    if (shipFail === "push") {
+      shipFail = null;
+      throw new OpError("git_failed", ` ! [rejected]        ${w.branch} -> ${w.branch} (fetch first)\nerror: failed to push some refs`);
+    }
+    shipped.set(w.path, { ...shipped.get(w.path), sent: true });
+    return { branch: w.branch, remote: "origin", output: `branch '${w.branch}' set up to track 'origin/${w.branch}'.` };
+  },
+  "panel.open_pr": (p) => {
+    const w = shipTree(p);
+    const title = needStr(p, "title");
+    const st = shipState(w);
+    if (!st.github) throw new OpError("refused", "a pull request opens only for a github.com remote");
+    shipped.set(w.path, { ...shipped.get(w.path), pr: { title, body: p.body ?? "" } });
+    return { url: `https://github.com/${st.github}/pull/42`, via: "gh" };
   },
   "media.read": (p) => {
     const b = needBot(p);
@@ -2428,6 +3006,12 @@ const OPS = {
     const said = (rows) => (rows ?? []).some((m) => m.role === "assistant" && mediaLines(m.text).includes(path));
     const named = said(history[b.name]) || mediaNamed.has(`${b.name}\u0000${path}`) ||
       [...folders.entries()].some(([id, f]) => f.thread && f.bot === b.name && said(threadHistory.get(id)));
+    // a picture the person sent in this bot's chat (the bridge's user_picture): its bytes as Hermes kept them
+    const mine = userPictures.get(path);
+    if (mine && mine.bot === b.name) {
+      const out = { path, name: mine.name, mime: MEDIA_TYPES[mine.name.split(".").pop()] ?? "application/octet-stream", size: mine.bytes.length };
+      return p.info === true ? out : { ...out, data_base64: mine.bytes.toString("base64") };
+    }
     const name = path.split("/").pop();
     const file = join(MEDIA_DIR, name);
     let size;
@@ -2454,6 +3038,7 @@ const OPS = {
     if (kind === "image") {
       const attachment_id = `att-${++idSeq}`;
       stagedAttachments.set(attachment_id, b.name);
+      stagedPictures.set(attachment_id, { name, bytes: Buffer.from(data, "base64") });
       return { kind, name, text: `[User attached image: ${name}]`, ref_text: "", bytes, attachment_id };
     }
     if (kind === "pdf") return { kind, name, text: `[User attached PDF: ${name} (1 page(s))]`, ref_text: "", bytes };
@@ -2523,6 +3108,90 @@ const OPS = {
   }),
   // ---- automations: read from every bot's jobs.json; changes only through the bot's cron.manage
   "automations.list": () => ({ automations: automations.map(automationRow) }),
+  "automations.proof": () => {
+    if (automationsProof) return structuredClone(automationsProof);
+    const byBot = new Map();
+    for (const a of automations) {
+      if (!byBot.has(a.bot)) byBot.set(a.bot, []);
+      const health = a.paused
+        ? "paused"
+        : a.watch?.state === "not_readable" || (a.status && !["ok", "success", "done", "completed", "delivered"].includes(String(a.status).toLowerCase()))
+          ? "needs_action"
+          : a.last
+            ? "healthy_quiet"
+            : "never_ran";
+      byBot.get(a.bot).push({
+        id: a.id,
+        name: a.name,
+        enabled: !a.paused,
+        schedule: a.schedule,
+        deliver: a.deliver ?? "local",
+        monitor_script: a.script ?? "",
+        health_state: health,
+        execution_state: a.status ?? "never_ran",
+        delivery_state: a.last ? "delivered" : "none",
+        last_status: a.status ?? "",
+        last_run_at: a.last ? new Date((now() + a.last) * 1000).toISOString() : "",
+        next_run_at: a.next ? new Date((now() + a.next) * 1000).toISOString() : "",
+        failure_streak: health === "needs_action" ? 1 : 0,
+        last_error: a.error ?? "",
+        last_delivery_error: "",
+        paused_at: a.paused ? new Date((now() - 60) * 1000).toISOString() : "",
+        paused_reason: "",
+        retry_pending: null,
+        monitor_signal: a.watch?.state === "not_readable" ? { kind: "unreadable", reason: a.watch?.reason?.code ?? "not_readable", silent_green: false } : null,
+        executions: a.last
+          ? [
+              {
+                id: `exec_${a.id}`,
+                status: a.status ?? "ok",
+                started_at: new Date((now() + a.last) * 1000).toISOString(),
+                delivery_outcome: "delivered",
+                error: a.error ?? undefined,
+              },
+            ]
+          : [],
+        incidents: [],
+      });
+    }
+    const profiles = [...byBot.entries()].map(([profile, jobs]) => ({
+      profile,
+      state: "ok",
+      error: "",
+      deliveries_present: true,
+      deliveries_queue: { pending: 0, delivering: 0, failed: 0, unknown: 0 },
+      jobs,
+    }));
+    const allJobs = profiles.flatMap((p) => p.jobs);
+    return {
+      omh: "ok",
+      proof: {
+        schema_version: "omh_cron_proof/v1",
+        state: "ok",
+        generated_at: new Date(now() * 1000).toISOString(),
+        truncated: false,
+        proof_boundary: {
+          read_only: true,
+          local_ledger_only: true,
+          missing_row_meaning: "no_recorded_execution",
+          execution_separate_from_delivery: true,
+        },
+        counts: {
+          profiles: profiles.length,
+          jobs: allJobs.length,
+          healthy_quiet: allJobs.filter((j) => j.health_state === "healthy_quiet").length,
+          retrying_transient: allJobs.filter((j) => j.health_state === "retrying_transient").length,
+          needs_action: allJobs.filter((j) => j.health_state === "needs_action").length,
+          paused: allJobs.filter((j) => j.health_state === "paused").length,
+          never_ran: allJobs.filter((j) => j.health_state === "never_ran").length,
+          unreadable: 0,
+          open_incidents: 0,
+          pending_deliveries: 0,
+        },
+        profiles,
+      },
+    };
+  },
   "automations.add": (p) => {
     const b = needWritable(p);
     for (const [k, n] of [["name", 120], ["schedule", 200], ["prompt", 8000]])
@@ -2640,6 +3309,15 @@ const OPS = {
   },
   "chat.set_model": (p) => {
     const b = needBot(p);
+    if (p.restore_default === true) {
+      if (p.session !== undefined) {
+        const f = needFolder(p, b);
+        delete f.model;
+        return { ...threadModel(b.name, f), restore: "inherited" };
+      }
+      models[b.name] = profileModel(b.name);
+      return { ...current(b.name), reasoning_levels: routeLevels(b.name, models[b.name]), restore: "inherited" };
+    }
     if (p.session !== undefined) {
       const f = needFolder(p, b); // a folder chat's model changes for that chat only
       if (f.thread) {
@@ -2742,6 +3420,10 @@ const OPS = {
   },
   "mock.templates": (p) => {
     templatesOmh = needStr(p, "omh");
+    return {};
+  },
+  "mock.automationsProof": (p) => {
+    automationsProof = p.read ?? null;
     return {};
   },
   "mock.deleteNext": (p) => {
@@ -2906,6 +3588,11 @@ const OPS = {
     pluginLoadNext = p.load ?? null;
     return {};
   },
+  "mock.shipFail": (p) => {
+    shipFail = p.step ?? null;
+    return {};
+  },
+  "mock.shipped": () => ({ shipped: Object.fromEntries(shipped) }),
   "mock.treeGone": (p) => {
     goneTrees.set(needStr(p, "path"), p.code === "unavailable" ? "unavailable" : "not_found");
     return {};
@@ -3035,7 +3722,8 @@ const OPS = {
         // `at` (seconds since epoch) pins the time for a test that fixes the page's clock; else `ago` before now
         started: at(t), archived: false, key: null,
         // a restored row the bridge lists before it attaches the thread: `listedCwd` (often "") until thread.open
-        ...(typeof t.listedCwd === "string" ? { listedCwd: t.listedCwd } : {}) });
+        ...(typeof t.listedCwd === "string" ? { listedCwd: t.listedCwd } : {}),
+        ...(typeof t.bg_waiting === "number" && t.bg_waiting > 0 ? { bg_waiting: t.bg_waiting } : {}) });
       threadHistory.set(thread, (t.messages ?? []).map(([role, text], i) => ({ id: `seed-${thread}-${i}`, role, text, ts: at(t) + i })));
       ids.push(thread);
     }
@@ -3112,7 +3800,8 @@ const OPS = {
     if (p.next && typeof p.next === "object") voiceNext[String(p.next.op)] = { code: String(p.next.code), message: String(p.next.message) };
     if (typeof p.ms === "number") voiceMs = p.ms;
     if (typeof p.parts === "number") voiceParts = p.parts;
-    return {};
+    if (Array.isArray(p.transcripts)) voiceQueue = p.transcripts.map(String);
+    return { busyMax: voiceBusyMax };
   },
   "mock.computer": (p) => {
     if (p.status && typeof p.status === "object") Object.assign(computerState, p.status);
@@ -3136,6 +3825,62 @@ const OPS = {
   },
   "mock.appsNext": (p) => {
     appsNext[String(p.verb)] = { line: String(p.line) };
+    return {};
+  },
+  "mock.cloud": (p) => {
+    cloudState = {
+      supported: p.supported !== false,
+      line: typeof p.line === "string" ? p.line : "",
+      portal_base_url: typeof p.portal_base_url === "string" ? p.portal_base_url : "https://cloud.nousresearch.com",
+      self_machine_id: typeof p.self_machine_id === "string" ? p.self_machine_id : null,
+      accounts: Array.isArray(p.accounts) ? structuredClone(p.accounts) : [],
+    };
+    return {};
+  },
+  "mock.mcp": (p) => {
+    mcpLiveState = {
+      supported: p.supported !== false,
+      servers: p.servers && typeof p.servers === "object" ? structuredClone(p.servers) : {},
+      probes: p.probes && typeof p.probes === "object" ? structuredClone(p.probes) : {},
+    };
+    return {};
+  },
+  "mock.roomSeed": (p) => {
+    const rid = String(p.room_id ?? `room-${++idSeq}`);
+    const members = (Array.isArray(p.members) ? p.members : ["kami", "friren"]).map((m) => ({
+      member_id: String(m),
+      profile: String(m),
+      handle: String(m).toLowerCase(),
+      display_name: bots[String(m)]?.display_name ?? String(m),
+    }));
+    mockRooms.set(rid, {
+      room_id: rid,
+      name: String(p.name ?? "Design Room"),
+      revision: typeof p.revision === "number" ? p.revision : 1,
+      ...(typeof p.updated_at === "number" ? { updated_at: p.updated_at } : {}),
+      disbanded: false,
+      driver_status: typeof p.driver_status === "string" ? p.driver_status : "idle",
+      members,
+      context: { purpose: "", notes: "", routing: "everyone", lead_member_id: "" },
+      member_activity: Array.isArray(p.member_activity) ? structuredClone(p.member_activity) : [],
+      pending_actions: Array.isArray(p.pending_actions) ? structuredClone(p.pending_actions) : [],
+      events: Array.isArray(p.events) ? structuredClone(p.events) : [],
+    });
+    if (typeof p.can_edit_members === "boolean") mockRoomsCanEdit = p.can_edit_members;
+    // origin: "omher" records the room as made by omher, "elsewhere" starts a record without it
+    if (p.origin === "omher") (mockRoomsMade ??= new Set()).add(rid);
+    else if (p.origin === "elsewhere") mockRoomsMade ??= new Set();
+    return { room_id: rid };
+  },
+  "mock.delegation": (p) => {
+    mockDelegation = {
+      supported: p.supported !== false,
+      paused: !!p.paused,
+      max_spawn_depth: typeof p.max_spawn_depth === "number" ? p.max_spawn_depth : 2,
+      max_concurrent_children: typeof p.max_concurrent_children === "number" ? p.max_concurrent_children : 3,
+      active: Array.isArray(p.active) ? structuredClone(p.active) : [],
+      roster: Array.isArray(p.roster) ? structuredClone(p.roster) : [],
+    };
     return {};
   },
   "mock.linear": (p) => {
@@ -3190,7 +3935,23 @@ const OPS = {
   "mock.reset": () => {
     unmove();
     reset();
+    registryMock = { mode: "ok", noIcon: [] };
     return {};
+  },
+  "mock.registry": (p) => {
+    registryMock = { mode: ["ok", "stale", "fail"].includes(p.mode) ? p.mode : "ok", noIcon: Array.isArray(p.noIcon) ? p.noIcon.map(String) : [] };
+    return {};
+  },
+  "mock.deviceLog": () => ({
+    declarations: deviceDeclarations,
+    responses: deviceResponses,
+  }),
+  "mock.deviceRequest": (p) => {
+    const bot = needBot(p).name;
+    const method = needStr(p, "method");
+    const fields = { ...(p.fields ?? {}) };
+    ev(bot, method, fields);
+    return { ok: true };
   },
   "mock.move": (p) => {
     unmove();

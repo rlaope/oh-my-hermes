@@ -447,7 +447,7 @@ class BotsAndChat(BridgeCase):
             self.assertEqual(sub[0]["session_id"], MAIN_RUNTIME)
             self.assertEqual(sub[0]["text"], "hello there")
             self.assertRegex(sub[0]["input_id"], r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-            self.assertEqual(r["result"], {"input_id": sub[0]["input_id"]})
+            self.assertEqual(r["result"], {"input_id": sub[0]["input_id"], "admission_key": ob._work_hash("adm1")[:24]})
             # a client-supplied session_id is ignored, never forwarded
             r = await s.req("chat.send", bot="kami", text="again", session_id="20261108_235229_aaaf70c4")
             self.assertTrue(r["ok"])
@@ -460,11 +460,13 @@ class BotsAndChat(BridgeCase):
             await s.req("chat.open", bot="kami")
             c = env.clients["kami"]
             c.push("approval.request", {"prompt_id": "ap1", "kind": "approval", "execution_generation": 5,
-                                        "command": "rm -rf /tmp/x", "description": "Delete files", "choices": ["once", "deny"]})
+                                        "command": "rm -rf /tmp/x", "description": "Delete files",
+                                        "cwd": "/tmp/project", "choices": ["once", "deny"]})
             c.push("clarify.request", {"prompt_id": "cl1", "kind": "clarify", "execution_generation": 5,
                                        "question": "Which one?", "choices": ["a", "b"]})
             await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
             ap = [e for e in s.events if e["event"] == "approval.request"][0]
+            self.assertEqual(ap["cwd"], "/tmp/project")
             self.assertEqual((ap["bot"], ap["request_id"], ap["command"], ap["title"], ap["choices"]),
                              ("kami", "ap1", "rm -rf /tmp/x", "Delete files", ["once", "deny"]))
             cl = [e for e in s.events if e["event"] == "clarify.request"][0]
@@ -480,6 +482,23 @@ class BotsAndChat(BridgeCase):
             self.assertEqual(c.find("session.interrupt")[0]["session_id"], MAIN_RUNTIME)
             bad = await s.req("approval.respond", bot="kami", request_id="ap1", choice="maybe")
             self.assertEqual(bad["error"]["code"], "bad_request")
+
+    async def test_approval_masks_a_supplied_folder_and_omits_missing_or_invalid_folders(self):
+        async with Env() as env:
+            s = await self.open(env)
+            await s.req("chat.open", bot="kami")
+            c = env.clients["kami"]
+            cases = {"valid": {"cwd": "/tmp/my  project/token=sample"}, "missing": {}, "empty": {"cwd": ""},
+                     "blank": {"cwd": " \t\n"}, "invalid": {"cwd": {"path": "/tmp/hidden"}}}
+            for pid, fields in cases.items():
+                c.push("approval.request", {"prompt_id": pid, "kind": "approval", "execution_generation": 5,
+                                            "command": "pwd", **fields})
+            await s.until(lambda ev: sum(e["event"] == "approval.request" for e in ev) == len(cases))
+            asks = {e["request_id"]: e for e in s.events if e["event"] == "approval.request"}
+            self.assertEqual(asks.keys(), cases.keys())
+            self.assertEqual(asks["valid"]["cwd"], "/tmp/my  project/token=••••")
+            for pid in cases.keys() - {"valid"}:
+                self.assertNotIn("cwd", asks[pid], pid)
 
     async def test_set_model_uses_session_mutate_on_the_main_chat(self):
         async with Env() as env:
@@ -528,6 +547,57 @@ class BotsAndChat(BridgeCase):
             r = await s.req("chat.set_model", bot="kami", model="claude-sonnet-5-5")
             self.assertEqual(r["error"]["code"], "confirmation_required", r)
             self.assertEqual([m["payload"].get("confirm") for m in self.model_mutates(env)], [None, "tok-1"])
+
+    async def test_set_model_omits_messages_and_reuses_cached_fence_with_conflict_retry(self):
+        """After chat.open caches the fence, chat.set_model skips the pre-mutate session.resume, passes
+        omit_messages=True on its post-mutate read, and retries once on revision_conflict using error data."""
+        async with Env() as env:
+            s = await self.open(env)
+            self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
+            c = env.clients["kami"]
+            before_resumes = len(c.find("session.resume"))
+            r = await s.req("chat.set_model", bot="kami", model="claude-sonnet-5-5", provider="claude-proxy")
+            self.assertTrue(r["ok"], r)
+            added = c.find("session.resume")[before_resumes:]
+            self.assertEqual(len(added), 1)
+            self.assertIs(added[0].get("omit_messages"), True)
+            self.assertEqual(c.find("session.mutate")[-1]["expected_revision"], 7)
+
+            # Simulate a stale cached fence: first mutate refuses with fresh (revision, generation) in error data.
+            attempts = 0
+
+            def conflict_once(params):
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise GatewayRPCError("revision_conflict", {"revision": 11, "execution_generation": 4})
+                return {"session_id": params["session_id"], "operation": params["operation"], "revision": 12, "execution_generation": 4}
+
+            c.answers["session.mutate"] = conflict_once
+            before_resumes2 = len(c.find("session.resume"))
+            r2 = await s.req("chat.set_model", bot="kami", model="claude-opus-5-5", provider="claude-proxy")
+            self.assertTrue(r2["ok"], r2)
+            self.assertEqual(attempts, 2)
+            muts = c.find("session.mutate")[-2:]
+            self.assertEqual((muts[0]["expected_revision"], muts[0]["expected_generation"]), (7, 3))
+            self.assertEqual((muts[1]["expected_revision"], muts[1]["expected_generation"]), (11, 4))
+            added2 = c.find("session.resume")[before_resumes2:]
+            self.assertEqual(len(added2), 1)
+            self.assertIs(added2[0].get("omit_messages"), True)
+
+    async def test_models_options_omits_messages_and_coalesces_concurrent_calls(self):
+        """Concurrent models.options calls share one gateway round-trip and never fetch the chat transcript."""
+        async with Env(slow=("model.options",)) as env:
+            s = await self.open(env)
+            self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
+            c = env.clients["kami"]
+            before_resumes = len(c.find("session.resume"))
+            r1, r2 = await asyncio.gather(s.req("models.options", bot="kami"), s.req("models.options", bot="kami"))
+            self.assertTrue(r1["ok"] and r2["ok"])
+            self.assertEqual(len(c.find("model.options")), 1)
+            added = c.find("session.resume")[before_resumes:]
+            self.assertEqual(len(added), 1)
+            self.assertIs(added[0].get("omit_messages"), True)
 
     async def test_models_options_current_is_the_main_sessions_live_model(self):
         """`model.options` names the profile default; a session-level switch shows only in session.resume's info."""
@@ -835,6 +905,71 @@ class BotsReady(BridgeCase):
             self.assertEqual((await s.req("bots.ready", bot="kami"))["error"]["code"], "bot_offline")
 
 
+class GatewayRequests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.bridge = ob.Bridge(token=TOKEN)
+        self.conn = ob.Conn({"name": "kami"})
+        self.send = mock.AsyncMock()
+        self.conn.client = types.SimpleNamespace(send_response=self.send)
+
+    async def test_unsupported_request_declines_once_on_the_receiving_connection(self):
+        for method, rid in (("plugin.request", "probe-1"), ("unknown.method", 0), ("plugin.request", None)):
+            with self.subTest(method=method, rid=rid):
+                self.send.reset_mock()
+                await self.bridge._on_frame(self.conn, {
+                    "jsonrpc": "2.0", "method": method, "id": rid,
+                    "params": {"session_id": "demo", "plugin": "example", "name": "ping", "payload": {}},
+                })
+                self.send.assert_awaited_once_with({
+                    "jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "Method not found"},
+                })
+
+    async def test_pending_decline_does_not_consume_a_second_connections_request(self):
+        # Gateway IDs are connection-local. Force a reply on the second
+        # connection to finish before the first one, without sleeps.
+        other = ob.Conn({"name": "second"})
+        other_send = mock.AsyncMock()
+        other.client = types.SimpleNamespace(send_response=other_send)
+        self.bridge.conns.update({self.conn.name: self.conn, other.name: other})
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def blocked_send(frame):
+            entered.set()
+            await release.wait()
+
+        self.send.side_effect = blocked_send
+        request = {"jsonrpc": "2.0", "method": "plugin.request", "id": 0}
+        reply = {"jsonrpc": "2.0", "id": 0, "error": {"code": -32601, "message": "Method not found"}}
+        async with asyncio.timeout(5):
+            pending = asyncio.create_task(self.bridge._on_frame(self.conn, request.copy()))
+            try:
+                await entered.wait()
+                await self.bridge._on_frame(other, {"jsonrpc": "2.0", "method": "plugin.request"})
+                other_send.assert_not_awaited()
+                await self.bridge._on_frame(other, request.copy())
+                other_send.assert_awaited_once_with(reply)
+                self.assertFalse(pending.done())
+            finally:
+                release.set()
+                await pending
+        self.send.assert_awaited_once_with(reply)
+        other_send.assert_awaited_once_with(reply)
+
+    async def test_only_requests_with_valid_ids_get_a_reply(self):
+        await self.bridge._on_frame(self.conn, {"jsonrpc": "2.0", "method": "plugin.request", "params": {}})
+        await self.bridge._on_frame(self.conn, {"jsonrpc": "2.0", "id": "probe-1", "result": {}})
+        await self.bridge._on_frame(self.conn, {"jsonrpc": "2.0", "method": "plugin.request", "id": True})
+        self.send.assert_not_awaited()
+
+    async def test_event_with_an_id_still_reaches_its_handler(self):
+        self.bridge.emit = mock.AsyncMock()
+        await self.bridge._on_frame(self.conn, {
+            "jsonrpc": "2.0", "method": "event", "id": "event-1", "params": {"type": "sessions.changed"},
+        })
+        self.bridge.emit.assert_awaited_once_with("elsewhere.update", "kami")
+        self.send.assert_not_awaited()
+
+
 class EventMapping(BridgeCase):
     def fixture_frames(self):
         return json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -926,6 +1061,10 @@ class EventMapping(BridgeCase):
         self.assertEqual((len(f["goal"]), len(f["model"])), (ob.SUBAGENT_GOAL, 80))
         t = ob.subagent_fields("subagent.tool", {"subagent_id": "sa-0", "tool_name": "terminal", "text": long})
         self.assertEqual(len(t["step"]), ob.SUBAGENT_STEP)
+        for field in ("tool_preview", "text"):
+            t = ob.subagent_fields("subagent.tool", {"subagent_id": "sa-0", "tool_name": "terminal",
+                                                     field: "echo credential=sample\n  date"})
+            self.assertEqual(t["step"], "echo credential=•••• date")
         c = ob.subagent_fields("subagent.complete", {"subagent_id": "sa-0", "status": "failed", "summary": long,
                                                      "duration_seconds": 12.345, "output_tail": [long]})
         self.assertEqual((c["state"], len(c["summary"]), c["seconds"]), ("failed", ob.SUBAGENT_SUMMARY, 12.3))
@@ -963,8 +1102,7 @@ class EventMapping(BridgeCase):
             details = [e["detail"] for e in s.events if e["event"] == "tool.start"]
             self.assertEqual(len(details[1]), 160)
 
-    async def test_terminal_comment_is_the_steps_label_and_the_command_stays_its_detail(self):
-        import omher_bridge
+    async def test_terminal_comment_command_and_fallback_are_masked_in_the_step(self):
         key = "password=hunter2"
         async with Env() as env:
             s = await self.open(env)
@@ -975,15 +1113,47 @@ class EventMapping(BridgeCase):
             c.push("tool.start", {"tool_id": "t2", "name": "terminal", "context": "x", "args": {"command": "ls -la"}})
             c.push("tool.start", {"tool_id": "t3", "name": "terminal", "context": "x", "args": {"command": "#!/bin/sh\nls"}})
             c.push("tool.start", {"tool_id": "t4", "name": "read_file", "context": "x", "args": {"path": "# a.txt"}})
-            await s.until(lambda ev: sum(e["event"] == "tool.start" for e in ev) == 4)
+            c.push("tool.start", {"tool_id": "t5", "name": "terminal", "context": f"env {key}"})
+            await s.until(lambda ev: sum(e["event"] == "tool.start" for e in ev) == 5)
             starts = [e for e in s.events if e["event"] == "tool.start"]
             self.assertEqual(starts[0]["label"], "Checking the environment with password=••••")
             self.assertNotIn("hunter2", starts[0]["label"])
-            # the command itself stays the step's detail, as tool_detail makes it
-            self.assertEqual(starts[0]["detail"], omher_bridge.tool_detail(
-                "terminal", {"command": f"# Checking the environment with {key}\nuname -a && node -v"}, "x"))
+            self.assertEqual(starts[0]["detail"], "# Checking the environment with password=•••• uname -a && node -v")
+            self.assertEqual(starts[0]["detail"][starts[0]["command_at"]:], "uname -a && node -v")
+            self.assertFalse(any("command_at" in start for start in starts[1:]))
+            saved = ob._work_step("t1", {"name": "terminal", "arguments": {"command": "uname"}}, {})
+            self.assertEqual(starts[0]["work_key"], saved["id"])
+            self.assertNotEqual(starts[1]["work_key"], saved["id"])
+            self.assertNotIn("hunter2", json.dumps(starts))
+            self.assertEqual(starts[1]["detail"], "ls -la")
+            self.assertEqual(starts[4]["detail"], "env password=••••")
             for e in starts[1:]:
                 self.assertNotIn("label", e)
+
+    async def test_older_peer_terminal_previews_are_masked_and_bounded_again(self):
+        async with Env() as env:
+            s = await self.open(env)
+            await s.req("hello")
+            link = ob.PeerLink("mac", "Mac", "remote", "")
+            link.threads["kami"] = {"thread-1"}
+            event = {"event": "tool.start", "bot": "kami", "session": "thread-1", "name": "terminal"}
+            await env.bridge._peer_event(link, {
+                **event, "tool_id": "t1", "label": "Run password=hunter2\n" + "x" * 100,
+                "detail": "echo api_key=sample\n" + "y" * 300, "context": "secret=ignored",
+                "args": {"command": "token=ignored"},
+            })
+            await env.bridge._peer_event(link, {**event, "tool_id": "t2", "label": [], "detail": {"bad": "data"}})
+            await s.until(lambda ev: sum(e["event"] == "tool.start" for e in ev) == 2)
+            first, second = [e for e in s.events if e["event"] == "tool.start"]
+            self.assertEqual(first, {**event, "bot": "mac:kami", "tool_id": "t1",
+                                     "label": ("Run password=•••• " + "x" * 100)[:59] + "…",
+                                     "detail": ("echo api_key=•••• " + "y" * 300)[:159] + "…"})
+            self.assertEqual(second, {**event, "bot": "mac:kami", "tool_id": "t2", "detail": ""})
+            await env.bridge._peer_event(link, {"event": "subagent", "bot": "kami", "id": "sa-0",
+                                                "tool": "terminal", "step": "env token=example " + "z" * 200})
+            await s.until(lambda ev: any(e["event"] == "subagent" for e in ev))
+            child = next(e for e in s.events if e["event"] == "subagent")
+            self.assertEqual(child["step"], ("env token=•••• " + "z" * 200)[:119] + "…")
 
     async def test_interrupted_and_error_outcomes(self):
         async with Env() as env:
@@ -1402,7 +1572,7 @@ class NeedsYou(BridgeCase):
                 for text in ("one", "two"):
                     self.assertTrue((await s.req("chat.send", bot="kami", text=text))["ok"])
                 c = env.clients["kami"]
-                self.assertEqual(c.find("client.capabilities"), [{}])  # asked once, with no flags
+                self.assertEqual(c.find("client.capabilities"), [{"client": ob.OMHER_CLIENT}])  # asked once, no flags
                 subs = c.find("prompt.submit")
                 self.assertEqual([p.get("clarify_batch") for p in subs], [True, True] if want else [None, None])
                 self.assertEqual({p["session_id"] for p in subs}, {MAIN_RUNTIME})
@@ -1761,7 +1931,7 @@ class GoalCommand(BridgeCase):
             self.assertEqual(c.find("slash.exec"), [{"session_id": MAIN_RUNTIME, "command": "goal search spacex"}])
             [sub] = c.find("prompt.submit")
             self.assertEqual((sub["session_id"], sub["text"]), (MAIN_RUNTIME, "search spacex"))  # the goal's first turn
-            self.assertEqual(r["result"], {"input_id": sub["input_id"]})
+            self.assertEqual(r["result"], {"input_id": sub["input_id"], "admission_key": ob._work_hash("adm1")[:24]})
             await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
             self.assertEqual(s.kinds(), ["turn.start", "message", "turn.end"])
             note = [e for e in s.events if e["event"] == "message"][0]
@@ -1922,7 +2092,7 @@ class ReadOnlyRule(BridgeCase):
         src = (HERE.parent / "omher_bridge.py").read_text(encoding="utf-8")
         self.assertEqual(len(re.findall(r"prompt\.submit", src)), 1)
         sites = re.findall(r"self\._submit\(([^)]*)\)", src)
-        self.assertEqual(sites, ["conn, main, text, input_id, queued, attachments=attachments"])
+        self.assertEqual(sites, ["conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts"])
 
     def test_bridge_makes_no_model_or_http_call(self):
         src = (HERE.parent / "omher_bridge.py").read_text(encoding="utf-8")
@@ -1933,8 +2103,12 @@ class ReadOnlyRule(BridgeCase):
         # appear as provider ids only: neither client library is ever imported or called.
         self.assertIsNone(re.search(r"\b(?:import openai|from openai|openai\.)", src))
         self.assertIsNone(re.search(r"\b(?:import anthropic|from anthropic|anthropic\.)", src))
-        # the two HTTP uses are rule 54's `voice_request` and rule 85's `discord_emoji_request` (tests/test_omher_boundary.py pins both)
-        self.assertEqual(re.findall(r"^\s*import http\.client$", src, re.M), ["    import http.client", "    import http.client"])
+        # HTTP stays in the audited voice, emoji, cloud, ACP and rule 102 component metadata readers.
+        # tests/test_omher_boundary.py pins each function and connection type.
+        self.assertEqual(
+            re.findall(r"^\s*import http\.client$", src, re.M),
+            ["    import http.client"] * 5,
+        )
 
     def test_the_only_programs_it_runs_are_read_only_git_one_gh_read_and_hermes_restart(self):
         """BOUNDARY rules 10, 21 and 29: `git` reads in _git, `gh pr view` in gh_pr_view (RunsPr pins its argv), and
@@ -1957,13 +2131,15 @@ class ReadOnlyRule(BridgeCase):
         # and test_bot_create pin the table); _windows_kill_tree: rule 48's one fixed System32 `taskkill.exe /T /F /PID <pid>` that
         # `_stop_run` runs on Windows (test_stop_run pins its argv); _git_capped: the argv _git built, read with an
         # output cap (rule 62's one `git status`; test_folder_git pins that _git is its only caller); run_hermes_kanban:
-        # rule 74's `hermes -p <bot> kanban list|show|comment|unblock` (test_kanban_items pins kanban_argv)
-        self.assertEqual(uses, ["_git", "_git_capped", "run_omh_read", "_run_usage_cli", "_hermes_run", "gh_pr_view",
+        # rule 74's `hermes -p <bot> kanban list|show|comment|unblock` (test_kanban_items pins kanban_argv);
+        # _git_ship and _ship_gh: rule 93's ship row, the only git writes and `gh auth status` / `gh pr create`
+        # (test_diff_ship runs them against real repositories)
+        self.assertEqual(uses, ["_git", "_git_capped", "_git_ship", "_ship_gh", "run_omh_read", "_run_usage_cli", "_hermes_run", "gh_pr_view",
                                 "run_hermes_restart", "_windows_kill_tree", "_run_hermes_argv", "run_hermes_kanban"])
         self.assertNotIn("create_subprocess", src)
         self.assertNotIn("os.system", src)
         self.assertEqual(ob.GIT_READS, {("worktree", "list"), ("rev-parse",), ("status",), ("diff",), ("log",),
-                                        ("version",), ("config",)})
+                                        ("merge-base",), ("version",), ("config",)})
         for bad in (["push"], ["commit", "-m", "x"], ["checkout", "main"], ["worktree", "add", "x"], ["reset", "--hard"],
                     ["apply"], ["clean", "-fd"], ["config", "user.name", "x"], ["config", "--list"],
                     ["config", "--get-regexp", "x"]):
@@ -2498,6 +2674,16 @@ class ToolDetail(unittest.TestCase):
         import omher_bridge
         self.assertEqual(omher_bridge.tool_detail("terminal", {"command": "date &&\n  sw_vers -productVersion"},
                                                   "date + 1 command"), "date && sw_vers -productVersion")
+
+    def test_terminal_preview_masks_before_clipping_the_command_or_its_fallback(self):
+        # The token would be too short to recognise if the preview were clipped first.
+        prefix = "echo " + "u" * 148 + " "
+        code = prefix + "ghp_" + "X" * 36
+        for args, context in (({"command": code}, "ignored"), ({}, code), ({"command": " "}, code)):
+            self.assertEqual(ob.tool_detail("terminal", args, context), prefix + "••••")
+        self.assertEqual(ob.tool_detail("terminal", {}, "env pass\x1b[31mword=sample\x1b[0m\n  date"),
+                         "env password=•••• date")
+        self.assertEqual(ob.tool_detail("terminal", {"command": "echo ghp_XXXX\n" + "X" * 32}, ""), "echo ••••")
 
     def test_path_url_query_and_helper_goal(self):
         import omher_bridge
@@ -3061,6 +3247,49 @@ class ReplyThere(BridgeCase):
         self.assertNotIn("Got it", " ".join(m["text"] for m in rows if m["role"] == "assistant"))
         self.assertEqual(rows[-1]["text"], "x" * 200)
 
+    def test_consecutive_steers_share_the_next_visible_reply_without_rescanning_each_other(self):
+        reads = 0
+
+        class Row(dict):
+            def get(self, key, default=None):
+                nonlocal reads
+                if key == "role":
+                    reads += 1
+                return super().get(key, default)
+
+        rows = [Row(role="user", display_kind="steer", text=f"note {i}") for i in range(80)]
+        rows += [
+            {"role": "assistant", "display_kind": "hidden", "text": "private"},
+            {"role": "assistant", "text": '```omher-thread {"title":"t","task":"go"}```'},
+            {"role": "assistant", "text": "Got it.\nNext step", "timestamp": 7.25},
+            {"role": "assistant", "text": "Done."},
+        ]
+        shown = ob.chat_messages(rows)
+        self.assertEqual([m["text"] for m in shown], [f"note {i}" for i in range(80)] + ["Done."])
+        self.assertEqual([(m["steer_reply"], m["steer_read"]) for m in shown[:-1]], [("Got it.", 7.25)] * 80)
+        self.assertLess(reads, len(rows) * 12)
+
+    def test_hidden_user_breaks_a_steer_ack_but_a_wrapped_steer_does_not(self):
+        rows = [
+            {"role": "user", "display_kind": "steer", "text": "first"},
+            {"role": "user", "display_kind": "hidden", "text": "boundary"},
+            {"role": "user", "display_kind": "steer", "text": "second"},
+            {"role": "user", "text": "[OUT-OF-BAND USER MESSAGE]third[/OUT-OF-BAND USER MESSAGE]"},
+            {"role": "assistant", "text": "Read", "timestamp": 3.5},
+        ]
+        shown = ob.chat_messages(rows, running=True)
+        self.assertEqual([(m["text"], m.get("steer_reply")) for m in shown],
+                         [("first", None), ("second", "Read"), ("third", "Read")])
+
+    def test_only_an_unbroken_run_of_tools_keeps_a_clarify_preface(self):
+        rows = [{"role": "user", "text": "ask"},
+                {"role": "assistant", "text": "keep"},
+                {"role": "tool", "name": "read_file"},
+                {"role": "tool", "tool_name": "clarify"}]
+        for gap in (None, {"role": "assistant", "text": " "}, {"role": "assistant", "display_kind": "hidden", "text": "secret"}):
+            interrupted = rows + [{"role": "assistant", "text": "omit"}, gap, {"role": "tool", "name": "clarify"}]
+            self.assertEqual([m["text"] for m in ob.chat_messages(interrupted, running=True)], ["ask", "keep"])
+
     def test_a_reopened_chat_shows_one_bubble_per_turn_its_answer(self):
         """kami's real Bot Chat: a turn stores the commentary Hermes writes beside each tool call as assistant rows of
         their own (14 of the 20 with text in one evening). The live chat shows only the answer; a reopened one too."""
@@ -3389,6 +3618,135 @@ class SidePanel(unittest.TestCase):
                     ob.read_diff(prof, trees[0]["path"])
                 self.assertIn("rev-parse", calls)  # stale: scanned again
 
+    def test_branch_diff_combines_commits_and_reports_source_and_uncommitted(self):
+        import shutil
+        import subprocess
+        if not shutil.which("git"):
+            self.skipTest("git not installed")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        run = lambda cwd, *a: subprocess.run(["git", *a], cwd=cwd, check=True, env=env, capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as d:
+            bare = Path(d) / "origin.git"
+            run(Path(d), "init", "-q", "--bare", "-b", "main", str(bare))
+            repo = Path(d) / "work"
+            run(Path(d), "clone", "-q", str(bare), str(repo))
+            (repo / "base.txt").write_text("base\n", encoding="utf-8")
+            run(repo, "add", "base.txt")
+            run(repo, "commit", "-q", "-m", "init")
+            run(repo, "push", "-q", "-u", "origin", "main")
+            run(repo, "remote", "set-head", "origin", "main")
+            base_sha = run(repo, "rev-parse", "HEAD").stdout.strip()
+
+            # Feature branch with three commits
+            run(repo, "checkout", "-q", "-b", "feat/three")
+            for idx, name in enumerate(("one.txt", "two.txt", "three.txt"), 1):
+                (repo / name).write_text(f"v{idx}\n", encoding="utf-8")
+                run(repo, "add", name)
+                run(repo, "commit", "-q", "-m", f"commit {idx}")
+            head_sha = run(repo, "rev-parse", "HEAD").stdout.strip()
+
+            prof = Path(d) / "prof"
+            prof.mkdir()
+            self._db(prof, str(repo))
+            trees = ob.read_worktrees(prof)
+
+            # Clean tree: Branch shows all three commits; Uncommitted still falls back to last commit
+            uncomm = ob.read_diff(prof, trees[0]["path"])
+            self.assertEqual(uncomm["scope"], "last commit")
+            self.assertEqual([f["path"] for f in uncomm["files"]], ["three.txt"])
+
+            br = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(br["scope"], "branch")
+            self.assertEqual(br["base"], base_sha)
+            self.assertEqual(br["head"], head_sha)
+            self.assertEqual(br["baseRef"], "origin/main")
+            self.assertEqual(br["baseSource"], "remote_head")
+            self.assertEqual(br["uncommittedCount"], 0)
+            self.assertNotIn("unavailable", br)
+            self.assertEqual([f["path"] for f in br["files"]], ["one.txt", "three.txt", "two.txt"])
+
+            # Uncommitted changes are excluded from Branch and counted
+            (repo / "one.txt").write_text("v1\ndirty\n", encoding="utf-8")
+            (repo / "scratch.txt").write_text("untracked\n", encoding="utf-8")
+            br_dirty = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(br_dirty["uncommittedCount"], 2)
+            self.assertNotIn("dirty", br_dirty["patch"])
+            self.assertNotIn("scratch.txt", [f["path"] for f in br_dirty["files"]])
+
+            # Removing refs/remotes/origin/HEAD falls back to origin/main and labels it as fallback
+            run(repo, "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+            br_fb = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(br_fb["baseRef"], "origin/main")
+            self.assertEqual(br_fb["baseSource"], "fallback")
+            self.assertEqual(br_fb["base"], base_sha)
+
+            # Truncation cap applies to Branch scope
+            with mock.patch.object(ob, "DIFF_MAX", 40):
+                br_cut = ob.read_diff(prof, trees[0]["path"], scope="branch")
+                self.assertTrue(br_cut["truncated"])
+                self.assertEqual(len(br_cut["patch"]), 40)
+
+    def test_branch_diff_unavailable_states_and_invalid_scope(self):
+        import shutil
+        import subprocess
+        if not shutil.which("git"):
+            self.skipTest("git not installed")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        run = lambda cwd, *a: subprocess.run(["git", *a], cwd=cwd, check=True, env=env, capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as d:
+            bare = Path(d) / "origin.git"
+            run(Path(d), "init", "-q", "--bare", "-b", "main", str(bare))
+            repo = Path(d) / "work"
+            run(Path(d), "clone", "-q", str(bare), str(repo))
+            (repo / "a.txt").write_text("a\n", encoding="utf-8")
+            run(repo, "add", "a.txt")
+            run(repo, "commit", "-q", "-m", "init")
+            run(repo, "push", "-q", "-u", "origin", "main")
+            run(repo, "remote", "set-head", "origin", "main")
+            prof = Path(d) / "prof"
+            prof.mkdir()
+            self._db(prof, str(repo))
+            trees = ob.read_worktrees(prof)
+
+            # On comparison branch itself (main)
+            on_base = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(on_base["unavailable"], "on_base")
+            self.assertEqual(on_base["baseRef"], "origin/main")
+            self.assertEqual(on_base["files"], [])
+
+            # Detached HEAD
+            run(repo, "checkout", "-q", "--detach", "HEAD")
+            detached = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(detached["unavailable"], "detached")
+
+            # Orphan branch (no merge base with origin/main)
+            run(repo, "checkout", "-q", "--orphan", "orphan-branch")
+            run(repo, "rm", "-rf", "-q", ".")
+            (repo / "o.txt").write_text("orphan\n", encoding="utf-8")
+            run(repo, "add", "o.txt")
+            run(repo, "commit", "-q", "-m", "orphan")
+            no_mb = ob.read_diff(prof, trees[0]["path"], scope="branch")
+            self.assertEqual(no_mb["unavailable"], "no_merge_base")
+
+            # Local repo with no remote comparison refs at all
+            local_dir = Path(d) / "local"
+            local_dir.mkdir()
+            local_only = self._repo(local_dir)
+            run(local_only, "checkout", "-q", "-b", "feat/local")
+            prof2 = Path(d) / "prof2"
+            prof2.mkdir()
+            self._db(prof2, str(local_only))
+            trees2 = ob.read_worktrees(prof2)
+            no_ref = ob.read_diff(prof2, trees2[0]["path"], scope="branch")
+            self.assertEqual(no_ref["unavailable"], "no_ref")
+
+            # Invalid scope rejected
+            with self.assertRaises(ob.BridgeError) as cm:
+                ob.read_diff(prof, trees[0]["path"], scope="bogus")
+            self.assertEqual(cm.exception.code, "bad_request")
+
 
 
 class Media(BridgeCase):
@@ -3464,6 +3822,30 @@ class Media(BridgeCase):
                 self.assertEqual(r["error"]["code"], "not_found", why)
             r = await s.req("media.read", bot="kami", path="")
             self.assertEqual(r["error"]["code"], "bad_request")
+
+    async def test_a_thread_png_under_the_profile_workspace_is_served_as_an_image(self):
+        """A thread as Hermes files it today (`source='local'`, titled `omher · …`) answering with a MEDIA line of an
+        absolute png under the profile's workspace: `media.read` serves it as an image, as the Bubble asks for it."""
+        import base64
+        import sqlite3
+        async with Env() as env:
+            prof = env.home / "profiles" / "kami"
+            png = prof / "workspace" / "media" / "imagen" / "chart_1.png"
+            png.parent.mkdir(parents=True)
+            png.write_bytes(b"\x89PNG\r\n\x1a\n")
+            con = sqlite3.connect(prof / "state.db")
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT)")
+            con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT)")
+            con.execute("INSERT INTO sessions VALUES (?, ?, ?)", ("local-th", "local", ob.THREAD_PREFIX + "Draw it"))
+            con.execute("INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)",
+                        ("local-th", "assistant", f"Here it is.\n\nMEDIA:{png}"))
+            con.commit()
+            con.close()
+            s = await self.open(env)
+            r = await s.req("media.read", bot="kami", path=str(png))
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(r["result"]["mime"], "image/png")
+            self.assertEqual(base64.b64decode(r["result"]["data_base64"]), b"\x89PNG\r\n\x1a\n")
 
     def test_too_big_is_never_read(self):
         from unittest import mock
@@ -3574,6 +3956,45 @@ class Runs(unittest.TestCase):
             self.assertEqual(e.exception.code, "not_found")
             self.assertEqual(_mtimes(dag, prof), before, "a runs read wrote something")
 
+    def test_each_dag_run_says_where_it_was_started(self):
+        # the session that started the run, read in one batched read-only query: a bot room, an automation, a
+        # subagent the bot's chat spawned (followed up to that chat), a subagent with no known parent and a thread
+        import sqlite3
+        with tempfile.TemporaryDirectory() as d:
+            prof, dag = _runs_profile(Path(d), [])
+            (prof / "state.db").unlink()
+            con = sqlite3.connect(prof / "state.db")
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT, parent_session_id TEXT)")
+            con.executemany("INSERT INTO sessions VALUES (?, ?, ?, ?)", [
+                ("20261026_134438_3ae70257", "bot_room", "Release triage", None),
+                ("20261028_093610_1b12a114", "cron", "Morning brief", None),
+                ("main", "local", "Bot Chat", None),
+                ("20261102_235818_fcfb1bdd", "subagent", "codex helper", "main"),
+                ("20261108_213859_c9a97486", "omher", "omher · Fix the login page", None)])
+            con.commit()
+            con.close()
+            before = _mtimes(dag, prof)
+            got = {r["id"].split("/")[0]: r.get("origin") for r in ob.DagRuns().list("kami", prof)}
+            self.assertEqual(_mtimes(dag, prof), before, "the origin read wrote something")
+            self.assertEqual(got["dag:20261026_134438_3ae70257"], {"session": "20261026_134438_3ae70257", "kind": "room",
+                                                                    "source": "bot_room", "title": "Release triage"})
+            self.assertEqual(got["dag:20261028_093610_1b12a114"]["kind"], "cron")
+            self.assertEqual(got["dag:20261102_235818_fcfb1bdd"], {"session": "main", "kind": "main"})
+            # a subagent whose parent Hermes did not keep stays a subagent, also when the parent row is gone
+            self.assertEqual(ob.origin_of("sa", {"sa": {"source": "subagent", "title": "h", "up": "gone"}, "gone": {}}),
+                             {"session": "sa", "kind": "subagent", "title": "h"})
+            self.assertEqual(ob.origin_of("sa", {"sa": {"source": "subagent", "title": "lost helper"}}),
+                             {"session": "sa", "kind": "subagent", "title": "lost helper"})
+            self.assertEqual(got["dag:20261108_213859_c9a97486"]["kind"], "thread")
+
+    def test_a_state_db_without_session_facts_leaves_runs_without_an_origin(self):
+        # the sessions table has no title column: the runs list as before, with no origin and no error
+        with tempfile.TemporaryDirectory() as d:
+            prof, _ = _runs_profile(Path(d), ["20261028_093610_1b12a114"])
+            runs = ob.DagRuns().list("kami", prof)
+            self.assertEqual([r["state"] for r in runs], ["done"])
+            self.assertNotIn("origin", runs[0])
+
     def test_a_record_cut_mid_write_keeps_the_last_good_parse(self):
         with tempfile.TemporaryDirectory() as d:
             prof, dag = _runs_profile(Path(d), ["20261028_093610_1b12a114"])
@@ -3602,11 +4023,116 @@ class Runs(unittest.TestCase):
         self.assertNotIn("sk-abcdefghijklmnopqrstuvwxyz0123", run["criteria"][1]["text"])
         self.assertEqual(len(run["criteria"]), ob.DAG_CRITERIA_MAX)
         self.assertTrue(all(len(c["text"]) <= ob.DAG_CRITERION_CHARS for c in run["criteria"]))
-        self.assertEqual(set(run["criteria"][0]), {"id", "text"})
-        self.assertNotIn("criteria", ob.dag_to_run({**rec, "criteria": []}, "kami"))
-        self.assertNotIn("criteria", ob.dag_to_run({k: v for k, v in rec.items() if k != "criteria"}, "kami"))
+        # no verify attempt was read: each one says so, and names no node
+        self.assertEqual(set(run["criteria"][0]), {"id", "text", "status"})
+        self.assertEqual({c["status"] for c in run["criteria"]}, {"unchecked"})
+        self.assertEqual(run["criteriaCount"], {"met": 0, "total": ob.DAG_CRITERIA_MAX})
+        for bare in (ob.dag_to_run({**rec, "criteria": []}, "kami"),
+                     ob.dag_to_run({k: v for k, v in rec.items() if k != "criteria"}, "kami")):
+            self.assertNotIn("criteria", bare)
+            self.assertNotIn("criteriaCount", bare)
         # the summary `runs.list` sends carries them too (only the nodes are left out)
         self.assertEqual(ob.run_summary(run)["criteria"], run["criteria"])
+        self.assertEqual(ob.run_summary(run)["criteriaCount"], run["criteriaCount"])
+
+    @staticmethod
+    def _criteria_run(nodes, criteria=("api", "docs"), **more):
+        """A dag record with `criteria` and `nodes`; a node is (id, role, attempts) and an attempt is
+        (outcome, settled_at, criteria read or None)."""
+        return {"run": "r", "session_id": "s", "criteria": [{"id": c, "text": f"The {c} holds"} for c in criteria],
+                "nodes": [{"id": i, "label": f"Node {i}", **({"role": role} if role else {}), "attempts": [
+                    {"n": k + 1, "outcome": outcome, "settled_at": at, **({"criteria": read} if read is not None else {})}
+                    for k, (outcome, at, read) in enumerate(attempts)]} for i, role, attempts in nodes], **more}
+
+    @staticmethod
+    def _said(run):
+        return {c["id"]: (c["status"], c.get("node"), c.get("attempt")) for c in run["criteria"]}
+
+    def test_each_criterion_says_what_the_verify_node_read(self):
+        """OMH's `criteria_view`, kept by `dag_criterion_reads`: `met`, `unmet`, `unobserved` as the verify node's
+        read marks them, with that node and attempt; `unchecked`, with neither, for one no read names."""
+        rec = self._criteria_run(
+            [("build", "build", [("accepted", 5.0, {"api": "met", "docs": "met", "perf": "met", "ux": "met"})]),
+             ("check", "verify", [("failed", 20.0, {"api": "met", "docs": "unmet", "perf": "unobserved", "ux": "passed",
+                                                    "gone": "met"})])],
+            criteria=("api", "docs", "perf", "ux"))
+        rec["criteria"][0]["text"] = "  The key sk-abcdefghijklmnopqrstuvwxyz0123\n stays out  " + "y" * 300
+        run = ob.dag_to_run(rec, "kami")
+        # a build node's `criteria` is no read, a word that is no status is no status, an id the run lacks is dropped
+        self.assertEqual(self._said(run), {"api": ("met", "check", 1), "docs": ("unmet", "check", 1),
+                                           "perf": ("unobserved", "check", 1), "ux": ("unchecked", None, None)})
+        self.assertEqual(set(run["criteria"][3]), {"id", "text", "status"})
+        self.assertEqual(run["criteriaCount"], {"met": 1, "total": 4})
+        # the text is still one clipped line with token-like text masked
+        self.assertNotIn("sk-abcdefghijklmnopqrstuvwxyz0123", run["criteria"][0]["text"])
+        self.assertNotIn("\n", run["criteria"][0]["text"])
+        self.assertEqual(len(run["criteria"][0]["text"]), ob.DAG_CRITERION_CHARS)
+        # the verify node's attempt carries what it read, in the criteria's order: the status words only
+        build, check = run["nodes"]
+        self.assertNotIn("criteria", build["attempts"][0])
+        self.assertEqual(check["attempts"][0]["criteria"], [{"id": "api", "status": "met"}, {"id": "docs", "status": "unmet"},
+                                                           {"id": "perf", "status": "unobserved"}])
+        # no verdict is derived: the run says nothing beyond the record's own words
+        self.assertFalse({"verdict", "goal_verdict", "verdict_reasons"} & set(run))
+
+    def test_only_a_verify_nodes_last_attempt_is_read(self):
+        # the re-run marked docs unmet: the earlier attempt's `met` is never shown
+        rec = self._criteria_run([("check", "verify", [("failed", 10.0, {"api": "met", "docs": "met"}),
+                                                       ("failed", 30.0, {"api": "met", "docs": "unmet"})])])
+        run = ob.dag_to_run(rec, "kami")
+        self.assertEqual(self._said(run), {"api": ("met", "check", 2), "docs": ("unmet", "check", 2)})
+        self.assertEqual([a.get("criteria") for a in run["nodes"][0]["attempts"]],
+                         [[{"id": "api", "status": "met"}, {"id": "docs", "status": "met"}],
+                          [{"id": "api", "status": "met"}, {"id": "docs", "status": "unmet"}]])
+        # a last attempt with no read (its handoff was not read, or it is still out) leaves nothing checked
+        for last in (("accepted", 30.0, None), ("", None, None)):
+            rec = self._criteria_run([("check", "verify", [("failed", 10.0, {"api": "met", "docs": "met"}), last])])
+            run = ob.dag_to_run(rec, "kami")
+            self.assertEqual(self._said(run), {"api": ("unchecked", None, None), "docs": ("unchecked", None, None)})
+            self.assertEqual(run["criteriaCount"], {"met": 0, "total": 2})
+
+    def test_a_superseded_check_counts_for_nothing(self):
+        # `reverify` sits in an older repair group of `build` and was not accepted: OMH calls it superseded
+        nodes = [("build", "build", [("failed", 5.0, None)]),
+                 ("reverify", "verify", [("failed", 20.0, {"api": "met", "docs": "met"})]),
+                 ("fix2", "build", [("accepted", 30.0, None)])]
+        run = ob.dag_to_run(self._criteria_run(nodes, repairs={"build": [["reverify"], ["fix2"]]}), "kami")
+        self.assertEqual(self._said(run), {"api": ("unchecked", None, None), "docs": ("unchecked", None, None)})
+        # its own attempt still says what it read (the node's drawer shows it)
+        self.assertEqual(run["nodes"][1]["attempts"][0]["criteria"], [{"id": "api", "status": "met"}, {"id": "docs", "status": "met"}])
+        # in the latest group, accepted in an older one, or under a root the record does not hold: it counts
+        for repairs in ({"build": [["reverify"]]}, {"build": [["fix2"], ["reverify"]]}, {"gone": [["reverify"], ["fix2"]]}, {}):
+            run = ob.dag_to_run(self._criteria_run(nodes, repairs=repairs), "kami")
+            self.assertEqual(self._said(run)["api"], ("met", "reverify", 1), repairs)
+        nodes[1] = ("reverify", "verify", [("accepted", 20.0, {"api": "met", "docs": "met"})])
+        run = ob.dag_to_run(self._criteria_run(nodes, repairs={"build": [["reverify"], ["fix2"]]}), "kami")
+        self.assertEqual(self._said(run)["api"], ("met", "reverify", 1))
+
+    def test_the_newest_read_naming_a_criterion_wins(self):
+        # by settle time, whatever the record's order; a read that does not name a criterion leaves the older one
+        rec = self._criteria_run([("late", "verify", [("failed", 40.0, {"api": "unmet"})]),
+                                  ("early", "verify", [("failed", 20.0, {"api": "met", "docs": "unobserved"})])])
+        self.assertEqual(self._said(ob.dag_to_run(rec, "kami")), {"api": ("unmet", "late", 1), "docs": ("unobserved", "early", 1)})
+        # the same moment (or no usable time): the later node in the record wins
+        for at in (20.0, None, True, float("nan"), float("inf")):
+            rec = self._criteria_run([("first", "verify", [("failed", at, {"api": "met"})]),
+                                      ("second", "verify", [("blocked", at, {"api": "unobserved"})])])
+            self.assertEqual(self._said(ob.dag_to_run(rec, "kami"))["api"], ("unobserved", "second", 1), at)
+
+    def test_a_node_stored_without_a_role_is_a_check_when_it_reads_like_one(self):
+        # OMH's `node_role`: a declared role stands; without one the id and label decide, a baseline word first
+        read = {"api": "met", "docs": "met"}
+        for node_id, label, role, counts in (
+                ("check", "Node check", "verify", True), ("verify-export", "Verify the export", "build", False),
+                ("verify-export", "Node x", None, True), ("t5", "Independent audit", None, True),
+                ("t5", "QA pass", "tester", True), ("t5", "Validate the docs", None, True),
+                ("baseline-audit", "Audit the baseline", None, False), ("t5", "Reverify", None, False),
+                ("check", "Node check", None, False), ("t5", "Review the diff", None, False)):
+            rec = self._criteria_run([(node_id, role, [("failed", 10.0, read)])])
+            rec["nodes"][0]["label"] = label
+            run = ob.dag_to_run(rec, "kami")
+            self.assertEqual(run["criteriaCount"]["met"], 2 if counts else 0, (node_id, label, role))
+            self.assertEqual("criteria" in run["nodes"][0]["attempts"][0], counts, (node_id, label, role))
 
     def test_symlinked_handoffs_and_folders_are_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -3847,7 +4373,7 @@ class RunsJoin(unittest.TestCase):
             self.assertNotIn("deleg_000000a6", parents)
             got = {i: ob.origin_of(parents[i], facts) for i in ids if i in parents}
             self.assertEqual(got["deleg_000000a1"], {"session": "main", "kind": "main"})
-            self.assertEqual(got["deleg_000000a2"], {"session": "cr", "kind": "auto", "title": "Morning brief"})
+            self.assertEqual(got["deleg_000000a2"], {"session": "cr", "kind": "cron", "title": "Morning brief"})
             self.assertEqual(got["deleg_000000a3"], {"session": "dc", "kind": "other", "source": "discord", "title": "#general thread"})
             # through resumable_subagents (no async row): the child's parent, the thread, named without its prefix
             self.assertEqual(got["deleg_000000a4"], {"session": "th", "kind": "thread", "title": "Fix the login page"})

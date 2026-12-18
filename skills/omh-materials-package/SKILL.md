@@ -17,6 +17,8 @@ metadata:
 
 Required: audience or recipient, source inputs, target format(s), deadline or delivery context, missing data or assumptions. Output: material_artifact/v1 plan, format-specific QA ladder, executor-neutral generation handoff when needed, observed export boundary.
 
+For visual materials, fit the hierarchy to viewing distance and reopen the final format. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 **Do Not Use When:** The user wants an operation done on one existing file - fill a PDF form, merge or split PDFs, or edit the text of a Word document, the slides of a deck, or the cells of a workbook - rather than a material plan with an export and QA ladder; load Hermes' bundled `pdf`, `docx`, `powerpoint`, or `xlsx` skill (`microsoft-office` from v0.22.6) for that file instead of this one.
 
 ## Why This Exists

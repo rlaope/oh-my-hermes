@@ -212,7 +212,7 @@ test("time slot: a busy row counts its elapsed time, an open ask says waiting, a
     }),
   ]);
   expect(wc).toBe(amber);
-  expect(wc).toBe("rgb(233, 162, 59)");
+  expect(wc).toBe("rgb(230, 169, 68)");
 
   await emit(ev("friren", "prompt.expired", { request_id: "ap-t", reason: "timeout" }));
   await expect(time).toHaveText(/^\d+m \d\ds$/);
@@ -233,7 +233,7 @@ test("light: the ring keeps its 2.5px band and deeper stops with no glow; waitin
   expect(g).toEqual({ band: "2.5px", arc: "140deg", filter: "none" });
   await emit(ev("friren", "approval.request", { request_id: "ap-l", title: "Run shell command", command: "ls", choices: ["once", "deny"] }));
   await expect(row.getByTestId("bot-time")).toHaveText("waiting");
-  await expect(row.getByTestId("bot-time")).toHaveCSS("color", "rgb(148, 87, 10)");
+  await expect(row.getByTestId("bot-time")).toHaveCSS("color", "rgb(140, 86, 6)");
   await emit(ev("friren", "prompt.expired", { request_id: "ap-l", reason: "timeout" }), ev("friren", "turn.end", { outcome: "done" }));
 });
 
@@ -298,6 +298,7 @@ test("chat: a typing bubble with the ringed face waits for the first delta, whic
   await emit(ev("kami", "tool.start", { tool_id: "k1", name: "terminal", detail: "pnpm test" }));
   const line = tl.locator("[data-testid=activity][data-state=live]");
   await expect(line.getByTestId("activity-now-text")).toHaveText("Running a command");
+  await expect(line.getByTestId("activity-text")).toHaveText("Running a command");
   await expect(tl.getByTestId("typing")).toHaveCount(0);
   await expect(tl.getByTestId("typing-ring")).toHaveCount(0);
   const ring = tl.locator(".row-activity.live-line [data-testid=face-ring]");
@@ -313,6 +314,8 @@ test("chat: a typing bubble with the ringed face waits for the first delta, whic
   // and keeps it through the tool's end and the next one
   await emit(ev("kami", "tool.end", { tool_id: "k1", name: "terminal", ok: true }), ev("kami", "thinking"));
   await expect(line).toHaveCount(1);
+  await expect(line.getByTestId("activity-text")).toHaveText("Working");
+  await expect(line.getByTestId("activity-now")).toHaveCount(0);
   await expect(tl.getByTestId("typing")).toHaveCount(0);
   await inPlace();
 
@@ -361,7 +364,7 @@ test("chat: an approval card replaces the typing bubble while the bot waits on y
   await emit(ev("kami", "turn.end", { outcome: "interrupted" }));
 });
 
-test("chat: while an ask waits on the person, the activity line shows the needs dot and the face's ring stops", async ({ page }) => {
+test("chat: a pending approval has one sidebar attention mark and stops the face ring", async ({ page }) => {
   await open(page);
   const tl = page.getByTestId("timeline");
   await emit(ev("kami", "turn.start"), ev("kami", "tool.start", { tool_id: "w1", name: "terminal", detail: "ls" }));
@@ -372,17 +375,20 @@ test("chat: while an ask waits on the person, the activity line shows the needs 
   await emit(ev("kami", "approval.request", { request_id: "ap-w", title: "Run shell command", command: "rm -rf build/", choices: ["once", "deny"] }));
   await expect(tl.locator('[data-kind="approval"]')).toBeVisible();
   // blocked, not busy: no spinner and no turning ring, as the sidebar row (amber dot, ring off)
-  await expect(act.getByTestId("activity-waiting")).toBeVisible();
+  await expect(act.getByTestId("activity-waiting")).toHaveCount(0);
+  await expect(act.getByTestId("activity-text")).toHaveText("Work log");
+  await expect(act.locator(".act-scan")).toHaveCount(0);
+  await expect(act.getByTestId("activity-elapsed")).toHaveCount(0);
+  await expect(act.getByTestId("activity-now")).toHaveCount(0);
   await expect(act.locator(".ui-spin")).toHaveCount(0);
   await expect(tl.locator("[data-testid=face-ring], [data-testid=typing-ring]")).toHaveCount(0);
-  const [dot, row] = await Promise.all([
-    act.getByTestId("activity-waiting").evaluate((e) => getComputedStyle(e).backgroundColor),
-    page.getByTestId("bot-kami").getByTestId("needs").evaluate((e) => getComputedStyle(e).backgroundColor),
-  ]);
-  expect(dot).toBe(row);
+  // The sidebar carries the attention dot. The chat presents the request itself.
+  await expect(tl.getByTestId("card-approval").getByRole("button", { name: "Allow once" })).toBeVisible();
+  await expect(page.getByTestId("bot-kami").getByTestId("needs")).toBeVisible();
   // answered: the turn works again, the ring comes back (and still no spinner on the line)
   await emit(ev("kami", "prompt.expired", { request_id: "ap-w", reason: "timeout" }));
   await expect(act.getByTestId("activity-waiting")).toHaveCount(0);
+  await expect(act.getByTestId("activity-text")).toHaveText("Running a command");
   await expect(act.locator(".ui-spin")).toHaveCount(0);
   await expect(tl.locator("[data-testid=face-ring], [data-testid=typing-ring]")).toHaveCount(1);
   await emit(ev("kami", "turn.end", { outcome: "done" }));
@@ -474,7 +480,8 @@ test("chat: a message sent while the answer is written joins that turn: it stays
   // steered into the running turn (messenger style): the bot's live answer now reads under it
   const kinds = () => tl.locator(":scope > .row").evaluateAll((rs) => rs.slice(-2).map((r) => r.getAttribute("data-kind")));
   await expect.poll(kinds).toEqual(["user", "streaming"]);
-  expect((await sent.boundingBox())!.y).toBeLessThan((await writing.boundingBox())!.y);
+  const [sb, wb] = await Promise.all([sent.boundingBox(), writing.boundingBox()]);
+  expect(sb!.y).toBeLessThan(wb!.y);
   await emit(ev("kami", "message", { id: "mid-a1", text: "Line one.\nline two." }), ev("kami", "turn.end", { outcome: "done" }));
   await expect(tl.getByTestId("bubble-streaming")).toHaveCount(0);
   // both messages, then the answer: the turn ran no tool, so it leaves no work line between them

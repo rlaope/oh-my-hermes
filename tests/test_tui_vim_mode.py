@@ -1310,8 +1310,8 @@ class LeaderHintTests(unittest.TestCase):
         from omh.tui.session_picker import SessionPicker, SessionRow
         from test_tui_panels import hud_payload
 
-        # 1. Idle empty draft across 40, 60, 80, 120 cols
-        for cols in (40, 60, 80, 120):
+        # 1. Idle empty draft across 40, 60, 80, 120, 130 cols
+        for cols in (40, 60, 80, 120, 130):
             with self.subTest(cols=cols):
                 app, _client, _clock = vim_app(cols=cols, rows=24)
                 app._on_input(ESC)
@@ -1323,9 +1323,12 @@ class LeaderHintTests(unittest.TestCase):
                     {
                         "s": "sessions",
                         "r": "history",
-                        "m": "accept (no approvals)",
+                        "m": "model",
                         "b": "bots",
+                        "w": "watches",
+                        "u": "rewind",
                         "t": "effort",
+                        "Tab": "accept (no approvals)",
                         "Esc": "cancel",
                     },
                 )
@@ -1397,19 +1400,39 @@ class LeaderHintTests(unittest.TestCase):
         app.plan_room_collapsed = True
         self.assertNotIn("p", dict(app._leader_followers()))
 
-        # 7. Plan mode and accept-all mode labels for `m` on main's normal -> accept -> plan -> normal cycle.
+        # 6b. Context-gated u (rewind), y (copy), and d (diff) followers match dispatch state.
+        from omh.tui.transcript import AssistantBlock
+
+        app_ctx, _client, _clock = vim_app(cols=80, rows=24)
+        app_ctx._on_input(ESC)
+        app_ctx._on_input(Key(CHAR, " "))
+        ctx_followers = dict(app_ctx._leader_followers())
+        self.assertEqual(ctx_followers["u"], "rewind")
+        self.assertNotIn("y", ctx_followers)
+        self.assertNotIn("d", ctx_followers)
+        app_ctx.turn_pending = True
+        self.assertNotIn("u", dict(app_ctx._leader_followers()))
+        app_ctx.turn_pending = False
+        app_ctx.transcript.blocks.append(AssistantBlock("answer", done=True))
+        app_ctx.session_cwd = "/tmp/repo"
+        ctx_followers = dict(app_ctx._leader_followers())
+        self.assertEqual(ctx_followers["y"], "copy")
+        self.assertEqual(ctx_followers["d"], "diff")
+
+        # 7. Plan mode and accept-all mode labels for `Tab` on main's normal -> accept -> plan -> normal cycle.
         app, _client, _clock = vim_app(cols=80, rows=24)
         app.plan_mode = True
         app._on_input(ESC)
         app._on_input(Key(CHAR, " "))
-        self.assertEqual(dict(app._leader_followers())["m"], "normal mode")
+        self.assertEqual(dict(app._leader_followers())["m"], "model")
+        self.assertEqual(dict(app._leader_followers())["Tab"], "normal mode")
         app.plan_mode = False
         app.approvals_off = True
-        self.assertEqual(dict(app._leader_followers())["m"], "plan mode")  # Hermes-owned accept
+        self.assertEqual(dict(app._leader_followers())["Tab"], "plan mode")  # Hermes-owned accept
         app.yolo_by_tui = True
-        self.assertEqual(dict(app._leader_followers())["m"], "exit accept")  # TUI-owned accept
+        self.assertEqual(dict(app._leader_followers())["Tab"], "exit accept")  # TUI-owned accept
 
-        # 8. Open completion menu omits `m` and `p` and keeps menu cue on info line.
+        # 8. Open completion menu omits `Tab` and `p`, keeps `m model`, and keeps menu cue on info line.
         from unittest.mock import patch
 
         app, _client, _clock = vim_app(cols=80, rows=24)
@@ -1417,7 +1440,8 @@ class LeaderHintTests(unittest.TestCase):
         app._on_input(Key(CHAR, " "))
         with patch.object(app, "_menu_rows", return_value=[("/help", "Show commands")]):
             followers = dict(app._leader_followers())
-            self.assertNotIn("m", followers)
+            self.assertEqual(followers["m"], "model")
+            self.assertNotIn("Tab", followers)
             self.assertNotIn("p", followers)
 
         # 9. Narrow fallback yields to safety cues (ESCAPE_AGAIN) and preserves at least one draft row at 80x24.
@@ -1445,24 +1469,24 @@ class LeaderHintTests(unittest.TestCase):
         from omh.tui.screen import paint_line
         from omh.tui.session_picker import SessionPicker, SessionRow
 
-        # 40x15 idle empty (6 followers -> 5 omitted)
+        # 40x15 idle empty (9 followers -> 8 omitted)
         app40, _client, _clock = vim_app(cols=40, rows=15)
         app40._on_input(ESC)
         app40._on_input(Key(CHAR, " "))
         line40 = line_text(app40._info_line(40))
-        self.assertEqual(line40.strip(), "NORMAL · SPC · Esc cancel · +5")
+        self.assertEqual(line40.strip(), "NORMAL · SPC · Esc cancel · +8")
         self.assertLessEqual(len(line40), 40)
 
-        # 40x15 typed draft (8 followers -> 7 omitted; previously showed `s sessions · +7`)
+        # 40x15 typed draft (11 followers -> 10 omitted)
         app40_draft, _client, _clock = vim_app(cols=40, rows=15)
         type_text(app40_draft, "keep draft")
         app40_draft._on_input(ESC)
         app40_draft._on_input(Key(CHAR, " "))
         draft40 = line_text(app40_draft._info_line(40))
-        self.assertEqual(draft40.strip(), "NORMAL · SPC · Esc cancel · +7")
+        self.assertEqual(draft40.strip(), "NORMAL · SPC · Esc cancel · +10")
         self.assertLessEqual(len(draft40), 40)
 
-        # ANSI vs NO_COLOR rendering both preserve `Esc cancel · +7`
+        # ANSI vs NO_COLOR rendering both preserve `Esc cancel · +10`
         from omh.tui.theme import without_colour
 
         ansi_bytes = paint_line(app40_draft._info_line(40), 40)
@@ -1474,7 +1498,7 @@ class LeaderHintTests(unittest.TestCase):
         app40_nocolor._on_input(Key(CHAR, " "))
         nocolor_bytes = paint_line(app40_nocolor._info_line(40), 40)
         self.assertNotIn("\x1b[38;", nocolor_bytes)
-        self.assertIn("Esc cancel · +7", nocolor_bytes)
+        self.assertIn("Esc cancel · +10", nocolor_bytes)
 
         # Esc clears ONLY the leader, keeping NORMAL mode and the typed draft
         app40_draft._on_input(ESC)
@@ -1491,20 +1515,20 @@ class LeaderHintTests(unittest.TestCase):
         self.assertIn("Esc cancel", plan40)
         self.assertLessEqual(len(plan40), 40)
 
-        # 40x15 waiting SessionPicker omits `s sessions` (5 followers -> 4 omitted) and keeps `Esc cancel`
+        # 40x15 waiting SessionPicker omits `s sessions` (8 followers -> 7 omitted) and keeps `Esc cancel`
         app40_pick, _client, _clock = vim_app(cols=40, rows=15)
         app40_pick._on_input(ESC)
         app40_pick.picker = SessionPicker([SessionRow(SID, "title", "", 0.0, 1)], current=app40_pick.stored_id, waiting=True)
         app40_pick._on_input(Key(CHAR, " "))
         pick40 = line_text(app40_pick._info_line(40))
-        self.assertEqual(pick40.strip(), "NORMAL · SPC · Esc cancel · +4")
+        self.assertEqual(pick40.strip(), "NORMAL · SPC · Esc cancel · +7")
 
         # 60x20 shows `s sessions`, `Esc cancel`, and accurate `+N in Vim help`
         app60, _client, _clock = vim_app(cols=60, rows=20)
         app60._on_input(ESC)
         app60._on_input(Key(CHAR, " "))
         line60 = line_text(app60._info_line(60))
-        self.assertIn("s sessions · Esc cancel · +4 in Vim help", line60)
+        self.assertIn("s sessions · Esc cancel · +7 in Vim help", line60)
         self.assertLessEqual(len(line60), 60)
 
         # Safety cues still win over Space inline hints at 40x15
@@ -1541,6 +1565,24 @@ class LeaderHintTests(unittest.TestCase):
             armed = line_text(app._info_line(cols))
             self.assertIn("Esc cancel", armed)
             self.assertLessEqual(len(armed), cols)
+
+    def test_space_w_opens_watches_tab_without_gateway_calls(self) -> None:
+        from omh.tui.bot_board import BotBoard
+
+        app, client, _clock = vim_app(cols=80, rows=24)
+        client.calls.clear()
+        app._on_input(ESC)
+        app._on_input(Key(CHAR, " "))
+        self.assertTrue(app._leader_armed())
+        app._on_input(Key(CHAR, "w"))
+        self.assertFalse(app._leader_armed())
+        self.assertIsInstance(app.pager, BotBoard)
+        assert isinstance(app.pager, BotBoard)
+        self.assertEqual(app.pager.view.tab, "watches")
+        self.assertEqual(client.calls, [])
+        app._on_input(Key(CHAR, "q"))
+        self.assertIsNone(app.pager)
+        self.assertEqual(client.calls, [])
 
 
 if __name__ == "__main__":

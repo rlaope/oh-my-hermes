@@ -8,9 +8,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import "./settings.css";
 import type { SlotProps } from "../features";
 import type { Bot, ModelOptions } from "../lib/protocol";
-import { getStore, notifyEnabled, notifyErrorsEnabled, setNotifyEnabled, setNotifyErrorsEnabled, useStore } from "../state/store";
-import { addToList } from "../addbot/bots";
-import { appSounds, setSoundsEnabled, soundsEnabled } from "../lib/sounds";
+import { getStore, notifyEnabled, notifyErrorsEnabled, selectUnlisted, setNotifyEnabled, setNotifyErrorsEnabled, useStore } from "../state/store";
+import { addAllToList, addToList } from "../addbot/bots";
+import { listable } from "../addbot/list";
+import { openExternal } from "../lib/openExternal";
+import { appSounds, setSoundsEnabled, setSoundsVolume, soundsEnabled, soundsVolume } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import { Avatar, GridIcon, ModelIcon, SourceIcon } from "../ui";
 import { Seg } from "../chat/model/Seg";
@@ -26,6 +28,8 @@ import { gateShell } from "../app/BridgeGate";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
 import { cpuWarn, setCpuWarn } from "../lib/cpu";
+import { setHoverCards, useHoverCards } from "../sidebar/hoverCards";
+import { getAutostart, setAutostart } from "../lib/autostart";
 import { Toggle } from "../pages/kit";
 import { awakeEnabled, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
 import { AgentsPage } from "./agents/AgentsPage";
@@ -40,7 +44,9 @@ import { useShells } from "../sessions/newMenu";
 import { SHORTCUTS } from "./shortcuts";
 import { updates, useUpdates } from "../sidebar/updateApp";
 import { updateHost } from "../sidebar/updater";
-import { busy } from "../sidebar/updateFlow";
+import { busy, releaseUrl } from "../sidebar/updateFlow";
+import { checkComponent, setBackground, useComponentUpdates, type ComponentId, type ComponentRow } from "../sidebar/componentUpdates";
+import { ComponentDetails, ComponentLinks, lastCheck } from "../sidebar/ComponentDetails";
 import { searchSettings, settingsEntries, type SearchEntry } from "./search";
 import { closeReport, openReport, ReportDialog, useReportOpen } from "./ReportDialog";
 import { onTrace, setTrace, traceLines, traceState } from "../sessions/inputTrace";
@@ -453,6 +459,7 @@ function BotsPage() {
   const bots = needle ? s.bots.filter((b) => matchesSearch(needle, b.display_name, b.name, b.description, b.model)) : s.bots;
   const online = s.bots.filter((b) => b.status === "online").length;
   const working = s.bots.filter((b) => b.running || !!s.chats[b.name]?.turn).length;
+  const unlisted = listable(selectUnlisted(s));
   return (
     <div className="st-page st-wide">
       <div className="bots-h">
@@ -463,18 +470,30 @@ function BotsPage() {
             {working > 0 && t("set.botsWorking", { n: working })}
           </span>
         </div>
-        <button type="button" className="st-btn bots-new" data-testid="bots-new" onClick={() => window.dispatchEvent(new Event("omher:new-bot"))}>
-          {t("set.newBot")}
-        </button>
-        <input
-          type="search"
-          className="bots-q"
-          placeholder={t("set.findBot")}
-          aria-label={t("set.findBot")}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          data-testid="bots-search"
-        />
+        <div className="bots-acts">
+          {unlisted.length > 0 && (
+            <button
+              type="button"
+              className="st-btn bots-addall"
+              data-testid="bots-add-all"
+              onClick={() => void addAllToList(getStore(), unlisted.map((b) => b.name), { open: false })}
+            >
+              {t("set.addAllBots", { n: unlisted.length })}
+            </button>
+          )}
+          <button type="button" className="st-btn bots-new" data-testid="bots-new" onClick={() => window.dispatchEvent(new Event("omher:new-bot"))}>
+            {t("set.newBot")}
+          </button>
+          <input
+            type="search"
+            className="bots-q"
+            placeholder={t("set.findBot")}
+            aria-label={t("set.findBot")}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            data-testid="bots-search"
+          />
+        </div>
       </div>
       <div className="bots-grid" data-testid="bots-grid">
         {bots.map((b) => (
@@ -594,8 +613,41 @@ function NotifyErrorsSeg() {
 
 function SoundsSeg() {
   const [on, setOn] = useState(soundsEnabled());
+  const [vol, setVol] = useState(soundsVolume());
+  // the slider saves as it moves (React's onChange is the input event); the preview plays when it is let go: the
+  // native change event, which a range fires on release (and per key step), not while dragging
+  const range = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const el = range.current;
+    if (!el) return;
+    const preview = () => void appSounds().preview();
+    el.addEventListener("change", preview);
+    return () => el.removeEventListener("change", preview);
+  }, []);
   return (
     <span className="st-pair">
+      <input
+        ref={range}
+        type="range"
+        className="st-range"
+        min={0}
+        max={100}
+        step={5}
+        value={vol}
+        disabled={!on}
+        aria-label={t("sounds.volume")}
+        aria-valuetext={`${vol}%`}
+        title={`${t("sounds.volume")} ${vol}%`}
+        onChange={(e) => {
+          const v = Number(e.currentTarget.value);
+          setVol(v);
+          setSoundsVolume(v);
+        }}
+        data-testid="sounds-volume"
+      />
+      <span className="st-range-n" aria-hidden="true" data-testid="sounds-volume-n">
+        {vol}%
+      </span>
       <button type="button" className="st-btn" disabled={!on} onClick={() => appSounds().preview()} data-testid="sounds-play">
         {t("sounds.play")}
       </button>
@@ -651,6 +703,12 @@ function CpuWarnToggle() {
   );
 }
 
+/** Settings › General › Sidebar: the sidebar's details cards open on hover (default) or only on a click. */
+function HoverCardsToggle() {
+  const on = useHoverCards();
+  return <Toggle on={on} label={t("set.hoverCards")} onChange={setHoverCards} testId="set-hover-cards" />;
+}
+
 function TasksBarToggle() {
   const tk = useTasks();
   return <Toggle on={tk.bar} label={t("tasks.barSetting")} onChange={setBar} testId="set-tasks-bar" />;
@@ -691,9 +749,71 @@ function AwakeToggle() {
   );
 }
 
+function AutostartToggle() {
+  const [on, setOn] = useState(false);
+  const [supported, setSupported] = useState(true);
+  const [busy, setBusy] = useState(true);
+  const [err, setErr] = useState("");
+  const liveRef = useRef(true);
+  const reqSeqRef = useRef(0);
+  useEffect(() => {
+    liveRef.current = true;
+    const seq = ++reqSeqRef.current;
+    void getAutostart()
+      .then((st) => {
+        if (!liveRef.current || reqSeqRef.current !== seq) return;
+        setOn(st.enabled);
+        setSupported(st.supported);
+      })
+      .catch((e) => {
+        if (!liveRef.current || reqSeqRef.current !== seq) return;
+        setSupported(false);
+        setErr(String((e as { message?: string })?.message ?? e));
+      })
+      .finally(() => {
+        if (liveRef.current && reqSeqRef.current === seq) setBusy(false);
+      });
+    return () => {
+      liveRef.current = false;
+    };
+  }, []);
+  return (
+    <div className="st-v">
+      <Toggle
+        on={on}
+        disabled={!supported || busy}
+        label={t("autostart.title")}
+        onChange={(v) => {
+          if (busy || !supported) return;
+          const seq = ++reqSeqRef.current;
+          setBusy(true);
+          setErr("");
+          void setAutostart(v)
+            .then((st) => {
+              if (!liveRef.current || reqSeqRef.current !== seq) return;
+              setOn(st.enabled);
+              setSupported(st.supported);
+            })
+            .catch((e) => {
+              if (!liveRef.current || reqSeqRef.current !== seq) return;
+              setErr(String((e as { message?: string })?.message ?? e));
+            })
+            .finally(() => {
+              if (liveRef.current && reqSeqRef.current === seq) setBusy(false);
+            });
+        }}
+        testId="set-autostart"
+      />
+      {err && <span className="st-err" role="alert">{err}</span>}
+    </div>
+  );
+}
+
 function GeneralPage() {
   const s = useStore();
   const h = s.hello;
+  const remote = useServerMode().mode === "remote";
+  const local = useComponentUpdates("settings");
   return (
     <div className="st-page">
       <div className="st-gh st-gh0">{t("set.appearance")}</div>
@@ -733,9 +853,15 @@ function GeneralPage() {
         <Row title={t("tasks.barSetting")} hint={t("tasks.barSettingHint")}>
           <TasksBarToggle />
         </Row>
+        <Row title={t("set.hoverCards")} hint={t("set.hoverCardsHint")}>
+          <HoverCardsToggle />
+        </Row>
       </div>
       <div className="st-gh">{t("set.system")}</div>
       <div className="st-grp" data-testid="set-system">
+        <Row title={t("autostart.title")} hint={t("autostart.hint")}>
+          <AutostartToggle />
+        </Row>
         <Row title={t("win.close")} hint={t(isMacPlatform() ? "win.closeHint" : "win.closeHintOther")}>
           <CloseSeg />
         </Row>
@@ -753,10 +879,16 @@ function GeneralPage() {
           </Row>
         ))}
       </div>
-      <div className="st-gh">omher</div>
+      <div className="st-gh">{t("upd.row")}</div>
       <div className="st-grp">
         <UpdatesRow />
+        {!remote && <ComponentUpdateRow id="omh" title={t("upd.omh")} row={local.omh} />}
+        {!remote && <ComponentUpdateRow id="hermes" title={t("upd.hermes")} row={local.hermes} />}
+      </div>
+      <div className="st-gh">omher</div>
+      <div className="st-grp">
         <ReportRow />
+        <FeedbackRow />
         <TraceRow />
       </div>
       <div className="st-gh">Hermes</div>
@@ -764,9 +896,11 @@ function GeneralPage() {
         <Row title={t("set.hermesHome")}>
           <Value mono>{h?.hermes.home ?? "—"}</Value>
         </Row>
-        <Row title={t("set.hermesVersion")}>
-          <Value>{h?.hermes.version ?? "—"}</Value>
-        </Row>
+        {remote && (
+          <Row title={t("set.hermesVersion")}>
+            <Value>{h?.hermes.version ?? "—"}</Value>
+          </Row>
+        )}
         <Row title={t("set.connection")} hint={h?.bridge === "mock" ? t("set.testBridge") : undefined}>
           <Value>
             <i className={`st-dot ${s.conn === "open" ? "online" : "offline"}`} aria-hidden="true" />
@@ -794,7 +928,7 @@ function UpdatesRow() {
         : n.k === "checkFailed"
           ? t("upd.checkFailed", { error: n.error })
           : m.k === "found"
-            ? t("upd.rowFound", { version: m.update.version })
+            ? u.stale ? "" : t("upd.rowFound", { version: m.update.version })
             : m.k === "downloading"
               ? m.total
                 ? t("upd.downloadingPct", { n: Math.min(100, Math.floor((m.done / m.total) * 100)) })
@@ -812,19 +946,65 @@ function UpdatesRow() {
                         : "";
   // while an update is on its way (downloading, ready, restarting, installed) a check could change nothing
   const held = busy(m);
+  const version = m.k === "none" ? u.lastAvailable : m.update.version;
+  const notes = version ?? u.current;
   return (
-    <Row title={t("upd.row")} hint={t("upd.rowHint", { version: u.current ?? "—" })}>
-      <div className="st-upd">
+    <div className="st-row st-component" data-testid="set-update-omher">
+      <div className="st-k">
+        <b>omher</b>
+        <span>{t("upd.rowHint", { version: u.current ?? "—" })}</span>
+        {version && (m.k === "none" || u.stale) && (
+          <span>{t(u.stale ? "upd.previous" : "upd.available", { version })}</span>
+        )}
         {line && (
-          <span className={`st-upd-note${n.k === "checkFailed" || m.k === "failed" ? " err" : ""}`} data-testid="set-update-note" aria-live="polite">
+          <span className={n.k === "checkFailed" || m.k === "failed" ? "upd-component-error" : undefined} data-testid="set-update-note" aria-live="polite">
             {line}
           </span>
         )}
+        {u.stale && <span>{t("upd.stale")}</span>}
+        {!line && !version && u.checkedAt !== null && !u.stale && <span>{t("upd.current")}</span>}
+        <span>{lastCheck(u.checkedAt)}</span>
+      </div>
+      <div className="st-component-actions">
         <button type="button" className="st-btn" data-testid="set-update-check" disabled={n.k === "checking" || held || !updateHost()} onClick={() => void ctl.checkNow()}>
           {t("upd.checkNow")}
         </button>
+        {notes && (
+          <button type="button" className="upd-link" onClick={() => void openExternal(releaseUrl(notes))}>
+            {t("upd.notes")}
+          </button>
+        )}
       </div>
-    </Row>
+    </div>
+  );
+}
+
+function ComponentUpdateRow({ id, title, row }: { id: ComponentId; title: string; row: ComponentRow }) {
+  const disabled = row.status === "disabled";
+  return (
+    <div className="st-row st-component" data-testid={`set-update-${id}`}>
+      <div className="st-k">
+        <b>{title}</b>
+        <ComponentDetails id={id} row={row} />
+        <span>{lastCheck(row.checkedAt)}</span>
+        <div className="st-component-background">
+          <Toggle
+            on={row.background}
+            disabled={disabled && !row.background}
+            onChange={(on) => setBackground(id, on)}
+            label={t("upd.backgroundFor", { name: title })}
+            testId={`set-update-background-${id}`}
+          />
+          {t("upd.background")}
+        </div>
+      </div>
+      <div className="st-component-actions">
+        <button type="button" className="st-btn" data-testid={`set-update-check-${id}`} disabled={disabled || row.checking} onClick={() => void checkComponent(id)}>
+          {t(row.checking ? "upd.checking" : "upd.checkNow")}
+        </button>
+        <ComponentLinks id={id} row={row} />
+      </div>
+    </div>
   );
 }
 
@@ -839,6 +1019,19 @@ function ReportRow() {
         {t("report.open")}
       </button>
       {open && <ReportDialog onClose={closeReport} />}
+    </Row>
+  );
+}
+
+const FEEDBACK_URL = "https://github.com/rlaope/oh-my-hermes/issues";
+
+/** Settings › General: direct link to GitHub Issues for feature suggestions and feedback. */
+function FeedbackRow() {
+  return (
+    <Row title={t("feedback.row")} hint={t("feedback.rowHint")}>
+      <button type="button" className="st-btn" data-testid="feedback-open" onClick={() => void openExternal(FEEDBACK_URL)}>
+        {t("feedback.open")}
+      </button>
     </Row>
   );
 }

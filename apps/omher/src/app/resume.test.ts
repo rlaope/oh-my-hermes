@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { buildResume, continuesItself, forBots, parseResume, RESUME_VERSION, type ResumeInput, type ResumeSnap } from "./resume";
-import { allDrafts, clearDrafts, getDraft, loadDrafts, setDraft } from "./drafts";
+import { allDrafts, cancelRoomDraftRestore, clearDrafts, getDraft, loadDrafts, roomDraftKey, setDraft } from "./drafts";
 import { createSessions } from "../sessions/sessions";
 import { MockHost } from "../sessions/host";
 import { createStore, type BridgeLike } from "../state/store";
@@ -53,6 +53,17 @@ describe("resume snapshot", () => {
     expect(back.sessions.map((s) => [s.id, s.agentSession])).toEqual(many.map((s) => [s.id, s.agentSession]));
     expect(back.sessions.filter((s) => s.messages).length).toBe(20);
     expect(back.session).toBe("s25");
+  });
+
+  it("keeps the open thread of the bot's chat, and none for a session, Settings or a bot that is gone", () => {
+    const snap = buildResume({ ...input(), thread: "th-1" }, T);
+    expect(parseResume(JSON.stringify(snap))!.thread).toBe("th-1");
+    expect(buildResume({ ...input({ view: "settings" }), thread: "th-1" }, T).thread).toBeNull();
+    expect(buildResume({ ...input({ view: "session", session: "s2" }), thread: "th-1" }, T).thread).toBeNull();
+    expect(forBots(snap, ["friren"]).thread).toBeNull();
+    // a snapshot from before the field: no thread
+    const { thread: _t, ...old } = snap;
+    expect(parseResume(JSON.stringify(old))!.thread).toBeNull();
   });
 
   it("an open session is the view; Settings is not (a restart opens the chat behind it)", () => {
@@ -148,6 +159,18 @@ describe("resume snapshot", () => {
     expect(pruned.drafts).toEqual({ "fold:friren:t-2": "other thread draft" });
   });
 
+  it("keeps a room separate from a remote bot on a computer named Room", () => {
+    const room = roomDraftKey("room-a");
+    const other = roomDraftKey("room-b");
+    const peer = "room:room-a";
+    expect(room).not.toBe(peer);
+    const drafts = { kami: "main", [peer]: "remote", [room]: "unsent A", [other]: "unsent B" };
+    const snap = parseResume(JSON.stringify(buildResume(input({ bots: ["kami", peer], drafts }), T)))!;
+    expect(snap.drafts).toEqual(drafts);
+    expect(forBots(snap, ["friren"]).drafts).toEqual({ [room]: "unsent A", [other]: "unsent B" });
+    expect(buildResume(input({ drafts }), T).drafts).toEqual({ kami: "main", [room]: "unsent A", [other]: "unsent B" });
+  });
+
   it("Claude Code, Codex and OmO continue by themselves; the others wait for Resume", () => {
     expect(continuesItself({ agent: "claude", view: "chat", agentSession: "u" })).toBe(true);
     expect(continuesItself({ agent: "codex", view: "chat", agentSession: "t" })).toBe(true);
@@ -160,6 +183,109 @@ describe("resume snapshot", () => {
 
 describe("drafts", () => {
   afterEach(clearDrafts);
+  it("keeps long text intact while editing, and bounds the saved copy", () => {
+    const key = roomDraftKey("r1");
+    const text = "a".repeat(20_001);
+    setDraft(key, text);
+    expect(getDraft(key)).toHaveLength(text.length);
+    expect(buildResume(input({ drafts: allDrafts() }), T).drafts[key]).toHaveLength(20_000);
+  });
+
+  it("clears only the sent draft and puts a rejected message back in its original room", async () => {
+    const first = roomDraftKey("a");
+    const second = roomDraftKey("b");
+    const store = createStore({
+      ...quietBridge(),
+      request: (async (_op: string, params: { room_id: string }) => ({
+        accepted: params.room_id !== "a", driver_started: false,
+      })) as BridgeLike["request"],
+    });
+    try {
+      setDraft(first, "  original\n");
+      const sending = store.actions.roomsSend("kami", "a", "original");
+      expect(getDraft(first)).toBe("");
+      setDraft(second, "in the other room");
+      await sending;
+      expect(getDraft(first)).toBe("  original\n");
+      expect(getDraft(second)).toBe("in the other room");
+      await store.actions.roomsSend("kami", "b", "in the other room");
+      expect(allDrafts()).toEqual({ [first]: "  original\n" });
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it("a file pick supersedes text and reply recovery only in the edited room", async () => {
+    const restored: string[] = [];
+    const store = createStore({
+      ...quietBridge(),
+      request: (async () => ({ accepted: false, driver_started: false })) as BridgeLike["request"],
+    });
+    try {
+      const send = (room: string, text: string) => store.actions.roomsSend("kami", room, text, {
+        onRestore: () => restored.push(room),
+      });
+      const first = send("a", "first message");
+      const untouched = send("b", "reply");
+      const fileOnly = send("c", "");
+      const retyped = send("d", "same text");
+      cancelRoomDraftRestore("a");
+      cancelRoomDraftRestore("c");
+      setDraft(roomDraftKey("d"), "same text");
+      await Promise.all([first, untouched, fileOnly, retyped]);
+      expect(allDrafts()).toEqual({ [roomDraftKey("b")]: "reply", [roomDraftKey("d")]: "same text" });
+      expect(restored).toEqual(["b"]);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it("a late failure cannot undo newer typing, an explicit clear or a successful disband", async () => {
+    const key = roomDraftKey("a");
+    let fail!: () => void;
+    let disbanded = false;
+    const store = createStore({
+      ...quietBridge(),
+      request: ((op: string) => op === "rooms.send"
+        ? new Promise((_, reject) => { fail = () => reject(new Error("offline")); })
+        : Promise.resolve({ disbanded })) as BridgeLike["request"],
+    });
+    try {
+      setDraft(key, "old");
+      const pending = store.actions.roomsSend("kami", "a", "old");
+      setDraft(key, "new");
+      fail();
+      await expect(pending).rejects.toThrow("offline");
+      expect(getDraft(key)).toBe("new");
+      const clearing = store.actions.roomsSend("kami", "a", "new");
+      setDraft(key, "later");
+      setDraft(key, "");
+      fail();
+      await expect(clearing).rejects.toThrow("offline");
+      expect(getDraft(key)).toBe("");
+      setDraft(key, "kept");
+      await store.actions.roomsDisband("kami", "a");
+      expect(getDraft(key)).toBe("kept");
+      const leaving = store.actions.roomsSend("kami", "a", "kept");
+      disbanded = true;
+      await store.actions.roomsDisband("kami", "a");
+      fail();
+      await expect(leaving).rejects.toThrow("offline");
+      expect(getDraft(key)).toBe("");
+      setDraft(roomDraftKey("b"), "other room");
+      setDraft("room:a", "peer chat");
+      setDraft(key, "discarded on disband");
+      await store.actions.roomsDisband("kami", "a");
+      expect(allDrafts()).toEqual({ [roomDraftKey("b")]: "other room", "room:a": "peer chat" });
+      const first = store.actions.roomsSend("kami", "c", "first message");
+      fail();
+      await expect(first).rejects.toThrow("offline");
+      expect(getDraft(roomDraftKey("c"))).toBe("first message");
+    } finally {
+      store.dispose();
+    }
+  });
+
   it("keeps unsent text per chat; a saved draft never overwrites one typed since", () => {
     setDraft("kami", "typing");
     setDraft("friren", "x");

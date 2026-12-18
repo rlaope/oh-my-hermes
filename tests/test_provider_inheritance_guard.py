@@ -364,3 +364,174 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PLAN_LOGIN = {"google-ai-ultra": [{"access_token": "x", "source": "manual:loopback_pkce"}]}
+
+
+class GeminiRouteTieTests(unittest.TestCase):
+    """The Google AI Ultra plan and a Gemini API key both serve the plan models.
+
+    Owner decision, 2026-12-10: no hard-coded priority between the two
+    routes. The operator picks one (`gemini_route` in providers.json); when
+    both are linked and nothing is picked, the plan serves and the route
+    result says so. A tie must never error or write a route with no provider.
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.home = Path(self._tmp.name)
+        self.omh_home = self.home / ".omh"
+
+    def _home(self, session: str, *, plan: bool, key: bool, gemini_route: str = "", anthropic: bool = True) -> None:
+        (self.home / "config.yaml").write_text(f"model:\n  provider: {session}\n", encoding="utf-8")
+        auth: dict = {"version": 1, "providers": {"anthropic": {"access_token": "t"}} if anthropic else {}}
+        if plan:
+            auth["credential_pool"] = PLAN_LOGIN
+        (self.home / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
+        if key:
+            (self.home / ".env").write_text("GEMINI_API_KEY=abc\n", encoding="utf-8")
+        if gemini_route:
+            from omh.commands.provider_entitlements import record_gemini_route
+
+            self.assertEqual(record_gemini_route(self.omh_home, gemini_route)["status"], "recorded")
+
+    def _set(self, **args) -> dict:
+        return json.loads(
+            omh_delegate_route_handler(
+                {"hermes_home": str(self.home), "omh_home": str(self.omh_home), "action": "set", **args}
+            )
+        )
+
+    def test_plan_only_pins_the_plan(self) -> None:
+        self._home("anthropic", plan=True, key=False)
+        result = self._set(model="gemini-4-carbon")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["provider_pinned"]["pinned_provider"], "google-ai-ultra")
+        self.assertNotIn("gemini_route_notice", result)
+
+    def test_key_only_pins_the_key(self) -> None:
+        self._home("anthropic", plan=False, key=True)
+        result = self._set(model="gemini-4-carbon")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["provider_pinned"]["pinned_provider"], "gemini")
+        self.assertNotIn("gemini_route_notice", result)
+
+    def test_both_linked_and_unset_pins_the_plan_and_says_so(self) -> None:
+        # The categories the review found erroring: each must route with a
+        # provider, never refuse on the tie.
+        self._home("anthropic", plan=True, key=True)
+        for category in ("deep", "artistry", "unspecified-high", "unspecified-low", "quick", "simple-work", "x-search"):
+            with self.subTest(category=category):
+                result = self._set(category=category)
+                self.assertEqual(result["status"], "routed", result)
+                self.assertEqual(result["applied"].get("provider"), "google-ai-ultra", result)
+                self.assertIn("Both Google routes are linked", result["gemini_route_notice"])
+                self.assertIn("gemini-route", result["gemini_route_notice"])
+        route = read_delegation_route(self.home)
+        self.assertEqual(route.get("provider"), "google-ai-ultra")
+
+    def test_both_linked_and_the_key_picked_pins_the_key(self) -> None:
+        self._home("anthropic", plan=True, key=True, gemini_route="api_key")
+        result = self._set(category="deep")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"].get("provider"), "gemini")
+        self.assertNotIn("gemini_route_notice", result)
+
+    def test_both_linked_and_the_plan_picked_pins_the_plan_without_a_notice(self) -> None:
+        self._home("anthropic", plan=True, key=True, gemini_route="plan")
+        result = self._set(category="deep")
+        self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
+        self.assertNotIn("gemini_route_notice", result)
+
+    def test_the_key_picked_with_no_key_linked_still_pins_the_plan_and_says_so(self) -> None:
+        self._home("anthropic", plan=True, key=False, gemini_route="api_key")
+        result = self._set(category="deep")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
+        self.assertIn("no Gemini API key is linked", result["gemini_route_notice"])
+
+    def test_the_plan_picked_says_nothing_when_only_the_key_serves_the_model(self) -> None:
+        # Both linked, plan chosen: Gemini 4 Argon is not on the plan, so the
+        # key serves google-search's head. The plan is linked; no notice.
+        self._home("anthropic", plan=True, key=True, gemini_route="plan", anthropic=False)
+        result = self._set(category="google-search")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"]["alias"], "gemini-4-argon")
+        self.assertEqual(result["applied"]["provider"], "gemini")
+        self.assertNotIn("gemini_route_notice", result)
+
+    def test_an_excluded_key_has_its_own_notice(self) -> None:
+        self._home("anthropic", plan=True, key=True)
+        from omh.commands.provider_entitlements import record_gemini_route
+
+        path = self.omh_home / "routing" / "providers.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({
+                "schema_version": "provider_entitlements/v1",
+                "providers": {},
+                "subscription_clis": [],
+                "excluded_providers": ["gemini"],
+            }),
+            encoding="utf-8",
+        )
+        record_gemini_route(self.omh_home, "api_key")
+        result = self._set(category="deep")
+        self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
+        self.assertIn("the Gemini API key is excluded", result["gemini_route_notice"])
+
+    def test_a_legacy_pool_row_beside_the_plan_does_not_tie(self) -> None:
+        self._home("anthropic", plan=True, key=True)
+        auth = json.loads((self.home / "auth.json").read_text(encoding="utf-8"))
+        auth["credential_pool"]["solstice"] = [{"access_token": "y", "source": "manual:loopback_pkce"}]
+        (self.home / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
+        result = self._set(category="deep")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"].get("provider"), "google-ai-ultra")
+
+    def test_a_google_session_inherits(self) -> None:
+        for session in ("gemini", "google-ai-ultra"):
+            with self.subTest(session=session):
+                self._home(session, plan=True, key=True)
+                result = self._set(category="deep")
+                self.assertEqual(result["status"], "routed", result)
+                self.assertNotIn("provider", result["applied"])
+                self.assertNotIn("provider_pinned", result)
+
+    def test_a_plan_session_with_an_argon_head_pins_the_key(self) -> None:
+        # Gemini 4 Argon is not on the plan: the plan session cannot serve
+        # google-search's head, and the key can.
+        self._home("google-ai-ultra", plan=True, key=True)
+        result = self._set(category="google-search")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"]["alias"], "gemini-4-argon")
+        self.assertEqual(result["applied"]["provider"], "gemini")
+
+    def test_a_plan_session_with_an_argon_head_and_no_key_skips_it(self) -> None:
+        # With no Gemini API key nothing linked serves Argon, so it sorts
+        # behind the entries a linked provider serves: Opus on the Anthropic
+        # login, pinned because the plan session cannot serve it either.
+        self._home("google-ai-ultra", plan=True, key=False)
+        result = self._set(category="google-search")
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(result["applied"]["alias"], "claude-opus-5-5")
+        self.assertEqual(result["applied"]["provider"], "anthropic")
+        self.assertEqual([entry["alias"] for entry in result["fallback_candidates"]][:1], ["gemini-4-argon"])
+
+    def test_a_plan_session_with_an_argon_head_and_only_the_plan_refuses(self) -> None:
+        self._home("google-ai-ultra", plan=True, key=False, anthropic=False)
+        result = self._set(category="google-search")
+        self.assertEqual(result["status"], "error", result)
+        self.assertEqual(result["inherited_provider"], "google-ai-ultra")
+        self.assertIn("does not serve it", result["error"])
+        self.assertNotIn("delegation:", (self.home / "config.yaml").read_text(encoding="utf-8"))
+
+    def test_the_legacy_alias_session_is_the_plan_not_a_gateway(self) -> None:
+        # `model.provider: solstice` is the plugin's legacy alias for the
+        # plan; it must not read as a gateway that serves Argon.
+        self._home("solstice", plan=True, key=False, anthropic=False)
+        result = self._set(category="google-search")
+        self.assertEqual(result["status"], "error", result)
+        self.assertEqual(result["inherited_provider"], "solstice")

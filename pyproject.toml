@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oh-my-hermes"
-version = "5.0.4"
+version = "5.0.7"
 description = "Install a Hermes-native skill workflow pack."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -109,6 +109,7 @@ packages = [
 # `git archive` (and so every GitHub archive) writes the commit into this
 # file through `.gitattributes` export-subst; `omh --version` reads it.
 "omh" = ["_archive_commit.txt", "assets/omh-memory-book.svg", "assets/omh-memory-book.png"]
+"omh.install" = ["desktop/omh-celestials/plugin.js"]
 "omh.workflows.repro_audit" = ["data/contract.json"]
 # Closed optional companion data, not packages/imported production modules.
 "omh.skills" = [
@@ -143,6 +144,7 @@ packages = [
   "show_reel_craft/*.md",
   "channel_watch_toolkit/README.md", "channel_watch_toolkit/scripts/channel_watch.py",
   "channel_watch_toolkit/examples/watch.json",
+  "verification_gate_toolkit/README.md", "verification_gate_toolkit/scripts/witness.py",
   "pr_watch_toolkit/README.md", "pr_watch_toolkit/scripts/pr_watch.py",
   "pr_watch_toolkit/scripts/pr_event_guard.py", "pr_watch_toolkit/scripts/verify_landed.py",
   "pr_watch_toolkit/examples/pr-watch.json",
@@ -153,6 +155,8 @@ packages = [
   "data_share_review_toolkit/README.md", "data_share_review_toolkit/scripts/residual_scan.py",
   "commit_pr_authoring_toolkit/README.md", "commit_pr_authoring_toolkit/scripts/merge_danger_scan.py",
   "inference_serving_toolkit/README.md", "inference_serving_toolkit/scripts/vram_kv_calc.py",
+  "heretic_toolkit/README.md", "heretic_toolkit/scripts/marker_rate.py",
+  "heretic_toolkit/scripts/pareto_pick.py",
 ]
 "omh.skins" = ["*.yaml"]
 "omh.tui" = ["frontend/dist/*.js", "frontend/dist/package.json"]
@@ -168,7 +172,7 @@ dev = [
     "pytest==9.2.0",
 ]
 lint = [
-    "ruff==0.17.6",
+    "ruff==0.17.7",
 ]
 
 # Initial static-analysis baseline (issue #638). Scoped to Pyflakes (F) —

@@ -168,6 +168,8 @@ export interface SessionHost extends HistoryHost {
   customConfirm(entry: CustomEntry): Promise<void>;
   /** The remove confirm: agent `id` leaves the file. */
   customRemove(id: string): Promise<void>;
+  /** The ACP registry browser (rule 94): whether each bare program name is on the search path now. Runs nothing. */
+  customFound(programs: string[]): Promise<boolean[]>;
   /** Free space on the home folder's volume (src/lib/disk.ts): Settings' warn value in GB (0 = off), answered with
    *  the level and the last reading. */
   diskWatch(warnGb: number): Promise<DiskState>;
@@ -393,6 +395,10 @@ export class TauriHost implements SessionHost {
   async customRemove(id: string) {
     const { invoke } = await this.core();
     await invoke("custom_agent_remove", { id });
+  }
+  async customFound(programs: string[]) {
+    const { invoke } = await this.core();
+    return invoke<boolean[]>("custom_agents_found", { programs });
   }
   async diskWatch(warnGb: number) {
     const { invoke } = await this.core();
@@ -800,6 +806,9 @@ export class MockHost implements SessionHost {
     const file = this.g.__omherCustomFile ?? [];
     if (file.some((v) => (v as { id?: unknown })?.id === entry.id)) throw new Error("why:dup");
     this.g.__omherCustomFile = [...file, { ...entry }];
+  }
+  async customFound(programs: string[]) {
+    return programs.map((p) => /^[A-Za-z0-9._-]{1,64}$/.test(p) && !!this.findProgram(p));
   }
   async customRemove(id: string) {
     this.log({ op: "custom.remove", agent: id });

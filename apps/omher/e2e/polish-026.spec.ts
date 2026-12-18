@@ -9,6 +9,7 @@
 // 7. a session's / menu: skills told apart at a glance, descriptions as wide as the chat column, names plain text.
 // Shots: OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -196,6 +197,7 @@ test("5. a bot's header keeps the model name whole from 900px up, panel open and
         if ((await btn.getAttribute("aria-pressed")) !== String(open)) await page.keyboard.press("ControlOrMeta+Period");
         await expect(btn).toHaveAttribute("aria-pressed", String(open));
         // the widest panel is Plans (the case that cut the name): open on that tab
+        if (open) await dockPanel(page);
         if (open && (await page.getByTestId("panel-tab-runs").getAttribute("aria-selected")) !== "true") await page.getByTestId("panel-tab-runs").click();
         await settledHeader(page);
         const where = `${lang} ${width}px panel ${open ? "open" : "closed"}`;
@@ -203,7 +205,7 @@ test("5. a bot's header keeps the model name whole from 900px up, panel open and
           const q = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
           const label = q("model-label")!;
           const places = q("places");
-          const ids = ["who", "places", "model-pill", "panel-button"];
+          const ids = ["who", "places", "panel-button"];
           const rects = ids.map((id) => q(id)?.getBoundingClientRect().toJSON() ?? null);
           return { cw: label.clientWidth, sw: label.scrollWidth, placesLabel: !!places && getComputedStyle(places.querySelector('[data-testid="places-label"]')!).display !== "none", rects };
         });

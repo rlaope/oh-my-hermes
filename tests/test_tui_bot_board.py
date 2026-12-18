@@ -1753,6 +1753,22 @@ class BoardKeysTests(FixtureRoot):
         board.frame(100, 24, DEFAULT_THEME)
         self.assertEqual(lines_text(board.lines), ["mbot · reading…"])
 
+    def test_bot_card_shows_watch_counts_only_when_present_and_hl_navigates(self) -> None:
+        base_profile = read_board(self.environ, BoardView(), NOW).profiles[0]
+        without_watches = "\n".join(lines_text(profile_lines([base_profile], 0, NOW, 120, DEFAULT_THEME)[0]))
+        self.assertNotIn("watches", without_watches)
+        with_watches = replace(base_profile, watch_counts={"total": 3, "needs_action": 1, "healthy_quiet": 2})
+        rendered = "\n".join(lines_text(profile_lines([with_watches], 0, NOW, 120, DEFAULT_THEME)[0]))
+        self.assertIn("watches", rendered)
+        self.assertIn("1 action", rendered)
+        self.assertIn("2 quiet", rendered)
+
+        board, reader = self.board()
+        self.press(board, reader, Key(CHAR, "l"))
+        self.assertTrue(board.view.profile)
+        self.press(board, reader, Key(CHAR, "h"))
+        self.assertEqual(board.view.profile, "")
+
 
 class AppTests(FixtureRoot):
     def app(self):

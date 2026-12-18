@@ -1,6 +1,6 @@
 import "./chat.css";
-import { useEffect, useState } from "react";
-import { selectAsks, useStore } from "../state/store";
+import { useCallback, useEffect, useState } from "react";
+import { selectAsks, useStore, type MessageItem } from "../state/store";
 import { Header } from "./parts/Header";
 import { Timeline } from "./parts/Timeline";
 import { Composer } from "./parts/Composer";
@@ -10,6 +10,9 @@ import { LostTurnBlock } from "./parts/LostTurnBlock";
 import { ComputerLine } from "./computer/ComputerLine";
 import { latestAnswer } from "./computer/needsScreen";
 import { t } from "../i18n";
+import { slots } from "../features";
+import { Pill } from "../ui";
+import { reasoningPill } from "./model/levels";
 import { ThreadChat } from "../threads/ThreadChat";
 import { useServerMode } from "../app/remote";
 
@@ -30,6 +33,13 @@ export function Chat() {
     return () => clearTimeout(h);
   }, [s.botsRead]);
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
+  const chat = bot ? s.chats[bot.name] : undefined;
+  const latest = latestAnswer(chat?.items)?.id;
+  const running = !!chat?.turn;
+  const afterAnswer = useCallback(
+    (it: MessageItem) => bot && latest === it.id && <ComputerLine bot={bot} answer={it} running={running} />,
+    [bot, latest, running],
+  );
   if (!bot) {
     // The bot list is still out (`bots.list`): nothing here for a moment. Every line this pane can show would be
     // wrong for the frames before the list is back: "Hermes has no bot yet" while the bots are on their way,
@@ -52,19 +62,36 @@ export function Chat() {
   }
   // a thread of this bot (sidebar tree): the same parts, fed by the thread's chat
   if (s.ui.thread) return <ThreadChat bot={bot} thread={s.ui.thread} />;
-  const chat = s.chats[bot.name];
   const asking = selectAsks(s).some((a) => a.bot === bot.name);
   // the bridge is away (it reconnects by itself): the composer says so and waits, like a bot that is offline
   const away = s.conn !== "open";
+  const Picker = slots.modelPicker;
+  const fallbackModel = chat?.model || bot.model;
+  const fallbackReasoning = reasoningPill(chat?.reasoning ?? "", chat?.reasoningWire);
+  const modelControl = Picker ? (
+    <Picker bot={bot} chat={chat} />
+  ) : (
+    <Pill as="span" className="model-pill">
+      <span data-testid="model-label" title={fallbackModel}>
+        {fallbackModel}
+      </span>
+      {fallbackReasoning && (
+        <>
+          <span className="sep" />
+          <span className="eff">{fallbackReasoning}</span>
+        </>
+      )}
+    </Pill>
+  );
   return (
     <>
-      <Header bot={bot} chat={chat} />
+      <Header bot={bot} />
       <div className="pane" data-pane={bot.name}>
         <Timeline
           bot={bot}
           speak={bot}
           // the bot's latest answer said it needed this computer's screen: one quiet line under it (rule 52)
-          afterAnswer={(it) => latestAnswer(chat?.items)?.id === it.id && <ComputerLine bot={bot} answer={it} running={!!chat?.turn} />}
+          afterAnswer={afterAnswer}
         />
         {/* Hermes says the bot cannot answer (no AI account): one quiet block above the composer, so a long chat
             that loses its account still shows it without scrolling */}
@@ -82,7 +109,9 @@ export function Chat() {
           offlineText={away ? t("chat.connecting") : undefined}
           skills
           plugins
+          modelControl={modelControl}
           onSend={(text) => void s.send(text)}
+          onVoiceSend={(text, opts) => s.send(text, opts)}
           onSendFiles={remote ? undefined : (text, files) => s.sendWithFiles(text, files)}
           foot={
             remote ? (

@@ -178,7 +178,7 @@ for (const theme of ["dark", "light"]) {
     // the changed count is drawn in the running violet, a colour of its own in each theme; ahead/behind in the line's
     const amber = await shop.getByTestId("term-group-changed").evaluate((e) => getComputedStyle(e).color);
     const line = await shop.getByTestId("term-group-ahead").evaluate((e) => getComputedStyle(e).color);
-    expect(amber).toBe(theme === "dark" ? "rgb(190, 121, 208)" : "rgb(166, 70, 196)");
+    expect(amber).toBe(theme === "dark" ? "rgb(190, 121, 208)" : "rgb(141, 54, 174)");
     expect(line).not.toBe(amber);
     mkdirSync(SHOTS, { recursive: true });
     await page.waitForTimeout(250);

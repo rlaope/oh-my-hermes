@@ -55,6 +55,7 @@ from ..quality.memory_evidence import (
 )
 from ..quality.session_usage import SessionUsageError, build_session_usage, format_session_usage_summary
 from .common import _paths, _print_json, _wants_json
+from .self_check import add_self_check
 
 
 def cmd_quality_evidence_prepare(args: argparse.Namespace) -> int:
@@ -386,9 +387,8 @@ def cmd_quality_evidence_agent_skills(args: argparse.Namespace) -> int:
     """Print the Agent Skills host evidence matrix: five stages per host and scope.
 
     OMH reads each host's scan path and compares it with the pack inventory.
-    It starts no host session and makes no model call; the only host process
-    is the approved ``<cli> --version`` readiness probe. So only ``installed``
-    can be observed. The payload is printed either way; the exit status is
+    Each of --probe-codex and --probe-opencode opts in to a local, isolated repo listing beyond
+    the usual host version checks. The payload is printed either way. See
     ``_agent_skills_evidence_exit_code``. A receipts file that fails
     validation is an error, never an empty matrix.
     """
@@ -399,6 +399,10 @@ def cmd_quality_evidence_agent_skills(args: argparse.Namespace) -> int:
         load_evidence_receipts,
     )
 
+    if args.probe_codex and (args.receipts or args.scope == "user"):
+        raise OmhError("--probe-codex requires a live repo scan")
+    if args.probe_opencode and (args.receipts or args.scope == "user"):
+        raise OmhError("--probe-opencode requires a live repo scan")
     if args.receipts and (args.project_root or args.user_home):
         raise OmhError("--receipts reads no scan path; drop --project-root and --user-home")
     try:
@@ -408,10 +412,17 @@ def cmd_quality_evidence_agent_skills(args: argparse.Namespace) -> int:
                 stored_receipts=load_evidence_receipts(Path(args.receipts).expanduser()),
             )
         else:
+            scope = "repo" if args.probe_codex else args.scope
+            project = Path(args.project_root or ".").expanduser().resolve()
+            home = Path(args.user_home).expanduser().resolve() if args.user_home else None
+            if home is None:
+                home = project if args.probe_codex else Path.home().resolve()
             payload = build_agent_skills_evidence(
-                project_root=Path(args.project_root or ".").expanduser().resolve(),
-                user_home=Path(args.user_home).expanduser().resolve() if args.user_home else Path.home().resolve(),
-                scopes=(args.scope,) if args.scope else SCOPES,
+                probe_codex=args.probe_codex,
+                probe_opencode=args.probe_opencode,
+                project_root=project,
+                user_home=home,
+                scopes=(scope,) if scope else SCOPES,
             )
     except (OSError, RuntimeError, ValueError) as exc:
         raise OmhError(f"Agent Skills host evidence failed: {exc}") from exc
@@ -423,14 +434,18 @@ def cmd_quality_evidence_agent_skills(args: argparse.Namespace) -> int:
 
 
 def _agent_skills_evidence_exit_code(payload: Any) -> int:
-    """0 when every scan path this run had to read was read, whatever it found there.
+    """0 when everything this run set out to observe was observed, whatever it found.
 
-    3 when a scan path could not be read (its row is ``hold`` / ``unreadable``):
-    not 0, because "not installed" read from a path nobody could read is not
+    3 when something this run had to observe could not be observed: a scan
+    path that could not be read (``unread_scan_paths``, ``hold`` /
+    ``unreadable``), or a requested discovery probe that could not complete
+    (``unobserved_probes``, including setup, process and output failures).
+    Not 0, because "not installed" read from a path nobody could read is not
     an observation; not 2, which ``main`` returns for an OmhError (a malformed
     receipts file); not 1, because nothing the command was asked to do failed
     -- it reported what it could see. An absent, partial, modified, or
-    symlinked pack is an observation and exits 0.
+    symlinked pack is an observation and exits 0, and so is a host binary that
+    is not on PATH: that is a fact about this machine, not a failed read.
 
     Generic failure signals -- a refused or interrupted run, or a unit
     carrying a failure kind -- are never success either.
@@ -441,7 +456,7 @@ def _agent_skills_evidence_exit_code(payload: Any) -> int:
     units = summary.get("units")
     if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
         return 1
-    if summary.get("unread_scan_paths"):
+    if summary.get("unread_scan_paths") or summary.get("unobserved_probes"):
         return 3
     return 0
 
@@ -475,13 +490,14 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
     """Register the operator-only quality evidence control-plane commands."""
     quality = sub.add_parser(
         "quality-evidence",
-        help="Prepare or assess source-bound quality evidence (operator/backend; no execution).",
+        help="Prepare or assess quality evidence and run local self-checks (operator/backend).",
         description=(
             "Operator/backend commands for prepared quality evidence. Preparation and assessment "
             "do not run tests, review, CI, merge, or any runtime dispatch."
         ),
     )
     commands = quality.add_subparsers(dest="quality_evidence_command", required=True)
+    add_self_check(commands)
     prepare = commands.add_parser(
         "prepare",
         help="Create a prepared_not_observed package from source and JSON requirements.",
@@ -735,13 +751,27 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
         description=(
             "For every Agent Skills host adapter and scope, read the host's scan path (repo scope under "
             "--project-root, user scope under --user-home) and compare its bytes with the pack inventory "
-            "(agent-skills/.omh-agent-skills-manifest.json). OMH writes nothing and starts no host session; "
-            "the only host process is the approved `<cli> --version` readiness probe, for a host version. "
-            "Discovered, nominated, loaded and executed stay not_observed with each host's probe_unsupported "
-            "reason. Exit 3 when a scan path could not be read. Not execution, review, CI, or merge evidence."
+            "(agent-skills/.omh-agent-skills-manifest.json). By default the only host commands are "
+            "readiness version checks. --probe-codex and --probe-opencode check discovery in an isolated project. "
+            "No host session or model call. Exit 3 for an unreadable scan path or a failed discovery "
+            "probe. Not execution, review, CI, or merge evidence."
         ),
     )
-    agent_skills.add_argument("--scope", choices=("repo", "user"), default=None, help="One scope only (default: both).")
+    agent_skills.add_argument(
+        "--probe-codex", action="store_true",
+        help="List matching repo skill definitions via Codex app-server skills/list in a network-denied temporary project.",
+    )
+    agent_skills.add_argument(
+        "--probe-opencode", action="store_true",
+        help=(
+            "Run `opencode debug skill` on matching repo skill definitions in a temporary project with "
+            "network denied. Requires a working sandbox and a live repo scan."
+        ),
+    )
+    agent_skills.add_argument(
+        "--scope", choices=("repo", "user"), default=None,
+        help="One scope only (default: both, repo only with --probe-codex).",
+    )
     agent_skills.add_argument(
         "--project-root",
         default=None,

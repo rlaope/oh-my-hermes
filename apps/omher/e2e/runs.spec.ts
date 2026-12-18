@@ -4,6 +4,7 @@
 // small arrowhead, in the side panel and at full size when the panel is maximised in place (⌘⇧G). Real (redacted) dag runs, real
 // delegation logs for the models and routes, and a synthetic 40-node run for the layout.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const FAN = "dag:20261102_235818_fcfb1bdd/codex-coexist";
@@ -57,6 +58,7 @@ async function openRuns(page: Page, bot = "kami") {
     await page.getByTestId("places").click();
   }
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+  await dockPanel(page);
   await page.getByTestId("panel-tab-runs").click();
   await expect(page.getByTestId("panel-runs")).toBeVisible();
 }
@@ -152,7 +154,7 @@ test("Plans is the sixth tab; the header holds the model control and the panel b
   const tabs = page.getByRole("tablist", { name: "Panel" }).getByRole("tab");
   expect(await tabs.evaluateAll((els) => els.map((e) => e.getAttribute("title")))).toEqual(["Details", "Terminal", "Schedule", "Worktrees", "Diff", "Plans", "oh-my-her"]);
   await expect(page.getByTestId("panel-tab-runs")).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(2);
+  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(1);
   // what the window has beyond the 248px sidebar and a 480px chat, between 460 and 560
   const width = async () => Math.round((await page.getByTestId("details").boundingBox())?.width ?? 0);
   await expect.poll(width).toBe(552);
@@ -1350,7 +1352,7 @@ test("⌘⇧G and 'Full view' maximise the panel in place; Esc and the button re
   await expect.poll(async () => Math.round((await page.getByTestId("details").boundingBox())!.x)).toBe(Math.round(side));
   await expect(page.getByTestId("details")).toBeVisible();
   await expect(page.locator("[role=dialog]")).toHaveCount(0);
-  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(2);
+  await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(1);
   await expect(full(page).getByTestId("run-node")).toHaveCount(6);
   // the same plain header, and the drawing at the text's own size from the top
   await expect(full(page).getByTestId("run-plan-title")).toHaveText("Codex coexistence (live)");

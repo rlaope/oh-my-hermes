@@ -12,7 +12,7 @@ import { shortTime } from "../app/time";
 import { liveSpan } from "../lib/runs";
 import { useNow, useWakeAt } from "../elsewhere/useNow";
 import { DoneMark, plain } from "../sidebar/BotRow";
-import { doneMark, markEnd } from "../state/workStatus";
+import { doneMark, liveWorkStatus, markEnd } from "../state/workStatus";
 import { t } from "../i18n";
 import { StatusGlyph } from "./StatusGlyph";
 import { threadStatus, type ThreadStatus } from "./status";
@@ -63,7 +63,7 @@ export function threadHasLiveWork(chat: Chat | undefined): boolean {
 
 /** Epoch ms when the thread's current live work started (active turn, else earliest running subagent), or null. */
 export function threadLiveStartedAt(chat: Chat | undefined): number | null {
-  if (chat?.turn) return chat.turn.startedAt;
+  if (chat?.turn) return chat.turn.resumed ? null : chat.turn.startedAt;
   const subs = liveSubagents(chat);
   if (!subs.length) return null;
   let earliest = subs[0]!.startedAt;
@@ -73,13 +73,21 @@ export function threadLiveStartedAt(chat: Chat | undefined): number | null {
   return earliest;
 }
 
-/** A thread's state from what the store holds: its chat (turn, live subagents, last turn, open asks) and the bridge's list row. */
+/** Count of running notify/watch background processes still waiting to wake this thread (rule 100). */
+export function threadWaitingBg(chat: Chat | undefined, row?: ThreadRow): number {
+  if (chat) return Math.max(0, chat.bgWaiting ?? 0);
+  return Math.max(0, row?.bg_waiting ?? 0);
+}
+
+/** A thread's state from what the store holds: its chat (turn, live subagents, waiting background processes, last turn,
+ *  open asks) and the bridge's list row. */
 export function rowStatus(state: AppState, bot: string, row: ThreadRow): ThreadStatus {
   const key = threadKey(bot, row.thread);
   const chat = state.chats[key];
   const asks = selectAsks(state).filter((a) => a.bot === key).length;
   return threadStatus({
     running: chat ? threadHasLiveWork(chat) : row.running,
+    waitingBg: threadWaitingBg(chat, row),
     asks: chat ? asks : row.needs ? 1 : 0,
     lastOutcome: chat?.lastTurn?.outcome ?? null,
   });
@@ -89,6 +97,11 @@ export function rowStatus(state: AppState, bot: string, row: ThreadRow): ThreadS
  *  as harness facts (a CLI's own name, else a Hermes child on its model). Empty when nobody is out. */
 export function threadHarness(chat: Chat | undefined): HarnessFacts[] {
   return liveSubagents(chat).map((sub) => ({ executor: sub.agent ?? null, model: sub.model ?? "hermes" }));
+}
+
+/** Cached rows default to zero messages. Only a successful open can confirm an empty conversation. */
+export function threadEmptyText(chat: Chat | undefined): string {
+  return chat?.loaded && !chat.openError ? t("thread.empty") : "";
 }
 
 /** A thread's second line and the time of its last activity, from what the store holds (no new reads): the question
@@ -105,6 +118,7 @@ export function rowPreview(state: AppState, bot: string, row: ThreadRow, nowMs: 
   const asks = selectAsks(state).filter((a) => a.bot === key);
   // plain text on every kind: an ask names its command in backticks ("Allow `pnpm build:docs`?")
   if (asks.length) return { text: plain(askText(asks[asks.length - 1]!.item)), kind: "ask", ts };
+  if (chat?.turn?.resumed) return { text: liveWorkStatus(chat.turn), kind: "live", ts };
   const liveStart = threadLiveStartedAt(chat);
   if (liveStart !== null) return { text: t("thread.working", { name, time: liveSpan((nowMs - liveStart) / 1000) }), kind: "live", ts };
   if (said && (said.kind === "assistant" || said.kind === "user" || said.kind === "splitTask")) {
@@ -114,7 +128,7 @@ export function rowPreview(state: AppState, bot: string, row: ThreadRow, nowMs: 
   // Hermes' preview is the thread's first user row: the bot's task in a thread the bot opened
   const preview = row.preview ? plain(row.preview) : "";
   if (preview) return { text: t("thread.said", { name: row.split ? name : t("thread.you"), text: preview }), kind: "said", ts };
-  return { text: t("thread.empty"), kind: "none", ts };
+  return { text: threadEmptyText(chat), kind: "none", ts };
 }
 
 /** The rows a bot's tree shows: the first THREADS_SHOWN (every one after "Show N more"), and the open thread wherever
@@ -140,6 +154,21 @@ function Bubble() {
     <svg className="th-bub" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M3.2 2.5h9.6a1.7 1.7 0 0 1 1.7 1.7v5.6a1.7 1.7 0 0 1-1.7 1.7H7.4L4.5 13.8v-2.3H3.2a1.7 1.7 0 0 1-1.7-1.7V4.2a1.7 1.7 0 0 1 1.7-1.7Z" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
     </svg>
+  );
+}
+
+/** Under a bot whose thread.list failed after its retries: one quiet line, its rows (if any) kept above it, and Retry
+ *  that reads the list again (owner, 2026-12-12: a line with Retry, no spinner, nothing else). */
+export function ThreadsFailed({ bot, name }: { bot: string; name: string }) {
+  const s = useStore();
+  return (
+    <div className="th-fail" role="status" data-testid={`threads-failed-${bot}`}>
+      <span>{t("thread.listFailed")}</span>
+      <span aria-hidden="true"> · </span>
+      <button type="button" className="th-fail-retry" onClick={() => void s.retryThreads(bot)} title={t("thread.listRetryTip", { name })} data-testid={`threads-retry-${bot}`}>
+        {t("thread.listRetry")}
+      </button>
+    </div>
   );
 }
 
@@ -177,7 +206,7 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
         const last = i === shown.length - 1 && !more;
         const pv = rowPreview(s, bot, r, nowMs);
         // the turn that ended while the person looked elsewhere: ✓ and its length (or ! stopped / failed) in the time's place
-        const done = st === "needs_you" || st === "running" ? null : doneMark(s.chats[threadKey(bot, r.thread)], nowMs);
+        const done = st === "needs_you" || st === "running" || st === "waiting" ? null : doneMark(s.chats[threadKey(bot, r.thread)], nowMs);
         const ts = pv.ts;
         const pr = shownPrs(s.chats[threadKey(bot, r.thread)]?.items, prs.get(bot, r.thread))[0];
         // answers the person has not read (the Dock or taskbar counts them): a count as the bot row shows one; an open
@@ -198,7 +227,7 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
             <span className="th-branch" aria-hidden="true" />
             <button
               type="button"
-              className="th-open"
+              className={pv.text ? "th-open" : "th-open th-title-only"}
               onClick={() => void s.openThread(bot, r.thread)}
               aria-label={unread > 0 ? `${label} · ${t("thread.unread", { n: unread })}` : label}
               // the whole title as a tooltip only when the row cuts it: a tooltip repeating what is on screen floats over
@@ -232,9 +261,11 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
                   {shortTime(ts, nowMs)}
                 </span>
               )}
-              <span className={`th-sub th-sub-${pv.kind}`} data-testid="thread-sub">
-                {pv.text}
-              </span>
+              {pv.text && (
+                <span className={`th-sub th-sub-${pv.kind}`} data-testid="thread-sub">
+                  {pv.text}
+                </span>
+              )}
               {pr && <PrMark pr={pr} remote={remote} />}
               {unread > 0 && (
                 <span className="badge th-unread" data-testid="thread-unread" aria-hidden="true">
@@ -262,7 +293,7 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
             {asking?.thread === r.thread && (
               <ConfirmRemove
                 at={asking.at}
-                running={st === "running" || st === "needs_you"}
+                running={st === "running" || st === "waiting" || st === "needs_you"}
                 onCancel={() => setAsking(null)}
                 onConfirm={async () => {
                   try {

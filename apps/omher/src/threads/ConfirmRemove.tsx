@@ -12,14 +12,17 @@ export function ConfirmRemove({ at, running, onCancel, onConfirm }: { at: DOMRec
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     ref.current?.querySelector<HTMLButtonElement>("[data-default]")?.focus();
+    return () => {
+      if (back && document.contains(back)) back.focus();
+    };
+  }, []);
+  // The row's timer can supply a new cancel callback while the dialog stays open.
+  useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onCancel();
     };
     document.addEventListener("mousedown", onDown);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      if (back && document.contains(back)) back.focus();
-    };
+    return () => document.removeEventListener("mousedown", onDown);
   }, [onCancel]);
   const left = Math.max(6, Math.min(at.right - W, window.innerWidth - W - 6));
   const top = Math.min(at.bottom + 4, window.innerHeight - 96);

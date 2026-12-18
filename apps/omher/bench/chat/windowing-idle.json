@@ -1,0 +1,284 @@
+{
+  "idle15": [
+    {
+      "label": "baseIdle",
+      "samples": [
+        {
+          "elapsedMs": 0,
+          "rssMiB": 996.8,
+          "gpuProcessRssMiB": 50,
+          "cpuS": 0.0,
+          "gpuProcessCpuS": 0.0
+        },
+        {
+          "elapsedMs": 2058,
+          "rssMiB": 989.9,
+          "gpuProcessRssMiB": 49.7,
+          "cpuS": 0.07,
+          "gpuProcessCpuS": 0.02
+        },
+        {
+          "elapsedMs": 5162,
+          "rssMiB": 989.9,
+          "gpuProcessRssMiB": 49.7,
+          "cpuS": 0.11,
+          "gpuProcessCpuS": 0.03
+        },
+        {
+          "elapsedMs": 10240,
+          "rssMiB": 986.6,
+          "gpuProcessRssMiB": 46.4,
+          "cpuS": 0.19,
+          "gpuProcessCpuS": 0.06
+        },
+        {
+          "elapsedMs": 15323,
+          "rssMiB": 986.5,
+          "gpuProcessRssMiB": 46.4,
+          "cpuS": 0.26,
+          "gpuProcessCpuS": 0.09
+        }
+      ],
+      "postIdleAnchor": [
+        [2097, 2106, 165214],
+        [2097, 2106, 165214]
+      ]
+    },
+    {
+      "label": "newIdle",
+      "samples": [
+        {
+          "elapsedMs": 0,
+          "rssMiB": 570.7,
+          "gpuProcessRssMiB": 59.4,
+          "cpuS": -0.0,
+          "gpuProcessCpuS": 0.0
+        },
+        {
+          "elapsedMs": 2060,
+          "rssMiB": 571.7,
+          "gpuProcessRssMiB": 58.8,
+          "cpuS": 0.11,
+          "gpuProcessCpuS": 0.02
+        },
+        {
+          "elapsedMs": 5123,
+          "rssMiB": 525.2,
+          "gpuProcessRssMiB": 51.2,
+          "cpuS": 0.28,
+          "gpuProcessCpuS": 0.03
+        },
+        {
+          "elapsedMs": 10213,
+          "rssMiB": 528.8,
+          "gpuProcessRssMiB": 46.4,
+          "cpuS": 0.51,
+          "gpuProcessCpuS": 0.06
+        },
+        {
+          "elapsedMs": 15267,
+          "rssMiB": 526.5,
+          "gpuProcessRssMiB": 44.1,
+          "cpuS": 0.59,
+          "gpuProcessCpuS": 0.09
+        }
+      ],
+      "postIdleAnchor": [
+        [2096, 2104, 175656],
+        [2096, 2104, 175656]
+      ]
+    }
+  ],
+  "idle90": [
+    {
+      "label": "baseIdle90",
+      "visibleAtAllPhaseMarks": true,
+      "samples": [
+        {
+          "elapsedMs": 0,
+          "cpuS": {
+            "app": 0.0,
+            "webContent": 0.0,
+            "networking": 0.0,
+            "gpuService": 0.0,
+            "total": 0.0
+          },
+          "rssMiB": {
+            "app": 229.3,
+            "webContent": 1013.8,
+            "networking": 85.3,
+            "gpuService": 70.3,
+            "total": 1398.8
+          }
+        },
+        {
+          "elapsedMs": 15056,
+          "cpuS": {
+            "app": 0.07,
+            "webContent": 0.07,
+            "networking": 0.01,
+            "gpuService": 0.07,
+            "total": 0.22
+          },
+          "rssMiB": {
+            "app": 229.2,
+            "webContent": 1013.4,
+            "networking": 85.1,
+            "gpuService": 70.1,
+            "total": 1397.9
+          }
+        },
+        {
+          "elapsedMs": 30125,
+          "cpuS": {
+            "app": 0.11,
+            "webContent": 0.15,
+            "networking": 0.01,
+            "gpuService": 0.15,
+            "total": 0.42
+          },
+          "rssMiB": {
+            "app": 229.2,
+            "webContent": 1013.4,
+            "networking": 85.1,
+            "gpuService": 70.1,
+            "total": 1397.9
+          }
+        },
+        {
+          "elapsedMs": 60200,
+          "cpuS": {
+            "app": 0.18,
+            "webContent": 0.31,
+            "networking": 0.03,
+            "gpuService": 0.3,
+            "total": 0.82
+          },
+          "rssMiB": {
+            "app": 216.7,
+            "webContent": 1013.5,
+            "networking": 85.1,
+            "gpuService": 60.5,
+            "total": 1375.7
+          }
+        },
+        {
+          "elapsedMs": 90266,
+          "cpuS": {
+            "app": 0.24,
+            "webContent": 0.46,
+            "networking": 0.04,
+            "gpuService": 0.45,
+            "total": 1.19
+          },
+          "rssMiB": {
+            "app": 145.1,
+            "webContent": 417.7,
+            "networking": 29.2,
+            "gpuService": 39.5,
+            "total": 631.5
+          }
+        }
+      ],
+      "postIdleAnchor": [
+        [2097, 2106, 165214],
+        [2097, 2106, 165214]
+      ]
+    },
+    {
+      "label": "newIdle90",
+      "visibleAtAllPhaseMarks": true,
+      "samples": [
+        {
+          "elapsedMs": 0,
+          "cpuS": {
+            "app": 0.0,
+            "webContent": 0.0,
+            "networking": 0.0,
+            "gpuService": 0.0,
+            "total": 0.0
+          },
+          "rssMiB": {
+            "app": 150.8,
+            "webContent": 449.6,
+            "networking": 84.7,
+            "gpuService": 64.1,
+            "total": 749.2
+          }
+        },
+        {
+          "elapsedMs": 15070,
+          "cpuS": {
+            "app": 0.04,
+            "webContent": 0.09,
+            "networking": 0.12,
+            "gpuService": 0.08,
+            "total": 0.33
+          },
+          "rssMiB": {
+            "app": 150.5,
+            "webContent": 448.6,
+            "networking": 84.4,
+            "gpuService": 62.5,
+            "total": 745.9
+          }
+        },
+        {
+          "elapsedMs": 30138,
+          "cpuS": {
+            "app": 0.07,
+            "webContent": 0.15,
+            "networking": 0.13,
+            "gpuService": 0.15,
+            "total": 0.5
+          },
+          "rssMiB": {
+            "app": 150.5,
+            "webContent": 448.6,
+            "networking": 84.3,
+            "gpuService": 62.4,
+            "total": 745.9
+          }
+        },
+        {
+          "elapsedMs": 60291,
+          "cpuS": {
+            "app": 0.14,
+            "webContent": 0.32,
+            "networking": 0.14,
+            "gpuService": 0.29,
+            "total": 0.89
+          },
+          "rssMiB": {
+            "app": 132,
+            "webContent": 234,
+            "networking": 22.8,
+            "gpuService": 42.5,
+            "total": 431.3
+          }
+        },
+        {
+          "elapsedMs": 90357,
+          "cpuS": {
+            "app": 0.19,
+            "webContent": 0.47,
+            "networking": 0.15,
+            "gpuService": 0.45,
+            "total": 1.26
+          },
+          "rssMiB": {
+            "app": 113.7,
+            "webContent": 230.7,
+            "networking": 20,
+            "gpuService": 35.4,
+            "total": 399.8
+          }
+        }
+      ],
+      "postIdleAnchor": [
+        [2096, 2104, 175656],
+        [2096, 2104, 175656]
+      ]
+    }
+  ]
+}

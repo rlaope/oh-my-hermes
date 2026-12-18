@@ -12,6 +12,7 @@ sibling routing boundaries, and expanded input/output/artifact lists.
 - The ask is training a model for new behavior on your own data with SFT, DPO, RLVR or a LoRA adapter; use `omh-model-finetuning`.
 - The ask is turning lessons from OMH sessions into rules or guidance; use `omh-rules-distill`.
 - The ask is onboarding a new model generation into OMH's routing, calibration, or pricing; use `omh-model-optimization`.
+- The ask is changing the model's behavior, not its size, by a training-free weight edit; use `omh-heretic`.
 
 ## Examples
 

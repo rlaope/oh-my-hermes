@@ -1,8 +1,21 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { Automation } from "../lib/protocol";
+import type { Automation, CronProofJob, CronProofProfile, CronProofRead } from "../lib/protocol";
 import { setLang } from "../i18n";
 import { statusOf } from "./Automations";
-import { notUsefulQuote, reasonWords, watchOf, watchSentence, whereOf, type WatchInfo } from "./watch";
+import {
+  consumerHealthLabel,
+  consumerHealthOf,
+  findProofJob,
+  nearestExec,
+  notUsefulQuote,
+  proofGap,
+  reasonWords,
+  WATCH_SOURCES,
+  watchOf,
+  watchSentence,
+  whereOf,
+  type WatchInfo,
+} from "./watch";
 
 const W: WatchInfo = {
   name: "og-outage",
@@ -77,5 +90,176 @@ describe("Not useful quote", () => {
     const q = notUsefulQuote("x".repeat(400));
     expect(q).toHaveLength(300);
     expect(q.endsWith("…")).toBe(true);
+  });
+});
+
+describe("10-source watch templates, 4-state health, and proof helpers", () => {
+  it("supports all 10 sources and formats plain-language sentences without raw slots", () => {
+    expect(WATCH_SOURCES).toHaveLength(10);
+    for (const source of WATCH_SOURCES) {
+      for (const l of ["en", "ko", "ja", "zh"] as const) {
+        setLang(l);
+        const s = watchSentence({ source, target: "my-target", what: "something changes", minutes: 15 });
+        expect(s).toContain("my-target");
+        expect(s).not.toContain("{");
+      }
+    }
+  });
+
+  it("maps 4-state consumer health from job, watch, and proof state", () => {
+    const baseProof: CronProofJob = {
+      id: "w1",
+      name: "og-outage",
+      enabled: true,
+      schedule: "every 5m",
+      deliver: "bot-chat:kami",
+      monitor_script: "channel_watch_og-outage.py",
+      health_state: "healthy_quiet",
+      execution_state: "ok",
+      delivery_state: "delivered",
+      last_status: "ok",
+      last_run_at: "",
+      next_run_at: "",
+      failure_streak: 0,
+      last_error: "",
+      last_delivery_error: "",
+      paused_at: "",
+      paused_reason: "",
+      retry_pending: null,
+      monitor_signal: null,
+      executions: [],
+      incidents: [],
+    };
+    expect(consumerHealthOf(job(W), baseProof)).toBe("healthy_quiet");
+    expect(consumerHealthOf(job(W), { ...baseProof, health_state: "retrying_transient" })).toBe("retrying_transient");
+    expect(consumerHealthOf(job(W), { ...baseProof, health_state: "needs_action" })).toBe("needs_action");
+    expect(consumerHealthOf(job(W, { paused: true }), baseProof)).toBe("paused");
+    expect(consumerHealthLabel("healthy_quiet")).toBe("Healthy & quiet");
+    expect(consumerHealthLabel("retrying_transient")).toBe("Retrying transiently");
+    expect(consumerHealthLabel("needs_action")).toBe("Needs your action");
+    expect(consumerHealthLabel("paused")).toBe("Paused");
+  });
+
+  it("renders plain-language reasonWords for SWE, Google, and Obsidian watch codes", () => {
+    const r = (code: string, extra: Partial<WatchInfo> = {}) =>
+      reasonWords({
+        ...W,
+        family: "api_watch",
+        platform: "github" as WatchInfo["platform"],
+        channels: ["org/repo"],
+        state: "not_readable",
+        reason: { code, channel: "org/repo" },
+        ...extra,
+      });
+    expect(r("token_rejected")).toContain("token");
+    expect(r("bad_token")).toContain("token");
+    expect(r("no_token")).toContain("token");
+    expect(r("sign_in_expired")).toContain("Sign-in expired");
+    expect(r("not_signed_in")).toContain("signed in");
+    expect(r("forbidden")).toContain("Access was denied");
+    expect(r("not_found")).toContain("org/repo");
+    expect(r("vault_missing")).toContain("Obsidian vault");
+    expect(r("folder_missing")).toContain("watched folder");
+    expect(r("state_unreadable")).toContain("watch status file");
+    expect(r("config")).toContain("settings file");
+  });
+
+  it("finds exact proof job by (bot, job_id) and nearest execution by timestamp", () => {
+    const proof: CronProofRead = {
+      omh: "ok",
+      proof: {
+        schema_version: "omh_cron_proof/v1",
+        state: "ok",
+        generated_at: "2026-01-01T00:00:00Z",
+        truncated: false,
+        proof_boundary: {
+          read_only: true,
+          local_ledger_only: true,
+          missing_row_meaning: "no_recorded_execution",
+          execution_separate_from_delivery: true,
+        },
+        counts: {
+          profiles: 1,
+          jobs: 1,
+          healthy_quiet: 1,
+          retrying_transient: 0,
+          needs_action: 0,
+          paused: 0,
+          never_ran: 0,
+          unreadable: 0,
+          open_incidents: 0,
+          pending_deliveries: 0,
+        },
+        profiles: [
+          {
+            profile: "kami",
+            state: "ok",
+            error: "",
+            deliveries_present: true,
+            deliveries_queue: { pending: 0, delivering: 0, failed: 0, unknown: 0 },
+            jobs: [
+              {
+                id: "w1",
+                name: "og-outage",
+                enabled: true,
+                schedule: "every 5m",
+                deliver: "bot-chat:kami",
+                monitor_script: "",
+                health_state: "healthy_quiet",
+                execution_state: "ok",
+                delivery_state: "delivered",
+                last_status: "ok",
+                last_run_at: "",
+                next_run_at: "",
+                failure_streak: 0,
+                last_error: "",
+                last_delivery_error: "",
+                paused_at: "",
+                paused_reason: "",
+                retry_pending: null,
+                monitor_signal: null,
+                executions: [
+                  { id: "e1", status: "ok", started_at: "2026-01-01T00:00:00Z" },
+                  { id: "e2", status: "error", started_at: "2026-01-01T00:10:00Z" },
+                ],
+                incidents: [],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const found = findProofJob(proof, "kami", "w1");
+    expect(found?.id).toBe("w1");
+    expect(findProofJob(proof, "kami", "missing")).toBeNull();
+    const near = nearestExec(found!.executions, Date.parse("2026-01-01T00:09:50Z") / 1000);
+    expect(near?.id).toBe("e2");
+  });
+
+  it("a channel watch the bot can't read is never 'Healthy & quiet', whatever the proof says", () => {
+    const unread: WatchInfo = { ...W, state: "not_readable", reason: { code: "not_in_channel", channel: "#og" } };
+    const healthy = { id: "w1", health_state: "healthy_quiet" } as CronProofJob;
+    expect(consumerHealthOf(job(unread), healthy)).toBe("needs_action");
+    expect(consumerHealthOf(job(unread), { ...healthy, health_state: "never_ran" })).toBe("needs_action");
+    expect(consumerHealthOf(job(unread, { paused: true }), healthy)).toBe("paused");
+  });
+
+  it("says 'no recorded execution' only when the bot's own ledger was read", () => {
+    const read = (state: CronProofProfile["state"]): CronProofRead => ({
+      omh: "ok",
+      proof: {
+        schema_version: "omh_cron_proof/v1", state: "ok", generated_at: "", truncated: false,
+        proof_boundary: { read_only: true, local_ledger_only: true, missing_row_meaning: "", execution_separate_from_delivery: true },
+        counts: { profiles: 1, jobs: 0, healthy_quiet: 0, retrying_transient: 0, needs_action: 0, paused: 0, never_ran: 0, unreadable: 0, open_incidents: 0, pending_deliveries: 0 },
+        profiles: [{ profile: "kami", state, error: "", deliveries_present: false, deliveries_queue: { pending: 0, delivering: 0, failed: 0, unknown: 0 }, jobs: [] }],
+      },
+    });
+    expect(proofGap(read("ok"), "kami")).toBe("noExec");
+    expect(proofGap(read("no_ledger"), "kami")).toBe("noExec");
+    for (const st of ["unreadable", "refused", "needs_hermes"] as const) expect(proofGap(read(st), "kami")).toBe("unavailable");
+    // a bot this computer's proof does not list (a peer's `host:bot`, or past the profile cap)
+    expect(proofGap(read("ok"), "vps:kami")).toBe("unavailable");
+    expect(proofGap({ omh: "unavailable", proof: null }, "kami")).toBe("unavailable");
+    expect(proofGap(null, "kami")).toBe("unavailable");
   });
 });

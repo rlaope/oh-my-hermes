@@ -127,9 +127,9 @@ export function UserDesignChips({
 export const Bubble = memo(function Bubble({
   item,
   streaming,
-  progress,
-  passive = progress,
+  passive: previewOnly,
   bot,
+  chatKey,
   face,
   faceEl,
   live,
@@ -144,14 +144,15 @@ export const Bubble = memo(function Bubble({
   onRetry,
   speak,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "waiting">;
+  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "waiting">
+    | { kind: "progress"; text: string };
   streaming?: boolean;
-  /** A public progress note, without the actions of a completed reply. */
-  progress?: boolean;
   /** Interim text does not activate final reply actions, even if Hermes settles it without a final body. */
   passive?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
+  /** A user bubble's chat (its key): the pictures Hermes saved with it are read in that chat's bot. */
+  chatKey?: string;
   face?: boolean;
   /** Drawn in the face column instead of the bot's picture (a SESSIONS chat's agent mark). */
   faceEl?: ReactNode;
@@ -254,7 +255,7 @@ export const Bubble = memo(function Bubble({
               {copy}
             </div>
           ))}
-        {item.files?.length ? <SentFiles files={item.files} /> : null}
+        {item.files?.length ? <SentFiles files={item.files} chatKey={chatKey} /> : null}
         {item.reply && (
           <div className="msg-reply" data-testid="bubble-reply">
             {t("bub.replyTarget")} <SourceIcon source={item.reply.source} size={11} /> {item.reply.label}
@@ -301,6 +302,8 @@ export const Bubble = memo(function Bubble({
       </div>
     );
   }
+  const progress = item.kind === "progress";
+  const passive = progress || previewOnly;
   const { text, paths } = passive ? { text: item.text, paths: [] } : splitMedia(item.text);
   // a draft block shows only as its chip under the reply (where the chip can show); the chips still read `text`
   const shown = bot ? draftless(text, bot, !!streaming || !!passive) : text;
@@ -312,7 +315,7 @@ export const Bubble = memo(function Bubble({
       <Avatar bot={bot} size={28} className={`msg-face${face === false ? " blank" : ""}`} />
     ));
   const body = (
-    <div className={`msg a${streaming ? " streaming" : ""}${bot ? " face" : ""}`} data-testid={progress ? "bubble-progress" : streaming ? "bubble-streaming" : "bubble-bot"}>
+    <div className={`msg a${streaming ? " streaming" : ""}${progress ? " progress" : ""}${bot ? " face" : ""}`} data-testid={progress ? "bubble-progress" : streaming ? "bubble-streaming" : "bubble-bot"}>
       {bot && live && face !== false ? (
         <LiveRing on size={28} gap={3} testId="face-ring" seed={bot}>
           {faceNode}

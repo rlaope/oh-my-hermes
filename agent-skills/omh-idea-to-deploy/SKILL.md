@@ -13,6 +13,8 @@ metadata:
 
 # Idea To Deploy
 
+For a visual handoff, carry the approved direction and check the primary task on the delivered revision. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `idea-to-deploy` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

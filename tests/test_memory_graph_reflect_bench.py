@@ -14,6 +14,7 @@ from unittest.mock import patch
 from _cli_harness import run_cli
 from _local_package import load_local_package
 from _platform_support import requires_posix_permissions, requires_symlinks
+from _standalone_bundle import load_standalone_bundle
 
 load_local_package()
 
@@ -81,6 +82,28 @@ class BitemporalEntityGraphTests(unittest.TestCase):
         self.root = Path(self._tmp.name).resolve()
         self.omh_home = self.root / ".omh"
         self.memory_dir = self.omh_home / "memory"
+
+    def test_relation_patterns_compile_only_for_screened_text_and_survive_bundle_eviction(self) -> None:
+        graph = load_standalone_bundle(("memory_graph",))["memory_graph"]
+        extract = graph.extract_relations_from_text
+        cache_info = graph._relation_patterns.cache_info
+        self.assertEqual(cache_info().misses, 0)
+        triples = [("Billing", "uses", "Valkey")]
+        self.assertEqual(extract(" ", triples=triples), [("billing", "uses", "valkey")])
+        self.assertEqual(extract("Billing uses password = SuperSecretPass123!"), [])
+        self.assertEqual(cache_info().misses, 0)
+
+        # Hermes can evict the original bundle while handlers still refer to it.
+        load_standalone_bundle(())
+        self.assertEqual(
+            extract("Switched Billing from Redis to Valkey"),
+            [("billing", "uses", "valkey"), ("redis", "replaced_with", "valkey")],
+        )
+        self.assertEqual(extract("Billing 한국어를 사용"), [("billing", "uses", "한국어")])
+        self.assertEqual(extract("Alice maintains Billing"), [("billing", "owned_by", "alice")])
+        self.assertEqual(extract("Decided to keep PostgreSQL"), [("project-decision", "decided", "postgresql")])
+        self.assertEqual(cache_info().misses, 1)
+        self.assertGreater(cache_info().hits, 0)
 
     def test_bitemporal_invalidation_and_as_of_vs_active_query(self) -> None:
         scope_key = "project:repo:demo-app"

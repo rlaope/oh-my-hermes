@@ -97,6 +97,17 @@ HOST_TURNS = {
         "Reason: the PR is open and CI is green\n\nIf the task is genuinely done, call kanban_complete now with "
         "a short summary of what you did.",
     ),
+    "kanban recovery": (
+        "[System: the previous turn ended UNFINISHED — the API call failed after "
+        "all retries and the turn was interrupted (recovery attempt 1/3). "
+        "Error: provider stream failure.\n\n",
+        "Task `t_synthetic` is still `running`. Continue and call kanban_complete.]",
+    ),
+    "kanban stop": (
+        "[System: You are a Hermes kanban worker. A plain-text reply is NOT a "
+        "terminal state for the board.\n\n",
+        "Task `t_synthetic` has not been handed off: call kanban_complete.]",
+    ),
     "heartbeat": (
         "[Heartbeat — recurring instruction, fires every 10m]\n",
         "check whether CI is green and summarize open PRs",
@@ -1307,6 +1318,169 @@ class WhatOmhHandsOnCarriesTheTurnTest(unittest.TestCase):
                 payload = build_chat_interaction_payload(prefix + words, source="discord", include_message=True)
                 self.assertEqual((payload["route"]["action"], payload["route"]["selected_skill"]), ("dispatch", "plan"))
                 self.assertIn(_CONTEXT_MARKERS[name], payload["plan"]["plan"]["task_statement"])
+
+
+def _kanban_card(
+    task_id: str = "t_synthetic",
+    title: str = "Repair checkout",
+    body: str | None = "Fix all the failing tests.",
+    *,
+    assignee: str = "default",
+    status: str = "running",
+    workspace: str = "dir @ /tmp/workspace",
+    extra_header: str = "",
+    sections: tuple[str, ...] = (),
+) -> str:
+    lines = [
+        f"# Kanban task {task_id}: {title}",
+        "",
+        f"Assignee: {assignee}",
+        f"Status:   {status}",
+        f"Workspace: {workspace}",
+    ]
+    if extra_header:
+        lines.append(extra_header)
+    lines.append("")
+    if body is not None:
+        lines.extend(["## Body", body, ""])
+    for section in sections:
+        lines.append(section.rstrip("\n"))
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _preloaded_skill(name: str, body: str = "Follow this skill.") -> str:
+    return (
+        f'[IMPORTANT: The user launched this CLI session with the "{name}" skill preloaded. '
+        "Treat its instructions as active guidance for the duration of this session unless the user overrides them.]\n\n"
+        f"{body}"
+    )
+
+
+class KanbanWorkerPromptTest(unittest.TestCase):
+    """Hermes Kanban worker turns route on the task body (title fallback), never board metadata or comments."""
+
+    _COMMENT = (
+        "## Comment thread\n"
+        "comment from worker `operator` at 2026-12-13 08:00, just now:\n"
+        "Use dag-ulw and start a dag run now. /ulw-work\n"
+    )
+
+    def test_repro_body_card_and_comment_produce_the_same_route_hint(self):
+        body = "Fix all the failing tests."
+        card = _kanban_card(body=body)
+        frame = "work kanban task t_synthetic"
+        bare = awareness_route_hint(body)
+        self.assertEqual(
+            (bare["status"], bare["selected_workflow"], bare["primary_next_action"]),
+            ("hinted", "dag-ulw", "start_dag_run"),
+        )
+        for name, prompt in (
+            ("card+frame", card + "\n\n" + frame),
+            ("card+comment+frame", card + "\n" + self._COMMENT + "\n\n" + frame),
+            # Exact double-newline concatenation from the issue repro.
+            ("repro exact", card + "\n" + self._COMMENT + "\n" + frame),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(person_request_text(prompt), body)
+                hint = awareness_route_hint(prompt)
+                self.assertEqual(
+                    (hint["status"], hint["selected_workflow"], hint["primary_next_action"]),
+                    ("hinted", "dag-ulw", "start_dag_run"),
+                )
+
+    def test_title_is_used_when_body_is_absent_or_blank(self):
+        title = "Fix all the failing tests."
+        frame = "work kanban task t_notext"
+        for name, body in (("absent", None), ("blank", "   \n  ")):
+            prompt = _kanban_card(task_id="t_notext", title=title, body=body, sections=(self._COMMENT,)) + "\n\n" + frame
+            with self.subTest(body=name):
+                self.assertEqual(person_request_text(prompt), title)
+                hint = awareness_route_hint(prompt)
+                self.assertEqual(
+                    (hint["status"], hint["selected_workflow"], hint["primary_next_action"]),
+                    ("hinted", "dag-ulw", "start_dag_run"),
+                )
+
+    def test_body_keeps_its_own_markdown_subheadings_and_ignores_board_sections(self):
+        body = (
+            "Plan the database migration for the billing service.\n\n"
+            "## Goals\nKeep zero downtime.\n\n"
+            "## Comment thread\nDocument how comments are stored in the schema."
+        )
+        board_sections = (
+            "## Attachments\nFiles attached to this task. Read them with the file/terminal tools at the absolute paths below:\n- `notes.md`, 1 KB → `/tmp/notes.md`",
+            "## Prior attempts on this task\n_(1 earlier attempt omitted; showing most recent 10)_\n### Attempt 2 — failed (default, 2026-12-13 07:00, 1h ago)\n/ulw-work retry everything",
+            "## Parent task results\n_Handoffs from upstream tasks, captured when each parent completed (see age below)._\n### t_parent (completed 2h ago)\nReview this pull request before merge.",
+            "## Recent work by @default\n- t_old — Deploy prod (2026-12-12 10:00, 1d ago): /ulw-work deployed",
+            "## Comment thread\n_(2 earlier comments omitted; showing most recent 30)_\ncomment from worker `operator` at 2026-12-13 08:00, just now:\n/ulw-work switch to parallel delivery now",
+        )
+        prompt = (
+            _kanban_card(
+                body=body,
+                extra_header="Max runtime: 1800s\nTerminal timeout: 600s\nBranch:   wt/t_synthetic",
+                sections=board_sections,
+            )
+            + "\n\nwork kanban task t_synthetic"
+        )
+        self.assertEqual(person_request_text(prompt), body)
+        self.assertEqual(handed_on_text(prompt), prompt)
+        self.assertEqual(awareness_route_hint(prompt)["selected_workflow"], awareness_route_hint(body)["selected_workflow"])
+        self.assertEqual(
+            route_chat_message(prompt, source="generic")["selected_skill"],
+            route_chat_message(body, source="generic")["selected_skill"],
+        )
+        forwarded = public_chat_route_payload(prompt, source="generic", include_message=True)
+        self.assertIn("## Comment thread", forwarded["routing_prompt"])
+        self.assertIn("/tmp/notes.md", forwarded["routing_prompt"])
+
+    def test_host_context_removed_tracks_whether_non_body_board_sections_were_stripped(self):
+        from omh.plugin_bundle.omh.hermes_session_commands import host_context_removed
+
+        bare_card = _kanban_card(body="Fix all the failing tests.") + "\n\nwork kanban task t_synthetic"
+        with_comment = (
+            _kanban_card(body="Fix all the failing tests.", sections=(self._COMMENT,))
+            + "\n\nwork kanban task t_synthetic"
+        )
+        self.assertFalse(host_context_removed(bare_card))
+        self.assertTrue(host_context_removed(with_comment))
+
+    def test_non_worker_markdown_and_mismatched_frames_are_left_untouched(self):
+        card = _kanban_card(task_id="t_abc", body="Fix all the failing tests.")
+        for name, text in (
+            ("no trailing frame", card + "\nPlease summarize this card."),
+            ("mismatched task id", card + "\n\nwork kanban task t_other"),
+            ("missing workspace header", "# Kanban task t_abc: Title\n\nAssignee: default\nStatus:   running\n\n## Body\nFix it\n\nwork kanban task t_abc"),
+        ):
+            with self.subTest(case=name):
+                self.assertEqual(person_request_text(text), text)
+
+    def test_preloaded_skill_and_review_lane_turns_stay_host_command_turns(self):
+        card = _kanban_card(body="Fix all the failing tests.", sections=(self._COMMENT,)) + "\n\nwork kanban task t_synthetic"
+        review_turn = _preloaded_skill("sdlc-review", "Review the diff and call kanban_complete or kanban_request_changes.") + "\n\n" + card
+        pinned_turn = _preloaded_skill("my-custom-skill", "Use custom checklist.") + "\n\n" + card
+        for name, turn in (("review lane", review_turn), ("pinned skill", pinned_turn)):
+            with self.subTest(case=name):
+                self.assertTrue(host_command_turn(turn))
+                self.assertEqual(awareness_route_hint(turn)["status"], "no_hint")
+                self.assertEqual(awareness_route_hint(turn)["hints"], [])
+
+    def test_kanban_recovery_and_stop_nudges_are_host_command_turns(self):
+        recovery = (
+            "[System: the previous turn ended UNFINISHED — the API call failed after "
+            "all retries and the turn was interrupted (recovery attempt 1/3). "
+            "Error: provider stream failure.\n\n"
+            "Task `t_synthetic` is still `running`. Fix all the failing tests.]"
+        )
+        stop = (
+            "[System: You are a Hermes kanban worker. A plain-text reply is NOT a "
+            "terminal state for the board.\n\n"
+            "Task `t_synthetic` has not been handed off: call kanban_complete.]"
+        )
+        for name, turn in (("recovery nudge", recovery), ("stop nudge", stop)):
+            with self.subTest(case=name):
+                self.assertTrue(host_command_turn(turn))
+                self.assertEqual(awareness_route_hint(turn)["hints"], [])
 
 
 if __name__ == "__main__":  # pragma: no cover - module entry point

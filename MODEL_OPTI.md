@@ -155,7 +155,7 @@ family's:
   canonical contract id, reasoning mode, service tier, and exact-versus-
   declared provenance. None of that claims catalog availability, entitlement,
   wire translation, or execution. A model without an exact or declared
-  contract is treated exactly as before — by family and catalog alone.
+  contract still uses the family and catalog for routing and pricing.
 - **`MODEL_HIGH_EFFORT_CALIBRATIONS` / `MODEL_COMPOSITION_CALIBRATIONS`**
   in `src/coding/unit_prompt_protocol.py` are calibration overrides keyed by
   exact id. `calibration_for_route()` resolves the recorded `selected_model`
@@ -164,6 +164,15 @@ family's:
   the family block — and every older generation's prompt — stays
   byte-stable when a new generation gets its own counter. The two tables
   share one key set (parity-tested) and every key has a contract.
+  One measured unit route reuses an existing worker block without adding
+  a contract. With the recorded family `deepseek`, the full model ID
+  `deepseek/deepseek-v4.1-flash-eco` at `high` selects the V4.1 Flash
+  worker. The bare ID, other effort levels, family control, composer and
+  native children retain their previous behavior. The route keeps the Eco
+  ID and acquires no Flash price, capability or snapshot assertion.
+  The [Eco comparison](benchmarks/live-model-tools/v1/README.md#deepseek-flash-eco-worker-comparison-2026-12-15)
+  found fewer tokens on the short panel and the same pass set on six
+  historical issues. It does not establish a general speed or quality gain.
 
 The exact contract key is the served id after the provider prefix is stripped,
 so `openai/gpt-6-astra` and `gpt-6-astra` resolve alike. An explicitly declared
@@ -866,7 +875,68 @@ pairing so a benchmark claim can never mix in other prompt changes.
   (the last-resort rung).
 
 
-### `gpt-6.2-astra` (GPT-6.2 Astra, exact-model override on the `gpt` family; shared with GPT-6.2 Sol)
+### `gpt-6.3-astra` (GPT-6.3 Astra, exact-model override on the `gpt` family)
+
+- **Official API contract (developers.openai.com, read 2026-12-12):** released
+  2026-12-11 (API changelog). The [model page](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+  lists fixed `low`, `medium`, `high`, `xhigh`, and `max` efforts, a 1,050,000-token
+  context, 922,000 maximum input tokens, and 128,000 maximum output tokens
+  (knowledge cutoff 2026-05-18). OMH raises `none` or `minimal` to `low` on
+  record (`floor_raised`) in explicit routes; no API default effort is stated,
+  so `effort_default` is empty. Persistent reasoning omits the effort parameter
+  and is recorded as `documented_not_observed` in `runtime_mechanisms`, not a
+  fixed effort rung. The [migration guide](https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra)
+  rules out Pro and Ultrafast. Fast and Batch affect pricing, not the model id.
+  Tool calling uses the Responses API (including `video_read`).
+- **Codex:** [OpenAI announced a staged rollout](https://openai.com/index/introducing-gpt-6-3-astra/).
+  OMH records provider eligibility (`openai`, `openai-codex`) and a Codex option
+  row at the documented API ladder, not a Codex-specific ladder, limits, or
+  evidence that an account can use the model.
+- **Worker guidance (2026-12-14).** The exact worker block prioritizes
+  the user's criteria over conflicting skill advice, limits questions to
+  missing inputs that change the outcome and directs the worker to locate
+  definitions and uses before broad exploration. It keeps required checks
+  and reuses passing evidence while its inputs and conclusions hold.
+  High-effort fanout units and native Hermes children select this text.
+  Native child selection relies on the child's model even when effort is
+  unknown. The composer retains the earlier Astra wording. Main chat,
+  earlier Astra models, GPT family defaults and effort routing are unchanged.
+- **Rationale.** [OpenAI's GPT-6.3 guide](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra)
+  recommends pruning broad advice and testing matched tasks at the same
+  effort. [Agentless localization](https://github.com/OpenAutoCoder/Agentless/blob/5ce5888b9f149beaace393957a55ea8ee46c9f71/agentless/fl/FL.py#L377-L398)
+  narrows the code shown to the model. OMH tests a focused lookup instruction
+  using the existing tools. It adds no code index or separate model call.
+  [FreeHand](https://github.com/microsoft/FreeHand/blob/main/src/freehand/prompt.md)
+  illustrates a short prompt, but its [study](https://borowiecki.dev/pdf/2612.02442)
+  also varies the tools, so its scores cannot establish the effect here.
+- **Explicitly not imported:** OpenAI prompting guide wording that pushes the
+  model to "persist / keep working through obstacles" (or equivalent keep-working
+  instructions). That wording violates `docs/MODEL-ONBOARDING.md` §2/§3 and
+  matches the pattern the 2026-09-05 Astra measurement cut (+5,419 tokens per
+  instance for the same pass set).
+- **Routing (owner decision, 2026-12-12):** takes every shipped slot
+  `gpt-6.2-astra` held (`forensics` head at `xhigh`, `ultrabrain` second at
+  `xhigh`, `architect` second at `xhigh`, `role_suggestions.main` fourth, and
+  the Maestro `codex` frontier slots) and moves to the head of `deep-work` at
+  `max` ahead of `claude-opus-5-5:max`. Projection labels: `(gpt-6.3-astra, max)`
+  labels `deep-work`, `(gpt-6.3-astra, xhigh)` labels `forensics`, and
+  `(claude-opus-5-5, max)` keeps `deep-work` from second place. `gpt-6.2-astra`
+  leaves every shipped chain under the superseded-generation rule (its
+  `mixture_category_for` projection is now `""`) while keeping its contract,
+  override, price, provider row, and Codex option row.
+- **Pricing (official, read 2026-12-12):** 8 / 40 per MTok, cached input 0.40
+  (5% in `APPROX_CACHE_READ_RATIO`), cache writes 10 (30 minutes) and 20
+  (12 hours). Above 272K input: 2x input/cache (16 / 0.80) and 1.5x output (60).
+  Batch 0.5x and Fast 2x stay in the contract.
+- **Measured worker comparison.** On [12 paired synthetic edits](benchmarks/live-model-tools/v1/README.md#gpt-63-astra-worker-calibration-2026-12-14)
+  at requested `xhigh`, both worker prompts passed 12/12. The compact
+  version used 174 tool calls against 193. The panel measures the combined
+  wording change. It cannot isolate individual clauses or establish an
+  accuracy gain. The family comparison and generation comparison remain open.
+- **Source:** official (model page, latest-model migration guide, API changelog,
+  launch announcement, and system card, read 2026-12-12).
+
+### `gpt-6.2-astra` (GPT-6.2 Astra, exact-model override on the `gpt` family)
 
 One record covers both GPT-6.2 ids, because the vendor documents them together
 (one migration and prompting guide, one changelog entry, one Codex base prompt)
@@ -911,11 +981,9 @@ and OMH treats them alike; the next section names what differs for Sol.
   wire behaviour: the API drops reasoning items on a mid-conversation prefix
   edit, a `safety_identifier` change, or a model downgrade, and recommends
   keeping the prefix unchanged.
-- **What OMH injects:** GPT-6 Astra's two blocks, byte for byte, keyed to
-  both ids (`MODEL_HIGH_EFFORT_CALIBRATIONS` and
-  `MODEL_COMPOSITION_CALIBRATIONS`; a test pins the equality), so each id
-  receives exactly what its predecessor received in the slots it took. No
-  new sentence (owner decision, 2026-11-18). Trait by trait:
+- **Original calibration (2026-11-18).** Both models inherited the GPT-6
+  Astra worker and composer. GPT-6.2 Astra still uses both. Sol retains
+  the composer and now uses the measured worker described below.
   - "may propose a next step and wait for confirmation" is the trait
     Astra's "Ask one focused question only when a missing input would
     materially change the result; otherwise state the assumption and
@@ -938,8 +1006,7 @@ and OMH treats them alike; the next section names what differs for Sol.
   (+5,419 tokens per instance for the same pass set).
 - **Composer rules from the Codex guide (official, "Prompting GPT-6.2 in
   Codex", read 2026-11-20):** two lines in the coding handoff, plus one
-  field. None is a calibration change: the two calibration blocks above stay
-  byte for byte, and the 2026-11-18 "no new sentence" decision stands.
+  field. This handoff change left the worker and composer unchanged.
   - Subagent permission: when a `handoff_contract/v1` declares two or more
     `parts[]` with no `depends_on`, the Codex template lists them and adds
     "Use subagents as needed: the parts listed above can move ahead
@@ -966,6 +1033,10 @@ and OMH treats them alike; the next section names what differs for Sol.
   `tests/test_executor_prompting.py` names `gpt-6.2-sol` so the
   inheritance is reviewed. 6.2 Astra gets the base rules, as GPT-6 Astra
   does.
+- **Retired 2026-12-12 (Astra only):** GPT-6.3 Astra took every GPT-6.2 Astra
+  slot below and took the head of `deep-work` (see `gpt-6.3-astra` above).
+  GPT-6.2 Astra keeps its contract, override, price, provider row, and Codex
+  option row for a machine-level override; GPT-6.2 Sol keeps its shipped slots.
 - **Routing (owner decision, 2026-11-18):** GPT-6.2 Astra takes every slot
   GPT-6 Astra held and GPT-6.2 Sol every slot GPT-6.1 Sol held, each at the
   same effort, in both lanes, the shared final order included (Claude Opus
@@ -995,8 +1066,19 @@ and OMH treats them alike; the next section names what differs for Sol.
 
 ### `gpt-6.2-sol` (GPT-6.2 Sol, exact-model override on the `gpt` family)
 
-Everything in the `gpt-6.2-astra` section above applies; the differences are
-the record's own values. Knowledge cutoff 2026-06-01. List price 2 / 10 per
+On 2026-12-14 the Sol worker switched to a shorter instruction that looks
+up definitions and uses together when context is missing. It keeps the
+user's criteria, required checks and a rule for reusing passing evidence.
+The composer, routing and other models are unchanged. High-effort fanout
+units and native children receive the worker text. Native children select
+by model even when effort is unknown.
+
+In the [paired edit panel](benchmarks/live-model-tools/v1/README.md#sol-and-terra-worker-comparison-2026-12-14)
+at requested `high`, both Sol prompts passed all eight edits. The compact
+arm used fewer total tokens in seven of eight pairs. The uncertainty
+interval includes zero. The separate family comparison remains open.
+
+Knowledge cutoff 2026-06-01. List price 2 / 10 per
 MTok with cached input 0.10 and cache writes 2.5 / 5, GPT-6.1 Sol's card. The
 Codex catalog lists a 500K context window, the Ultrafast speed tier, and audio
 input, which the API page lists as unsupported. The reasoning guide's pro-mode
@@ -1100,7 +1182,9 @@ effort, in both lanes, the shared final order included.
   Agents' Last Exam +15 pp over GPT-5.6 Terra at `medium`, and the error-prompt
   set) are labeled vendor-reported and drive no placement.
 - **What OMH injects:** the `gpt` family block, unchanged. There is no exact
-  override. The Codex catalog gives Terra Astra's base prompt as it does 6.1
+  override. On the [same eight edits](benchmarks/live-model-tools/v1/README.md#sol-and-terra-worker-comparison-2026-12-14)
+  the candidate preserved all passes but increased tokens and API calls.
+  The Codex catalog gives Terra Astra's base prompt as it does 6.1
   Sol, but the 2026-10-02 measurement found the Astra-text override had no
   measurable effect on 6.1 Sol, so the onboarding copies no unmeasured text.
 - **Placement:** none. GPT-5.6 Terra's slots went to GPT-6 Sol on 2026-09-23,
@@ -1552,6 +1636,93 @@ effort, in both lanes, the shared final order included.
   onboarding machine (no Gemini, Google, or OpenRouter key), so neither the
   served probe nor the pair has run.
 
+### Google AI Ultra plan models (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`; exact contracts, `gemini` family calibration)
+
+- **Surface (official for Hermes, read 2026-12-10):** Hermes Agent
+  v1.0.0's official Google model-provider plugin (catalog entry
+  `plugin-catalog/google.yaml`, version 1.0.2, source
+  `NousResearch/hermes-official-plugins@006253fa6fd7`) registers two
+  providers: `gemini` (a Gemini API key, `GOOGLE_API_KEY` / `GEMINI_API_KEY`)
+  and `google-ai-ultra`, "Sign in with Google (AI Ultra)" (`hermes model`
+  -> Google; legacy ids `google-account`, `solstice`, `solstice-oauth` map to
+  the same kind). The plan serves exactly `gemini-4-hydrogen` (its
+  default), `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`,
+  and the `gemini-flash-lite-latest` pointer; Gemini 4 Argon is a Gemini API
+  key model and is not on the plan. 1,048,576-token context, 65,536 output.
+- **Effort ladders (observed in the plugin's per-model `thinkingLevel`
+  table; any other level is an HTTP 400 on the plan endpoint):** Hydrogen
+  and Neon `low`/`medium`/`high`/`xhigh`, default `high`; Carbon
+  `low`/`medium`/`high`, default `medium`; Flash-Lite
+  `minimal`/`low`/`medium`/`high`, default `low` on the plan (`minimal` on
+  the Gemini API page). On the route, `off` and `minimal` are raised to `low`
+  on the three Gemini 4 models and `off` to `minimal` on Flash-Lite
+  (`floor_raised`). Rungs above the top pass through on record, on the Argon
+  terms, and each contract's `effort_mapping` says what Hermes sends for
+  them (Carbon and Flash-Lite `high`, Hydrogen and Neon `xhigh`). No
+  shipped slot names a rung above a model's top.
+- **Allowance and terms:** every plan model draws on one pooled monthly
+  allowance. A monthly-allowance HTTP 429 pauses every Gemini model on that
+  Google Account with no retry and no silent provider switch; per-minute
+  burst limits are retried by Hermes. A sign-in lasts 7 days with no silent
+  renewal. Requests run under the Gemini API Unpaid Services terms
+  (aistudio.google.com/docs/terms, read 2026-12-10): content and responses
+  are used to improve Google products and machine learning technologies and
+  may be read by human reviewers, with no zero data retention and no stated
+  retention period. The contracts record `training_use:
+  included_by_default` and `retention: not_recorded`, so
+  `omh model-chains show --sensitive` excludes them as
+  `documented_default_trains_on_input`. Google Search grounding, Deep
+  Research, File Search, image generation, and TTS need a Gemini API key.
+- **Placement (owner decision, 2026-12-10; editorial and unmeasured):**
+  Gemini 4 Neon then Carbon lead `deep` at `high`, ahead of the unchanged
+  Opus, Sol, Kimi run. Carbon at `high` also sits just before the last
+  non-Google entry of `ultrabrain`, third in `architect`, and second in
+  `deep-work` and `synthesize`. Hydrogen sits second in `unspecified-high`
+  and `visual-engineering` at `high` and in `capable` at `medium`, and
+  replaced Argon in `x-search` at `high` (ahead of Kimi). Neon replaced
+  Argon at the head of `artistry`. Flash-Lite at `low` sits second in
+  `quick`, `simple-work`, and `unspecified-low`. `google-search` (no Search
+  grounding on the plan) and `swarm` (parallel workers would hit the
+  per-minute limit and the pooled 429 together) name no plan model;
+  `writing`, `forensics`, and `review` (now `review-deep`) name none
+  either; the later `review-wide` lane is led by Neon (see Review split
+  below). The pool rule is
+  pinned in `tests/test_model_recommendations.py`: every plan model has a
+  non-Google entry somewhere behind it. Argon keeps `google-search`,
+  `writing`, `synthesize`, and the `x_platform_data` affinity. Projection
+  labels: (gemini-4-neon, high) heads both `deep` and `artistry`, a new
+  head collision that `deep` wins, so (claude-opus-5-5, high) labels
+  `artistry` from second place; (gemini-4-argon, high) labels `synthesize`
+  and (kimi-k3.1-pro, medium) `writing`.
+  Provider families: `google-ai-ultra`, `google`, `gemini`, `openrouter`,
+  plan first, because the plan is the default Google route. The plugin's API key provider lists Neon, Hydrogen, and Carbon
+  among its own models, so a Gemini API key serves them too (Paid Services
+  terms); Argon's row has no `google-ai-ultra`, so a plan sign-in never
+  counts Argon as served. `provider_detection` maps the `google-ai-ultra`
+  login (a `credential_pool` row with a `manual:loopback_pkce` source) or a
+  `model.provider: google-ai-ultra` config to that kind. At dispatch a plan
+  model goes to Hermes as `delegation.model: <id>`; when the session's own
+  provider cannot serve it and exactly one linked provider can,
+  `omh_delegate_route` pins `delegation.provider: google-ai-ultra` (or
+  `gemini`). With both linked, the owner's rule (2026-12-10) is no
+  hard-coded priority: `gemini_route` in providers.json (`omh model-chains
+  provider gemini-route plan|api-key`) picks the route; unset, the plan
+  serves and the route result and `omh model-chains show` carry
+  `GEMINI_ROUTE_NOTICE`. Set and fallback share the rule, and a
+  `model-providers.json` route for one model still wins; the coding lanes,
+  setup and advisory read the same setting (`recorded_gemini_route`). A
+  malformed value counts as unset with a status warning, never voiding the
+  document. Legacy ids map to the plan from config only; an auth.json row
+  under one is not counted. The 7-day grant end is read from the plugin's
+  `credentials/google_accounts.json` (`refresh_token_expires_at` only;
+  in-home, the `~/.config/hermes/credentials/<hash>/` fallback, or a named
+  profile's root) for the `show` renewal line.
+- **Calibration:** the `gemini` family block applies unchanged; Google's
+  plan guide documents no verbosity, eagerness, or tool-use trait to counter.
+- **Named follow-up:** the plan models at their slotted efforts against the
+  previous chains on `benchmarks/live-model-tools/v1`, through a served
+  `google-ai-ultra` route; no served route existed on the onboarding machine.
+
 ### `grok` (Grok Build 0.1, formerly Grok Code Fast)
 
 - **Generation note (2026-10-01):** xAI retired Grok Code Fast on
@@ -1685,7 +1856,14 @@ effort, in both lanes, the shared final order included.
   action, preserve prior reasoning context when the runtime exposes it,
   returned complete and unmodified in its original order; on 5.3, reasoning
   depth is the routed effort level, never a request for no thinking;
-  mechanical steps need no extended plan.
+  mechanical steps need no extended plan; write any requested JSON output file
+  as one top-level keyed JSON object matching the task's exact field names
+  rather than a bare list or invented wrapper key.
+- **Measured (2026-12-14, Nous Portal `z-ai/glm-5.3-flash`, `benchmarks/live-model-tools/v1`, 2 seeds × 6 evaluation templates = 12 tasks):**
+  `control/baseline` (`high`) passed 8 / 12 (66.7%, median 48,969 tokens,
+  19.9s, $0.0350, 3 `invalid_final_json` failures); adding the top-level JSON
+  object key clause lifted pass rate to **11 / 12** (91.7%, +25.0pp, 0
+  `invalid_final_json` failures, median 49,656 tokens, 20.0s, $0.0330).
 - **What OMH injects (composer):** interleave reasoning to interpret evidence
   between contract-building tools; mechanical field assembly needs no extra
   planning; keep unit prompts lean and mechanically explicit and unit scopes
@@ -1885,10 +2063,32 @@ effort, in both lanes, the shared final order included.
   not send.
 - **Placement:** none, on the Qwen4-Max terms: no shipped chain slot and no
   retirement row; an operator places it with `omh model-chains set`.
-- **Measurement (named, unrun):** the `family` vs `optimized` pair for this
-  override on `benchmarks/live-model-tools/v1` at `high`, reading tokens and
-  turn counts first because the counter targets over-long thinking.
-  Optional and paid; no arm is added in this change.
+- **Measured (2026-12-14, Nous Portal `qwen/qwen4-35b-a3b`, `benchmarks/live-model-tools/v1`):**
+  on the six active evaluation templates (`E-RENAME`, `E-BUGFIX`,
+  `E-REFERENCES`, `E-PREDICATE`, `E-SCALE`, `E-EXPLICIT`), 3-seed control
+  `baseline` (`high`) passed 17 / 18 (94.4%, median 86,986 tokens, 31.7s).
+  The prior editorial override without explicit top-level JSON key guidance
+  regressed to 13 / 18 (72.2%, median 88,621 tokens — 5 failures from invented
+  top-level keys `occurrences`/`results`/`functions` or bare arrays). Adding
+  the top-level JSON object key clause lifted `high` to **18 / 18** (100%,
+  0 failures, median 75,055 tokens −14% vs control, $0.0188) and held `low`
+  at 16 / 18 (26.1s). On seed `104729`, `unit` passed 6 / 6 (88,935 tokens)
+  while `unit_lean` dropped to 5 / 6; `lsp-ab` (3/3), `impact-ab` (5/5), and
+  `consistency-ab` (4/4) all passed at `high`, and `low` kept 9 / 9 on
+  `impact-ab` + `consistency-ab` (−24% `impact-ab` wall clock: 31.9s → 24.1s).
+- **Measured (2026-12-14, Nous Portal, `benchmarks/product-ab/v1`, 5 `linked_issue` PRs: `PR-912`, `PR-913`, `PR-1195`, `PR-1281`, `PR-1323`, 420s task cap, 2-worker parallel):**
+  on `qwen/qwen4-35b-a3b` (`low`), `hermes` alone timed out on 4 / 5 PRs and
+  passed 0 / 5, while `omh` completed 4 / 5 within budget and passed 1 / 5
+  (`PR-912`, 276.5s, $0.0132; `PR-913` finished in 55.5s vs 306.3s alone).
+  On `minimax/minimax-m3.1-flash` (`high`), `hermes` timed out on 4 / 5 (0 / 5
+  pass) while `omh` passed 1 / 5 (`PR-912`, 343.4s, $0.0562). On
+  `google/gemma-4-31b-it` (`high`), `hermes` finished all 5 PRs in 46–213s and
+  passed 1 / 5 (`PR-912`, 72.2s, $0.0118), while `omh` hit two concurrent 429
+  `process_crash` runs and one timeout (0 / 5 pass; `PR-1195` tokens dropped
+  49% from 1,035K to 528K). On open-ended repo PRs without pre-scoped unit
+  specs, local 31B–35B models clear ~1/5 solo, confirming OMH's `hybrid-saver`
+  (frontier architect + local/LSP unit worker) and `local-only` scoped-unit
+  positioning.
 
 ### `deepseek` (DeepSeek versioned line)
 
@@ -1949,15 +2149,21 @@ effort, in both lanes, the shared final order included.
   the next Flash release moves it. `deepseek-v4-flash` and
   `deepseek-v4-flash-vision-exp` are routed to V4.1 Flash by the vendor, while
   `deepseek-v4-pro` stays a separately priced model (pricing page re-read
-  2026-10-28). Since 2026-10-17 the pointer serves DeepSeek-V4.1-Flash-1017,
-  an upgrade of this model at "The API calling method and pricing remain
-  unchanged" (change log, re-read 2026-11-06); the relay spelling
-  `deepseek-v4.1-flash-1017` is a second declared alias of the contract.
-  Its row equals the pointer's, so a child observed under it also labels
-  the pointer's category, but nothing projects onto it in reverse. The
-  2026-09-13 measurement below predates the upgrade. Apart from
-  `deepseek-flash` and `deepseek-v4.1-flash-1017`, no spelling inherits — a routed alias is the vendor's wire concern,
-  not a catalog claim. The contract records a 1,000,000-token context,
+  2026-10-28). On 2026-10-17 the pointer moved to DeepSeek-V4.1-Flash-1017
+  ("The API calling method and pricing remain unchanged", change log re-read
+  2026-11-06), and on 2026-12-14 it moved to DeepSeek-V4.1-Flash-1214 ("It is
+  now served by DeepSeek-V4.1-Flash-1214, and the calling method remains
+  unchanged", quick-start and pricing pages re-read 2026-12-14, MIT weights at
+  `deepseek-ai/DeepSeek-V4.1-Flash-1214`, OpenRouter live listing
+  `deepseek/deepseek-v4.1-flash-1214`). Both relay spellings
+  `deepseek-v4.1-flash-1017` and `deepseek-v4.1-flash-1214` are declared
+  aliases of the contract (`1017` stays declared so existing snapshot runs and
+  overrides keep resolving). Each row equals the pointer's, so a child observed
+  under either snapshot also labels the pointer's category, while nothing
+  projects onto either snapshot in reverse. The 2026-09-13 and 2026-11-18
+  measurements below predate the 1214 upgrade. Apart from `deepseek-flash`,
+  `deepseek-v4.1-flash-1017`, and `deepseek-v4.1-flash-1214`, no spelling
+  inherits — a routed alias is the vendor's wire concern, not a catalog claim. The contract records a 1,000,000-token context,
   384,000 max output, thinking on by default at `high`, the documented
   effort ladder `low` / `high` / `max` with no floor to raise to (the
   thinking-mode guide publishes the mapping for every other rung —
@@ -1999,7 +2205,18 @@ effort, in both lanes, the shared final order included.
   arm is how OMH measures it instead. Community harness notes
   (OpenRouter's listing) describe it as strongest on long-horizon tasks that
   run to completion across many steps — the same "keeps working" trait the
-  Astra measurement found expensive on tasks a model will not pass.
+  Astra measurement found expensive on tasks a model will not pass. The
+  2026-12-14 `DeepSeek-V4.1-Flash-1214` model card (official, read 2026-12-14)
+  keeps the same architecture, limits, and API contract while adding stronger
+  parallel tool calling (comparable output length with fewer tool-call round
+  trips and shorter wall-clock completion time) and higher agent benchmark
+  scores under the Claude Code harness (Terminal-Bench 4.1 61.1 vs 39.2 on
+  1017, Terminal-Bench Science 0.1 46.5 vs 11.3, SWE-sweep 13.1 vs 4.9,
+  OSWorld V2.1 83.3 vs 74.9, THU-ResearchMath 65.7 vs 42.7), alongside the
+  `deepseek-recipe` prompt-encoding toolkit. Because the serving contract and
+  documented failure modes are unchanged, the calibration text below stays
+  unchanged pending an optional 1017-vs-1214 paired measurement on
+  `benchmarks/live-model-tools/v1` (unrun by policy against paid benchmarks).
 - **What OMH injects (subagent):** the resolved contract in one sentence —
   thinking is on and the runtime returns earlier reasoning on every tool
   turn, so the visible reply carries the change and the stop rather than a
@@ -2228,17 +2445,17 @@ effort, in both lanes, the shared final order included.
 
 ### `gemma` (Google open-weight Gemma 2 / 3 / 4 line)
 
-- **Model trait:** open-weight dense/E-series models using native tokenized tool calling (`<|tool_call>`); generic XML tool-call examples in system prompts can poison native token emission.
-- **What OMH injects (subagent):** call tools through the runtime's native function interface rather than writing markup in prose, check every stated criterion against observed tool output, and stop after one passing verification run.
+- **Model trait:** open-weight dense/MoE/E-series models using native tokenized tool calling (`<|tool_call>`); generic XML tool-call examples in system prompts can poison native token emission. Gemma 4 (`gemma-4-26b-a4b-it`, `gemma-4-31b-it`) adds `<|think|>` reasoning, so `local_model_profiles.py` keeps `supports_reasoning_effort: True` for Gemma 4 while preserving non-thinking stripping for Gemma 2 / 3. On `benchmarks/live-model-tools/v1`, both Gemma 4 models solved code/search tasks accurately but failed structured-file grading by writing bare JSON arrays (`[...]`) instead of top-level keyed objects.
+- **What OMH injects (subagent):** call tools through the runtime's native function interface rather than writing markup in prose, check every stated criterion against observed tool output, stop after one passing verification run, and write requested JSON output files as one top-level keyed JSON object rather than a bare list or invented wrapper key.
 - **What OMH injects (composer):** write plain, self-contained unit contracts without markup tool examples so native tool tokens stay intact, and state exact boundaries and one verification command per unit.
-- **Source:** Google Gemma 3/4 model cards and local tool-calling parser guidance; editorial, live local benchmark validation pending.
+- **Measured (2026-12-14, Nous Portal, `benchmarks/live-model-tools/v1`, 2 seeds × 6 evaluation templates = 12 tasks):** on `google/gemma-4-31b-it`, `control/baseline` passed 8 / 12 (median 76,745 tokens, $0.0716, 4 `invalid_final_json` bare-array failures); adding the JSON-object sentence while keeping Gemma 4 thinking enabled (`gemma4` profile + `local_middleware=on`) lifted it to **12 / 12** (0 failures, median 56,734 tokens −26%, $0.0523 −27%). On `google/gemma-4-26b-a4b-it`, the same fix lifted `control/baseline` 7 / 12 ($0.0851) to **12 / 12** ($0.0627, −26% cost). Stripping `reasoning_effort` on Gemma 4 dropped `E-SCALE` from 2 / 2 to 0 / 2, confirming that Gemma 4 must not share Gemma 2 / 3's non-thinking strip rule. On `lsp-ab` (seed `104729`), `omh-lsp` kept `google/gemma-4-26b-a4b-it` at 3 / 3 while cutting cost −41% ($0.0337 → $0.0199), median tokens −28% (132,845 → 96,037), and median wall clock −41% (65.1s → 38.6s).
 
 ### `gpt-oss` (OpenAI open-weight Harmony line)
 
-- **Model trait:** open-weight Harmony-formatted reasoning models (`gpt-oss-20b`, `gpt-oss-120b`) with `low`/`medium`/`high` effort rungs; separated from frontier `gpt-` so local runs never inherit GPT-6 Astra calibration or unsupported rungs.
-- **What OMH injects (subagent):** use your Harmony reasoning depth only on unresolved choices within this unit, place the final answer in visible text rather than only in reasoning, and stop after one passing verification run.
+- **Model trait:** open-weight Harmony-formatted reasoning models (`gpt-oss-20b`, `gpt-oss-120b`) with `low`/`medium`/`high` effort rungs; separated from frontier `gpt-` so local runs never inherit GPT-6 Astra calibration or unsupported rungs. Live runs surfaced three concrete failure modes: excessive `terminal(background=true)` polling on short commands (driving 160K–409K tokens), leaked bare JSON `{"calls": [...]}` tool wrappers in visible `content`, and `search_files(target="files", pattern="")` empty-pattern schema errors (repaired in `local_middleware.py`).
+- **What OMH injects (subagent):** use Harmony reasoning depth only on unresolved choices within the unit, place the final answer in visible text rather than only in reasoning, run short commands or tests synchronously (`background=false`) instead of polling background processes, write requested JSON output files as one top-level keyed JSON object, and stop after one passing verification run.
 - **What OMH injects (composer):** route gpt-oss units within its low, medium, or high Harmony effort rungs, state exact file scopes and numbered criteria, and validate once before dispatch.
-- **Source:** OpenAI `gpt-oss` Harmony format specification; editorial, live local benchmark validation pending.
+- **Measured (2026-12-14, Nous Portal, `benchmarks/live-model-tools/v1`, 2 seeds × 6 evaluation templates = 12 tasks):** on `openai/gpt-oss-20b`, the updated calibration plus `local_middleware` repairs (`{"calls": [...]}` unpacking, alias/empty-pattern normalization) lifted pass rate from 3 / 6 (Stage A baseline, median 157,403 tokens, 125.9s, 11 background processes) and 0 / 4 (fresh control, median 296,946 tokens, 16 background processes) to **10 / 12** (median 126,936 tokens −57% vs control, median wall 39.7s −68% vs Stage A, 0.75 background procs/task). On `lsp-ab`, `omh-lsp` lifted `gpt-oss-20b` from 1 / 3 (`patch`) to 2 / 2. On `openai/gpt-oss-120b` (2 seeds × 6 templates = 12 tasks), candidate lifted pass rate from 4 / 6 (Stage A baseline, median 150,069 tokens) to **11 / 12** (92%, median 106,066 tokens −29%).
 
 ### `phi` (Microsoft open-weight Phi line)
 
@@ -2397,11 +2614,102 @@ gate requires a completed paired run on the intended execution surface.
   earlier turns. OMH can describe these in awareness and refuse the one
   route shape it writes itself; everything else is a Hermes-side change or
   an upstream proposal.
+- **Review split (owner decision, 2026-12-10; editorial and unmeasured)** —
+  the routing-recipe category `review` became two lanes. `review-deep` is
+  diff-level correctness, a different model trying to break the diff:
+  GPT-6.2 Sol, then Claude Opus 5.5, at `xhigh` (Kimi K3.1 Pro left the
+  tail). It holds `review`'s canonical position and label. `review-wide`
+  reads the code around the diff through a 1M-token window (cross-file
+  contracts, call-site regressions, docs and tests that no longer agree):
+  Gemini 4 Neon, then Claude Opus 5.5, at `high`, appended after
+  `synthesize`, so Opus follows the plan model under the pool rule. The
+  Codex lane runs GPT-6.2 Sol at `xhigh` and `high` for the two, the
+  Claude Code lane the ordered Claude chain at the same efforts.
+  `review` stays an accepted alias of `review-deep` for units, scripts,
+  CLI arguments, DAG nodes, and override documents; the `review` ROLE is
+  unchanged and still resolves through `unspecified-high` /
+  `unspecified-low`. Projection: Sol at `xhigh` labels `review-deep`;
+  (kimi-k3.1-pro, xhigh) moves `review` -> `forensics` (third there,
+  fifth in `architect`); `review-wide`'s head is `deep`'s head, an
+  accepted collision `deep` wins, so `review-wide` is a label only a lane
+  routed through `omh_delegate_route` carries. A code review runs both
+  lanes side by side: `dag-ulw` guidance asks for two `role=review` nodes
+  and the MCP `omh_dag_plan` planner adds both review lanes before verify
+  when it has the room. An override document that still names `review` is
+  migrated once by `omh update` and by every `omh model-chains` command
+  (`migrate_review_split` in `src/commands/model_chains.py`): the person's
+  chain becomes `review-deep` unchanged, `review-wide` gets no override so
+  the shipped chain keeps applying and following updates (a copy of
+  `review-deep` when every override is a local model, and `omh_dag_plan`
+  plans no shipped cloud `review-wide` lane on such a machine, nor one
+  for a single implementation lane), the
+  `review` key goes, a `review-deep` or `review-wide` key already present
+  is never overwritten, and an invalid or symlinked document is left
+  untouched with a warning. The write keeps the file mode, refuses when
+  the file changed since it was read, and first copies the document to
+  `model-chains.json.pre-review-split`, which a downgrade restores: a
+  plugin from before the split rejects the migrated document and drops
+  every override in it. For the same reason one gate
+  (`review_split_gate`) holds every write, from `omh update` after its
+  gateway restart offer and from every `omh model-chains` command: each
+  installed plugin bundle (root and bot profiles, Hermes-installed ones
+  included) must carry the split reader and no gateway may still run
+  older code; `omh update` also defers after a partial run or with a
+  Hermes-managed plugin. A Hermes CLI or TUI session started before the
+  update keeps its old reader until restarted and is not detectable from
+  disk. Until
+  then the reader resolves `review` to `review-deep` in memory, as do
+  `omh_delegate_route` (also for a position recorded as `review`),
+  `--recommendations` files and the runtime category import.
+  Named follow-up: both lanes on a review corpus against the single
+  `review` chain they replace.
 - **Fanout dispatch credentials** — `_PROVIDER_ENV` in
   `src/coding/hermes_child_dispatch.py` maps providers (anthropic, openai,
   gemini/google/vertex, qwen, deepseek, upstage, zai, opengateway,
   openrouter, nous, azure, bedrock, …) to the environment variables a
   dispatched child needs.
+
+## Measured: open-weight local-main calibration A/B (2026-12-15, Nous Portal)
+
+Claim boundary: one seed (104729), six tasks per model, condition `baseline`,
+edit surface `patch`, isolated control/candidate Hermes homes with
+`local_profile`/`local_middleware: on`. Request dumps confirmed the candidate
+text in 24/24 candidate records and 0/24 control records. Medians are
+`statistics.median` over each arm's raw records (the mean of the two middle
+values for six tasks). This is a non-regression
+check, not statistical evidence of improvement.
+
+| model (effort) | arm | pass | median tokens | cost | median wall s | failures |
+|---|---|---|---|---|---|---|
+| `deepseek-v4.1-flash` (high) | control | 6/6 | 79172.5 | $0.01375 | 27.1 | — |
+| `deepseek-v4.1-flash` (high) | candidate | 6/6 | 91775 | $0.01505 | 28.1 | — |
+| `mimo-v2.6-flash` (high) | control | 6/6 | 66453.5 | $0.00953 | 68.5 | — |
+| `mimo-v2.6-flash` (high) | candidate | 6/6 | 62292 | $0.00931 | 63.8 | — |
+| `nemotron-3-nano` (high) | control | 5/6 | 74460 | $0.01702 | 36.4 | E-PREDICATE (search FN/FP) |
+| `nemotron-3-nano` (high) | candidate | 5/6 | 73828 | $0.02078 | 36.4 | E-REFERENCES (`invalid_final_json`, search FN/FP) |
+| `nemotron-3-super` (medium) | control | 4/6 | 110369.5 | $0.05299 | 76.3 | E-REFERENCES, E-PREDICATE (`invalid_final_json`, search FN/FP) |
+| `nemotron-3-super` (medium) | candidate | 4/6 | 84699 | $0.04029 | 75.0 | E-REFERENCES, E-PREDICATE (`invalid_final_json`, search FN/FP) |
+
+The first run stopped `nemotron-3-super` after E-RENAME, E-BUGFIX and
+E-REFERENCES at the $0.15 cap; a follow-up run with the same candidate text,
+seed and isolation added E-PREDICATE, E-SCALE and E-EXPLICIT. Total spend
+about $0.1794.
+
+What shipped from it:
+
+- **`deepseek-v4.1-flash`, `mimo-v2.6-flash`:** a local-main answer-format rule
+  (final answer in visible text, exact literal edit matches, a requested JSON
+  answer file written as one object keyed by the task's own field names) —
+  non-regression on 1 seed × 6 tasks (6/6 → 6/6). `mimo` also gains its own
+  family match (`mimo-` prefix, local-main block only; worker blocks stay
+  generic). The control arm did not reproduce the earlier Stage A
+  E-PREDICATE failure, so this run does not show the rule fixes it.
+- **`nemotron-3` (Super and Nano):** not applied. The candidate rule targeted
+  `invalid_final_json`, and the candidate arm still failed E-REFERENCES with
+  exactly that on both models (Super also on E-PREDICATE, same as control), so
+  there is no measured gain. Super's candidate used fewer median tokens
+  (110369.5 -> 84699) at the same pass count; one seed does not separate that
+  from run-to-run noise.
 
 ## Measured: the product, not the prompt prefix
 
@@ -2548,14 +2856,16 @@ choose models by, not a guarantee for another persona or skill.
 | `deepseek-v4.1-flash` (exact-model override) | yes → `deepseek` | yes, both override tables, resolved before the family block | exact documented contract (three-rung ladder, no floor) plus stop-shaped counters for the documented traits; the family-vs-optimized pair is the named follow-up, blocked on a served route |
 | `deepseek-flash` (declared pointer alias) | yes → `deepseek` | yes, inherited from canonical `deepseek-v4.1-flash` | the vendor's moving "current Flash" id, declared with a read date; `deepseek-v4-flash`, `deepseek-v4-pro`, and every other DeepSeek id keep the family block |
 | `gpt-6.1-sol` (exact-model override) | yes → `gpt` | yes, both override tables (Astra's wording, byte for byte), resolved before the family block | exact documented contract (Astra's `low`-floor ladder, no `none`; the Codex client's ladder recorded beside it without the Codex-only `ultra`); `gpt-6.1-sol-pro` inherits through a declared projection; editorial for 6.1 Sol, the `family` vs `optimized` pair is the named follow-up |
-| `gpt-6.2-astra`, `gpt-6.2-sol` (exact-model overrides) | yes → `gpt` | yes, both override tables (Astra's wording, byte for byte), resolved before the family block | exact documented contracts (`low`-floor ladder, no `none`; the Codex client's ladder recorded beside each without `ultra`); hold every former GPT-6 Astra / GPT-6.1 Sol slot since 2026-11-18; editorial, the old-vs-new and `family` vs `optimized` pairs are the named follow-up |
+| `gpt-6.2-astra`, `gpt-6.2-sol` (exact-model overrides) | yes → `gpt` | yes, inherited Astra composer and separate workers for Astra and Sol | exact documented contracts (`low`-floor ladder, no `none`; the Codex client's ladder recorded beside each without `ultra`); held every former GPT-6 Astra / GPT-6.1 Sol slot from 2026-11-18 (`gpt-6.2-astra` retired from shipped chains 2026-12-12 behind `gpt-6.3-astra`; `gpt-6.2-sol` keeps its slots); paired Sol worker comparison above. The Astra worker comparison and both `family` vs `optimized` pairs remain open |
+| `gpt-6.3-astra` (exact-model override) | yes → `gpt` | yes, compact worker and inherited Astra composer, resolved before the family block | exact documented API contract (`low`-floor fixed ladder, no `none`, persistent reasoning recorded as a mode, 8/40 and 5% cache reads); holds every former GPT-6.2 Astra slot plus the `deep-work` head at `max` since 2026-12-12; paired worker comparison above, `family` vs `optimized` and `gpt-6.2-astra` vs `gpt-6.3-astra` are the named follow-ups |
 | `gpt-6-sol` (exact contract, no exact calibration; retired from the shipped chains 2026-10-01) | yes → `gpt` | yes, through the family block | exact documented contract (the API `none`-to-`max` ladder; the Codex client's ladder recorded beside it without `none` and without the Codex-only `ultra`); no exact counter: while it held `deep@high` and `main` (until 2026-10-01) those slots reached the calibrated tiers, and none was added because the Codex Sol prompt's keep-working sentence is not importable and no `family` vs `optimized` pair has run; the three generation pairs are the named follow-up |
 | `claude-fable-5-2` (exact contract, no exact calibration) | yes → `claude` | yes, through the family block | exact documented contract (Fable 5.1's request shape: always-on thinking, `low` floor, `high` default, no prefill, sampling parameters, or forced tool choice; $8 / $40 and 0.025x cache reads); heads `ultrabrain` and holds every former Fable 5.1 slot since 2026-11-10; `claude-fable-5.2` is a declared projection; Claude Code needs v2.1.290 or newer for it (observed); `claude-mythos-5-2` is recognized and priced without a contract and in no shipped chain; the 5.1-vs-5.2 pair is the named, unrun follow-up |
 | `gpt-6-luna`, `claude-opus-5-5` (exact contracts, no exact calibration) | yes → `gpt` / `claude` | yes, through the family block | exact documented contracts (Luna's `none`-to-`max` ladder; Opus 5.5's always-on thinking, forced-`tool_choice` 400, and 0.05x cache reads); no exact counter because neither shipped placement reaches the high-effort tier on the subagent side and the Opus composer block is kept byte-stable per the vendor's Opus 5.5 prompting guide; the old-vs-new generation pairs are the named follow-up |
 | `gpt-6.1-terra` (exact contract, no exact calibration) | yes → `gpt` | yes, through the family block | exact documented contract (Luna's `none`-to-`max` ladder, `-pro` projection, 5% cache reads); recognized, priced, and provider-mapped but in no shipped chain; Hermes' Codex route clamps its `max` to `xhigh` until Hermes adds the id to its GPT-6 tier tables |
 | `gpt-6-cyber` (exact-model override, access-gated) | yes → `gpt` | yes, both override tables (Astra's wording, byte for byte), resolved before the family block | exact documented contract (its own limits, endpoints, and price; Astra's `low`-floor ladder inherited and labeled `effort_ladder_source`); Daybreak Red only, in no shipped chain; editorial and unmeasured, because no route this repo can reach serves it |
 | `gpt-5.6-cyber`, `gpt-6-rosalind` (no contract, access-gated) | yes → `gpt` | yes, through the family block | priced and labeled, but neither documents a ladder, so an effort passes through as for any contract-less `gpt` id; no provider row, so every provider answers unknown; in no shipped chain |
-| `deepseek-v4.1-flash-1017` (declared alias, relay spelling) | yes → `deepseek` | yes, inherited from canonical `deepseek-v4.1-flash` | the snapshot `deepseek-flash` has served since 2026-10-17, under a spelling DeepSeek itself does not accept; keeps the pointer's category label, not its display label, and the portfolio report reads it as `unmeasured` because it has no chain placement of its own |
+| `deepseek-v4.1-flash-1017` (declared alias, relay spelling) | yes → `deepseek` | yes, inherited from canonical `deepseek-v4.1-flash` | the 2026-10-17 snapshot `deepseek-flash` previously served, kept declared under a spelling DeepSeek itself does not accept; keeps the pointer's category label, not its display label, and the portfolio report reads it as `unmeasured` because it has no chain placement of its own |
+| `deepseek-v4.1-flash-1214` (declared alias, relay spelling) | yes → `deepseek` | yes, inherited from canonical `deepseek-v4.1-flash` | the snapshot `deepseek-flash` has served since 2026-12-14, under the relay spelling (`deepseek/deepseek-v4.1-flash-1214` on OpenRouter; DeepSeek itself does not accept it); inherits the V4.1 Flash contract, price, calibration, and pointer category label (not its display label), with 1017-vs-1214 measurement recorded as an optional unrun follow-up |
 | `openai-gpt-`, `anthropic-claude-` (design-qualified aliases) | yes → `gpt` / `claude` | yes, through the design family | concrete models.dev/OpenCode serving ids carry these sub-prefixes; their catalog `base_model` fields establish the underlying design family |
 | other `openai-`, `anthropic-` vendor-qualified ids | recognized as model targets, family `unknown` | no → `generic` | vendor qualification alone does not establish a design; O-series, image, and emerging ids remain uncalibrated |
 | `kimi-k3.1-pro`, `kimi-k3.1-pro-highspeed` (exact contracts, no exact calibration) | yes → `kimi` | yes, through the family block | exact documented contracts (three-rung `low`/`high`/`max` ladder with `max` as default, every other rung raised on record; Highspeed has its own rate card); K3.1 Pro holds every former Kimi K3 slot since 2026-10-24, Highspeed is recognition-only; the K3-vs-K3.1 pair is the named follow-up, blocked on a served route |
@@ -2628,9 +2938,10 @@ not an observed model failure. Retirements carry successor, scope, and owner
 decision date. GPT-5.6 Sol's 2026-09-11 frontier-slot retirement was widened
 on 2026-09-23 to every shipped chain (successor `gpt-6-sol`), and GPT-5.6
 Terra was retired the same day to the same successor. GPT-6 Sol was retired
-from every shipped chain on 2026-10-01 (successor `gpt-6.1-sol`), and GPT-6
+from every shipped chain on 2026-10-01 (successor `gpt-6.1-sol`), GPT-6
 Astra and GPT-6.1 Sol on 2026-11-18 (successors `gpt-6.2-astra` and
-`gpt-6.2-sol`). Older ids stay
+`gpt-6.2-sol`), and GPT-6.2 Astra on 2026-12-12 (successor `gpt-6.3-astra`).
+Older ids stay
 routable, priced, and provider-mapped.
 
 The report imports the contract audit's inventory parser, unions `models`,

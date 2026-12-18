@@ -6,18 +6,25 @@ import abc
 import copy
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from _cli_harness import run_cli
-from _local_package import load_local_package
+# `python -m unittest tests.X` does not put tests/ on sys.path the way pytest's `pythonpath` does.
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
+
+from _cli_harness import run_cli  # noqa: E402
+from _local_package import load_local_package  # noqa: E402
 
 load_local_package()
 
 from omh.coding.model_routing import model_family  # noqa: E402
 from omh.commands.model_chains import build_local_preset_overrides  # noqa: E402
+from omh.install.plugin_pack import _manifest_list  # noqa: E402
 from omh.maintenance.doctor import run_doctor  # noqa: E402
 from omh.paths import OmhPaths  # noqa: E402
 from omh.plugin_bundle.omh import (  # noqa: E402
@@ -93,6 +100,134 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
         )
         self.assertFalse(ollama_cloud["active"])
 
+    def test_known_cloud_proxy_provider_id_matches_exact_normalized_names(self) -> None:
+        matches = local_runtime.is_known_cloud_proxy_provider_id
+        for name in ("cliproxyapi", "cli-proxy-api", "claude-proxy", "cliproxy", "cliproxyapi-direct"):
+            for provider in (name, f"  CuStOm: {name.upper()}  "):
+                with self.subTest(provider=provider):
+                    self.assertTrue(matches(provider))
+        for provider in (None, 8317, "", "  ", "custom:", "custom:  ", "cpa", "custom", "auto",
+                         "custom:custom:cliproxyapi", "custom: custom:cliproxyapi",
+                         "my-cliproxyapi", "cliproxyapi/v1", "my-cliproxyapi-test"):
+            with self.subTest(provider=provider):
+                self.assertFalse(matches(provider))
+
+    def test_known_cloud_proxy_providers_keep_cloud_posture_and_expose_omh_dag(self) -> None:
+        # Exact aliases, single custom: prefix, and case/whitespace variants stay cloud even on loopback.
+        for provider in (
+            "cliproxyapi",
+            "cli-proxy-api",
+            "claude-proxy",
+            "cliproxy",
+            "cliproxyapi-direct",
+            "custom:cliproxyapi",
+            "custom:cliproxyapi-direct",
+            "  CUSTOM:CLIProxyAPI  ",
+            "custom: claude-proxy",
+        ):
+            with self.subTest(proxy_provider=provider):
+                (self.home / "config.yaml").write_text(
+                    f"model:\n  provider: {json.dumps(provider)}\n  default: claude-opus-5-5\n"
+                    "  base_url: http://127.0.0.1:8317/v1\n",
+                    encoding="utf-8",
+                )
+                posture = local_runtime.read_local_runtime_posture(self.home)
+                self.assertFalse(posture["active"])
+                self.assertFalse(posture["detected_local"])
+                self.assertEqual(posture["reasons"], [])
+                self.assertEqual(posture["toolset_mode"], "full")
+                self.assertEqual(posture["concurrent_slots"], 4)
+                self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+                self.assertFalse(local_runtime.local_flush_deferred(self.home))
+
+        # Local-looking model names served through a known cloud proxy also stay cloud.
+        for model_name in ("gemma4:31b", "qwen4-35b-a3b-q4_k_m.gguf"):
+            with self.subTest(proxy_model=model_name):
+                posture = local_runtime.read_local_runtime_posture(
+                    self.home,
+                    provider="cliproxyapi",
+                    model=model_name,
+                    base_url="http://127.0.0.1:8317/v1",
+                )
+                self.assertFalse(posture["active"])
+                self.assertEqual(posture["reasons"], [])
+
+        # Ambiguous, generic, or double-prefixed provider ids preserve existing loopback local detection.
+        for provider in ("cpa", "custom:cpa", "custom", "auto", "custom:custom:cliproxyapi", "cliproxyapi-extra", ""):
+            with self.subTest(non_proxy_provider=provider):
+                provider_line = f"  provider: {provider}\n" if provider else ""
+                (self.home / "config.yaml").write_text(
+                    f"model:\n{provider_line}  default: claude-opus-5-5\n  base_url: http://127.0.0.1:8080/v1\n",
+                    encoding="utf-8",
+                )
+                posture = local_runtime.read_local_runtime_posture(self.home)
+                self.assertTrue(posture["active"])
+                self.assertEqual(posture["toolset_mode"], "lean")
+
+        # Turn-level provider switches work in both directions.
+        (self.home / "config.yaml").write_text(
+            "model:\n  provider: ollama\n  base_url: http://localhost:11434/v1\n  default: qwen4:35b-a3b\n",
+            encoding="utf-8",
+        )
+        switched_to_proxy = local_runtime.read_local_runtime_posture(
+            self.home,
+            provider="cliproxyapi",
+            model="claude-opus-5-5",
+            base_url="http://127.0.0.1:8317/v1",
+        )
+        self.assertFalse(switched_to_proxy["active"])
+
+        (self.home / "config.yaml").write_text(
+            "model:\n  provider: cliproxyapi\n  base_url: http://127.0.0.1:8317/v1\n  default: claude-opus-5-5\n",
+            encoding="utf-8",
+        )
+        switched_to_local = local_runtime.read_local_runtime_posture(
+            self.home,
+            provider="ollama",
+            model="qwen4:35b-a3b",
+            base_url="",
+        )
+        self.assertTrue(switched_to_local["active"])
+
+    def test_known_cloud_proxy_preserves_explicit_overrides_and_env_precedence(self) -> None:
+        (self.home / "config.yaml").write_text(
+            "model:\n  provider: cliproxyapi\n  default: claude-opus-5-5\n  base_url: http://127.0.0.1:8317/v1\n"
+            "plugins:\n  entries:\n    omh:\n      settings:\n        local_profile: on\n",
+            encoding="utf-8",
+        )
+        forced_on = local_runtime.read_local_runtime_posture(self.home)
+        self.assertTrue(forced_on["active"])
+        self.assertFalse(forced_on["detected_local"])
+        self.assertEqual(forced_on["toolset_mode"], "lean")
+        self.assertEqual(forced_on["concurrent_slots"], 1)
+        self.assertFalse(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+
+        # Env beats YAML.
+        os.environ[local_runtime.LOCAL_PROFILE_ENV] = "off"
+        env_off = local_runtime.read_local_runtime_posture(self.home)
+        self.assertFalse(env_off["active"])
+        self.assertEqual(env_off["toolset_mode"], "full")
+        self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+
+        # Explicit toolset override still applies on an inactive cloud-proxy profile.
+        os.environ[local_runtime.LOCAL_TOOLSET_ENV] = "lean"
+        lean_override = local_runtime.read_local_runtime_posture(self.home)
+        self.assertFalse(lean_override["active"])
+        self.assertEqual(lean_override["toolset_mode"], "lean")
+        self.assertFalse(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+
+        # Explicit local_toolset: full still applies on an active local engine.
+        (self.home / "config.yaml").write_text(
+            "model:\n  provider: ollama\n  default: qwen4:35b-a3b\n",
+            encoding="utf-8",
+        )
+        os.environ.pop(local_runtime.LOCAL_PROFILE_ENV, None)
+        os.environ[local_runtime.LOCAL_TOOLSET_ENV] = "full"
+        full_override = local_runtime.read_local_runtime_posture(self.home)
+        self.assertTrue(full_override["active"])
+        self.assertEqual(full_override["toolset_mode"], "full")
+        self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+
     def test_dual_register_deduplicates_middleware_and_never_squats_context_engine_slot(self) -> None:
         manager = type("_Mgr", (), {"_middleware": {}, "_context_engine": None, "_system_prompt_sections": {}})()
 
@@ -134,6 +269,9 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
             (self.home / "config.yaml").write_text("model:\n  provider: anthropic\n", encoding="utf-8")
             register(real_ctx)
             register(_CollectorCtx())
+            # Hermes validates these declarations against the kinds actually registered.
+            manifest = Path(__file__).resolve().parents[1] / "src" / "plugin_bundle" / "omh" / "plugin.yaml"
+            self.assertCountEqual(_manifest_list(manifest, "provides_middleware"), manager._middleware.keys())
             # Middleware registered exactly once per kind across dual load.
             self.assertEqual(len(manager._middleware.get("llm_request", [])), 1)
             self.assertEqual(len(manager._middleware.get("llm_execution", [])), 1)
@@ -182,6 +320,21 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
             ]
             self.assertEqual(set(local_enabled), set(local_runtime.LOCAL_LEAN_CORE_TOOLS))
 
+            (self.home / "config.yaml").write_text(
+                "model:\n  provider: cliproxyapi\n  default: claude-opus-5-5\n  base_url: http://127.0.0.1:8317/v1\n",
+                encoding="utf-8",
+            )
+            proxy_enabled = [
+                name for name, fn in registered
+                if name.startswith("omh_") and name not in {"omh_jev_ask", "omh_omher_terminal"} and (fn is None or fn())
+            ]
+            self.assertEqual(len(proxy_enabled), 24)
+            self.assertIn("omh_dag", proxy_enabled)
+
+            (self.home / "config.yaml").write_text(
+                "model:\n  provider: ollama\n  default: qwen4:35b-a3b\n",
+                encoding="utf-8",
+            )
             os.environ[local_runtime.LOCAL_TOOLSET_ENV] = "full"
             override_enabled = [
                 name for name, fn in registered
@@ -323,6 +476,17 @@ class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
         self.assertIn("Python SyntaxError", data[syntax_check.SYNTAX_CHECK_KEY])
         self.assertNotIn("SECRET_TOKEN", data[syntax_check.SYNTAX_CHECK_KEY])
 
+        # Mode-less V4A patch (Hermes' advertised V4A shape) is syntax-checked too.
+        v4a_out = syntax_check.annotate_edit_syntax_error(
+            tool_name="patch",
+            args={"patch": "*** Begin Patch\n*** Update File: broken.py\n@@\n-pass\n+def oops(:\n*** End Patch\n"},
+            result=json.dumps({"status": "ok"}),
+            workspace_root=str(self.workspace),
+            hermes_home=str(self.home),
+        )
+        self.assertIsNotNone(v4a_out)
+        self.assertIn("Python SyntaxError", json.loads(v4a_out or "{}")[syntax_check.SYNTAX_CHECK_KEY])
+
         # Path traversal outside workspace is rejected.
         outside = self.root / "outside.py"
         outside.write_text("def bad(:\n", encoding="utf-8")
@@ -387,6 +551,24 @@ class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
 
 
 class LocalMiddlewareAndContextEngineTests(unittest.TestCase):
+    def test_mlx_checkpoint_preserves_medium_on_local_requests(self) -> None:
+        checkpoint = "Qwen3.8-27B-Uncensored-MLX-4bit"
+        for model, expected in (
+            (checkpoint, "medium"),
+            ("omlx/" + checkpoint.lower(), "medium"),
+            (checkpoint + "-custom", "high"),
+            ("Qwen3.8-27B-MLX-4bit", "high"),
+        ):
+            with self.subTest(model=model):
+                request = {"model": model, "reasoning_effort": "medium", "extra_body": {"reasoning_effort": "medium"}}
+                result = local_middleware.local_llm_request_middleware(
+                    request=request, provider="omlx", base_url="http://127.0.0.1:8000/v1", api_mode="chat_completions",
+                )
+                outgoing = (result or {}).get("request", request)
+                self.assertEqual(outgoing["reasoning_effort"], expected)
+                self.assertEqual(outgoing["extra_body"]["reasoning_effort"], expected)
+                self.assertEqual(request["reasoning_effort"], "medium")
+
     def test_llm_request_middleware_respects_cloud_off_effort_user_num_ctx_and_api_mode(self) -> None:
         # Cloud call is untouched.
         self.assertIsNone(
@@ -636,6 +818,37 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
             checks_off = {c.name: c for c in run_doctor(paths, state_write=False)}
             self.assertEqual(checks_off["local_llm_posture"].severity, "ok")
 
+            # Known cloud proxy on loopback reports inactive/full with unchanged schema.
+            (hermes_home / "config.yaml").write_text(
+                "model:\n  provider: cliproxyapi\n  default: claude-opus-5-5\n"
+                "  base_url: http://127.0.0.1:8317/v1\n",
+                encoding="utf-8",
+            )
+            checks_proxy = {c.name: c for c in run_doctor(paths, state_write=False)}
+            proxy_check = checks_proxy["local_llm_posture"]
+            self.assertEqual(proxy_check.severity, "ok")
+            self.assertEqual(proxy_check.detail["schema_version"], "local_llm_posture/v1")
+            self.assertFalse(proxy_check.detail["active"])
+            self.assertFalse(proxy_check.detail["detected_local"])
+            self.assertEqual(proxy_check.detail["toolset_mode"], "full")
+            self.assertEqual(proxy_check.detail["concurrent_slots"], 4)
+            self.assertFalse(proxy_check.detail["memory_flush_deferred"])
+
+    def test_mlx_checkpoint_uses_three_local_efforts_without_changing_chain_order(self) -> None:
+        model = "omlx/Qwen3.8-27B-Uncensored-MLX-4bit"
+        local = build_local_preset_overrides("local-only", local_model=model)
+        for category, effort in (("quick", "low"), ("simple-work", "low"), ("capable", "medium"),
+                                 ("architect", "high"), ("review-deep", "high"), ("review-wide", "high")):
+            self.assertEqual(local[category], [{"model": model, "reasoning_effort": effort}])
+        hybrid = build_local_preset_overrides(
+            "hybrid-saver", local_model=model, fast_model="devstral:24b", cloud_model="claude-opus-5-5",
+        )
+        self.assertEqual(hybrid["capable"], [{"model": "claude-opus-5-5", "reasoning_effort": "high"},
+                                             {"model": model, "reasoning_effort": "medium"}])
+        self.assertEqual(hybrid["quick"][0], {"model": "devstral:24b"})
+        other = build_local_preset_overrides("local-only", local_model="qwen4:35b-a3b", fast_model=model)
+        self.assertEqual(other["capable"], [{"model": "qwen4:35b-a3b", "reasoning_effort": "high"}])
+
     def test_model_chains_preset_cli_and_edge_cases(self) -> None:
         local_only = build_local_preset_overrides("local-only", local_model="qwen4:35b-a3b", fast_model="devstral:24b")
         self.assertEqual(local_only["architect"], [{"model": "qwen4:35b-a3b", "reasoning_effort": "high"}])
@@ -646,6 +859,17 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
         self.assertEqual(len(dedup["quick"]), 1)
         non_reason_cloud = build_local_preset_overrides("hybrid-saver", local_model="qwen4:35b-a3b", cloud_model="codestral-2508")
         self.assertEqual(non_reason_cloud["architect"][0], {"model": "codestral-2508"})
+
+        # A model that caps below `high` keeps its strongest allowed rung on heavy
+        # lanes instead of falling to the first listed rung (`none` = reasoning off).
+        capped = build_local_preset_overrides("local-only", local_model="nemotron-3-super:120b")
+        self.assertEqual(capped["ultrabrain"], [{"model": "nemotron-3-super:120b", "reasoning_effort": "medium"}])
+        self.assertEqual(capped["quick"], [{"model": "nemotron-3-super:120b", "reasoning_effort": "low"}])
+        # `low` on a ladder without `low`-or-below takes the weakest rung above it.
+        from omh.commands.model_chains import _clamp_preset_effort
+        self.assertEqual(_clamp_preset_effort("low", ("high", "max")), "high")
+        self.assertEqual(_clamp_preset_effort("xhigh", ("low", "high", "max")), "high")
+        self.assertEqual(_clamp_preset_effort("medium", ("off", "low", "high", "xhigh")), "low")
 
         # local-only rejects --cloud-model; trailing :effort rejected.
         with self.assertRaises(ValueError):
@@ -686,6 +910,19 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
             saved = json.loads((root / "omh" / "routing" / "model-chains.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["categories"]["quick"][0]["model"], "qwen4:35b-a3b")
 
+            # Text mode prints the applied line and then the current chain table.
+            text_code, text_out, text_err = run_cli(
+                [
+                    "--omh-home", str(root / "omh"),
+                    "--hermes-home", str(root / "hermes"),
+                    "model-chains", "preset", "local-only",
+                    "--local-model", "qwen4:35b-a3b",
+                ]
+            )
+            self.assertEqual(text_code, 0, text_err)
+            self.assertIn("Applied 'local-only' preset", text_out)
+            self.assertIn("Current model chains", text_out)
+
             # Non-generative model refused.
             bad_code, _bad_out, _bad_err = run_cli(
                 [
@@ -696,6 +933,269 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
                 ]
             )
             self.assertEqual(bad_code, 2)
+
+    def test_stage_c_local_profiles_and_middleware_repairs(self) -> None:
+        # Qwen4 uses qwen4 vLLM parsers while Qwen3 hybrid keeps qwen3_coder/qwen3.
+        q4 = local_model_profiles.local_model_profile("qwen/qwen4-35b-a3b")
+        self.assertEqual(q4["tool_parsers"]["vllm"], "qwen4")
+        self.assertEqual(q4["reasoning_parsers"]["vllm"], "qwen4")
+        q3 = local_model_profiles.local_model_profile("qwen/qwen3-30b-a3b")
+        self.assertEqual(q3["tool_parsers"]["vllm"], "qwen3_coder")
+
+        # Gemma 4 keeps reasoning_effort enabled while Gemma 3 remains non-thinking.
+        g4 = local_model_profiles.local_model_profile("google/gemma-4-31b-it")
+        self.assertTrue(g4["supports_reasoning_effort"])
+        self.assertEqual(g4["reasoning_parsers"]["vllm"], "gemma4")
+        g3 = local_model_profiles.local_model_profile("google/gemma-3-27b-it")
+        self.assertFalse(g3["supports_reasoning_effort"])
+
+        # Nemotron-3-Super caps reasoning_effort at medium; MiniMax gets its own profile.
+        ns = local_model_profiles.local_model_profile("nvidia/nemotron-3-super-120b-a12b")
+        self.assertEqual(ns["allowed_efforts"], ("none", "low", "medium"))
+        mm = local_model_profiles.local_model_profile("minimax/minimax-m3.1-flash")
+        self.assertEqual(mm["family"], "minimax")
+        self.assertIn("max", mm["allowed_efforts"])
+
+        # Leaked bare JSON `{"calls": [...]}` wrapper observed on gpt-oss-20b is repaired.
+        leaked_batch = json.dumps(
+            {"calls": [{"name": "terminal", "arguments": {"command": "pytest -q"}}]}
+        )
+        repaired, cleaned = local_middleware.extract_leaked_tool_calls(leaked_batch, {"terminal"})
+        self.assertEqual(len(repaired), 1)
+        self.assertEqual(repaired[0]["function"]["name"], "terminal")
+        self.assertEqual(cleaned, "")
+        # Prose around bare JSON is never executed.
+        prose_batch = f"Example:\n{leaked_batch}"
+        self.assertEqual(local_middleware.extract_leaked_tool_calls(prose_batch, {"terminal"})[0], [])
+
+        # Parameter alias normalization + empty search_files(target="files") pattern repair.
+        with mock.patch.dict(os.environ, {local_runtime.LOCAL_PROFILE_ENV: "on"}):
+            patch_res = local_middleware.local_tool_request_middleware(
+                tool_name="patch",
+                args={"file_path": "`src/a.py`", "old_str": "a", "new_str": "b"},
+            )
+            self.assertIsNotNone(patch_res)
+            self.assertEqual(
+                patch_res["args"],  # type: ignore[index]
+                {"path": "src/a.py", "old_string": "a", "new_string": "b"},
+            )
+            search_res = local_middleware.local_tool_request_middleware(
+                tool_name="search_files",
+                args={"target": "files", "pattern": "", "directory": "src"},
+            )
+            self.assertIsNotNone(search_res)
+            self.assertEqual(
+                search_res["args"],  # type: ignore[index]
+                {"target": "files", "pattern": "*", "path": "src"},
+            )
+            term_res = local_middleware.local_tool_request_middleware(
+                tool_name="terminal",
+                args={"cmd": "pytest -q"},
+            )
+            self.assertIsNotNone(term_res)
+            self.assertEqual(term_res["args"], {"command": "pytest -q"})  # type: ignore[index]
+
+    def test_wave2_multidialect_leaked_tool_calls_and_profiles(self) -> None:
+        # Gemma 4 native tokenized leak with <|"|> string delimiters and unquoted keys.
+        gemma_leak = '<|thought|>plan<|thought|><|tool_call>call:read_file{path:<|"|>src/a.py<|"|>,limit:20}<tool_call|>'
+        calls, cleaned = local_middleware.extract_leaked_tool_calls(gemma_leak, {"read_file"})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["function"]["name"], "read_file")
+        self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"path": "src/a.py", "limit": 20})
+        self.assertNotIn("<|tool_call>", cleaned)
+
+        # Gemma 4 leak inside <|thought|> must NEVER execute.
+        inside_thought = '<|thought|><|tool_call>call:read_file{path:<|"|>secret<|"|>}<tool_call|><|thought|>Done.'
+        self.assertEqual(local_middleware.extract_leaked_tool_calls(inside_thought, {"read_file"})[0], [])
+
+        # Qwen3/Qwen4 XML leak wrapped inside <tool_call>.
+        qwen_xml = "<tool_call><function=search_files><parameter=path>src</parameter><parameter=pattern>foo</parameter></function></tool_call>"
+        q_calls, q_cleaned = local_middleware.extract_leaked_tool_calls(qwen_xml, {"search_files"})
+        self.assertEqual(len(q_calls), 1)
+        self.assertEqual(q_calls[0]["function"]["name"], "search_files")
+        self.assertEqual(json.loads(q_calls[0]["function"]["arguments"]), {"path": "src", "pattern": "foo"})
+        self.assertEqual(q_cleaned, "")
+
+        # <invoke> XML leak (MiniMax/Hermes/GLM) rejects non-allowlisted tools.
+        invoke_xml = '<invoke name="terminal"><parameter name="command">pytest -q</parameter></invoke>'
+        i_calls, _ = local_middleware.extract_leaked_tool_calls(invoke_xml, {"terminal"})
+        self.assertEqual(len(i_calls), 1)
+        self.assertEqual(json.loads(i_calls[0]["function"]["arguments"]), {"command": "pytest -q"})
+        self.assertEqual(local_middleware.extract_leaked_tool_calls(invoke_xml, {"read_file"})[0], [])
+
+        # Extended open-weight profiles.
+        self.assertFalse(local_model_profiles.local_model_profile("nvidia/nemotron-3-nano-30b-a3b")["supports_reasoning_effort"])
+        self.assertEqual(local_model_profiles.local_model_profile("z-ai/glm-5.3-flash")["allowed_efforts"], ("low", "high", "max"))
+        self.assertEqual(local_model_profiles.local_model_profile("deepseek/deepseek-v4.1-flash")["allowed_efforts"], ("low", "high", "xhigh", "max"))
+        self.assertFalse(local_model_profiles.local_model_profile("xiaomi/mimo-v2.6-flash")["supports_reasoning_effort"])
+        self.assertTrue(local_runtime.is_local_model_id("mimo:v2.6-flash"))
+
+
+class LocalWave4IntegrationTests(unittest.TestCase):
+    """Long-horizon guards, patch recovery and `omh local-setup` wired end to end."""
+
+    LOCAL = {"model": "devstral:24b", "provider": "ollama", "base_url": "http://localhost:11434/v1"}
+    CLOUD = {"model": "claude-opus-5-5", "provider": "anthropic", "base_url": "https://api.anthropic.com/v1"}
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        old = os.environ.pop(local_runtime.LOCAL_MIDDLEWARE_ENV, None)
+        if old is not None:
+            self.addCleanup(os.environ.__setitem__, local_runtime.LOCAL_MIDDLEWARE_ENV, old)
+        for sid in ("wave4-local", "wave4-cloud"):
+            local_middleware.reset_local_session(session_id=sid)
+            self.addCleanup(local_middleware.reset_local_session, session_id=sid)
+
+    def _request(self, session_id: str, target: dict[str, str], messages: list | None = None, *, api_call_count: int = 2):
+        # A pinned temperature/top_p/num_ctx makes every other local rewrite a no-op, so only the guard can change it.
+        request = {
+            "model": target["model"],
+            "temperature": 0.1,
+            "top_p": 0.9,
+            "extra_body": {"options": {"num_ctx": 32_768}},
+            "messages": messages if messages is not None else [{"role": "user", "content": "fix the bug"}],
+        }
+        return local_middleware.local_llm_request_middleware(
+            request=request, api_mode="chat_completions", session_id=session_id,
+            api_call_count=api_call_count, **target,
+        )
+
+    def _tool(self, session_id: str, tool_name: str, args: dict, result: str, status: str = "ok"):
+        return transform_tool_result(
+            tool_name=tool_name, args=args, result=result, session_id=session_id,
+            turn_id="t1", tool_call_id="c1", status=status,
+        )
+
+    def test_patch_mismatch_gets_numbered_snippet_then_fallback_hint_on_local_only(self) -> None:
+        from omh.plugin_bundle.omh import local_deliverable, local_edit_guard
+
+        self.enterContext(mock.patch.object(local_edit_guard, "_root", return_value=str(self.root.resolve())))
+        self.enterContext(mock.patch.object(
+            local_deliverable, "read_workspace_text", return_value="def add(a, b):\n    total = a + b\n    return total\n",
+        ))
+        args = {"path": "calc.py", "old_string": "    total = a+b\n    return  total", "new_string": "    return a + b"}
+        miss = json.dumps({"success": False, "error": "Could not find a match for old_string in the file"})
+
+        self.assertIsNone(self._request("wave4-local", self.LOCAL))
+        self.assertTrue(local_middleware.is_local_session_active("wave4-local"))
+        first = self._tool("wave4-local", "patch", args, miss, status="error")
+        self.assertIsInstance(first, str)
+        self.assertTrue(first.startswith(miss))
+        self.assertIn("[OMH local patch recovery]", first)
+        self.assertIn("2|    total = a + b", first)
+        self.assertNotIn("read_file(", first)
+        second = self._tool("wave4-local", "patch", args, miss, status="error")
+        self.assertIn("read_file(", second)
+        self.assertNotIn("write_file", second)
+
+        # Cloud session: the same mismatch is left to the other passes, with no recovery appendix.
+        self.assertIsNone(self._request("wave4-cloud", self.CLOUD))
+        self.assertFalse(local_middleware.is_local_session_active("wave4-cloud"))
+        cloud = self._tool("wave4-cloud", "patch", args, miss, status="error")
+        self.assertNotIn("[OMH local patch recovery]", cloud or miss)
+
+    def test_repeat_loop_and_false_completion_guards_fire_on_local_only(self) -> None:
+        from omh.plugin_bundle.omh.hooks.result_transforms import transform_llm_output
+        from omh.plugin_bundle.omh.local_long_horizon import GUARD_PREFIX
+
+        for sid, target in (("wave4-local", self.LOCAL), ("wave4-cloud", self.CLOUD)):
+            self._request(sid, target)
+            for _ in range(3):
+                self._tool(sid, "read_file", {"path": "src/app.py"}, json.dumps({"content": "1|x = 1"}))
+
+        # Repeat loop: the next local request carries one guard note at the tail; the system prefix is untouched.
+        system = {"role": "system", "content": "stable system prompt"}
+        local = self._request("wave4-local", self.LOCAL, [system, {"role": "tool", "content": "1|x = 1"}])
+        self.assertIsNotNone(local)
+        messages = local["request"]["messages"]  # type: ignore[index]
+        self.assertEqual(messages[0], system)
+        self.assertIn(GUARD_PREFIX, messages[-1]["content"])
+        self.assertIn("read_file", messages[-1]["content"])
+        self.assertIsNone(self._request("wave4-cloud", self.CLOUD, [system, {"role": "tool", "content": "1|x = 1"}]))
+
+        # A failed test run, then a reply claiming success, gets the corrective notice appended.
+        failed = json.dumps({"output": "FAILED tests/test_app.py::test_add\n1 failed in 0.1s", "exit_code": 1})
+        for sid in ("wave4-local", "wave4-cloud"):
+            self._tool(sid, "terminal", {"command": "python -m pytest -q"}, failed, status="error")
+        claim = "All tests pass, the fix is done."
+        local_reply = transform_llm_output(response_text=claim, session_id="wave4-local", turn_id="t1", platform="cli")
+        self.assertIsInstance(local_reply, str)
+        self.assertTrue(local_reply.startswith(claim))
+        self.assertIn(f"{GUARD_PREFIX} Completion is not verified", local_reply)
+        cloud_reply = transform_llm_output(response_text=claim, session_id="wave4-cloud", turn_id="t1", platform="cli")
+        self.assertNotIn(GUARD_PREFIX, cloud_reply or claim)
+
+        # Session teardown drops every piece of local guard state.
+        local_middleware.reset_local_session(session_id="wave4-local")
+        self.assertFalse(local_middleware.is_local_session_active("wave4-local"))
+
+    def test_healthy_local_session_request_is_unchanged(self) -> None:
+        self.assertIsNone(self._request("wave4-local", self.LOCAL))
+        self.assertTrue(local_middleware.is_local_session_active("wave4-local"))
+
+    def test_context_pressure_counts_the_tools_schema(self) -> None:
+        from omh.plugin_bundle.omh.local_long_horizon import GUARD_PREFIX
+
+        # ~40% of a 32k window in messages, ~45% in the tools schema: only the sum crosses 75%.
+        messages = [{"role": "user", "content": "x" * (32_768 * 4 * 40 // 100)}]
+        tools = [{"type": "function", "function": {"name": "t", "description": "d" * (32_768 * 4 * 45 // 100)}}]
+        without = self._request("wave4-local", self.LOCAL, list(messages))
+        self.assertIsNone(without)
+        request = {
+            "model": self.LOCAL["model"], "temperature": 0.1, "top_p": 0.9,
+            "extra_body": {"options": {"num_ctx": 32_768}},
+            "messages": list(messages), "tools": tools,
+        }
+        result = local_middleware.local_llm_request_middleware(
+            request=request, api_mode="chat_completions", session_id="wave4-local",
+            api_call_count=2, **self.LOCAL,
+        )
+        self.assertIsNotNone(result)
+        tail = result["request"]["messages"][-1]["content"]  # type: ignore[index]
+        self.assertIn(GUARD_PREFIX, tail)
+        self.assertIn("75%", tail)
+
+    def test_file_tool_request_marks_a_local_session_before_its_first_llm_request(self) -> None:
+        os.environ[local_runtime.LOCAL_MIDDLEWARE_ENV] = "on"
+        self.addCleanup(os.environ.pop, local_runtime.LOCAL_MIDDLEWARE_ENV, None)
+        self.assertFalse(local_middleware.is_local_session_active("wave4-local"))
+        local_middleware.local_tool_request_middleware(
+            tool_name="read_file", args={"path": "src/app.py"}, session_id="wave4-local",
+        )
+        self.assertTrue(local_middleware.is_local_session_active("wave4-local"))
+
+        os.environ[local_runtime.LOCAL_MIDDLEWARE_ENV] = "off"
+        local_middleware.local_tool_request_middleware(
+            tool_name="read_file", args={"path": "src/app.py"}, session_id="wave4-cloud",
+        )
+        self.assertFalse(local_middleware.is_local_session_active("wave4-cloud"))
+
+    def test_local_setup_dry_run_json_dispatches_through_both_parsers(self) -> None:
+        from omh.commands import local_setup
+        from omh.commands.fast_dispatch import registrar_for
+
+        self.assertEqual(registrar_for(["local-setup", "--dry-run", "--json"]).__name__, "_add_local_setup_commands")
+
+        def fake_http(url: str, timeout_s: float, payload: dict | None = None):
+            if url == local_setup.DEFAULT_LOCAL_ENDPOINTS["ollama"]:
+                return {"models": [{"name": "qwen4:35b-a3b", "details": {"parameter_size": "35B"}}]}
+            if payload is not None:
+                return {"parameters": "num_ctx 65536"}
+            raise ConnectionRefusedError("refused")
+
+        omh_home, hermes_home = self.root / "omh", self.root / "hermes"
+        hermes_home.mkdir()
+        argv = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "local-setup", "--dry-run", "--json"]
+        with mock.patch.object(local_setup, "_default_http_get", fake_http):
+            code, stdout, stderr = run_cli(argv)
+        self.assertEqual(code, 0, stderr)
+        payload = json.loads(stdout)
+        self.assertEqual(payload["mode"], "dry_run")
+        self.assertIsNone(payload["applied"])
+        self.assertEqual(payload["plan"]["preset"], "local-only")
+        self.assertFalse(omh_home.exists() and any(omh_home.rglob("*")))
 
 
 if __name__ == "__main__":

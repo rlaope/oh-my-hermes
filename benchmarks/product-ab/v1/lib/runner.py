@@ -84,13 +84,17 @@ def _usage_total(attempts: Sequence[arms.Attempt], name: str) -> float | None:
 
 
 def _reported_cost(attempts: Sequence[arms.Attempt]) -> float | None:
+    """Return a host total only when the primary and every repair have a price."""
+
     reported = [
         float(attempt.usage["estimated_cost_usd"])
         for attempt in attempts
-        if isinstance(attempt.usage.get("estimated_cost_usd"), (int, float))
+        # Hermes can supply a numeric placeholder for an unpriced gateway.
+        if attempt.usage.get("cost_status") != "unknown"
+        and isinstance(attempt.usage.get("estimated_cost_usd"), (int, float))
         and not isinstance(attempt.usage.get("estimated_cost_usd"), bool)
     ]
-    return sum(reported) if reported else None
+    return sum(reported) if attempts and len(reported) == len(attempts) else None
 
 
 def _linked_providers() -> list[str]:

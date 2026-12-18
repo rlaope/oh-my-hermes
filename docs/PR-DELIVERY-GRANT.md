@@ -38,8 +38,9 @@ webhook or `api_server` run, a `hermes chat -q` run or a delegated child:
 
 ```sh
 omh capability-policy pr-delivery show [--json]
-omh capability-policy pr-delivery on [--branch-prefix bot/] [--json]
+omh capability-policy pr-delivery on [--branch-prefix bot/] [--upstream <owner>/<name> ...] [--json]
 omh capability-policy pr-delivery off [--json]
+omh capability-policy pr-delivery adopt <PR URL> [--head-branch <branch>] [--json]
 ```
 
 The grant is per Hermes profile. Select the profile with `omh --hermes-home
@@ -92,7 +93,23 @@ session. It also refuses a file-tool write into the store.
 The record is kept in `opened-<digest>.jsonl` beside the grant, schema
 `omh_pr_delivery_opened_pr/v1`. One line is written when a `gh pr create`
 that the grant allowed, run as a command of its own, exits 0 and prints the
-new pull request's URL on its last line.
+new pull request's URL on its last line, or when the person runs
+`omh capability-policy pr-delivery adopt <PR URL>` at their own terminal
+(outside Hermes) to record an existing pull request the bot opened earlier.
+An adopted line carries `"adopted": true`, so it never counts against a run's
+one-PR cap; the cap is still counted for every other line by session id,
+an empty one included.
+
+A fork pull request (`gh pr create --repo <owner>/<name> --head
+<gh-login>:<prefix>...`) is allowed only into a github.com repository the
+person names with `on --upstream <owner>/<name>` (repeatable; recorded in the
+grant as `upstream_repos`). The gate does not derive the upstream from a remote
+URL, because the bot can rewrite those. `<gh-login>` is read, without running
+`gh`, from the active `user:` under `github.com` in gh's local `hosts.yml`
+(`$GH_CONFIG_DIR`, else `$XDG_CONFIG_HOME/gh` or `~/.config/gh`, or
+`%APPDATA%\GitHub CLI` on Windows); a missing or unreadable file reads as no
+login, and the fork PR is refused. That file is not an authentication check: a
+bot that rewrites it is in the same residual class as the ones below.
 
 ## Enforcement matrix
 
@@ -117,12 +134,12 @@ A session counts as unattended when it is one of these:
 | Command class | Attended chat | Unattended | Delegated child |
 | --- | --- | --- | --- |
 | push to `origin` `HEAD:refs/heads/<prefix>...` with a named destination | Hermes approvals | allowed with the grant on, refused with a hand-off while it is off | refused, because a child does not carry the grant |
-| `gh pr create --head <prefix>...` as the only command in the line, without `--repo`, `--label` or `--body-file`, at most one per run (one Hermes session id: one webhook delivery, one cron run, one `chat -q` process, one chat session), counted from the opened-PR record | Hermes approvals | same as above | refused |
+| `gh pr create --head <prefix>...` (or, for a fork, `--repo <owner>/<name> --head <gh-login>:<prefix>...` where `<owner>/<name>` is a github.com repository the person recorded with `on --upstream` and `<gh-login>` matches the active `user:` under `github.com` in `gh`'s local `hosts.yml`) as the only command in the line, without `--label`, `--milestone`, `--project` or `--body-file`, at most one per run (one Hermes session id: one webhook delivery, one cron run, one `chat -q` process, one chat session), counted from the opened-PR record | Hermes approvals | same as above | refused |
 | `gh pr comment <URL>` on a recorded own PR, body not a bot command | Hermes approvals | same as above | refused |
 | merge or merge trigger (`gh pr merge`, a `gh api` write to a merge endpoint, a comment line starting with `/`, `@name ...` or `bors`) | Hermes approvals | refused | refused |
 | force push or ref deletion (`-f`, `--force`, `--force-with-lease`, `+ref`, `--delete`, `:ref`, `--mirror`, `--prune`) | Hermes approvals | refused | refused |
 | push outside the prefix or to a remote other than `origin` (`HEAD:main`, `main`, tags, `--all`, a URL) | Hermes approvals | refused | refused |
-| push options (`-o`), another PR or the repository (`gh pr edit/close/review/...`, a comment on an unrecorded PR, `gh pr create --repo/--label`, `gh repo/secret/label/release ...`, any `gh api` write, an MCP tool whose name says merge, push, delete or pull_request) | Hermes approvals | refused | refused |
+| push options (`-o`), another PR or the repository (`gh pr edit/close/review/...`, a comment on an unrecorded PR, `gh pr create --label/--milestone/--project`, `gh pr create --repo` naming a repository the person did not record with `on --upstream`, another host than github.com, or a `--head` without the bot's own `<gh-login>:`, `gh repo/secret/label/release ...`, any `gh api` write (a GraphQL document with a `mutation` or `subscription`, `--input`, `-F <name>=@file` or `--hostname` included), an MCP tool whose name says merge, push, delete or pull_request) | Hermes approvals | refused | refused |
 | destination not named (`git push`, `git push origin HEAD`, `git push origin bot/x`, `gh pr create` without `--head`, `gh pr comment 12` without `--repo`) | Hermes approvals | refused | refused |
 | unclassifiable (see below) | Hermes approvals | refused (fails closed) | refused |
 
@@ -159,16 +176,39 @@ Why a bare branch name counts as "not named": `remote.<name>.push` can remap
 hook cannot see which branch is checked out, so a push must say
 `HEAD:refs/heads/<prefix><topic>`.
 
-What Hermes itself flags (measured against the installed Hermes'
-`tools/approval_detection.py`): a force push. It flags no plain `git push`,
-including one to the default branch, and no `gh` verb, including `gh pr
-merge`. Outside OMH's gate, nothing else stops those in an unattended run.
+What pre-`v1.0.0` Hermes itself flagged (measured against pre-`1.0`
+`tools/approval_detection.py`): only a force push. It flagged no plain
+`git push`, including one to the default branch, and no `gh` verb, including
+`gh pr merge`. Starting with Hermes Agent `v1.0.0`, Hermes moved detection to
+`approval/detection/` and added a built-in unattended remote-VCS guard
+(`approval/detection/remote_vcs.py`); see the layering section below.
 
 A raise inside OMH's hook fails closed: Hermes turns a `pre_tool_call`
 exception into a block (`hermes_cli/plugins_dispatch.py`). A runtime-binding
 fault before the gate runs (an unreadable profile config) returns an allow
 for every gate, this one included; that window is the pre-existing one
 `tool_hooks.py` states.
+
+## Layering with Hermes Agent v1.0.0 unattended guards
+
+Hermes Agent `v1.0.0` ships a built-in remote-VCS guard
+(`approval/detection/remote_vcs.py`) for unattended `deny`-mode turns (cron,
+unattended platforms, Kanban/delegation wake turns, and Kanban workers) that
+blocks `gh pr merge`, `gh release create/delete/edit`, `gh api` writes and
+GraphQL mutations, and `git push` to `main`/`master` or with
+`--all`/`--mirror`/`--branches`, while leaving feature-branch pushes open.
+
+OMH's PR delivery gate layers cleanly above that host floor without conflict:
+
+| Layer | Owner | What it enforces in unattended runs |
+| --- | --- | --- |
+| **Layer 1 (host floor)** | Hermes Agent `v1.0.0` (`approval/detection/remote_vcs.py`) | Blocks merges, releases, GitHub API writes/mutations, and default-branch / `--all` / `--mirror` / `--branches` pushes. |
+| **Layer 2 (profile delivery policy)** | OMH (`pr_delivery_gate.py`) | Also blocks every Hermes Layer 1 class unconditionally (protecting both pre-`v1.0.0` and `v1.0.0+` hosts), and additionally requires an explicit per-profile grant before pushing any branch, constrains pushes to `origin` `HEAD:refs/heads/<prefix>...`, limits PR creation/comments to own recorded PRs, and logs masked refusal receipts (`blocked-<digest>.jsonl`). |
+
+Because both layers agree on every never-allowed action, upgrading a host to
+Hermes `v1.0.0` does not widen a granted profile or break an existing grant's
+allowed workflow (`git push origin HEAD:refs/heads/<prefix><topic>`,
+`gh pr create --head <prefix><topic>`, and `gh pr comment <own PR URL>`).
 
 ## What this gate is, and is not
 

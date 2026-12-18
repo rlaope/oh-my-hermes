@@ -470,10 +470,22 @@ impl Updates {
         self.mode == Mode::Full && self.stash.later()
     }
 
+    /// A spawned download can report progress before its abort handle reaches us. If Cancel or a newer download
+    /// won that race, abort this task without replacing the newer handle. Both paths lock task before stash.
+    fn register_download(&self, n: u64, task: AbortHandle) {
+        let mut running = self.task.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(*self.stash.slot(), Slot::Fetching(m) if m == n) {
+            task.abort();
+        } else if let Some(old) = running.replace(task) {
+            old.abort();
+        }
+    }
+
     /// Cancel: the running download counts for nothing and is stopped; it holds nothing afterwards.
     fn cancel(&self) {
+        let mut running = self.task.lock().unwrap_or_else(|e| e.into_inner());
         self.stash.cancel();
-        if let Some(task) = self.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(task) = running.take() {
             task.abort();
         }
     }
@@ -505,9 +517,7 @@ impl Updates {
             })
             .map_err(|e| e.to_string())
         });
-        if let Some(old) = self.task.lock().unwrap_or_else(|e| e.into_inner()).replace(task.inner().abort_handle()) {
-            old.abort();
-        }
+        self.register_download(n, task.inner().abort_handle());
         match task.await {
             Ok(Ok(held)) => {
                 if self.stash.finish(n, held) {

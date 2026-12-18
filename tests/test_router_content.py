@@ -335,7 +335,10 @@ class RouterContentTests(unittest.TestCase):
         # 34,040 measured on main 04ea74a2e, +326); the 178-byte allowance is kept.
         # 34,218 -> 34,468: `bot-template` adds its index entry (34,040 -> 34,290
         # measured, +250); the existing allowance is kept, not widened.
-        self.assertLess(len(rendered.encode("utf-8")), 34_468)
+        # 34,468 -> 34,836: `heretic` adds its index entry (34,290 -> 34,658
+        # measured, +368); the existing allowance is kept, not widened.
+        # 34,836 -> 35,042: `mobile-pair` adds its index entry (+206 measured).
+        self.assertLess(len(rendered.encode("utf-8")), 35_042)
         for line in rendered.splitlines():
             self.assertLess(len(line.encode("utf-8")), 400, line)
 
@@ -546,9 +549,13 @@ class RouterContentTests(unittest.TestCase):
                 # token (34,250 -> 34,459 measured on main 04ea74a2e, +209).
                 # 34,492 -> 34,641: `bot-template` adds its 133-byte trigger row and
                 # 16-byte operator token (34,459 -> 34,608 measured, +149).
-                limit = 34_641
+                # 34,641 -> 34,807: `heretic` adds its trigger row and planner
+                # token (34,608 -> 34,774 measured, +166); the headroom is kept.
+                # 34,807 -> 35,028: `mobile-pair` adds its trigger row and operator
+                # token (+221 measured).
+                limit = 35_028
             elif template.skill_name == "oh-my-hermes" and template.relative_path == "references/catalog-index.md":
-                limit = 34_468
+                limit = 35_042
             else:
                 limit = 33_100
             self.assertLess(len(template.content.encode("utf-8")), limit, template.relative_path)
@@ -2233,7 +2240,10 @@ class RouterContentTests(unittest.TestCase):
                 "prepare_frontend_handoff",
             }.issubset(set(VISIBLE_ACTIONS))
         )
-        self.assertIn("superior design", templates["design-quality-gate"].content)
+        rubric = "references/design-critique-rubric.md"
+        self.assertIn(rubric, templates["design-quality-gate"].content)
+        self.assertIn(rubric, {item.relative_path for item in builtin_skill_reference_templates()
+                               if item.skill_name == "design-quality-gate"})
         self.assertIn("surface_quality_matrix/v1", templates["design-quality-gate"].content)
         self.assertIn("comparative_quality_rubric/v1", templates["design-quality-gate"].content)
         self.assertIn("better than ordinary output", templates["design-quality-gate"].content)
@@ -4540,19 +4550,23 @@ class RouterContentTests(unittest.TestCase):
             hero,
         )
         self.assertIn("omh setup", hero)
-        # Every image the landing page loads ships inside site/assets. Two
-        # four <video>s: the omher app film in the top block's window slot,
-        # the faces loop in the band under it with the terminals film
-        # standing in front of it, and the real /dag-ulw TUI recording
-        # transcoded from assets/omh-dag-ulw-tui.gif.
+        # The first window stays still while the interactive preview starts.
+        # Only the two films in the faces band and the DAG demo play videos.
+        for locale in ("", "ko", "ja", "zh"):
+            with self.subTest(homepage=locale or "en"):
+                home = (Path("site") / locale / "index.html").read_text(encoding="utf-8")
+                window = home.split('data-app-shot', 1)[1].split("</figure>", 1)[0]
+                self.assertIn("omher-app.webp", window)
+                self.assertIn("omher-app-mobile.webp", window)
+                self.assertNotIn("<video", window)
+                self.assertNotRegex(home, r"omher-app[.](mp4|webm)")
+                self.assertIn('hero.js"', home)
         for src in re.findall(r'<img[^>]*\ssrc="([^"]+)"', site):
             with self.subTest(img=src):
                 self.assertTrue(src.startswith("assets/"), src)
                 self.assertTrue((Path("site") / src).is_file(), src)
         self.assertEqual(site.count('src="assets/sponsors/opengateway.svg"'), 1)
-        self.assertEqual(site.count("<video"), 4)
-        self.assertEqual(site.count('src="assets/omher-app.webm"'), 1)
-        self.assertEqual(site.count('src="assets/omher-app.mp4"'), 1)
+        self.assertEqual(site.count("<video"), 3)
         self.assertEqual(site.count('src="assets/omher-faces.webm"'), 1)
         self.assertEqual(site.count('src="assets/omher-faces.mp4"'), 1)
         self.assertEqual(site.count('poster="assets/omher-faces.webp"'), 1)
@@ -4578,7 +4592,7 @@ class RouterContentTests(unittest.TestCase):
         for src in ("omher-faces.webm", "omher-faces.mp4", "omher-faces.webp"):
             with self.subTest(faces=src):
                 self.assertTrue((Path("site") / "assets" / src).is_file(), src)
-        for src in ("omher-app.webm", "omher-app.mp4", "omh-dag-ulw-tui.webm", "omh-dag-ulw-tui.mp4"):
+        for src in ("omh-dag-ulw-tui.webm", "omh-dag-ulw-tui.mp4"):
             with self.subTest(video=src):
                 self.assertTrue((Path("site") / "assets" / src).is_file(), src)
         self.assertEqual(site.count('src="assets/omh-dag-ulw-tui.webm"'), 1)

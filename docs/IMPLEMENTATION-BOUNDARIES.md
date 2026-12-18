@@ -39,10 +39,30 @@ check-then-use window remains under the per-user temp root.
   removed. On Windows the provider starts suspended, enters a kill-on-close
   Job Object, and resumes only after ownership succeeds; clean evidence
   requires the Job Object to report zero active processes.
-- **Local proofreader** (scoped exception, owner-approved 2026-11-18 as
-  opt-in for automatic checks): the main or clarify free-text composer checks unprotected
-  draft text on a local LanguageTool server on Alt+P, or after 600 ms quiet only
-  when `OMH_PROOFREAD=1` opts in (off by default). Alt+P explicitly checks or
+- **Agent Skills repo discovery** (`omh quality-evidence agent-skills
+  --probe-codex` or `--probe-opencode`) lets a maintainer request a local
+  listing after a repo install matches the inventory and the host version
+  is observed. opencode uses its readiness version check and `opencode debug
+  skill`. Codex runs both `codex --version` and `codex app-server --listen
+  stdio://` under the mandatory fence in separate temporary roots, using
+  the same system executable. Only the app-server receives stdin, limited
+  to `initialize`, `initialized` and `skills/list` for one disposable cwd.
+  No thread, turn or model request is allowed. Only generated skill
+  definitions are staged in a disposable project. The inspected checkout,
+  project settings, plugins, extra skills and real home are never passed as
+  inputs to that listing. The child receives a fresh HOME and XDG directories,
+  no credential variables and no network. The diagnostic analyzer
+  fence is mandatory. Without it, the listing is held and never runs.
+  `src/quality/opencode_skill_probe.py` uses the diagnostic process owner
+  and bounded stdout drainer (30 seconds, 2 MiB, stderr discarded). Only
+  the counts and relative scan path reach the receipt. The process tree is
+  reaped before cleanup. Any cleanup failure holds the result. No listing
+  runs by default, in user scope, or when reading stored receipts.
+- **Local proofreader** (scoped exception, automatic checks off by default):
+  the main or clarify free-text composer checks unprotected draft text on a
+  local LanguageTool server on Alt+P. The first successful Alt+P saves automatic
+  checks after 600 ms quiet if the preference file is absent. A valid saved
+  preference wins over the `OMH_PROOFREAD=1` fallback. Alt+P explicitly checks or
   opens only the issue at the cursor. Automatic results only underline; they never take keys or open review.
   `src/tui/proofread.py` uses stdlib `http.client` and `socket`, plain HTTP to
   loopback IP literals only (`localhost` is pinned to `127.0.0.1`), no proxies
@@ -55,6 +75,38 @@ check-then-use window remains under the per-user temp root.
   may import the client, pinned by
   `NoNetworkClientInSource.test_local_proofreader_import_surface_and_owner` in
   `tests/test_handoff_safety_contract_enforcement.py`.
+- **Next-prompt suggestion** (scoped exception, owner-approved 2026-12-11 as
+  opt-in, off by default): with `omh theme suggest on` saved (`hermes` mode;
+  `OMH_SUGGEST` changes only the OMH TUI in one terminal), the OMH plugin's
+  `pre_llm_call` adds one instruction to an
+  OMH TUI turn (`platform` `tui`, never a delegated child's) asking the model to
+  end its reply with a fenced `omh-next` block holding one next prompt in the
+  user's language, or none. Only the saved choice decides it (a terminal's
+  `OMH_SUGGEST` is the TUI's alone), and Hermes' own `hermes --tui` and
+  omher's chats (its bridge opens sessions with no source, which Hermes
+  resolves to `tui`) get it too. omher's bridge reads the same contract: it
+  hides the block while a reply streams, strips it from the final text and
+  offers its text on `turn.end` by the saved mode only, and omher's composer
+  only fills itself with it ([omher Boundary](OMHER-BOUNDARY.md), rule 96).
+  It rides the turn Hermes
+  already makes: OMH makes no model call, and a local-only setup gets no
+  instruction (`state` only).
+  `transform_llm_output` strips the block when it ends the reply, as the
+  contract asks, before Hermes persists the reply, so the transcript, exports,
+  memory and summaries read the reply without it. A block that does not end the
+  reply (prose after it, or an earlier one of two) is reply text and stays, as
+  does an example block in a reply that explains the contract. On a
+  turn whose reply ends in a block, OMH's `transform_llm_output` returns a
+  string, so it wins over any other plugin's `transform_llm_output` there
+  (Hermes takes the first non-empty answer). `state`
+  mode sends no instruction and builds the suggestion from OMH's own state.
+  The OMH TUI and omher only fill their empty composer with it (Tab or Right);
+  Esc or any other key drops it, a new turn or session makes it stale, and
+  nothing ever sends it: Enter stays the person's ([OMH TUI Boundary](OMH-TUI-BOUNDARY.md),
+  Next-prompt suggestion; omher's rule 96). The contract, `src/plugin_bundle/omh/next_prompt.py`,
+  is stdlib-only and pure, pinned by
+  `NoNetworkClientInSource.test_next_prompt_suggestion_is_stdlib_only_and_never_submits`
+  in `tests/test_handoff_safety_contract_enforcement.py`.
 - **`omh_jev_ask`**, a scoped network integration: the plugin tool POSTs
   typed questions to Jev with the user's own key and returns probabilities.
   It runs only when the user's own message for that turn names Jev (a
@@ -89,8 +141,18 @@ check-then-use window remains under the per-user temp root.
   nothing is asked without an OMH home. `src/tui/update_notice.py`
   is another in-process network client in `src/`. Only `tui/app.py` and
   `commands/setup.py` may import it; the latter calls `fetch_latest` once in
-  an explicit `omh update` on an installer-managed stable install, to pick the
-  release wheel it is about to download, and never moves on a failed read.
+  an explicit installer-managed `omh update` targeting the latest stable release
+  (including a switch from main or a dry run), to pick the release wheel.
+  It never moves on a failed read. `--set-channel` alone makes no request.
+- **`omh local-setup`'s runtime probe**, a scoped loopback-only network
+  integration: only when the person runs `omh local-setup`, it GETs (and for
+  Ollama POSTs `/api/show`) the well-known ports of Ollama, llama.cpp, LM Studio
+  and vLLM/MLX on `127.0.0.1`, `localhost` or `::1`. Plain HTTP only, any other
+  host or scheme refused before connecting, redirects refused, proxies off, a
+  short timeout and a 256 KB reply cap; nothing leaves the machine. A failed or
+  non-HTTP answer is that engine's `unreachable` row. `--dry-run` (the default)
+  writes nothing. `src/commands/local_runtime_probe.py` is another client in
+  `NETWORK_CLIENT_BRIDGES`; only `src/commands/local_setup.py` may import it.
 - **Show-reel provider scripts**: `src/skills/show_reel_toolkit/scripts/eleven.py`
   and `narrate.py` (ElevenLabs TTS/STT/SFX/music by spawning `curl`, key from
   `ELEVENLABS_API_KEY` only, passed on curl's stdin) and `codex_ref_image.sh`
@@ -121,6 +183,13 @@ check-then-use window remains under the per-user temp root.
   only for loopback hosts (tests). Config, cursors, exit codes and the install
   command are in its `README.md`; `tests/test_channel_watch_toolkit.py` runs it
   against a fake API on 127.0.0.1.
+- **Regression witness** (`src/skills/verification_gate_toolkit/scripts/witness.py`):
+  inert package data, never imported or run by OMH. An operator explicitly runs
+  it on trusted revisions. Local Git reads commits and test blobs and manages
+  temporary detached worktrees. Only the operator's test command runs through
+  a shell with the operator's permissions. The script writes a JSON receipt
+  under the Git common directory by default. Process and Git permissions are
+  pinned by `PROCESS_SPAWN_ALLOWLIST` and `GIT_ARGV_ALLOWLIST`.
 - **PR watch monitor and event guard**: `src/skills/pr_watch_toolkit/scripts/pr_watch.py`
   and `pr_event_guard.py` ship as inert package data under `github-event-ops`'
   `toolkit/` (owner-approved scoped integration, 2026-11-23). OMH core,
@@ -275,8 +344,19 @@ check-then-use window remains under the per-user temp root.
   launched it starts the installed generation's `omh --resume <id>`.
   Read [`docs/OMH-TUI-BOUNDARY.md`](OMH-TUI-BOUNDARY.md) before touching
   `src/tui/`.
-- **Auto-resume shell hook** (scoped opt-in exception, the one place OMH
-  writes outside its own and Hermes' homes): `omh auto-resume shell install
+- **Bounded operator watch actions** (`src/tui/watch_actions.py`, in INVARIANT 1's
+  `PROCESS_SPAWN_ALLOWLIST`): invokes Hermes' native cron CLI (`hermes -p
+  <profile> cron ...`) with explicit `-p <profile>` (including `default`),
+  `HERMES_HOME` pinned to the inspected root, `GATEWAY_MARKERS` stripped,
+  `shell=False`, `stdin=DEVNULL`, and a 30s timeout for fast verbs (`pause`,
+  `resume`, `cancel`, `incidents ack`, `doctor`). Refuses all five worker/cron
+  fencing markers, verifies stale preflight checkpoints via
+  `cron_proof_payload()`, distinguishes exit-0 no-ops and `doctor` exit-1
+  findings, and refuses synchronous `cron run` under a 30s cap or from inside
+  the OMH TUI (requiring explicit CLI `foreground=True`).
+- **Auto-resume shell hook** (scoped opt-in exception, one of the two places
+  OMH writes outside its own and Hermes' homes; the other is `omh mobile pair`,
+  under omh-mobile below): `omh auto-resume shell install
   [--shell zsh|bash|powershell]`, or a Yes to `omh setup`'s question (default
   No, asked only on a terminal while the shell's rc exists without the block),
   appends one block between `# >>> omh auto-resume >>>` and `# <<< omh
@@ -322,6 +402,7 @@ check-then-use window remains under the per-user temp root.
   selects `context.engine: omh_local` in Hermes `config.yaml`
   (`OMH_LOCAL_CONTEXT_ENGINE=off` skips registration).
 - **omher** (apps/omher/, the Tauri desktop app for macOS, Windows and Linux) is not part of core omh and nothing in src/ imports it. "omher" names the app only; "OMH" and "oh-my-hermes" name the harness. It shows Hermes bots, one main chat each, and the bot's other sessions read-only; it sends only to a bot's main chat and to folder chats its bridge opened itself, reaches only the person's own loopback gateway through a local bridge, and makes no model or API call itself. Its SESSIONS start only allow-listed local agent CLIs, when the person asks. Every widening is a numbered rule in [docs/OMHER-BOUNDARY.md](OMHER-BOUNDARY.md), pinned by `tests/test_omher_boundary.py`; read it before touching the app.
+- **omh-mobile** (`apps/omh-mobile/`, the Android phone app) is not part of core omh and nothing in `src/` imports it. It reaches the person's own computer over SSH with its own key and runs two commands there, described in [docs/OMH-MOBILE.md](OMH-MOBILE.md). `omh mobile status` reads local state only: the standard library, `/proc` and `/sys`, the HUD and menu bar status producers, and fixed read-only probes (`sysctl -n kern.boottime`, `sysctl -n hw.memsize`, `vm_stat`, `pmset -g batt`, `tmux list-sessions -F <format>`) with no shell, stdin closed and a two-second timeout each (`src/surfaces/mobile_status.py`, in INVARIANT 1's `PROCESS_SPAWN_ALLOWLIST`). `omh mobile session` runs one foreground `tmux new-session -A -s omh-mobile <python> -P -m omh.cli [homes] \; set-option -t omh-mobile status off` on the SSH terminal (the status line off in that session only), or without tmux (always on Windows) that same OMH TUI launch alone, the launch typing `omh` there makes (`src/commands/mobile.py`, in the same allow list). `omh mobile session --hermes` runs one foreground `tmux new-session -A -s hermes-mobile [-e HERMES_HOME=<home>] <hermes> --tui \; set-option -t hermes-mobile status off`, `<hermes>` the absolute path of `hermes` on the login PATH, or without tmux `<hermes> --tui` alone; it opens Hermes Agent's own TUI and patches nothing in Hermes. Neither makes a network call, and neither is reached from a prepared-handoff path. `omh mobile pair --allow-interactive '<public key line>'`, which only the person or the coding agent they asked runs, is the other place OMH writes outside its own and Hermes' homes: it validates one `ssh-ed25519` public key and adds one line tagged `omh-mobile` to `~/.ssh/authorized_keys` (made 0700/0600 when missing, every other line kept byte for byte, written whole to a temporary file and renamed), whose forced command `exec $SHELL -lc '<python> -P -m omh.cli [homes] mobile ssh-command'` with `restrict,pty` lets that key run only `omh mobile ssh-command`; that command runs `status` or `session` when `SSH_ORIGINAL_COMMAND` is exactly one of the app's commands and refuses everything else. This filters only the initial SSH command. The terminal can run commands as the account, so pairing requires explicit consent to interactive account access. `omh mobile unpair` removes only lines tagged `omh-mobile`. Pairing reads host facts through the same fixed read-only probes (`launchctl print-disabled system`, `systemctl is-active ssh.service sshd.service ssh.socket`, `scutil --get LocalHostName`, `ifconfig`, `ip -o -4 addr show`, and `/etc/ssh/ssh_host_*_key.pub`); it opens no connection, runs no sudo, and never edits the SSH server's configuration (`src/surfaces/mobile_pair.py`).
 
 ## Short form
 
@@ -349,11 +430,19 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   off`, or an explicit `omh update-check` `off` (a stored mode, not the
   default). `src/tui/update_notice.py` is another client in
   `NETWORK_CLIENT_BRIDGES`. Only `src/tui/app.py` and `src/commands/setup.py`
-  may import it; the latter reads `latest` once in an explicit `omh update` on
-  an installer-managed stable install to pick the release wheel to download.
-- Local proofreader (scoped exception, owner-approved 2026-11-18, automatic
-  checks opt-in): inline marks in main/clarify free-text fields, on Alt+P or,
-  only with `OMH_PROOFREAD=1` (off by default), after 600 ms quiet, with explicit
+  may import it; the latter reads `latest` once in an explicit installer-managed
+  `omh update` targeting the latest stable release, never to save the preference.
+- `omh local-setup`'s runtime probe: plain HTTP to local runtime ports on
+  127.0.0.1, localhost or ::1 only, when the person runs the command; redirects
+  refused, proxies off, 256 KB reply cap. `src/commands/local_runtime_probe.py`
+  is a client in `NETWORK_CLIENT_BRIDGES`, imported only by
+  `src/commands/local_setup.py`.
+- Local proofreader (scoped exception, automatic checks opt-in): inline marks in
+  main/clarify free-text fields on Alt+P. The first successful Alt+P enables
+  checks after 600 ms quiet when it creates the preference in the OMH home.
+  The TUI reads and saves the preference in the background and announces the save once.
+  A refused or failed Alt+P does not write the config or enable automatic checks. A valid saved preference
+  wins over the `OMH_PROOFREAD=1` fallback, with explicit
   Alt+P correction only at the cursor, to a loopback-only local LanguageTool
   server using stdlib `http.client` and `socket`. No proxies or redirects;
   five-second elapsed deadline, 512 KiB reply cap, 20,000-character draft cap.
@@ -362,6 +451,14 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   Accept/skip is explicit per issue; accepted edits use `Composer.replace`
   with normal undo. Only `tui/app.py` may import `tui/proofread.py`, pinned by
   `NoNetworkClientInSource.test_local_proofreader_import_surface_and_owner`.
+- Next-prompt suggestion (scoped exception, owner-approved 2026-12-11, opt-in,
+  off by default): saved with `omh theme suggest` (`OMH_SUGGEST` changes the
+  OMH TUI in one terminal only). `hermes` mode adds one
+  `pre_llm_call` instruction on OMH TUI turns for a fenced `omh-next` block,
+  stripped by `transform_llm_output` before the reply is persisted; `state`
+  mode spends no token and reads OMH's own state. The TUI and omher (its bridge
+  reads the same contract, BOUNDARY rule 96) only fill their empty composer
+  (Tab or Right); nothing sends it.
 - The `show-reel` toolkit scripts `toolkit/scripts/eleven.py`, `narrate.py`
   (ElevenLabs, by spawning `curl` with the key on stdin) and
   `codex_ref_image.sh` (the user's codex CLI): package data the user runs with
@@ -411,6 +508,15 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   folder chats it opened, and makes no model or API call; nothing in `src/`
   imports it. `docs/OMHER-BOUNDARY.md` states it and
   `tests/test_omher_boundary.py` pins it.
+- omh-mobile, the phone app under `apps/omh-mobile/`: not core. Over the
+  person's own SSH it runs `omh mobile status` (local reads and fixed
+  read-only host probes) and `omh mobile session` (one foreground tmux
+  session running the OMH TUI, or with `--hermes` the Hermes Agent TUI);
+  `docs/OMH-MOBILE.md` states both.
+  `omh mobile pair --allow-interactive` adds the app's key to `~/.ssh/authorized_keys` as one
+  tagged line. The initial command filter still allows interactive account
+  access through the terminal. `omh mobile unpair` takes
+  only tagged lines back out.
 
 ## Maintenance procedure files
 

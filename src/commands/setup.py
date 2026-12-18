@@ -59,6 +59,7 @@ from ..config_adapter import (
     update_config,
 )
 from ..install.compression_defaults import ensure_compression_defaults
+from ..install.desktop_themes import sync_desktop_themes
 from ..install.lifecycle_safety import primary_hermes_home, store_removal_plan
 from ..install.config_reversal import (
     DISPLAY_KEYS,
@@ -106,7 +107,7 @@ from ..installer import (
     uninstall_profile_plugin,
     uninstall_skill_pack,
 )
-from ..local_store import atomic_write_text
+from ..local_store import atomic_write_text, is_directory_link
 from ..install.installer import DEFAULT_SKILL_PROFILE, LEDGER_COPY_PARTIAL_KEY, PRUNE_SKIP_REASONS, SKILL_PROFILES
 from ..skill_pack import SKILL_PACK_NAMES
 from ..manifest import read_manifest
@@ -133,7 +134,8 @@ from ..plugin_bundle.omh.provider_detection import (
 from ..plugin_bundle.omh.runtime_paths import default_hermes_home
 from ..plugin_pack import PLUGIN_NAME, PluginPackError, install_plugin_bundle
 from ..install.plugin_pack import HERMES_PLUGIN_UPDATE_COMMAND, PluginContentProtectedError
-from ..install.self_update import PROFILE_REPAIR_EXIT_CODE, names_flag
+from ..install.self_update import PROFILE_REPAIR_EXIT_CODE, names_flag, set_update_channel
+from ..install.self_update_state import load_state as load_self_update_state
 from ..probe import probe_capabilities
 from ..release import (
     COMMIT_SHA_RE,
@@ -343,6 +345,9 @@ def _requested_release(args: argparse.Namespace) -> ReleaseSelection:
     the package URL with no channel. Only an install that records nothing,
     or an editable development checkout, keeps the `preview` default.
     """
+    planned = getattr(args, "planned_release", None)
+    if isinstance(planned, ReleaseSelection):
+        return planned
     if args.channel is not None or args.version or args.package_url:
         return package_url_for(args.channel or "preview", args.version or "", args.package_url or "")
     record = _installed_direct_url() or {}
@@ -358,37 +363,27 @@ def _requested_release(args: argparse.Namespace) -> ReleaseSelection:
     return package_url_for("preview")
 
 
-def _installer_self_update_release(args: argparse.Namespace, requested: ReleaseSelection) -> ReleaseSelection | str:
-    """The release an installer-managed `omh update` moves the command package to, or why it should not move.
-
-    An explicit `--channel`, `--version`, or `--package-url` wins. Otherwise the
-    installed package's PEP 610 record keeps its channel, as `_requested_release`
-    does for setup: a stable install moves to the newest published release
-    instead of the `main` archive, and is left alone when it is already on it or
-    when the newest release cannot be read. A `main` install, or one that records
-    nothing, keeps tracking `main`.
-    """
-    if args.channel is not None or args.version or args.package_url:
-        return requested
-    installed = release_from_direct_url(_installed_direct_url() or {})
-    if installed is None or installed.channel != "stable":
-        return requested
+def _installer_self_update_release(on_stable: bool) -> ReleaseSelection | str:
+    """Resolve latest for a stable target. A switch needs the wheel even at the same version."""
     from ..tui.update_notice import fetch_latest, is_newer
 
     try:
         latest = fetch_latest()
     except Exception as exc:  # urllib can raise http.client errors this module may not import; any failure skips the move
         detail = _bounded_command_error(str(exc)) or type(exc).__name__
-        return f"could not read the newest stable release ({detail}); pass --version or --channel"
+        return f"could not read the newest stable release ({detail}); retry or pass --channel stable --version <version>"
     if not RELEASE_WHEEL_VERSION_RE.fullmatch(latest):
-        return f"the newest published release {latest!r} is not a stable version; pass --version or --channel"
-    # Only ever forward: the release workflow creates the GitHub release before
+        return f"the newest published release {latest!r} is not a stable version; pass --channel stable --version <version>"
+    # Stable to stable only ever moves forward: the workflow creates the GitHub release before
     # `npm publish`, so npm's `latest` can trail an install made from the new
     # release's wheel, and installing it would downgrade the command package.
-    if not is_newer(latest, __version__):
+    if on_stable and not is_newer(latest, __version__):
         if latest == __version__:
             return f"already on the newest stable release v{latest}"
-        return f"installed v{__version__} is newer than the newest published release v{latest}; pass --version to move"
+        return (
+            f"installed v{__version__} is newer than the newest published release v{latest}; "
+            f"pass --channel stable --version {latest} to install it"
+        )
     return package_url_for("stable", latest)
 
 
@@ -596,12 +591,36 @@ def _install_result(args: argparse.Namespace) -> dict[str, object]:
     return result
 
 
+def _cmd_set_update_channel(args: argparse.Namespace) -> int:
+    if (
+        args.channel or _explicit_release_metadata_supplied(args) or args.from_skills_dir or args.source
+        or args.full or args.core or args.pack or args.recover_known_good or args.restart_gateway is not None
+        or args.force or args.command_package_updated
+    ):
+        raise OmhError("--set-channel only saves a preference; run `omh update` separately")
+    managed = _managed_command_runtime()
+    if not managed["managed"] or _command_package_update_guidance()[0] in COMMAND_PACKAGE_UPDATE_COMMANDS:
+        raise OmhError("--set-channel requires a curl or PowerShell installer-managed OMH command")
+    set_update_channel(Path(str(managed["venv_dir"])), args.set_channel, dry_run=args.dry_run)
+    if _wants_json(args):
+        _print_json({"schema_version": "omh_update_channel/v1", "channel": args.set_channel, "dry_run": args.dry_run})
+    else:
+        label = "main (preview)" if args.set_channel == "preview" else "stable (release)"
+        print(f"{'Would set' if args.dry_run else 'Set'} update channel for this install: {label}.")
+        if not args.dry_run:
+            print("Run `omh update` to install it.")
+    return 0
+
+
 def cmd_update(args: argparse.Namespace) -> int:
+    if getattr(args, "set_channel", None):
+        return _cmd_set_update_channel(args)
     self_update = _command_package_self_update_plan(args)
     if self_update.get("should_update"):
         if not getattr(args, "dry_run", False):
             return _run_command_package_self_update(args, self_update)
         args.command_package_would_update = _self_update_target_label(self_update)
+        args.planned_release = self_update.get("release")
     # Explicit local skill sources retain the content-only install contract.
     if args.from_skills_dir or args.source:
         code = cmd_install(args)
@@ -621,16 +640,18 @@ def cmd_update(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         failures.append({"phase": "agent_skills", "error": f"{type(exc).__name__}: {_bounded_command_error(str(exc))}"})
     primary_registration: dict[str, object] | None = None
+    plugin_smoke_cache: dict[tuple[object, ...], dict[str, object]] = {}
     try:
-        if _paths(args).hermes_plugin_dir.is_dir():
-            plugin = _refresh_installed_plugin_bundle(args)
+        plugin_dir = _paths(args).hermes_plugin_dir
+        if plugin_dir.is_dir() or is_directory_link(plugin_dir):
+            plugin = _refresh_installed_plugin_bundle(args, smoke_cache=plugin_smoke_cache)
             payload["plugin_bundle"] = plugin
             if plugin is None:
                 failures.append({"phase": "plugin_bundle", "error": "plugin refresh refused; preserve local changes and run `omh setup --force` after reviewing them"})
             primary_registration = _refresh_hermes_registration(args)
             _seed_model_chains_result(_paths(args), dry_run=bool(args.dry_run))
         else:
-            primary_registration = _bootstrap_tui_surface(args)
+            primary_registration = _bootstrap_tui_surface(args, smoke_cache=plugin_smoke_cache)
         if primary_registration is None:
             failures.append({"phase": "registration", "error": "primary Hermes registration failed; run `omh setup` after repairing its config"})
     except (OSError, UnicodeError, ValueError, OmhError, PluginPackError) as exc:
@@ -638,7 +659,7 @@ def cmd_update(args: argparse.Namespace) -> int:
     payload["hermes_registration"] = primary_registration
     payload["menubar_app"] = _refresh_installed_menubar_app(args)
     payload["tui_home"] = _refresh_tui_home(args)
-    profile_results = _sync_hermes_profiles(args) if hasattr(args, "omh_home") else []
+    profile_results = _sync_hermes_profiles(args, smoke_cache=plugin_smoke_cache) if hasattr(args, "omh_home") else []
     payload["hermes_profiles"] = profile_results
     failures.extend(
         {"phase": "profile_sync", "profile": row["profile"], "error": row["error"]}
@@ -655,6 +676,8 @@ def cmd_update(args: argparse.Namespace) -> int:
     primary_blocked = any(row["phase"] != "profile_sync" for row in failures) or (
         isinstance(payload.get("plugin_bundle"), dict) and payload["plugin_bundle"].get("status") == "would_refuse"
     )
+    if not primary_blocked and primary_registration and primary_registration.get("registered_dir"):
+        payload["desktop_themes"] = _desktop_themes_result(args, _paths(args))
     code = (1 if primary_blocked else PROFILE_REPAIR_EXIT_CODE) if failures else 0
     payload.update({"status": "partial" if failures else "ok", "failures": failures, "exit_code": code})
     unrefreshed = frozenset(
@@ -678,7 +701,9 @@ def cmd_update(args: argparse.Namespace) -> int:
                   else "Agent Skills (Codex/.agents): already up to date")
         _print_display_release_lines(primary_registration, profile_results)
         _print_registration_migrations(primary_registration, profile_results)
-        _print_dangling_link_repairs(payload.get("plugin_bundle"), profile_results)
+        _print_dangling_link_repairs(
+            payload.get("plugin_bundle"), profile_results, dry_run=bool(args.dry_run)
+        )
         _print_omh_home_reclaims(profile_results)
         _print_hermes_profiles_line(profile_results, language=_resolve_language(args))
         for failure in failures:
@@ -691,7 +716,49 @@ def cmd_update(args: argparse.Namespace) -> int:
                 print(f"  {line}")
             for hint in restart_hints or ():
                 print(f"  {hint}")
-    return _offer_gateway_restart(args, code)
+    code = _offer_gateway_restart(args, code)
+    if not bool(getattr(args, "dry_run", False)) and hasattr(args, "omh_home"):
+        _migrate_review_split_after_restart(args, code=code, payload=payload, profile_results=profile_results)
+    return code
+
+
+def _review_split_update_blocker(code: int, payload: dict[str, object], profile_results: list[dict[str, object]]) -> str:
+    """Why this update run leaves the review split for later; "" when only the shared gate decides."""
+    if code != 0:
+        return "this update did not finish everywhere"
+    plugin = payload.get("plugin_bundle")
+    if isinstance(plugin, dict) and plugin.get("status") == "host_managed" or any(
+        row.get("status") == "host_managed" for row in profile_results
+    ):
+        return "an OMH plugin is managed by Hermes; update it with `hermes plugins update omh`"
+    return ""
+
+
+def _migrate_review_split_after_restart(
+    args: argparse.Namespace, *, code: int, payload: dict[str, object], profile_results: list[dict[str, object]]
+) -> dict[str, object] | None:
+    """Split a `review` model chain (2026-12-10) after the gateway restart offer, when nothing live would lose it.
+
+    A plugin from before the split rejects a document that names review-deep and drops every override in it. So
+    the write waits on `review_split_gate` (every installed plugin can read it, no gateway runs older code) and on
+    this run having finished: a failed or partial update and a Hermes-managed plugin defer it. The new reader
+    resolves `review` to review-deep in memory meanwhile, and the next `omh update` or `omh model-chains` run that
+    finds it safe writes it.
+    """
+    try:
+        from .model_chains import migrate_review_split, review_split_line
+    except ImportError:  # the update replaced these files under this process: the next command migrates
+        return None
+    paths = _paths(args)
+    omh_home = getattr(paths, "omh_home", None)
+    if omh_home is None:
+        return None
+    blocker = _review_split_update_blocker(code, payload, profile_results)
+    migration = migrate_review_split(omh_home, getattr(paths, "hermes_home", None), unsafe=blocker or None)
+    line = review_split_line(migration, _resolve_language(args))
+    if line:
+        print(line, file=sys.stderr if _wants_json(args) else sys.stdout, flush=True)
+    return migration
 
 
 def _skill_refresh_lines(rows: list[dict[str, str]]) -> list[str]:
@@ -712,7 +779,11 @@ def _skill_refresh_lines(rows: list[dict[str, str]]) -> list[str]:
     return lines
 
 
-def _bootstrap_tui_surface(args: argparse.Namespace) -> dict[str, object] | None:
+def _bootstrap_tui_surface(
+    args: argparse.Namespace,
+    *,
+    smoke_cache: dict[tuple[object, ...], dict[str, object]] | None = None,
+) -> dict[str, object] | None:
     """Give `omh update` on a never-set-up machine the plugin and its registration.
 
     Update and setup must converge on the same machine state (owner decision,
@@ -728,7 +799,7 @@ def _bootstrap_tui_surface(args: argparse.Namespace) -> dict[str, object] | None
     """
     paths = _paths(args)
     try:
-        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run)
+        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run, smoke_cache=smoke_cache)
     except PluginPackError as exc:
         print(
             f"note: could not install the OMH plugin bundle: {exc}; run `omh setup --force`",
@@ -816,7 +887,11 @@ def _profile_theme_home(profile_paths: OmhPaths, profile_dir: Path) -> Path | No
     return None if env_names_store else profile_paths.omh_home
 
 
-def _sync_hermes_profiles(args: argparse.Namespace) -> list[dict[str, object]]:
+def _sync_hermes_profiles(
+    args: argparse.Namespace,
+    *,
+    smoke_cache: dict[tuple[object, ...], dict[str, object]] | None = None,
+) -> list[dict[str, object]]:
     """Apply the managed OMH registration to every bot-profile home.
 
     Each profile is its own Hermes home, so each gets the same per-home pair
@@ -834,7 +909,11 @@ def _sync_hermes_profiles(args: argparse.Namespace) -> list[dict[str, object]]:
     `_managed_workflow_dir_candidates`.
     """
     primary = _paths(args)
-    return [_sync_hermes_profile(args, primary, name, profile_dir) for name, profile_dir in _hermes_profile_dirs(primary)]
+    cache = {} if smoke_cache is None else smoke_cache
+    return [
+        _sync_hermes_profile(args, primary, name, profile_dir, smoke_cache=cache)
+        for name, profile_dir in _hermes_profile_dirs(primary)
+    ]
 
 
 def _profile_write_refusal(hermes_home: Path, name: str, profile_dir: Path, *, own_folder_only: bool) -> str:
@@ -855,7 +934,13 @@ def _profile_write_refusal(hermes_home: Path, name: str, profile_dir: Path, *, o
 
 
 def _sync_hermes_profile(
-    args: argparse.Namespace, primary: OmhPaths, name: str, profile_dir: Path, *, own_folder_only: bool = False
+    args: argparse.Namespace,
+    primary: OmhPaths,
+    name: str,
+    profile_dir: Path,
+    *,
+    own_folder_only: bool = False,
+    smoke_cache: dict[tuple[object, ...], dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """One bot profile's pass of `_sync_hermes_profiles`, and all of `omh apply --profile <name>`.
 
@@ -911,7 +996,10 @@ def _sync_hermes_profile(
                 theme_home=_profile_theme_home(profile_paths, profile_dir),
             )
         plugin = install_plugin_bundle(
-            profile_paths, force=bool(getattr(args, "force", False)), dry_run=bool(args.dry_run)
+            profile_paths,
+            force=bool(getattr(args, "force", False)),
+            dry_run=bool(args.dry_run),
+            smoke_cache=smoke_cache,
         )
         if plugin.get("status") == "host_managed":
             # Hermes installed this profile's plugin; OMH wrote nothing to
@@ -1085,16 +1173,24 @@ def _print_hermes_profiles_line(results: list[dict[str, object]], *, language: s
     print(f"  {tr(language, 'hermes_profiles_synced', summary=summary)}")
 
 
-def _print_dangling_link_repairs(primary: object, profile_results: list[dict[str, object]]) -> None:
+def _print_dangling_link_repairs(
+    primary: object, profile_results: list[dict[str, object]], *, dry_run: bool = False
+) -> None:
     """One line per home whose `plugins/omh` was a link to a path that is gone."""
     homes = [("the Hermes home", primary), *((f"bot profile {row.get('profile')}", row) for row in profile_results)]
     for label, entry in homes:
         pointed = entry.get("replaced_dangling_link") if isinstance(entry, dict) else None
         if pointed:
-            print(
-                f"  Repaired {label}: its plugins/omh linked to {pointed}, which no longer exists; "
-                "it now holds the released OMH plugin bundle."
-            )
+            if dry_run:
+                print(
+                    f"  Would repair {label}: its plugins/omh links to {pointed}, which no longer exists; "
+                    "a non-dry run would replace it with the released OMH plugin bundle."
+                )
+            else:
+                print(
+                    f"  Repaired {label}: its plugins/omh linked to {pointed}, which no longer exists; "
+                    "it now holds the released OMH plugin bundle."
+                )
 
 
 def _print_registration_migrations(
@@ -1492,7 +1588,11 @@ def _refresh_hermes_registration(args: argparse.Namespace) -> dict[str, object] 
     return _apply_result(args)
 
 
-def _refresh_installed_plugin_bundle(args: argparse.Namespace) -> dict[str, object] | None:
+def _refresh_installed_plugin_bundle(
+    args: argparse.Namespace,
+    *,
+    smoke_cache: dict[tuple[object, ...], dict[str, object]] | None = None,
+) -> dict[str, object] | None:
     """Bring an already-installed plugin bundle up to the running version.
 
     `omh update` used to refresh skills and stop there: `install_plugin_bundle`
@@ -1506,10 +1606,10 @@ def _refresh_installed_plugin_bundle(args: argparse.Namespace) -> dict[str, obje
     performs the Hermes registration/enablement half of the pair.
     """
     paths = _paths(args)
-    if not paths.hermes_plugin_dir.is_dir():
+    if not (paths.hermes_plugin_dir.is_dir() or is_directory_link(paths.hermes_plugin_dir)):
         return None
     try:
-        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run)
+        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run, smoke_cache=smoke_cache)
     except PluginPackError as exc:
         # Only confirmed content protection is a successful *plan*. Generic
         # inspection/read/parse failures remain failed even during dry-run.
@@ -1566,6 +1666,16 @@ def _refresh_tui_home(args: argparse.Namespace) -> dict[str, object] | None:
         "refreshed": list(built.refreshed), "skills": len(built.skills), "scrubbed": list(built.scrubbed),
         "overwritten": list(built.overwritten), "config_platform_credentials": list(built.config_platform_credentials),
     }
+
+
+def _desktop_themes_result(args: argparse.Namespace, paths: OmhPaths, *, remove: bool = False) -> dict[str, object]:
+    raw = getattr(args, "hermes_home", None) or os.environ.get("HERMES_HOME") or Path.home() / ".hermes"
+    if _configured_path_contains_symlink(raw):
+        return {"status": "kept", "reason": "linked_home"}
+    result = sync_desktop_themes(paths.hermes_home, dry_run=bool(args.dry_run), remove=remove)
+    if result["status"] == "failed":
+        print(f"note: OMH Celestials could not be synced: {result['reason']}", file=sys.stderr)
+    return result
 
 
 def _refresh_installed_menubar_app(args: argparse.Namespace) -> dict[str, object] | None:
@@ -1666,11 +1776,7 @@ def _command_package_self_update_plan(args: argparse.Namespace) -> dict[str, obj
         return {"should_update": False, "reason": f"{SELF_UPDATE_SKIP_ENV} is set"}
     if getattr(args, "from_skills_dir", None) or getattr(args, "source", None):
         return {"should_update": False, "reason": "explicit skill source updates workflows only"}
-    try:
-        release = package_url_for(args.channel or "preview", args.version or "", args.package_url or "")
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    if release.channel == "local" and release.package_url == "local":
+    if args.channel == "local" and not args.package_url:
         return {"should_update": False, "reason": "local updates require an explicit package source"}
     package_manager, update_instruction = _command_package_update_guidance()
     update_arguments = COMMAND_PACKAGE_UPDATE_ARGUMENTS.get(package_manager)
@@ -1683,7 +1789,7 @@ def _command_package_self_update_plan(args: argparse.Namespace) -> dict[str, obj
     if update_arguments is not None and (
         launcher is not None or homebrew_commands is not None
     ):
-        if _explicit_release_metadata_supplied(args):
+        if _explicit_release_metadata_supplied(args) or args.channel == "stable":
             raise OmhError(
                 "package-manager installs accept the default published update only; "
                 "use the owning manager directly for an explicit version or package URL"
@@ -1745,9 +1851,17 @@ def _command_package_self_update_plan(args: argparse.Namespace) -> dict[str, obj
                 "should_update": False,
                 "reason": str(exc),
             }
+        # Without an explicit root Bun can look under XDG_CACHE_HOME, even
+        # when this launcher belongs to a different global install.
+        bun_install = None
+        if package_manager == "bun" and launcher is not None:
+            root = launcher["package_root"]
+            if root.parts[-4:] == ("install", "global", "node_modules", "oh-my-hermes"):
+                bun_install = str(root.parents[3])
         return {
             "should_update": True,
             "method": "package_manager",
+            "bun_install": bun_install,
             "package_manager": package_manager,
             "update_instruction": update_instruction,
             "update_command": update_command,
@@ -1756,18 +1870,44 @@ def _command_package_self_update_plan(args: argparse.Namespace) -> dict[str, obj
         }
     managed = _managed_command_runtime()
     if not managed["managed"]:
+        if args.channel == "stable" and not (args.version or args.package_url):
+            raise OmhError("selecting the newest stable release requires an installer-managed OMH command")
         return {"should_update": False, "reason": managed["reason"]}
-    target = _installer_self_update_release(args, release)
-    if isinstance(target, str):
-        return {"should_update": False, "reason": target}
-    return {
+    plan: dict[str, object] = {
         "should_update": True,
         "method": "installer",
-        "release": target,
         "python": managed["python"],
         "venv_dir": managed["venv_dir"],
         "reason": "running from installer-managed command package venv",
     }
+    if getattr(args, "recover_known_good", False):
+        return plan
+    legacy = Path(str(managed["venv_dir"]))
+    saved = load_self_update_state(legacy.parent, legacy).get("update_channel")
+    if saved not in (None, "stable", "preview"):
+        raise OmhError("invalid saved update channel; use `omh update --set-channel stable` or `--set-channel main`")
+    installed = release_from_direct_url(_installed_direct_url() or {})
+    on_stable = installed is not None and installed.channel == "stable"
+    default_channel = saved or ("stable" if on_stable else "preview")
+    channel = args.channel or default_channel
+    if channel in ("stable", "preview") and channel != default_channel and not saved:
+        # A one-run override replaces the PEP 610 record. Keep the previous
+        # default across that switch, even before the first --set-channel.
+        plan["preserve_channel"] = default_channel
+    if args.version or args.package_url:
+        plan["release"] = _requested_release(args)
+    elif channel == "stable":
+        target = _installer_self_update_release(on_stable)
+        if isinstance(target, str):
+            if not on_stable:
+                raise OmhError(target)
+            # No move: refresh from the installed package, not an unversioned target.
+            args.channel = None
+            return {"should_update": False, "reason": target}
+        plan["release"] = target
+    else:
+        plan["release"] = package_url_for("preview")
+    return plan
 
 
 def _self_update_target_label(plan: dict[str, object]) -> str:
@@ -1955,6 +2095,10 @@ def _run_package_manager_self_update(
         "Updating omh command package",
         detail=update_instruction,
     )
+    update_env = None
+    bun_install = plan.get("bun_install")
+    if bun_install and not (os.environ.get("BUN_INSTALL") or os.environ.get("BUN_INSTALL_GLOBAL_DIR")):
+        update_env = {**os.environ, "BUN_INSTALL": str(bun_install)}
     timeout = _package_update_timeout_seconds()
     finished = threading.Event()
     reporter = threading.Thread(target=_report_still_running, args=(progress, finished), daemon=True)
@@ -1964,6 +2108,7 @@ def _run_package_manager_self_update(
         # `subprocess.run` kills and reaps the package manager itself when the timeout expires.
         completed = subprocess.run(
             update_command,
+            env=update_env,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -3264,6 +3409,8 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     )
     if profile_results:
         result["hermes_profiles"] = profile_results
+    if remove_all and not blocked:
+        result["desktop_themes"] = _desktop_themes_result(args, paths, remove=True)
     result["tui_runtime"] = tui_runtime_result
     result["command_package"] = _command_package_status_for_uninstall(result)
     code = 1 if blocked or any(row.get("status") == "failed" for row in profile_results) else 0
@@ -3668,13 +3815,18 @@ def cmd_setup(args: argparse.Namespace) -> int:
     step_index += 1
 
     progress.step(step_index, total_steps, tr(language, "step_plugin"))
-    steps["plugin"] = _plugin_setup_result(args, paths)
+    plugin_smoke_cache: dict[tuple[object, ...], dict[str, object]] = {}
+    steps["plugin"] = _plugin_setup_result(args, paths, smoke_cache=plugin_smoke_cache)
+    if not args.skip_apply:
+        steps["desktop_themes"] = _desktop_themes_result(args, paths)
     # Every install gets the editable mixture-chain override document so
     # customizing routing is a config edit, not a source edit.
     steps["model_chains"] = _seed_model_chains_result(paths, dry_run=bool(args.dry_run))
     # Bot profiles are independent Hermes homes under <hermes_home>/profiles;
     # registering only the primary home is why bot chats saw zero OMH skills.
-    steps["hermes_profiles"] = _sync_hermes_profiles(args) if not args.skip_apply else []
+    steps["hermes_profiles"] = (
+        _sync_hermes_profiles(args, smoke_cache=plugin_smoke_cache) if not args.skip_apply else []
+    )
     plugin_status = steps["plugin"].get("status", "installed") if isinstance(steps["plugin"], dict) else "installed"
     progress.done(_plugin_status_label(language, str(plugin_status)))
     step_index += 1
@@ -4101,7 +4253,7 @@ def _ask_model_chains_interview(args: argparse.Namespace, paths: OmhPaths, langu
         return
     from .model_chains import model_chains_interview
 
-    model_chains_interview(paths)
+    model_chains_interview(paths, language)
 
 
 def _stdout_is_tty() -> bool:
@@ -4307,6 +4459,7 @@ _PROVIDER_DISPLAY_LABELS: dict[str, str] = {
     "deepseek": "DeepSeek",
     "gemini": "Google Gemini API",
     "google": "Google AI Studio",
+    "google-ai-ultra": "Google AI Ultra plan",
     "kimi-coding": "Moonshot (Kimi)",
     "kimi-coding-cn": "Moonshot (Kimi, China)",
     "openai": "OpenAI (GPT)",
@@ -4640,6 +4793,10 @@ def _ask_provider_entitlements(args: argparse.Namespace, paths: OmhPaths, langua
     excluded = sorted(provider_id for provider_id, _kind, _source in candidates if provider_id not in providers)
     if excluded:
         document["excluded_providers"] = excluded
+    # The Google route the operator picked (`omh model-chains provider
+    # gemini-route`) is not asked here; a rerun keeps it.
+    if existing and "gemini_route" in existing:
+        document["gemini_route"] = existing["gemini_route"]
     # The same writer `omh model-chains provider set` uses: one producer for
     # this document, validated through the reader's own rules, so the
     # interview and the scriptable path cannot drift.
@@ -4754,6 +4911,12 @@ def _model_setup_flow_dependencies(paths: OmhPaths) -> ModelSetupFlowDependencie
     # `--hermes-home` or `--scope project` home -- not whatever HERMES_HOME or
     # ~/.hermes the calling shell points at.
     hermes_env = {**os.environ, "HERMES_HOME": str(paths.hermes_home)}
+    # The operator's Google route (`gemini_route`, providers.json) decides
+    # which route a Gemini plan model resolves to when Hermes serves it on
+    # both the plan and a key; unset keeps the plan, like dispatch does.
+    from ..coding.model_recommendations import recorded_gemini_route
+
+    gemini_route = recorded_gemini_route(paths.omh_home)
     return ModelSetupFlowDependencies(
         discover_local_models=discover_local_models,
         inspect_hermes_model_config=lambda: inspect_hermes_model_config(env=hermes_env),
@@ -4761,7 +4924,9 @@ def _model_setup_flow_dependencies(paths: OmhPaths) -> ModelSetupFlowDependencie
         apply_hermes_model_config=lambda preview, **kwargs: apply_hermes_model_config(
             preview, env=hermes_env, **kwargs
         ),
-        resolve_model_recommendation=resolve_model_recommendation,
+        resolve_model_recommendation=lambda **kwargs: resolve_model_recommendation(
+            gemini_route=gemini_route, **kwargs
+        ),
         ask_yes_no=_ask_yes_no,
         ask=_ask,
         use_color=_use_color,
@@ -7196,9 +7361,14 @@ def _print_memory_provider_summary(steps: dict[str, object], language: str) -> N
         print(f"  {tr(language, 'memory_provider_other', provider=selected)}")
 
 
-def _plugin_setup_result(args: argparse.Namespace, paths) -> dict[str, object]:
+def _plugin_setup_result(
+    args: argparse.Namespace,
+    paths,
+    *,
+    smoke_cache: dict[tuple[object, ...], dict[str, object]] | None = None,
+) -> dict[str, object]:
     try:
-        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run)
+        result = install_plugin_bundle(paths, force=args.force, dry_run=args.dry_run, smoke_cache=smoke_cache)
     except PluginPackError as exc:
         raise OmhError(_friendly_plugin_error(paths, str(exc))) from exc
     if not args.dry_run:
@@ -7499,11 +7669,12 @@ def _add_common_install_options(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--channel",
         choices=RELEASE_CHANNELS,
+        metavar="{release,stable,main,preview,local}",
         type=normalize_release_channel,
         default=None,
         help=(
-            "Release channel metadata for this install/update; defaults to what the installed package records, "
-            "else preview. `main` is an alias of preview, the channel that tracks branch main."
+            "Select a channel for this run: release (stable), main (preview), or local. "
+            "Installer-managed updates follow the saved channel, otherwise the installed package."
         ),
     )
     p.add_argument("--version", default="", help=f"Stable release version such as {__version__} or v{__version__}.")
@@ -7707,6 +7878,11 @@ def _add_top_level_commands(sub) -> None:
 
     update = sub.add_parser("update", help="Refresh OMH from a preview, stable, local, or explicit package source.")
     _add_common_install_options(update)
+    update.add_argument(
+        "--set-channel", type=normalize_release_channel, choices=("stable", "preview"),
+        metavar="{release,stable,main,preview}",
+        help="Save the channel for this installer-managed command and exit. Run `omh update` to install it.",
+    )
     update.add_argument("--json", action="store_true", help="Print the full machine-readable update payload.")
     update.add_argument("--yes", action="store_true", help="Ask nothing, the gateway restart question included.")
     update.add_argument("--interactive", action="store_true", help="Accepted for compatibility.")
@@ -7832,6 +8008,7 @@ def _add_top_level_commands(sub) -> None:
     # command module like the ones `main` imports from here, so a top-level
     # import would close a cycle through this module's own parser wiring.
     from .capability_policy import (
+        cmd_capability_policy_default_build_owner,
         cmd_capability_policy_disable,
         cmd_capability_policy_enable,
         cmd_capability_policy_status,
@@ -7872,6 +8049,27 @@ def _add_top_level_commands(sub) -> None:
     )
     capability_policy_enable.add_argument("--json", action="store_true", help="Print the full machine-readable change payload.")
     capability_policy_enable.set_defaults(func=cmd_capability_policy_enable)
+    capability_policy_default_owner = capability_policy_sub.add_parser(
+        "default-build-owner",
+        help="Show, set, or clear the standing default coding owner for dag-ulw build nodes.",
+    )
+    capability_policy_default_owner.add_argument(
+        "owner",
+        nargs="?",
+        default=None,
+        help="Built-in external owner (codex, claude-code), a configured executor id, or `off` to clear.",
+    )
+    capability_policy_default_owner.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview the policy change without writing setup-profile.json.",
+    )
+    capability_policy_default_owner.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the machine-readable policy status or change payload.",
+    )
+    capability_policy_default_owner.set_defaults(func=cmd_capability_policy_default_build_owner)
     from .pr_delivery import add_pr_delivery_commands
 
     add_pr_delivery_commands(capability_policy_sub)

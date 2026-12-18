@@ -176,19 +176,69 @@
 
   /* =============================================================== copy */
 
+  // Runtime copy feedback follows the page language; the copied text never changes.
+  var COPY_LABELS = {
+    en: { copied: "Copied", manual: "Copy failed. Select and copy manually." },
+    ko: { copied: "복사했습니다", manual: "복사 실패. 텍스트를 선택해 직접 복사하세요." },
+    ja: { copied: "コピーしました", manual: "コピーに失敗しました。選択して手動でコピーしてください。" },
+    zh: { copied: "已复制", manual: "复制失败。请选择文本手动复制。" }
+  };
+
+  function copyText(button) {
+    if (button.hasAttribute("data-copy-text")) return button.dataset.copyText;
+    if (button.hasAttribute("data-copy")) {
+      var source = document.querySelector(button.getAttribute("data-copy"));
+      return source ? source.textContent.trim() : null;
+    }
+    var box = button.closest("[data-inst]");
+    if (!box) return null;
+    var command = box.querySelector("[data-cmd], code[data-k]:not([hidden])");
+    return command ? command.textContent + (box.closest(".hero") ? "\nomh setup" : "") : null;
+  }
+
   function initCopy() {
-    document.querySelectorAll("[data-copy]").forEach(function (button) {
-      button.addEventListener("click", function () {
-        var source = document.querySelector(button.getAttribute("data-copy"));
-        if (!source || !navigator.clipboard) return;
-        navigator.clipboard.writeText(source.textContent.trim()).then(function () {
-          button.setAttribute("data-copied", "");
-          button.textContent = "✓";
-          window.setTimeout(function () {
-            button.removeAttribute("data-copied");
-            button.textContent = translate("hero.copy", currentLang) || "Copy";
-          }, 1600);
-        });
+    // The Start Guide has its own data-copy-text handler in guide.js.
+    document.querySelectorAll("[data-copy], [data-inst] [data-cbtn], #install .mini [data-copy-text], [data-omher-cmd] [data-copy-text]").forEach(function (button) {
+      var agent = button.hasAttribute("data-copy");
+      var status = document.createElement("div");
+      status.className = "copy-status";
+      status.setAttribute("role", "status");
+      var container = button.closest(".inst__box, .mini, .omher__act") || button;
+      container.insertAdjacentElement("afterend", status);
+
+      var originalLabel;
+      var resetTimer;
+      var attempt = 0;
+      function reset() {
+        button.textContent = originalLabel;
+        button.classList.remove("ok");
+        button.removeAttribute("data-copied");
+      }
+
+      button.addEventListener("click", async function () {
+        var id = ++attempt;
+        if (originalLabel === undefined) originalLabel = button.textContent;
+        window.clearTimeout(resetTimer);
+        reset();
+        status.textContent = "";
+        var labels = COPY_LABELS[currentLang] || COPY_LABELS.en;
+        try {
+          var text = copyText(button);
+          if (text === null || !navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+            throw new Error("Clipboard unavailable");
+          }
+          await navigator.clipboard.writeText(text);
+        } catch (err) {
+          if (id === attempt) status.textContent = labels.manual;
+          return;
+        }
+
+        // An older pending write must not overwrite a more recent result.
+        if (id !== attempt) return;
+        button.textContent = agent ? "✓" : labels.copied;
+        if (agent) button.setAttribute("data-copied", "");
+        else button.classList.add("ok");
+        resetTimer = window.setTimeout(reset, agent ? 1600 : 1400);
       });
     });
   }

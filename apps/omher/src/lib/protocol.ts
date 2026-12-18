@@ -196,9 +196,18 @@ export interface SlashCommand {
   prefix?: string;
 }
 
+/** Read-only completed work. No tool payloads, pending prompts or response handles. */
+export interface WorkLog {
+  /** Optional measured duration in milliseconds. Older histories have no timing. */
+  steps: { id: string; name: string; detail: string; label?: string; command_at?: number; action?: string; ok?: boolean; ms?: number }[];
+  approvals: { choice: ApprovalChoice; command: string; receipt_key?: string }[];
+}
+
 /** One row of a bot's main chat. `ts` is seconds since epoch (float). */
 export interface Msg {
   id: string;
+  /** An owned user row's opaque admission match, also returned on chat.send. */
+  admission_key?: string;
   role: "user" | "assistant";
   text: string;
   ts: number;
@@ -206,6 +215,8 @@ export interface Msg {
   reply_to?: ReplyRef | null;
   /** assistant rows: the answer to an automation's delivered result (its inbound row is not sent). */
   watch?: WatchTag;
+  /** The finished work owned by this assistant answer, when Hermes has a transcript. */
+  work_log?: WorkLog;
   /** user rows: steered into a running turn (Hermes' mid-turn steer), shown with its "Sent to …" line. */
   steered?: boolean;
   /** steered rows: when the turn read it (the bot's next row's time, unix s), when there is such a row. */
@@ -215,6 +226,9 @@ export interface Msg {
   /** user rows: still in Hermes' queue, not started and not in the transcript yet (behind a turn it lost). Its id is
    *  `q-<admission id>`; once it runs, the transcript has it under its own row id. */
   queued?: boolean;
+  /** user rows: the pictures the person sent with it, as Hermes saved them (absolute paths, in order). The page reads
+   *  each through `media.read`; a picture the app still has from this send shows from there instead. */
+  files?: { name: string; kind: "image"; path: string }[];
   /** A row that is no message of the person's or answer of the bot (BOUNDARY rule 59): a bot's `message_agent` call
    *  (`bot_ask`), its delivery's wake (`bot_reply`), a teammate's message to this bot (`bot_in`) or another background
    *  process that finished (`process_done`). Its `text` is empty; the field of the same name holds what it shows. */
@@ -322,6 +336,26 @@ export interface Routine {
 
 export type ApprovalChoice = "once" | "session" | "always" | "deny";
 
+export type WatchFamily = "channel_watch" | "pr_watch" | "api_watch" | "google_watch" | "vault_watch";
+
+export type WatchState = "ok" | "paused" | "not_readable";
+
+/** Watch facts attached to an `Automation` by `read_automations` (channel_watch, pr_watch, api_watch, google_watch, vault_watch). */
+export interface WatchInfo {
+  name: string;
+  kind?: "watch" | "brief";
+  family?: WatchFamily;
+  source?: "monitor_script" | "script" | null;
+  platform: "slack" | "discord" | null;
+  channels: string[];
+  what: string;
+  interval: string;
+  last_check: number | string | null;
+  last_alert: number | null;
+  state: WatchState;
+  reason: { code: string; channel: string | null } | null;
+}
+
 /** One cron job of a bot for the Automations page (`automations.list`), read from its `cron/jobs.json`. */
 export interface Automation extends Routine {
   bot: string;
@@ -330,6 +364,8 @@ export interface Automation extends Routine {
   prompt: string;
   /** A script job's file name (Hermes runs the script itself, with no prompt and no model); null otherwise. */
   script: string | null;
+  /** A monitor-gated job's pre-check script file name; null otherwise. */
+  monitor_script?: string | null;
   /** Hermes' deliver target: `bot-chat[:<profile>]`, `origin`, `local`, or a `platform:place` target. */
   deliver: string;
   /** Where `origin` lands, when the job was made from a messenger: the platform and place name. */
@@ -337,7 +373,132 @@ export interface Automation extends Routine {
   created_at: number | string | null;
   last_error: string | null;
   repeat: { times: number | null; completed: number };
+  /** Present when the job's `monitor_script` or `script` is one of the 5 watch families. */
+  watch?: WatchInfo | null;
 }
+
+export type CronProofState = "ok" | "no_ledger" | "needs_hermes" | "unreadable" | "refused";
+export type CronProofHealthState =
+  | "healthy_quiet"
+  | "retrying_transient"
+  | "needs_action"
+  | "paused"
+  | "never_ran"
+  | "unreadable";
+
+export interface CronProofExec {
+  id: string;
+  status: string;
+  source?: string;
+  claimed_at?: string;
+  started_at?: string;
+  finished_at?: string;
+  delivery_outcome?: string;
+  scheduled_instant?: string;
+  progress_at?: string;
+  handoff_pending?: boolean;
+  error?: string;
+}
+
+export interface CronProofIncident {
+  id: string;
+  state: string;
+  failure_type: string;
+  error_sig?: string;
+  first_seen_at?: string;
+  last_seen_at?: string;
+  acked_at?: string;
+  alerted_at?: string;
+  closed_at?: string;
+  error?: string;
+}
+
+export interface CronProofRetryPending {
+  attempt: number;
+  at: string;
+  cause: string;
+}
+
+export interface CronProofMonitorSignal {
+  kind: "error" | "stop_watch" | "refused" | "unreadable";
+  reason: string;
+  silent_green: boolean;
+}
+
+export interface CronProofJob {
+  id: string;
+  name: string;
+  enabled: boolean;
+  schedule: string;
+  deliver: string;
+  monitor_script: string;
+  health_state: CronProofHealthState;
+  execution_state: string;
+  delivery_state: string;
+  last_status: string;
+  last_run_at: string;
+  next_run_at: string;
+  failure_streak: number;
+  last_error: string;
+  last_delivery_error: string;
+  paused_at: string;
+  paused_reason: string;
+  retry_pending: CronProofRetryPending | null;
+  monitor_signal: CronProofMonitorSignal | null;
+  executions: CronProofExec[];
+  incidents: CronProofIncident[];
+}
+
+export interface CronProofDeliveriesQueue {
+  pending: number;
+  delivering: number;
+  failed: number;
+  unknown: number;
+}
+
+export interface CronProofProfile {
+  profile: string;
+  state: CronProofState;
+  error: string;
+  deliveries_present: boolean;
+  deliveries_queue: CronProofDeliveriesQueue;
+  jobs: CronProofJob[];
+}
+
+export interface CronProofBoundary {
+  read_only: boolean;
+  local_ledger_only: boolean;
+  missing_row_meaning: string;
+  execution_separate_from_delivery: boolean;
+}
+
+export interface CronProofCounts {
+  profiles: number;
+  jobs: number;
+  healthy_quiet: number;
+  retrying_transient: number;
+  needs_action: number;
+  paused: number;
+  never_ran: number;
+  unreadable: number;
+  open_incidents: number;
+  pending_deliveries: number;
+}
+
+export interface CronProof {
+  schema_version: "omh_cron_proof/v1";
+  state: CronProofState;
+  generated_at: string;
+  truncated: boolean;
+  proof_boundary: CronProofBoundary;
+  counts: CronProofCounts;
+  profiles: CronProofProfile[];
+}
+
+/** `automations.proof`: `missing` when no `omh` is on this computer, `unavailable` when it gave no proof answer. */
+export type CronProofRead =
+  | { omh: "ok"; proof: CronProof }
+  | { omh: "missing" | "unavailable"; proof: null };
 
 /** A curated plugin catalog entry (the bot profile's `cache/plugin-catalog.json`, read-only). */
 export interface CatalogEntry {
@@ -401,6 +562,155 @@ export interface AppSkill {
   name: string;
   description: string;
   state: "installed" | "disabled" | "available";
+}
+
+/** One live MCP server runtime row returned by Hermes 1.0.0+ `mcp.servers.status` (BOUNDARY rule 90). */
+export type McpRuntimeStatus = "connected" | "disabled" | "connecting" | "failed" | "lazy" | "configured";
+export interface McpRuntimeServer {
+  name: string;
+  transport: string;
+  tools: number;
+  connected: boolean;
+  disabled: boolean;
+  needs_auth: boolean;
+  status: McpRuntimeStatus | string;
+  source: string;
+  plugin: string | null;
+  description: string;
+  auth: string | null;
+  oauth_tokens_present: boolean | null;
+  /** Env variable names referenced by the server config (never secret values). */
+  env_keys: string[];
+}
+
+export interface McpStatusResult {
+  supported: boolean;
+  servers: McpRuntimeServer[];
+  checked_at: number | null;
+}
+
+export interface McpProbeTool {
+  name: string;
+  description: string;
+  read_only?: boolean;
+  destructive?: boolean;
+  idempotent?: boolean;
+  open_world?: boolean;
+}
+
+export interface McpTestResult {
+  supported: boolean;
+  name: string;
+  ok: boolean;
+  tools: McpProbeTool[];
+  error?: string | null;
+  prompts?: number | null;
+  resources?: number | null;
+  oauth_needed: boolean;
+  oauth_tokens_present?: boolean | null;
+}
+
+export interface McpReloadResult {
+  supported: boolean;
+  status: string;
+  message?: string | null;
+  unavailable: string[];
+  session_servers: string[];
+}
+
+/** One Hermes Cloud machine reported by the local default Hermes gateway (`/api/cloud/machines`, BOUNDARY rule 88). */
+export interface CloudMachine {
+  id: string;
+  name: string;
+  status: string;
+  health: string;
+  dashboard_url: string;
+  gateway_state: string;
+  asleep: boolean;
+  missing: boolean;
+  self: boolean;
+  disconnected: boolean;
+  connection_id: string | null;
+  account_id: string;
+}
+
+export interface CloudAccount {
+  id: string;
+  email: string;
+  name: string;
+  org_id: string;
+  org_name: string;
+  state: string;
+  error: string | null;
+  error_code: string | null;
+  listed_at: number | null;
+  can_create: boolean;
+  can_connect: boolean;
+  machines: CloudMachine[];
+}
+
+/** One way an official ACP registry agent is distributed, as the bridge checked it (BOUNDARY rule 94). */
+export interface AcpRegistryDistribution {
+  npx?: { package: string; args: string[] };
+  uvx?: { package: string; args: string[] };
+  /** per platform (`darwin-aarch64`, `linux-x86_64`, `windows-x86_64`…): the program's file name, its arguments and
+   *  the archive's https link ("" when it had none) */
+  binary?: Record<string, { program: string; args: string[]; archive: string }>;
+}
+
+/** One agent of the official ACP registry, checked and projected to display fields by the bridge (rule 94). */
+export interface AcpRegistryAgent {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  license: string;
+  website: string;
+  repository: string;
+  distribution: AcpRegistryDistribution;
+}
+
+/** The registry as the bridge read it: from its day-old cache or the network; `stale` when the network failed and
+ *  an older copy is shown (`error` names why). */
+export interface AcpRegistryResult {
+  agents: AcpRegistryAgent[];
+  fetched_at: number;
+  source: "network" | "cache";
+  stale: boolean;
+  error: string;
+}
+
+/** One registry agent's icon, rebuilt from an SVG allow-list; `svg` "" when there is none. `mono`: single-colour,
+ *  drawn in the text colour. */
+export interface AcpRegistryIcon {
+  id: string;
+  svg: string;
+  mono: boolean;
+}
+
+export interface CloudMachinesResult {
+  supported: boolean;
+  line: string;
+  portal_base_url: string;
+  self_machine_id: string | null;
+  accounts: CloudAccount[];
+}
+
+export interface CloudStartResult {
+  ok: boolean;
+  agent_id: string;
+  status: string;
+  asleep: boolean;
+  message: string;
+}
+
+export interface CloudConnectResult {
+  ok: boolean;
+  agent_id: string;
+  status: string;
+  connection_id: string | null;
+  dashboard_url: string;
+  message: string;
 }
 /** What one `hermes -p <bot> mcp install|login|remove <name>` came to, read back from the bot's files; a run that did
  *  not work carries Hermes' own words (`line`). */
@@ -568,6 +878,33 @@ export interface ComputerToggle {
   line?: string;
 }
 
+/** One SSH machine as Hermes 1.0.5 lists it (`hermes machines list --json`, BOUNDARY rule 105). */
+export interface HermesMachine {
+  id: string;
+  label: string;
+  /** `ssh://[user@]host[:port]` as Hermes prints it. */
+  target: string;
+  /** Hermes lets its agent run tools there (`device="<id>"`). */
+  agent_exec: boolean;
+}
+
+/** Hermes' saved machines (rule 105). `supported` false: why `old` (Hermes before 1.0.5: `machines --help` failed),
+ *  `missing` (no Hermes on this computer) or `unread` (Hermes did not answer). `why` `unread` with `supported` true:
+ *  Hermes has the command but printed no list. */
+export interface HermesMachines {
+  supported: boolean;
+  why: "" | "old" | "missing" | "unread";
+  machines: HermesMachine[];
+  line?: string;
+}
+
+export interface HermesMachineSet extends HermesMachines {
+  outcome: "ok" | "failed";
+  /** Whether Hermes' agent may run tools on the machine now, read back from Hermes' list. */
+  on: boolean;
+  line?: string;
+}
+
 export interface ComputerDriverRun {
   outcome: "ok" | "failed";
   line?: string;
@@ -582,14 +919,48 @@ export interface ComputerDriverRun {
  *  service; `off`: STT is turned off; `other`: a name omher does not know. */
 export type VoiceWhere = "local" | "online" | "auto" | "edge" | "off" | "other";
 
+export type VoiceChatMode = "chained" | "gpt-live";
+
 export interface VoiceInfo {
   /** This Hermes can take a voice request (ticket minting and the audio routes); `line` says why not. */
   supported: boolean;
   line: string;
-  stt: { enabled: boolean; provider: string; where: VoiceWhere };
+  stt: { enabled: boolean; provider: string; where: VoiceWhere; streaming?: boolean };
   tts: { provider: string; where: VoiceWhere };
+  /** Configured voice chat mode (`chained` or `gpt-live`). */
+  mode?: VoiceChatMode;
   /** Characters of one answer that one read-aloud covers at most. */
   text_max: number;
+}
+
+/** Non-secret realtime voice readiness for one bot (`voice.live_status`, BOUNDARY rule 99). */
+export interface VoiceLiveStatus {
+  supported: boolean;
+  mode: VoiceChatMode;
+  available: boolean;
+  reason: string | null;
+  model: string;
+  voice: string;
+  stt: { enabled: boolean; provider: string; where: VoiceWhere; streaming?: boolean };
+  tts: { provider: string; where: VoiceWhere };
+}
+
+export interface VoiceLiveHistoryMessage {
+  type: "message";
+  role: "user" | "assistant" | "developer";
+  content: Array<{ type: "input_text" | "output_text"; text: string }>;
+}
+
+export interface VoiceLiveSessionResult {
+  session_id: string;
+  sdp: string;
+}
+
+export interface VoiceSendOptions {
+  voice_turn?: boolean;
+  surface?: "voice-live";
+  voice_context?: string;
+  interrupted?: boolean;
 }
 
 /** One spoken part of an answer: its audio (absent when `empty`: Hermes found nothing to read in it), which part of
@@ -669,6 +1040,13 @@ export interface ModelOptions {
 
 // ---- requests -------------------------------------------------------------------------------
 
+export interface ComponentUpdate {
+  installed: string | null;
+  available: string | null;
+  source: "installer" | "npm" | "source" | "bundled" | "unknown";
+  status: "missing" | "unsupported" | "disabled" | "failed" | "unchecked" | "current" | "available";
+}
+
 export interface HelloResult {
   bridge: "real" | "mock";
   version: string;
@@ -679,6 +1057,11 @@ export interface ChatOpenResult {
   session_id: string;
   messages: Msg[];
   running: boolean;
+  /** Completed work in the running turn only. A label is a hint, never a step or a verdict. */
+  active_work?: WorkLog;
+  active_label?: string;
+  /** Running notify/watch background processes still owned by this session (BOUNDARY rule 100). */
+  bg_waiting?: number;
   /** Turns of this chat Hermes lost in a restart: the chat is paused until they are discarded. */
   lost?: LostTurn[];
   model: string;
@@ -724,20 +1107,37 @@ export interface HerOpenResult extends ChatOpenResult {
  *  own request id, so no op takes a param named `id` (accounts use `account`). */
 export interface OpMap {
   hello: { params: Record<string, never>; result: HelloResult };
+  "updates.component": { params: { component: "omh" | "hermes"; mode: "inspect" | "manual" | "background" }; result: ComponentUpdate };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };
   /** `reply_to` = an elsewhere session id: the bridge adds that thread as context for the bot.
    *  omher posts nothing. */
   /** `queued`: a held message (steer queue); a still-busy Hermes runs it after its current work, never steers it. */
   /** `paused`: Hermes keeps the message in its queue behind a turn it lost, and runs it once that turn is discarded. */
-  "chat.send": { params: { bot: string; text: string; session?: string; reply_to?: string; queued?: boolean; attachment_ids?: string[] }; result: { input_id: string; paused?: boolean } };
+  "chat.send": {
+    params: {
+      bot: string;
+      text: string;
+      session?: string;
+      reply_to?: string;
+      queued?: boolean;
+      attachment_ids?: string[];
+      voice_turn?: boolean;
+      surface?: "voice-live";
+      voice_context?: string;
+      interrupted?: boolean;
+      /** False disables automatic `omher-thread` / `omher-thread-route` splitting for this main-chat send (default true). */
+      auto_thread?: boolean;
+    };
+    result: { input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string };
+  };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Acknowledge the chat's lost turns (Hermes' `prompt.resolve_unknown`): never re-run, and what waits behind runs. */
   "chat.discard": { params: { bot: string; session?: string }; result: { discarded: number } };
   /** Steer the main chat's running turn (Hermes' `session.steer`): `queued` = taken, `rejected` = not (no turn runs,
    *  or Hermes refused). The bridge never sends a refused steer another way. */
   /** queued = taken; rejected = no agent saw it (safe to send normally); uncertain = may already be with the agent */
-  "chat.steer": { params: { bot: string; text: string; session?: string }; result: { status: "queued" | "rejected" | "uncertain" } };
+  "chat.steer": { params: { bot: string; text: string; session?: string; auto_thread?: boolean }; result: { status: "queued" | "rejected" | "uncertain" } };
   /** `/usage` or `/status` typed while the chat's turn runs: Hermes' `slash.exec` runs it at once, beside the turn; its
    *  answer comes as `command.output` (rule 48). */
   "chat.command": { params: { bot: string; text: string; session?: string }; result: Record<string, never> };
@@ -750,6 +1150,11 @@ export interface OpMap {
   };
   /** Compact a bridge-owned chat via canonical Hermes `session.mutate` (`operation: "compress"`, rule 86). */
   "chat.compress": { params: { bot: string; session?: string }; result: { output: string } };
+  /** Reset a bridge-owned chat to a fresh conversation via canonical Hermes `session.mutate` (`operation: "reset"`, rule 86). */
+  "chat.reset": {
+    params: { bot: string; session?: string };
+    result: { session_id: string; target_session_id: string; previous_target_session_id: string };
+  };
   /** Live context & prompt-cache breakdown via Hermes `session.context_breakdown` (rule 86). */
   "session.context": {
     params: { bot: string; session?: string };
@@ -820,6 +1225,39 @@ export interface OpMap {
     params: { bot: string; subagent_id: string; session?: string };
     result: { found: boolean; subagent_id: string };
   };
+  /** Profile-wide live subagent/process roster via Hermes `subagent.roster` (rule 91). */
+  "subagents.roster": {
+    params: { bot: string };
+    result: {
+      supported: boolean;
+      sessions: { session_id: string; active_children: number; active_processes: number }[];
+    };
+  };
+  /** Profile-wide delegation tree, spawn limits, and pause switch via Hermes `delegation.*` (rule 91). */
+  "delegation.status": {
+    params: { bot: string };
+    result: {
+      supported: boolean;
+      paused: boolean;
+      max_spawn_depth: number;
+      max_concurrent_children: number;
+      active: {
+        subagent_id: string;
+        parent_id: string | null;
+        depth: number;
+        goal: string;
+        delegation_id: string | null;
+        model: string;
+        status: string;
+        tool_count: number;
+        started_at: number | null;
+      }[];
+    };
+  };
+  "delegation.pause": {
+    params: { bot: string; paused: boolean };
+    result: { supported: boolean; paused: boolean };
+  };
   "approval.respond": {
     params: { bot: string; request_id: string; choice: ApprovalChoice; session?: string };
     result: Record<string, never>;
@@ -828,6 +1266,21 @@ export interface OpMap {
   "clarify.respond": {
     params: { bot: string; request_id: string; answer?: string; answers?: ClarifyAnswers; session?: string };
     result: Record<string, never>;
+  };
+  /** Rule 92: declare (or withdraw with mode "off" / null) this computer on Hermes v1.0.0 gateways. */
+  "device.declare": {
+    params: { bot?: string; device: DeviceDeclaration | null };
+    result: DeviceDeclareResult;
+  };
+  /** Rule 92: answer one pending server->client `device.*` ask from the local Rust authority / user. */
+  "device.respond": {
+    params: {
+      bot: string;
+      request_id: string;
+      result?: Record<string, unknown>;
+      error?: DeviceRpcError;
+    };
+    result: DeviceRespondResult;
   };
   "folder.open": { params: { bot: string; cwd: string }; result: FolderOpenResult };
   "folder.close": { params: { bot: string; session: string }; result: Record<string, never> };
@@ -841,6 +1294,9 @@ export interface OpMap {
   "tasks.linear": { params: { bot: string }; result: { configured: boolean; server: string } };
   /** Every bot's cron jobs, each tagged with its bot (read from files; no gateway). */
   "automations.list": { params: Record<string, never>; result: { automations: Automation[] } };
+  /** Read-only multi-profile Hermes cron proof: OMH's `omh hermes cron-proof` through rule 43's runner (BOUNDARY
+   *  rule 95). Takes nothing from the page. */
+  "automations.proof": { params: Record<string, never>; result: CronProofRead };
   /** These four go through the bot's own `cron.manage` (add, pause, resume, remove) and nothing else. `deliver` is
    *  the bot's own chat (`bot-chat:<bot>`) or left out (where the job was made). */
   "automations.add": {
@@ -867,10 +1323,17 @@ export interface OpMap {
     };
   };
   "inbox.read": { params: { bot: string; session_id: string; read?: boolean }; result: { ok: boolean } };
-  /** Hosted multi-bot rooms via Hermes `groups.*` (rule 87). */
+  /** Hosted multi-bot rooms via Hermes `groups.*` (rule 87, rule 89). */
   "rooms.list": {
     params: { bot: string };
-    result: { rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[]; seatable?: string[] };
+    result: {
+      /** origin (BOUNDARY rule 98): "omher" for a room omher made, "elsewhere" for one Hermes made after omher's record
+       *  began that the record does not hold; absent (unknown: shown as always) when omher has no readable record, or
+       *  for a room made before the record began or with no creation time. */
+      rooms: { room_id: string; name: string; members: string[]; disbanded: boolean; revision?: number; updated_at?: number; origin?: "omher" | "elsewhere" }[];
+      seatable?: string[];
+      can_edit_members?: boolean;
+    };
   };
   "rooms.create": {
     params: { bot: string; name: string; members: string[] };
@@ -881,6 +1344,7 @@ export interface OpMap {
     result: {
       room_id: string;
       name: string;
+      revision?: number | null;
       members: string[];
       room_members?: { member_id: string; profile: string; handle: string; display_name: string }[];
       context?: { purpose: string; notes: string; routing: string; lead_member_id: string };
@@ -983,6 +1447,17 @@ export interface OpMap {
     params: { bot: string; room_id: string; discussion_event_id: string };
     result: { continued: boolean };
   };
+  /** Atomically edit an idle hosted room's members without losing history via `groups.members.update` (rule 89). */
+  "rooms.update_members": {
+    params: { bot: string; room_id: string; expected_revision: number; members: string[] };
+    result: {
+      room_id: string;
+      name: string;
+      revision: number;
+      members: string[];
+      room_members: { member_id: string; profile: string; handle: string; display_name: string }[];
+    };
+  };
   "rooms.approve": {
     params: {
       bot: string;
@@ -1066,6 +1541,10 @@ export interface OpMap {
   "apps.install": { params: { bot: string; name: string }; result: AppRun };
   "apps.login": { params: { bot: string; name: string }; result: AppRun };
   "apps.remove": { params: { bot: string; name: string }; result: AppRun };
+  /** Live MCP server runtime status, tool probe, and gateway reload via Hermes 1.0.0+ RPCs (rule 90). */
+  "mcp.status": { params: { bot: string }; result: McpStatusResult };
+  "mcp.test": { params: { bot: string; name: string; refresh?: boolean }; result: McpTestResult };
+  "mcp.reload": { params: { bot: string; confirm?: boolean }; result: McpReloadResult };
   /** Computer use (BOUNDARY rule 52): the driver and OS permissions, read through Hermes' own
    *  `hermes -p default computer-use permissions status --json`. */
   "computer.status": { params: Record<string, never>; result: ComputerStatus };
@@ -1083,6 +1562,15 @@ export interface OpMap {
   "computer.install": { params: Record<string, never>; result: ComputerDriverRun };
   /** macOS: `hermes -p default computer-use permissions grant` (macOS' own dialog), then "This computer" read again. */
   "computer.grant": { params: Record<string, never>; result: ComputerDriverRun };
+  /** Hermes' saved machines (BOUNDARY rule 105): `hermes -p default machines list --json`, after one
+   *  `machines --help` that says this Hermes has the command (1.0.5+). */
+  "machines.list": { params: Record<string, never>; result: HermesMachines };
+  /** Let Hermes' agent run tools on one SSH machine, or stop it: `machines add <label> <host[:port]> [--key] --no-test`
+   *  when Hermes does not have it yet, then `machines allow <label>`; or `machines deny <label>`. Read back after. */
+  "machines.set": {
+    params: { label: string; host: string; port?: number; key?: string; on: boolean };
+    result: HermesMachineSet;
+  };
   /** Voice (BOUNDARY rule 54): whether this Hermes takes voice, and what the bot's `config.yaml` names for speech. */
   "voice.info": { params: { bot: string }; result: VoiceInfo };
   /** A recording to the bot's own Hermes (`POST /api/audio/transcribe` on its gateway's loopback listener). Only the
@@ -1091,6 +1579,40 @@ export interface OpMap {
   /** Part `part` of an answer's text, read by the bot's own Hermes (`POST /api/audio/speak`); the bridge splits the
    *  text, so the page sends the same text with each part number. */
   "voice.speak": { params: { bot: string; text: string; part: number }; result: VoiceSpeech };
+  /** Realtime voice (BOUNDARY rule 99): mode & GPT-Live readiness (`GET /api/audio/voice-live/status`). */
+  "voice.live_status": { params: { bot: string }; result: VoiceLiveStatus };
+  /** Exchange WebRTC SDP offer for a GPT-Live SDP answer (`POST /api/audio/voice-live/session`); OpenAI key stays on Hermes. */
+  "voice.live_session": {
+    params: { bot: string; sdp: string; history?: VoiceLiveHistoryMessage[] };
+    result: VoiceLiveSessionResult;
+  };
+  /** Warm up or release Hermes' local STT/TTS engine (`POST /api/audio/{stt,tts}-lease`). */
+  "voice.lease": {
+    params: { bot: string; kind: "stt" | "tts"; lease: string; active: boolean };
+    result: { supported: boolean; active: boolean };
+  };
+  /** Persist `voice.voice_chat_mode` (`chained` | `gpt-live`) on the bot's Hermes profile. */
+  "voice.set_mode": { params: { bot: string; mode: VoiceChatMode }; result: VoiceLiveStatus };
+  /** Live STT loopback WebSocket relay (`/api/audio/transcribe-stream`). */
+  "voice.stt.start": { params: { bot: string; sample_rate: number }; result: { stream_id: string } };
+  "voice.stt.chunk": { params: { bot: string; stream_id: string; data_base64: string }; result: Record<string, never> };
+  "voice.stt.stop": { params: { bot: string; stream_id: string }; result: Record<string, never> };
+  "voice.stt.cancel": { params: { bot: string; stream_id: string }; result: Record<string, never> };
+  /** Live TTS loopback WebSocket relay (`/api/audio/speak-stream`). */
+  "voice.tts.start": { params: { bot: string }; result: { stream_id: string } };
+  "voice.tts.feed": { params: { bot: string; stream_id: string; text: string }; result: { cut?: boolean } };
+  "voice.tts.finish": { params: { bot: string; stream_id: string }; result: Record<string, never> };
+  "voice.tts.stop": { params: { bot: string; stream_id: string }; result: Record<string, never> };
+  /** Hermes Cloud machines via the local default Hermes gateway loopback API (BOUNDARY rule 88). */
+  "cloud.machines": { params: Record<string, never>; result: CloudMachinesResult };
+  "cloud.refresh": { params: { account_id?: string }; result: CloudMachinesResult };
+  "cloud.start": { params: { agent_id: string; account_id?: string }; result: CloudStartResult };
+  "cloud.connect": { params: { agent_id: string; account_id?: string }; result: CloudConnectResult };
+  /** The official ACP registry (BOUNDARY rule 94): one pinned HTTPS read, cached a day, served offline. Nothing in it
+   *  is ever run. */
+  "acp.registry": { params: { refresh?: boolean }; result: AcpRegistryResult };
+  /** One registry agent's icon from the same pinned host, sanitized and cached. */
+  "acp.icon": { params: { agent: string }; result: AcpRegistryIcon };
   /** A bot's backup models (BOUNDARY rule 71), read from its config.yaml: provider and model of each, nothing else. */
   "fallback.get": { params: { bot: string }; result: BackupChain };
   /** `hermes -p <bot> config set fallback_providers <list>` with the whole new list (empty clears it), then read back.
@@ -1101,9 +1623,12 @@ export interface OpMap {
   /** Can the bot answer (read-only)? With `provider` (openai-codex, anthropic or nous) the strict check for it. */
   "bots.ready": { params: { bot: string; provider?: string }; result: BotReady };
   "chat.set_model": {
-    params: { bot: string; model?: string; provider?: string; reasoning?: string; session?: string };
+    params: { bot: string; restore_default?: boolean; model?: string; provider?: string; reasoning?: string; session?: string };
     /** `reasoning_levels`: the levels the route the chat now runs on sends (absent from an older bridge). */
-    result: ModelCurrent & { reasoning_levels?: string[] };
+    result: ModelCurrent & { reasoning_levels?: string[]; restore?: "inherited" | "busy" | "pending" | "partial" | "refused" | "unconfirmed" } & (
+      | { status?: never }
+      | { status: "deferred"; request_id: string; target_model: string; target_provider: string }
+    );
   };
   /** Display name only; "" goes back to the profile's own name. The profile id never changes. */
   "bots.rename": { params: { bot: string; name: string }; result: { display_name: string } };
@@ -1145,7 +1670,15 @@ export interface OpMap {
   /** Side panel, all read-only: the bot's latest terminal runs, the git worktrees it worked in, one diff. */
   "panel.terminal": { params: { bot: string }; result: { runs: TerminalRun[] } };
   "panel.worktrees": { params: { bot: string }; result: { worktrees: Worktree[] } };
-  "panel.diff": { params: { bot: string; path: string }; result: WorktreeDiff };
+  "panel.diff": { params: { bot: string; path: string; scope?: "uncommitted" | "branch" }; result: WorktreeDiff };
+  /** The Diff tab's ship row (BOUNDARY rule 93), each write on its own press: where the worktree stands (no write),
+   *  `git add` + `git commit -F -` (message on stdin), `git push -u <remote> <branch>` (never main, master, the
+   *  remote's default branch or a detached HEAD, never forced), and a pull request through `gh pr create` or the
+   *  github.com compare page. `path` is one of the bot's own worktrees; `files` are names the diff listed. */
+  "panel.ship_state": { params: { bot: string; path: string }; result: ShipState };
+  "panel.commit": { params: { bot: string; path: string; message: string; files?: string[] }; result: ShipCommit };
+  "panel.push": { params: { bot: string; path: string }; result: ShipPush };
+  "panel.open_pr": { params: { bot: string; path: string; title: string; body?: string }; result: ShipPr };
   /** TERMINALS folder headers' git state (BOUNDARY rule 62), on this computer only: a stamp of what git last wrote in
    *  each folder's repository (null outside one), and one read-only `git status` of a folder (null: nothing to show;
    *  `later`: the bridge's own floor or pool held it back). */
@@ -1374,16 +1907,75 @@ export interface Worktree {
   last: number;
 }
 
+/** How a Branch diff's comparison ref was resolved: `refs/remotes/<remote>/HEAD` or a `main`/`master` fallback. */
+export type DiffBaseSource = "remote_head" | "fallback";
+
+/** Why a Branch diff could not be produced for this worktree. */
+export type DiffBranchUnavailable = "detached" | "on_base" | "no_ref" | "no_merge_base";
+
 export interface WorktreeDiff {
   path: string;
   branch: string;
   repo: string;
-  /** "uncommitted" (vs HEAD) or "last commit" when the tree is clean. */
+  /** "uncommitted" (vs HEAD), "last commit" when clean, or "branch" (merge-base to HEAD). */
   scope: string;
   /** Changed files; `untracked` ones are new files git does not track yet (listed without content). */
   files: { path: string; add: number; del: number; untracked?: boolean }[];
   patch: string;
   truncated: boolean;
+  /** Full merge-base commit ID when `scope === "branch"` and available. */
+  base?: string;
+  /** Full HEAD commit ID when `scope === "branch"` and available. */
+  head?: string;
+  /** Local comparison ref (e.g. `origin/main`) when `scope === "branch"` and available. */
+  baseRef?: string;
+  /** How `baseRef` was resolved: `"remote_head"` (as of last fetch) or `"fallback"` (`main`/`master`). */
+  baseSource?: DiffBaseSource;
+  /** Count of uncommitted files in the worktree not included in `"branch"` view. */
+  uncommittedCount?: number;
+  /** Why `"branch"` diff is unavailable (detached HEAD, on comparison branch, no ref, or no merge base). */
+  unavailable?: DiffBranchUnavailable;
+}
+
+/** Why a push is refused: a detached HEAD, main or master, the remote's default branch, no such remote, a bad name. */
+export type ShipBlock = "detached" | "protected" | "default" | "no_remote" | "branch";
+
+/** `panel.ship_state`: one worktree's branch and where a push would go. */
+export interface ShipState {
+  /** null when HEAD is detached. */
+  branch: string | null;
+  commit: string | null;
+  upstream: string | null;
+  /** Against the upstream as of the last fetch; null with no upstream. */
+  ahead: number | null;
+  behind: number | null;
+  changed: number;
+  /** The remote a push goes to (the upstream's, else origin); null when it does not exist. */
+  remote: string | null;
+  /** The remote's default branch as git knows it; null when unknown. */
+  default: string | null;
+  /** `owner/repo` when the remote is on github.com, else null (no pull request button). */
+  github: string | null;
+  block: ShipBlock | null;
+}
+
+export interface ShipCommit {
+  sha: string;
+  subject: string;
+  /** git's own output, cut. */
+  output: string;
+}
+
+export interface ShipPush {
+  branch: string;
+  remote: string;
+  output: string;
+}
+
+export interface ShipPr {
+  url: string;
+  /** "gh": created by `gh pr create`; "browser": the compare page to open. */
+  via: "gh" | "browser";
 }
 
 export type Op = keyof OpMap;
@@ -1431,6 +2023,10 @@ export type BridgeEvent =
   | (EventBase & {
       event: "tool.start";
       tool_id: string;
+      /** Stable within this turn, also used as the stored work step's id. */
+      work_key?: string;
+      /** Code point offset of the body following an actual leading comment, in the masked detail. */
+      command_at?: number;
       name: string;
       detail: string;
       /** delegate_task only: the `[dag:<run>/<node>]` parts it hands out. */
@@ -1500,11 +2096,29 @@ export type BridgeEvent =
   | (EventBase & { event: "command.output"; id: string; text: string; /** the command as typed, e.g. `/usage` */ command?: string })
   /** Answer to a non-blocking `/btw` side-question (`chat.btw` -> Hermes `btw.complete`, rule 86). */
   | (EventBase & { event: "btw.answer"; task_id: string; question: string; text: string; error: string })
+  /** The chat was reset to a fresh conversation (`chat.reset`, `/new`, `/reset`, `/clear`, or Hermes `session.updated`, rule 86). */
+  | (EventBase & { event: "chat.reset"; session_id?: string; target_session_id?: string; previous_target_session_id?: string })
+  /** Terminal decision for one deferred chat.set_model. The route fields describe the committed choice. */
+  | (EventBase & {
+      event: "model.outcome";
+      request_id: string;
+      status: "applied" | "refused" | "confirmation_required";
+      target_model: string;
+      target_provider: string;
+      model: string;
+      provider: string;
+      reasoning?: string;
+      reasoning_wire?: string;
+      reasoning_levels: string[];
+      message?: string;
+    })
   /** A folder chat's name from Hermes (its titler or /title); `session` names the folder chat. */
   | (EventBase & { event: "session.title"; title: string })
   | (EventBase & {
       event: "approval.request";
       request_id: string;
+      /** Non-actionable digest for matching this prompt's eventual historical decision. */
+      receipt_key?: string;
       title: string;
       command: string;
       choices: ApprovalChoice[];
@@ -1535,10 +2149,19 @@ export type BridgeEvent =
   | (EventBase & {
       event: "turn.end";
       outcome: "done" | "interrupted" | "ended" | "error";
+      /** The persisted final assistant row even when the gateway delivered the answer entirely by streaming. */
+      answer_id?: string;
       error?: string;
       /** A turn a background completion opened ended on Hermes' silence token: it said nothing new. */
       quiet?: boolean;
+      /** The opt-in next-prompt suggestion of a turn that ended complete (BOUNDARY rule 96): the reply's own
+       *  `omh-next` block (`hermes`) or OMH's state (`state`). The composer only fills itself with it; nothing sends it. */
+      suggestion?: { text: string; source: "hermes" | "state" };
+      /** Running notify/watch background processes still waiting to wake this session (BOUNDARY rule 100). */
+      bg_waiting?: number;
     })
+  /** Running notify/watch background process count changed while the session is between turns (BOUNDARY rule 100). */
+  | (EventBase & { event: "chat.bg"; bg_waiting: number })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
   | (EventBase & { event: "elsewhere.update" })
   | (EventBase & { event: "bots.update" })
@@ -1584,11 +2207,129 @@ export type BridgeEvent =
   | (EventBase & { event: "tool.diff"; tool_id: string; files: DiffFile[] })
   /** A SESSIONS agent's own todo list or plan as it stands now (the whole list each time). */
   | (EventBase & { event: "plan"; items: PlanItem[] })
-  /** A SESSIONS agent took back the person's last message and what came after it (its own rewind); `text` is
-   *  that message as the agent read it, when it says. */
-  | (EventBase & { event: "rewound"; text?: string })
+  /** A SESSIONS agent or Hermes `/undo` took back the last turn(s); `text` is a summary or the removed prompt. */
+  | (EventBase & { event: "rewound"; text?: string; turns?: number })
   /** Hosted multi-bot room moved (forwarded from Hermes `groups.changed` watcher). */
-  | (EventBase & { event: "rooms.changed"; room_ids: string[]; broadcast_id?: string });
+  | (EventBase & { event: "rooms.changed"; room_ids: string[]; broadcast_id?: string })
+  /** Rule 92: Hermes v1.0.0 reverse `user_device` server->client asks and expiry. */
+  | (EventBase & {
+      event: "device.authorize";
+      request_id: string;
+      device_id: string;
+      session_key?: string;
+      tool: string;
+      summary: string;
+      detail?: string;
+      tool_call_id?: string;
+    })
+  | (EventBase & {
+      event: "device.exec";
+      request_id: string;
+      device_id: string;
+      session_key?: string;
+      exec_id: string;
+      grant: string;
+      command: string;
+      login: boolean;
+      timeout_s: number;
+      stdin?: string;
+      cwd?: string;
+    })
+  | (EventBase & {
+      event: "device.cancel";
+      request_id: string;
+      device_id: string;
+      exec_id: string;
+    })
+  | (EventBase & {
+      event: "device.release";
+      request_id: string;
+      device_id: string;
+      grant: string;
+    })
+  | (EventBase & {
+      event: "device.expired";
+      request_id: string;
+      reason: string;
+    })
+  | (EventBase & {
+      event: "voice.stt.partial";
+      stream_id: string;
+      text: string;
+    })
+  | (EventBase & {
+      event: "voice.stt.final";
+      stream_id: string;
+      transcript: string;
+      provider: string;
+    })
+  | (EventBase & {
+      event: "voice.stt.error";
+      stream_id: string;
+      message: string;
+    })
+  | (EventBase & {
+      event: "voice.tts.start";
+      stream_id: string;
+      sample_rate: number;
+      channels: number;
+    })
+  | (EventBase & {
+      event: "voice.tts.chunk";
+      stream_id: string;
+      data_base64: string;
+    })
+  | (EventBase & {
+      event: "voice.tts.end";
+      stream_id: string;
+    })
+  | (EventBase & {
+      event: "voice.tts.fallback";
+      stream_id: string;
+    });
+
+export type DeviceMode = "off" | "ask" | "always";
+export type DeviceGrantScope = "once" | "session";
+
+export interface DeviceRpcError {
+  code: number;
+  message: string;
+}
+
+export interface DeviceOffDescriptor {
+  device_id: string;
+  mode: "off";
+}
+
+export interface DeviceActiveDescriptor {
+  device_id: string;
+  mode: "ask" | "always";
+  os: "macos" | "linux" | "windows";
+  os_version: string;
+  arch: string;
+  hostname: string;
+  username: string;
+  home: string;
+  shell: string;
+  shell_available: boolean;
+  cwd: string;
+  temp_dir: string;
+  computer_use: boolean;
+  app_version: string;
+}
+
+export type DeviceDeclaration = DeviceOffDescriptor | DeviceActiveDescriptor;
+
+export interface DeviceDeclareResult {
+  ok: boolean;
+  declared: string[];
+  unsupported: string[];
+}
+
+export interface DeviceRespondResult {
+  ok: boolean;
+  stale?: boolean;
+}
 
 /** One file's change in the diff view. `lines` start with `+`, `-`, ` ` or `@@`; `more` lines were not sent. */
 export interface DiffFile {

@@ -14,18 +14,20 @@
 
 **The ultrawork agent with AI coworkers wired into you. Just type `dag-ulw`.**
 
-[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=58a6ff&labelColor=black&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
-[![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=3fb950&labelColor=black&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
-[![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=bc8cff&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors)
-[![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=e3b341&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers)
-[![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=white&labelColor=black&style=flat-square)](LICENSE)
-[![Docs](https://img.shields.io/badge/docs-omher.app-58a6ff?labelColor=black&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/)
+[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
+[![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
+[![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=B9A3E9&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors)
+[![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=EAAF55&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers)
+[![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=DDD7E9&labelColor=08070D&style=flat-square)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-omher.app-CE8FD2?labelColor=08070D&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/)
 
 [English](README.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | [Русский](README.ru.md) | [한국어](README.ko.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md) | [Italiano](README.it.md)
 
 **oh-my-hermes** is an operating layer for [Hermes Agent](https://github.com/NousResearch/hermes-agent).<br>
 You keep talking to Hermes. OMH puts a coworker with its own skill and model on each lane, in parallel.<br>
 It never patches or replaces Hermes, and it never reports planned work as done.
+
+[Frequently asked questions](https://omher.app/faq/)
 
 </div>
 
@@ -62,6 +64,11 @@ omh setup
   Aliases, re-exports and shadowed names are renamed by meaning, not by matching text.<br>
   Off by default; enable `lsp_tools` in the OMH plugin settings.
 
+- **Tuned for local models.**<br>
+  `omh local-setup` finds Ollama, llama.cpp, LM Studio or vLLM/MLX on your machine, checks `num_ctx`, and picks a `local-only` or `hybrid-saver` preset.<br>
+  On local sessions OMH recovers leaked tool calls, breaks repeat loops, flags "done" right after a failed test, and shows the closest lines when a patch misses.<br>
+  Measured across 12 open-weight models (348 runs): up to −57% tokens on `gpt-oss-20b` and 100% pass rates on `qwen4-35b-a3b` and `gemma-4-31b`; [recipes & tiers](https://omher.app/docs/local-models/).
+
 - **Long-term memory you can trust.**<br>
   Nothing is remembered silently: each candidate is kept, refused or deferred with a written reason.<br>
   The next session gets a recall pack ranked for its task and cut to a token budget.<br>
@@ -83,11 +90,11 @@ omh setup
 
 ### omher desktop
 
-<img src="assets/omher-hero.webp" alt="The omher desktop app in dark mode: the sidebar has Tasks with GitHub, GitLab and Linear, then the bot Kami with three threads it opened, each its own chat in a different live state (Fix flaky login test is running with Claude Code at work, Write 2.4 changelog needs you to allow gh pr create, Bump mobile SDK is done with PR #418 open), and TERMINALS in three named folders, each with its path and git branch: api-server (release/2.4) holds a side-by-side split of Codex reviewing 2.4 and Claude Code migrating the database, oh-my-hermes holds an OMH session running a /dag-ulw release plan, and tern-web holds a Claude Code session that rang with news, each with its CLI's logo; Kami's chat holds the morning check-in, the ask that opened the three threads and a live answer about a slow nightly build" width="900">
+<a href="https://omher.app/#omher"><img src="assets/omher-hero.webp" alt="The omher desktop app in dark mode: sidebar with Tasks, Needs you, bots Kami (with live threads and per-bot Thread mode), Friren, Juno and Pip, and TERMINALS for web-app running Claude Code and Codex; Kami's main chat with Slack, Discord and GitHub links over the frosted composer; and the right Plans panel showing the live six-node Docs dark mode DAG graph and Node details" width="1000"></a>
 
-Your Hermes bots and coding agents, in one window.
+Your Hermes bots and coding agents, in one window — with per-bot Thread mode, inline thread answer previews, and canonical `/new` · `/undo` session controls.
 
-[macOS (Apple silicon)](https://omher.app/#omher) · [macOS (Intel)](https://omher.app/#omher) · [Linux](https://omher.app/#omher) · [Windows](https://omher.app/#omher) · [All releases →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+[Try live preview →](https://omher.app/#omher) · [macOS (Apple silicon)](https://omher.app/#omher) · [macOS (Intel)](https://omher.app/#omher) · [Linux](https://omher.app/#omher) · [Windows](https://omher.app/#omher) · [All releases →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
 
 </div>
 
@@ -95,23 +102,33 @@ Your Hermes bots and coding agents, in one window.
 
 ## Graph Engineering
 
-**Just type `/dag-ulw`, and you're a graph engineering master.**
+**Type `/dag-ulw` to run disjoint parallel nodes — verified by a separate node before anything reports done.**
 
 Your goal becomes a graph of small nodes that run in parallel, each on its own model.<br>
 A separate node verifies the goal before you get the report.
 
 <p align="center">
-  <img src="assets/omh-dag-ulw-tui.gif" alt="The OMH TUI running /dag-ulw: the prompt is typed, the box graph of seven lanes is defined, the lanes run layer by layer on Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3.1 Pro, and every lane ends accepted" width="900">
+  <img src="assets/omh-dag-ulw-tui.gif" alt="The OMH TUI running /dag-ulw: the prompt is typed, the box graph of seven lanes is defined, the lanes run layer by layer on Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3.1 Pro, and every lane ends accepted" width="1000">
 </p>
 
-> **Built on**
+> **Built for Hermes Agent**
 >
 > <table>
 > <tr><td width="88" align="center"><a href="https://github.com/NousResearch/hermes-agent"><img src="assets/hermes-agent-icon.png" alt="Hermes Agent" width="56"></a></td>
-> <td><b><a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a></b> by <a href="https://nousresearch.com">Nous Research</a><br>The agent OMH runs on. OMH is an independent, unofficial layer on top.</td></tr>
-> <tr><td width="88" align="center"><a href="https://github.com/code-yeongyu/oh-my-openagent"><img src="https://raw.githubusercontent.com/code-yeongyu/oh-my-openagent/a05f240727d985e574404430d8d40c80eb912bc2/.github/assets/omo-icon-light.svg" alt="OmO" width="64"></a></td>
-> <td><b><a href="https://github.com/code-yeongyu/oh-my-openagent">OmO</a></b> by <a href="https://github.com/code-yeongyu">@code-yeongyu</a><br>Where the ultrawork concept comes from. OMH brings it to Hermes.</td></tr>
+> <td><b><a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a></b> by <a href="https://nousresearch.com">Nous Research</a><br>The self-improving agent OMH runs on — independent plugin and skill layer with zero core patches.<br><sub>Ultrawork workflow concept inspired by <a href="https://github.com/code-yeongyu/oh-my-openagent">OmO</a>.</sub></td></tr>
 > </table>
+
+<div align="center">
+
+<sub><b>And in <code>omher</code>, your Hermes bots work alongside the coding CLIs you already run</b> — locally or over SSH</sub>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/works-alongside-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/works-alongside-light.svg">
+  <img src="assets/works-alongside-dark.svg" alt="Works alongside Claude Code, Codex, Gemini CLI, OpenCode, pi, omp, Cursor, Antigravity, Copilot, Cline, Qwen Code, Goose, Windsurf, Grok, Kilo Code, and OmO" width="900">
+</picture>
+
+</div>
 
 > [!TIP]
 > Be with us!
@@ -187,7 +204,10 @@ omh update
 
 `omh update` detects how the command was installed, upgrades it through its
 owning installer, then refreshes the managed skills, the plugin bundle, and the
-Hermes registration.
+Hermes registration. With a curl or PowerShell install, run
+`omh update --set-channel main` to follow upstream `main`, or
+`omh update --set-channel release` to return to published releases.
+Then run `omh update` to install the [selected channel](docs/INSTALLATION.md#update-channels).
 
 **Verify or troubleshoot:**
 
@@ -201,6 +221,13 @@ omh doctor
 omh model
 # To onboard a new model family, use this skill in Hermes:
 /omh-model-setup
+```
+
+```sh
+# Running a local model? Find the runtime and preview the local preset (writes nothing):
+omh local-setup
+# Apply it (writes only OMH's model chains and plugin settings):
+omh local-setup --apply
 ```
 
 **Homebrew:**
@@ -373,6 +400,7 @@ in place, and no measured run is published yet:
 - [Fanout executor evidence: sessions, failure diagnostics, capacity (agent/operator reference)](docs/FANOUT-EXECUTOR-EVIDENCE.md)
 - [Agent board and native Kanban coordination (agent/operator reference)](docs/AGENT-BOARD.md)
 - [Per-model calibration map](MODEL_OPTI.md)
+- [Local and open-weight models](docs/LOCAL-MODELS.md)
 - [Evidence rules and capability impact](docs/CAPABILITY_IMPACT.md)
 - [Long-term memory model](docs/MEMORY.md)
 - [Codegraph commands](docs/CODEGRAPH.md)

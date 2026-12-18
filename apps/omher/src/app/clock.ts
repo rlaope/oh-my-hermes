@@ -1,35 +1,59 @@
-// One clock for the live times on screen: every component that counts a running time reads the same `now`, ticked
-// four times a second by one timer, so two times of the same moment never stand a tick apart (the activity line's
-// elapsed and a subagent row's time read the same instant).
+// One timer per display cadence. Only elapsed-time labels subscribe here. Network polling,
+// approval handling, terminal output and one-shot deadlines keep their own lifetimes.
 import { useEffect, useState } from "react";
 
-let now = Date.now();
-const subs = new Set<() => void>();
-let timer: ReturnType<typeof setInterval> | undefined;
+type Clock = { now: number; subs: Set<() => void>; timer?: ReturnType<typeof setInterval> };
+const clocks = new Map<number, Clock>();
 
-function tick() {
-  now = Date.now();
-  subs.forEach((f) => f());
+function tick(clock: Clock) {
+  clock.now = Date.now();
+  clock.subs.forEach((refresh) => refresh());
 }
 
-/** The shared `now` (ms) while `on`, re-rendering on each tick; `Date.now()` when off. */
-export function useClock(on: boolean): number {
+function start(clock: Clock, ms: number) {
+  if (clock.timer === undefined && !globalThis.document?.hidden) {
+    clock.timer = setInterval(() => tick(clock), ms);
+  }
+}
+
+function visibilityChanged() {
+  for (const [ms, clock] of clocks) {
+    if (document.hidden) {
+      clearInterval(clock.timer);
+      clock.timer = undefined;
+    } else if (clock.timer === undefined) {
+      start(clock, ms);
+      tick(clock);
+    }
+  }
+}
+
+/** Refresh while visible. Views of the same running task can read the same sampled instant. */
+export function useDisplayClock(on: boolean, ms: number): number {
   const [, set] = useState(0);
   useEffect(() => {
     if (!on) return;
-    const f = () => set((n) => n + 1);
-    if (!subs.size) {
-      now = Date.now();
-      timer = setInterval(tick, 250);
+    let clock = clocks.get(ms);
+    if (!clock) {
+      if (!clocks.size) globalThis.document?.addEventListener("visibilitychange", visibilityChanged);
+      clock = { now: Date.now(), subs: new Set() };
+      clocks.set(ms, clock);
+      start(clock, ms);
     }
-    subs.add(f);
+    const refresh = () => set((n) => n + 1);
+    clock.subs.add(refresh);
     return () => {
-      subs.delete(f);
-      if (!subs.size && timer !== undefined) {
-        clearInterval(timer);
-        timer = undefined;
+      clock.subs.delete(refresh);
+      if (!clock.subs.size) {
+        clearInterval(clock.timer);
+        clocks.delete(ms);
+        if (!clocks.size) globalThis.document?.removeEventListener("visibilitychange", visibilityChanged);
       }
     };
-  }, [on]);
-  return on && timer !== undefined ? now : Date.now();
+  }, [on, ms]);
+  return (on && clocks.get(ms)?.now) || Date.now();
+}
+
+export function useClock(on: boolean): number {
+  return useDisplayClock(on, 250);
 }

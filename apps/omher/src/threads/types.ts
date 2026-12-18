@@ -1,6 +1,6 @@
 // Bridge ops and events of threads under a bot (bridge `thread.*`). Kept here, not in lib/protocol.ts, so this lane
 // merges cleanly beside the others; the shapes are the bridge's (omher_bridge.py op_thread_*).
-import type { LostTurn } from "../lib/protocol";
+import type { LostTurn, Msg, WorkLog } from "../lib/protocol";
 
 /** One thread as `thread.list` / `thread.create` give it. `thread` is Hermes' stored session id (stable across
  *  restarts); its events arrive tagged `session: <thread>` and land in the store under `fold:<bot>:<thread>`. */
@@ -12,6 +12,8 @@ export interface ThreadRow {
   /** seconds since epoch */
   started_at: number;
   running: boolean;
+  /** Running notify/watch background processes still waiting to wake this thread (BOUNDARY rule 100). */
+  bg_waiting?: number;
   /** An approval or question of it waits (as the bridge saw it). */
   needs: boolean;
   message_count: number;
@@ -27,8 +29,12 @@ export interface ThreadOpenResult {
   session_id: string;
   title: string;
   cwd: string;
-  messages: { id: string; role: "user" | "assistant"; text: string; ts: number; queued?: boolean }[];
+  messages: Msg[];
   running: boolean;
+  active_work?: WorkLog;
+  active_label?: string;
+  /** Running notify/watch background processes still waiting to wake this thread (BOUNDARY rule 100). */
+  bg_waiting?: number;
   /** Turns of this thread Hermes lost in a restart (as `chat.open`'s). */
   lost?: LostTurn[];
   model: string;
@@ -66,7 +72,7 @@ export type ThreadEvent =
   /** An ```omher-thread``` block of the answer `message` opened no thread (`stage` create), or its thread was made
    *  but its task could not be sent there (`stage` send, `thread` set), or it came after the turn's three threads
    *  (`stage` limit, no error): the main chat says so, with Hermes' reason. */
-  | { event: "thread.split_failed"; bot: string; title: string; message: string; stage: "create" | "send" | "limit"; error: string; thread?: string };
+  | { event: "thread.split_failed"; bot: string; title: string; message: string; stage: "create" | "send" | "limit" | "unasked"; error: string; thread?: string };
 
 const THREAD_EVENTS = new Set(["thread.added", "thread.removed", "thread.split", "thread.route", "thread.split_failed"]);
 

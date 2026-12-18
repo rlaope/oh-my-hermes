@@ -313,24 +313,34 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
     def test_an_astra_xhigh_child_is_labeled_forensics(self):
         # Astra at xhigh sits second in ultrabrain and architect and heads
         # only forensics since 2026-11-09, so the head match labels it there.
-        # GPT-6.2 Astra took every GPT-6 Astra slot on 2026-11-18, so the label
-        # moved with the pair and the retired id labels nothing.
+        # GPT-6.3 Astra took every GPT-6.2 Astra slot (and the deep-work head
+        # at max) on 2026-12-12, so the labels moved with the pair and both
+        # retired Astra ids label nothing.
         self.assertEqual(
-            mixture_category_for("gpt-6.2-astra", "xhigh", parent_model="kimi-k3"),
+            mixture_category_for("gpt-6.3-astra", "xhigh", parent_model="kimi-k3"),
             "forensics",
         )
+        self.assertEqual(
+            mixture_category_for("gpt-6.3-astra", "max", parent_model="kimi-k3"),
+            "deep-work",
+        )
+        self.assertEqual(
+            mixture_category_for("claude-opus-5-5", "max", parent_model="kimi-k3"),
+            "deep-work",
+        )
+        self.assertEqual(mixture_category_for("gpt-6.2-astra", "xhigh", parent_model="kimi-k3"), "")
         self.assertEqual(mixture_category_for("gpt-6-astra", "xhigh", parent_model="kimi-k3"), "")
-        # Sol's pairs moved the same way: 6.2 Sol at xhigh heads review, and
-        # 6.1 Sol labels nothing.
-        self.assertEqual(mixture_category_for("gpt-6.2-sol", "xhigh", parent_model="kimi-k3"), "review")
+        # Sol's pairs moved the same way: 6.2 Sol at xhigh heads review-deep
+        # (`review` until the 2026-12-10 split), and 6.1 Sol labels nothing.
+        self.assertEqual(mixture_category_for("gpt-6.2-sol", "xhigh", parent_model="kimi-k3"), "review-deep")
         self.assertEqual(mixture_category_for("gpt-6.1-sol", "xhigh", parent_model="kimi-k3"), "")
 
     def test_an_effort_mismatch_with_the_chain_entry_yields_no_category(self):
-        # gpt-6.2-astra appears only at xhigh (the forensics head and the GPT
-        # slot of ultrabrain and architect); a medium run on a different parent
-        # matches nothing and must not be dressed up as a routed dispatch.
+        # gpt-6.3-astra appears only at xhigh (forensics head and ultrabrain/
+        # architect) and max (deep-work head); a medium run on a different
+        # parent matches nothing and must not be dressed up as a routed dispatch.
         self.assertEqual(
-            mixture_category_for("gpt-6.2-astra", "medium", parent_model="kimi-k3"), ""
+            mixture_category_for("gpt-6.3-astra", "medium", parent_model="kimi-k3"), ""
         )
 
     def test_head_match_beats_membership_match(self):
@@ -383,11 +393,19 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # label reaches a child only through a route-provenance record. The
         # (gpt-6-astra, xhigh) collision of ultrabrain and forensics ended on
         # 2026-11-09, when Fable 5.1 took ultrabrain's head; forensics now
-        # labels its own head. Routing is unaffected; a new collision fails
-        # here by name.
+        # labels its own head. The owner's Google AI Ultra placement
+        # (2026-12-10) adds one: (gemini-4-neon, high) heads deep and
+        # artistry, so artistry's label reaches a child only through a
+        # route-provenance record (or through Opus 5.5 at high, second
+        # there). The review split (2026-12-10) adds another on the same
+        # pair: review-wide's head is deep's head, so review-wide is a label
+        # only a routed lane carries. Routing is unaffected; a new collision
+        # fails here by name.
         accepted = {
+            "artistry": "deep",
             "capable": "writing",
             "synthesize": "architect",
+            "review-wide": "deep",
         }
         for category, chain in HERMES_MIXTURE_CATEGORY_CHAINS.items():
             alias, effort = chain[0]
@@ -398,14 +416,14 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 )
 
     def test_a_membership_only_model_falls_back_to_its_first_chain(self):
-        # Kimi K3.1 Pro at medium heads no chain and sits third in both
-        # unspecified-high and writing (fourth in capable); the equal-position
-        # tie goes to the first chain in canonical order. The earlier pin,
+        # Kimi K3.1 Pro at medium heads no chain; since 2026-12-10 it sits
+        # third in writing, fourth in unspecified-high, and fifth in capable,
+        # so the shallowest slot labels it. The earlier pin,
         # (claude-opus-5-5, medium), heads writing since 2026-10-13, so it is
         # no longer a membership-only model.
         self.assertEqual(
             mixture_category_for("kimi-k3.1-pro", "medium", parent_model="gpt-6-astra"),
-            "unspecified-high",
+            "writing",
         )
 
     def test_an_effort_that_matches_no_chain_entry_is_not_attributed(self):
@@ -467,10 +485,13 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         self.assertIs(provider_serves_alias("kimi-k3.1-pro", "anthropic"), False)
         self.assertIs(provider_serves_alias("kimi-k3.1-pro-highspeed", "kimi-coding"), True)
         self.assertIs(provider_serves_alias("kimi-k3.1-pro-highspeed", "zai"), False)
-        # The shipped slots label K3.1 Pro at the efforts K3 carried. Since
-        # 2026-10-28 xhigh projects to review, where K3.1 Pro sits third
-        # against fourth in architect (the shallower slot wins).
-        for effort, category in (("xhigh", "review"), ("medium", "unspecified-high"), ("low", "quick")):
+        # The shipped slots label K3.1 Pro at the efforts K3 carried. From
+        # 2026-10-28 xhigh projected to review, where K3.1 Pro sat third; it
+        # left review-deep on 2026-12-10, so xhigh projects to forensics,
+        # third there against fifth in architect (the shallower slot wins).
+        # Medium projects to writing since 2026-12-10 (third there, fourth in
+        # unspecified-high behind Gemini 4 Hydrogen).
+        for effort, category in (("xhigh", "forensics"), ("medium", "writing"), ("low", "quick")):
             with self.subTest(effort=effort):
                 self.assertEqual(
                     mixture_category_for("moonshotai/kimi-k3.1-pro", effort, parent_model="gpt-6.1-sol"), category
@@ -484,15 +505,17 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
 
     def test_gemini_4_argon_holds_the_gemini_slots_and_3_1_pro_labels_nothing(self):
         # Argon took every Gemini 3.1 Pro slot on 2026-10-28: it heads
-        # google-search at `medium` and artistry at `high`, under every
-        # spelling, and costs out at the 2026-12-01 list price (4/20, cache
+        # google-search at `medium`, and at `high` it labels synthesize, its
+        # one remaining `high` slot since the Google AI Ultra placement
+        # (2026-12-10) gave artistry, visual-engineering, and x-search to plan
+        # models, under every spelling, and costs out at the 2026-12-01 list price (4/20, cache
         # 0.20) with the 0.05 cache ratio. The retired id keeps its price and
         # families for an operator override but labels no category.
         cost = hermes_delegation_module._approximate_cost_usd
         for spelling in ("gemini-4-argon", "google/gemini-4-argon", "gemini-4-argon-2026-10-13"):
             with self.subTest(spelling=spelling):
                 self.assertEqual(mixture_category_for(spelling, "medium", parent_model="gpt-6.1-sol"), "google-search")
-                self.assertEqual(mixture_category_for(spelling, "high", parent_model="gpt-6.1-sol"), "artistry")
+                self.assertEqual(mixture_category_for(spelling, "high", parent_model="gpt-6.1-sol"), "synthesize")
                 self.assertAlmostEqual(cost(spelling, 1_000_000, 1_000_000, 1_000_000), 4.0 + 20.0 + 0.20)
                 self.assertIs(provider_serves_alias(spelling, "google"), True)
                 self.assertIs(provider_serves_alias(spelling, "anthropic"), False)
@@ -501,6 +524,29 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 self.assertEqual(mixture_category_for("gemini-3.1-pro", effort, parent_model="gpt-6.1-sol"), "")
         self.assertAlmostEqual(cost("gemini-3.1-pro", 1_000_000, 1_000_000, 0), 14.0)
         self.assertIs(provider_serves_alias("gemini-3.1-pro", "google"), True)
+
+    def test_gpt_63_astra_base_and_date_projection_are_priced_and_chained(self):
+        cost = hermes_delegation_module._approximate_cost_usd
+        for spelling in ("gpt-6.3-astra", "openai/gpt-6.3-astra", "openai/gpt-6.3-astra-2099-01-01"):
+            with self.subTest(spelling=spelling):
+                self.assertEqual(cost(spelling, 1_000_000, 1_000_000, 0), 48.0)
+                self.assertAlmostEqual(cost(spelling, 0, 1_000_000, 1_000_000), 40.40)
+                self.assertIs(provider_serves_alias(spelling, "openai"), True)
+                self.assertIs(provider_serves_alias(spelling, "openai-codex"), True)
+                self.assertIs(provider_serves_alias(spelling, "anthropic"), False)
+                self.assertIsNone(provider_serves_alias(spelling, "openrouter"))
+                self.assertEqual(mixture_category_for(spelling, "xhigh", parent_model="gpt-6.2-sol"), "forensics")
+                self.assertEqual(mixture_category_for(spelling, "max", parent_model="gpt-6.2-sol"), "deep-work")
+                for effort in ("low", "medium", "high"):
+                    self.assertEqual(mixture_category_for(spelling, effort, parent_model="gpt-6.2-sol"), "")
+        for suffix in ("fast", "batch", "pro", "ultrafast", "persistent"):
+            with self.subTest(suffix=suffix):
+                self.assertIsNone(cost(f"gpt-6.3-astra-{suffix}", 1_000_000, 1_000_000, 0))
+        # Retired GPT-6.2 Astra keeps pricing and provider eligibility but labels no category.
+        self.assertEqual(cost("gpt-6.2-astra", 1_000_000, 1_000_000, 0), 48.0)
+        self.assertIs(provider_serves_alias("gpt-6.2-astra", "openai"), True)
+        for effort in ("low", "medium", "high", "xhigh", "max"):
+            self.assertEqual(mixture_category_for("gpt-6.2-astra", effort, parent_model="gpt-6.2-sol"), "")
 
     def test_gpt_61_terra_is_priced_and_provider_mapped_but_unchained(self):
         # Onboarded 2026-10-27 ahead of any chain placement: an operator chain
@@ -614,12 +660,21 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 self.assertEqual(
                     cost(f"vendor/{model_id}", 1_000, 1_000, 1_000), cost(model_id, 1_000, 1_000, 1_000)
                 )
-                # None of them borrows a category label from a chain, except
-                # Grok 4.7, which heads x-search since 2026-10-28, and Gemini 4
-                # Argon, which heads artistry since 2026-10-28.
+                # None of them borrows a category label from a chain at `high`,
+                # except Grok 4.7, which heads x-search since 2026-10-28,
+                # Gemini 4 Argon, which closes synthesize at `high`, and the
+                # Google AI Ultra plan models placed on 2026-12-10: Neon at
+                # `high` heads deep, Carbon at `high` sits second there, and
+                # Hydrogen at `high` second in unspecified-high.
                 self.assertEqual(
                     mixture_category_for(model_id, "high", parent_model="gpt-6.1-sol"),
-                    {"grok-4.7": "x-search", "gemini-4-argon": "artistry"}.get(model_id, ""),
+                    {
+                        "grok-4.7": "x-search",
+                        "gemini-4-argon": "synthesize",
+                        "gemini-4-carbon": "deep",
+                        "gemini-4-hydrogen": "unspecified-high",
+                        "gemini-4-neon": "deep",
+                    }.get(model_id, ""),
                 )
 
     def test_gemini_flash_price_steps_on_2027_01_01(self):
@@ -857,10 +912,10 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # (claude-opus-5-5, medium) heads writing -- capable shares that head
         # and loses the label to the earlier category (accepted collision).
         contracts = {
-            # Astra at xhigh heads forensics alone since 2026-11-09 (GPT-6.2
-            # Astra since 2026-11-18), and Sol at high sits in deep (GPT-6.2
-            # Sol since 2026-11-18).
-            "gpt-6.2-astra": ("openai", "xhigh", "forensics", "openai", "anthropic"),
+            # Astra at xhigh heads forensics alone since 2026-11-09 (GPT-6.3
+            # Astra since 2026-12-12, after GPT-6.2 Astra on 2026-11-18), and
+            # Sol at high sits in deep (GPT-6.2 Sol since 2026-11-18).
+            "gpt-6.3-astra": ("openai", "xhigh", "forensics", "openai", "anthropic"),
             "gpt-6.2-sol": ("openai", "high", "deep", "openai", "anthropic"),
             "deepseek-v4.1-flash": ("deepseek", "low", "swarm", "deepseek", "anthropic"),
             "claude-opus-5-5": ("anthropic", "medium", "writing", "anthropic", "openai"),
@@ -879,16 +934,17 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # own test above checks pricing, provider eligibility, and `-pro`.
         # GPT-6 Cyber (2026-11-06) is access-gated and never chained; its own
         # test above checks the same three things.
-        # Claude Fable 5.1 left every shipped chain on 2026-11-10, and GPT-6
+        # Claude Fable 5.1 left every shipped chain on 2026-11-10, GPT-6
         # Astra and GPT-6.1 Sol on 2026-11-18 (with them their declared
-        # `-pro` / `-fast` / `-flex` aliases); their recognition-only provider
-        # rows are checked in test_provider_entitlements.
+        # `-pro` / `-fast` / `-flex` aliases), and GPT-6.2 Astra on 2026-12-12;
+        # their recognition-only provider rows are checked in
+        # test_provider_entitlements.
         # Qwen4-Max (onboarded 2026-11-19) is in no shipped chain and has no
         # provider row, on the Qwen 3.8 terms checked in the catalog-sync test;
         # Qwen4-35B-A3B (onboarded 2026-12-06) on the same terms.
         unchained = {
             "jev-1.13.0", "gpt-6.1-terra", "gpt-6-cyber", "claude-fable-5-1", "gpt-6-astra", "gpt-6.1-sol",
-            "qwen4-max", "qwen4-35b-a3b",
+            "gpt-6.2-astra", "qwen4-max", "qwen4-35b-a3b",
         }
         for model_id in (*contracts, *expected):
             contract_id = expected.get(model_id, (model_id,))[0]
@@ -919,17 +975,23 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Both DeepSeek spellings label the DeepSeek slots at their effort --
         # swarm since 2026-10-28, whose head it is; the vendor-routed legacy
         # id is not a declared alias and stays bare.
-        for spelling in ("deepseek-flash", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1017"):
+        for spelling in (
+            "deepseek-flash",
+            "deepseek/deepseek-v4.1-flash",
+            "deepseek/deepseek-v4.1-flash-1017",
+            "deepseek/deepseek-v4.1-flash-1214",
+        ):
             self.assertEqual(mixture_category_for(spelling, "low", parent_model="kimi-k3"), "swarm")
-        # The 1017 spelling reaches the pointer because its declared row is the
-        # pointer's own row; a mode or tier variant still does not.
-        self.assertEqual(
-            mixture_category_for(
-                "deepseek/deepseek-v4.1-flash-1017", "low", parent_model="kimi-k3",
-                chains={"swarm": (("deepseek-flash", "low"),)},
-            ),
-            "swarm",
-        )
+        # Both dated snapshot spellings reach the pointer because each declared
+        # row equals the pointer's own row; a mode or tier variant still does not.
+        for snapshot in ("deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1214"):
+            self.assertEqual(
+                mixture_category_for(
+                    snapshot, "low", parent_model="kimi-k3",
+                    chains={"swarm": (("deepseek-flash", "low"),)},
+                ),
+                "swarm",
+            )
         self.assertEqual(mixture_category_for("deepseek/deepseek-v4-flash", "high", parent_model="kimi-k3"), "")
 
     def test_only_a_declared_row_equal_to_a_pointer_row_reaches_the_pointer(self):
@@ -938,7 +1000,8 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         candidates = hermes_delegation_module._model_alias_candidates
         shared = hermes_delegation_module._shared_model_aliases
         chains = {"swarm": (("deepseek-flash", "low"),)}
-        self.assertIn("deepseek-flash", candidates("deepseek-v4.1-flash-1017"))
+        for snapshot in ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214"):
+            self.assertIn("deepseek-flash", candidates(snapshot))
         # Hypothetical mode and tier variants of the same contract: declared
         # rows whose mode or tier differs from the pointer's never reach it.
         variants = {
@@ -953,12 +1016,13 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                         mixture_category_for(alias, "low", parent_model="kimi-k3", chains=chains), ""
                     )
         # The served-model attestation reads the same list: the pointer and
-        # the snapshot it serves agree; another model or tier does not.
-        self.assertTrue(shared("deepseek-flash", "deepseek-v4.1-flash-1017"))
-        self.assertTrue(shared("deepseek-v4.1-flash-1017", "deepseek-flash"))
-        for answering in ("deepseek-v4-pro", "deepseek-v4.1-flash-ultrafast", "deepseek-v4.1-flash-1118"):
-            with self.subTest(answering=answering):
-                self.assertEqual(shared("deepseek-v4.1-flash-1017", answering), [])
+        # the snapshots it serves agree; another model or tier does not.
+        for snapshot in ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214"):
+            self.assertTrue(shared("deepseek-flash", snapshot))
+            self.assertTrue(shared(snapshot, "deepseek-flash"))
+            for answering in ("deepseek-v4-pro", "deepseek-v4.1-flash-ultrafast", "deepseek-v4.1-flash-1118"):
+                with self.subTest(snapshot=snapshot, answering=answering):
+                    self.assertEqual(shared(snapshot, answering), [])
         self.assertEqual(shared("gpt-6-cyber", "gpt-6-astra"), [])
 
     def test_reverse_projection_is_limited_to_pointer_aliases(self):
@@ -1262,6 +1326,34 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         self.assertEqual(payload["status"], "idle")
         self.assertEqual(payload["rows"], [])
         self.assertEqual(payload["active"], 0)
+
+    def test_a_global_row_names_the_chat_that_delegated_it(self):
+        """Rows of every chat say whose they are; a chat's own rows stay as they were."""
+        child = {"id": "20260818_100100_titled", "model": "deepseek/deepseek-flash", "started_at": NOW - 30}
+        _build_state_db(self.home, [child])
+        connection = sqlite3.connect(self.home / "state.db")
+        connection.execute("ALTER TABLE sessions ADD COLUMN title TEXT")
+        connection.execute("UPDATE sessions SET title = ? WHERE id = ?", ("Release notes", PARENT_ID))
+        connection.commit()
+        connection.close()
+
+        (row,) = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")["rows"]
+        self.assertEqual((row["scope"], row["parent_session"], row["parent_title"]), ("global", PARENT_ID, "Release notes"))
+
+        (own,) = read_hermes_native_subagents(
+            self.home, now=NOW, omh_home=self.home / ".omh", session_ref=PARENT_ID
+        )["rows"]
+        self.assertEqual(own["scope"], "session")
+        self.assertNotIn("parent_session", own)
+        self.assertNotIn("parent_title", own)
+
+    def test_a_global_row_without_a_recorded_title_names_its_chat_by_id_only(self):
+        """A state.db from before Hermes titled sessions still reads; the row names no invented title."""
+        _build_state_db(self.home, [{"id": "20260818_100100_plain", "model": "deepseek/deepseek-flash", "started_at": NOW - 30}])
+
+        (row,) = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")["rows"]
+        self.assertEqual(row["parent_session"], PARENT_ID)
+        self.assertNotIn("parent_title", row)
 
     def test_a_child_labels_its_own_row_from_the_prompt_it_was_opened_with(self):
         """The label the manifest cannot supply, from a source that proves ownership.

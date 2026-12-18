@@ -49,7 +49,7 @@ describe("import from iTerm2 / Apple Terminal", () => {
     const theme = termTheme("dark", s);
     expect(theme.background).toBe("#14202b");
     expect(theme.red).toBe(ANSI[1]);
-    expect(theme.brightRed).toBe("#ffa3a3"); // omher Dark's
+    expect(theme.brightRed).toBe("#ff9d9f"); // omher Dark's
     expect(theme.cursorAccent).toBe("#14202b");
     expect(termThemePick("dark", s)).toMatchObject({ id: CUSTOM_THEME_ID, name: "Harbor Night", kind: "dark" });
     // the light slot keeps its own pick

@@ -1,5 +1,6 @@
 // Model picker: search field (focused on open, compact matching, Up/Down/Enter, Esc) and vendor chips.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -142,16 +143,18 @@ test("Esc closes the picker and gives focus back to the model button", async ({ 
   await expect(page.getByTestId("model-search")).toBeFocused();
 });
 
-// The header at the Tauri minimum window (900x700) with Details open: the model button stays inside the
-// header and off the panel, whatever the name length; a long name ellipsizes, and the title keeps the full id.
-test("long model id ellipsizes and stays inside the header at 900x700 with the panel open", async ({ page }) => {
+// The composer at the Tauri minimum window (900x700) with Details open: the model button stays inside the
+// composer and off the panel, whatever the name length; a long name ellipsizes, and the title keeps the full id.
+test("long model id ellipsizes and stays inside the composer at 900x700 with the panel open", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 });
   const openPanel = async () => {
     if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("who").click();
     await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+    await dockPanel(page);
   };
   const check = async (id: string, shown = id) => {
     await openPanel();
+    await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
     const label = page.getByTestId("model-label");
     await expect(label).toHaveText(shown);
     await expect(label).toHaveAttribute("title", id);
@@ -165,11 +168,11 @@ test("long model id ellipsizes and stays inside the header at 900x700 with the p
         return Math.abs(a - b) < 0.5;
       })
       .toBe(true);
-    const head = (await page.getByTestId("header").boundingBox())!;
+    const composer = (await page.locator(".composer").boundingBox())!;
     const pill = (await page.getByTestId("model-pill").boundingBox())!;
     const panel = (await page.getByTestId("details").boundingBox())!;
-    expect(pill.x + pill.width).toBeLessThanOrEqual(head.x + head.width + 0.5);
-    // Below 1100px the panel is an overlay that slides over the chat, header included (by design),
+    expect(pill.x + pill.width).toBeLessThanOrEqual(composer.x + composer.width + 0.5);
+    // Below 1100px the panel is an overlay that slides over the chat (by design),
     // so the button may sit under it; what matters is that the panel, not the button, is on top there.
     const overlay = await page.getByTestId("details").evaluate((el) => getComputedStyle(el).position === "absolute");
     if (!overlay) expect(pill.x + pill.width).toBeLessThanOrEqual(panel.x + 0.5);

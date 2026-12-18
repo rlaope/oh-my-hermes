@@ -5,16 +5,20 @@
 // the shell keeps them in memory.
 // Under that, the computer's open forwards (rule 63: a localhost link of its bot opened through one port), each with
 // the port there, the port here, when it stops unless clicked again, and Stop.
+// Last, the switch that lets the bots run commands on that computer through Hermes' own `hermes machines` (rule 105).
 import { useState } from "react";
 import { t } from "../i18n";
 import { busyFor } from "../app/time";
 import { useNow } from "../elsewhere/useNow";
 import { AttachCard } from "./AttachCard";
+import { CloudMachines } from "./CloudMachines";
+import { UserDeviceSection } from "./UserDeviceSection";
 import { linkText, SshIcon } from "./SshMarker";
 import { removePeer, retryPeer, usePeers } from "./links";
 import type { LinkEvent, PeerStatus } from "./host";
 import { useServerMode } from "../app/remote";
 import { stopForward, useForwards } from "./forward";
+import { BotMachineSwitch } from "./HermesMachines";
 import "./peers.css";
 
 /** "now" under 10 s, else "3m ago". */
@@ -63,6 +67,8 @@ export function RemoteMachines() {
   const remote = useServerMode().mode === "remote";
   return (
     <div className="peer-set" data-testid="remote-machines">
+      <UserDeviceSection />
+      <CloudMachines />
       <div className="st-gh">{t("peer.machines")}</div>
       <div className="st-grp">
         {peers.length === 0 && (
@@ -133,6 +139,7 @@ export function RemoteMachines() {
                 </ul>
               )}
               {p.state === "failed" && p.kind === "auth" && <code className="peer-cmd sm">ssh-copy-id {p.host}</code>}
+              {!remote && <BotMachineSwitch peer={p} />}
             </div>
             <div className="st-v peer-acts">
               {asking === p.id ? (

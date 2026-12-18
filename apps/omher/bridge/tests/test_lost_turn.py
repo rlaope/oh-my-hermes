@@ -115,7 +115,8 @@ class LostTurnAfterCrash(BridgeCase):
             s = await self.open(env)
             await s.req("chat.open", bot="kami")
             r = await s.req("chat.send", bot="kami", text="hello")
-            self.assertEqual(r["result"], {"input_id": env.clients["kami"].find("prompt.submit")[0]["input_id"]})
+            self.assertEqual(r["result"], {"input_id": env.clients["kami"].find("prompt.submit")[0]["input_id"],
+                                           "admission_key": ob._work_hash("a1")[:24]})
             await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))  # its turn is running
 
             await env.restart_after_crash()  # killed mid-turn
@@ -134,6 +135,8 @@ class LostTurnAfterCrash(BridgeCase):
             again = (await s.req("chat.open", bot="kami"))["result"]
             waiting = [m for m in again["messages"] if m.get("queued")]
             self.assertEqual([(m["id"], m["role"], m["text"]) for m in waiting], [("q-a2", "user", "you there?")])
+
+            self.assertEqual(waiting[0]["admission_key"], r["result"]["admission_key"])
 
             # Discard: the lost turn is acknowledged with its own generation, then the waiting message runs
             c = env.clients["kami"]
@@ -218,7 +221,7 @@ class QueuedWithoutLostTurn(BridgeCase):
             s = await self.open(env)
             await s.req("chat.send", bot="kami", text="first")
             r = await s.req("chat.send", bot="kami", text="second", queued=True)
-            self.assertEqual(set(r["result"]), {"input_id"})  # no `paused`
+            self.assertEqual(set(r["result"]), {"input_id", "admission_key"})  # no `paused`
             opened = (await s.req("chat.open", bot="kami"))["result"]
             self.assertTrue(opened["running"])
             self.assertEqual(opened["lost"], [])

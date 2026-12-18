@@ -16,6 +16,8 @@ export function Popover({
   className,
   label,
   anchor,
+  maxHeight,
+  initialFocus,
   id,
 }: {
   open: boolean;
@@ -29,12 +31,20 @@ export function Popover({
   label?: string;
   /** Opt-in portal placement for triggers inside scrolling / clipped content. */
   anchor?: RefObject<HTMLElement | null>;
+  /** Optional vertical cap (px) for portal-anchored popovers; defaults to 320. */
+  maxHeight?: number;
+  /** Element to focus once the popover is positioned and visible (portal popovers mount hidden until measured). */
+  initialFocus?: RefObject<HTMLElement | null>;
   id?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<CSSProperties>({ visibility: "hidden" });
+  const [positioned, setPositioned] = useState(false);
   useLayoutEffect(() => {
-    if (!open || !anchor) return;
+    if (!open || !anchor) {
+      setPositioned(false);
+      return;
+    }
     const update = () => {
       const el = ref.current;
       const trigger = anchor.current;
@@ -43,8 +53,9 @@ export function Popover({
       const box = el.getBoundingClientRect();
       setPosition({
         position: "fixed", right: "auto", bottom: "auto",
-        ...popoverPosition(a, box.width, el.scrollHeight + 2, { width: window.innerWidth, height: window.innerHeight }, side),
+        ...popoverPosition(a, box.width, el.scrollHeight + 2, { width: window.innerWidth, height: window.innerHeight }, side, maxHeight),
       });
+      setPositioned(true);
     };
     update();
     const observer = new ResizeObserver(update);
@@ -57,7 +68,11 @@ export function Popover({
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [open, anchor, side]);
+  }, [open, anchor, side, maxHeight]);
+  useLayoutEffect(() => {
+    if (!open || (anchor && !positioned)) return;
+    initialFocus?.current?.focus();
+  }, [open, anchor, positioned, initialFocus]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {

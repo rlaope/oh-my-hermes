@@ -7,6 +7,9 @@ from ..engagement_nudges import observe_engagement_outcome
 from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime, timezone
+import logging
+from threading import Lock
+from time import monotonic
 from typing import Protocol, runtime_checkable
 
 from ..degradation import runtime_binding_degradation
@@ -22,9 +25,20 @@ from ..host_observation import host_session_id, observe_plugin_hook_call
 from ..impact_check import baseline_before_edit, forget_other_turn
 from ..jev_consent import arm_tool_call as arm_jev_tool_call
 from ..jev_consent import disarm_tool_call as disarm_jev_tool_call
+from ..kanban_dag_guard import GUARDED_TOOLS as KANBAN_DAG_GUARDED_TOOLS
+from ..kanban_dag_guard import completion_directive
+from ..kanban_lifecycle import (
+    kanban_lifecycle_post_tool_observe,
+    kanban_lifecycle_pre_tool_directive,
+)
 from ..native_todo import project_native_todo
 from ..plan_stage_gate import plan_stage_edit_directive
-from ..pr_delivery_gate import delivery_directive, grant_change_directive, observe_opened_pr
+from ..pr_delivery_gate import (
+    default_build_owner_change_directive,
+    delivery_directive,
+    grant_change_directive,
+    observe_opened_pr,
+)
 from ..research_receipts import record_fetch_receipts
 from ..skill_ownership import managed_skill_edit_directive
 from ..team_gate import team_start_directive
@@ -161,8 +175,54 @@ def _record_delivery_refusal(
         delivery_record_failures[type(exc).__name__] += 1
 
 
+_LOG = logging.getLogger("omh.tool_hooks")
+_SLOW_STAGE_SECONDS = 1.0
+_WARN_INTERVAL_SECONDS = 60.0
+_warn_lock = Lock()
+_warn_after: dict[str, float] = {}  # Only the fixed stage names below, shared across profiles.
+
+
+class _PreToolTiming:
+    """Keep the slowest completed stage of one call, including a gate that refused it."""
+
+    def __init__(self) -> None:
+        self.started = monotonic()
+        self.stage = "turn_state"
+        self.slowest = ""
+        self.seconds = 0.0
+
+    def enter(self, stage: str) -> None:
+        now = monotonic()
+        elapsed = now - self.started
+        if elapsed > self.seconds:
+            self.slowest, self.seconds = self.stage, elapsed
+        self.stage, self.started = stage, now
+
+    def report(self) -> None:
+        self.enter("finished")
+        if self.seconds < _SLOW_STAGE_SECONDS or not _warn_lock.acquire(blocking=False):
+            return
+        try:
+            if self.started < _warn_after.get(self.slowest, 0.0):
+                return
+            _warn_after[self.slowest] = self.started + _WARN_INTERVAL_SECONDS
+            _LOG.warning("slow pre_tool_call stage=%s elapsed_ms=%d", self.slowest, int(self.seconds * 1000))
+        except Exception:  # noqa: BLE001 - a host log handler must not undo a refusal
+            # A closed log stream or a broken formatter must not undo a refusal.
+            pass
+        finally:
+            _warn_lock.release()
+
+
 def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     """Return only host-supported pre-tool directives."""
+    timing = _PreToolTiming()
+    directive = _pre_tool_call(kwargs, timing)
+    timing.report()
+    return directive
+
+
+def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[str, object] | None:
     # First, before any gate can return early: a new turn's first tool call drops the impact
     # check's state from an earlier turn of this session, whatever happens to the call itself.
     forget_other_turn(str(kwargs.get("session_id", "") or kwargs.get("task_id", "") or ""), kwargs.get("turn_id"))
@@ -171,7 +231,9 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     # Also before any gate: the round-end consistency trigger indexes the workspace's Python files at
     # the turn's first call, of any tool, and keeps the pre-edit text of the Python files this call
     # edits, so a call a gate here sends to a person for approval is covered too.
+    timing.enter("consistency_snapshot")
     snapshot_before_edit(kwargs, _tool_arguments(kwargs))
+    timing.enter("profile_binding")
     if str(kwargs.get("tool_name", "") or "") == "omh_jev_ask":
         # First, before any early return: the call carries the turn it runs
         # in, and `omh_jev_ask` proceeds only when that is the turn whose own
@@ -251,6 +313,7 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
         # stderr warning naming the YAML error and its position, once per
         # process per file signature.
         return runtime_binding_degradation(exc)
+    timing.enter("session_observation")
     _ = observe_plugin_hook_call("pre_tool_call", kwargs)
     session_id = str(kwargs.get("session_id", "") or kwargs.get("task_id", "") or "")
     # The approval-bypass ledger observes session state, not this call's
@@ -268,6 +331,7 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     # `_route_gated`, so a `delegate_task` behind a person's yes still runs
     # on its own route (#2251).
     route_gate = {"kwargs": kwargs, "tool_input": tool_input, "omh_home": omh_home, "hermes_home": hermes_home}
+    timing.enter("tool_rules")
     rule_directive = _rule_directive_or_recorded_fault(
         tool_name=kwargs.get("tool_name"),
         tool_input=tool_input,
@@ -292,6 +356,7 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     # anything that records a dispatch, for the same reason as the guards
     # below; it reads only `skill_manage`, and the background-review fork
     # reaches this hook too.
+    timing.enter("write_policy")
     ownership_directive = managed_skill_edit_directive(
         tool_name=kwargs.get("tool_name"),
         tool_input=tool_input,
@@ -318,6 +383,12 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     # with the grant off -- is refused (`pr_delivery_gate`, owner-approved
     # 2026-11-23). Beside the other refusals of OMH's own, which an ask
     # rule never overrides.
+    # The standing default dag-ulw build owner is the person's too (#3289): its command, and a write of its key into
+    # setup-profile.json, are refused in every session the same way.
+    timing.enter("delivery_policy")
+    owner_change = default_build_owner_change_directive(tool_name=kwargs.get("tool_name"), tool_input=tool_input)
+    if owner_change is not None:
+        return _route_gated(_veto_over_ask(owner_change, pending_ask), **route_gate)
     delivery = grant_change_directive(tool_name=kwargs.get("tool_name"), tool_input=tool_input) or delivery_directive(
         tool_name=kwargs.get("tool_name"),
         tool_input=tool_input,
@@ -331,6 +402,7 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
         return _route_gated(_veto_over_ask(delivery, pending_ask), **route_gate)
     # A dag-ulw node's child writing outside its node's write scope is refused
     # (`dag_scope_guard`): the scope was checked at define and never again.
+    timing.enter("dag_scope")
     scope_directive = dag_scope_directive(
         tool_name=kwargs.get("tool_name"),
         tool_input=tool_input,
@@ -351,6 +423,7 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     # `_get_pre_tool_call_directive_details`: "``{"action": "approve",
     # "message", "rule_key"?}`` (escalate ANY tool to the human-approval
     # gate; ``rule_key`` picks the ``[a]lways`` allowlist grain)").
+    timing.enter("repeat_policy")
     args_digest = tool_args_digest(tool_input)
     # Stage two asks a person. Where there is none, the host resolves the
     # gate without one -- blocking with its own wording under the `deny`
@@ -397,6 +470,7 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     # already being refused is not a call an unaccepted plan needs to ask
     # about. It reads only `write_file` and `patch`; every other tool leaves
     # on a set membership.
+    timing.enter("plan_policy")
     plan_stage_directive = plan_stage_edit_directive(
         tool_name=kwargs.get("tool_name"),
         session_id=session_id,
@@ -435,12 +509,31 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     )
     if team_directive is not None:
         return _route_gated(_veto_over_ask(team_directive, pending_ask), **route_gate)
+    # Fail-closed OMH Kanban verification & parent-lineage gate for tasks with
+    # registered OMH contracts (uncontracted tasks pass through unchanged).
+    timing.enter("kanban_policy")
+    lifecycle_directive = kanban_lifecycle_pre_tool_directive(
+        tool_name=kwargs.get("tool_name"),
+        tool_input=tool_input,
+        omh_home=omh_home,
+        hermes_home=hermes_home,
+    )
+    if lifecycle_directive is not None:
+        return _route_gated(_veto_over_ask(lifecycle_directive, pending_ask), **route_gate)
+    if kwargs.get("tool_name") in KANBAN_DAG_GUARDED_TOOLS:
+        verification = completion_directive(
+            tool_input=tool_input, session_id=host_session_id(kwargs), omh_home=omh_home, hermes_home=hermes_home,
+            tool_name=str(kwargs.get("tool_name")),
+        )
+        if verification is not None:
+            return _route_gated(_veto_over_ask(verification, pending_ask), **route_gate)
     # No gate above refused, so the rule's held ask goes to the person now,
     # before anything below records a dispatch; `_route_gated` still runs
     # the route gate under it, as for every other `approve`. The board's own
     # refusal is read first without reserving the call (`dry_run`): a call it
     # would refuse is refused now, and one the person may still turn down is
     # not claimed; a yes then reaches the real admission below as usual.
+    timing.enter("dispatch_policy")
     if pending_ask is not None:
         board = _agent_board_bridge()
         board_refusal = board.pre_agent_board(kwargs, dry_run=True) if board is not None else None
@@ -471,12 +564,14 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     # dispatch, so the errors of the files importing what it edits are
     # recorded now, before the edit lands (`impact_check`). Off by default;
     # it returns at once for every other tool.
+    timing.enter("impact_baseline")
     baseline_before_edit(kwargs, tool_input)
     # Tick the parallel-shot ledger and, when the host supplies a
     # tool_call_id, open the in-flight entry post_tool_call closes. This is
     # the only place OMH can see either fact. The same write advances this
     # session's repeat streak, which is why the guard above counts only
     # calls that actually reached dispatch.
+    timing.enter("tool_burst")
     record_tool_call(
         kwargs.get("tool_name"),
         omh_home=omh_home,
@@ -556,6 +651,14 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
     bridge = _agent_board_bridge()
     if bridge is not None:
         bridge.post_agent_board(kwargs)
+    kanban_lifecycle_post_tool_observe(
+        tool_name=kwargs.get("tool_name"),
+        tool_input=_tool_arguments(kwargs),
+        result=kwargs.get("result"),
+        status=str(kwargs.get("status", "") or ""),
+        omh_home=omh_home,
+        hermes_home=hermes_home,
+    )
     record_tool_call_close(
         kwargs.get("tool_call_id"),
         omh_home=omh_home,

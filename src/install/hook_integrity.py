@@ -141,6 +141,24 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
         "reviewed_timeout_ms": 2000,
         "capability": "the OMH end-of-session summary record",
     },
+    "on_session_finalize": {
+        "source_path": "local_middleware.py",
+        "event_scope": ("on_session_finalize",),
+        "reviewed_timeout_ms": 1000,
+        "capability": (
+            "dropping one finished session's in-memory local-model guard state (repeat-loop and "
+            "failed-test tracking, patch mismatch streaks); it writes nothing and reads no files"
+        ),
+    },
+    "on_session_reset": {
+        "source_path": "local_middleware.py",
+        "event_scope": ("on_session_reset",),
+        "reviewed_timeout_ms": 1000,
+        "capability": (
+            "dropping one reset session's in-memory local-model guard state (repeat-loop and "
+            "failed-test tracking, patch mismatch streaks); it writes nothing and reads no files"
+        ),
+    },
     "on_session_start": {
         "source_path": "hooks/session_hooks.py",
         "event_scope": ("on_session_start",),

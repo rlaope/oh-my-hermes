@@ -402,14 +402,15 @@ leave for Cursor and opencode, and [removal](AGENT-SKILLS.md#removal).
 
 ### Open the terminal, and come back to a session
 
-Bare `omh` opens the OMH TUI (described below), and three Hermes session flags
-pass straight through on that bare launch:
+Bare `omh` opens the OMH TUI (described below), and these Hermes session
+flags pass straight through on that bare launch:
 
 ```sh
 omh --resume <session-id>    # reopen one session by id (short form: -r)
 omh --resume                 # open the TUI on the session picker, to choose one
 omh --continue               # continue the most recent session (short form: -c)
 omh -p <profile>             # open a bot profile's own home
+omh -w                       # open a fresh session in an isolated git worktree (--worktree)
 ```
 
 A bare `omh --resume` passes no id to Hermes: the OMH TUI starts as plain `omh`
@@ -421,6 +422,13 @@ new session, and its own `/resume` picks one.
 They are a bare-launch surface only. Passing one together with a subcommand
 is an error naming the flag, never a silent no-op, because dropping `-p`
 would run that subcommand against a different profile than you selected.
+
+`-w` / `--worktree` opens a fresh session in a new worktree, so it rejects
+`--resume` and `--continue`, skips dropped-session auto-resume, and is
+omitted on update relaunch (where `--resume <id>` already points to that
+session's worktree). On normal close, an `omh -w` session exits `0` instead of
+`CLOSED_EXIT` so Hermes runs its dirty/unpushed `keep / archive / discard`
+prompt and clean-worktree removal before OMH prints its exit card.
 
 When you close the session (`/quit`, `/exit`, Ctrl+C twice, Ctrl+D), OMH
 prints a short card for the session that was open, and only the `omh` way
@@ -980,6 +988,23 @@ wake pipe on real Windows pipes.
   once the session's output has reached the bottom of the screen, or after
   Ctrl+L. Until then it leaves the mouse to the terminal, and the keys still
   open the list and the logs.
+- When the activity strip shows `↓ Kanban`, press Down or Ctrl+N on an
+  empty composer to select a `[bot]` row right where it is. Use `a` to open
+  actions beneath that row, or `Enter` to read the ticket. Neither leaves chat.
+  `Esc` backs out one step at a time and leaves the chat draft intact.
+  Type `/kanban` for the current board, `/kanban needs` for tickets waiting on a
+  person, or `/kanban resume` to return to a paused Kanban draft, all below the
+  composer. In those views, `Tab` or `n` cycles lenses (`All`, `Needs You`,
+  `Review`, `Running`, `Scheduled`, `Archive`), `b` pins a board locally without
+  changing Hermes' global board, `/` searches all active and archived tickets,
+  `f` filters by status, `c` captures a triage ticket (without dispatching), `o`
+  opens board/worker operations, `?` shows keys, and `r` refreshes. Supported
+  writes use stock `hermes kanban` after OMH checks that the ticket hasn't
+  changed. Actions that could interrupt a worker are not run inline. In the
+  capture form, `Ctrl+Q` previews **Queue for Hermes** before you press `y`
+  to queue. The preview estimates the initial status; Hermes resolves the
+  default owner when it creates the ticket. `Enter` or `Esc` cancels without
+  discarding the draft.
 - A view on the alternate screen (Ctrl+O, `/history`, `/logs`, `/dag`, an
   agent's log, the bot board, `/keys`) takes the mouse for itself, since that
   screen has no scrollback for the terminal to scroll: the wheel scrolls the
@@ -1069,7 +1094,7 @@ wake pipe on real Windows pipes.
   stands between two rules, as Claude Code's own question dialog does: the
   context Hermes wrote dim (its first rows), the question itself bold, a
   choice written `label — description` as its label with the description
-  under it, and its keys on a row of their own under the bottom rule, with
+  under it, and its keys on a row of their own immediately inside the bottom rule, with
   how long it has waited once that is a minute (Hermes gives up after an
   hour). It numbers its choices: a digit, or Up and Down
   then Enter, picks one. One that takes several says `(choose one or more)` and
@@ -1430,14 +1455,16 @@ wake pipe on real Windows pipes.
   `!` waits as a shell line: a steer Hermes refused, or a message a command
   built, goes to the model even when its text starts with `!`, and ↑ takes
   a queued `!` line back on its own, never joined to a prompt.
-- Esc twice (within 0.8 s) on an empty composer between turns, or `/rewind`,
-  lists this session's prompts, newest first; the one you take comes back
-  into the composer, and the info line says that sending it replaces that
-  prompt and everything after it. Send it (edited or not) and Hermes drops
-  that prompt and what followed (`prompt.submit` with
-  `truncate_before_row_id` and `confirm_truncate`), and the screen is redrawn
-  from the cut with your prompt under it; Esc instead cancels and empties the
-  composer. A rewind goes as a plain prompt, never through plan mode. A
+- Use `/rewind` to list this session's prompts, newest first. Esc twice
+  (within 0.8 s) on an empty composer between turns opens the same picker.
+  Highlight a prompt to preview its text and see where the history would be
+  cut. Press Enter to bring the prompt into the composer. The history stays
+  intact until you send it, and the info line shows which prompt you'll replace.
+  When you send it, with or without edits, Hermes drops the selected prompt and
+  everything after it (`prompt.submit` with `truncate_before_row_id` and
+  `confirm_truncate`). The screen redraws from the cut with your new prompt
+  below it. Press Esc instead to cancel and empty the composer.
+  A rewind goes as a plain prompt, never through plan mode. A
   slash command you send instead still runs: one that sends a prompt (a
   skill, `/plan`, `/steer <text>`) sends it in place of the picked prompt,
   the same way, and one that only prints (`/help`, `/usage`) leaves the
@@ -1528,7 +1555,7 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | Ctrl+S | Opens the bot board, as `/bots` does: this machine's Hermes profiles, their gateways and sessions, read-only |
 | Ctrl+P | Folds the plan above the composer to its header and the item it is on, or expands it again, while a turn runs or between turns; the header says which on its right; on an open menu, Ctrl+P and Ctrl+N move the menu instead |
 | ↑ | On an empty composer with prompts queued, takes them back into the composer to edit; a queued shell line comes back on its own |
-| ↓ / Ctrl+N | On an empty composer while the agent view under the info line shows subagents, gives its rows the keys as the agent list; in a DAG run, to its folding tree |
+| ↓ / Ctrl+N | On an empty composer while the agent view under the info line shows subagents, gives its rows the keys as the agent list; in a DAG run, to its folding tree; while it shows `↓ Kanban`, focuses the existing ticket rows |
 | ← / → | Move by a character; with Ctrl or Alt, by a word (Alt+B and Alt+F too) |
 | Home / End, Ctrl+A / Ctrl+E | Go to the start or the end of the line |
 | Backspace / Delete | Delete a character, or a paste chip or an `[Image #N]` token whole; deleting a token removes its image |
@@ -1537,7 +1564,7 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | Ctrl+_ / Ctrl+Y | Undo or redo an edit in the composer (Ctrl+_ is what Ctrl+- and Ctrl+/ send on most terminals); a run of typed characters is one edit |
 | Esc | Closes the `/` or `@` menu; in a subagent's session, goes back to main (in Vim INSERT the first Esc leaves INSERT); else interrupts a running turn, with a draft typed too, which stays in the composer (the activity row shows how long it has run, then `interrupting…`, and what you queued comes back to an empty composer unsent, or waits); cancels a rewind you picked; cancels an agent steer you picked and keeps what you typed; after an approval's tell row, sends nothing more and brings your draft back |
 | Esc Esc | Between turns, with text, clears it and keeps it in this session's history; on an empty composer, lists your prompts to rewind to (`/rewind` does too) |
-| Esc (vim mode) | With display.vim_mode on in Hermes' config, the composer starts in INSERT and Esc goes to NORMAL and does nothing else; in NORMAL, . repeats the last completed local change and [n]. overrides its count rather than multiplying it. Insert/change sessions complete on Escape and undo as one transaction; put repeats its captured payload even after another yank. External paste/image edits and oversized insertion sessions do not replace the saved change. Submit, clear, history/draft replacement, masked transitions and Vim toggles reset it; motion, yank and undo do not. Repeat is local to this composer, not a macro. In NORMAL, v enters character VISUAL; motions extend its inclusive atom selection, d/c/y delete, change or yank, and v or Esc cancels (Esc drops a pending command first). Visual j/k clamp to draft rows without history; counts before v or d/c/y do not scale the selection. Visual delete/change dot repeats the selected atom length forward, with [n]. scaling that length. In NORMAL, V enters VISUAL LINE over whole hard lines; v/V converts modes retaining endpoint columns, and V again cancels line selection. Linewise d/c/y use a linewise register without a terminal separator; put supplies it. Line delete/change dot repeats the selected hard-line count forward, with [n]. scaling that count. NORMAL-only gv restores the last completed selection with exact anchor/head, type and direction; its count is ignored (vl Esc h 9999gv restores the original two atoms). Escape, toggle-out and yank save it. Text or paste/image metadata generation changes, undo/redo, submit, clear, history/draft replacement, masking and Vim toggles invalidate it, even when text becomes identical again; failed/no-op edits do not. Resize and navigation preserve it; absent/stale gv is a consumed no-op and gv inside VISUAL is unsupported. Space is not a visual leader; Enter sends unchanged text and Ctrl+V invalidates active and saved selection before attaching the clipboard image, never block visual. In NORMAL, h l 0 ^ $ w W b B e E ge gE j k gg G move, f F t T and a character find on the line and ; , repeat the find, i a I A o O insert, x X dd D C cc S s r, d c y with a motion (operator j/k select logical hard lines, never wrapped rows or history; gg/G select through the first/last hard line, or an absolute line with a count), iw aw, a quote object (i or a with double quote, single quote or backtick; inner count 1 selects inside, count 2 or more includes the quotes, around includes quotes and adjacent blanks without extra pairs; quote objects never cross a logical line; empty inner y keeps the register and moves inside, d keeps register and caret, and c enters INSERT inside), or a bracket object (i or a with (, ), [, ], {, }; closing aliases identical; inner and around count selects enclosing ancestor; empty inner y keeps register and moves to interior, d keeps register and caret, and c enters INSERT at interior), p P, u and Ctrl+R edit, a motion or edit count scales or repeats, and Esc does what it does without vim mode, except that during a turn it takes two to interrupt on an empty composer, and two clear a draft as between turns. In NORMAL, Space is the leader: Space s opens sessions, Space b opens bots, Space p folds the plan, Space r or Space / searches history, Space m cycles the input mode, and Space t steps reasoning effort. Space Enter submits or steers typed text, or sends the oldest eligible queued prompt now on an empty composer; Space c interrupts a running turn, else clears the draft into session history. Esc or an unmapped key cancels the leader; Ctrl+C, Ctrl+O, Ctrl+L and Ctrl+Z cancel it and do what they always do. A picker taking input also cancels pending leader and Vim commands; a session picker waiting while you type leaves typing, leader shortcuts and Enter with the composer until ↑, ↓, Esc or Ctrl+C or Ctrl+N / Ctrl+P takes the picker; Ctrl+J / Ctrl+K still edit a typed draft. The info line says INSERT, NORMAL, VISUAL or VISUAL LINE, NORMAL · SPC while the leader is armed (steady block), or REPLACE while r waits for one character (steady underline, CSI 4 SP q). A non-character follower cancels r without editing or firing a mode shortcut; continuous R is unsupported |
+| Esc (vim mode) | With display.vim_mode on in Hermes' config, the composer starts in INSERT and Esc goes to NORMAL and does nothing else; in NORMAL, . repeats the last completed local change and [n]. overrides its count rather than multiplying it. Insert/change sessions complete on Escape and undo as one transaction; put repeats its captured payload even after another yank. External paste/image edits and oversized insertion sessions do not replace the saved change. Submit, clear, history/draft replacement, masked transitions and Vim toggles reset it; motion, yank and undo do not. Repeat is local to this composer, not a macro. In NORMAL, v enters character VISUAL; motions extend its inclusive atom selection, d/c/y delete, change or yank, and v or Esc cancels (Esc drops a pending command first). Visual j/k clamp to draft rows without history; counts before v or d/c/y do not scale the selection. Visual delete/change dot repeats the selected atom length forward, with [n]. scaling that length. In NORMAL, V enters VISUAL LINE over whole hard lines; v/V converts modes retaining endpoint columns, and V again cancels line selection. Linewise d/c/y use a linewise register without a terminal separator; put supplies it. Line delete/change dot repeats the selected hard-line count forward, with [n]. scaling that count. NORMAL-only gv restores the last completed selection with exact anchor/head, type and direction; its count is ignored (vl Esc h 9999gv restores the original two atoms). Escape, toggle-out and yank save it. Text or paste/image metadata generation changes, undo/redo, submit, clear, history/draft replacement, masking and Vim toggles invalidate it, even when text becomes identical again; failed/no-op edits do not. Resize and navigation preserve it; absent/stale gv is a consumed no-op and gv inside VISUAL is unsupported. Space is not a visual leader; Enter sends unchanged text and Ctrl+V invalidates active and saved selection before attaching the clipboard image, never block visual. In NORMAL, h l 0 ^ $ w W b B e E ge gE j k gg G move, f F t T and a character find on the line and ; , repeat the find, i a I A o O insert, x X dd D C cc S s r, d c y with a motion (operator j/k select logical hard lines, never wrapped rows or history; gg/G select through the first/last hard line, or an absolute line with a count), iw aw, a quote object (i or a with double quote, single quote or backtick; inner count 1 selects inside, count 2 or more includes the quotes, around includes quotes and adjacent blanks without extra pairs; quote objects never cross a logical line; empty inner y keeps the register and moves inside, d keeps register and caret, and c enters INSERT inside), or a bracket object (i or a with (, ), [, ], {, }; closing aliases identical; inner and around count selects enclosing ancestor; empty inner y keeps register and moves to interior, d keeps register and caret, and c enters INSERT at interior), p P, u and Ctrl+R edit, a motion or edit count scales or repeats, and Esc does what it does without vim mode, except that during a turn it takes two to interrupt on an empty composer, and two clear a draft as between turns. In NORMAL, Space is the leader: Space s opens sessions, Space b opens bots, Space w opens watches, Space d opens diff, Space u opens rewind, Space y copies the last reply to the system clipboard, Space p folds the plan, Space r or Space / searches history, Space m opens the model picker, Space Tab cycles the input mode, and Space t steps reasoning effort. Space Enter submits or steers typed text, or sends the oldest eligible queued prompt now on an empty composer; Space c interrupts a running turn, else clears the draft into session history. Esc or an unmapped key cancels the leader; Ctrl+C, Ctrl+O, Ctrl+L and Ctrl+Z cancel it and do what they always do. In NORMAL, : opens the command line to run any registered / command without losing the draft (Esc or Ctrl+C cancels; commands that would replace the draft or leave the session ask first). A picker taking input also cancels pending leader and Vim commands; a session picker waiting while you type leaves typing, leader shortcuts and Enter with the composer until ↑, ↓, Esc or Ctrl+C or Ctrl+N / Ctrl+P takes the picker; Ctrl+J / Ctrl+K still edit a typed draft. The info line says INSERT, NORMAL, VISUAL or VISUAL LINE, NORMAL · SPC while the leader is armed (steady block), or REPLACE while r waits for one character (steady underline, CSI 4 SP q). A non-character follower cancels r without editing or firing a mode shortcut; continuous R is unsupported |
 | Ctrl+V | Attaches the clipboard image as an `[Image #N]` token at the caret; with no image, pastes the clipboard's text |
 | Ctrl+O | Opens the whole transcript with every detail (thinking, tool output, whole diffs) at its end, or, while Hermes asks something, the whole question (it answers nothing); q leaves it |
 | Ctrl+L | Redraws the screen |
@@ -1557,9 +1584,14 @@ Vim mode help, `/keys vim` opens it directly, and `q` or `Esc` closes it):
 | Click | On a row of the agent list, shows that agent's session as Enter does (on main, leaves the list and goes back to main's session) |
 | Enter, Esc | In a subagent's session on the main screen, Enter sends what you typed to that agent (a steer while it runs; after it ended, a turn that continues it where Hermes can); Esc goes back to main; slash commands, `!` lines and images stay in the composer |
 | ← / →, q or Esc | In an agent's log, show the agent before or after, or go back; the pager's keys scroll it |
-| Tab / n, Shift+Tab / p, Space / Enter, d | In `/dag`, highlight the next or the previous box, fold or unfold the highlighted one, or show or hide Node details; ↑ / ↓, PageUp / PageDown and g / G scroll, q or Esc leaves |
-| ↑ / ↓, Enter or →, ← or Esc or q, r | On the bot board, move, open a profile's sessions or a session's last messages, go back (on the profiles, close the board), or read it again now; it reads again every 5 s by itself |
-| j / k, Space / b, g / G, q or Esc | In a pager (`/history`, `/logs`, an agent's log, this list), move a line, a page, or to either end, or leave |
+| Tab / n, Shift+Tab / p, Space / Enter, d | In `/dag`, highlight the next or the previous box, fold or unfold the highlighted one, or show or hide Node details; ↑ / ↓, PageUp / PageDown, Ctrl+D / Ctrl+U, Ctrl+F / Ctrl+B and g / G scroll, h opens Runs, q or Esc leaves |
+| ↑ / ↓, Enter or →, ← or Esc or q, r | On the bot board (Bots and Watches, Tab or 1 / 2; / filters lists, n opens new-watch templates), move, open a profile's sessions or a session's last messages or watch details (l / h also drill in/out), go back (on the top list, close the board), or read it again now; it reads again every 5 s by itself |
+| a / f / x | In Watch detail, open actions, draft a fix, or draft a run-once request; the board stays read-only |
+| ↑ / ↓, Enter, y, Esc / q | In watch actions, choose and select, confirm after the prompt appears, or go back |
+| e | In a watch that needs action, prepare a worktree fix draft without creating a ticket |
+| ↑ / ↓, a, Enter, Esc / q | On focused Kanban rows, select a ticket, open actions beneath it, read details, or go back without changing the chat draft |
+| Tab / n, b, /, f, c, o, ?, r | In `/kanban`, `/kanban needs`, or `/kanban resume`, cycle lenses, pin a board, search, filter by status, capture triage, open board/worker ops, show help, or refresh |
+| j / k, Space / b, g / G, q or Esc | In a pager (`/history`, `/logs`, an agent's log, this list), move a line, a page (Ctrl+D / Ctrl+U half-page, Ctrl+F / Ctrl+B full-page), or to either end (g / gg top), or leave; flat pagers (diff, keys, /logs, bot-board detail) also support / line search and n / N (Esc clears search before closing) |
 | Drag, double click, triple click, wheel | In a pager (`/dag` and the bot board too), select text and copy it when you let go (without the rails), copy a word, copy a row, or scroll three lines; the footer says what the copy did |
 
 In Vim NORMAL, Esc cancels a pending Space leader and discards any earlier
@@ -1781,7 +1813,9 @@ rest of this page says.
   typed to a question Hermes asks (a clarify question's own answer, a sudo
   password or a secret, which are masked) and the tell row after an
   approval are typed into composers of their own, which are not modal;
-  approvals, pickers, the agent list and pagers keep their own keys.
+  approvals, pickers, the agent list and pagers keep their own keys (pagers
+  add Ctrl+D/U/F/B, `g`/`gg`, and `/` line search + `n`/`N` on flat pagers; in
+  NORMAL, `Space w` opens Watches alongside `Space b` for Bots).
 - What differs from Hermes' Vi mode (prompt_toolkit's, in `hermes --cli`):
   OMH supports character and linewise visual, `gv`, `.` repeat, counted inserts,
   and quote and bracket text objects alongside `iw`/`aw`, with the composer
@@ -1908,7 +1942,7 @@ next turn while one runs, so the running turn ends on the model it started with;
 (`/clear`), `/resume`, a skill and every other Hermes command wait, as they do in Claude Code. Also at once:
 `/stop` and `/steer`, which are for the running turn, `/queue`, `/btw` and `/bg`, which Hermes runs beside it, the
 commands about this terminal (`/help`, `/keys`, `/whats-new`, `/redraw`, `/history`, `/todos`, `/details`,
-`/logs`, `/dag`, `/bots`, `/copy`, `/theme`, `/wallpaper`, `/image`, `/paste`), `/gateway restart`, which asks
+`/logs`, `/dag`, `/bots`, `/kanban`, `/copy`, `/theme`, `/wallpaper`, `/image`, `/paste`), `/gateway restart`, which asks
 first and lets running turns finish, `/quit`, `/yolo`, `/effort <level>` and `/reasoning <level>`, the typed forms
 of Shift+Tab and Ctrl+T, which set the session and leave the turn as it is, and the ones that only say where they
 run. Bare `/reasoning`, or with anything but a level, is Hermes' own and waits. Interrupting is Esc or
@@ -2005,8 +2039,9 @@ Names whose letters only appear in order come last, so `/rld` offers
 `/model`, `/sessions` and `/rewind` filters rank the same way: rows that
 contain what you type first, then rows holding its letters in order.
 
-The bot board (Ctrl+S or `/bots`) shows this machine's Hermes bots, full
-screen, and changes nothing. Every region on it is a rounded box, in the
+The bot board (Ctrl+S, `/bots`, or `/watches`; `Space b` / `Space w` in Vim
+NORMAL) unifies Bots and Watches (`Tab` or `1`/`2` switches tabs) full screen,
+and changes nothing. Every region on it is a rounded box, in the
 launch card's style, its columns divided by lines that meet the edges in
 joints. Its first page opens with a box of what every profile adds up to
 (gateways up, agents running, and the active sessions' tokens and cost), then
@@ -2052,8 +2087,15 @@ terminal gives up source, then
 cost, then tokens before the title runs short (delegated subagent sessions
 are counted on the first page, not listed), and Enter again a session's last 40 messages
 in a box beneath the session's own (its source, messages, age, model, tokens
-and cost), each message's time and role in a column of their own; ← or Esc goes back, q closes it from the
-first page, and r reads again at once. It reads again every 5 s by itself, off the screen's own thread.
+and cost), each message's time and role in a column of their own; `l` / `h` also
+drill in and out alongside → / ←, `/` filters the active list (`Esc` clears the
+filter before leaving), and in detail views `/` searches lines (`n` / `N` step
+matches, `Esc` clears search before going back); q closes it from the
+first page, and r reads again at once. The Watches tab groups watches into four
+states with per-profile health badges, shows Activity & proof details, and
+opens a 10-source template picker on `n` or `/watches new` that stages a prompt
+into the composer in Vim INSERT mode (confirming before replacing a live
+draft). It reads again every 5 s by itself, off the screen's own thread.
 It counts sessions active in the last 24 hours rather than open ones, because a
 messaging gateway leaves every chat it served open, so a Slack bot idle for weeks
 would still show dozens. A gateway shows as running only while the process its
@@ -2150,7 +2192,11 @@ leaves`) and the launch opens once the gateway is back. Past the wait it says
 what to check (`hermes gateway status`) and exits 1. With `TERM=dumb`,
 with `OMH_NO_TUI=1`, or with no Node for Hermes' launcher (Hermes' TUI needs
 it too), it is plain `hermes`, which opens what your `display.interface`
-chooses. `omh` reopens Hermes' terminal only
+chooses. On Windows, when neither `HERMES_NODE` nor `PATH` supplies Node,
+`omh` also checks `tools/node-<version>-win32-x64/node.exe` and
+`tools/node-<version>-win32-arm64/node.exe` under the Hermes home, where
+`<version>` is a three-part number such as `26.7.0`.
+`omh` reopens Hermes' terminal only
 on the TUI's own request (exit 75 together with a file `omh` named for that
 launch and removes afterwards), so a 75 Hermes returns for a reason of its
 own ends the launch like any other exit code. If the gateway stops accepting a method or a key mid-session, the
@@ -2236,14 +2282,16 @@ prompt, then stays in scrollback above it. It names the model and effort,
 the new session, the last stored session with its `/resume` id, the first
 keys, and the skills Hermes has: OMH's grouped by capability family with
 the ulw lanes on a row of their own, and Hermes' own by category. It fills
-in as Hermes answers. Hermes names its skills only once it has built the
-session's agent, a second or two after the first frame, so until then the
-card shows the skills the last launch on the same Hermes home and profile
-showed, marked `last-known`, and then replaces them with the session's own; a
-first launch, or one on another Hermes home or profile, says `loading…`. The
-OMH home keeps one such snapshot, so alternating between Hermes profiles that
-share it says `loading…` on each switch. On a
-short terminal it drops rows, the last ones
+in as Hermes answers. Until Hermes reports the session's skills, the card
+can show a `last-known` list from the same Hermes home and profile. The OMH
+home keeps one snapshot. Without a matching snapshot, `loading…` lasts at
+most five seconds. If the session list is missing, the card can show how many
+skill commands Hermes reported or say the list is unavailable. An empty
+report can also mean discovery failed. It does not establish that you have
+no skills installed. A later list updates the live card. After you send
+your first prompt, resizing the terminal preserves the skill information
+that appeared above it.
+On a short terminal it drops rows, the last ones
 first, never reaching the composer. `/theme` alone opens a picker that
 previews each look on the logo, the card and the chrome as you move (arrow keys, `j`/`k`
 or a click; once the launch has scrolled away, a compact preview above the
@@ -2311,17 +2359,21 @@ default to no:
   restart interrupts first (see the gateway hint under
   [Bot profiles](#bot-profiles)).
 - An open OMH TUI that was started by `omh` from the installer-managed
-  environment notices the update within a few seconds of its finishing. It
-  shows
-  `restart to update` on its info line and asks once, between turns:
-  `OMH moved to 4.0.6 main@1a2b3c4d. Restart the TUI now to use it?`. If
-  you pick Restart the TUI, it leaves after the running turn, once the work
-  the session waits on has ended and what you typed is sent or cleared, then
-  opens again on the new version and resumes the same session, as
-  `omh --resume <id>` would. That is the update's only question: if the
-  gateway it attaches to still runs the old plugin code, the reopened TUI
-  says so in one line and names `/gateway restart`, without asking. If you
-  pick Not now, only the info line hint stays.
+  environment shows `restart to update` within a few seconds of the update
+  finishing. By default (`prompt`), it asks once between turns. Pick **Not now**
+  to keep only the hint or **Restart the TUI** to resume the same session on
+  the new version.
+
+  To restart without asking, opt into `auto` by launching the TUI with
+  `OMH_TUI_RELAUNCH_MODE=auto omh`. Use `never` to show only the hint.
+  A valid `OMH_TUI_RELAUNCH_MODE` overrides `relaunch_on_update` in
+  `<omh_home>/tui/theme.json`. If neither setting is valid, OMH uses `prompt`.
+
+  Both manual and automatic restarts wait for the turn and any work the
+  session depends on to finish, and for you to send or clear your draft.
+  Pending `/bg` and `/btw` answers do **not** delay a restart and will not
+  appear in the reopened TUI. Restarting the TUI leaves the shared gateway
+  running. If it still uses the old plugin, the TUI suggests `/gateway restart`.
 
 On a machine that never completed `omh setup`, `omh update` bootstraps OMH
 instead of skipping it: it installs the plugin bundle (which carries the
@@ -2925,25 +2977,26 @@ The shipped catalog is editorial policy, not benchmark output:
 <!-- omh:model-chain-table:begin (generated: uv run python -m omh.cli docs chain-table; source: src/coding/model_recommendations.py) -->
 | Surface | What it is for | Shipped editable order |
 | --- | --- | --- |
-| Hermes `main` suggestion | The session's own model | GPT-6.2 Sol (`high`), Claude Opus 5.5, Claude Fable 5.2, GPT-6.2 Astra (`xhigh`), Kimi K3.1 Pro |
-| `ultrabrain` | Deepest reasoning | Claude Fable 5.2 (`xhigh`), GPT-6.2 Astra (`xhigh`), Claude Opus 5.5 (`xhigh`) |
-| `deep` | Strong default tier | Claude Opus 5.5 (`high`), GPT-6.2 Sol (`high`), Kimi K3.1 Pro (`high`) |
-| `architect` | Architecture and system design | Claude Opus 5.5 (`xhigh`), GPT-6.2 Astra (`xhigh`), Claude Fable 5.2 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
-| `unspecified-high` | Default working model | GPT-6.2 Sol (`medium`), Claude Opus 5.5 (`medium`), Kimi K3.1 Pro (`medium`) |
-| `unspecified-low` | Cheaper fallback | GLM 5.3 (`low`), DeepSeek V4.1 Flash (`low`), GPT-6.2 Sol (`low`), Claude Sonnet 5.5 (`low`) |
-| `quick` | Short tasks | GLM 5.3 Flash (`low`), GPT-6 Luna (`low`), Claude Haiku 5.5 (`low`), Kimi K3.1 Pro (`low`) |
+| Hermes `main` suggestion | The session's own model | GPT-6.2 Sol (`high`), Claude Opus 5.5, Claude Fable 5.2, GPT-6.3 Astra (`xhigh`), Kimi K3.1 Pro |
+| `ultrabrain` | Deepest reasoning | Claude Fable 5.2 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Opus 5.5 (`xhigh`) |
+| `deep` | Strong default tier | Gemini 4 Neon (`high`), Gemini 4 Carbon (`high`), Claude Opus 5.5 (`high`), GPT-6.2 Sol (`high`), Kimi K3.1 Pro (`high`) |
+| `architect` | Architecture and system design | Claude Opus 5.5 (`xhigh`), GPT-6.3 Astra (`xhigh`), Gemini 4 Carbon (`high`), Claude Fable 5.2 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
+| `unspecified-high` | Default working model | GPT-6.2 Sol (`medium`), Gemini 4 Hydrogen (`high`), Claude Opus 5.5 (`medium`), Kimi K3.1 Pro (`medium`) |
+| `unspecified-low` | Cheaper fallback | GLM 5.3 (`low`), Gemini 3.5 Flash-Lite (`low`), DeepSeek V4.1 Flash (`low`), GPT-6.2 Sol (`low`), Claude Sonnet 5.5 (`low`) |
+| `quick` | Short tasks | GLM 5.3 Flash (`low`), Gemini 3.5 Flash-Lite (`low`), GPT-6 Luna (`low`), Claude Haiku 5.5 (`low`), Kimi K3.1 Pro (`low`) |
 | `writing` | Prose and docs | Claude Opus 5.5 (`medium`), Claude Sonnet 5.5 (`medium`), Kimi K3.1 Pro (`medium`), Gemini 4 Argon (`medium`) |
-| `visual-engineering` | Frontend and visual | Claude Fable 5.2 (`high`), Claude Opus 5.5 (`high`), Gemini 4 Argon (`high`), Kimi K3.1 Pro (`high`) |
-| `artistry` | Unconventional work | Gemini 4 Argon (`high`), Claude Opus 5.5 (`high`), Claude Fable 5.2 (`high`), Kimi K3.1 Pro (`high`) |
-| `capable` | Strong general work | Claude Opus 5.5 (`medium`), GPT-6.2 Sol (`medium`), Claude Fable 5.2 (`medium`), Kimi K3.1 Pro (`medium`) |
-| `simple-work` | Small everyday tasks | GPT-6 Luna (`low`), Claude Haiku 5.5 (`low`), DeepSeek V4.1 Flash (`low`) |
-| `deep-work` | Long tasks at frontier depth | Claude Opus 5.5 (`max`), GPT-6.2 Sol (`max`) |
+| `visual-engineering` | Frontend and visual | Claude Fable 5.2 (`high`), Gemini 4 Hydrogen (`high`), Claude Opus 5.5 (`high`), Kimi K3.1 Pro (`high`) |
+| `artistry` | Unconventional work | Gemini 4 Neon (`high`), Claude Opus 5.5 (`high`), Claude Fable 5.2 (`high`), Kimi K3.1 Pro (`high`) |
+| `capable` | Strong general work | Claude Opus 5.5 (`medium`), Gemini 4 Hydrogen (`medium`), GPT-6.2 Sol (`medium`), Claude Fable 5.2 (`medium`), Kimi K3.1 Pro (`medium`) |
+| `simple-work` | Small everyday tasks | GPT-6 Luna (`low`), Gemini 3.5 Flash-Lite (`low`), Claude Haiku 5.5 (`low`), DeepSeek V4.1 Flash (`low`) |
+| `deep-work` | Long tasks at frontier depth | GPT-6.3 Astra (`max`), Claude Opus 5.5 (`max`), Gemini 4 Carbon (`high`), GPT-6.2 Sol (`max`) |
 | `google-search` | Research grounded in Google Search | Gemini 4 Argon (`medium`), GPT-6.2 Sol (`medium`), Claude Opus 5.5 (`medium`) |
-| `x-search` | Live search on X | Grok 4.7 (`high`), Kimi K3.1 Pro (`high`), Gemini 4 Argon (`high`) |
-| `review` | A different model tries to break the diff | GPT-6.2 Sol (`xhigh`), Claude Opus 5.5 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
+| `x-search` | Live search on X | Grok 4.7 (`high`), Gemini 4 Hydrogen (`high`), Kimi K3.1 Pro (`high`) |
+| `review-deep` | A different model tries to break the diff | GPT-6.2 Sol (`xhigh`), Claude Opus 5.5 (`xhigh`) |
 | `swarm` | Many parallel workers on separate slices | DeepSeek V4.1 Flash (`low`), GLM 5.3 Flash (`low`), GPT-6 Luna (`low`) |
-| `forensics` | Root-causing a live symptom or a captured trace | GPT-6.2 Astra (`xhigh`), Claude Opus 5.5 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
-| `synthesize` | Merging many results into one answer | Claude Opus 5.5 (`xhigh`), GPT-6.2 Sol (`xhigh`), Gemini 4 Argon (`high`) |
+| `forensics` | Root-causing a live symptom or a captured trace | GPT-6.3 Astra (`xhigh`), Claude Opus 5.5 (`xhigh`), Kimi K3.1 Pro (`xhigh`) |
+| `synthesize` | Merging many results into one answer | Claude Opus 5.5 (`xhigh`), Gemini 4 Carbon (`high`), GPT-6.2 Sol (`xhigh`), Gemini 4 Argon (`high`) |
+| `review-wide` | Reads the code around the diff in a 1M-token window | Gemini 4 Neon (`high`), Claude Opus 5.5 (`high`) |
 | `x_platform_data` affinity | X-platform data affinity | Grok Build 0.1, Kimi K3.1 Pro, Gemini 4 Argon |
 | Shared final order (`last_resort.any`) | Last resort when a chain is exhausted | Claude Opus 5.5 (`medium`), GPT-6.2 Sol (`medium`) |
 <!-- omh:model-chain-table:end -->
@@ -4188,6 +4241,7 @@ omh theme status             # the active theme, which source decided it, and wh
 omh theme wallpaper off      # the living wallpaper off in every later OMH TUI session (on, or alone to show it)
 omh theme update-check off   # no once-a-day ask of npm for a newer release (on, or alone to show it)
 omh theme runtime shared     # open sessions on the bots' gateway instead of the TUI's own runtime (own, the default; alone to show it)
+omh theme suggest on         # opt-in next-prompt ghost text in the OMH TUI, Tab fills it (off, the default; hermes, state; alone to show it)
 ```
 
 Bare `omh theme` opens a picker: up/down arrows (or `j`/`k`) move the cursor,
@@ -4217,7 +4271,28 @@ Rules worth knowing:
 - **The launch look is saved in the same record.** `/theme` in the OMH TUI
   writes `launch` beside `theme` in `<omh_home>/tui/theme.json`, and
   `/wallpaper` or `omh theme wallpaper` writes `wallpaper` there, and `omh theme update-check`
-  writes `update_check`; each write keeps the others.
+  writes `update_check`, and `omh theme suggest` writes `suggest`; each write
+  keeps the others.
+- **The next-prompt suggestion is opt-in and off by default.** `omh theme
+  suggest on` (the same as `hermes`) asks Hermes, in one instruction on each
+  OMH TUI turn, to end its reply with a fenced `omh-next` block holding one
+  next prompt in your language; when the block ends the reply, as asked, OMH
+  strips it before the reply is kept or shown, so the transcript, an export,
+  memory and summaries read the reply without it. A block followed by more
+  text is left as reply text. It costs a few output tokens per turn. Without a block, the suggestion comes
+  from OMH's own state (the session's DAG run, then its plan's next item).
+  `omh theme suggest state` uses OMH's state only, with no instruction and no
+  token: use it on a sensitive or local-only setup. After a reply the empty
+  composer shows the suggestion as ghost text: Tab (or Right) fills the
+  composer, Esc or any other key drops it, and Enter stays yours: nothing is
+  sent for you. `OMH_SUGGEST=1|state|0` overrides the saved choice for the
+  OMH TUI in one terminal only: the OMH plugin inside Hermes reads the saved
+  choice alone, so `OMH_SUGGEST=0` does not stop Hermes from being asked for
+  the block when the saved choice is `hermes`. Hermes' own `hermes --tui`
+  reports the same platform as the OMH TUI and is asked too. A suggestion that
+  starts with `/` or `!` is dropped, so Tab never fills a command or a shell
+  line. An older OMH that writes `<omh_home>/tui/theme.json` drops `suggest`,
+  which turns the suggestion back off.
 - **Bare `hermes` keeps its own skin.** `display.skin` is yours; OMH reads it
   only for the fallback above and never writes it.
 
@@ -4735,8 +4810,14 @@ marker stand, the model decides instead, in any language and any wording:
   asks only for a marker; it never changes the bot's voice.
 - A message known to be addressed to the bot (its mention, a reply to it, a
   call by its name) is not offered `[SILENT]`, also when an aside follows it
-  before the turn starts. It can still be told to be quiet. A plain follow-up
-  in a thread is not known to be addressed, so the model decides there.
+  before the turn starts. A plain follow-up in a thread is not known to be
+  addressed, so the model decides there.
+- Calling just the bot's name or sending just its @mention asks the model
+  to acknowledge the call. That turn gets neither silence marker as an
+  option. If the model repeats `[SHUTUP]` anyway, the reply stays silent
+  once, the thread stays open and the skip log records
+  `[SHUTUP] not_muted_on_call`. A direct call with a request to be quiet
+  can still mute the thread. Waking the bot never replays skipped messages.
 - `[SHUTUP]` mutes the thread with the 🫡 reaction and no text, the same as a
   quiet word. OMH hands Hermes `[SILENT]` in its place. Because this mute is
   the model's reading of a message, it lapses after an hour.
@@ -4829,6 +4910,13 @@ Settings, per profile under `plugins.entries.omh.settings`:
 | `messenger_gate` | `on`, `mute_only` (quiet and mutes only), `off` | `on` |
 | `messenger_self_names` | extra names the bot answers to, comma-separated or a YAML flow list | the bot's platform names |
 | `messenger_other_names` | names of other people or bots in the chats, same format | none (calls by name are not checked) |
+
+Slack can supply an app handle that differs from the name people use in
+conversation. For example, put `messenger_self_names: "루미, lumi"` under
+`plugins.entries.omh.settings` in the serving profile to recognize
+`루미야 …` and `Lumi, …`. The gate reads the change on the next message.
+Use the name without the Korean suffix. A reference such as `루미가 …`
+leaves a muted thread quiet.
 
 The gate reads the settings of the profile that owns the message, also at a
 multiplexed gateway's ingress. Mutes (the newest 1,000) are kept in
@@ -5550,11 +5638,8 @@ no channel, since the package manager owns that. Any other recorded URL, such
 as a fork or a local wheel, is recorded as the package URL with no channel.
 Pass `--channel`, `--version`, or `--package-url` to `omh setup` to name one.
 
-> **`omh update` still defaults to `preview`.** Only the installer default
-> moved. Until the release-version lookup has a home inside `omh` that does not
-> break its no-network boundary, a plain `omh update` keeps fetching the branch
-> archive. To get the slim path from `omh update` today, name the release:
-> `omh update --channel stable --version <version>`.
+> `omh update` follows the installed channel unless you [select another
+> channel](#update-channels). A fresh stable install stays on releases.
 
 Releases published before the wheel-publishing workflow existed carry no
 asset. If a stable install reports a 404 for the wheel, install that tag from
@@ -6308,6 +6393,41 @@ update the CLI itself. Successful command package updates print a compact line
 such as `OMH command: 1.0.1 -> 1.0.4 (updated)` or
 `OMH command: main@old -> main@new (updated)` before the workflow summary.
 
+### Update channels
+
+For curl and PowerShell installs, choose a default once, then run `omh update`
+whenever you want the latest build on that channel:
+
+```sh
+omh update --set-channel main
+omh update --dry-run
+omh update
+```
+
+`main` (also called `preview`) downloads the unreleased
+[upstream main archive](https://github.com/rlaope/oh-my-hermes/archive/refs/heads/main.zip),
+regardless of your current directory, fork, or Git remotes. To return to the
+newest published release without looking up a version:
+
+```sh
+omh update --set-channel release
+omh update
+```
+
+`release` (also called `stable`) uses the published version from npm's `latest`
+and the matching GitHub release wheel. Switching from `main` can install an
+equal or older version. A failed lookup never switches you to `main`.
+
+`--set-channel` only saves a preference in the install's `self-update.json`,
+shared by all profiles using that command. It does not download or install
+anything. Add `--dry-run` to preview the setting without saving it. JSON reports
+the canonical channel (`preview` or `stable`). Without a saved choice, updates
+follow the installed package's source, falling back to `preview` if unknown.
+
+For one update only, use `omh update --channel main` or
+`omh update --channel release`. The next plain `omh update` follows the prior
+default. Package-manager and unmanaged installs cannot save a channel.
+
 ### Package-manager command updates
 
 When Homebrew, Bun, or npm installed the command, `omh update` uses the matching
@@ -6325,10 +6445,9 @@ installation; that creates a second independently managed `omh` command.
 
 Advanced operators using installer-managed commands can still pin or test a
 different command package with
-`omh update --channel stable --version <version>`. A plain `omh update` on an
-installer-managed command tracks branch `main` (the `preview` channel), and
-`--channel main` is accepted as another name for `--channel preview`.
-Package-manager installs reject `--version`, `--package-url`, and
+`omh update --channel stable --version <version>`.
+Package-manager installs take a plain `omh update`, not `--channel release`
+or `--channel stable`. They reject `--version`, `--package-url`, and
 `--source-ref` rather than silently installing a different release; use that
 manager directly for an intentional CLI rollback. They also refuse
 `--channel preview` (or `main`): the package carries one release wheel, so the
@@ -6436,7 +6555,7 @@ On disk, under the managed root:
 current -> generations/<id>     # the single activation pointer
 generations/<id>/venv           # that generation's command environment
 generations/<id>/skills         # that generation's workflow pack
-self-update.json                # private activation state (self_update_state/v1)
+self-update.json                # private activation state and optional update_channel (self_update_state/v1)
 generation-holds/               # lock files of open OMH TUIs, one per process
 venv/                           # the pre-generation environment, kept as fallback
 ```
@@ -6561,8 +6680,9 @@ notice off too: what counts is a mode stored in
 `<omh_home>/setup-profile.json`, so a home that never answered keeps the
 notice on, and `notify` or `auto` leaves it on. `omh theme update-check off`
 turns off only the notice. `omh update-check`
-turns on a bounded, best-effort comparison against `origin/main` that runs
-right before bare `omh` opens the OMH TUI. This is `omh`'s own launch door
+turns on a bounded, best-effort comparison against the `main` branch of
+`rlaope/oh-my-hermes`, not your checkout's `origin`. It runs right before
+bare `omh` opens the OMH TUI. This is `omh`'s own launch door
 (`commands/bare_launch.py`); bare `hermes` execs your Hermes install directly and
 never passes through this process, so it never runs this check.
 
@@ -6587,7 +6707,7 @@ check stays off and the OMH TUI's update notice stays on. Changing your mind aft
 `omh update-check set`.
 
 `notify` prints a single line such as `OMH update available: 3f2a1c9 ->
-9b7e21d; run \`omh update\`` when the preview channel is behind `origin/main`,
+9b7e21d; run \`omh update\`` when the preview channel is behind upstream `main`,
 and nothing when it is current; the line prints only for a launch that
 actually ran a fresh probe, not for every launch that reuses the cache inside
 the same interval. `notify` never blocks or delays the launch either way.
@@ -6650,11 +6770,11 @@ which of these it is:
 | --- | --- | --- |
 | `fast_forward` | The branch moved forward over your recorded commit | The normal `OMH update available: <old> -> <new>` notice; the only class `auto` acts on |
 | `rewound` | The branch head is behind your recorded commit | Inconclusive, plus a recorded coverage gap |
-| `rewritten` | The two histories diverged, so a force-push replaced commits | Inconclusive, plus a gap: `origin/main history rewritten (ancestry: rewritten)` |
+| `rewritten` | The two histories diverged, so a force-push replaced commits | Inconclusive, plus a gap: `rlaope/oh-my-hermes@main history rewritten (ancestry: rewritten)` |
 | `cursor_unreachable` | The recorded commit is no longer reachable at all | Inconclusive, plus a gap |
 | `branch_recreated` | Unreachable commit and a head that went backwards in time. Labeled a heuristic, because one read cannot prove recreation | Inconclusive, plus a gap |
 | `default_branch_changed` | The repository's default branch is no longer the one being watched | The recorded position stays pinned; the notice names the old and new branch and points at `omh update-check status` |
-| `unknown` | The probe failed, or the remote answered without enough to decide (shallow or delayed visibility) | `origin/main ancestry could not be verified`, plus an open gap. Never `up_to_date` |
+| `unknown` | The probe failed, or the remote answered without enough to decide (shallow or delayed visibility) | `rlaope/oh-my-hermes@main ancestry could not be verified`, plus an open gap. Never `up_to_date` |
 
 Only a verified `fast_forward` may report `behind` or trigger `auto`. Everything
 else is reported as inconclusive with a **coverage gap**: a record of the
@@ -7166,9 +7286,12 @@ On other platforms, run your own local LanguageTool server, for example
 Keep it bound to loopback; do not enable public access. OMH does not install or
 start Java or LanguageTool. Launch OMH with
 `OMH_PROOFREAD_URL=http://127.0.0.1:8081/v2/check` (the default) and optionally
-`OMH_PROOFREAD_LANGUAGE=en-US` (default `auto`). Press Alt+P to check the
-draft. Automatic checks are off by default; set `OMH_PROOFREAD=1` and main and
-clarify free-text fields also check after 600 ms quiet and underline issues
+`OMH_PROOFREAD_LANGUAGE=en-US` (default `auto`). Press Alt+P on an eligible draft
+to check it. The first successful Alt+P check saves automatic checking in
+`$OMH_HOME/proofread/config.json` when the file is absent and shows a one-time
+notice once saved. You can keep typing while the setting loads or saves.
+Main and clarify free-text fields then check
+after 600 ms quiet across restarts and underline issues
 without interrupting typing. Move the cursor onto an
 underlined issue and press Alt+P, then pick a replacement with arrows and Enter,
 or Cancel/Esc to close. With an OMH home, a spelling issue on one word of
@@ -7179,5 +7302,11 @@ and choose Remove from dictionary to restore them. Alt+P checks immediately if r
 and never opens an unrelated issue elsewhere in the draft. Corrections use normal Ctrl+_
 undo and never send. Missing servers leave the draft unchanged and show a quiet
 inline status, with bounded retry/backoff (Alt+P retries immediately).
+If the check is refused locally or LanguageTool is unavailable or returns an
+error, the config is not written and automatic checking is not enabled yet.
+To disable automatic checks, stop OMH, set `{"enabled": false}` in that config,
+and restart. Alt+P remains available. Before any preference is saved,
+`OMH_PROOFREAD=1` remains the per-process fallback; passive startup and idle do
+not create the config.
 Masked fields, command lines, code, images and paste-chip contents are
 excluded. See [proofreading boundary](OMH-TUI-BOUNDARY.md#proofreading).

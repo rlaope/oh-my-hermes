@@ -96,6 +96,16 @@ describe("Settings search: only what is shown is offered", () => {
     expect(titles("option", ctx({ mac: false }))).not.toContain("Option as Meta · Terminal");
   });
 
+  it("links to the local component rows or the remote server's version, never both", () => {
+    expect(titles("Hermes Agent")).toContain("Hermes Agent · General");
+    expect(titles("version")).toContain("Hermes Agent · General");
+    expect(titles("OMH")).toContain("OMH · General");
+    const remote = settingsEntries(ctx({ remote: true })).map((entry) => entry.title);
+    expect(remote).toContain("Hermes version");
+    expect(remote).not.toContain("Hermes Agent");
+    expect(remote).not.toContain("OMH");
+  });
+
   it("offers the server rows in remote-only mode and the computer sections off it", () => {
     expect(titles("change server")).toEqual([]);
     expect(titles("change server", ctx({ remote: true }))[0]).toBe("Change server · General");
@@ -151,7 +161,7 @@ const between = (text: string, from: string, to?: string) => {
 const PAGE_SOURCE: Record<keyof typeof SETTING_ROWS, string[]> = {
   accounts: [read("settings/accounts/AccountsPage.tsx"), read("settings/accounts/GithubAccounts.tsx")],
   bot: [read("settings/BotSections.tsx"), between(slot, "function BotPage(", "function BotsPage(")],
-  general: [between(slot, "function GeneralPage("), read("settings/Appearance.tsx"), read("peers/RemoteMachines.tsx")],
+  general: [between(slot, "function GeneralPage("), read("settings/Appearance.tsx"), read("peers/RemoteMachines.tsx"), read("peers/UserDeviceSection.tsx")],
   usage: [read("settings/UsagePage.tsx")],
   memory: [read("settings/memory/MemoryPage.tsx")],
   terminal: [read("settings/terminal/TerminalPage.tsx")],
@@ -175,7 +185,10 @@ const NOT_OFFERED: Partial<Record<keyof typeof SETTING_ROWS, Record<string, stri
     "cu.hermesSaid": "an error line",
     "cu.unsupported": "a status line: this platform has no computer use",
   },
-  general: { "peer.noMachines": "an empty-list line, not a setting" },
+  general: {
+    "peer.noMachines": "an empty-list line, not a setting",
+    "ud.auditTitle": "shown only once remote local actions exist in this session",
+  },
 };
 
 type Found = { key: string; at: number; text: string };
@@ -187,7 +200,7 @@ function labels(text: string): Found[] {
     for (const m of text.matchAll(re)) out.push({ key: m[1], at: m.index ?? 0, text });
   };
   // <Row title={t("key")} …>, the tag's own title
-  for (const m of text.matchAll(/<Row\b/g)) {
+  for (const m of text.matchAll(/<(?:Row|ComponentUpdateRow)\b/g)) {
     const tag = text.slice(m.index, text.indexOf(">", text.indexOf("title=", m.index)));
     const title = /title=\{t\("([\w.-]+)"/.exec(tag);
     if (title && !tag.slice(4).includes("<")) out.push({ key: title[1], at: m.index ?? 0, text });
@@ -204,6 +217,8 @@ function labels(text: string): Found[] {
 /** The condition a label sits behind in its source, from the checks the pages use. */
 function guard(f: Found): When | undefined {
   const before = f.text.slice(Math.max(0, f.at - 160), f.at);
+  if (/\{remote && \(\s*$/.test(before)) return "remote";
+  if (/\{!remote && \s*$/.test(before)) return "local";
   if (/isMac(Platform)?\(\) && \(\s*$/.test(before)) return "mac";
   if (/shells && shells\.length > 0 && \(\s*$/.test(before)) return "shells";
   // the else side of a `{remote ? (…) : (` in the lines just before

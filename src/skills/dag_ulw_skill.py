@@ -85,7 +85,8 @@ DEFINITION = SkillDefinition(
         "Climb the difficulty ladder `quick` -> `unspecified-low` -> `unspecified-high` with a one-line reason per "
         "climb. When one build node's judgement decides the run (a design decision, a root cause, a contested "
         "trade-off), give it `ultrabrain` where your routes serve it, at most one; a graph whose every node is "
-        "`deep` or `deep-work` is a routing failure. A `role=review` node takes category `review` where your routes serve it; a "
+        "`deep` or `deep-work` is a routing failure. Review with two `role=review` nodes side by side, `review-deep` "
+        "on the diff and `review-wide` on the code around it, where your routes serve them; merge both findings. A "
         "`role=baseline` node stays `quick` or `unspecified-low`; a `role=verify` node judges the run goal and "
         "baseline exemptions, so climb the ladder for it; it is not the `ultrabrain` node.",
         # OpenAI "Prompting GPT-6.2 in Codex" (read 2026-11-20): brief like a colleague, say what you'll look for.
@@ -108,9 +109,11 @@ DEFINITION = SkillDefinition(
         "states the result in plain words (the goal is confirmed; part is not, and which; a check could not run "
         "here, and why; how many criteria were met; name a criterion by what it says, not its id); verified, "
         "unverified, needs_repair, blocked, settle and node ids are record words, not reply wording.",
-        "Goal loop: verify, repair, extend, verify. A failed check gets repair nodes (`omh_dag action=repair`, two "
-        "cycles per node, the last re-plans); when every node passed but the goal check finds work missing, add it to the same run "
-        "(`omh_dag action=extend`, two rounds per run). Past either limit, report what is still open.",
+        "Goal loop: verify, repair, extend, verify. Use the profile repair cap (otherwise two). Set `max_repair_cycles` "
+        "(2–10) at define only on explicit request. From cycle two, re-plan and name the changed `strategy` in "
+        "`omh_dag action=repair`. Use `omh_dag action=extend` for gaps after all nodes pass (two rounds), or once "
+        "on a stopped run if `continuation.available` permits new independent work. Take each safe next step "
+        "in the same turn without asking the person to continue. Preserve and report unresolved failures.",
         "A familiar re-run of the same goal may pass `carry_forward` (the base revision) at define: nodes an earlier "
         "run at that base accepted unchanged are carried, not run again, and listed; the verify node always runs.",
         f"Unknown path: scout first; see 'When the path is unknown' in `{DAG_ULW_RUN_LOOP_REFERENCE}`.",
@@ -156,9 +159,14 @@ DEFINITION = SkillDefinition(
         "that it succeeded (a refusal or exhausted chain stops dispatch), then "
         "`delegate_task` with the tasks unchanged; never more calls than it returned. A call whose route names a "
         "`backend` (Hermes' model_map or profile_routes) runs no route tool: its tasks already carry what that "
-        "backend takes. Then end the turn with one status line; never wait or poll. When `delegate_task` returns "
+        "backend takes. After background dispatch, end the turn with one status line. Never wait or poll. "
+        "When `delegate_task` returns "
         "the children's results inside the call (a one-shot or other finite session), settle them and dispatch what "
-        "settle returns in the same turn instead: no completion comes back as a later turn there.",
+        "settle returns in the same turn instead: no completion comes back as a later turn there. "
+        "In a joined turn, `delegate_task` joins each call in sequence, so only siblings in the same `tasks` array "
+        "run concurrently (`omh_dag` groups ready nodes only when category, optional identity, `local`, and route/retry "
+        "state match); give comparable independent nodes the same category and optional identity to run them in one "
+        "batch, and keep distinct routes, effort, local-only requirements, or identity instructions in separate calls.",
         "On each completion read the node's handoff file and call `omh_dag action=settle` (accepted, failed, or "
         "blocked; a provider error is failed with provider_error); a verify node with criteria is accepted only when "
         "every `CRITERION` line says met, failed when one is unmet, blocked when one could not be checked here. "
@@ -192,13 +200,13 @@ DEFINITION = SkillDefinition(
         "The run was defined in `omh_dag` before the first dispatch, and every dispatched node was settled.",
         "No two concurrently runnable nodes shared a write scope without an edge.",
         "A separate verification node ran the real command after every producer.",
-        "Every accepted node was checked against its SCOPE; repairs stayed within two cycles per node and extend "
-        "rounds within two per run.",
+        "Every accepted node was checked against its SCOPE. Repairs and extensions stayed within their limits. "
+        "Exhausted nodes stayed failed.",
         "The report names what is still open and includes the observed run summary or an explicit "
         "run-summary not_available line before any specific next-action question.",
     ),
     recovery_notes=(
-        "A node whose child returned blocked or failed blocks only its dependents: repair it, or report it.",
+        "A failed node blocks only its dependents. Continue independent work while respecting holds and approvals.",
         "When `ready` returns no call because no slot is free, end the turn; the next completion frees one.",
         "When the conversation was compacted, `omh_dag action=status` still finds the run.",
     ),
@@ -247,8 +255,8 @@ def run_loop_reference() -> str:
    Lint is advice: a partial prompt-marker set, no verification node, a producer the verification node does
    not depend on, a node with no role whose label reads like another (`role_guess:<id>=verify`: give it
    the role; until then it runs as a native build node), a build node whose `write_scope` holds anything
-   but docs with no `review` node in the run (`no_review_node`: add a `role=review` node when the change
-   warrants a separate review, otherwise go on), every node `deep`, more than one
+   but docs with no `review` node in the run (`no_review_node`: add the `review-deep` and `review-wide`
+   review nodes when the change warrants a separate review, otherwise go on), every node `deep`, more than one
    `ultrabrain`, a graph defined with 4+ nodes and no `ultrabrain`, `architect` or `forensics` node
    (`no_judgement_node`: when one node's judgement decides the run, give it `ultrabrain`; otherwise go
    on), and a graph of 5+ nodes where at least 80% of its two or more build nodes sit on one chain
@@ -297,7 +305,8 @@ def run_loop_reference() -> str:
    `for_parent: [...]` and the say tells you to do each node yourself, write its handoff at the path
    the say gives, and settle it, without `delegate_task` -- those nodes are never offered to a child again.
    `held_for_slots` also lists ready nodes left for the next turn when no free background slot remains.
-4. End the turn with one status line. Each completion re-enters as a new turn. When `delegate_task` returns the
+4. After background dispatch, end the turn with one status line. Each completion re-enters as a new turn.
+   When `delegate_task` returns the
    children's results inside the call instead (a finite one-shot session joins them there), nothing re-enters:
    settle each node from its handoff and dispatch what settle returns in the same turn, until the run is done.
 5. On a completion, read the node's handoff file, then `omh_dag action=settle node=<id> outcome=<...>`.
@@ -306,7 +315,8 @@ def run_loop_reference() -> str:
    looks there; when it cannot reach it, `accepted` stands with `handoff_checked: false`, and every view
    says `handoff not checked`. With no terminal up yet, `define` hands out nothing: run one terminal
    command there, then `ready`.
-   The result carries the next `calls`; dispatch them in the same turn.
+   Dispatch the next `calls` in the same turn. If there are no calls, check the state before ending the turn.
+   A repair or an independent extension can still be yours to make without another message from the person.
 6. `omh_dag action=status` at any time; it survives compaction. Every open node carries `open_for_s`, the
    seconds since it first went out. One open past the stuck mark (1 hour) is listed in `stuck`, counted on the
    status line, and named in `say` with what to check: no child took it (dispatch its call again), its child
@@ -447,10 +457,17 @@ Verify, repair, extend, verify. The verification node runs the real command. Whe
   accepted nodes or on each other. Once the latest repair group is all accepted, a failed producer counts
   as done, and a failed verification node is offered again: only its own accepted re-run says the goal
   holds. A node with no role guessed as verify (`role_guess`) is offered again too.
-- a node gets at most two repair cycles. The last is a re-plan: the engine briefs those nodes with
-  the earlier failure reasons and asks for an approach that differs in kind, not the same retry,
-  unless the failures were infrastructure. After that the run state is `stopped`: report what is
-  still open, and do not repair again.
+- Each failed node uses the profile’s `dag_default_max_repair_cycles` (otherwise two). Only for an explicit
+  override, set `max_repair_cycles` (2–10) at define. The same limit applies to each root across restarts.
+- From cycle two, re-plan using the earlier failures. Describe the changed approach in `strategy` and
+  change the actual work. Renaming nodes buys no retry. An infrastructure interruption can justify a retry.
+  Read `stall` for unresolved criteria, producer dependencies and remaining cycles.
+- Exhausted nodes stay failed. On a `stopped` run, check `continuation.available`. If true, compare the goal
+  with `stall` and the completed work. For a gap within the original authority that needs no failed node
+  or protected write scope, call `omh_dag action=extend` once for previously unattempted independent work.
+  Dispatch what it returns in the same turn. Availability alone dispatches nothing.
+  Honor pauses, cancellation, approvals and spending limits. Never reopen a failed check or clear its verdict.
+  If no safe work remains, report the unresolved outcomes and the concrete blocker or `continuation.reason`.
 - In a one-shot session, repair and extend are refused as `oneshot_budget_exceeded` when they would need
   more children than the remaining one-shot budget; the record is not changed by a refused call.
 
@@ -471,7 +488,7 @@ Check each node against its SCOPE and the goal criteria too. When work is missin
   the same run, with its own verification node. New nodes may depend on the run's accepted nodes and on
   each other; the whole run passes the same refusals as define (cycles, unknown or self edges, a write
   scope shared with any node of the run without an edge, 48 nodes in all).
-- a run gets at most two extend rounds (`extend_rounds_left`). After that, report what is still open.
+- A `done` run gets at most two extend rounds (`extend_rounds_left`). After that, report what is still open.
 
 To stop early, `omh_dag action=cancel`; the reply names every child still running (node, subagent id,
 how long open) under `still_running`, and they finish on their own unless you stop each with
@@ -493,35 +510,48 @@ In the TUI a completion per node is fine; the panel and `/dag` draw the graph.
 
 ## External coding owner
 
-A coding-owner choice counts only for the request it was made in, as it does for `ulw-maestro`: an
-external coding CLI spends the person's money and quota. The person chooses by naming Codex or Claude Code,
-or both, in a request that invokes dag-ulw (`/dag-ulw <goal> with codex`, `dag-ulw로 ... codex로`); a
-request that only reads as big work, without invoking dag-ulw, names no owner. `define` keeps the owners
-that request named for the whole run, and only for that run. An earlier request's choice, a choice made in
-`omh chat` or `omh coding`, and a recorded preference never count. When the person wants an external owner
-and this request names none, ask them to name it in a request that invokes dag-ulw; do not reuse an
-earlier one. Defining the same run again changes nothing, so a newly named owner needs a new run id (or
-cancel this run and define one under a new id; a cancelled run id is not defined again).
+By default, a coding-owner choice counts only for the request it was made in, as it does for `ulw-maestro`:
+an external coding CLI spends the person's money and quota. The person chooses by naming Codex, Claude Code,
+or any configured executor id (registered with `omh coding executors add` in `<omh_home>/routing/executors.toml`)
+in a request that invokes dag-ulw (`/dag-ulw <goal> with codex`, `dag-ulw로 ... codex로`); a request that only
+reads as big work, without invoking dag-ulw, names no owner. `define` keeps the owners that request named for
+the whole run, and only for that run. An earlier request's choice, a choice made in `omh chat` or `omh coding`,
+and a recorded preference never count.
+
+The person may also opt into a standing default coding owner at their own terminal with
+`omh capability-policy default-build-owner <owner>` (and clear it with
+`omh capability-policy default-build-owner off`). Only the person sets this policy; a bot never changes it.
+When the standing policy is on and a request names no owner, `define` exports coding nodes (`build` with
+`write_scope`, excluding `local` and `identity` nodes) to that owner while keeping baseline, verify and
+review nodes on `delegate_task`. Per-request naming always wins over the standing default, and `off` restores
+per-request-only behavior.
+
+When no standing default is set and the person wants an external owner that this request did not name, ask
+them to name it in a request that invokes dag-ulw; do not reuse an earlier one. Defining the same run again
+changes nothing, so a newly named owner needs a new run id (or cancel this run and define one under a new id;
+a cancelled run id is not defined again).
 
 With such a choice:
 
-- A coding node may carry `owner: codex` or `owner: claude-code`. Only coding nodes may carry it: a coding
-  node is a `build` node that writes files (`write_scope`). Baseline, verify and review nodes always run
-  on `delegate_task`, because the builder never approves itself. So does a node sent with no role whose
-  label reads like another (`role_guess`); send `role=build` to export it.
-- A node that names an owner the request chose goes to that owner; one that names an unchosen owner runs on
-  `delegate_task`, not another owner. A node that names no owner runs on `delegate_task`, whatever was chosen.
+- A coding node may carry `owner: codex`, `owner: claude-code`, or any configured executor id from
+  `<omh_home>/routing/executors.toml`. Only coding nodes may carry it: a coding node is a `build` node that
+  writes files (`write_scope`). Baseline, verify and review nodes always run on `delegate_task`, because the
+  builder never approves itself. So does a node sent with no role whose label reads like another
+  (`role_guess`); send `role=build` to export it.
+- A node that names an owner chosen for the run goes to that owner; one that names an unchosen owner runs on
+  `delegate_task`, not another owner. Without a standing default, a node that names no owner runs on
+  `delegate_task`, whatever was chosen in the request.
 - `ready`, `settle`, `repair` and `extend` keep chosen-owner coding nodes out of `calls` and list batches
   in `exports`, one entry per owner, sorted by owner (`owner`, `nodes`, `next`). `status` shows the same
   split. The unchanged single-owner `export` object appears only when `exports` has exactly one entry.
-- Call `omh_dag action=export owner=<codex|claude-code>` once per listed owner. Each writes that owner's
-  ready nodes and waiting coding nodes whose every open parent joins the same batch as a `fanout_contract/v2`
-  units file and a goal file, returning the commands to run: `omh coding fanout prepare` then `dispatch`, or one
-  `omh coding run` for a single node.
+- Call `omh_dag action=export owner=<owner>` (built-in or configured executor id) once per listed owner. Each
+  writes that owner's ready nodes and waiting coding nodes whose every open parent joins the same batch as a
+  `fanout_contract/v2` units file and a goal file, returning the commands to run: `omh coding fanout prepare`
+  then `dispatch`, or one `omh coding run` for a single node.
   A node waiting on another owner or a native node waits until that parent settles before export.
   More than four units need a `spawn_plan`.
 - An exported node is never handed to `delegate_task` again, however long its fanout runs. Settle it from
   the fanout result, writing its handoff file from that result.
 
-Without that request's choice, a node runs on `delegate_task`.
+Without that request's choice or a standing default policy, a node runs on `delegate_task`.
 """

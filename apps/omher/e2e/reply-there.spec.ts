@@ -1,12 +1,13 @@
 // "Reply there": a row in the side panel's "Where Kami is" puts a thread reference in the composer; the bot gets it as context in an
 // ordinary turn and posts with its own tools. omher itself never writes to Slack or Discord.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-const SHOTS = process.env.OMHER_SHOTS || join(homedir(), ".hermes/profiles/kami/cache/scratch/omher-v02");
+// screenshots stay in the app's own ignored test-results/, never under anyone's Hermes home
+const SHOTS = process.env.OMHER_SHOTS || join(process.cwd(), "test-results", "shots", "omher-v02");
 const BLOCK = "[omher] Reply target:";
 
 /** One request to the mock bridge over its own websocket (mock.reset, mock.calls, mock.submits). */
@@ -39,6 +40,8 @@ const ALLOWED = new Set([
   "automations.list",
   // multi-bot rooms metadata list (read-only)
   "rooms.list",
+  // Hermes Cloud machines auto-discovery snapshot via local loopback gateway (read-only, rule 88)
+  "cloud.machines",
   // every bot's messaging platforms, through OMH's read-only `omh hermes platforms` (BOUNDARY rule 43)
   "bots.platforms",
   "bots.list",
@@ -51,6 +54,8 @@ const ALLOWED = new Set([
   "elsewhere.list",
   "routines.list",
   "models.options",
+  // live context token breakdown shown in the Details panel's Session Controls (read-only)
+  "session.context",
   // the sidebar's usage ring and the accounts behind it: read on boot, never written here
   "usage.read",
   "accounts.list",
@@ -83,6 +88,7 @@ async function open(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await expect(page.getByTestId("details-panel").getByTestId("where-row")).toHaveCount(4);
 }
 /** The panel row for one of the bot's sessions elsewhere. */

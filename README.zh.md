@@ -14,13 +14,15 @@
 
 **Hermes Agent 的一站式套件。安装一次，然后只需输入 `dag-ulw`。**
 
-[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=58a6ff&labelColor=black&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases) [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=3fb950&labelColor=black&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes) [![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=bc8cff&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors) [![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=e3b341&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers) [![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=white&labelColor=black&style=flat-square)](LICENSE) [![Docs](https://img.shields.io/badge/docs-omher.app-58a6ff?labelColor=black&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/)
+[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases) [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes) [![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=B9A3E9&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors) [![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=EAAF55&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers) [![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=DDD7E9&labelColor=08070D&style=flat-square)](LICENSE) [![Docs](https://img.shields.io/badge/docs-omher.app-CE8FD2?labelColor=08070D&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/zh/)
 
 [English](README.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | [Русский](README.ru.md) | [한국어](README.ko.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md) | [Italiano](README.it.md)
 
 **oh-my-hermes** 是 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 之上的操作层。<br>
 你照常和 Hermes 对话，OMH 为你选技能、为每条 lane 选模型，并把工作并行跑起来。<br>
 它不给 Hermes 打补丁，也不取代它，更不会把只是计划过的工作报告为完成。
+
+[常见问题](https://omher.app/zh/faq/)
 
 </div>
 
@@ -69,6 +71,20 @@ omh setup
 
 <br>
 
+<div align="center">
+
+### omher desktop
+
+<a href="https://omher.app/zh/#omher"><img src="assets/omher-hero.webp" alt="深色模式下的 omher 桌面应用：左侧边栏包含 Tasks、机器人 Kami（含实时线程）与 Friren、Juno、Pip 以及 web-app 中的 Claude Code 与 Codex 终端，中间为 Kami 主对话，右侧为 6 节点 Docs dark mode DAG 计划图" width="1000"></a>
+
+把你的 Hermes 机器人和编码智能体放进同一个窗口 — 支持按机器人开关线程模式、主聊天内联回复预览与官方 `/new` · `/undo` 会话控制。
+
+[在线交互预览 →](https://omher.app/zh/#omher) · [macOS (Apple silicon)](https://omher.app/zh/#omher) · [macOS (Intel)](https://omher.app/zh/#omher) · [Linux](https://omher.app/zh/#omher) · [Windows](https://omher.app/zh/#omher) · [全部发布 →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+
+</div>
+
+<br>
+
 ## Graph Engineering
 
 **只需输入 `/dag-ulw`，你就是图工程大师。**
@@ -77,7 +93,7 @@ omh setup
 由一个单独的节点验证目标之后，你才会收到报告。
 
 <p align="center">
-  <img src="assets/omh-dag-ulw-tui.gif" alt="运行 /dag-ulw 的 OMH TUI：输入提示词后定义出七条通道的方框图，通道按层在 Claude Opus 5.5、GPT-6.1 Sol、DeepSeek V4.1 Flash、GLM 5.3 和 Kimi K3.1 Pro 上运行，最后全部 accepted" width="900">
+  <img src="assets/omh-dag-ulw-tui.gif" alt="运行 /dag-ulw 的 OMH TUI：输入提示词后定义出七条通道的方框图，通道按层在 Claude Opus 5.5、GPT-6.1 Sol、DeepSeek V4.1 Flash、GLM 5.3 和 Kimi K3.1 Pro 上运行，最后全部 accepted" width="1000">
 </p>
 
 > **基于这些项目**

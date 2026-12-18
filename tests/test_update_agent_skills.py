@@ -123,7 +123,11 @@ class UpdateAgentSkillsTests(unittest.TestCase):
         (self.target / "omh-demo/SKILL.md").write_text("old guidance\n", encoding="utf-8")
         result = projection.refresh_installed_agent_skills(self.home, dry_run=False)
         self.assertEqual(result["refreshed_files"], 1)
-        self.assertEqual(projection.refresh_installed_agent_skills(self.home, dry_run=False)["refreshed_files"], 0)
+        fresh_before = self._snapshot()
+        again = projection.refresh_installed_agent_skills(self.home, dry_run=False)
+        self.assertEqual(again["refreshed_files"], 0)
+        self.assertEqual((again["projection_before"], again["projection_after"]), ("fresh", "fresh"))
+        self.assertEqual(self._snapshot(), fresh_before)
 
     def test_mirrored_receipt_through_a_symlinked_home_refreshes(self):
         # `omh install --scope user` records resolved roots; a HOME reached

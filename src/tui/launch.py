@@ -52,6 +52,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import tempfile
@@ -98,6 +99,13 @@ RELAUNCH_EXIT = 78
 # makes a 75 a fallback: a 78 from anything else is an exit code. A TUI whose environment names none (one `omh`
 # did not launch) cannot be relaunched and does not offer it.
 RELAUNCH_FILE_ENV = "OMH_TUI_RELAUNCH_FILE"
+# How the OMH TUI handles an installed update between turns: `prompt` (default), `auto`, or `never`.
+# Caller preference, not per-launch state: preserved across relaunches, while `gateway_spawn` strips every `OMH_TUI_` name.
+RELAUNCH_MODE_ENV = "OMH_TUI_RELAUNCH_MODE"
+RELAUNCH_MODE_PROMPT = "prompt"
+RELAUNCH_MODE_AUTO = "auto"
+RELAUNCH_MODE_NEVER = "never"
+RELAUNCH_MODES = (RELAUNCH_MODE_PROMPT, RELAUNCH_MODE_AUTO, RELAUNCH_MODE_NEVER)
 # Set to "1" in the relaunched `omh`'s environment: the TUI it opens started for an update, so when the shared
 # gateway it attaches to still runs the old OMH plugin code it offers `/gateway restart` once.
 UPDATED_ENV = "OMH_TUI_UPDATED"
@@ -107,6 +115,10 @@ UPDATED_ENV = "OMH_TUI_UPDATED"
 RUNTIME_ENV = "OMH_TUI_RUNTIME"
 RUNTIME_OWN_VALUE = "own"
 BOTS_HOME_ENV = "OMH_TUI_BOTS_HOME"
+# Set to "1" when bare `omh -w` / `--worktree` opens the TUI: a normal close exits 0 instead of `CLOSED_EXIT`
+# so Hermes' launcher runs `session_worktree.finish(..., ask=True)` and offers keep / archive / discard on a
+# dirty or unpushed worktree.
+WORKTREE_LAUNCH_ENV = "OMH_TUI_WORKTREE_LAUNCH"
 # Its value and the marker's content when the TUI left in plan mode, which only the TUI knows (a prompt goes as `/plan`).
 UPDATED_PLAN = "plan"
 UPDATED_PLAIN = "1"
@@ -131,6 +143,7 @@ TUI_LAUNCH_ENV_NAMES = (
     UPDATED_ENV,
     RUNTIME_ENV,
     BOTS_HOME_ENV,
+    WORKTREE_LAUNCH_ENV,
 )
 # Signals that end `omh` while the TUI runs: closing the terminal window sends SIGHUP on POSIX; on Windows the
 # C runtime turns Ctrl+Break and a closed console window into SIGBREAK. A name the platform lacks is skipped.
@@ -152,9 +165,16 @@ def node_available(environ: Mapping[str, str], hermes_home: Path) -> bool:
         return True
     if shutil.which("node", path=environ.get("PATH")):
         return True
-    return any(
+    tools = hermes_home / "tools"
+    if any(
         candidate.is_file() and os.access(candidate, os.X_OK)
-        for candidate in sorted((hermes_home / "tools").glob("node-*/bin/node"))
+        for candidate in sorted(tools.glob("node-*/bin/node"))
+    ):
+        return True
+    return os.name == "nt" and any(
+        candidate.is_file() and os.access(candidate, os.X_OK)
+        for candidate in tools.glob("node-*-win32-*/node.exe")
+        if re.fullmatch(r"node-[0-9]+\.[0-9]+\.[0-9]+-win32-(?:x64|arm64)", candidate.parent.name.lower())
     )
 
 
@@ -209,6 +229,7 @@ def omh_tui_environment(
     environ: Mapping[str, str], *, python: str, site: str, omh_home: Path, fallback_sentinel: Path,
     session_file: Path, pick_session: bool = False, relaunch_file: Path | None = None,
     bots_home: Path | None = None, onboard: str = "", onboard_language: str = "en",
+    worktree: bool = False,
 ) -> dict[str, str]:
     """The environment `hermes --tui` runs with when it should start the OMH TUI.
 
@@ -248,6 +269,9 @@ def omh_tui_environment(
     if onboard:
         env[ONBOARD_ENV] = onboard
         env[ONBOARD_LANG_ENV] = onboard_language
+    env.pop(WORKTREE_LAUNCH_ENV, None)
+    if worktree:
+        env[WORKTREE_LAUNCH_ENV] = "1"
     return env
 
 
@@ -361,6 +385,24 @@ def request_relaunch(environ: Mapping[str, str], *, plan_mode: bool = False) -> 
     except OSError:
         return False
     return True
+
+
+def relaunch_mode(environ: Mapping[str, str], omh_home: Path | None = None) -> str:
+    """How the OMH TUI handles an installed update between turns: `prompt`, `auto`, or `never`.
+
+    `OMH_TUI_RELAUNCH_MODE` wins when it names a known mode; else the saved `relaunch_on_update` choice under
+    `omh_home`, if any; else `prompt`.
+    """
+    raw = environ.get(RELAUNCH_MODE_ENV, "").strip().lower()
+    if raw in RELAUNCH_MODES:
+        return raw
+    if omh_home is not None:
+        from ..skin_pack import read_relaunch_on_update_choice
+
+        saved = read_relaunch_on_update_choice(omh_home)
+        if saved in RELAUNCH_MODES:
+            return saved
+    return RELAUNCH_MODE_PROMPT
 
 
 def fallback_reason(sentinel: Path) -> list[str]:

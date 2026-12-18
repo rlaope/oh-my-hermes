@@ -28,17 +28,18 @@ test("neutral Space badges replace yellow folders and nest git worktrees under t
   await expect(parent.locator('[data-testid="term-worktree-group"]')).toContainText("demo");
 });
 
-test("Sidebar switches cleanly between All, Spaces, and Agents views and toggles the 36px Space Rail", async ({ page }) => {
+test("Sidebar switches cleanly between All, Spaces, and Bots views and toggles the 36px Space Rail", async ({ page }) => {
   await openApp(page);
   const a = await start(page, "/w/alpha");
   await expect(term(page, a).locator(".xterm-rows")).toContainText("(mock)");
   const b = await start(page, "/w/beta");
   await expect(term(page, b).locator(".xterm-rows")).toContainText("(mock)");
 
-  // Switch to Agents inbox
-  await page.getByTestId("sidebar-mode-agents").click();
-  await expect(page.getByTestId("sidebar")).toHaveAttribute("data-mode", "agents");
-  await expect(page.getByTestId("agent-inbox")).toBeVisible();
+  // Switch to Bots-only view (Bots + Rooms, no Terminals)
+  await page.getByTestId("sidebar-mode-bots").click();
+  await expect(page.getByTestId("sidebar")).toHaveAttribute("data-mode", "bots");
+  await expect(page.getByTestId("side-bots")).toBeVisible();
+  await expect(page.getByTestId("side-sessions")).toHaveCount(0);
 
   // Switch to Spaces-only view
   await page.getByTestId("sidebar-mode-spaces").click();

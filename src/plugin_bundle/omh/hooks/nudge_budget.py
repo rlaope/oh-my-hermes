@@ -68,6 +68,28 @@ _ENGAGEMENT_STORE_CACHE = FstatJsonCache(max_entries=8)
 _LAST_NUDGE_STAMPS: "OrderedDict[str, str]" = OrderedDict()
 
 
+# A settlement is progress even if no todo changed. The next stop consumes it exactly once.
+_SETTLED: OrderedDict[str, tuple[Path, str]] = OrderedDict()
+_SETTLED_LOCK = RLock()
+
+
+def note_settlement(session: str, path: Path, run: str) -> None:
+    if not session:
+        return
+    with _SETTLED_LOCK:
+        _SETTLED[session] = (path, run)
+        _SETTLED.move_to_end(session)
+        while len(_SETTLED) > MAX_TRACKED_SESSIONS:
+            _SETTLED.popitem(last=False)
+
+
+def take_settlement(session: object) -> tuple[Path, str] | None:
+    if not isinstance(session, str):
+        return None
+    with _SETTLED_LOCK:
+        return _SETTLED.pop(session.strip(), None)
+
+
 def plan_nudge_allowed(*, session_id: object, attempt: int, stamp: object) -> bool:
     """Whether the open-plan directive may be issued at this attempt.
 
@@ -492,6 +514,8 @@ def reset_nudge_budget() -> None:
     calls at a fresh home the way every other file-backed test here does.
     Deleting a file this cannot see the path of would be a guess.
     """
+    with _SETTLED_LOCK:
+        _SETTLED.clear()
     _LAST_NUDGE_STAMPS.clear()
     _ENGAGEMENT_COUNTS.clear()
     _ENGAGEMENT_CALLS.clear()

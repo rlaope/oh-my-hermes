@@ -17,6 +17,7 @@ from omh.workflows.recurring_intents import (
     RECURRING_OCCURRENCE_SCHEMA_VERSION,
     RETAINED_OCCURRENCE_LIMIT,
     activate_recurring_intent,
+    bind_recurring_intent_cron,
     build_recurring_intent,
     list_recurring_intents,
     preview_recurring_intent,
@@ -25,6 +26,7 @@ from omh.workflows.recurring_intents import (
     revise_recurring_intent,
     show_recurring_intent,
     summarize_recurring_intent,
+    unbind_recurring_intent_cron,
     update_recurring_intent,
     validate_recurring_intent,
     validate_recurring_intent_store,
@@ -69,6 +71,66 @@ COMPLETE_FAILURE_POLICY_CLI_ARGS = [
     "--failure-pause-threshold",
     "3",
 ]
+
+
+class RecurringIntentCronBindingTests(unittest.TestCase):
+    def test_binding_round_trip_preserves_an_approved_legacy_revision(self) -> None:
+        legacy = build_recurring_intent(REQUEST, policy_preset="quiet_swe_watch")
+        active = activate_recurring_intent(
+            legacy, observer="operator", approval_ref="approval-1", activation_surface="hermes",
+        )
+        self.assertNotIn("cron_binding", active)
+        self.assertEqual(validate_recurring_intent(active), [])
+        link = bind_recurring_intent_cron(
+            active, profile="release-bot", job_id="pr.1", bound_by="operator",
+            binding_surface="cli", bound_at="2026-12-10T00:00:00Z",
+        )
+        self.assertEqual(link["cron_binding"], {
+            "profile": "release-bot", "job_id": "pr.1", "bound_by": "operator",
+            "binding_surface": "cli", "bound_at": "2026-12-10T00:00:00Z",
+        })
+        self.assertEqual(recurring_intent_revision_id(link), recurring_intent_revision_id(active))
+        self.assertEqual(unbind_recurring_intent_cron(link), active)
+        self.assertNotIn("cron_binding", active)
+
+    def test_binding_validation_rejects_path_components_and_empty_provenance(self) -> None:
+        record = build_recurring_intent(REQUEST)
+        fields = dict(profile="default", job_id="job-1", bound_by="operator", binding_surface="cli")
+        for field, value in (("profile", "../root"), ("job_id", "../job"), ("bound_by", " "), ("bound_at", "")):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, f"cron_binding\\.{field}"):
+                bind_recurring_intent_cron(record, **(fields | {field: value}))
+        self.assertTrue(validate_recurring_intent(record | {"cron_binding": None}))
+
+    def test_binding_timestamp_requires_an_offset_and_valid_time(self) -> None:
+        record = build_recurring_intent(REQUEST)
+        fields = dict(profile="default", job_id="job-1", bound_by="operator", binding_surface="cli")
+        for stamp in ("not a timestamp", "2026-12-10", "2026-12-10T01:02:03", "2026-12-10T24:00:00Z"):
+            with self.subTest(stamp=stamp), self.assertRaisesRegex(ValueError, r"cron_binding\.bound_at"):
+                bind_recurring_intent_cron(record, **fields, bound_at=stamp)
+        bound = bind_recurring_intent_cron(record, **fields, bound_at="2026-12-10T01:02:03-03:00")
+        self.assertEqual(validate_recurring_intent(bound), [])
+
+    def test_cli_persists_binding_and_unlinks_without_contacting_hermes(self) -> None:
+        with TemporaryDirectory() as tmp:
+            base = ["--omh-home", str(Path(tmp) / ".omh"), "ops"]
+            status, out, err = run_cli(base + ["recurring-intent", REQUEST])
+            self.assertEqual(status, 0, err)
+            original = json.loads(out)["intent"]
+            command = base + ["recurring-intent-bind", original["intent_id"]]
+            status, out, err = run_cli(command + ["--job-id", "job-1", "--bound-by", "operator"])
+            self.assertEqual(status, 0, err)
+            bound = json.loads(out)["intent"]
+            self.assertEqual(bound["cron_binding"]["profile"], "default")
+            self.assertEqual(bound["revision"], original["revision"])
+            status, out, err = run_cli(base + ["recurring-intent-show", original["intent_id"]])
+            self.assertEqual(status, 0, err)
+            self.assertEqual(json.loads(out)["intent"], bound)
+            status, _, err = run_cli(command + ["--unbind", "--job-id", "job-1"])
+            self.assertNotEqual(status, 0)
+            self.assertIn("--unbind cannot be combined", err)
+            status, out, err = run_cli(command + ["--unbind"])
+            self.assertEqual(status, 0, err)
+            self.assertEqual(json.loads(out)["intent"], original)
 
 
 class RecurringIntentPreparationTests(unittest.TestCase):

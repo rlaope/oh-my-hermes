@@ -126,7 +126,7 @@ test("a bot's request shows a card and types nothing until Allow; Deny types not
   await expect(page.getByTestId(`session-${id}`)).toHaveAttribute("data-term-status", "bell");
   // the triangle is the sidebar's readable needs amber (this test runs light: the deep #94570a, not the fill amber)
   const tri = page.getByTestId(`session-${id}`).getByTestId("term-status");
-  expect(await tri.evaluate((e) => getComputedStyle(e).color)).toBe("rgb(148, 87, 10)");
+  expect(await tri.evaluate((e) => getComputedStyle(e).color)).toBe("rgb(140, 86, 6)");
   await expect(page.getByTestId(`session-${id}`).getByTestId("term-status").locator("svg path")).toHaveCount(2);
   await expect(page.getByTestId(`session-${id}`).getByTestId("term-status")).toHaveAttribute("title", "Needs your answer");
   await expect.poll(() => page.evaluate(() => (window as unknown as W).__omherBadge)).toBeGreaterThan(0);
@@ -148,7 +148,7 @@ test("on the dark sidebar the waiting triangle is the bright needs amber", async
   await ask(page, link, "make");
   await expect(page.getByTestId(`session-${id}`)).toHaveAttribute("data-term-status", "bell");
   const tri = page.getByTestId(`session-${id}`).getByTestId("term-status");
-  expect(await tri.evaluate((e) => getComputedStyle(e).color)).toBe("rgb(233, 162, 59)");
+  expect(await tri.evaluate((e) => getComputedStyle(e).color)).toBe("rgb(230, 169, 68)");
 });
 
 test("Allow once types the prompt, then Enter as its own write; the next request asks again", async ({ page }) => {

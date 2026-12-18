@@ -1331,7 +1331,8 @@ class BusyQueueTests(unittest.TestCase):
     def test_every_command_on_the_allow_list_runs_at_once_during_a_turn(self) -> None:
         self.assertEqual(RUNS_DURING_TURN, frozenset({
             "stop", "steer", "queue", "btw", "bg", "help", "keys", "whats-new", "redraw", "history", "todos",
-            "details", "logs", "dag", "diff", "bots", "copy", "theme", "wallpaper", "image", "paste", "gateway", "quit",
+            "details", "logs", "dag", "diff", "bots", "watches", "kanban", "copy", "theme", "wallpaper", "image", "paste",
+            "gateway", "quit",
             "yolo", "effort", "timestamps", "usage", "status",
         }))
         # The TUI's aliases and the commands that only say where they run or that they mean nothing here run too.
@@ -2907,7 +2908,9 @@ class EffortTests(unittest.TestCase):
         app._on_input(CTRL_T)
         self.assertEqual(client.calls, [effort_call("medium"), effort_call("high")])
         app._on_response(Response(1, effort_set("medium"), None))
-        self.assertEqual(app.effort, "medium")
+        # Stale superseded effort callback (seq 1 while seq 2 is pending) is ignored
+        self.assertEqual(app.effort, "low")
+        self.assertEqual(app.effort_asked, "high")
         app._on_response(Response(2, effort_set("high"), None))
         self.assertEqual(app.effort, "high")
         app._on_input(CTRL_T)

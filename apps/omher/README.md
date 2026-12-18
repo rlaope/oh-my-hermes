@@ -22,6 +22,16 @@ When Hermes sends a public progress update during a turn, the main chat and thre
 live note, not part of the final reply. Raw Hermes reasoning stays hidden. These notes are not reconstructed
 when the app reloads chat history. Hermes controls whether it sends them (`display.interim_assistant_messages`).
 
+### Hermes v1.0.0 capabilities
+
+When connected to Hermes Agent `v1.0.0` or newer (with automatic fallback on older versions), omher also surfaces:
+
+- **Hermes Cloud machines** (Settings › General, TERMINALS 3-tier tree, and `⌘T` device rail): auto-discovers logged-in Cloud machines over your local gateway loopback API, with one-click Wake and Connect ([rule 88](../../docs/OMHER-BOUNDARY.md)).
+- **Live Multi-Bot Rooms member editing**: add or remove bots in an existing room without losing history, guarded by revision fencing ([rule 89](../../docs/OMHER-BOUNDARY.md)).
+- **Unified live MCP management** (Apps page): live per-server runtime badges, non-catalog configured servers, safe tool-probe `Test`, and `Reload MCP` ([rule 90](../../docs/OMHER-BOUNDARY.md)).
+- **Launch at login & subagent delegation controls**: cross-platform background tray startup (Settings › General › System) and profile-wide active subagent roster with Pause/Resume spawns ([rule 91](../../docs/OMHER-BOUNDARY.md)).
+- **Your computer (remote agents)** (opt-in, default **Off**): lets connected remote or Hermes Cloud agents ask to run tools on this computer through omher's Rust execution authority with per-action consent cards, single-use/chat-scoped grants, stripped secret env vars, and an instant **Revoke all & Stop** kill-switch ([rule 92](../../docs/OMHER-BOUNDARY.md)).
+
 ## Install
 
 **One command.** It installs Hermes Agent and oh-my-hermes if they are missing, then omher
@@ -163,11 +173,34 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   `Alt+ArrowUp`/`Alt+ArrowDown` inside the composer do not hijack the input to recall earlier prompts: arrow keys stay
   strictly for caret movement and open pickers (`$` skill, `/` command, `./thread`) (`e2e/prompt-history.spec.ts`).
   With the chat body focused, `Alt+ArrowUp`/`Alt+ArrowDown` still move between your own messages (`e2e/own-nav.spec.ts`).
+- **Reading position** returns when you reopen Bot Chat, a thread or a Multi-Bot Room, even after restarting omher.
+  If you were reading older messages, omher looks for the same message and restores its position in the window.
+  If it has disappeared, omher uses the nearest available scroll position. Stay at the bottom to follow new replies.
+  The desktop keeps up to 100 positions in `~/.omher/reading-positions.json`, with a local WebView backup.
+  These records contain hashed lookup keys and scroll positions. They contain no message text. If neither store
+  is available, positions last only until you close the app.
 - **While it answers**: a message sent while a bot is answering is steered into the running answer at once, and the
   bot keeps working; a `/` command, attached files, a Reply there target or a refused steer wait as a plain muted
   bubble, with no buttons, and go out after the turn in order (`e2e/steer-queue.spec.ts`). A CLI turn's unread steer
   is recovered from its committed receipt and sent after that turn; a failed or uncertain plain-text delivery shows
   Send again in the same chat. No unconfirmed message is re-sent automatically (`e2e/leftover-steer.spec.ts`).
+- **Work log** in Bot Chat and threads reopens under the answer after a restart. It uses the tool calls and
+  results already in the visible Hermes history, up to 500 completed steps. Open a filename to see the full
+  available path. Same-name files include a folder hint. Each step keeps its elapsed time when omher saw
+  Hermes report its completion and duration. The last 4,096 measurements on this computer live in
+  `~/.omher/tool-durations.json` as hashed identifiers and milliseconds. Older steps and calls completed
+  while disconnected can have no time. Omher never estimates one from adjacent messages.
+  The approval prompt shows the command when Hermes
+  supplies one. Use **More approval options** for session access when offered, or to inspect the OMH rule
+  behind a plugin request. With the prompt focused, 1 denies, 2 allows once and 3 allows for the session
+  when that choice is available. From this version on, omher also
+  keeps up to 2,048 confirmed approval choices on this computer in `~/.omher/approval-history.json`. An old
+  command with no recorded choice shows the step alone. The file contains no command text or usable permissions.
+  Reopening a receipt never reruns a command or accepts a request ([rule 101](../../docs/OMHER-BOUNDARY.md)).
+- **Quitting during work.** If the Hermes gateway stays up, it keeps running the turn. Reopening Bot Chat
+  or a thread shows the completed steps it can match to that turn. A request still waiting on you returns
+  with its original choices and deadline. After the answer, omher checks that conversation once for work
+  finished while it was away. If the gateway itself stopped, a lost turn stays paused for your review.
 - **Voice** (`src/chat/voice/`, `e2e/voice.spec.ts`): in a bot's main chat and its threads the composer has a
   microphone. Press it to record in omher's own window (a dot and the time show while it records), press it again or
   Enter to stop, Cancel or Escape to throw the recording away; it stops by itself after 3 minutes or 20 MB. The bot's
@@ -327,8 +360,14 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   the window is hidden; a thread is also read when opened, after its turn ends and on Refresh, two at most at a time.
   Without `gh`, a login or the network the mark shows the number only (`BOUNDARY.md` rules 21 and 40,
   `e2e/thread-prs.spec.ts`).
-- **A thread's model** (`src/threads/ThreadChat.tsx`, `src/chat/model/ModelPicker.slot.tsx`): a thread starts on its
-  bot's model, and the right end of its header holds the same model and reasoning control as the main chat's. A pick
+- **A thread's model** (`src/threads/ThreadChat.tsx`, `src/chat/model/ModelPicker.slot.tsx`): a new omher thread starts
+  with the model and provider selected in that bot's main chat. When Hermes only reports a running agent's
+  last model, omher checks it against the selection made on this connection for the same profile settings.
+  If it cannot confirm the selection, Hermes uses the profile defaults. Changing the main chat's model later leaves existing
+  threads alone. This applies to omher threads only. Discord and Slack use Hermes' own channel settings.
+  New threads start with the profile’s reasoning setting even when Bot Chat has a different effort selected.
+  The model control at the bottom left of the composer shows the thread’s effective effort when available.
+  Open it to see the starting rule below the effort choices. An existing thread can have its own effort. A pick
   there changes that thread only (`chat.set_model` with the thread as `session`, Hermes' own `session.mutate` on
   that session): the bot's main chat, its other threads and the model a new thread starts on stay as they were. The
   list is the bot's (`models.options`); the current pick, the level its route sends and that route's levels are the
@@ -486,6 +525,12 @@ Rules the code keeps:
   rule 83): live-watched declarative layout file supporting Default, Kanban (`working` / `needs_you` / `done`), and
   Focus Terminals views, optional Live Ops Top Bar (working count, CPU, disk, quick links), compact or hidden sidebar,
   and one-click layout guide export / reset in `Settings › General › Appearance`.
+- **Link a room to a Hermes task** (rule 106). In the Kanban layout, click **Link task** below a room and
+  search the current board by title, task ID or bot. Choose a task assigned to a local bot. Click its ID to
+  open the task read-only on its original board, even after switching boards. **Change task** and **Unlink**
+  affect only this device. Clicking the room itself still opens the chat. Links do not change the room's
+  notes, prompts or task status. Remote-only sessions do not offer this control. If the board or bot is
+  gone, or the installed Hermes cannot select a board, you can still remove or replace the link.
 - **Usage quota readers & Settings › Usage** (`src/sidebar/Usage.tsx`, `src/settings/UsagePage.tsx`): live quota
   tracking across Claude/Anthropic, Codex/OpenAI, OpenCodex (`ocx`), and Antigravity (`agy`), with per-provider
   visibility toggles in `Settings › Usage`.
@@ -500,14 +545,45 @@ Rules the code keeps:
 
 ## Develop
 
-Needs Node, pnpm, Rust, and Hermes Agent installed (found as described above). Works on macOS and Windows; on
-Windows run the commands in Git Bash or PowerShell.
+All commands below run from `apps/omher`. Works on macOS, Linux, and Windows; on Windows run the commands in Git Bash
+or PowerShell.
+
+### UI preview (mock bridge)
+
+Needs only **Node** and **pnpm** — no Rust toolchain and no Hermes Agent installation or account. Install dependencies
+once, then run the mock bridge and the UI dev server in two terminals:
 
 ```sh
 pnpm install
-pnpm dev                  # the UI alone, against VITE_OMHER_BRIDGE or ws://127.0.0.1:5308/?token=dev
-node e2e/mock-bridge.mjs --port 5308   # the mock bridge for that
-pnpm tauri dev            # the app: starts the real bridge from ./bridge
+
+# Terminal 1: mock bridge on port 5308
+node e2e/mock-bridge.mjs --port 5308
+
+# Terminal 2: UI dev server (connects to VITE_OMHER_BRIDGE or ws://127.0.0.1:5308/?token=dev)
+pnpm dev
+```
+
+### Native desktop app
+
+Needs **Rust** and **Hermes Agent** installed (found as described above) in addition to Node and pnpm. Starts the
+desktop app and launches the real bridge from `./bridge`:
+
+```sh
+pnpm tauri dev
+```
+
+### Tests and builds
+
+Before running `pnpm e2e` for the first time, install Playwright's Chromium browser once (add `webkit` on macOS for
+`e2e/cards-webkit.spec.ts`):
+
+```sh
+pnpm exec playwright install chromium
+# macOS (also installs WebKit for e2e/cards-webkit.spec.ts):
+pnpm exec playwright install chromium webkit
+```
+
+```sh
 pnpm typecheck && pnpm test            # tsc, vitest
 pnpm e2e                  # Playwright (chromium) against the mock bridge
 bash scripts/e2e-shards.sh 3           # the same as 3 shards at once, each with its own ports
@@ -524,8 +600,9 @@ pnpm tauri build --bundles nsis,msi    # Windows release installers (unsigned)
 
 ## Release
 
-Bump `version` in `src-tauri/tauri.conf.json` (and `src-tauri/Cargo.toml`, `package.json`), merge, then push a
-tag `omher-v<version>`. `.github/workflows/omher-release.yml` builds the macOS (arm64, x64), Windows (x64) and
+Bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json` together with
+`VERSION` in `bridge/omher_bridge.py`. Run Cargo in `src-tauri` to refresh the `omher` entry in
+`Cargo.lock`. Run the bridge suite to check version parity, merge, then push a tag `omher-v<version>`. `.github/workflows/omher-release.yml` builds the macOS (arm64, x64), Windows (x64) and
 Linux (x86_64) installers, writes `SHA256SUMS.txt` and attaches everything to a GitHub Release of that tag. No Apple
 Developer or Windows signing certificate is involved: macOS builds use an ad-hoc signature (`signingIdentity: "-"`).
 
@@ -565,7 +642,7 @@ and Windows, plus the bridge tests;
 `omher-ci.yml` for Linux), which run only when `apps/omher/**`, the boundary
 doc or its test changes. The dev and test commands are in
 `apps/omher/README.md` (Develop); the release steps are in its Release section
-(version in three files, then an `omher-v<version>` tag; `/releases/latest`
+(app and bridge versions, then an `omher-v<version>` tag; `/releases/latest`
 is the OMH package release, not omher's).
 
 - A change that widens what the app sends, writes, reads or runs adds a

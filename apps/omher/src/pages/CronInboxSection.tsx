@@ -85,11 +85,28 @@ export function CronInboxSection({ bot }: { bot: Bot | undefined }) {
                   {it.unread ? "● " : ""}
                   {it.job_name}
                 </strong>
-                {it.unread && (
-                  <button type="button" className="pn-btn" onClick={() => void markRead(it.session_id)}>
-                    {t("inbox.markRead")}
-                  </button>
-                )}
+                <div className="pg-btns">
+                  {it.job_id && (
+                    <button
+                      type="button"
+                      className="pn-btn"
+                      data-testid={`inbox-inspect-${it.session_id}`}
+                      onClick={() =>
+                        getStore().actions.openAutomations(`${botName}:${it.job_id}`, botName, {
+                          openProof: true,
+                          proofApprox: false,
+                        })
+                      }
+                    >
+                      {t("inbox.inspectRun")}
+                    </button>
+                  )}
+                  {it.unread && (
+                    <button type="button" className="pn-btn" onClick={() => void markRead(it.session_id)}>
+                      {t("inbox.markRead")}
+                    </button>
+                  )}
+                </div>
               </div>
               {it.preview && <div className="pn-sub">{it.preview}</div>}
             </li>

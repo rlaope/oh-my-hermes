@@ -22,6 +22,12 @@ After a push or PR update, use `toolkit/scripts/verify_landed.py` to read the
 local head, remote head, worktree state, and PR state back before repeating
 the claim.
 
+If the watch itself fails and needs a code fix, inspect
+`omh watches remediate PROFILE:JOB_ID`. The handoff is prepared, not evidence
+that a worktree was opened or a fix ran. Confirm the repository before opening
+`omh -w`, and create a triage ticket only on explicit request. This does not
+extend the PR monitor's deadline or fix-round cap.
+
 ## 1. Confirm in one line, then create
 
 > Watch acme/widgets#42 every 5 minutes for two hours, wake me only when its

@@ -21,7 +21,9 @@
 // A subagent a drawn DAG run binds is a node of DAG; every other one is a row
 // of AGENTS (a few, then `+N more`), so a subagent the run did not orchestrate
 // is never drawn as if it were part of it. Maestro and Kanban rows follow,
-// because nothing in Desktop draws the routes OMH chose.
+// because nothing in Desktop draws the routes OMH chose. AGENTS can switch to
+// every chat's subagents, each row naming its chat; that choice is kept with
+// the folds.
 //
 // Each colour has one meaning, through theme tokens only: the accent for
 // what is running (the timeline's strip shades it by how many run at
@@ -126,12 +128,162 @@ export const PLAN_WINDOW_ROWS = 8
 export const SECTION_ORDER = ['usage', 'catches', 'plan', 'dag', 'agents']
 const FOLD_STORE = 'omh-pane-folds'
 const DAG_VIEW_STORE = 'omh-pane-dag-view'
+// Whether AGENTS lists this chat's subagents or every chat's (`{ all: true }`).
+const AGENTS_SCOPE_STORE = 'omh-pane-agents-scope'
 // The DAG page's contribution id and its route: one segment, as the host's routes area takes it.
 export const PAGE_ID = 'dag'
 export const PAGE_PATH = '/omh-dag'
 
 // Bound in register(); ctx.rest is scoped to this plugin's namespace.
 let rest = null
+let scopedRestSupported = false
+
+// On an SDK with explicit REST scopes the page owns its machine selection.
+// Other releases route plugin REST to the focused agent, just like the HUD.
+const machineCatalog = { entries: [], routes: [], scope: null, error: '', ready: false }
+const machineListeners = new Set()
+let catalogGeneration = 0
+
+function notifyMachines() {
+  machineListeners.forEach(function (listen) { listen() })
+}
+
+export async function refreshMachines() {
+  const generation = ++catalogGeneration
+  if (typeof host.connections !== 'function' || typeof host.profileRoutes !== 'function') {
+    machineCatalog.error = t('machineUpdateRegistry')
+    machineCatalog.ready = true
+    notifyMachines()
+    return
+  }
+  try {
+    const connections = await host.connections()
+    // Reachability is a snapshot, not permission to fall back to another host.
+    const roster = typeof host.agents === 'function' ? await host.agents().catch(function () { return null }) : null
+    const routes = await host.profileRoutes()
+    if (generation !== catalogGeneration) return
+    const previousRoute = machineRoute(machineCatalog.scope)
+    machineCatalog.entries = rows(connections).map(function (entry) {
+      const source = rows(roster && roster.sources).find(function (item) { return item.connectionId === entry.id })
+      return { id: entry.id, label: entry.label || entry.id, kind: entry.kind,
+        status: source ? source.reachable ? 'machineConnected' : source.error === 'connect-on-demand' ? 'machineOnDemand' : 'machineDisconnected' : 'machineUnknown' }
+    })
+    machineCatalog.routes = rows(routes)
+    machineCatalog.ready = true
+    machineCatalog.error = scopedRestSupported ? '' : t('machineUpdateScope')
+    if (!machineCatalog.scope && scopedRestSupported) {
+      const owner = focusedHudScope()
+      const active = typeof host.activeConnectionId === 'function' ? host.activeConnectionId() : null
+      const target = owner ? owner.connectionId : active || 'local'
+      selectMachine(target, owner ? owner.profile : host.state.profile ? host.state.profile.get() : '')
+    } else if (machineCatalog.scope && !machineCatalog.scope.profile) {
+      selectMachine(machineCatalog.scope.connectionId)
+    } else if (machineCatalog.scope) {
+      const nextRoute = machineRoute(machineCatalog.scope)
+      if (JSON.stringify(previousRoute) !== JSON.stringify(nextRoute)) {
+        // Discovery completes an exact pending intent; losing a known route
+        // invalidates that run and every action captured from its history.
+        resetPageScope(!previousRoute && !!nextRoute)
+      }
+      machineCatalog.error = machineScopeNotice()
+      resumeScopedRuns()
+    }
+  } catch (error) {
+    if (generation !== catalogGeneration) return
+    machineCatalog.ready = true
+    machineCatalog.error = t('machineRegistryError', { message: errorText(error) })
+  }
+  notifyMachines()
+}
+
+export function machineSelection() {
+  return machineCatalog.scope ? { ...machineCatalog.scope } : null
+}
+
+function machineRoute(scope) {
+  if (!scope || !machineCatalog.ready || !machineCatalog.entries.some(function (entry) { return entry.id === scope.connectionId })) return null
+  return machineCatalog.routes.find(function (route) { return route.connectionId === scope.connectionId && route.profile === scope.profile }) || null
+}
+
+function machineScopeNotice() {
+  if (!machineCatalog.ready) return t('machinePending')
+  const scope = machineCatalog.scope
+  if (!scope) return ''
+  if (!machineCatalog.entries.some(function (entry) { return entry.id === scope.connectionId })) return t('machineRemoved')
+  return machineRoute(scope) ? '' : t('machineProfilesUnavailable')
+}
+
+function resetPageScope(keepPick) {
+  runsEpoch += 1
+  runSnapshots.clear()
+  runsReading = false
+  runsStale = false
+  pushSeen = false
+  stopRuns()
+  noteRuns(null, null)
+  if (!keepPick) setPagePick({})
+}
+
+function resumeScopedRuns() {
+  if (!runsListeners.size || (scopedRestSupported ? !machineRoute(machineCatalog.scope) : hudOwnerPending())) return
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', onWindowVisibility)
+  if (runsTimer === null && !runsReading) readRuns()
+}
+
+export function selectMachine(connectionId, preferredProfile) {
+  if (!scopedRestSupported || typeof connectionId !== 'string' || !connectionId) return
+  const available = machineCatalog.routes.filter(function (route) { return route.connectionId === connectionId })
+  const route = available.find(function (item) { return item.profile === 'default' }) || available[0]
+  // A provided profile is an exact owner, not a preference to silently replace.
+  // No route is also an explicit selection: no guessed profile or ambient read.
+  const next = { connectionId, profile: preferredProfile || (route ? route.profile : '') }
+  const changed = JSON.stringify(next) !== JSON.stringify(machineCatalog.scope)
+  machineCatalog.scope = next
+  machineCatalog.error = machineScopeNotice()
+  if (changed) resetPageScope(false)
+  notifyMachines()
+  resumeScopedRuns()
+}
+
+function useMachines() {
+  const [, setSeen] = useState(0)
+  useEffect(function () {
+    const changed = function () { setSeen(function (value) { return value + 1 }) }
+    machineListeners.add(changed)
+    refreshMachines()
+    return function () { machineListeners.delete(changed) }
+  }, [])
+  return machineCatalog
+}
+
+function MachineSelector({ catalog }) {
+  const scope = catalog.scope
+  const routes = scope ? catalog.routes.filter(function (route) { return route.connectionId === scope.connectionId }) : []
+  const options = catalog.entries.map(function (entry) {
+    return node('option', { value: entry.id }, `${entry.label} · ${t(entry.status)}`, entry.id)
+  })
+  const profileOptions = routes.map(function (route) {
+    return node('option', { value: route.profile }, `${route.targetProfile || route.profile} · ${scope.connectionId}`, route.profile)
+  })
+  if (scope && !routes.some(function (route) { return route.profile === scope.profile })) profileOptions.unshift(node('option', { value: scope.profile }, scope.profile || t('machineProfilesUnavailable')))
+  const owner = !scopedRestSupported && focusedHudScope()
+  const source = owner && catalog.entries.find(function (entry) { return entry.id === owner.connectionId })
+  const current = owner ? `${source ? source.label : owner.connectionId} · ${owner.profile}` : t(scopedRestSupported ? 'machinePending' : 'machineCurrent')
+  if (!scope) options.unshift(node('option', { value: '' }, current))
+  else if (!catalog.entries.some(function (entry) { return entry.id === scope.connectionId })) options.unshift(node('option', { value: scope.connectionId }, `${scope.connectionId} · ${t(catalog.ready ? 'machineRemovedStatus' : 'machinePending')}`))
+  return node('div', { className: 'omh-pane-page-machines' }, [
+    node('label', { className: 'omh-pane-machine-label' }, [t('machineLabel'), node('select', {
+      'aria-label': t('machineLabel'), title: owner ? catalog.error : undefined, value: scope ? scope.connectionId : '', disabled: !scopedRestSupported || !catalog.entries.length,
+      onChange: function (event) { selectMachine(event.target.value) }
+    }, options)], 'machine'),
+    scope ? node('label', { className: 'omh-pane-machine-label' }, [t('machineProfileLabel'), node('select', {
+      'aria-label': t('machineProfileLabel'), value: scope.profile,
+      onChange: function (event) { selectMachine(scope.connectionId, event.target.value) }
+    }, profileOptions)], 'profile') : null,
+    node('button', { type: 'button', className: 'omh-pane-page-act', onClick: refreshMachines }, t('machineRefresh'), 'refresh'),
+    catalog.error && !(owner && catalog.error === t('machineUpdateScope')) ? node('p', { className: 'omh-pane-page-line', role: 'status' }, catalog.error, 'error') : null
+  ])
+}
 // Bound in register() when the host offers ctx.i18n; the local table otherwise.
 let pluginI18n = null
 // Bound in register() when the host offers ctx.os.openExternal: the one door a pull-request link leaves the app by.
@@ -177,11 +329,28 @@ export function hudPath(sessionId, dagRun, dagOpen) {
   return query.length ? `/hud?${query.join('&')}` : '/hud'
 }
 
-function fetchHud(sessionId, dagRun, dagOpen) {
+function focusedHudScope() {
+  const owner = host.state.focusedSessionOwner ? host.state.focusedSessionOwner.get() : null
+  return owner && owner.connectionId && owner.profile ? { connectionId: owner.connectionId, profile: owner.profile } : null
+}
+
+function hudOwnerPending() {
+  if (!host.state.focusedSessionOwner) return false
+  const owner = host.state.focusedSessionOwner.get()
+  return !owner || !owner.connectionId || !owner.profile
+}
+
+async function fetchHud(sessionId, dagRun, dagOpen, scope) {
   if (!rest) {
-    return Promise.reject(new Error('omh plugin context is not registered'))
+    throw new Error('omh plugin context is not registered')
   }
-  return rest(hudPath(sessionId, dagRun, dagOpen))
+  const current = function () { return JSON.stringify(scope || null) === JSON.stringify(focusedHudScope()) }
+  if (hudOwnerPending()) throw new Error(t('machineOwnerPending'))
+  if (scope && !current()) throw new Error('HUD scope changed')
+  const data = await rest(hudPath(sessionId, dagRun, dagOpen), scopedRestSupported && scope ? { scope } : undefined)
+  if (hudOwnerPending()) throw new Error(t('machineOwnerPending'))
+  if (scope && !current()) throw new Error('HUD scope changed')
+  return data
 }
 
 // One run in full, named as `/runs` listed it: its session key directory and its run id.
@@ -189,11 +358,18 @@ export function runPath(key, run) {
   return `/run?key=${encodeURIComponent(key)}&run=${encodeURIComponent(run)}`
 }
 
-function fetchRun(key, run) {
-  if (!rest) {
-    return Promise.reject(new Error('omh plugin context is not registered'))
-  }
-  return rest(runPath(key, run))
+// A request owns its source before any promise is queued. Neither its reply nor
+// its error may publish after a machine/profile switch, even back to the first source.
+async function pageRead(path, scope, epoch) {
+  if (epoch !== runsEpoch) throw new Error('DAG scope changed')
+  if (!rest) throw new Error('omh plugin context is not registered')
+  if (!scope && hudOwnerPending()) throw new Error(t('machineOwnerPending'))
+  if (scope && !machineRoute(scope)) throw new Error(t('machineProfilesUnavailable'))
+  const data = await rest(path, scope ? { scope } : undefined)
+  if (epoch !== runsEpoch) throw new Error('DAG scope changed')
+  if (!scope && hudOwnerPending()) throw new Error(t('machineOwnerPending'))
+  if (scope && !machineRoute(scope)) throw new Error(t('machineProfilesUnavailable'))
+  return data
 }
 
 // A small JSON record in the app's local storage; an empty one where storage
@@ -226,6 +402,26 @@ export function plural(count, noun) {
 }
 
 export const EN = {
+  pgOriginal: 'Open original session',
+  pgOriginalFailed: 'The original session did not open: {message}',
+  pgMissingRun: 'This run is no longer in the list. Select another run or refresh.',
+  pgChangedRun: 'The run changed. Select it again.',
+  machineLabel: 'Machine',
+  machineOwnerPending: 'Focused chat owner is unresolved. Waiting for its machine and profile.',
+  machineProfileLabel: 'Profile',
+  machineRefresh: 'Refresh machines',
+  machineCurrent: 'Current app scope',
+  machinePending: 'Loading machines…',
+  machineConnected: 'connected',
+  machineDisconnected: 'disconnected',
+  machineOnDemand: 'on demand',
+  machineUnknown: 'status unknown',
+  machineRemovedStatus: 'removed',
+  machineUpdateRegistry: 'Update Hermes Desktop to select saved machines. Showing current app scope only.',
+  machineUpdateScope: 'Update Hermes Desktop: this build cannot target plugin REST at a selected machine. Showing current app scope only.',
+  machineRemoved: 'Selected machine was removed. Choose another saved machine.',
+  machineProfilesUnavailable: 'Profiles for this machine are unavailable. Connect it in Hermes and refresh.',
+  machineRegistryError: 'Machine registry unavailable: {message}. Refresh to retry.',
   brand: 'OMH',
   stateIdle: 'idle',
   stateActive: 'active',
@@ -263,7 +459,7 @@ export const EN = {
   catchPlan: 'kept going: {count} open',
   catchWait: 'wait with nothing to wake it',
   planEmptyTitle: 'No plan yet',
-  planEmptyDescription: 'A workflow adds one when it starts.',
+  planEmptyDescription: 'Starts when an OMH workflow runs or a todo checklist is created.',
   planNativeTitle: 'in Hermes todos',
   planWaiting: '{count} waiting',
   planSkipped: '({count} skipped)',
@@ -443,6 +639,19 @@ export const EN = {
   ubNoChat: 'Open a chat to see its usage',
   sectionAgents: 'AGENTS',
   agentsEmpty: 'No subagents or routes in this session',
+  agentsScope: 'Agents scope',
+  agentsThisChat: 'This session',
+  agentsAllChats: 'All sessions',
+  agentsAllEmpty: 'No subagents in any session',
+  agentsAllPending: 'Reading every session…',
+  agentsAllUnavailable: 'Not available: the OMH backend did not answer for every session',
+  agentsInThisChat: 'in this session',
+  agentsInChat: 'in {chat}',
+  agentsInOtherChat: 'in another session',
+  agentsInDag: function (vars) {
+    return `${plural(vars.count, 'subagent')} shown in DAG above`
+  },
+  agentsInDagDescription: 'Subagents outside the DAG and OMH routes appear here.',
   catchesEmpty: 'Nothing caught in this session',
   planNativeHeld: 'Steps are in the Hermes todos above the composer',
   dagEmptyTitle: 'No DAG in this session',
@@ -492,6 +701,22 @@ export const EN = {
   wordParked: 'parked',
   pgTitle: 'DAG',
   pgSummary: '{live} live · {total} listed',
+  rvSince: 'Since {time}',
+  rvMore: '+{count} more',
+  rvAttempt: 'attempt {number}',
+  rvResult: '{step} · {state}',
+  rvDependency: '{step} {state}. {next} depends on it.',
+  rvCheck: '{step} is parked. Wake time: {time}.',
+  rvPaused: 'Run paused',
+  rvCancelled: 'Run cancelled',
+  rvUnavailable: 'Run status unavailable',
+  rvPassed: 'Work complete. Verification passed.',
+  rvUnverified: 'Work complete. Verification is incomplete.',
+  rvUnmet: 'Work complete. Unmet criterion: {criterion}',
+  rvUnobserved: 'Work complete. No verification recorded for {criterion}.',
+  rvHeld: 'held',
+  rvReturned: 'returned',
+  rvCancelledStep: 'cancelled',
   pgLive: 'Live',
   pgEarlier: 'Earlier',
   pgEmptyTitle: 'No DAG runs yet',
@@ -505,8 +730,23 @@ export const EN = {
   pgVerdictVerified: 'verified',
   pgVerdictUnverified: 'unverified',
   pgVerdictVerifyFailed: 'verify failed',
+  rrInspect: "Inspect step",
+  rrFollowing: "Downstream",
+  rrRouting: "Execution details",
+  rrSeen: "Observed {time}",
+  rrStale: "Refresh failed · showing last observation",
+  rrProgress: "{done} of {total} criteria met",
+  rrList: "Steps",
+  rrStage: "Step details",
+  rrGap: "This step is no longer in this run.",
+  rrExpand: "View in DAG",
+  rrRelated: "{name} · {count} waiting directly on this step",
+  rrHold: "{name} · parked",
+  rrNode: "{step} · {state}",
   pgCriteria: 'Criteria',
   pgCriterionMet: 'met',
+  pgCriterionObserved: 'met (observed)',
+  pgCriterionReported: 'met (reported)',
   pgCriterionUnmet: 'unmet',
   pgCriterionUnobserved: 'unobserved',
   pgCriterionOpen: 'not judged',
@@ -538,6 +778,26 @@ export const EN = {
 }
 
 export const KO = {
+  pgOriginal: '원래 대화 열기',
+  pgOriginalFailed: '원래 대화를 열지 못했습니다. {message}',
+  pgMissingRun: '목록에 해당 작업이 없습니다. 다른 작업을 선택하거나 새로고침하세요.',
+  pgChangedRun: '작업이 변경됐습니다. 다시 선택하세요.',
+  machineLabel: '기기',
+  machineOwnerPending: '현재 대화의 소유 기기와 프로필을 확인하는 중입니다.',
+  machineProfileLabel: '프로필',
+  machineRefresh: '기기 새로고침',
+  machineCurrent: '현재 앱 범위',
+  machinePending: '기기를 불러오는 중…',
+  machineConnected: '연결됨',
+  machineDisconnected: '연결 끊김',
+  machineOnDemand: '필요할 때 연결',
+  machineUnknown: '상태 알 수 없음',
+  machineRemovedStatus: '삭제됨',
+  machineUpdateRegistry: '저장된 기기를 선택하려면 Hermes Desktop을 업데이트하세요. 현재 앱 범위만 표시합니다.',
+  machineUpdateScope: 'Hermes Desktop을 업데이트하세요. 이 버전은 선택한 기기로 플러그인 REST를 보낼 수 없어 현재 앱 범위만 표시합니다.',
+  machineRemoved: '선택한 기기가 삭제되었습니다. 다른 저장된 기기를 선택하세요.',
+  machineProfilesUnavailable: '이 기기의 프로필을 사용할 수 없습니다. Hermes에서 연결한 뒤 새로고침하세요.',
+  machineRegistryError: '기기 목록을 사용할 수 없습니다: {message}. 새로고침하여 다시 시도하세요.',
   brand: 'OMH',
   stateIdle: '유휴',
   stateActive: '활성',
@@ -575,7 +835,7 @@ export const KO = {
   catchPlan: '계획에 열린 항목 {count}개가 남아 계속 진행함',
   catchWait: '깨울 장치 없는 대기를 표시함',
   planEmptyTitle: '아직 계획 없음',
-  planEmptyDescription: '워크플로가 시작되면 계획을 추가합니다.',
+  planEmptyDescription: 'OMH 워크플로가 시작되거나 할 일 체크리스트가 만들어지면 표시됩니다.',
   planNativeTitle: 'Hermes 할 일에 있음',
   planWaiting: '{count}개 대기',
   planSkipped: '({count}개 건너뜀)',
@@ -741,6 +1001,17 @@ export const KO = {
   ubNoChat: '채팅을 열면 사용량이 표시됩니다',
   sectionAgents: '에이전트',
   agentsEmpty: '이 세션에 하위 에이전트나 경로가 없습니다',
+  agentsScope: '에이전트 범위',
+  agentsThisChat: '이 세션',
+  agentsAllChats: '모든 세션',
+  agentsAllEmpty: '어느 세션에도 하위 에이전트가 없습니다',
+  agentsAllPending: '모든 세션을 읽는 중…',
+  agentsAllUnavailable: '사용할 수 없음: OMH 백엔드가 모든 세션에 대해 응답하지 않았습니다',
+  agentsInThisChat: '이 세션',
+  agentsInChat: '{chat}',
+  agentsInOtherChat: '다른 세션',
+  agentsInDag: '하위 에이전트 {count}개가 위 DAG에 표시됨',
+  agentsInDagDescription: 'DAG 밖의 하위 에이전트와 OMH 경로가 여기에 표시됩니다.',
   catchesEmpty: '이 세션에서 잡아낸 실수가 없습니다',
   planNativeHeld: '단계는 입력창 위 Hermes 할 일에 있습니다',
   dagEmptyTitle: '이 세션에 DAG 없음',
@@ -784,6 +1055,22 @@ export const KO = {
   wordParked: '보류',
   pgTitle: 'DAG',
   pgSummary: '진행 중 {live} · 목록 {total}',
+  rvSince: '{time} 이후',
+  rvMore: '외 {count}개',
+  rvAttempt: '{number}차 시도',
+  rvResult: '{step} · {state}',
+  rvDependency: '{step} {state} · 후속 단계 {next} 대기 중',
+  rvCheck: '{step} 보류 · 재개 기준 시각 {time}',
+  rvPaused: '실행 일시 중지',
+  rvCancelled: '실행 취소됨',
+  rvUnavailable: '실행 상태를 확인할 수 없습니다',
+  rvPassed: '작업 완료 · 검증 통과',
+  rvUnverified: '작업 완료 · 검증 미완료',
+  rvUnmet: '작업 완료 · 미충족 기준: {criterion}',
+  rvUnobserved: '작업 완료 · 검증 기록 없음: {criterion}',
+  rvHeld: '보류 중',
+  rvReturned: '결과 도착',
+  rvCancelledStep: '취소됨',
   pgLive: '진행 중',
   pgEarlier: '이전',
   pgEmptyTitle: '아직 DAG 실행 없음',
@@ -797,8 +1084,23 @@ export const KO = {
   pgVerdictVerified: '검증됨',
   pgVerdictUnverified: '검증 안 됨',
   pgVerdictVerifyFailed: '검증 실패',
+  rrInspect: "단계 살펴보기",
+  rrFollowing: "후속 단계",
+  rrRouting: "실행 정보",
+  rrSeen: "{time} 확인",
+  rrStale: "새로고침 실패 · 마지막 확인 결과",
+  rrProgress: "기준 {total}개 중 {done}개 충족",
+  rrList: "단계",
+  rrStage: "단계 상세",
+  rrGap: "더 이상 이 실행에 없는 단계입니다.",
+  rrExpand: "DAG에서 보기",
+  rrRelated: "{name} · 이 단계를 기다리는 후속 단계 {count}개",
+  rrHold: "{name} · 보류 중",
+  rrNode: "{step} · {state}",
   pgCriteria: '기준',
   pgCriterionMet: '충족',
+  pgCriterionObserved: '충족 (관찰됨)',
+  pgCriterionReported: '충족 (보고됨)',
   pgCriterionUnmet: '미충족',
   pgCriterionUnobserved: '관찰 안 됨',
   pgCriterionOpen: '판정 전',
@@ -828,6 +1130,26 @@ export const KO = {
 }
 
 export const ZH = {
+  pgOriginal: '打开原始会话',
+  pgOriginalFailed: '原始会话未能打开：{message}',
+  pgMissingRun: '列表中已找不到该运行。请选择其他运行或刷新。',
+  pgChangedRun: '运行已变更。请重新选择。',
+  machineLabel: '设备',
+  machineOwnerPending: '当前对话的所属设备和配置档案尚未确定，正在等待。',
+  machineProfileLabel: '配置档案',
+  machineRefresh: '刷新设备',
+  machineCurrent: '当前应用范围',
+  machinePending: '正在加载设备…',
+  machineConnected: '已连接',
+  machineDisconnected: '已断开',
+  machineOnDemand: '按需连接',
+  machineUnknown: '状态未知',
+  machineRemovedStatus: '已移除',
+  machineUpdateRegistry: '请更新 Hermes Desktop 以选择已保存的设备。目前仅显示当前应用范围。',
+  machineUpdateScope: '请更新 Hermes Desktop：此版本无法将插件 REST 定向至所选设备。目前仅显示当前应用范围。',
+  machineRemoved: '所选设备已移除。请选择其他已保存的设备。',
+  machineProfilesUnavailable: '无法获取此设备的配置档案。请在 Hermes 中连接后刷新。',
+  machineRegistryError: '设备列表不可用：{message}。请刷新重试。',
   brand: "OMH",
   stateIdle: "空闲",
   stateActive: "活跃",
@@ -865,7 +1187,7 @@ export const ZH = {
   catchPlan: "继续推进：剩 {count} 项",
   catchWait: "等待未设唤醒",
   planEmptyTitle: "还没有计划",
-  planEmptyDescription: "工作流启动时会添加计划。",
+  planEmptyDescription: "OMH 工作流启动或创建待办清单后会显示在这里。",
   planNativeTitle: "在 Hermes todos 里",
   planWaiting: "{count} 等待中",
   planSkipped: "（跳过 {count}）",
@@ -1031,6 +1353,17 @@ export const ZH = {
   ubNoChat: "打开一个对话查看用量",
   sectionAgents: "AGENTS",
   agentsEmpty: "本会话没有 subagent 或 route",
+  agentsScope: "AGENTS 范围",
+  agentsThisChat: "本会话",
+  agentsAllChats: "全部会话",
+  agentsAllEmpty: "所有会话都没有 subagent",
+  agentsAllPending: "正在读取全部会话…",
+  agentsAllUnavailable: "不可用：OMH 后端没有为全部会话响应",
+  agentsInThisChat: "在本会话",
+  agentsInChat: "在 {chat}",
+  agentsInOtherChat: "在另一个会话",
+  agentsInDag: "{count} 个 subagent 已在上方 DAG 显示",
+  agentsInDagDescription: "DAG 之外的 subagent 和 OMH route 会显示在这里。",
   catchesEmpty: "本会话没有拦截记录",
   planNativeHeld: "步骤在输入框上方的 Hermes todos 里",
   dagEmptyTitle: "本会话没有 DAG",
@@ -1074,6 +1407,22 @@ export const ZH = {
   wordParked: "挂起",
   pgTitle: "DAG",
   pgSummary: "进行中 {live} · 共列出 {total}",
+  rvSince: '自 {time} 起',
+  rvMore: '另有 {count} 项',
+  rvAttempt: '第 {number} 次尝试',
+  rvResult: '{step} · {state}',
+  rvDependency: '{step} {state}，后续步骤 {next} 正在等待。',
+  rvCheck: '{step} 已挂起，唤醒时间为 {time}。',
+  rvPaused: '运行已暂停',
+  rvCancelled: '运行已取消',
+  rvUnavailable: '无法获取运行状态',
+  rvPassed: '工作已完成，验证通过。',
+  rvUnverified: '工作已完成，验证尚未完成。',
+  rvUnmet: '工作已完成，未达标：{criterion}',
+  rvUnobserved: '工作已完成，缺少验证记录：{criterion}',
+  rvHeld: '暂缓',
+  rvReturned: '已返回',
+  rvCancelledStep: '已取消',
   pgLive: "进行中",
   pgEarlier: "更早",
   pgEmptyTitle: "还没有 DAG 运行",
@@ -1087,8 +1436,23 @@ export const ZH = {
   pgVerdictVerified: "已验证",
   pgVerdictUnverified: "未验证",
   pgVerdictVerifyFailed: "验证失败",
+  rrInspect: "查看步骤",
+  rrFollowing: "后续步骤",
+  rrRouting: "执行详情",
+  rrSeen: "{time} 观测",
+  rrStale: "刷新失败 · 显示上次结果",
+  rrProgress: "已满足 {done}/{total} 项标准",
+  rrList: "步骤",
+  rrStage: "步骤详情",
+  rrGap: "此步骤已不在当前运行中。",
+  rrExpand: "在 DAG 中查看",
+  rrRelated: "{name} · {count} 个步骤直接依赖此步骤",
+  rrHold: "{name} · 定时等待",
+  rrNode: "{step} · {state}",
   pgCriteria: "标准",
   pgCriterionMet: "满足",
+  pgCriterionObserved: '满足（已观察）',
+  pgCriterionReported: '满足（已报告）',
   pgCriterionUnmet: "未满足",
   pgCriterionUnobserved: "未观察到",
   pgCriterionOpen: "未判定",
@@ -1134,9 +1498,18 @@ export const REDESIGN_WORDING = {
     dgModelTip: "model recorded for the child's chat",
     dgSession: 'chat {tail}',
     agentsEmpty: 'No subagents or routes in this chat',
+    agentsThisChat: 'This chat',
+    agentsAllChats: 'All chats',
+    agentsAllEmpty: 'No subagents in any chat',
+    agentsAllPending: 'Reading every chat…',
+    agentsAllUnavailable: 'Not available: the OMH backend did not answer for every chat',
+    agentsInThisChat: 'in this chat',
+    agentsInOtherChat: 'in another chat',
     catchesEmpty: 'Nothing caught in this chat',
     dagEmptyTitle: 'No DAG in this chat',
     pgEmptyDescription: 'A dag-ulw run started in any chat is listed here.',
+    pgOriginal: 'Open original chat',
+    pgOriginalFailed: 'The original chat did not open: {message}',
     pgOpenChild: 'Open child chat',
     pgOpenChildFailed: 'The child chat did not open: {message}'
   },
@@ -1148,9 +1521,18 @@ export const REDESIGN_WORDING = {
     dgModelTip: "子对话记录的 model",
     dgSession: "chat {tail}",
     agentsEmpty: "本对话没有 subagent 或 route",
+    agentsThisChat: "本对话",
+    agentsAllChats: "全部对话",
+    agentsAllEmpty: "所有对话都没有 subagent",
+    agentsAllPending: "正在读取全部对话…",
+    agentsAllUnavailable: "不可用：OMH 后端没有为全部对话响应",
+    agentsInThisChat: "在本对话",
+    agentsInOtherChat: "在另一个对话",
     catchesEmpty: "本对话没有拦截记录",
     dagEmptyTitle: "本对话没有 DAG",
     pgEmptyDescription: "任何对话里启动的 dag-ulw 运行都会列在这里。",
+    pgOriginal: "打开原始对话",
+    pgOriginalFailed: "原始对话未能打开：{message}",
     pgOpenChild: "打开子对话",
     pgOpenChildFailed: "子对话未能打开：{message}"
   }
@@ -1595,12 +1977,18 @@ function isSubagentRow(row) {
 // (`+N more`) is not counted; the reader orders running rows first before
 // it caps, so the cap drops settled rows before running ones.
 // The short child session ids (`session_tail`) of the native lanes an active
-// delegation graph draws, as the TUI's `_graph_sessions` reads them.
-function graphSessions(payload) {
+// delegation graph draws, as the TUI's `_graph_sessions` reads them. An
+// `outside_dag` lane is a child the drawn run did not bind: it stays a row of
+// AGENTS, so AGENTS never says it has none while one is running; `outside`
+// counts it in anyway, for the question whether the graph draws any child.
+function graphSessions(payload, outside) {
   const graph = payload && payload.delegation_graph
   if (!graph || graph.status !== 'active' || graph.source !== 'native') return new Set()
   return new Set(
     rows(graph.nodes)
+      .filter(function (node) {
+        return outside === true || node.outside_dag !== true
+      })
       .map(function (node) {
         return safeText(node.session_tail)
       })
@@ -1608,17 +1996,41 @@ function graphSessions(payload) {
   )
 }
 
+const UNSTARTED_LANE_STATES = new Set(['waiting', 'prepared', 'ready'])
+
+// Count subagent lanes an active native DAG already draws (including hidden/counts-only
+// lanes), while excluding unstarted waiting/prepared plan nodes that never launched a child.
+function graphSubagentCount(graph, listedNative) {
+  if (!graph || graph.status !== 'active' || graph.source !== 'native') return 0
+  let count = countOf(lanesOf(graph), function (node) {
+    if (node.outside_dag === true && listedNative && listedNative.has(safeText(node.session_tail))) return false
+    return !!safeText(node.session_tail) || !UNSTARTED_LANE_STATES.has(safeText(node.state))
+  })
+  const hiddenByState = graph.hidden_by_state && typeof graph.hidden_by_state === 'object' ? graph.hidden_by_state : null
+  if (hiddenByState) {
+    Object.keys(hiddenByState).forEach(function (state) {
+      if (!UNSTARTED_LANE_STATES.has(state)) count += Math.max(0, Number(hiddenByState[state]) || 0)
+    })
+  } else if (exceeds(Number(graph.hidden_nodes) || 0, 0) && !safeText(graph.dag_run)) {
+    count += Math.max(0, Number(graph.hidden_nodes) || 0)
+  }
+  return count
+}
+
 export function agentTally(payload) {
   const active = !!(payload && payload.active)
   const main = active ? rows(payload.maestro && payload.maestro.rows).slice(0, 1) : []
+  const graph = payload && payload.delegation_graph
   const drawn = active ? graphSessions(payload) : new Set()
+  const drawsChildren = active && graphSessions(payload, true).size
+  const nativeRows = active ? rows(payload.subagents && payload.subagents.rows) : []
   // A native row whose child the delegation graph draws is left out, so one
   // lane is not counted twice (the TUI's `_agents_view` does the same).
-  const listed = (active ? rows(payload.subagents && payload.subagents.rows) : []).filter(function (row) {
+  const listed = nativeRows.filter(function (row) {
     return !drawn.size || safeText(row.role) !== 'hermes-native' || !drawn.has(safeText(row.task_id))
   })
   const hiddenRows = active ? Number(payload.subagents && payload.subagents.hidden_rows) || 0 : 0
-  const hiddenInGraph = drawn.size
+  const hiddenInGraph = drawsChildren
     ? Math.min(hiddenRows, Math.max(0, Number(payload.subagents && payload.subagents.hidden_in_graph) || 0))
     : 0
   const subagents = listed.filter(isSubagentRow)
@@ -1628,9 +2040,26 @@ export function agentTally(payload) {
     })
   )
   const all = main.concat(listed)
+  const listedNative = new Set(
+    listed
+      .filter(function (row) {
+        return safeText(row.role) === 'hermes-native'
+      })
+      .map(function (row) {
+        return safeText(row.task_id)
+      })
+      .filter(Boolean)
+  )
   // The lanes an active native graph draws stand in for the rows left out
   // above, so the header and status bar still count them, each once.
-  const lanes = drawn.size ? lanesOf(payload.delegation_graph) : []
+  // An outside lane is counted by its row when AGENTS lists it, and by its
+  // graph lane when the activity-row cap dropped that row.
+  const lanes = drawsChildren
+    ? lanesOf(payload.delegation_graph).filter(function (node) {
+        return node.outside_dag !== true || !listedNative.has(safeText(node.session_tail))
+      })
+    : []
+  const inGraph = Math.max(nativeRows.length - listed.length + hiddenInGraph, graphSubagentCount(graph, listedNative))
   const laneCount = function (states) {
     return countOf(lanes, function (node) {
       return states.includes(node.state)
@@ -1653,7 +2082,8 @@ export function agentTally(payload) {
         return row.state === 'done'
       }) + laneCount(['done']),
     subagentsRunning: countOf(subagents, isRunningRow),
-    hidden: hiddenRows - hiddenInGraph
+    hidden: hiddenRows - hiddenInGraph,
+    inGraph
   }
 }
 
@@ -1980,14 +2410,20 @@ export function delegationView(payload) {
   if (!lanes.length) return null
   const quiet = redesignedShell()
   const settled = dagRunSummary(graph)
-  const tally = LANE_STATE_ORDER.filter(function (state) {
+  // A held DAG step may be grouped under interrupted by the transport.
+  // Match the step's explicit status in Portal while retaining the underlying
+  // state for the lifecycle, Classic glyphs and non-DAG delegations.
+  const precise = quiet && graph.dag_run
+  const order = precise ? LANE_STATE_ORDER.concat(STEP_STATUSES) : LANE_STATE_ORDER
+  const tally = order.filter(function (state) {
     return state !== 'done'
   })
     .map(function (state) {
       return [
         state,
         countOf(lanes, function (node) {
-          return node.state === state
+          const status = precise && STEP_STATUSES.includes(node.status) ? node.status : node.state
+          return status === state
         })
       ]
     })
@@ -1995,7 +2431,7 @@ export function delegationView(payload) {
       return entry[1]
     })
     .map(function (entry) {
-      return quiet ? t('dagStateCount', { count: entry[1], state: stateWord(entry[0]) }) : `${LANE_GLYPHS[entry[0]]} ${entry[1]}`
+      return quiet ? t('dagStateCount', { count: entry[1], state: reviewState(entry[0]) }) : `${LANE_GLYPHS[entry[0]]} ${entry[1]}`
     })
   const unchecked = countOf(lanes, function (node) {
     return node.handoff_checked === false
@@ -2894,6 +3330,11 @@ function wholeCount(value) {
   return Number.isInteger(value) && reaches(value, 0) ? value : 0
 }
 
+// Truncating or filtering a stored id can produce another chat's id.
+function storedSession(value) {
+  return typeof value === 'string' && value === sanitizeText(value) ? value : ''
+}
+
 // One run as its row and the page's head read it.
 export function runEntry(raw) {
   const counts = raw.counts && typeof raw.counts === 'object' ? raw.counts : {}
@@ -2910,7 +3351,7 @@ export function runEntry(raw) {
     glyph: laneMark(lane).glyph,
     tone: segmentTone(`status:${lane}`),
     word: stateWord(state) || '?',
-    session: safeText(raw.session),
+    session: storedSession(raw.session),
     counts: {
       total: wholeCount(counts.total),
       done: wholeCount(counts.done),
@@ -2952,33 +3393,17 @@ export function runsBusy(payload) {
   })
 }
 
-// The run the page shows: the one asked for by session key and run id; else that chat's run of that id, or the first
-// of that chat's runs (a live one where it has any); else the first listed.
+// Only a fresh visit chooses the first run. A stale link must not silently select a different run or chat.
 export function pickedRun(model, want) {
   const all = model.live.concat(model.earlier)
   const asked = want || {}
-  const first = function (test) {
-    return all.find(test) || null
-  }
-  return (
-    (asked.key
-      ? first(function (entry) {
-          return entry.key === asked.key && entry.run === asked.run
-        })
-      : null) ||
-    (asked.session && asked.run
-      ? first(function (entry) {
-          return entry.session === asked.session && entry.run === asked.run
-        })
-      : null) ||
-    (asked.session
-      ? first(function (entry) {
-          return entry.session === asked.session
-        })
-      : null) ||
-    all[0] ||
-    null
-  )
+  if (!asked.key && !asked.session && !asked.run) return all[0] || null
+  if (!asked.key && !asked.session) return null
+  return all.find(function (entry) {
+    if (asked.key && (entry.key !== asked.key || !asked.run)) return false
+    if (asked.session && entry.session !== asked.session) return false
+    return !asked.run || entry.run === asked.run
+  }) || null
 }
 
 // The newest live run of one chat, for its row's chip; null where the chat has none.
@@ -3139,13 +3564,14 @@ export function runNodeView(record) {
     provider: safeText(record.provider),
     route: safeText(record.route),
     routeWhy: safeText(record.route_why),
-    childSession: safeText(record.child_session),
+    childSession: storedSession(record.child_session),
     attempts: rows(record.attempts).map(function (attempt, index) {
       return {
         n: Number.isInteger(attempt.n) && exceeds(attempt.n, 0) ? attempt.n : index + 1,
         state: safeText(attempt.state) || 'open',
         started: stamp(attempt.started),
         ended: stamp(attempt.ended),
+        workspace: sanitizeText(attempt.workspace).slice(0, 1024),
         summary: sanitizeText(attempt.summary).slice(0, SUMMARY_CHARS),
         parked: parkView(attempt.parked)
       }
@@ -3476,6 +3902,7 @@ export const PANE_CSS = `
 .omh-agent-figure{white-space:nowrap;text-align:right}
 .omh-agent[data-native] .omh-agent-sub{grid-template-columns:minmax(0,1fr) auto auto}
 .omh-agent[data-native] .omh-agent-route{white-space:normal;overflow-wrap:anywhere}
+.omh-agent-chat{grid-column:2/-1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;color:var(--omh-text-readable)}
 .omh-pane-dv-outside{margin-top:8px}
 .omh-pane-tip.tooltip-bubble{max-width:min(18rem,calc(100vw - 1.5rem));padding:8px 10px;border:1px solid var(--omh-edge);border-radius:8px;background:var(--ui-bg-elevated,var(--background));color:var(--ui-text-primary);font-size:11px;font-weight:400;line-height:1.45;box-shadow:0 8px 24px color-mix(in srgb,var(--background) 70%,transparent)}
 .omh-pane-tip.tooltip-bubble [data-slot=tooltip-arrow]{fill:var(--ui-bg-elevated,var(--background))}
@@ -3567,7 +3994,7 @@ export const PANE_CSS = `
 .omh-pane-dv-card[data-state=running],.omh-pane-dv-card[data-state=dispatched]{position:relative;border:1.5px solid transparent}
 .omh-pane-dv-card[data-state=running]::before,.omh-pane-dv-card[data-state=dispatched]::before{content:'';position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:linear-gradient(90deg,color-mix(in srgb,var(--dv-c) 15%,var(--ui-bg-card)),var(--dv-c),color-mix(in srgb,var(--dv-c) 15%,var(--ui-bg-card)));background-size:300% 100%;animation:omh-dv-flow 2.4s ease-in-out infinite alternate;-webkit-mask:linear-gradient(rgb(0,0,0),rgb(0,0,0)) content-box,linear-gradient(rgb(0,0,0),rgb(0,0,0));-webkit-mask-composite:xor;mask:linear-gradient(rgb(0,0,0),rgb(0,0,0)) content-box,linear-gradient(rgb(0,0,0),rgb(0,0,0));mask-composite:exclude;pointer-events:none}
 @keyframes omh-dv-flow{from{background-position:0% 0}to{background-position:100% 0}}
-@media (prefers-reduced-motion:reduce){.omh-pane-dv-card[data-state=running]::before,.omh-pane-dv-card[data-state=dispatched]::before{animation:none;background-position:50% 0}}
+@media (prefers-reduced-motion:reduce){.omh-pane-dv-card[data-state=running]::before,.omh-pane-dv-card[data-state=dispatched]::before{animation:none;background-position:50% 0}.omh-pane .omh-agent{transition:none}}
 .omh-pane-dv-card[data-tone=accent]{--dv-c:var(--omh-run)}\n.omh-pane-dv-card[data-tone=ok]{--dv-c:var(--omh-ok)}
 .omh-pane-dv-card[data-tone=warn]{--dv-c:var(--omh-warn)}
 .omh-pane-dv-card[data-tone=error]{--dv-c:var(--omh-bad)}
@@ -3704,63 +4131,147 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 /* The DAG page: the pane's root with a page's layout. A list column of rows, then the picked run; the node detail sits
    beside the graph where the run's column is wide and under it where it is not. Its sizes are roles too. */
 .omh-pane-page{--omh-pg-pad:16px;--omh-pg-top:12px;--omh-pg-list:280px;--omh-pg-title-font:inherit;--omh-pg-title-size:15px;--omh-pg-title-weight:600}
-.omh-pane-page-head{flex:none;display:flex;align-items:baseline;gap:12px;min-width:0;padding:var(--omh-pg-top) var(--omh-pg-pad) 10px}
+.omh-pane-layout{display:grid;grid-template-areas:'head main' 'list main';grid-template-columns:var(--omh-pg-list) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);min-height:0;flex:1}
+.omh-pane-page-head{grid-area:head;display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 12px;min-width:0;padding:24px 18px 15px;border-right:1px solid var(--omh-edge)}
 .omh-pane-page-title{margin:0;font-family:var(--omh-pg-title-font);font-size:var(--omh-pg-title-size);font-weight:var(--omh-pg-title-weight);line-height:1.2;color:var(--ui-text-primary)}
-.omh-pane-page-sub{font-size:11px;color:var(--omh-text-readable);white-space:nowrap}
-.omh-pane-page-body{flex:1;min-height:0;display:grid;grid-template-columns:var(--omh-pg-list) minmax(0,1fr);border-top:1px solid var(--omh-edge)}
-.omh-pane-page-list{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px 16px;border-right:1px solid var(--omh-edge)}
-.omh-pane-page-main{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;container-type:inline-size;padding:14px var(--omh-pg-pad) 0}
+.omh-pane-page-sub{margin-left:auto;font-size:11px;color:var(--omh-text-readable);white-space:nowrap}
+.omh-pane-page-machines{order:3;display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;max-width:100%;margin-top:8px}
+.omh-pane-machine-label{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1 0 100%;font-size:12px;color:var(--omh-text-readable);min-width:0;max-width:100%}
+.omh-pane-machine-label select{flex:1;max-width:100%;min-width:0;font:inherit;color:var(--ui-text-primary);background:var(--ui-bg-card);border:1px solid var(--omh-edge);border-radius:var(--omh-r-ctl);padding:6px 8px;text-overflow:ellipsis}
+.omh-pane-machine-label select:focus-visible{outline:2px solid var(--ui-accent);outline-offset:2px}
+.omh-pane-page-machines .omh-pane-page-act{margin:0;padding:3px 0;font-size:12px;color:var(--omh-text-readable);border:0}
+.omh-pane-page-body{display:contents}
+.omh-pane-page-list{grid-area:list;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 10px 24px;border-right:1px solid var(--omh-edge)}
+.omh-pane-page-main{grid-area:main;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;container-type:inline-size;padding:var(--omh-pg-top) max(var(--omh-pg-pad),calc((100% - 65rem)/2)) 2rem}
 .omh-pane-page-cap{display:flex;align-items:baseline;gap:8px;margin:12px 0 4px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--omh-label)}
 .omh-pane-page-cap-n{margin-left:auto;font-weight:400;letter-spacing:0;text-transform:none;color:var(--omh-text-readable)}
 .omh-pane-page-list .omh-pane-page-cap{padding:0 6px}
-.omh-pane-page-run{width:100%;margin:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.omh-pane-page-run{width:100%;margin:0 0 3px;padding:10px 9px;gap:5px 6px;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
 .omh-pane-page-run[aria-current=true]{background:var(--omh-row-active)}
 .omh-pane-page-run:focus-visible{outline:2px solid var(--omh-pick);outline-offset:-2px}
 .omh-pane-page-line{margin:0;padding:6px;font-size:11.5px;color:var(--omh-text-readable);overflow-wrap:anywhere}
-.omh-pane-page-runhead{display:flex;flex-direction:column;gap:6px;min-width:0}
-.omh-pane-page-runline{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;min-width:0}
-.omh-pane-page-name{min-width:0;margin:0;font-size:16px;font-weight:600;line-height:1.3;color:var(--ui-text-primary);overflow-wrap:anywhere}
+.omh-pane-page-runhead{display:flex;flex-direction:column;gap:8px;min-width:0}
+.omh-pane-page-runline{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
+.omh-pane-page-name{min-width:0;margin:0;font-size:20px;font-weight:600;line-height:1.2;color:var(--ui-text-primary);overflow-wrap:anywhere}
 .omh-pane-page-state{font-family:${MONO};font-size:11px;font-weight:600;white-space:nowrap;color:var(--omh-text-readable)}
-.omh-pane-page-meta{display:flex;flex-wrap:wrap;gap:2px 12px;font-family:${MONO};font-size:11px;color:var(--omh-text-readable)}
+.omh-pane-page-meta{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--omh-text-readable)}
 .omh-pane-page-goal{margin:0;max-width:76ch;color:var(--ui-text-secondary);overflow-wrap:anywhere}
 .omh-pane-page-sec{min-width:0;margin-top:14px}
 .omh-pane-page-sec .omh-pane-page-cap{margin-top:0}
-.omh-pane-page-verdict{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:11.5px;color:var(--omh-text-readable)}
+.omh-pane-page-verdict{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;font-size:12px;color:var(--omh-text-readable);overflow-wrap:anywhere}
 .omh-pane-page-verdict .omh-pane-page-cap{margin:0}
 .omh-pane-page-verdict-w{font-family:${MONO};font-weight:600}
-.omh-pane-page-crit{display:grid;grid-template-columns:14px auto minmax(0,1fr) auto;gap:0 8px;align-items:baseline;padding:4px 0;border-top:1px solid var(--omh-edge);font-size:11.5px}
-.omh-pane-page-crit-id{font-family:${MONO};font-size:11px;color:var(--omh-text-readable)}
+.omh-pane-page-crit{display:grid;grid-template-columns:14px minmax(0,max-content) minmax(0,1fr) auto;gap:0 8px;align-items:baseline;padding:8px 0;border-top:1px solid var(--omh-edge);font-size:13px}
+.omh-pane-page-crit-id{font-family:var(--omh-mono);font-size:11px;color:var(--omh-text-readable);overflow-wrap:anywhere;max-width:14ch}
 .omh-pane-page-crit-text{min-width:0;color:var(--ui-text-secondary);overflow-wrap:anywhere}
 .omh-pane-page-crit-w{font-family:${MONO};font-size:10.5px;color:var(--omh-text-readable);white-space:nowrap}
-.omh-pane-page-work{display:grid;grid-template-columns:minmax(0,1fr);gap:16px 24px;align-items:start;margin-top:14px;padding-top:10px;border-top:1px solid var(--omh-edge)}
+.omh-pane-page-work{display:grid;grid-template-columns:minmax(0,1fr);gap:16px 24px;align-items:start;margin-top:16px;padding-top:16px;border-top:1px solid var(--omh-edge)}
 .omh-pane-page-graph{min-width:0;padding-bottom:32px}
 /* A picked node's detail stays in view while its graph scrolls: a sheet at the foot of the run's column, and a
    column of its own beside the graph where there is room for both. */
 .omh-pane-page-node{position:sticky;bottom:0;z-index:3;box-sizing:border-box;min-width:0;max-height:min(46vh,420px);margin:0 calc(-1*var(--omh-pg-pad));padding:10px var(--omh-pg-pad) 16px;overflow-y:auto;overscroll-behavior:contain;border-top:1px solid var(--omh-edge);background:var(--background)}
-@container (min-width:880px){.omh-pane-page-work[data-node=true]{grid-template-columns:minmax(0,1fr) minmax(300px,380px)}.omh-pane-page-work[data-node=true] .omh-pane-page-node{top:0;bottom:auto;z-index:auto;max-height:none;margin:0;padding:0 0 0 20px;overflow:visible;border-top:0;border-left:1px solid var(--omh-edge);background:none}}
+@container (min-width:660px){.omh-pane-page-work[data-node=true]{grid-template-columns:minmax(0,1fr) clamp(252px,33%,360px)}.omh-pane-page-work[data-node=true] .omh-pane-page-node{top:0;bottom:auto;z-index:auto;max-height:calc(100vh - 190px);margin:0;padding:0 4px 12px 20px;overflow-y:auto;border-top:0;border-left:1px solid var(--omh-edge);background:none}}
 /* The run route carries no usage for a node, so a card on the page has no bar to fill. */
 .omh-pane-page-graph .omh-pane-dv-stack{display:none}
 .omh-pane-page-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:10px}
-.omh-pane-page-att{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:1px 8px;align-items:baseline;padding:5px 0;border-top:1px solid var(--omh-edge);font-size:11px}
+.omh-pane-page-att{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:5px 8px;align-items:baseline;padding:10px 0;border-top:1px solid var(--omh-edge);font-size:12px}
 .omh-pane-page-att-n{font-family:${MONO};color:var(--omh-text-readable)}
 .omh-pane-page-att-state{font-family:${MONO};font-weight:600;color:var(--omh-text-readable)}
-.omh-pane-page-att-when{font-family:${MONO};text-align:right;color:var(--omh-text-readable);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.omh-pane-page-att-text{grid-column:1/-1;color:var(--ui-text-secondary);overflow-wrap:anywhere}
+.omh-pane-page-att-when{font-family:var(--omh-mono);text-align:right;color:var(--omh-text-readable);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.omh-pane-page-att-text{grid-column:1/-1;color:var(--ui-text-secondary);overflow-wrap:anywhere;font-size:13px;line-height:1.55}
 .omh-pane-page-handoff{box-sizing:border-box;max-height:320px;margin:0;padding:8px 10px;overflow:auto;border:1px solid var(--omh-box-edge);border-radius:var(--omh-r-card);background:var(--omh-box-fill);font-family:${MONO};font-size:11px;line-height:1.5;color:var(--ui-text-secondary);white-space:pre-wrap;overflow-wrap:anywhere}
 .omh-pane-page-note{margin:4px 0 0;font-size:11px;color:var(--omh-text-readable)}
 .omh-pane-page-link{display:block;max-width:100%;margin:0;padding:3px 0;border:0;background:none;font-family:${MONO};font-size:11px;text-align:left;color:var(--omh-run);cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 button.omh-pane-page-link:hover{text-decoration:underline}
 .omh-pane-page-link-off{color:var(--omh-text-readable);cursor:text;white-space:normal;overflow-wrap:anywhere}
-.omh-pane-page-act{margin:14px 0 0;padding:3px 10px;font:inherit;font-size:11.5px;color:var(--ui-text-primary);background:none;border:1px solid var(--omh-edge);border-radius:var(--omh-r-ctl);cursor:pointer}
+.omh-pane-page-act{margin:14px 0 0;padding:7px 12px;font:inherit;font-size:13px;font-weight:500;color:var(--ui-text-primary);background:none;border:1px solid var(--omh-edge);border-radius:var(--omh-r-ctl);cursor:pointer}
 .omh-pane-page-act:hover{background:var(--omh-row-hover)}
 .omh-pane-dag-open{flex:none;margin:0;padding:1px 5px;font:inherit;font-size:11px;line-height:1.3;color:var(--omh-text-readable);background:none;border:1px solid var(--omh-edge);border-radius:var(--omh-r-ctl);cursor:pointer}
 .omh-pane-dag-open:hover,.omh-pane-dag-open:focus-visible{color:var(--ui-text-primary);background:var(--omh-row-hover);outline:none}
-@container (max-width:720px){.omh-pane-page-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(96px,34%) minmax(0,1fr)}.omh-pane-page-list{border-right:0;border-bottom:1px solid var(--omh-edge)}}
+@container (max-width:940px){
+.omh-pane-layout{grid-template-areas:'head' 'list' 'main';grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,auto) minmax(0,1fr)}
+.omh-pane-page-head{padding:12px var(--omh-pg-pad);border-right:0;align-items:center}
+.omh-pane-page-machines{order:0;flex:1;margin:0;flex-wrap:wrap}
+.omh-pane-machine-label{flex:1 1 160px}
+.omh-pane-page-list{max-height:142px;border-right:0;border-bottom:1px solid var(--omh-edge);display:flex;align-items:center;overflow:auto;gap:4px;padding:6px var(--omh-pg-pad) 10px}
+.omh-pane-page-list .omh-pane-page-cap{flex:none;gap:6px;margin:0}
+.omh-pane-page-list .omh-pane-page-run{flex:0 0 210px;margin:0}
+.omh-pane-page-list .omh-pane-page-line{flex:none;max-width:85%}
+.omh-pane-page-main{padding-top:18px}
+}
+@container (max-width:540px){
+.omh-pane-page-head{padding:10px 14px;gap:6px}
+.omh-pane-page-machines{order:3;flex:1 0 100%}
+.omh-pane-page-crit{grid-template-columns:14px minmax(0,1fr) auto}
+.omh-pane-page-crit-id{grid-column:2;max-width:none}
+.omh-pane-page-crit-text{grid-column:2}
+.omh-pane-page-crit-w{grid-column:3;grid-row:1}
+.omh-pane-page-node{max-height:38vh}
+}
 /* A chat row's chip: OMH's item in the app's own chrome, as the status bar's is, so it takes that root's roles and
    resets what a row does not want of a bar item. */
 .omh-bar-run{height:auto;gap:0;padding:0 5px;border-radius:var(--omh-r-pill);font-family:${MONO};font-size:10px;line-height:15px;color:var(--omh-run);background:color-mix(in srgb,var(--omh-run) 14%,transparent);cursor:pointer}
 .omh-bar-run-bad{margin-right:5px;color:var(--omh-bad)}
 .omh-bar-run:hover{color:var(--omh-run);background:color-mix(in srgb,var(--omh-run) 24%,transparent)}
+.omh-pane-page-run .omh-agent-title{font-size:13px;font-weight:500;line-height:1.4}
+.omh-pane-page-run .omh-agent-id{font-size:11px;color:var(--omh-text-readable)}
+.omh-pane-page-run .omh-agent-sub{grid-template-columns:minmax(0,1fr) auto auto;gap:6px}
+.omh-pane-page-run[aria-current=true] .omh-agent-title{font-weight:650}
+.omh-pane-page-meta span:first-child{font-weight:600;color:var(--ui-text-primary)}
+.omh-pane-page-runhead .omh-pane-original{flex:none;margin:0 0 0 auto}
+.omh-pane-progress{height:3px;overflow:hidden;display:flex;gap:0;margin-top:7px;border-radius:2px;background:var(--omh-edge)}
+.omh-pane-progress i{display:block;background:var(--omh-run)}
+.omh-pane-progress [data-part=done]{background:var(--omh-ok)}
+.omh-pane-progress [data-part=failed]{background:var(--omh-bad)}
+.omh-pane-progress [data-part=parked]{background:var(--omh-warn)}
+.omh-pane-review,.omh-pane-brief,.omh-pane-inspect{display:flex;align-items:baseline;gap:8px;min-width:0;max-width:100%;margin:0;padding:0;border:0;text-align:left;background:none;color:var(--ui-text-primary);font:inherit;line-height:1.5;overflow-wrap:anywhere}
+.omh-pane-review{align-self:flex-start;font-weight:500;font-size:14px}
+.omh-pane-review[data-tone=error]{color:var(--omh-bad)}
+.omh-pane-inspect{padding:4px 0;color:var(--omh-run)}
+.omh-pane-brief{margin:3px 12px 6px;line-height:1.45}
+.omh-pane-jump{color:var(--omh-run);flex:none}
+.omh-pane :is(button.omh-pane-review,button.omh-pane-brief,.omh-pane-inspect,.omh-pane-change){cursor:pointer}
+.omh-pane :is(button.omh-pane-review,button.omh-pane-brief,.omh-pane-inspect,.omh-pane-change):hover{text-decoration:underline;text-underline-offset:3px}
+.omh-pane-changes{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 12px;margin-top:12px;font-size:13px}
+.omh-pane-changes-since,.omh-pane-changes-more,.omh-pane-summary-meta,.omh-pane-observed{font-size:12px;color:var(--omh-text-readable);font-variant-numeric:tabular-nums}
+.omh-pane-change{border:0;background:none;padding:0;font:inherit;color:var(--omh-run);overflow-wrap:anywhere}
+.omh-pane-observed{display:block;margin-top:8px}
+.omh-pane-stale{margin:0;color:var(--omh-bad)}
+.omh-pane-criteria,.omh-pane-routing{margin-top:12px;min-width:0}
+.omh-pane :is(.omh-pane-criteria,.omh-pane-routing) summary{font-size:13px;cursor:pointer;line-height:1.6;font-weight:550;color:var(--ui-text-secondary)}
+.omh-pane :is(.omh-pane-criteria,.omh-pane-routing) summary:hover{color:var(--ui-text-primary)}
+.omh-pane-summary-meta{margin-left:10px;font-weight:400}
+.omh-pane-criteria summary{padding:4px 0}
+.omh-pane-page-node .omh-pane-dv-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}
+.omh-pane-page-node .omh-pane-dv-name{grid-column:1/-1;grid-row:2;font-size:17px;font-weight:600;line-height:1.35}
+.omh-pane-page-node .omh-pane-dv-x{grid-column:2;grid-row:1;padding:4px 8px;font-size:12px}
+.omh-pane-page-node .omh-pane-page-note{font-size:12px;line-height:1.5}
+.omh-pane-relations{margin-top:12px}
+.omh-pane-relations .omh-pane-dv-link{min-width:0;max-width:100%;height:auto;min-height:26px;font-size:12px;line-height:1.4;text-align:left;padding:4px 7px}
+@media (pointer:coarse),(max-width:640px){.omh-pane-relations .omh-pane-dv-link{min-height:32px}}
+.omh-pane-relations .omh-pane-dv-chip-t{white-space:normal;overflow-wrap:anywhere}
+.omh-pane-viewbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.omh-pane-viewbar .omh-pane-dv-modes{margin:0;flex-wrap:wrap;max-width:100%}
+.omh-pane-views{display:flex;align-items:stretch;gap:14px}
+.omh-pane-views button{margin:0;padding:5px 1px;font:inherit;font-weight:500;font-size:12px;border:0;border-bottom:2px solid transparent;color:var(--omh-text-readable);background:none;cursor:pointer}
+.omh-pane-views button:hover,.omh-pane-views button[aria-pressed=true]{color:var(--ui-text-primary)}
+.omh-pane-views button[aria-pressed=true]{border-color:var(--omh-run)}
+.omh-pane-step-list{display:grid;gap:2px}
+.omh-pane-step{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:8px;padding:8px 6px;text-align:left;border-radius:var(--omh-r-row);border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+.omh-pane-step:hover{background:var(--omh-row-hover)}
+.omh-pane-step[aria-pressed=true]{background:var(--omh-row-active)}
+.omh-pane-step-name{min-width:0;overflow-wrap:anywhere;font-weight:500}
+.omh-pane-step-word{font-size:12px}
+.omh-pane :is(.omh-pane-views button,.omh-pane-step,.omh-pane-review,.omh-pane-brief,.omh-pane-inspect,.omh-pane-change,.omh-pane-criteria summary,.omh-pane-routing summary):focus-visible{outline:2px solid var(--omh-run);outline-offset:1px}
+.omh-pane-page-graph .omh-pane-dv-graph-body{border:0;padding:6px 0;margin:0}
+.omh-pane-page-graph .omh-pane-dv-card{min-width:min(9rem,100%);max-width:15rem;padding:11px 13px;gap:5px}
+.omh-pane-page-graph .omh-pane-dv-title{font-size:14px;font-weight:550}
+.omh-pane-page-graph .omh-pane-dv-line{font-size:12px}
+.omh-pane-page-graph .omh-pane-dv-picked{outline:2px solid var(--omh-run);outline-offset:1px}
+.omh-pane-page-graph .omh-pane-dv-card:focus-visible{outline:2px solid var(--omh-run);outline-offset:3px}
+.omh-pane-page-graph .omh-pane-dv-modes .omh-pane-seg-b{padding:5px 9px;font-size:12px}
+.omh-pane-page-graph .omh-pane-views button{font-size:14px;min-height:32px}
+@media (pointer:coarse){.omh-pane :is(.omh-pane-views button,.omh-pane-brief,.omh-pane-inspect,.omh-pane-change,.omh-pane-step,.omh-pane-page-act){min-height:40px}}
 /* Tone classes last: a tone on a cell wins over the cell's own resting colour. */
 .omh-pane-accent{color:var(--omh-run)}\n.omh-pane-ok{color:var(--omh-ok)}
 .omh-pane-warn{color:var(--omh-warn)}
@@ -3846,6 +4357,60 @@ button.omh-pane-page-link:hover{text-decoration:underline}
 :root[data-shell='portal'] .omh-pane-page-handoff{padding:0 0 0 12px;border:0;border-left:1px solid var(--omh-edge);border-radius:0;background:none}
 :root[data-shell='portal'] :is(.omh-bar-run,.omh-bar-run:hover){padding:0;border-radius:0;font-family:inherit;font-size:11px;font-variant-numeric:tabular-nums;color:var(--portal-text-tertiary);background:none}
 :root[data-shell='portal'] .omh-bar-run:hover{color:var(--portal-text-primary)}
+:root[data-shell='portal'] .omh-pane-layout{--omh-pg-list:clamp(240px,23cqi,320px);font-size:var(--portal-type-body-size);line-height:1.5}
+:root[data-shell='portal'] :is(.omh-pane-page-head,.omh-pane-page-list){background:var(--portal-page-sidebar-background)}
+:root[data-shell='portal'] .omh-pane-page-name{font-family:var(--portal-font-display);font-weight:var(--portal-weight-light);font-size:clamp(1.75rem,4.8cqi,var(--portal-type-display-xl-size));letter-spacing:var(--portal-tracking-display)}
+:root[data-shell='portal'] .omh-pane-original{background:var(--portal-surface-brand);color:var(--portal-text-on-brand);border-color:transparent;font-weight:500;padding:8px 14px}
+:root[data-shell='portal'] .omh-pane-original:hover{background:var(--portal-surface-brand-hover)}
+:root[data-shell='portal'] .omh-pane-progress [data-part=done]{background:var(--portal-status-online)}
+:root[data-shell='portal'] .omh-pane-progress [data-part=parked]{background:var(--portal-status-pending)}
+:root[data-shell='portal'] .omh-pane-page-run .omh-agent-title{font-size:var(--portal-type-body-size)}
+:root[data-shell='portal'] .omh-pane-page-run .omh-agent-glyph{font-size:var(--portal-type-caption-size)}
+:root[data-shell='portal'] .omh-pane-page-run[data-state=done] .omh-agent-glyph{color:var(--portal-status-online)}
+:root[data-shell='portal'] .omh-pane-page-list .omh-pane-page-cap{margin:14px 2px 7px;font-size:var(--portal-type-caption-size)}
+:root[data-shell='portal'] .omh-pane-page-state{font-size:var(--portal-type-caption-size)}
+:root[data-shell='portal'] .omh-pane-layout .omh-pane-dv-edge[data-hot=true]{--dv-e:var(--portal-text-brand);stroke-width:2}
+:root[data-shell='portal'] .omh-pane-layout .omh-pane-dv-tip[data-hot=true]{--dv-e:var(--portal-text-brand)}
+:root[data-shell='portal'] .omh-pane-layout .omh-pane-dv-card[data-state=failed]{--dv-c:var(--portal-status-error-ink)}
+:root[data-shell='portal'] .omh-pane-layout .omh-pane-dv-card[data-state=done] .omh-pane-dv-title{color:var(--portal-text-primary)}
+:root[data-shell='portal'] .omh-pane-relations .omh-pane-dv-sec-l{font-family:inherit;font-size:12px;letter-spacing:0;text-transform:none}
+:root[data-shell='portal'] .omh-pane-page-node .omh-pane-page-handoff{font-size:var(--portal-type-caption-size);padding:4px 0 4px 12px}
+:root[data-shell='portal'] .omh-pane-body{font-size:13px}
+:root[data-shell='portal'] .omh-pane-body .omh-pane-sec{padding:6px 0 12px}
+:root[data-shell='portal'] .omh-pane-body .omh-pane-section{min-height:30px}
+:root[data-shell='portal'] .omh-pane-section .omh-pane-section-label{font-size:13px;font-weight:600;color:var(--portal-text-primary)}
+:root[data-shell='portal'] .omh-pane-body .omh-pane-section-count{font-size:12px}
+:root[data-shell='portal'] .omh-pane-body .omh-pane-dv-card{padding:9px 8px}
+:root[data-shell='portal'] .omh-pane-body .omh-pane-dv-title{font-size:12px;font-weight:550}
+:root[data-shell='portal'] .omh-pane-body .omh-pane-dv-line{font-size:11.5px}
+:root[data-shell='portal'] .omh-pane-body .omh-agent-title{font-size:13px}
+:root[data-shell='portal'] .omh-pane-body .omh-pane-brief{font-weight:550;font-size:13px}
+:root[data-shell='portal'] .omh-pane-sign{position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--portal-text-tertiary)}
+:root[data-shell='portal'] .omh-pane-dv-card[data-state=done] .omh-pane-sign{color:var(--portal-status-online)}
+:root[data-shell='portal'] .omh-pane-dv-card[data-state=failed] .omh-pane-sign{color:var(--portal-status-error-ink)}
+:root[data-shell='portal'] .omh-pane-dv-card[data-state=running] .omh-pane-sign{color:var(--portal-text-brand)}
+:root[data-shell='portal'] .omh-pane-dv-card[data-state=waiting] .omh-pane-sign{color:var(--portal-status-attention)}
+:root[data-shell='portal'] .omh-pane .omh-pane-dv-card[data-lane]{padding-left:38px}
+:root[data-shell='portal'] .omh-pane-dv-card[data-lane] .omh-pane-dv-line{white-space:normal;overflow-wrap:anywhere}
+:root[data-shell='portal'] .omh-pane-page-graph .omh-pane-dv-card[data-lane]{gap:3px;padding-top:10px;padding-bottom:10px}
+:root[data-shell='portal'] .omh-pane-page-run[data-state=needs_repair] .omh-agent-glyph{color:var(--portal-status-error-ink)}
+:root[data-shell='portal'] .omh-pane-page-state.omh-pane-warn{color:var(--portal-status-attention)}
+:root[data-shell='portal'] .omh-pane-page-machines:has(select:disabled) .omh-pane-machine-label select{opacity:1;background:none;border:0;padding:0 0 0 4px;appearance:none}
+:root[data-shell='portal'] .omh-pane-page-machines:has(select:disabled) .omh-pane-page-act{margin-top:2px}
+:root[data-shell='portal'] .omh-pane-page-graph .omh-pane-dv-layer-tag{font-size:11px}
+:root[data-shell='portal'] .omh-pane-page-graph .omh-pane-dv-row{margin-bottom:36px}
+:root[data-shell='portal'] .omh-pane-page-graph .omh-pane-dv-row:last-child{margin-bottom:0}
+:root[data-shell='portal'] .omh-pane-page-graph .omh-pane-dv-edge[data-dim=true]{opacity:.65}
+.omh-pane-handoff-fold summary{cursor:pointer;color:var(--ui-text-secondary)}
+.omh-pane-handoff-fold summary .omh-pane-page-cap{display:inline-block;font-size:13px;font-weight:550;color:inherit}
+.omh-pane-handoff-fold[open] summary{margin-bottom:8px}
+.omh-pane-page-verdict .omh-pane-mono{overflow-wrap:anywhere}
+.omh-pane-layout .omh-pane-page-node .omh-pane-dv-chip{font-family:inherit}
+@container (max-width:360px){
+:root[data-shell='portal'] .omh-pane-body .omh-pane-dv-card[data-lane]{padding-left:8px}
+:root[data-shell='portal'] .omh-pane-body .omh-pane-sign{display:none}
+:root[data-shell='portal'] .omh-pane-body .omh-pane-dv-canvas{padding-right:16px}
+}
 `
 
 // Appends the pane's stylesheet once and returns its remover. A host with no
@@ -3979,9 +4544,17 @@ function useDagOpen() {
   return dagOpenStore
 }
 
+export function hudPickedRun(pick, sessionId, scopeKey) {
+  return pick.run && pick.session === (sessionId || '') && JSON.stringify(pick.scope || []) === JSON.stringify(scopeKey) ? pick.run : ''
+}
+
 function useHud() {
   const gateway = useValue(host.state.gateway)
   const sessionId = useValue(host.state.focusedStoredSessionId)
+  useValue(host.state.focusedSessionOwner || host.state.gateway)
+  const scope = focusedHudScope()
+  const unresolvedOwner = hudOwnerPending()
+  const scopeKey = unresolvedOwner ? ['owner-pending'] : scope ? [scope.connectionId, scope.profile] : []
   // `busy` is the focused chat's turn flag, absent on an older host. A hook
   // cannot be skipped, so there the read lands on the gateway atom and its
   // value is ignored.
@@ -3989,24 +4562,24 @@ function useHud() {
   const busy = host.state.busy ? busyRead === true : false
   // The dag run the person switched to, kept for the session they switched it in; none follows the newest run.
   const [pick, setPick] = useState({ session: '', run: '' })
-  const dagRun = pick.run && pick.session === (sessionId || '') ? pick.run : ''
+  const dagRun = hudPickedRun(pick, sessionId, scopeKey)
   // The layers the DAG section holds open, for the session and run it drew them for; a new set is asked for at once.
   const opened = useDagOpen()
-  const openKey = `${sessionId || ''}|${dagRun}`
+  const openKey = `${scope ? `${JSON.stringify(scopeKey)}:` : ''}${sessionId || ''}|${dagRun}`
   const dagOpen = opened.key === openKey ? opened.layers : ''
   const query = useQuery({
-    queryKey: [PLUGIN_ID, 'hud', sessionId || '', dagRun, dagOpen],
+    queryKey: [PLUGIN_ID, 'hud', sessionId || '', dagRun, dagOpen].concat(scopeKey),
     queryFn: function () {
-      return fetchHud(sessionId, dagRun, dagOpen)
+      return fetchHud(sessionId, dagRun, dagOpen, scope)
     },
     refetchInterval: pollInterval(busy),
-    enabled: gateway === 'open',
+    enabled: gateway === 'open' && !unresolvedOwner,
     // The last answer stays on screen while a refetch is in flight and across
     // a switch of dag run, so the pane never blanks between polls. Across a
     // switch of session it does not: another chat's plan, catches and DAG are
     // not this one's, so the sections read as pending until this chat's lands.
     placeholderData: function (previous, before) {
-      return before && before.queryKey[2] === (sessionId || '') ? previous : undefined
+      return before && before.queryKey[2] === (sessionId || '') && JSON.stringify(before.queryKey.slice(5)) === JSON.stringify(scopeKey) ? previous : undefined
     }
   })
   return {
@@ -4014,13 +4587,13 @@ function useHud() {
     sessionId,
     dagRun,
     pickDagRun: function (run) {
-      setPick({ session: sessionId || '', run })
+      setPick({ session: sessionId || '', run, scope: scopeKey })
     },
     openDagLayers: function (layers) {
       setDagOpen(layers ? openKey : '', layers)
     },
-    data: query.data,
-    error: query.error,
+    data: unresolvedOwner ? undefined : query.data,
+    error: unresolvedOwner ? new Error(t('machineOwnerPending')) : query.error,
     receivedAt: Number.isFinite(query.dataUpdatedAt) ? query.dataUpdatedAt : 0
   }
 }
@@ -4177,7 +4750,7 @@ function EmptyLine({ title, description, tone }) {
 // is `pending` while this chat's poll has not landed, `unavailable` where the
 // reader cannot answer; both draw the same line in every section, in place of
 // a body built from data the pane cannot vouch for.
-function Section({ id, label, title, count, countClass, control, state, empty, summary, children }) {
+function Section({ id, label, title, count, countClass, control, state, empty, summary, lead, children }) {
   const [open, setOpen] = useFold(id)
   let body = null
   if (open) {
@@ -4201,6 +4774,7 @@ function Section({ id, label, title, count, countClass, control, state, empty, s
       },
       `${id}-head`
     ),
+    state ? null : lead,
     body
   ])
 }
@@ -4519,7 +5093,37 @@ function OutsideRow({ dag, lane, picked, onPick }) {
   )
 }
 
+const STEP_STATUSES = ['parked', 'blocked', 'ready', 'held']
+
+function stepWord(lane) {
+  return STEP_STATUSES.includes(lane.status) ? reviewState(lane.status) : lane.word
+}
+
+// In the Portal shell a row pairs a sign with a readable state, even without token or time figures.
+function stepSign(lane) {
+  const drawing = {
+    done: 'M4 10l4 4 8-8',
+    running: 'M10 3a7 7 0 1 1-7 7M10 7v3l2 1',
+    failed: 'M7 7l6 6m0-6-6 6',
+    interrupted: 'M7 7h6v6H7z',
+    waiting: 'M10 5v5l3 2',
+    dispatched: 'M5 10h10m-4-4 4 4-4 4'
+  }
+  const path = drawing[lane.state] || 'M6 10h8'
+  return node('svg', {
+    viewBox: '0 0 20 20', width: 18, height: 18, className: 'omh-pane-sign', fill: 'none',
+    stroke: 'currentColor', strokeWidth: 1.65, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true
+  }, [
+    lane.state === 'running' ? null : jsx('circle', { cx: 10, cy: 10, r: 8, opacity: 0.8 }, 'ring'),
+    jsx('path', { d: path }, 'state')
+  ], 'sign')
+}
+
 function LaneCard({ dag, lane, picked, dim, compact, onPick }) {
+  const portal = redesignedShell()
+  const line = laneStatus(lane)
+  const label = line.slice(lane.glyph.length).trim()
+  const readable = lane.state === 'waiting' && lane.waits ? label : [stepWord(lane), GLYPH_SAYS.has(lane.state) ? label : ''].filter(Boolean).join(' · ')
   const named = lane.tone === 'accent' || lane.tone === 'error' ? toneClass(lane.tone) : lane.state === 'waiting' ? 'omh-pane-secondary' : ''
   // The card keeps the name, the state and the usage bar; route, upstream and figures are in its hover card.
   return withTip(
@@ -4539,8 +5143,9 @@ function LaneCard({ dag, lane, picked, dim, compact, onPick }) {
         }
       },
       [
+        portal ? stepSign(lane) : null,
         span(`omh-pane-dv-title ${named}`, lane.title),
-        span(`omh-pane-dv-line omh-pane-dv-wrap ${toneClass(lane.tone)}`, laneStatus(lane)),
+        span(`omh-pane-dv-line omh-pane-dv-wrap ${toneClass(lane.tone)}`, portal ? readable : line),
         // the model the node went out on, in the card's corner: the route is OMH's choice, and the card says it
         lane.model ? jsx(ModelMark, { model: lane.model }, 'mark') : null,
         compact ? null : jsx(UsageStack, { usage: lane.usage })
@@ -4572,7 +5177,7 @@ function laneTip(dag, lane, clocks) {
     mark: lane.glyph,
     tone: lane.tone,
     title: lane.title,
-    aside: when ? elapsedText(when.end - when.start) : lane.elapsed === null ? lane.word : elapsedText(lane.elapsed),
+    aside: when ? elapsedText(when.end - when.start) : lane.elapsed === null ? stepWord(lane) : elapsedText(lane.elapsed),
     meta: [layer, lane.category, lane.model ? (effort ? `${lane.model}:${effort}` : lane.model) : ''].filter(Boolean).join(' · '),
     rows: [
       when ? [t('dgStartedAt'), clockText(when.start, clocks.withDay)] : null,
@@ -5039,7 +5644,7 @@ export function usageLegend(usage) {
   })
 }
 
-function LaneDetail({ dag, lane, onPick, seat, receivedAt }) {
+function LaneDetail({ dag, lane, onPick, seat, receivedAt, inspect }) {
   const usage = lane.usage
   const now = Date.now() / 1000
   const when = laneSpan(lane, receivedAt ? receivedAt / 1000 : now, now)
@@ -5054,7 +5659,7 @@ function LaneDetail({ dag, lane, onPick, seat, receivedAt }) {
   ]
   return node('div', { className: 'omh-pane-dv-detail', ref: seat, 'data-detail': lane.id }, [
     node('div', { className: 'omh-pane-dv-head' }, [
-      span(`omh-pane-dv-badge ${toneClass(lane.tone)}`, `${lane.glyph} ${lane.word}`),
+      span(`omh-pane-dv-badge ${toneClass(lane.tone)}`, `${lane.glyph} ${stepWord(lane)}`),
       span('omh-pane-dv-name', lane.title),
       withTip(
         'Esc',
@@ -5072,6 +5677,7 @@ function LaneDetail({ dag, lane, onPick, seat, receivedAt }) {
         'close'
       )
     ]),
+    inspect ? inspect(lane) : null,
     node('div', { className: 'omh-pane-dv-chips' }, [
       lane.category ? chip('category', lane.category) : null,
       lane.model
@@ -5738,7 +6344,28 @@ function DagOptions({ options, onChange }) {
 
 // `onPicked` hands the open lane to the caller: the DAG page holds it (`picked`) and draws its own detail beside the
 // graph, so the view draws none; the pane's view holds the lane itself and draws the detail under the cards.
-function DagView({ dag, summary, options, onOptions, onOpen, receivedAt, picked, onPicked }) {
+// A narrow pane can review the same nodes in topological order without a canvas. There is
+// only one selection across the two views; no second poll, copy of the graph or stored layout.
+function StepRows({ dag, pick, onPick }) {
+  return div('omh-pane-step-list', dag.layers.flat().map(function (id) {
+    const lane = dag.index[id]
+    const word = stepWord(lane)
+    return node('button', {
+      type: 'button',
+      className: 'omh-pane-step',
+      'data-step': id,
+      'aria-pressed': id === pick,
+      onClick: function () { onPick(id === pick ? '' : id) }
+    }, [
+      span(`omh-pane-step-mark ${toneClass(lane.tone)}`, lane.glyph, 'icon'),
+      span('omh-pane-step-name', lane.title, 'name'),
+      span(`omh-pane-step-word ${toneClass(lane.tone)}`, word, 'state')
+    ], id)
+  }))
+}
+
+function DagView({ dag, summary, options, onOptions, onOpen, receivedAt, picked, onPicked, inspect }) {
+  const [list, setList] = useState(false)
   const [ownPick, setOwnPick] = useState('')
   const held = typeof onPicked === 'function'
   const pick = held ? picked || '' : ownPick
@@ -5813,8 +6440,20 @@ function DagView({ dag, summary, options, onOptions, onOpen, receivedAt, picked,
       jsx(DagTimeline, { dag, receivedAt, pick, onPick: setPick, open: timelineOpen, onOpen: setTimelineOpen }, 'timeline'),
       div('omh-pane-dv-graph', [
         // The fold modes sit in the graph's heading: they fold its layers and nothing else.
-        div('omh-pane-dv-stats-h omh-pane-dv-sub', [span('', t('dgGraph'), 'label'), jsx(DagFoldBar, { fold: options.fold, onFold }, 'fold')], 'head'),
-        div('omh-pane-dv-graph-body', [
+        div('omh-pane-viewbar', [
+          node('div', { className: 'omh-pane-views', role: 'group', 'aria-label': t('dgViewLabel') },
+            ['dgGraph', 'rrList'].map(function (key) {
+              return node('button', {
+                type: 'button', 'aria-pressed': list === (key === 'rrList'),
+                onClick: function () { setList(key === 'rrList') }
+              }, t(key), key)
+            }), 'views'),
+          list ? null : jsx(DagFoldBar, { fold: options.fold, onFold }, 'fold')
+        ], 'head'),
+        list ? div('omh-pane-step-wrap', [
+          jsx(StepRows, { dag, pick, onPick: setPick }, 'list'),
+          exceeds(dag.hidden, 0) ? div('omh-pane-more', t('graphMore', { count: dag.hidden }), 'hidden') : null
+        ], 'steps') : div('omh-pane-dv-graph-body', [
           jsx(DagCanvas, { dag, pick, lit: markedLanes(dag, mark), reduce: !options.implied, folded, compact: options.compact, onPick: setPick, onLayer }, 'canvas'),
           exceeds(dag.hidden, 0) ? div('omh-pane-more', t('graphMore', { count: dag.hidden }), 'hidden') : null
         ], 'body')
@@ -5829,7 +6468,7 @@ function DagView({ dag, summary, options, onOptions, onOpen, receivedAt, picked,
             }), 'body')
           ], 'outside')
         : null,
-      lane && !held ? jsx(LaneDetail, { dag, lane, onPick: setPick, seat: setSeat, receivedAt }, 'detail') : null
+      lane && !held ? jsx(LaneDetail, { dag, lane, onPick: setPick, seat: setSeat, receivedAt, inspect }, 'detail') : null
     ]
   )
 }
@@ -5936,6 +6575,31 @@ function useDagOptions() {
 // a fanout, the native delegation tree, the runtime graph -- it is the same
 // view: the run's line, then its cards, folded by layer as the view options
 // say. With no graph it says so, and still offers the session's earlier runs.
+// Use only the drawn run's own identities. A native team, a child outside the graph or
+// an older host without an owner must not acquire an unrelated DAG inspector link.
+export function hudReview(graph, dag) {
+  if (!dag || !graph || !graph.dag_run || graph.ledger_pruned) return null
+  const state = safeText(graph.dag_state)
+  if (['cancelled', 'paused', 'unavailable'].includes(state)) return { text: stateWord(state), tone: 'muted' }
+  const lane = dag.lanes.find(function (item) { return item.state === 'failed' }) ||
+    dag.lanes.find(function (item) { return item.status === 'parked' }) ||
+    dag.lanes.find(function (item) { return item.state === 'running' })
+  if (!lane) {
+    const verdict = safeText(graph.dag_verdict)
+    if (state === 'done' && verdict === 'unverified') return { text: t('rvUnverified'), tone: 'warn' }
+    return own(VERDICT_TONES, verdict)
+      ? { text: enumWord('pgVerdict', verdict), tone: VERDICT_TONES[verdict] } : null
+  }
+  const waiting = lane.children.filter(function (id) {
+    const child = dag.index[id]
+    return child.status === 'held' || (child.state === 'waiting' && !['ready', 'parked'].includes(child.status))
+  })
+  let text = t('rrNode', { step: lane.title, state: stepWord(lane) })
+  if (lane.status === 'parked') text = t('rrHold', { name: lane.title })
+  else if (lane.state === 'failed' && !dag.hidden && waiting.length) text = t('rrRelated', { name: text, count: waiting.length })
+  return { text, tone: lane.tone, lane }
+}
+
 function DagSection({ payload, state, session, picked, onPick, onOpen, receivedAt }) {
   const named = !!session
   const [options, setOptions] = useDagOptions()
@@ -5945,6 +6609,20 @@ function DagSection({ payload, state, session, picked, onPick, onOpen, receivedA
   const run = picked || safeText((rows(payload && payload.dag_runs)[0] || {}).run)
   const view = graph ? delegationView({ delegation_graph: graph }) : null
   const dag = view ? dagModel(graph) : null
+  const review = hudReview(graph, dag)
+  const owner = safeText(graph && graph.owner_session_id) || session || ''
+  const drawnRun = safeText(graph && graph.dag_run)
+  const inspect = function (lane, label) {
+    const record = pageReachable && owner && drawnRun && lane && rows(graph.nodes).find(function (item) {
+      return item.id === lane.id && !item.outside_dag && item.dag_node
+    })
+    if (!record) return label ? div('omh-pane-brief', label, 'brief') : null
+    return node('button', {
+      type: 'button', className: label ? 'omh-pane-brief' : 'omh-pane-inspect',
+      'aria-label': t('rrExpand') + ' · ' + (review && label ? review.text : lane.title),
+      onClick: function () { openDagPage({ session: owner, run: drawnRun, node: safeText(record.dag_node) }) }
+    }, [label || t('rrInspect'), span('omh-pane-jump', '↗', 'open')], 'inspect')
+  }
   const controls = [
     choices ? jsx(DagRunPicker, { choices, onPick }, 'pick') : null,
     dag ? jsx(DagOptions, { options, onChange: setOptions }, 'options') : null,
@@ -5959,7 +6637,7 @@ function DagSection({ payload, state, session, picked, onPick, onOpen, receivedA
               className: 'omh-pane-dag-open',
               'aria-label': t('pgOpenPage'),
               onClick: function () {
-                openDagPage({ session: session || '', run })
+                openDagPage({ session: owner, run: drawnRun || run })
               }
             },
             '↗'
@@ -5971,13 +6649,14 @@ function DagSection({ payload, state, session, picked, onPick, onOpen, receivedA
   return jsx(Section, {
     id: 'dag',
     label: t('sectionDag'),
+    lead: review ? inspect(review.lane, span(toneClass(review.tone), review.text, 'label')) : null,
     count: view ? `${view.done}/${view.total}` : '',
     countClass: 'omh-pane-mono',
     control: controls.length ? node('span', { className: 'omh-pane-controls' }, controls) : null,
     state,
     empty: dag || (view && view.note) ? null : { title: t('dagEmptyTitle'), description: choices ? t('dagEmptyRuns') : t('dagEmptyDescription') },
     children: dag
-      ? [jsx(DagView, { dag, summary: view.summary, options, onOptions: setOptions, onOpen, receivedAt }, `dag-${run}|${dag.name}`)]
+      ? [jsx(DagView, { dag, summary: view.summary, options, onOptions: setOptions, onOpen, receivedAt, inspect }, `dag-${run}|${dag.name}`)]
       : view && view.note
         ? [div('omh-pane-run', view.summary, 'run'), div('omh-pane-more', view.note, 'counts')]
         : null
@@ -5991,7 +6670,7 @@ const ROUTE_TONE = { route: 'tertiary', 'route-fallback': 'warn', maestro: 'tert
 // the route it went out on, in full (it wraps, where every other row cuts it), and its tokens where a second clock
 // would tick beside the host's (its time, where Hermes has counted no token for it yet). A finished one has left the
 // composer's list, so its row keeps its time. The hover card has every figure either way.
-function RouteRow({ row, extraSeconds, native }) {
+function RouteRow({ row, extraSeconds, native, chat }) {
   const id = (safeText(row.task_id) || safeText(row.role)).slice(0, 8)
   const title = longText(row.action) || id || t('untitled')
   const route = routeIdentity(row)
@@ -6025,36 +6704,159 @@ function RouteRow({ row, extraSeconds, native }) {
         span(`omh-agent-route omh-pane-mono ${toneClass(ROUTE_TONE[route.kind])}`, [jsx(ModelMark, { model: row.model }, 'mark'), route.text]),
         span(`omh-agent-state ${toneClass(figures.stateTone)}`, figures.state),
         span('omh-agent-figure omh-pane-mono', (native && isRunningRow(row) && figures.tokens) || figures.elapsed)
-      ])
+      ]),
+      chat ? span('omh-agent-chat', chat, 'chat') : null
     ])
   )
 }
 
 const AGENT_ROWS = 6
 
+// The chat an every-chat row works for, in words: this one, the title Hermes gave the delegating chat, or `another
+// chat` where the reader names none (an older backend). A row is this chat's when this chat's own read lists it, the
+// drawn run binds it, or it names this chat as its parent.
+export function agentChatLabel(row, own, sessionId) {
+  const tail = safeText(row.task_id)
+  if ((tail && own.has(tail)) || (sessionId && safeText(row.parent_session) === sessionId)) return t('agentsInThisChat')
+  const title = safeText(row.parent_title)
+  return title ? t('agentsInChat', { chat: title }) : t('agentsInOtherChat')
+}
+
+// The child session tails this chat's own session-scoped read accounts for: its listed rows and the lanes its graph
+// holds. When no session is focused or the read fell back to global scope, rows may belong to other chats and must keep
+// their parent labels.
+function ownTails(payload, sessionId) {
+  if (!sessionId || !payload) return new Set()
+  if (safeText(payload.subagents && payload.subagents.scope) === 'global') return new Set()
+  const own = new Set(
+    (payload.subagents ? rows(payload.subagents.rows) : [])
+      .filter(function (row) {
+        return safeText(row.scope) !== 'global'
+      })
+      .map(function (row) {
+        return safeText(row.task_id)
+      })
+      .filter(Boolean)
+  )
+  const graph = payload.delegation_graph
+  if (graph && graph.status === 'active') {
+    rows(graph.nodes).forEach(function (node) {
+      if (safeText(node.session_tail)) own.add(safeText(node.session_tail))
+    })
+  }
+  return own
+}
+
+// Whether AGENTS lists every chat's subagents, kept with the folds in the app's local storage.
+function useAgentsScope() {
+  const [all, setAll] = useState(function () {
+    return readStore(AGENTS_SCOPE_STORE).all === true
+  })
+  return [
+    all,
+    function (next) {
+      setAll(next)
+      writeStore(AGENTS_SCOPE_STORE, { all: next })
+    }
+  ]
+}
+
+// Every chat's subagents: the reader's unscoped answer (`/hud` naming no session) for the focused chat's machine and
+// profile. Read only while AGENTS shows them, and fail closed while the focused owner is unresolved on scoped hosts.
+function useAllChatsHud(all) {
+  const gateway = useValue(host.state.gateway)
+  useValue(host.state.focusedSessionOwner || host.state.gateway)
+  const scope = focusedHudScope()
+  const unresolvedOwner = hudOwnerPending()
+  const scopeKey = unresolvedOwner ? ['owner-pending'] : scope ? [scope.connectionId, scope.profile] : []
+  const query = useQuery({
+    queryKey: [PLUGIN_ID, 'hud-all'].concat(scopeKey),
+    queryFn: function () {
+      return fetchHud('', '', '', scope)
+    },
+    refetchInterval: pollInterval(false),
+    enabled: all && gateway === 'open' && !unresolvedOwner
+  })
+  return all ? query : { data: undefined, error: null }
+}
+
+// This chat, or every chat: AGENTS' own control, the usage board's segmented pair.
+function AgentsScope({ all, onPick }) {
+  return node('span', { className: 'omh-pane-seg', role: 'group', 'aria-label': t('agentsScope') }, [
+    node('button', { type: 'button', className: 'omh-pane-seg-b', 'aria-pressed': !all, onClick: function () { onPick(false) } }, t('agentsThisChat'), 'this'),
+    node('button', { type: 'button', className: 'omh-pane-seg-b', 'aria-pressed': all, onClick: function () { onPick(true) } }, t('agentsAllChats'), 'all')
+  ])
+}
+
+// What AGENTS lists for every chat: the unscoped read's subagents, none left out for a graph (its graph is some
+// other chat's), each naming its chat. Until that read lands, or where it failed, the line says so.
+function allChatsView(payload, allHud, sessionId) {
+  if (!allHud.data || allHud.data.error) {
+    const notice = { title: allHud.error || (allHud.data && allHud.data.error) ? t('agentsAllUnavailable') : t('agentsAllPending') }
+    return { subagents: [], summary: '', empty: notice, status: notice }
+  }
+  const unscoped = { ...allHud.data, delegation_graph: null }
+  const subagents = agentTally(unscoped).subagents
+  const own = ownTails(payload, sessionId)
+  return {
+    subagents: subagents.map(function (row) {
+      return { row, chat: agentChatLabel(row, own, sessionId) }
+    }),
+    summary: subagentSummary(unscoped),
+    empty: subagents.length ? null : { title: t('agentsAllEmpty') },
+    status: null
+  }
+}
+
 // Who works for this session outside the DAG: each subagent a row (a node a run binds is drawn in DAG, not here),
-// then the routes OMH dispatched, Maestro and Kanban.
-function AgentsSection({ payload, state, receivedAt }) {
+// then the routes OMH dispatched, Maestro and Kanban. With every chat picked, the subagents are every chat's.
+function AgentsSection({ payload, state, receivedAt, sessionId }) {
+  const [all, setAll] = useAgentsScope()
+  const allHud = useAllChatsHud(all)
   const tally = agentTally(payload)
   const routes = tally.routes
-  const subagents = tally.subagents.slice(0, AGENT_ROWS)
-  const past = tally.subagents.length - subagents.length
-  const now = useClock(routes.concat(subagents).some(isRunningRow))
+  const view = all
+    ? allChatsView(payload, allHud, sessionId)
+    : {
+        subagents: tally.subagents.map(function (row) {
+          return { row, chat: '' }
+        }),
+        summary: payload ? subagentSummary(payload) : '',
+        empty: null,
+        status: null
+      }
+  const subagents = view.subagents.slice(0, AGENT_ROWS)
+  const past = view.subagents.length - subagents.length
+  const now = useClock(
+    routes.concat(subagents.map(function (entry) {
+      return entry.row
+    })).some(isRunningRow)
+  )
   const extraSeconds = receivedAt ? Math.max(0, (now - receivedAt) / 1000) : 0
-  const summary = payload ? subagentSummary(payload) : ''
-  const count = tally.subagents.length + routes.length
+  const count = view.subagents.length + routes.length
+  const emptyState = subagents.length || routes.length
+    ? null
+    : view.empty
+      ? view.empty
+      : view.summary
+        ? { title: view.summary }
+        : !all && tally.inGraph
+          ? { title: t('agentsInDag', { count: tally.inGraph }), description: t('agentsInDagDescription') }
+          : { title: t('agentsEmpty') }
   return jsx(Section, {
     id: 'agents',
     label: t('sectionAgents'),
-    title: summary,
+    title: view.summary,
     count: count ? `${count}` : '',
     countClass: 'omh-pane-mono',
+    control: jsx(AgentsScope, { all, onPick: setAll }, 'scope'),
     state,
     // Only rows the reader capped: the title's `+N more` is all there is to say.
-    empty: subagents.length || routes.length ? null : { title: summary || t('agentsEmpty') },
+    empty: emptyState,
     children: [
-      ...subagents.map(function (row, index) {
-        return jsx(RouteRow, { row, extraSeconds, native: true }, `sub-${safeText(row.task_id)}-${index}`)
+      view.status && routes.length ? jsx(EmptyLine, view.status, 'all-status') : null,
+      ...subagents.map(function (entry, index) {
+        return jsx(RouteRow, { row: entry.row, extraSeconds, native: true, chat: entry.chat }, `sub-${safeText(entry.row.task_id)}-${index}`)
       }),
       exceeds(past, 0) ? div('omh-pane-more', t('subagentsMore', { count: past }), 'subs-past') : null,
       ...routes.map(function (row, index) {
@@ -6229,7 +7031,7 @@ function HudPane() {
     catches: jsx(CatchesSection, { payload, state }, 'catches'),
     plan: jsx(PlanSection, { payload, state }, 'plan'),
     dag: jsx(DagSection, { payload, state, session: hud.sessionId, picked: hud.dagRun, onPick: hud.pickDagRun, onOpen: hud.openDagLayers, receivedAt: hud.receivedAt }, 'dag'),
-    agents: jsx(AgentsSection, { payload, state, receivedAt: hud.receivedAt }, 'agents')
+    agents: jsx(AgentsSection, { payload, state, receivedAt: hud.receivedAt, sessionId: hud.sessionId }, 'agents')
   }
   const sections = sectionOrder(redesignedShell()).map(function (id) {
     return drawn[id]
@@ -6303,6 +7105,7 @@ function readRuns() {
   runsTimer = null
   if (runsReading || !runsListeners.size || windowHidden()) return
   const epoch = runsEpoch
+  const scope = machineSelection()
   const after = function () {
     if (epoch !== runsEpoch) return
     runsReading = false
@@ -6317,14 +7120,14 @@ function readRuns() {
       runsTimer = setTimeout(readRuns, pagePollInterval(runsBusy(runsFeed.data)))
     }
   }
-  if (!rest || host.state.gateway.get() !== 'open') {
+  if (!rest || (scopedRestSupported ? !machineRoute(scope) : hudOwnerPending() || host.state.gateway.get() !== 'open')) {
     after()
     return
   }
   runsReading = true
   Promise.resolve()
     .then(function () {
-      return rest('/runs')
+      return pageRead('/runs', scope, epoch)
     })
     .then(
       function (data) {
@@ -6408,11 +7211,11 @@ function useRuns() {
 // the pane's link picks the run before the page mounts, and the page keeps its place when it is left and reopened.
 // `key` and `run` name a run as `/runs` listed it; `session` (with or without `run`) names a chat's run where the
 // caller knows only the chat.
-const pagePick = { key: '', run: '', session: '', node: '' }
+const pagePick = { key: '', run: '', session: '', node: null }
 const pagePickListeners = new Set()
 
 export function setPagePick(next) {
-  const want = { key: '', run: '', session: '', node: '', ...next }
+  const want = { key: '', run: '', session: '', node: null, ...next }
   if (pagePick.key === want.key && pagePick.run === want.run && pagePick.session === want.session && pagePick.node === want.node) return
   Object.assign(pagePick, want)
   pagePickListeners.forEach(function (listen) {
@@ -6438,32 +7241,84 @@ function usePagePick() {
 
 // Opens the DAG page on a run: the pick first, so the page mounts already showing it.
 export function openDagPage(want) {
+  const owner = focusedHudScope()
+  if (hudOwnerPending()) {
+    if (typeof host.notify === 'function') host.notify({ kind: 'info', message: t('machineOwnerPending') })
+    return
+  }
+  if (owner && want && want.session) selectMachine(owner.connectionId, owner.profile)
   setPagePick(want)
   if (typeof host.navigate === 'function') host.navigate(PAGE_PATH)
+  if (owner && !machineCatalog.ready) refreshMachines()
 }
 
 // One run in full, polled as the pane polls its own route: the floor at rest, faster while the run is moving, and
 // not at all while the window is hidden (the app's query client holds interval reads then).
-function useRun(key, run, moving) {
+function useRun(key, run, moving, session) {
   const gateway = useValue(host.state.gateway)
+  const scope = machineSelection()
+  const owner = scope || focusedHudScope()
+  const available = scope ? !!machineRoute(scope) : !scopedRestSupported && !hudOwnerPending()
+  const epoch = runsEpoch
+  const queryKey = [PLUGIN_ID, 'run', key, run].concat(owner ? [owner.connectionId, owner.profile, epoch] : [])
   const query = useQuery({
-    queryKey: [PLUGIN_ID, 'run', key, run],
+    queryKey,
     queryFn: function () {
-      return fetchRun(key, run)
+      if (!available) return Promise.reject(new Error(t('machineProfilesUnavailable')))
+      return pageRead(runPath(key, run), scope, epoch)
     },
     refetchInterval: pagePollInterval(moving),
-    enabled: gateway === 'open' && !!key && !!run,
+    enabled: available && (scope ? true : gateway === 'open') && !!key && !!run,
     // The last answer stays up across a refetch of the same run; another run's is never shown under this one.
     placeholderData: function (previous, before) {
-      return before && before.queryKey[2] === key && before.queryKey[3] === run ? previous : undefined
+      return before && JSON.stringify(before.queryKey) === JSON.stringify(queryKey) ? previous : undefined
     }
   })
-  return { data: query.data, error: query.error, receivedAt: Number.isFinite(query.dataUpdatedAt) ? query.dataUpdatedAt : 0 }
+  const detail = available && query.data && query.data.run
+  if (detail && (detail.key !== key || detail.run !== run || (session && detail.session !== session))) {
+    return { data: { error: t('pgChangedRun') }, error: null, receivedAt: 0 }
+  }
+  return { data: available ? query.data : undefined, error: available ? query.error : null, receivedAt: Number.isFinite(query.dataUpdatedAt) ? query.dataUpdatedAt : 0 }
 }
 
 // ---------------------------------------------------------------------------
 // The DAG page
 // ---------------------------------------------------------------------------
+
+// Both chat links follow the recorded id and the same connection as the run, even if
+// another chat now has focus. Do not let a stale button open an ambient session.
+function runChatAction(entry, nodeId, session, errorKey) {
+  const scope = machineSelection() || focusedHudScope()
+  const route = machineRoute(scope)
+  const epoch = runsEpoch
+  if (!session || typeof host.openSession !== 'function' || (scope && !route)) return null
+  const previousPick = JSON.stringify(pagePick)
+  return async function () {
+    try {
+      if (epoch !== runsEpoch) throw new Error(t('machineProfilesUnavailable'))
+      if (route) {
+        const routes = await host.profileRoutes(scope.connectionId)
+        if (!rows(routes).some(function (item) {
+          return item.connectionId === scope.connectionId && item.profile === scope.profile && item.targetProfile === route.targetProfile && item.mode === route.mode
+        })) throw new Error(t('machineProfilesUnavailable'))
+      }
+      if (epoch !== runsEpoch || (scope && !machineRoute(scope))) throw new Error(t('machineProfilesUnavailable'))
+      if (previousPick !== JSON.stringify(pagePick)) throw new Error(t('pgChangedRun'))
+      // Freeze the automatic choice too: the list can reorder while the user reads the chat.
+      setPagePick({ key: entry.key, run: entry.run, node: nodeId })
+      const options = { awaitHydration: true, expectHistory: true }
+      if (route) options.route = { ...route }
+      await host.openSession(session, options)
+    } catch (error) {
+      if (typeof host.notify === 'function') host.notify({ kind: 'error', message: t(errorKey, { message: errorText(error) }) })
+    }
+  }
+}
+
+function OriginalChat({ entry, nodeId }) {
+  const open = runChatAction(entry, nodeId, entry.session, 'pgOriginalFailed')
+  return open ? node('button', { type: 'button', className: 'omh-pane-page-act omh-pane-original', onClick: open }, t('pgOriginal')) : null
+}
 
 function pageCaption(label, count, key) {
   return div('omh-pane-page-cap', [span('', label, 'label'), count ? span('omh-pane-page-cap-n omh-pane-mono', count, 'count') : null], key)
@@ -6529,6 +7384,152 @@ function RunList({ model, pending, line, notice, current, focused }) {
 const VERDICT_TONES = { verified: 'ok', verify_failed: 'error' }
 const CRITERION_MARKS = { met: ['✓', 'ok', 'pgCriterionMet'], unmet: ['✕', 'error', 'pgCriterionUnmet'], unobserved: ['?', 'warn', 'pgCriterionUnobserved'] }
 
+// A summary points to the record that justifies it. Only name a consequence
+// when the detail contains the whole active graph and a direct dependency.
+function reviewState(state) {
+  if (SATISFIED_NODE_STATES.has(state)) return stateWord('done')
+  if (state === 'held') return t('rvHeld')
+  if (state === 'returned') return t('rvReturned')
+  if (state === 'cancelled') return t('rvCancelledStep')
+  return stateWord(state === 'handed_out' ? 'dispatched' : state)
+}
+
+function reviewNodes(detail) {
+  return rows(detail.nodes).filter(function (item) {
+    return safeText(item.id) && item.state !== 'superseded'
+  })
+}
+
+function wholeReview(detail, nodes) {
+  const run = detail.run
+  return !detail.truncated && !run.truncated && run.counts && nodes.length === run.counts.total
+}
+
+export function runReview(detail) {
+  const run = detail && !detail.error && detail.run
+  const result = function (text, tone, item) {
+    return { text, tone, node: item ? safeText(item.id) : '' }
+  }
+  if (!run) return result('', '')
+  if (run.state === 'unavailable') return result(t('rvUnavailable'), '')
+  if (run.state === 'cancelled') return result(t('rvCancelled'), '')
+  if (run.state === 'paused') return result(t('rvPaused'), 'warn')
+  if (run.state === 'done') {
+    if (run.verdict === 'verified') return result(t('rvPassed'), 'ok')
+    if (run.verdict === 'unverified') {
+      const criteria = rows(run.criteria)
+      const gap = criteria.find(function (item) { return item.verdict === 'unmet' }) ||
+        criteria.find(function (item) { return item.verdict === 'unobserved' })
+      const criterion = gap && (safeText(gap.text) || safeText(gap.id))
+      return result(criterion ? t(gap.verdict === 'unmet' ? 'rvUnmet' : 'rvUnobserved', { criterion }) : t('rvUnverified'), 'warn')
+    }
+  }
+
+  const nodes = reviewNodes(detail)
+  const first = function (state) { return nodes.find(function (item) { return item.state === state }) }
+  const problem = nodes.find(function (item) { return item.state === 'failed' || item.state === 'blocked' })
+  if (!problem && run.verdict === 'verify_failed') return result(t('pgVerdictVerifyFailed'), 'error')
+  const focus = problem || first('parked') || first('running') || first('interrupted') ||
+    first('returned') || first('handed_out') || first('ready') || first('waiting') || first('held')
+  if (!focus) return result('', '')
+  const step = safeText(focus.label) || safeText(focus.id)
+  const state = reviewState(focus.state)
+  if (problem && wholeReview(detail, nodes)) {
+    const waiting = nodes.find(function (item) {
+      return (item.state === 'held' || item.state === 'waiting') && nodeDeps(item).includes(focus.id)
+    })
+    if (waiting) return result(t('rvDependency', { step, state, next: safeText(waiting.label) || safeText(waiting.id) }), 'error', focus)
+  }
+  const wake = focus.state === 'parked' && stamp(focus.parked && focus.parked.wake_at)
+  if (wake && Number.isFinite(new Date(wake * 1000).getTime())) return result(t('rvCheck', { step, time: clockText(wake, true) }), 'warn', focus)
+  const tone = problem ? 'error' : focus.state === 'running' ? 'accent' : 'warn'
+  return result(t('rvResult', { step, state }), tone, focus)
+}
+
+// Remember only the last detail actually displayed in this window, by source,
+// profile and run. No labels, prompts, handoffs or additional reads. The page
+// uses the query receipt clock (ms), independent of the agent's clock (s).
+const runSnapshots = new Map()
+const REVIEW_HISTORY_LIMIT = 24
+
+function reviewKey(entry) {
+  const scope = machineSelection() || focusedHudScope()
+  const connection = scope ? scope.connectionId : host.state.connectionId && host.state.connectionId.get()
+  const profile = scope ? scope.profile : host.state.gatewayProfile && host.state.gatewayProfile.get()
+  return connection && profile && entry && entry.key && entry.run
+    ? JSON.stringify([runsEpoch, connection, profile, entry.key, entry.run])
+    : ''
+}
+
+function reviewSnapshot(entry, detail, receivedAt) {
+  const run = detail && !detail.error && detail.run
+  if (!run || run.key !== entry.key || run.run !== entry.run || run.state === 'unavailable' ||
+      !stamp(receivedAt) || !stamp(run.updated)) return null
+  const nodes = reviewNodes(detail)
+  if (!wholeReview(detail, nodes) || !nodes.length) return null
+  const steps = new Map()
+  for (const item of nodes) {
+    const id = safeText(item.id)
+    if (steps.has(id) || !own(RUN_NODE_VIEW, item.state)) return null
+    const attempts = rows(item.attempts)
+    const attempt = attempts[attempts.length - 1]
+    steps.set(id, { state: item.state, number: attempt ? wholeCount(attempt.n) || attempts.length : 0 })
+  }
+  return { receivedAt, updated: run.updated, verdict: safeText(run.verdict), steps }
+}
+
+function reviewChanges(before, after, detail, onPick) {
+  if (!before || !after || !exceeds(after.receivedAt, before.receivedAt) ||
+      exceeds(before.updated, after.updated) || before.steps.size !== after.steps.size) return null
+  const changes = []
+  for (const item of reviewNodes(detail)) {
+    const id = safeText(item.id)
+    const prior = before.steps.get(id)
+    const next = after.steps.get(id)
+    if (!prior || exceeds(prior.number, next.number)) return null
+    if (prior.state === next.state && prior.number === next.number) continue
+    const label = safeText(item.label) || id
+    const state = reviewState(next.state)
+    const attempt = next.number !== prior.number ? t('rvAttempt', { number: next.number }) : ''
+    changes.push(node('button', {
+      type: 'button', className: 'omh-pane-change', onClick: function () { onPick(id) }
+    }, t('rvResult', { step: label, state: [state, attempt].filter(Boolean).join(' · ') }), id))
+  }
+  if (before.verdict && after.verdict && before.verdict !== after.verdict) {
+    changes.push(span('omh-pane-change-verdict', enumWord('pgVerdict', after.verdict), 'verdict'))
+  }
+  if (!changes.length) return null
+  return div('omh-pane-changes', [
+    span('omh-pane-changes-since', t('rvSince', { time: clockText(before.receivedAt / 1000, true) }), 'since'),
+    ...changes.slice(0, 2),
+    exceeds(changes.length, 2) ? span('omh-pane-changes-more', t('rvMore', { count: changes.length - 2 }), 'more') : null
+  ])
+}
+
+export function RunChanges({ detail, entry, stale, onPick, receivedAt }) {
+  const key = reviewKey(entry)
+  // Freeze the comparison point on entry. Visible updates advance only the
+  // history for the next visit. Ignore cached answers and late, older reads.
+  const start = function () { return { key, before: runSnapshots.get(key), visible: !windowHidden() } }
+  const [visit, setVisit] = useState(start)
+  useEffect(function () {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
+    const sync = function () { setVisit(start()) }
+    document.addEventListener('visibilitychange', sync)
+    return function () { document.removeEventListener('visibilitychange', sync) }
+  }, [key])
+  const current = key && visit.visible && !stale && !windowHidden() ? reviewSnapshot(entry, detail, receivedAt) : null
+  const last = runSnapshots.get(key)
+  const older = current && last && (exceeds(last.receivedAt, current.receivedAt) || exceeds(last.updated, current.updated))
+  useEffect(function () {
+    if (!current || older || windowHidden() || key !== reviewKey(entry)) return
+    runSnapshots.delete(key)
+    runSnapshots.set(key, current)
+    if (exceeds(runSnapshots.size, REVIEW_HISTORY_LIMIT)) runSnapshots.delete(runSnapshots.keys().next().value)
+  }, [key, detail, receivedAt, stale, visit])
+  return visit.key === key && !older ? reviewChanges(visit.before, current, detail, onPick) : null
+}
+
 // The run's verdict (`dag_run.goal_verdict`) with why it is not verified, and each criterion as a row.
 function RunVerdict({ run }) {
   const verdict = safeText(run.verdict)
@@ -6546,15 +7547,22 @@ function RunVerdict({ run }) {
         ], 'verdict')
       : null,
     criteria.length
-      ? div('omh-pane-page-sec', [
-          pageCaption(t('pgCriteria'), `${criteria.length}`, 'cap'),
+      ? node('details', { className: 'omh-pane-criteria', open: run.state === 'done' && verdict !== 'verified' && !exceeds(criteria.length, 3) }, [
+          node('summary', {}, [
+            span('', t('pgCriteria'), 'caption'),
+            span('omh-pane-summary-meta', t('rrProgress', {
+              done: criteria.filter(function (item) { return item.verdict === 'met' }).length, total: criteria.length
+            }), 'count')
+          ], 'cap'),
           ...criteria.map(function (item, index) {
             const mark = own(CRITERION_MARKS, item.verdict) ? CRITERION_MARKS[item.verdict] : ['○', 'muted', 'pgCriterionOpen']
+            const word = item.verdict === 'met' && item.evidence === 'observed' ? 'pgCriterionObserved'
+              : item.verdict === 'met' && item.evidence === 'reported' ? 'pgCriterionReported' : mark[2]
             return div('omh-pane-page-crit', [
               span(toneClass(mark[1]), mark[0], 'mark'),
               span('omh-pane-page-crit-id', safeText(item.id), 'id'),
               span('omh-pane-page-crit-text', sanitizeText(item.text).slice(0, GOAL_CHARS), 'text'),
-              span(`omh-pane-page-crit-w ${toneClass(mark[1])}`, t(mark[2]), 'word')
+              span(`omh-pane-page-crit-w ${toneClass(mark[1])}`, t(word), 'word')
             ], `crit-${index}`)
           })
         ], 'criteria')
@@ -6563,26 +7571,62 @@ function RunVerdict({ run }) {
 }
 
 // The picked run's head: its name and state, its counts, whose chat it is and when it ran, then its goal.
-function RunHead({ entry, focused }) {
+// Each segment is an observed count. The unfilled remainder may include work that has
+// not been dispatched, so it is deliberately unlabeled.
+function ProgressTrack({ counts }) {
+  if (!counts.total) return null
+  const groups = ['done', 'running', 'parked', 'failed']
+  const seen = groups.reduce(function (sum, key) { return sum + counts[key] }, 0)
+  if (exceeds(seen, counts.total)) return null
+  return node('div', { className: 'omh-pane-progress', 'aria-hidden': true }, groups.map(function (key) {
+    return counts[key] ? node('i', { 'data-part': key, style: { flexBasis: `${counts[key] * 100 / counts.total}%` } }, [], key) : null
+  }))
+}
+
+// The list groups ready, waiting and held. Split that bucket only when
+// the full detail accounts for every step, including every pending one.
+function pendingCounts(counts, detail) {
+  const fallback = [['waiting', counts.waiting]]
+  if (!counts.waiting || !detail) return fallback
+  const nodes = reviewNodes(detail)
+  if (!wholeReview(detail, nodes)) return fallback
+  const ready = countOf(nodes, function (item) { return item.state === 'ready' })
+  const held = countOf(nodes, function (item) { return item.state === 'held' })
+  const waiting = countOf(nodes, function (item) { return item.state === 'waiting' })
+  if (ready + held + waiting !== counts.waiting) return fallback
+  return [['ready', ready], ['held', held], ['waiting', waiting]]
+}
+
+function RunHead({ entry, detail, focused, review, onPick, nodeId, stale }) {
   const counts = entry.counts
   const said = [
     ['running', counts.running],
     ['dispatched', counts.out - counts.running],
     ['failed', counts.failed],
     ['parked', counts.parked],
-    ['waiting', counts.waiting]
+    ...pendingCounts(counts, detail)
   ]
     .filter(function (item) {
       return exceeds(item[1], 0)
     })
     .map(function (item) {
-      return t('dagStateCount', { count: item[1], state: stateWord(item[0]) })
+      return t('dagStateCount', { count: item[1], state: reviewState(item[0]) })
     })
   return div('omh-pane-page-runhead', [
     div('omh-pane-page-runline', [
       node('h2', { className: 'omh-pane-page-name' }, entry.title, 'name'),
-      span(`omh-pane-page-state ${toneClass(entry.tone)}`, `${entry.glyph} ${entry.word}`, 'state')
+      span(`omh-pane-page-state ${toneClass(entry.tone)}`, `${entry.glyph} ${entry.word}`, 'state'),
+      stale ? null : jsx(OriginalChat, { entry, nodeId }, 'original')
     ], 'line'),
+    entry.goal && entry.goal !== entry.title ? node('p', { className: 'omh-pane-page-goal' }, entry.goal, 'goal') : null,
+    review.text && !stale
+      ? node(review.node ? 'button' : 'p', {
+          className: 'omh-pane-review',
+          'data-tone': review.tone,
+          ...(review.node ? { type: 'button', onClick: function () { onPick(review.node) } } : {})
+        }, [span('', review.text, 'text'), review.node ? span('omh-pane-jump', '↗', 'jump') : null], 'review')
+      : null,
+    jsx(ProgressTrack, { counts }, 'track'),
     div('omh-pane-page-meta', [
       span('', t('dagDone', { done: counts.done, total: counts.total }), 'done'),
       ...said.map(function (text, index) {
@@ -6592,7 +7636,7 @@ function RunHead({ entry, focused }) {
       entry.started === null ? null : span('', `${t('dgStartedAt')} ${clockText(entry.started, true)}`, 'started'),
       entry.ended === null ? null : span('', `${t('dgEndedAt')} ${clockText(entry.ended, true)}`, 'ended')
     ], 'meta'),
-    entry.goal ? node('p', { className: 'omh-pane-page-goal' }, entry.goal, 'goal') : null
+    stale ? node('p', { className: 'omh-pane-stale', role: 'status' }, t('rrStale'), 'stale') : null
   ])
 }
 
@@ -6640,19 +7684,53 @@ function RunLink({ item }) {
 
 // The open node, beside the graph or under it: what it is, each attempt, what it is parked on, what it handed back,
 // the pull requests it named, and the way into its child's chat.
-function RunNode({ view, lane, onClose }) {
-  const canOpen = !!view.childSession && typeof host.openSession === 'function'
-  const status = lane.status && lane.status !== lane.state ? ` · ${stateWord(lane.status)}` : ''
+function RunRelations({ dag, lane, onPick }) {
+  return [[lane.parents, 'dgDependsOn'], [lane.children, 'rrFollowing']].map(function (pair) {
+    const [ids, label] = pair
+    if (!ids.length) return null
+    return div('omh-pane-relations', [
+      span('omh-pane-dv-sec-l', t(label), 'caption'),
+      node('div', {
+        className: 'omh-pane-dv-links',
+        // The dependency button disappears when its destination opens.
+        // Keep focus inside the same inspector, never on the document body.
+        onClickCapture: function (event) {
+          if (!event.target.closest('button')) return
+          const sheet = event.currentTarget.closest('.omh-pane-page-node')
+          if (sheet) {
+            sheet.scrollTop = 0
+            sheet.focus({ preventScroll: true })
+          }
+        }
+      }, ids.map(function (id) { return laneLink(dag, id, onPick) }), 'links')
+    ], label)
+  })
+}
+
+function RunNode({ entry, view, lane, dag, onPick, onClose, stale }) {
+  const openChild = !stale && runChatAction(entry, view.id, view.childSession, 'pgOpenChildFailed')
+  const status = ['ready', 'held'].includes(lane.status) ? stepWord(lane)
+    : lane.status && lane.status !== lane.state ? `${lane.word} · ${stateWord(lane.status)}` : lane.word
   // The close button's tip names Esc, and the sheet is not inside the graph that listens for it: a press with the
   // focus on the handoff, a link or the child's button closes it here.
+  const close = function (event) {
+    const target = event && event.currentTarget
+    const work = target && target.closest('.omh-pane-page-work')
+    const origin = work && work.querySelector('.omh-pane-dv-card[aria-pressed=true],.omh-pane-step[aria-pressed=true]')
+    onClose()
+    if (origin) origin.focus({ preventScroll: true })
+  }
   const onKey = function (event) {
     if (event.key !== 'Escape') return
     event.stopPropagation()
-    onClose()
+    close(event)
   }
-  return node('div', { className: 'omh-pane-page-node', 'data-node': view.id, onKeyDown: onKey }, [
+  return node('section', {
+    className: 'omh-pane-page-node', 'data-node': view.id, onKeyDown: onKey,
+    'aria-label': t('rrStage') + ' · ' + view.label, tabIndex: -1
+  }, div('omh-pane-stage-body', [
     node('div', { className: 'omh-pane-dv-head' }, [
-      span(`omh-pane-dv-badge ${toneClass(lane.tone)}`, `${lane.glyph} ${lane.word}${status}`),
+      span(`omh-pane-dv-badge ${toneClass(lane.tone)}`, `${lane.glyph} ${status}`),
       span('omh-pane-dv-name', view.label),
       withTip(
         'Esc',
@@ -6661,36 +7739,13 @@ function RunNode({ view, lane, onClose }) {
           {
             type: 'button',
             className: 'omh-pane-dv-x',
-            onClick: function () {
-              onClose()
-            }
+            onClick: close
           },
           t('dgClose')
         ),
         'close'
       )
     ]),
-    node('div', { className: 'omh-pane-page-facts' }, [
-      pageFact(t('pgRole'), view.role),
-      // The model's own name, as every other row of the pane writes it: the provider has its cell.
-      pageFact(t('pgModel'), view.model.split('/').pop(), jsx(ModelMark, { model: view.model, provider: view.provider, named: true }, 'mark')),
-      pageFact(t('pgProvider'), view.provider),
-      pageFact(t('pgRoute'), [view.route || view.category, view.routeWhy].filter(Boolean).join(' · '))
-    ]),
-    div('omh-pane-page-sec', [
-      pageCaption(t('pgAttempts'), view.attempts.length ? `${view.attempts.length}` : '', 'cap'),
-      view.attempts.length
-        ? view.attempts.map(function (attempt) {
-            return div('omh-pane-page-att', [
-              span('omh-pane-page-att-n', `#${attempt.n}`, 'n'),
-              span(`omh-pane-page-att-state ${toneClass(ATTEMPT_TONES[attempt.state] || '')}`, attempt.state === 'open' ? t('pgAttemptOpen') : stateWord(attempt.state), 'state'),
-              span('omh-pane-page-att-when', attemptSpan(attempt), 'when'),
-              attempt.summary ? div('omh-pane-page-att-text', attempt.summary, 'summary') : null,
-              attempt.parked && parkLine(attempt.parked) ? div('omh-pane-page-att-text omh-pane-mono', parkLine(attempt.parked), 'park') : null
-            ], `att-${attempt.n}`)
-          })
-        : node('p', { className: 'omh-pane-page-note' }, t('pgAttemptNone'), 'none')
-    ], 'attempts'),
     view.parked
       ? div('omh-pane-page-sec', [
           pageCaption(t('pgParked'), '', 'cap'),
@@ -6703,7 +7758,33 @@ function RunNode({ view, lane, onClose }) {
         ], 'parked')
       : null,
     div('omh-pane-page-sec', [
-      pageCaption(t('pgHandoff'), '', 'cap'),
+      pageCaption(t('pgAttempts'), view.attempts.length ? `${view.attempts.length}` : '', 'cap'),
+      view.attempts.length
+        ? view.attempts.slice().reverse().map(function (attempt, index) {
+            return div('omh-pane-page-att', [
+              span('omh-pane-page-att-n', `#${attempt.n}`, 'n'),
+              span(`omh-pane-page-att-state ${toneClass(ATTEMPT_TONES[attempt.state] || '')}`, attempt.state === 'open' ? t('pgAttemptOpen') : stateWord(attempt.state), 'state'),
+              span('omh-pane-page-att-when', attemptSpan(attempt), 'when'),
+              attempt.workspace ? div('omh-pane-page-att-text', attempt.workspace, 'workspace') : null,
+              attempt.summary ? div('omh-pane-page-att-text', attempt.summary, 'summary') : null,
+              attempt.parked && (index || !view.parked) && parkLine(attempt.parked) ? div('omh-pane-page-att-text omh-pane-mono', parkLine(attempt.parked), 'park') : null
+            ], `att-${attempt.n}`)
+          })
+        : node('p', { className: 'omh-pane-page-note' }, t('pgAttemptNone'), 'none')
+    ], 'attempts'),
+    jsx(RunRelations, { dag, lane, onPick }, 'relations'),
+    node('details', { className: 'omh-pane-routing' }, [
+      node('summary', {}, t('rrRouting'), 'caption'),
+      node('div', { className: 'omh-pane-page-facts' }, [
+        pageFact(t('pgRole'), view.role),
+        // The model's own name, as every other row of the pane writes it: the provider has its cell.
+        pageFact(t('pgModel'), view.model.split('/').pop(), jsx(ModelMark, { model: view.model, provider: view.provider, named: true }, 'mark')),
+        pageFact(t('pgProvider'), view.provider),
+        pageFact(t('pgRoute'), [view.route || view.category, view.routeWhy].filter(Boolean).join(' · '))
+      ])
+    ], 'routing'),
+    node('details', { className: 'omh-pane-page-sec omh-pane-handoff-fold' }, [
+      node('summary', {}, span('omh-pane-page-cap', t('pgHandoff')), 'cap'),
       view.handoff.present && view.handoff.text ? node('pre', { className: 'omh-pane-page-handoff', tabIndex: 0 }, view.handoff.text, 'text') : null,
       view.handoff.present
         ? view.handoff.text
@@ -6720,39 +7801,22 @@ function RunNode({ view, lane, onClose }) {
           })
         ], 'links')
       : null,
-    canOpen
-      ? node(
-          'button',
-          {
-            type: 'button',
-            className: 'omh-pane-page-act',
-            onClick: function () {
-              // The open is the host's and can fail (a child pruned since, a profile that is gone): say so.
-              Promise.resolve()
-                .then(function () {
-                  return host.openSession(view.childSession)
-                })
-                .catch(function (error) {
-                  if (typeof host.notify === 'function') host.notify({ kind: 'error', message: t('pgOpenChildFailed', { message: error ? errorText(error) : '' }) })
-                })
-            }
-          },
-          t('pgOpenChild'),
-          'child'
-        )
-      : null
-  ])
+    openChild ? node('button', { type: 'button', className: 'omh-pane-page-act', onClick: openChild }, t('pgOpenChild'), 'child') : null
+  ], view.id))
 }
 
 // The picked run: its head from the list at once, then what `/run` adds: the verdict and criteria, the graph drawn
 // by the pane's own view, and the open node's detail.
-function RunMain({ entry, focused, nodeId }) {
-  const run = useRun(entry ? entry.key : '', entry ? entry.run : '', !!entry && entry.state === 'running')
+function RunMain({ entry, focused, nodeId: requested, stale: listStale }) {
+  const run = useRun(entry ? entry.key : '', entry ? entry.run : '', !!entry && entry.state === 'running', entry && entry.session)
   const [options, setOptions] = useDagOptions()
   if (!entry) return node('div', { className: 'omh-pane-page-main' }, [])
   const failed = run.data && run.data.error ? safeText(run.data.error) : ''
   const detail = run.data && !run.data.error && run.data.run ? run.data : null
   const head = detail ? runEntry(detail.run) : entry
+  const stale = !!(listStale || run.error || failed)
+  const review = runReview(detail)
+  const nodeId = requested == null ? review.node : requested
   const graph = detail ? runGraph(detail) : null
   const dag = graph ? dagModel(graph) : null
   const record = dag && nodeId && dag.index[nodeId]
@@ -6774,26 +7838,36 @@ function RunMain({ entry, focused, nodeId }) {
         // The page's head already names the run and `/run` carries no usage, so the view draws no head, figures or stats.
         jsx(DagView, { dag, summary: '', options: { ...options, figures: false, stats: false }, onOptions: setOptions, receivedAt: run.receivedAt, picked: record ? nodeId : '', onPicked: pickNode }, `dag-${entry.key}|${entry.run}`),
         dropped ? node('p', { className: 'omh-pane-page-note' }, t('pgSuperseded', { count: dropped }), 'superseded') : null,
-        record ? null : node('p', { className: 'omh-pane-page-note' }, t('pgNodeHint'), 'hint')
+        record ? null : node('p', { className: 'omh-pane-page-note' }, requested ? t('rrGap') : t('pgNodeHint'), 'hint')
       ], 'graph'),
       record
         ? jsx(
             RunNode,
             {
-              view: runNodeView(record),
-              lane: dag.index[nodeId],
+              entry: head, view: runNodeView(record),
+              lane: dag.index[nodeId], dag, onPick: pickNode, stale,
               onClose: function () {
                 pickNode('')
               }
             },
-            `node-${nodeId}`
+            `node-${entry.key}|${entry.run}`
           )
         : null
     ], 'work')
   }
-  return node('div', { className: 'omh-pane-page-main', 'data-run': entry.run }, [
-    jsx(RunHead, { entry: head, focused }, 'head'),
-    detail ? jsx(RunVerdict, { run: detail.run }, 'verdict') : null,
+  return node('div', {
+    className: 'omh-pane-page-main', 'data-run': entry.run,
+    onKeyDown: function (event) {
+      if (record && event.key === 'Escape' && event.target.closest('.omh-pane-review,.omh-pane-change')) {
+        event.stopPropagation()
+        pickNode('')
+      }
+    }
+  }, [
+    entry.unlisted && !detail ? null : jsx(RunHead, { entry: head, detail, focused, review, onPick: pickNode, nodeId, stale }, 'head'),
+    jsx(RunChanges, { entry, detail, receivedAt: run.receivedAt, stale, onPick: pickNode }, `changes-${entry.key}|${entry.run}`),
+    detail ? jsx(RunVerdict, { run: detail.run }, `verdict-${entry.key}|${entry.run}`) : null,
+    detail && run.receivedAt ? span('omh-pane-observed', t('rrSeen', { time: clockText(run.receivedAt / 1000, true) }), 'observed') : null,
     work,
     detail && run.error ? node('p', { className: 'omh-pane-page-line' }, t('noticeBackend', { message: errorText(run.error) }), 'notice') : null
   ])
@@ -6801,29 +7875,44 @@ function RunMain({ entry, focused, nodeId }) {
 
 // The page: a title line, the runs of every chat on the left, the picked run beside them.
 function DagPage() {
-  const gateway = useValue(host.state.gateway)
-  const focused = useValue(host.state.focusedStoredSessionId) || ''
+  const catalog = useMachines()
+  const appGateway = useValue(host.state.gateway)
+  const gateway = catalog.scope ? 'open' : appGateway
+  const stored = useValue(host.state.focusedStoredSessionId) || ''
   const feed = useRuns()
   const want = usePagePick()
-  const answered = feed.data && !feed.data.error ? feed.data : null
+  useValue(host.state.focusedSessionOwner || host.state.gateway)
+  const focused = !catalog.scope || JSON.stringify(catalog.scope) === JSON.stringify(focusedHudScope()) ? stored : ''
+  const ownerPending = !scopedRestSupported && hudOwnerPending()
+  const unavailableScope = ownerPending || (!!catalog.scope && !machineRoute(catalog.scope))
+  const answered = !unavailableScope && feed.data && !feed.data.error ? feed.data : null
   const model = runsModel(answered)
   // What stands in for the list: the gateway's state while it is not open, the pane's own words where the backend
   // did not answer, and a pending line until the first read lands.
   const failure = feed.data && feed.data.error ? safeText(feed.data.error) : feed.error ? errorText(feed.error) : ''
-  const line = gateway !== 'open' ? t('stateGateway', { state: gatewayWord(gateway) }) : answered ? '' : failure ? t('sectionUnavailable') : ''
-  const pending = gateway === 'open' && !answered && !failure
-  const entry = line || pending ? null : pickedRun(model, want)
+  const line = ownerPending ? t('machineOwnerPending') : unavailableScope ? machineScopeNotice() : gateway !== 'open' ? t('stateGateway', { state: gatewayWord(gateway) }) : answered ? '' : failure ? t('sectionUnavailable') : ''
+  const pending = !line && gateway === 'open' && !answered && !failure
+  const match = line || pending ? null : pickedRun(model, want)
+  // A capped list is not proof of deletion. A complete key can still address one /run.
+  const outside = !match && !line && !pending && model.truncated && want.key && want.run
+  const entry = outside ? { key: want.key, run: want.run, session: want.session, unlisted: true } : match
+  const missing = !entry && !line && !pending && !!(want.run || want.key || want.session)
   const listed = model.live.length + model.earlier.length
-  return node('div', { className: 'omh-pane omh-pane-page' }, [
+  return div('omh-pane omh-pane-page', div('omh-pane-layout', [
     node('header', { className: 'omh-pane-page-head' }, [
       node('h1', { className: 'omh-pane-page-title' }, t('pgTitle'), 'title'),
+      jsx(MachineSelector, { catalog }, 'machines'),
       entry ? span('omh-pane-page-sub omh-pane-mono', t('pgSummary', { live: model.live.length, total: listed }), 'sub') : null
     ], 'head'),
     node('div', { className: 'omh-pane-page-body' }, [
       jsx(RunList, { model, pending, line, notice: gateway === 'open' && failure ? t('noticeBackend', { message: failure }) : '', current: entry, focused }, 'list'),
-      jsx(RunMain, { entry, focused, nodeId: entry && want.key === entry.key && want.run === entry.run ? want.node : '' }, 'main')
+      missing
+        ? node('div', { className: 'omh-pane-page-main', role: 'status' }, [
+            node('p', { className: 'omh-pane-page-line' }, t('pgMissingRun'))
+          ], 'missing')
+        : jsx(RunMain, { entry, focused, stale: !!failure, nodeId: entry && want.run === entry.run ? want.node : null }, 'main')
     ], 'body')
-  ])
+  ]))
 }
 
 // What a chat row's chip says: how many nodes failed, first and in the error ink, then done/total. Two chats at 2/8
@@ -6843,6 +7932,10 @@ export function runChipLabel(entry) {
 // Nothing for a chat with no live run, so its row keeps its exact geometry.
 function RunBadge({ sessionId }) {
   const feed = useRuns()
+  // Session-row slots carry only a session id, not a connection-qualified
+  // owner. Do not put one machine's figures on another machine's same-id row.
+  if (scopedRestSupported || hudOwnerPending() || feed.error) return null
+  const epoch = runsEpoch
   const entry = feed.data && !feed.data.error ? liveRunOf(feed.data, sessionId) : null
   if (!entry) return null
   return withTip(
@@ -6861,7 +7954,7 @@ function RunBadge({ sessionId }) {
           // The press is the chip's, not the row's: without this it would also open the chat.
           if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
           if (event && typeof event.preventDefault === 'function') event.preventDefault()
-          openDagPage({ key: entry.key, run: entry.run })
+          if (epoch === runsEpoch) openDagPage({ key: entry.key, run: entry.run })
         }
       },
       runChipParts(entry.counts).map(function (part, index) {
@@ -6878,6 +7971,21 @@ export default {
   defaultEnabled: false,
   register(ctx) {
     rest = ctx.rest
+    scopedRestSupported = !!(ctx.restFeatures && ctx.restFeatures.scope)
+    // On hosts without a REST scope option, ctx.rest follows the focused agent.
+    // Drop the old list, detail cache identity, selection and outstanding reads together.
+    const ownerAtom = host.state.focusedSessionOwner
+    if (!scopedRestSupported && ownerAtom && typeof ownerAtom.subscribe === 'function') {
+      let previous = JSON.stringify(focusedHudScope())
+      const leave = ownerAtom.subscribe(function () {
+        const next = JSON.stringify(focusedHudScope())
+        if (previous === next) return
+        previous = next
+        resetPageScope(false)
+        resumeScopedRuns()
+      })
+      ctx.onDispose(leave)
+    }
     // The app's plugin i18n door (`createPluginI18n`): `register` takes the
     // locale bundles, `t` answers in the app's language. Older hosts lack
     // it, and the English table answers there.
@@ -6914,6 +8022,10 @@ export default {
     ctx.onDispose(function () {
       removeStyle()
       rest = null
+      scopedRestSupported = false
+      catalogGeneration += 1
+      Object.assign(machineCatalog, { entries: [], routes: [], scope: null, error: '', ready: false })
+      machineListeners.clear()
       pluginI18n = null
       Object.assign(turnClock, newTurnClock())
       turnListeners.clear()
@@ -6922,6 +8034,7 @@ export default {
       openExternal = null
       pageReachable = false
       runsEpoch += 1
+      runSnapshots.clear()
       runsReading = false
       runsStale = false
       pushSeen = false
@@ -6929,7 +8042,7 @@ export default {
       stopRuns()
       Object.assign(runsFeed, { data: null, error: null })
       pagePickListeners.clear()
-      Object.assign(pagePick, { key: '', run: '', session: '', node: '' })
+      Object.assign(pagePick, { key: '', run: '', session: '', node: null })
     })
     const contributions = [
       {

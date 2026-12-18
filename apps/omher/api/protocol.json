@@ -35,6 +35,10 @@
           "optional": true,
           "type": "string"
         },
+        "receipt_key": {
+          "optional": true,
+          "type": "string"
+        },
         "request_id": {
           "optional": false,
           "type": "string"
@@ -253,6 +257,22 @@
         }
       }
     },
+    "chat.bg": {
+      "fields": {
+        "bg_waiting": {
+          "optional": false,
+          "type": "number"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
     "chat.lost": {
       "fields": {
         "bot": {
@@ -264,6 +284,30 @@
           "type": "LostTurn[]"
         },
         "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "chat.reset": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "previous_target_session_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "session_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "target_session_id": {
           "optional": true,
           "type": "string"
         }
@@ -349,6 +393,166 @@
         },
         "text": {
           "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "device.authorize": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "detail": {
+          "optional": true,
+          "type": "string"
+        },
+        "device_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "session_key": {
+          "optional": true,
+          "type": "string"
+        },
+        "summary": {
+          "optional": false,
+          "type": "string"
+        },
+        "tool": {
+          "optional": false,
+          "type": "string"
+        },
+        "tool_call_id": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "device.cancel": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "device_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "exec_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "device.exec": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "command": {
+          "optional": false,
+          "type": "string"
+        },
+        "cwd": {
+          "optional": true,
+          "type": "string"
+        },
+        "device_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "exec_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "grant": {
+          "optional": false,
+          "type": "string"
+        },
+        "login": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "session_key": {
+          "optional": true,
+          "type": "string"
+        },
+        "stdin": {
+          "optional": true,
+          "type": "string"
+        },
+        "timeout_s": {
+          "optional": false,
+          "type": "number"
+        }
+      }
+    },
+    "device.expired": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "reason": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "device.release": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "device_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "grant": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
           "type": "string"
         }
       }
@@ -453,6 +657,58 @@
         },
         "session": {
           "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "model.outcome": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "message": {
+          "optional": true,
+          "type": "string"
+        },
+        "model": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        },
+        "reasoning": {
+          "optional": true,
+          "type": "string"
+        },
+        "reasoning_levels": {
+          "optional": false,
+          "type": "string[]"
+        },
+        "reasoning_wire": {
+          "optional": true,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "status": {
+          "optional": false,
+          "type": "\"applied\" | \"refused\" | \"confirmation_required\""
+        },
+        "target_model": {
+          "optional": false,
+          "type": "string"
+        },
+        "target_provider": {
+          "optional": false,
           "type": "string"
         }
       }
@@ -626,6 +882,10 @@
         "text": {
           "optional": true,
           "type": "string"
+        },
+        "turns": {
+          "optional": true,
+          "type": "number"
         }
       }
     },
@@ -991,6 +1251,10 @@
           "optional": true,
           "type": "BotAsk"
         },
+        "command_at": {
+          "optional": true,
+          "type": "number"
+        },
         "dag": {
           "optional": true,
           "type": "{ run: string; node: string }[]"
@@ -1014,11 +1278,23 @@
         "tool_id": {
           "optional": false,
           "type": "string"
+        },
+        "work_key": {
+          "optional": true,
+          "type": "string"
         }
       }
     },
     "turn.end": {
       "fields": {
+        "answer_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "bg_waiting": {
+          "optional": true,
+          "type": "number"
+        },
         "bot": {
           "optional": false,
           "type": "string"
@@ -1038,6 +1314,10 @@
         "session": {
           "optional": true,
           "type": "string"
+        },
+        "suggestion": {
+          "optional": true,
+          "type": "{ text: string; source: \"hermes\" | \"state\" }"
         }
       }
     },
@@ -1049,6 +1329,146 @@
         },
         "session": {
           "optional": true,
+          "type": "string"
+        }
+      }
+    },
+    "voice.stt.error": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "message": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.stt.final": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "transcript": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.stt.partial": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "text": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.tts.chunk": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "data_base64": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.tts.end": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.tts.fallback": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      }
+    },
+    "voice.tts.start": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "channels": {
+          "optional": false,
+          "type": "number"
+        },
+        "sample_rate": {
+          "optional": false,
+          "type": "number"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
           "type": "string"
         }
       }
@@ -1178,6 +1598,24 @@
       },
       "result": "Record<string, never>"
     },
+    "acp.icon": {
+      "params": {
+        "agent": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "AcpRegistryIcon"
+    },
+    "acp.registry": {
+      "params": {
+        "refresh": {
+          "optional": true,
+          "type": "boolean"
+        }
+      },
+      "result": "AcpRegistryResult"
+    },
     "approval.respond": {
       "params": {
         "bot": {
@@ -1288,6 +1726,10 @@
         }
       },
       "result": "{ job: string }"
+    },
+    "automations.proof": {
+      "params": {},
+      "result": "CronProofRead"
     },
     "automations.remove": {
       "params": {
@@ -1636,15 +2078,36 @@
       },
       "result": "ChatOpenResult"
     },
+    "chat.reset": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ session_id: string; target_session_id: string; previous_target_session_id: string }"
+    },
     "chat.send": {
       "params": {
         "attachment_ids": {
           "optional": true,
           "type": "string[]"
         },
+        "auto_thread": {
+          "optional": true,
+          "type": "boolean"
+        },
         "bot": {
           "optional": false,
           "type": "string"
+        },
+        "interrupted": {
+          "optional": true,
+          "type": "boolean"
         },
         "queued": {
           "optional": true,
@@ -1658,12 +2121,24 @@
           "optional": true,
           "type": "string"
         },
+        "surface": {
+          "optional": true,
+          "type": "\"voice-live\""
+        },
         "text": {
           "optional": false,
           "type": "string"
+        },
+        "voice_context": {
+          "optional": true,
+          "type": "string"
+        },
+        "voice_turn": {
+          "optional": true,
+          "type": "boolean"
         }
       },
-      "result": "{ input_id: string; paused?: boolean }"
+      "result": "{ input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string }"
     },
     "chat.set_model": {
       "params": {
@@ -1683,15 +2158,23 @@
           "optional": true,
           "type": "string"
         },
+        "restore_default": {
+          "optional": true,
+          "type": "boolean"
+        },
         "session": {
           "optional": true,
           "type": "string"
         }
       },
-      "result": "ModelCurrent & { reasoning_levels?: string[] }"
+      "result": "ModelCurrent & { reasoning_levels?: string[]; restore?: \"inherited\" | \"busy\" | \"pending\" | \"partial\" | \"refused\" | \"unconfirmed\" } & ({ status?: never } | { status: \"deferred\"; request_id: string; target_model: string; target_provider: string })"
     },
     "chat.steer": {
       "params": {
+        "auto_thread": {
+          "optional": true,
+          "type": "boolean"
+        },
         "bot": {
           "optional": false,
           "type": "string"
@@ -1749,6 +2232,45 @@
       },
       "result": "{ title: string; model?: string; started?: number }"
     },
+    "cloud.connect": {
+      "params": {
+        "account_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "agent_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "CloudConnectResult"
+    },
+    "cloud.machines": {
+      "params": {},
+      "result": "CloudMachinesResult"
+    },
+    "cloud.refresh": {
+      "params": {
+        "account_id": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "CloudMachinesResult"
+    },
+    "cloud.start": {
+      "params": {
+        "account_id": {
+          "optional": true,
+          "type": "string"
+        },
+        "agent_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "CloudStartResult"
+    },
     "commands.list": {
       "params": {
         "bot": {
@@ -1791,6 +2313,62 @@
         }
       },
       "result": "ComputerToggle"
+    },
+    "delegation.pause": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "paused": {
+          "optional": false,
+          "type": "boolean"
+        }
+      },
+      "result": "{ supported: boolean; paused: boolean }"
+    },
+    "delegation.status": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ supported: boolean; paused: boolean; max_spawn_depth: number; max_concurrent_children: number; active: { subagent_id: string; parent_id: string | null; depth: number; goal: string; delegation_id: string | null; model: string; status: string; tool_count: number; started_at: number | null }[] }"
+    },
+    "device.declare": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "device": {
+          "optional": false,
+          "type": "DeviceDeclaration | null"
+        }
+      },
+      "result": "DeviceDeclareResult"
+    },
+    "device.respond": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "error": {
+          "optional": true,
+          "type": "DeviceRpcError"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "result": {
+          "optional": true,
+          "type": "Record<string, unknown>"
+        }
+      },
+      "result": "DeviceRespondResult"
     },
     "display.status": {
       "params": {
@@ -1940,6 +2518,74 @@
       },
       "result": "{ places: LinkPlaces }"
     },
+    "machines.list": {
+      "params": {},
+      "result": "HermesMachines"
+    },
+    "machines.set": {
+      "params": {
+        "host": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": true,
+          "type": "string"
+        },
+        "label": {
+          "optional": false,
+          "type": "string"
+        },
+        "on": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "port": {
+          "optional": true,
+          "type": "number"
+        }
+      },
+      "result": "HermesMachineSet"
+    },
+    "mcp.reload": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "confirm": {
+          "optional": true,
+          "type": "boolean"
+        }
+      },
+      "result": "McpReloadResult"
+    },
+    "mcp.status": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "McpStatusResult"
+    },
+    "mcp.test": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        },
+        "refresh": {
+          "optional": true,
+          "type": "boolean"
+        }
+      },
+      "result": "McpTestResult"
+    },
     "media.read": {
       "params": {
         "bot": {
@@ -1966,7 +2612,66 @@
       },
       "result": "ModelOptions"
     },
+    "panel.commit": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "files": {
+          "optional": true,
+          "type": "string[]"
+        },
+        "message": {
+          "optional": false,
+          "type": "string"
+        },
+        "path": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "ShipCommit"
+    },
     "panel.diff": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "path": {
+          "optional": false,
+          "type": "string"
+        },
+        "scope": {
+          "optional": true,
+          "type": "\"uncommitted\" | \"branch\""
+        }
+      },
+      "result": "WorktreeDiff"
+    },
+    "panel.open_pr": {
+      "params": {
+        "body": {
+          "optional": true,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "path": {
+          "optional": false,
+          "type": "string"
+        },
+        "title": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "ShipPr"
+    },
+    "panel.push": {
       "params": {
         "bot": {
           "optional": false,
@@ -1977,7 +2682,20 @@
           "type": "string"
         }
       },
-      "result": "WorktreeDiff"
+      "result": "ShipPush"
+    },
+    "panel.ship_state": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "path": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "ShipState"
     },
     "panel.terminal": {
       "params": {
@@ -2415,7 +3133,7 @@
           "type": "string"
         }
       },
-      "result": "{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean }[]; seatable?: string[] }"
+      "result": "{ rooms: { room_id: string; name: string; members: string[]; disbanded: boolean; revision?: number; updated_at?: number; origin?: \"omher\" | \"elsewhere\" }[]; seatable?: string[]; can_edit_members?: boolean }"
     },
     "rooms.log": {
       "params": {
@@ -2516,7 +3234,7 @@
           "type": "string"
         }
       },
-      "result": "{ room_id: string; name: string; members: string[]; room_members?: { member_id: string; profile: string; handle: string; display_name: string }[]; context?: { purpose: string; notes: string; routing: string; lead_member_id: string }; routing_modes?: string[]; driver_status: string; member_activity?: { member_id: string; profile: string; display_name: string; status: string; round_index?: number; started_at?: number; progress_at?: number; tool?: string }[]; max_rounds?: number | null; max_continues?: number | null; last_error?: string | null; pending_actions_count?: number; pending_actions?: { kind: string; member_id: string; display_name: string; task_id: string; execution_generation: number; request_id?: string; command?: string; description?: string; reason?: string }[]; change_events?: boolean }"
+      "result": "{ room_id: string; name: string; revision?: number | null; members: string[]; room_members?: { member_id: string; profile: string; handle: string; display_name: string }[]; context?: { purpose: string; notes: string; routing: string; lead_member_id: string }; routing_modes?: string[]; driver_status: string; member_activity?: { member_id: string; profile: string; display_name: string; status: string; round_index?: number; started_at?: number; progress_at?: number; tool?: string }[]; max_rounds?: number | null; max_continues?: number | null; last_error?: string | null; pending_actions_count?: number; pending_actions?: { kind: string; member_id: string; display_name: string; task_id: string; execution_generation: number; request_id?: string; command?: string; description?: string; reason?: string }[]; change_events?: boolean }"
     },
     "rooms.stop": {
       "params": {
@@ -2530,6 +3248,27 @@
         }
       },
       "result": "{ cancelled: boolean }"
+    },
+    "rooms.update_members": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "expected_revision": {
+          "optional": false,
+          "type": "number"
+        },
+        "members": {
+          "optional": false,
+          "type": "string[]"
+        },
+        "room_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ room_id: string; name: string; revision: number; members: string[]; room_members: { member_id: string; profile: string; handle: string; display_name: string }[] }"
     },
     "routines.list": {
       "params": {
@@ -2653,6 +3392,15 @@
       },
       "result": "{ subagents: { subagent_id: string; goal: string; status: string; model: string; last_tool: string; tool_count: number; accepting_steer: boolean }[] }"
     },
+    "subagents.roster": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ supported: boolean; sessions: { session_id: string; active_children: number; active_processes: number }[] }"
+    },
     "subagents.steer": {
       "params": {
         "bot": {
@@ -2718,6 +3466,19 @@
       },
       "result": "{ state: FolderGitState | null; later?: boolean }"
     },
+    "updates.component": {
+      "params": {
+        "component": {
+          "optional": false,
+          "type": "\"omh\" | \"hermes\""
+        },
+        "mode": {
+          "optional": false,
+          "type": "\"inspect\" | \"manual\" | \"background\""
+        }
+      },
+      "result": "ComponentUpdate"
+    },
     "usage.read": {
       "params": {
         "sources": {
@@ -2736,6 +3497,66 @@
       },
       "result": "VoiceInfo"
     },
+    "voice.lease": {
+      "params": {
+        "active": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "kind": {
+          "optional": false,
+          "type": "\"stt\" | \"tts\""
+        },
+        "lease": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ supported: boolean; active: boolean }"
+    },
+    "voice.live_session": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "history": {
+          "optional": true,
+          "type": "VoiceLiveHistoryMessage[]"
+        },
+        "sdp": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "VoiceLiveSessionResult"
+    },
+    "voice.live_status": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "VoiceLiveStatus"
+    },
+    "voice.set_mode": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "mode": {
+          "optional": false,
+          "type": "VoiceChatMode"
+        }
+      },
+      "result": "VoiceLiveStatus"
+    },
     "voice.speak": {
       "params": {
         "bot": {
@@ -2753,6 +3574,62 @@
       },
       "result": "VoiceSpeech"
     },
+    "voice.stt.cancel": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "voice.stt.chunk": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "data_base64": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "voice.stt.start": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "sample_rate": {
+          "optional": false,
+          "type": "number"
+        }
+      },
+      "result": "{ stream_id: string }"
+    },
+    "voice.stt.stop": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
     "voice.transcribe": {
       "params": {
         "bot": {
@@ -2769,6 +3646,58 @@
         }
       },
       "result": "{ transcript: string; provider: string }"
+    },
+    "voice.tts.feed": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "text": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ cut?: boolean }"
+    },
+    "voice.tts.finish": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "voice.tts.start": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ stream_id: string }"
+    },
+    "voice.tts.stop": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "stream_id": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
     }
   },
   "version": 1

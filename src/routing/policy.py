@@ -31,6 +31,7 @@ from .jev_addressing import jev_addressed_skill
 from .localization import normalized_phrase, phrase_is_spoken, routing_terms, routing_tokens
 from .materials_cues import OFFICE_FILE_MATERIAL_PHRASES
 from .model_compression_cues import MODEL_COMPRESSION_ANCHORS, MODEL_COMPRESSION_SHARED_PHRASES
+from .heretic_cues import HERETIC_ANCHORS, HERETIC_SHARED_PHRASES
 from .skill_eval_cues import (
     SKILL_EVAL_ANCHORS,
     SKILL_EVAL_SHARED_PHRASES,
@@ -2258,6 +2259,18 @@ EVERYDAY_SENSE_PHRASES: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {
             }
         ),
     ),
+    # "pair my phone with the car over bluetooth" is not the omh-mobile app;
+    # each phrase keeps this route alone or beside a word of the computer, SSH
+    # or OMH.
+    "mobile-pair": (
+        ("pair my phone", "pair the phone"),
+        frozenset(
+            {
+                "computer", "desktop", "key", "laptop", "linux", "mac", "macbook", "machine", "omh", "omh-mobile",
+                "server", "ssh", "ssh-ed25519", "terminal", "workstation",
+            }
+        ),
+    ),
     # "fine-tune the wording of this email", "my workout needs some
     # fine-tuning", "our dpo needs a report" (a data protection officer) and "a
     # lora gateway for the soil sensors" (a radio) are not model training; each
@@ -2288,6 +2301,11 @@ EVERYDAY_SENSE_PHRASES: dict[str, tuple[tuple[str, ...], frozenset[str]]] = {
     # beside a template id or a word that applies, lists or shows one, and
     # never beside a word of code (`bot_template_code_sense`).
     "bot-template": (BOT_TEMPLATE_SHARED_PHRASES, BOT_TEMPLATE_ANCHORS),
+    # "uncensor this manga page", "remove censorship from the news site", "who
+    # was the most famous heretic" and "make my reply less sycophantic" name a
+    # page, a site, a person or an email; each phrase keeps this route only
+    # alone or beside a word of model weights.
+    "heretic": (HERETIC_SHARED_PHRASES, HERETIC_ANCHORS),
     # "we need to backfill the open position on the team", "my family lineage
     # goes back to scotland", "duplicate events in my calendar" and "the batch
     # job at the bakery" are not pipelines; each phrase keeps this route only

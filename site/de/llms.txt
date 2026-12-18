@@ -1,0 +1,18 @@
+# Oh My Hermes auf Deutsch
+
+> Oh My Hermes (OMH) ist ein unabhängiges Open-Source-Plugin für Hermes Agent von Nous Research. Beschreibe dein Ziel im Chat. OMH hilft Hermes, passende Skills auszuwählen, die Arbeit aufzuteilen und Ergebnisse zu prüfen. Mit der Desktop-App omher kannst du unter macOS, Windows und Linux mit deinen Hermes-Bots arbeiten.
+
+Hier findest du die häufigsten Fragen zu Oh My Hermes auf Deutsch. Weiterführende Anleitungen sind auf Englisch verfügbar.
+
+## Installation
+
+Für OMH führst du unter macOS oder Linux `curl -fsSL https://omher.app/install | sh` aus, unter Windows in PowerShell `irm https://omher.app/install.ps1 | iex`. Starte danach `omh setup`. Um Hermes Agent, OMH und die Desktop-App zusammen zu installieren, verwende unter macOS oder Linux `curl -fsSL https://omher.app/omher | sh` und unter Windows `irm https://omher.app/omher.ps1 | iex`. Die nächsten Schritte findest du in der Einstiegsanleitung.
+<https://omher.app/de/faq/#install>
+
+## FAQ auf Deutsch
+
+- [Oh My Hermes FAQ | Installation, Updates und Hilfe](https://omher.app/de/faq/): Erfahre, wie du Oh My Hermes einrichtest, Aufgaben in der Desktop-App omher fortsetzt, Modellkosten prüfst und bei Problemen Hilfe bekommst.
+
+## Weitere Informationen auf Englisch
+
+- [Dokumentation](https://omher.app/docs/) (auf Englisch)

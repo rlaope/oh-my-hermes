@@ -1,0 +1,220 @@
+/* Reverse user_device bridge (OMHER-BOUNDARY rule 92): solid opaque matte tokens, WCAG AA contrast. */
+
+.ud-warn {
+  margin: 0;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--side);
+  color: var(--warn-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ud-err {
+  margin: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ud-revoke-btn {
+  padding: 5px 11px;
+  border-radius: var(--r);
+  border: 1px solid var(--danger);
+  background: transparent;
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ud-revoke-btn:hover:not(:disabled) {
+  background: var(--danger);
+  color: var(--bg);
+}
+
+.ud-revoke-btn:focus-visible {
+  outline: 1px solid var(--quiet);
+  outline-offset: 1px;
+}
+
+.ud-revoke-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ud-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ud-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--body);
+}
+
+.ud-item-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ud-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.ud-badge.ok {
+  color: var(--ok-text);
+  border-color: var(--ok-text);
+}
+
+.ud-badge.bad {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.ud-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.ud-meta {
+  flex-shrink: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Consent card host: floating bottom-right solid-matte card so remote asks are never missed. */
+.ud-ask-host {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 950;
+  width: min(460px, calc(100vw - 32px));
+}
+
+.ud-ask-card {
+  background: var(--pop);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-bubble);
+  padding: 14px 16px;
+  box-shadow: var(--pop-shadow);
+  color: var(--ink);
+}
+
+.ud-ask-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ud-ask-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ud-ask-who b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.ud-ask-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 4px;
+}
+
+.ud-ask-summary {
+  font-size: 12.5px;
+  color: var(--body);
+  margin: 0 0 10px;
+  line-height: 1.4;
+}
+
+.ud-ask-detail {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ud-ask-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.ud-ask-btn {
+  padding: 6px 12px;
+  border-radius: var(--r);
+  border: 1px solid var(--line-strong);
+  background: var(--side);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ud-ask-btn:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.ud-ask-btn:focus-visible {
+  outline: 1px solid var(--quiet);
+  outline-offset: 1px;
+}
+
+.ud-ask-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ud-ask-btn.deny {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.ud-ask-btn.deny:hover:not(:disabled) {
+  background: var(--danger);
+  color: var(--bg);
+}

@@ -3,6 +3,7 @@
 import { Terminal } from "@xterm/xterm";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { feed } from "./engine";
 import { dimmed, divider, HISTORY_EVERY_MS, HISTORY_LINES, HISTORY_SPREAD_MS, restoredText, serializeTail, trimTail, type HistoryHost } from "./history";
 import { parseTermSettings, resetTermSettings, TERM_DEFAULTS, writeTermSettings } from "./settings";
 import { parseSavedTabs } from "../../terminal/state";
@@ -72,6 +73,49 @@ describe("terminal history", () => {
     expect(got).not.toContain("row 0");
     t.dispose();
     back.dispose();
+  });
+
+  it.each([false, true])("replays a full history before live output with document.hidden = %s", async (hidden) => {
+    const size = 16 * 1024;
+    const row = "x".repeat(78) + "\r\n";
+    // The dim prefix takes eight code units. Put an emoji and an SGR across consecutive boundaries.
+    const block = row.repeat(Math.floor(size / row.length));
+    const first = block.padEnd(size - 9, "a") + "😀한\r\n";
+    const second = (first + block).padEnd(2 * size - 10, "b") + "\x1b[31m색\x1b[0m\r\n";
+    const body = second + row.repeat(HISTORY_LINES - second.split("\r\n").length) + "last";
+    const back = await restoredText(host({ text: body, at: 1_700_000_000 }), "s1");
+    expect(back.slice(size - 1, size + 1)).toBe("😀");
+    expect(back.slice(2 * size - 2, 2 * size + 3)).toBe("\x1b[31m");
+    const make = () => new Terminal({ cols: 100, rows: 12, scrollback: HISTORY_LINES + 10, allowProposedApi: true });
+    const term = make();
+    const twin = make();
+    const order: string[] = [];
+    const writes = vi.spyOn(term, "write");
+    try {
+      vi.stubGlobal("document", { hidden });
+      feed(term, back, () => order.push("divider"));
+      const queued = writes.mock.calls.length;
+      await new Promise<void>((resolve) => feed(term, new TextEncoder().encode("live"), () => {
+        order.push("live");
+        resolve();
+      }));
+      await write(twin, back + "live");
+      expect(order).toEqual(["divider", "live"]);
+      const actual = lines(term);
+      expect(actual).toEqual(lines(twin));
+      expect(actual.at(-1)).toBe("live");
+      expect(serializeTail(term, SerializeAddon)).toBe(serializeTail(twin, SerializeAddon));
+      if (hidden) expect(queued).toBe(1);
+      else {
+        // This scratch space survives parking, including xterm's reset and disposal.
+        const core = (term as unknown as { _core: { _inputHandler: { _parseBuffer: Uint32Array } } })._core;
+        expect(core._inputHandler._parseBuffer.byteLength).toBeLessThanOrEqual(64 * 1024);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      term.dispose();
+      twin.dispose();
+    }
   });
 
   it("gives nothing to write back when nothing was kept, or history is off", async () => {

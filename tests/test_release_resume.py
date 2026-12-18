@@ -50,6 +50,7 @@ class ReleaseResumeTests(unittest.TestCase):
             # Then
             self.assertEqual(code, 0, output)
             create = next(call for call in calls if call[:2] == ['release', 'create'])
+            self.assertTrue(any(arg.endswith('omh-celestials.zip#OMH Celestials for Hermes Desktop') for arg in create))
             self.assertIn('--notes-file', create)
             self.assertNotIn('--generate-notes', create)
 
@@ -119,5 +120,16 @@ class ReleaseResumeTests(unittest.TestCase):
             # Then
             self.assertEqual(code, 0, output)
             self.assertEqual(calls[0], ['release', 'view', 'v2.0.4', '--json', 'body'])
-            self.assertTrue(any(call[:2] == ['release', 'upload'] for call in calls), calls)
+            uploads = [call[3] for call in calls if call[:2] == ['release', 'upload']]
+            self.assertEqual(sum(arg.endswith('omh-celestials.zip#OMH Celestials for Hermes Desktop') for arg in uploads), 1)
             self.assertEqual(calls[-1], ['release', 'view', 'v2.0.4', '--json', 'body'])
+
+    def test_resuming_never_overwrites_a_theme_and_refuses_duplicates(self):
+        for scenario, expected in [('theme_present', 0), ('theme_duplicate', 1)]:
+            with self.subTest(scenario=scenario), TemporaryDirectory() as tmp:
+                code, calls, output = exercise_workflow(Path(tmp) / scenario, scenario)
+                self.assertEqual(code, expected, output)
+                self.assertTrue(any(call[:2] == ['release', 'view'] and 'omh-celestials.zip' in call[-1] for call in calls))
+                self.assertFalse(any(
+                    call[:2] == ['release', 'upload'] and 'omh-celestials.zip' in call[3] for call in calls
+                ), calls)

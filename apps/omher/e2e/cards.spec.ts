@@ -61,39 +61,48 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-test("approval: card with mono command, coloured buttons of one weight; Deny collapses it and stops the turn", async ({ page }) => {
+test("approval: compact controls keep a risky command deny-first and Deny stops the turn", async ({ page }) => {
   const events = recordEvents(page);
   await open(page);
   await send(page, "/approve clean the build");
   const tl = page.getByTestId("timeline");
   const card = tl.getByTestId("card-approval");
   await expect(card).toBeVisible();
-  await expect(card).toContainText("Run shell command");
+  await expect(card.locator(".card-title")).toHaveText("Run this command?");
+  await expect(card.getByTestId("card-reason")).toHaveCount(0);
   const cmd = card.locator(".card-cmd");
   await expect(cmd).toHaveText("rm -rf ./build");
   expect(await cmd.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/mono|Menlo/i);
   const btn = (name: string) => card.getByRole("button", { name, exact: true });
-  for (const name of ["Allow once", "Allow for session", "Deny"]) await expect(btn(name)).toBeVisible();
-  // no brand gradient on any button; every answer carries the same weight and size, each in its own colour (Deny
-  // red, Allow once violet, Allow for session amber); Deny comes first
-  for (const name of ["Allow once", "Allow for session", "Deny"]) {
-    const bgImage = await btn(name).evaluate((el) => getComputedStyle(el).backgroundImage);
-    expect(bgImage).toBe("none");
+  const more = btn("More approval options");
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect(btn("Allow for session")).toHaveCount(0);
+  const actions = [btn("Deny"), btn("Allow once"), more];
+  const boxes = await Promise.all(actions.map((action) => action.boundingBox()));
+  for (const [index, box] of boxes.entries()) {
+    expect(box!.height).toBeGreaterThanOrEqual(30);
+    expect(box!.y).toBeCloseTo(boxes[0]!.y, 0);
+    if (index > 0) expect(box!.x).toBeGreaterThan(boxes[index - 1]!.x + boxes[index - 1]!.width);
   }
-  const looks = await Promise.all(
-    ["Deny", "Allow once", "Allow for session"].map((n) =>
-      btn(n).evaluate((el) => {
-        const cs = getComputedStyle(el);
-        return { weight: cs.fontWeight, height: el.getBoundingClientRect().height, color: cs.color, bg: cs.backgroundColor };
-      }),
-    ),
-  );
-  expect(new Set(looks.map((l) => `${l.weight}|${l.height}`)).size).toBe(1);
-  expect(new Set(looks.map((l) => l.color)).size).toBe(3);
-  expect(new Set(looks.map((l) => l.bg)).size).toBe(3);
-  const order = await card.getByRole("button").allTextContents();
-  expect(order.slice(0, 3)).toEqual(["Deny", "Allow once", "Allow for session"]);
+  for (const [i, action] of actions.slice(0, 2).entries()) {
+    await expect(action).toHaveAttribute("aria-keyshortcuts", String(i + 1));
+  }
+  const bg = await btn("Allow once").evaluate((el) => getComputedStyle(el).backgroundColor);
+  await expect(btn("Deny")).toHaveCSS("background-color", bg);
+  await more.click();
+  const menu = page.getByRole("dialog", { name: "More approval options" });
+  await expect(menu.getByRole("button", { name: "Allow for session" })).toHaveAttribute("aria-keyshortcuts", "3");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+  expect(await calls("approval.respond")).toEqual([]);
   await page.screenshot({ path: join(SHOTS, "cards-approval-dark.png") });
+  await btn("Allow once").hover();
+  await expect(btn("Allow once")).not.toHaveCSS("background-color", bg);
+  await card.focus();
+  await page.keyboard.press("Tab");
+  await expect(btn("Deny")).toBeFocused();
+  await expect(btn("Deny")).toHaveCSS("outline-style", "solid");
 
   const before = events.length;
   await btn("Deny").click();
@@ -117,13 +126,36 @@ test("approval: card with mono command, coloured buttons of one weight; Deny col
   await page.screenshot({ path: join(SHOTS, "cards-denied-dark.png") });
 });
 
+test("a plugin description stays prose, with the rule available separately and no invented grants", async ({ page }) => {
+  await open(page);
+  const rule = "Asked by the OMH toolcall rule 'check'.";
+  await mock("mock.emit", { events: [{
+    event: "approval.request", bot: "kami", request_id: "rule-1",
+    title: "Confirm the check.\n" + rule, command: "<terminal> (plugin approval rule)", choices: ["once", "deny"],
+  }] });
+  const ask = page.getByRole("group", { name: "Allow “terminal” to run?" });
+  await expect(ask.getByTestId("card-reason")).toHaveText("Confirm the check.");
+  await expect(ask.locator("pre")).toHaveCount(0);
+  await ask.getByRole("button", { name: "More approval options" }).click();
+  const panel = page.getByRole("dialog", { name: "More approval options" });
+  await expect(panel).toContainText(rule);
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await ask.getByTestId("card-reason").click();
+  await expect(panel).toHaveCount(0);
+  expect(await calls("approval.respond")).toEqual([]);
+});
+
 test("approval: Allow once runs it and collapses to 'Allowed once'", async ({ page }) => {
   await open(page);
   await send(page, "/approve");
   const tl = page.getByTestId("timeline");
   await tl.getByTestId("card-approval").getByRole("button", { name: "Allow once", exact: true }).click();
-  await expect(tl.getByTestId("card-line")).toHaveText(/Allowed once/);
   await expect(tl.getByTestId("bubble-bot").filter({ hasText: "approved: once" })).toBeVisible();
+  const log = tl.locator(".row-assistant + .row-activity.after-answer").last();
+  await expect(log.getByTestId("activity-toggle")).toHaveAttribute("aria-expanded", "false");
+  await expect(tl.getByTestId("card-line")).toHaveCount(0);
+  await log.getByTestId("activity-toggle").click();
+  await expect(log.getByTestId("card-line")).toHaveText(/Allowed once/);
   expect(await calls("approval.respond")).toEqual([
     expect.objectContaining({ params: expect.objectContaining({ choice: "once" }) }),
   ]);
@@ -285,34 +317,54 @@ test("a card left open when the turn is stopped collapses to one line", async ({
   expect(await calls("approval.respond")).toEqual([]);
 });
 
-test("in Korean the approval card's title is Korean too: Hermes' English reason shows under it as one quiet line", async ({ page }) => {
+test("approval: Korean command prompt shows only a supplied reason, and preserves the choices on a narrow stage", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
   await open(page);
   await mock("mock.ask", { bot: "kami", kind: "approval" });
-  const card = page.getByTestId("timeline").getByTestId("card-approval");
-  await expect(card.locator(".card-title")).toHaveText("승인이 필요해요");
-  await expect(card.getByTestId("card-reason")).toHaveText("Run shell command");
-  // shown, so not repeated in a tooltip; quieter than the title, and one line under it
+  const cards = page.getByTestId("timeline").getByTestId("card-approval");
+  await expect(cards.first().locator(".card-title")).toHaveText("이 명령을 실행할까요?");
+  await expect(cards.first().getByTestId("card-reason")).toHaveCount(0);
+  await cards.first().getByRole("button", { name: "승인 옵션 더 보기" }).click();
+  await expect(page.getByRole("dialog", { name: "승인 옵션 더 보기" }).getByRole("button", { name: "이 세션 동안 허용" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const title = "봇 채팅의 변경 사항을 확인하기 위해 테스트를 실행합니다.";
+  const command = "pnpm exec vitest run src/chat/activity";
+  const cwd = "apps/omher";
+  await mock("mock.emit", { events: [{ event: "approval.request", bot: "kami", request_id: "ko-2", title, command, cwd, choices: ["once", "deny"] }] });
+  await expect(cards).toHaveCount(2);
+  const card = cards.last();
+  await expect(card.getByTestId("card-reason")).toHaveText(title);
   await expect(card.locator(".card-title")).not.toHaveAttribute("title", /./);
+  await expect(card.getByTestId("card-cwd")).toHaveText(cwd);
+  await expect(card.getByRole("button")).toHaveText(["이번만 허용", "거부"]);
   const [tc, rc] = await Promise.all([card.locator(".card-title"), card.getByTestId("card-reason")].map((l) => l.evaluate((el) => getComputedStyle(el).color)));
   expect(rc).not.toBe(tc);
   const [tb, rb] = [(await card.locator(".card-title").boundingBox())!, (await card.getByTestId("card-reason").boundingBox())!];
   expect(rb.y).toBeGreaterThanOrEqual(tb.y + tb.height - 1);
-  // the bridge's own fallback title is known, and reads in Korean as itself
-  await mock("mock.emit", { events: [{ event: "approval.request", bot: "kami", request_id: "ko-2", title: "Allow this command?", command: "ls", choices: ["once", "deny"] }] });
-  await expect(page.getByTestId("timeline").getByTestId("card-approval").last().locator(".card-title")).toHaveText("이 명령을 허용할까요?");
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+b" : "Control+Shift+b");
+  await expect(page.locator(".window")).toHaveAttribute("data-sidebar-hidden", "true");
+  await page.setViewportSize({ width: 375, height: 820 });
+  await expect.poll(async () => (await card.boundingBox())!.width).toBeGreaterThan(250);
+  await expect(card.locator(".card-cmd")).toHaveText(command);
+  for (const part of [card, card.locator(".card-cmd"), card.getByTestId("card-cwd")]) {
+    expect(await part.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  }
+  await card.focus();
+  await page.keyboard.press("3");
+  expect(await calls("approval.respond")).toEqual([]);
 });
 
 test("light theme: card stays neutral", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("omher.theme", "light"));
   await open(page);
-  await page.evaluate(async () => {
-    const m = await import(/* @vite-ignore */ "/src/state/store.ts");
-    m.getStore().actions.setTheme("light");
-  });
   await send(page, "/approve");
   const card = page.getByTestId("card-approval");
   await expect(card).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  const colors = await card.getByRole("button", { name: /^(Deny|Allow once)$/ }).evaluateAll((rows) => rows.map((row) => getComputedStyle(row).color));
+  expect(colors).toHaveLength(2);
+  expect(new Set(colors).size).toBe(1);
   await page.screenshot({ path: join(SHOTS, "cards-approval-light.png") });
   await card.getByRole("button", { name: "Deny", exact: true }).click();
   await expect(page.getByTestId("card-line")).toHaveText(/Denied/);

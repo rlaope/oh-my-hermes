@@ -28,6 +28,7 @@ from typing import Any
 from ..local_store import atomic_write_json, read_json_object, utc_now
 from ..plugin_bundle.omh.hermes_delegation import (
     HERMES_MIXTURE_CATEGORY_CHAINS,
+    MIXTURE_CATEGORY_ALIASES,
     effective_provider_entitlements,
     entitlement_shaped_chain,
     load_mixture_chain_overrides,
@@ -127,6 +128,13 @@ def _routing_changes(previous: dict[str, Any], current: dict[str, Any], installe
 
 def _model_chain_changes(previous: dict[str, Any], current: dict[str, Any], paths: Any) -> list[dict[str, Any]]:
     before = previous.get("model_chains") if isinstance(previous.get("model_chains"), dict) else {}
+    # A baseline recorded before a rename names the old category (`review`
+    # before the 2026-12-10 split); it is compared as the category it became.
+    before = {
+        MIXTURE_CATEGORY_ALIASES.get(category, category): chain
+        for category, chain in before.items()
+        if category not in MIXTURE_CATEGORY_ALIASES or MIXTURE_CATEGORY_ALIASES[category] not in before
+    }
     after = current["model_chains"]
     overrides, _status = load_mixture_chain_overrides(paths.omh_home)
     entitlements, _source, _providers = effective_provider_entitlements(paths.omh_home, paths.hermes_home)

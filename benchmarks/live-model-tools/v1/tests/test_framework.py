@@ -15,6 +15,7 @@ from common import append_jsonl, tree_digest, write_json  # noqa: E402
 from runner import doctor, execute_one  # noqa: E402
 from statistics import analyze  # noqa: E402
 from auditing import audit  # noqa: E402
+from validation import validate  # noqa: E402
 
 
 class OmhBenchmarkFrameworkTests(unittest.TestCase):
@@ -197,7 +198,7 @@ class OmhBenchmarkFrameworkTests(unittest.TestCase):
             self.assertEqual(conditions, {"family"})
 
     def test_every_condition_enumeration_matches_the_declared_arms(self) -> None:
-        self.assertEqual(CONDITIONS, ("baseline", "optimized", "family", "unit", "unit_lean"))
+        self.assertEqual(CONDITIONS, ("baseline", "optimized", "family", "unit", "unit_lean", "unit_search_kinds"))
         schema = json.loads((BASE / "schemas" / "run-record.schema.json").read_text())
         self.assertEqual(schema["properties"]["condition"]["enum"], list(CONDITIONS))
         self.assertIn("prompt_digest", schema["properties"])
@@ -271,6 +272,64 @@ class OmhBenchmarkFrameworkTests(unittest.TestCase):
             self.assertTrue(audited["checks"]["conditions_declared"])
             write_json(report, {**result, "conditions": {"baseline": "unit", "optimized": "bogus"}})
             self.assertFalse(audit(BASE / "manifest.json", report)["checks"]["conditions_declared"])
+
+    def test_unit_search_kinds_compares_only_explicit_search_templates(self) -> None:
+        from omh_live import prompt_for_condition, task_digest
+        from runner import run_matrix
+
+        condition = "unit_search_kinds"
+        route = {"selected_model": "deepseek/deepseek-v4.1-flash-1017", "model_family": "deepseek",
+                 "selected_reasoning_effort": "high"}
+        task = "Return exact JSON locations as path, line, kind."
+        unit = prompt_for_condition(task, route, "unit")
+        for prefix in ("D", "E"):
+            for template, kinds in (("REFERENCES", "`definition` or `reference`"), ("PREDICATE", "`function`")):
+                prompt = prompt_for_condition(task, route, condition, template_id=f"{prefix}-{template}")
+                self.assertEqual(prompt, f"{unit}\n\nAllowed values for each location's `kind` field: {kinds}.")
+                self.assertEqual(task_digest(prompt), task_digest(unit))
+        for template_id in (None, "D-BUGFIX", "E-DEFINITION", "X-REFERENCES"):
+            with self.assertRaisesRegex(ValueError, "unit_search_kinds"):
+                prompt_for_condition(task, route, condition, template_id=template_id)
+
+        manifest = json.loads((BASE / "manifest.json").read_text())
+        with TemporaryDirectory() as root:
+            path = Path(root)
+            control, variant = path / "unit.jsonl", path / "kinds.jsonl"
+            for templates in (None, ["D-REFERENCES"], ["E-REFERENCES", "E-RENAME"]):
+                with self.assertRaisesRegex(ValueError, "unit_search_kinds"):
+                    run_matrix(BASE, manifest, "evaluation", condition, variant, templates=templates)
+                self.assertFalse(variant.exists())
+            for arm, output in (("unit", control), (condition, variant)):
+                completed = subprocess.run(
+                    [sys.executable, str(BASE / "bench.py"), "run", "--split", "evaluation",
+                     "--templates", "E-REFERENCES,E-PREDICATE", "--condition", arm, "--output", str(output)],
+                    capture_output=True, check=False, text=True,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                receipt = json.loads(completed.stdout)
+                self.assertEqual((receipt["scheduled"], receipt["passed"], receipt["paid_calls_launched"]), (6, 6, 0))
+            pairs = analyze(control, variant, 10, 7, manifest, baseline_condition="unit", optimized_condition=condition)
+            self.assertEqual(pairs["models"]["offline/fake-model"]["n"], 6)
+            rows = [json.loads(line) for line in variant.read_text().splitlines()]
+            for left, right in zip(control.read_text().splitlines(), rows, strict=True):
+                self.assertNotEqual(json.loads(left)["prompt_digest"], right["prompt_digest"])
+                self.assertEqual(right["head_omitted_blocks"], [])
+
+            # Live analysis must still require every scheduled search instance per model.
+            model = next(m for m in manifest["models"] if m.get("live"))
+            manifest["models"] = [model]
+            for count in (6, 5):
+                for arm, output in (("unit", control), (condition, variant)):
+                    output.write_text("".join(
+                        json.dumps({**row, "harness": "omh", "condition": arm, "model": model}) + "\n"
+                        for row in rows[:count]
+                    ), encoding="utf-8")
+                if count == 6:
+                    result = analyze(control, variant, 10, 7, manifest, baseline_condition="unit", optimized_condition=condition)
+                    self.assertEqual(next(iter(result["models"].values()))["n"], 6)
+                else:
+                    with self.assertRaisesRegex(ValueError, "incomplete evaluation matrix"):
+                        analyze(control, variant, 10, 7, manifest, baseline_condition="unit", optimized_condition=condition)
 
     def test_analysis_rejects_unscheduled_model_claim_matrix(self) -> None:
         manifest = json.loads((BASE / "manifest.json").read_text())
@@ -499,6 +558,109 @@ class OmhTargetedManifestAnalysisTests(unittest.TestCase):
             # the canonical matrix check: the old failure mode, still intact.
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("does not match the live manifest matrix", result.stderr)
+
+
+DEFINITION = {"path": "routes.py", "line": 1, "kind": "definition"}
+REFERENCE = {"path": "routes.py", "line": 3, "kind": "reference"}
+
+
+class SearchDiagnosticsTests(unittest.TestCase):
+    def _grade(self, answer: object, task_class: str = "search") -> dict:
+        with TemporaryDirectory() as root:
+            workspace = Path(root) / "workspace"
+            workspace.mkdir()
+            golden = Path(root) / "golden.json"
+            golden.write_text(json.dumps({"locations": [DEFINITION, REFERENCE]}), encoding="utf-8")
+            path = workspace / ".omh-benchmark-answer.json"
+            path.write_text(json.dumps(answer), encoding="utf-8")
+            return validate("E-REFERENCES", task_class, workspace, golden, path, [], {})
+
+    def test_kind_only_mismatch_still_fails_exact_scoring(self) -> None:
+        grade = self._grade({"locations": [DEFINITION, {**REFERENCE, "kind": "type_annotation"}]})
+        self.assertFalse(grade["pass"])
+        self.assertEqual(grade["failure_codes"], ["search_false_negative", "search_false_positive"])
+        self.assertEqual((grade["location_recall"], grade["location_precision"]), (0.5, 0.5))
+        self.assertEqual(grade["location_diagnostics"], {
+            "matched_path_lines": 2, "missing_path_lines": 0, "extra_path_lines": 0,
+            "kind_mismatches": 1, "malformed_entries": 0, "invalid_locations_shape": False,
+        })
+
+    def test_distinct_coordinates_and_kind_sets(self) -> None:
+        grade = self._grade({"locations": [
+            DEFINITION, DEFINITION, {**DEFINITION, "kind": "class"},
+            {**DEFINITION, "kind": "class_definition"}, {**REFERENCE, "path": "other.py"},
+        ]})
+        self.assertEqual(grade["location_diagnostics"], {
+            "matched_path_lines": 1, "missing_path_lines": 1, "extra_path_lines": 1,
+            "kind_mismatches": 1, "malformed_entries": 0, "invalid_locations_shape": False,
+        })
+
+    def test_malformed_entries_do_not_change_existing_set_scoring(self) -> None:
+        grade = self._grade({"locations": [
+            DEFINITION, REFERENCE, REFERENCE, None, {**DEFINITION, "line": True}, {"path": "no-line"},
+        ]})
+        self.assertTrue(grade["pass"])
+        self.assertEqual(grade["location_diagnostics"]["malformed_entries"], 3)
+        self.assertEqual(grade["location_diagnostics"]["matched_path_lines"], 2)
+
+    def test_malformed_kind_preserves_path_and_line_only(self) -> None:
+        grade = self._grade({"locations": [
+            {"path": "routes.py", "line": 1}, {**REFERENCE, "kind": []},
+        ]})
+        self.assertFalse(grade["pass"])
+        self.assertEqual(grade["location_recall"], 0.0)
+        self.assertEqual(grade["location_diagnostics"], {
+            "matched_path_lines": 2, "missing_path_lines": 0, "extra_path_lines": 0,
+            "kind_mismatches": 0, "malformed_entries": 2, "invalid_locations_shape": False,
+        })
+
+    def test_wrong_container_is_distinct_from_empty_search_results(self) -> None:
+        for answer in ([], {"results": []}, {"locations": {}}):
+            with self.subTest(answer=answer):
+                grade = self._grade(answer)
+                self.assertTrue(grade["location_diagnostics"]["invalid_locations_shape"])
+                self.assertEqual(grade["location_diagnostics"]["malformed_entries"], 0)
+                self.assertIn("search_false_negative", grade["failure_codes"])
+        empty = self._grade({"locations": []})
+        self.assertFalse(empty["location_diagnostics"]["invalid_locations_shape"])
+        self.assertEqual(empty["location_diagnostics"]["missing_path_lines"], 2)
+
+    def test_analysis_counts_only_observed_search_diagnostics(self) -> None:
+        wrong = {**REFERENCE, "kind": "type_annotation"}
+        kind_only = self._grade({"locations": [DEFINITION, wrong]})
+        grades = [
+            kind_only,
+            self._grade({"locations": [wrong]}),
+            self._grade({"locations": [DEFINITION, wrong, None]}),
+            {**kind_only, "failure_codes": ["search_false_positive", "timeout"]},
+            self._grade({"locations": [DEFINITION, REFERENCE]}),
+            {"pass": False, "location_diagnostics": {}},
+            {"pass": True},
+        ]
+        manifest = json.loads((BASE / "manifest.json").read_text())
+        with TemporaryDirectory() as root:
+            control, variant = Path(root) / "control.jsonl", Path(root) / "variant.jsonl"
+            for path, arm in ((control, "baseline"), (variant, "optimized")):
+                for index, grade in enumerate(grades):
+                    append_jsonl(path, {
+                        "schema_version": "omh_live_model_tool_run/v1", "instance_id": str(index),
+                        "condition": arm, "task_digest": "a" * 64, "observation": {"status": "offline_fake"},
+                        "grade": grade if arm == "baseline" else {"pass": grade["pass"]},
+                    })
+            model = analyze(control, variant, 10, 7, manifest)["models"]["offline/fake-model"]
+            self.assertEqual(model["search_diagnostics"], {
+                "baseline": {"n": 5, "kind_only_failures": 1, "coordinate_error_cases": 1,
+                             "shape_error_cases": 1, "kind_mismatches": 4},
+                "optimized": None,
+            })
+            self.assertEqual(model["n"], len(grades))
+            legacy = analyze(variant, variant, 10, 7, manifest, baseline_condition="optimized")
+            self.assertNotIn("search_diagnostics", legacy["models"]["offline/fake-model"])
+
+    def test_lsp_grades_keep_their_existing_contract(self) -> None:
+        grade = self._grade({"locations": [DEFINITION, REFERENCE]}, "lsp")
+        self.assertTrue(grade["pass"])
+        self.assertNotIn("location_diagnostics", grade)
 
 
 if __name__ == "__main__":

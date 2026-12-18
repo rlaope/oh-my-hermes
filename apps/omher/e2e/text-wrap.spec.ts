@@ -235,6 +235,20 @@ for (const lang of ["ja", "zh"] as const) {
   });
 }
 
+test("an English reply inherits English when only its fenced example contains Korean", async ({ page }) => {
+  await open(page, "en");
+  for (const fence of ["~~~", "```"]) {
+    const code = "print('안녕하세요 여러분 반갑습니다')";
+    const text = ["Print a greeting:", "", fence + "python", code, fence, "", "That prints it."].join("\n");
+    await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: `tw-fence-${fence}`, text }] });
+    const bubble = page.getByTestId("bubble-bot").last().locator(".b");
+    await expect(bubble.locator("pre code")).toHaveText(code);
+    expect(await bubble.getAttribute("lang")).toBeNull();
+    expect(await bubble.evaluate((el) => el.closest("[lang]")?.getAttribute("lang"))).toBe("en");
+    await expect(bubble).toHaveCSS("word-break", "normal");
+  }
+});
+
 for (const ui of ["ko", "en", "ja"] as const) {
   test(`${ui} UI: a Korean reply keeps its words whole (keep-all) and a long URL still wraps`, async ({ page }) => {
     await open(page, ui);

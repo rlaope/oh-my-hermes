@@ -407,6 +407,20 @@ pub fn find<X: Fn(&Path) -> bool>(c: &CustomAgent, dirs: &[PathBuf], is_program:
     dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| is_program(p))
 }
 
+/// The ACP registry browser's "installed" state (BOUNDARY rule 94): whether each bare program name is an executable
+/// file in `dirs` now, looked up as a custom agent's program is ([`names`]). At most [`FOUND_MAX`] names; a name that
+/// is not a bare program name is `false`. Reads file metadata only; runs nothing and writes nothing.
+pub fn found<X: Fn(&Path) -> bool>(programs: &[String], dirs: &[PathBuf], is_program: X, os: Os) -> Vec<bool> {
+    programs.iter().take(FOUND_MAX).map(|p| bare_ok(p) && dirs.iter().any(|d| names(p, os).iter().any(|n| is_program(&d.join(n))))).collect()
+}
+
+/// At most this many names per [`found`] look-up (the registry lists about fifty agents).
+pub const FOUND_MAX: usize = 128;
+
+pub fn found_here(programs: &[String]) -> Vec<bool> {
+    found(programs, &crate::sessions::host_dirs(), crate::sessions::is_program_file, Os::current())
+}
+
 /// The argv omher runs for `c`: the program found, then exactly its stored arguments; nothing else, no shell.
 pub fn launch<X: Fn(&Path) -> bool>(c: &CustomAgent, dirs: &[PathBuf], is_program: X, os: Os) -> Result<Vec<OsString>, String> {
     check(c, os, &is_program).map_err(|w| format!("{} cannot start ({})", c.label, w.code()))?;
@@ -805,5 +819,22 @@ mod tests {
         // nothing was written
         assert!(!store_path(&home).exists());
         assert_eq!(Why::Interp.code(), "interp");
+    }
+
+    /// The registry browser's look-up (rule 94): a bare name found in the search folders, the Windows `.exe` only,
+    /// never a path or a shell-shaped name, at most FOUND_MAX answers.
+    #[test]
+    fn found_looks_up_bare_names_only() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let dirs = vec![PathBuf::from("/opt/homebrew/bin")];
+        let goose = |p: &Path| p == Path::new("/opt/homebrew/bin/goose");
+        assert_eq!(found(&s(&["goose", "vtcode", "/opt/homebrew/bin/goose", "../goose", "goose;id", ""]), &dirs, goose, Os::Unix), [true, false, false, false, false, false]);
+        let wdirs = vec![PathBuf::from(r"C:\bin")];
+        let exe = |p: &Path| p == Path::new(r"C:\bin").join("goose.exe");
+        let cmd = |p: &Path| p == Path::new(r"C:\bin").join("goose.cmd");
+        assert_eq!(found(&s(&["goose"]), &wdirs, exe, Os::Windows), [true]);
+        assert_eq!(found(&s(&["goose"]), &wdirs, cmd, Os::Windows), [false]);
+        let many = vec!["goose".to_string(); FOUND_MAX + 5];
+        assert_eq!(found(&many, &dirs, goose, Os::Unix).len(), FOUND_MAX);
     }
 }

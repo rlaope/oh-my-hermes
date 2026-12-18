@@ -161,10 +161,15 @@
   text-overflow: ellipsis;
 }
 .th-sub-ask {
-  color: var(--needs, #e9a23b);
+  color: var(--needs);
 }
 .th-sub-none {
   color: var(--quiet);
+}
+/* Keep the row height stable until a preview arrives. Badges still get their own line under the time. */
+.th-title-only .th-title,
+.th-title-only:not(:has(.th-unread, .th-pr)) .th-time {
+  grid-row: 1 / 3;
 }
 /* "open": a › on the second line's right while hovered or focused */
 .th-go {
@@ -235,6 +240,27 @@
   color: var(--body);
 }
 
+/* thread.list failed after its retries: one quiet line under the bot (and its kept rows), Retry reads it again */
+.th-fail {
+  margin: -4px 0 4px calc(var(--side-x) + 28px);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--quiet);
+}
+.th-fail-retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+.th-fail-retry:hover,
+.th-fail-retry:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
 [data-theme="light"] .th-tree {
   --th-line: color-mix(in srgb, var(--quiet) 45%, transparent);
 }
@@ -261,16 +287,23 @@
 }
 /* one running colour in the sidebar: a working thread turns in the running terminals' violet */
 .th-g-running {
-  color: var(--term-run, var(--w1));
+  color: var(--term-run);
 }
 .th-g-running svg {
   animation: th-spin 0.9s linear infinite;
+}
+/* waiting on a background process (rule 100): same violet family as running, steady clock that breathes gently */
+.th-g-waiting {
+  color: var(--term-run);
+}
+.th-g-waiting svg {
+  animation: th-pulse 2.4s ease-in-out infinite;
 }
 .th-g-needs_you .th-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--needs, #e9a23b);
+  background: var(--needs);
   animation: th-pulse 2.4s ease-in-out infinite;
 }
 .th-ring {
@@ -315,6 +348,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .th-g-running svg,
+  .th-g-waiting svg,
   .th-g-needs_you .th-dot,
   .th-g-done svg {
     animation: none;
@@ -430,7 +464,7 @@
   color: var(--danger);
 }
 .pr-ck[data-checks="running"] {
-  color: var(--needs, #e9a23b);
+  color: var(--needs);
 }
 /* the card under the answer that named it: one line, the whole of it opens the PR's page; Refresh beside it */
 .th-prc {

@@ -1,6 +1,6 @@
 # 日本語ページの全文
 
-> Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。
+> Oh My Hermes（OMH）は、Nous Research が開発する Hermes Agent 向けの独立したオープンソースプラグインです。チャットで目的を伝えると、Hermes がスキルを選び、作業を分けて結果を検証するのを OMH が支援します。omher は macOS、Windows、Linux で Hermes ボットと会話できるデスクトップアプリです。
 
 Oh My Hermes は独立したオープンソースプロジェクトです。この資料は対象 10 ページの日本語版をまとめたもので、英語の補助資料は別の参照リンクから確認できます。
 
@@ -27,7 +27,7 @@ $curl -fsSL https://omher.app/omher | sh
 
 omher をダウンロード
 
-Hermes Agent のための · v5.0.4
+Hermes Agent のための · v5.0.7
 
 # あなたとつながる AI の仲間を備えた ultrawork エージェントです。
 
@@ -70,7 +70,7 @@ OMH ターミナル UI の実録 · 7 レーン · 4 階層 · 全レーンが�
 
 各レーンには作業カテゴリが付いています。カテゴリがそのレーンのモデルチェーンと推論 effort を選び、すべてのチェーンを編集できます。
 
-18 のカテゴリに、それぞれ順序付きチェーンがありますultrabrain, deep, visual-engineering, quick, review, swarm…
+19 のカテゴリに、それぞれ順序付きチェーンがありますultrabrain, deep, visual-engineering, quick, review-deep, swarm…
 
 無断で性能を下げませんプロバイダーがモデルを拒否した場合は、チェーンの次のモデルに進みます。
 
@@ -97,41 +97,43 @@ owner_default
 同梱の順序
 推論強度
 
-ultrabrain 最も深い推論 Claude Fable 5.2 GPT-6.2 Astra Claude Opus 5.5 xhigh
+ultrabrain 最も深い推論 Claude Fable 5.2 GPT-6.3 Astra Gemini 4 Carbon Claude Opus 5.5 xhigh xhigh high xhigh
 
-deep 強力な既定ティア Claude Opus 5.5 GPT-6.2 Sol Kimi K3.1 Pro high
+deep 強力な既定ティア Gemini 4 Neon Gemini 4 Carbon Claude Opus 5.5 GPT-6.2 Sol Kimi K3.1 Pro high
 
-architect アーキテクチャとシステム設計 Claude Opus 5.5 GPT-6.2 Astra Claude Fable 5.2 Kimi K3.1 Pro xhigh
+architect アーキテクチャとシステム設計 Claude Opus 5.5 GPT-6.3 Astra Gemini 4 Carbon Claude Fable 5.2 Kimi K3.1 Pro xhigh xhigh high xhigh xhigh
 
-unspecified-high 既定の作業モデル GPT-6.2 Sol Claude Opus 5.5 Kimi K3.1 Pro medium
+unspecified-high 既定の作業モデル GPT-6.2 Sol Gemini 4 Hydrogen Claude Opus 5.5 Kimi K3.1 Pro medium high medium medium
 
-unspecified-low より安価なフォールバック GLM 5.3 DeepSeek V4.1 Flash GPT-6.2 Sol Claude Sonnet 5.5 low
+unspecified-low より安価なフォールバック GLM 5.3 Gemini 3.5 Flash-Lite DeepSeek V4.1 Flash GPT-6.2 Sol Claude Sonnet 5.5 low
 
-quick 短いタスク GLM 5.3 Flash GPT-6 Luna Claude Haiku 5.5 Kimi K3.1 Pro low
+quick 短いタスク GLM 5.3 Flash Gemini 3.5 Flash-Lite GPT-6 Luna Claude Haiku 5.5 Kimi K3.1 Pro low
 
 writing 文章とドキュメント Claude Opus 5.5 Claude Sonnet 5.5 Kimi K3.1 Pro Gemini 4 Argon medium
 
-visual-engineering フロントエンドとビジュアル Claude Fable 5.2 Claude Opus 5.5 Gemini 4 Argon Kimi K3.1 Pro high
+visual-engineering フロントエンドとビジュアル Claude Fable 5.2 Gemini 4 Hydrogen Claude Opus 5.5 Kimi K3.1 Pro high
 
-artistry 型にはまらない作業 Gemini 4 Argon Claude Opus 5.5 Claude Fable 5.2 Kimi K3.1 Pro high
+artistry 型にはまらない作業 Gemini 4 Neon Claude Opus 5.5 Claude Fable 5.2 Kimi K3.1 Pro high
 
-capable 汎用の高性能作業 Claude Opus 5.5 GPT-6.2 Sol Claude Fable 5.2 Kimi K3.1 Pro medium
+capable 汎用の高性能作業 Claude Opus 5.5 Gemini 4 Hydrogen GPT-6.2 Sol Claude Fable 5.2 Kimi K3.1 Pro medium
 
-simple-work 簡単な日常タスク GPT-6 Luna Claude Haiku 5.5 DeepSeek V4.1 Flash low
+simple-work 簡単な日常タスク GPT-6 Luna Gemini 3.5 Flash-Lite Claude Haiku 5.5 DeepSeek V4.1 Flash low
 
-deep-work 最高深度の長時間タスク Claude Opus 5.5 GPT-6.2 Sol max
+deep-work 最高深度の長時間タスク GPT-6.3 Astra Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol max max high max
 
 google-search Google 検索に基づく調査 Gemini 4 Argon GPT-6.2 Sol Claude Opus 5.5 medium
 
-x-search X のリアルタイム検索 Grok 4.7 Kimi K3.1 Pro Gemini 4 Argon high
+x-search X のリアルタイム検索 Grok 4.7 Gemini 4 Hydrogen Kimi K3.1 Pro high
 
-review 別のモデルが diff を壊しにかかるレビュー GPT-6.2 Sol Claude Opus 5.5 Kimi K3.1 Pro xhigh
+review-deep 別のモデルが diff を壊しにかかるレビュー GPT-6.2 Sol Claude Opus 5.5 xhigh
 
 swarm 多数の並列ワーカーが別々の断片を担当 DeepSeek V4.1 Flash GLM 5.3 Flash GPT-6 Luna low
 
-forensics 実際の症状や取得した trace の根本原因の特定 GPT-6.2 Astra Claude Opus 5.5 Kimi K3.1 Pro xhigh
+forensics 実際の症状や取得した trace の根本原因の特定 GPT-6.3 Astra Claude Opus 5.5 Kimi K3.1 Pro xhigh
 
-synthesize 多くの結果を一つの答えに統合 Claude Opus 5.5 GPT-6.2 Sol Gemini 4 Argon xhigh xhigh high
+synthesize 多くの結果を一つの答えに統合 Claude Opus 5.5 Gemini 4 Carbon GPT-6.2 Sol Gemini 4 Argon xhigh high xhigh high
+
+review-wide 1M トークンのウィンドウで diff の周辺コードを読むレビュー Gemini 4 Neon Claude Opus 5.5 high
 
 すべてのチェーンは自分で並べ替えられます。~/.omh/routing/model-chains.json を編集し、omh model-chains show で有効な内容を表示します。
 
@@ -263,11 +265,11 @@ ulw-perf
 
 05 スキル
 
-## 148 のスキル。自分で呼び出す必要はありません。
+## 150 のスキル。自分で呼び出す必要はありません。
 
 ルーターが適切なスキルを実行に読み込みます。
 
-148 スキル · omh-plan
+150 スキル · omh-plan
 
 10ulw ワークフロー
 
@@ -299,6 +301,9 @@ $omh setup
 $omh doctor
 
 後から更新するには omh update を使います。コマンドを管理するインストーラーでアップグレードした後、管理対象スキル、プラグインバンドル、Hermes への登録を更新します。
+
+Hermes で OMH が見つからない場合
+更新が反映されない場合
 
 または AI エージェントに貼り付け
 
@@ -412,6 +417,10 @@ $omh setup
 
 $omh model
 
+最初に Hermes に何を頼めばよいですか？
+Hermes で OMH が見つからない場合
+別のモデルが表示されるのはなぜですか？
+
 Windows、または Hermes・OMH・デスクトップアプリを一度に
 
 Windows（PowerShell）
@@ -434,35 +443,41 @@ quick短い仕事
 
 - 1GLM 5.3 Flashlow
 
-- 2GPT-6 Lunalow
+- 2Gemini 3.5 Flash-Litelow
 
-- 3Claude Haiku 5.5low
+- 3GPT-6 Lunalow
 
-- 4Kimi K3.1 Prolow
+- 4Claude Haiku 5.5low
+
+- 5Kimi K3.1 Prolow
 
 deep主力の標準
 
-- 1Claude Opus 5.5high
+- 1Gemini 4 Neonhigh
 
-- 2GPT-6.2 Solhigh
+- 2Gemini 4 Carbonhigh
 
-- 3Kimi K3.1 Prohigh
+- 3Claude Opus 5.5high
+
+- 4GPT-6.2 Solhigh
+
+- 5Kimi K3.1 Prohigh
 
 visual-engineering画面とフロントエンド
 
 - 1Claude Fable 5.2high
 
-- 2Claude Opus 5.5high
+- 2Gemini 4 Hydrogenhigh
 
-- 3Gemini 4 Argonhigh
+- 3Claude Opus 5.5high
 
 - 4Kimi K3.1 Prohigh
 
 deep
 
-Claude Opus 5.5highプロバイダーが拒否
+Gemini 4 Neonhighプロバイダーが拒否
 
-GPT-6.2 Solhigh次の候補が実行
+Gemini 4 Carbonhigh次の候補が実行
 
 プロバイダーがモデルを断ると、リストの次のモデルが引き継ぎます。こっそり弱いモデルに替えることはしません。
 
@@ -544,6 +559,47 @@ $curl -fsSL https://omher.app/omher | sh
 アプリをダウンロード
 
 08
+
+## スマホで使う omh-mobile
+
+自分のコンピューター 1 台と SSH でつながる Android アプリです。コンピューターと OMH の状態を表示し、スマホのターミナルで OMH TUI を開き、状態はホーム画面のウィジェットにも出します。モデルや API は呼び出しません。
+
+1
+### アプリをビルドして入れる
+
+ストア配信やビルド済みの APK はまだありません。apps/omh-mobile で pnpm install とこのビルドを実行し（Android SDK、NDK、JDK 17 が必要）、APK は adb install で入れます。
+
+$pnpm tauri android build --debug --apk --target aarch64
+
+2
+### コンピューターとペアリング
+
+ペアリングしたスマートフォンから自分のアカウントでコマンドを実行できます。信頼できる端末の場合のみ、設定画面から公開鍵を含むコマンドをコピーし、パソコンで実行してください。
+
+$omh mobile pair --allow-interactive '<key>'
+
+3
+### ホスト鍵を固定して開く
+
+コマンドが出力したホスト、ポート、ユーザーを入力し、フィンガープリントを照合して固定します。ターミナルは tmux セッション omh-mobile につながり、スマホが離れていてもセッションは動き続けます。
+
+$omh mobile session
+
+### ホーム画面ウィジェット
+
+Android ウィジェット 18 個：ステータス、todo、DAG の実行、セッション、ゲージ、ASCII アート。金色の Hermes ウィジェット 4 個は hermes-mobile で Hermes Agent TUI を開きます。
+
+### 外出先から
+
+コンピューターまでの経路は Tailscale などで自分で用意します。アプリはポートを開かず、中継サーバーも置きません。
+
+### まだできないこと
+
+iOS 版はまだなく、Windows のコンピューターにはつながりません。コンピューターには macOS か Linux、OMH、SSH サーバー、tmux が必要です。
+
+インストールガイドとトラブルシューティング ↗
+
+09
 
 ## その他の機能
 
@@ -710,73 +766,133 @@ OMH の各機能は、レビュー済みコンテキスト、ワークフロー�
 
 ---
 
-# Oh My Hermes｜よくある質問
+# Oh My Hermes よくある質問｜インストール、更新、作業の再開
 
 URL: https://omher.app/ja/faq/
 
 # Oh My Hermes よくある質問
 
-Oh My Hermes（OMH）と omher デスクトップアプリについて、プロジェクト自身の文書に基づく簡潔な回答をまとめています。
+OMH の導入や更新、作業の再開で困ったときは、該当する質問を選んでください。
 
-- Oh My Hermes（OMH）とは何ですか？
+<https://omher.app/ja/faq/#what-is-omh>
+## Oh My Hermes（OMH）を導入すると何ができますか？
 
-- OMH と Hermes Agent の関係は？公式ですか？
+Oh My Hermes（OMH）は、Hermes Agent 用のオープンソースプラグインとスキル集です。チャットで目的を伝えると、OMH は Hermes が適切なスキルを選び、作業を手順に分けるのを支援します。どの結果に検証の裏付けがあるかも確認できます。ほかのツールと連携せずに、Hermes だけで始められます。
 
-- omher とは何ですか？
+<https://omher.app/ja/faq/#everyday-use>
+## Oh My Hermes で何ができますか？
 
-- OMH は無料ですか？ライセンスは何ですか？
+会議のメモから決定事項を抜き出したり、レポートの資料を比較したり、新製品の発売計画を立てたりできます。何を作りたいか、誰が読むのかを Hermes に伝えてください。活用例 (英語の資料)では、対話を通じて下書きや比較表、チェックリストを作る流れを紹介しています。
 
-- OMH と omher のインストール方法は？
+<https://omher.app/ja/faq/#official>
+## OMH は Hermes Agent の公式製品ですか？
 
-- OMH はどのモデルを使いますか？
+いいえ。Hermes Agent は Nous Research が開発しています。OMH はそのプラグイン機能を利用する独立したプロジェクトです。お使いの Hermes をそのまま利用でき、ソースコードは変更されません。追加されるツールと、パソコンに書き込まれる内容はHermes Marketplace の紹介ページで確認できます。
 
-- omher はマシン上の何にアクセスしますか？キーやコードを外部に送信しますか？
+<https://omher.app/ja/faq/#what-is-omher>
+## OMH を使うにはデスクトップアプリの omher が必要ですか？
 
-- OMH は Windows と Linux で動作しますか？
+いいえ。普段お使いの Hermes のチャットで OMH を利用できます。デスクトップアプリの omher を追加すると、Hermes の各プロファイルがひとつのボットとして表示されます。ボットごとにメインの会話と作業別のスレッドを使い分け、Slack、Discord、Telegram、定期実行の各セッションでの活動も確認できます。
 
-- 同名の oh-my-hermes プロジェクトがあります。これはどれですか？
+<https://omher.app/ja/faq/#other-projects>
+## 同名の oh-my-hermes リポジトリのうち、どれを使えばよいですか？
 
-- サポートへの問い合わせやバグ報告はどこでできますか？
+この FAQ の対象は、omher.app、omh コマンド、デスクトップアプリの omher を提供する rlaope/oh-my-hermes です。同じ名前の別プロジェクトがあります。インストール手順を試す前にリポジトリの所有者を確認し、ダウンロード先をこのプロジェクトのリリース一覧と照合してください。
 
-## Oh My Hermes（OMH）とは何ですか？
+<https://omher.app/ja/faq/#no-code>
+## プログラミングの知識は必要ですか？
 
-Oh My Hermes（OMH）は、Nous Research が開発するエージェント Hermes Agent 向けの、MIT ライセンスのオープンソースプラグイン兼運用レイヤーです。引き続き Hermes と会話しながら、OMH が各作業レーンに、独自のスキルとモデルを持つ協働エージェントを並列に配置します。dag-ulw によるグラフ実行などのワークフロースキル、作業カテゴリ別のモデルルーティング、計画した作業と検証済みの作業を区別する状態ラベルを追加します。
+いいえ。初期設定が済んだら、普段の言葉で頼めます。例えば、下書きを貼り付けて「初めて読むお客様にも分かりやすく書き直して」と Hermes に頼んでみてください。共有する前に修正内容を確認しましょう。詳しくはスタートガイドをご覧ください。
 
-## OMH と Hermes Agent の関係は？公式ですか？
+<https://omher.app/ja/faq/#first-task>
+## 最初に Hermes に何を頼めばよいですか？
 
-OMH は、Nous Research が開発する Hermes Agent の上に構築された、独立した非公式のレイヤーです。プラグインとスキルパックとして Hermes に読み込まれ、Hermes にパッチを当てたり、置き換えたりはしません。OMH プラグインは Hermes Marketplace のhermes-agent.nousresearch.com/marketplace/omhに掲載され、ツールと、マシン上で書き込む内容が説明されています。
+まずはチャットで結果を確認できる小さな作業がおすすめです。メモを貼り付けて「このメモをリリース準備のチェックリストにして。未決定の項目に印を付けて、何かを送る前には必ず私に確認して」と頼んでみましょう。内容と未決事項を確認してから実行を依頼します。設定手順はスタートガイドをご覧ください。
 
-## omher とは何ですか？
+<https://omher.app/ja/faq/#install>
+## OMH と omher はどうやってインストールしますか？
 
-omher は、macOS・Windows・Linux で Hermes ボットを使うためのデスクトップアプリです。各 Hermes プロファイルが一つのボットになります。各ボットのメインチャットと個別作業用スレッドを表示し、Slack・Discord・Telegram・cron のセッションでの活動も読み取り専用で表示します。Claude Code や Codex など、自分で開始したターミナルセッションも一覧表示します。omher は OMH リポジトリ内にありますが、omh Python パッケージには含まれません。
+OMH を導入するには、macOS と Linux では curl -fsSL https://omher.app/install | sh、Windows PowerShell では irm https://omher.app/install.ps1 | iex を実行し、続いて omh setup を実行します。Hermes Agent、OMH、デスクトップアプリをまとめて導入する場合は、macOS と Linux では curl -fsSL https://omher.app/omher | sh、Windows では irm https://omher.app/omher.ps1 | iex を使います。詳しくはスタートガイドをご覧ください。
 
-## OMH は無料ですか？ライセンスは何ですか？
+<https://omher.app/ja/faq/#existing-hermes>
+## 今使っている Hermes をそのまま利用できますか？
 
-はい。OMH は無料で、MIT ライセンスのオープンソースです。omher デスクトップアプリも MIT ライセンスです。ソースコード、リリース、インストーラーは GitHub のgithub.com/rlaope/oh-my-hermesで公開されています。Kami マスコット、oh-my-hermes と omher のロゴはプロジェクトのブランド資産であり、MIT ライセンスの対象外です。
+はい。すでにお使いの Hermes Agent に OMH を追加できます。OMH 用のインストーラーを選び、普段のプロファイルで omh setup を実行してから Hermes を開き直してください。デスクトップアプリを入れずに、そのままチャットを続けられます。詳しくはプラグインガイドをご覧ください。
 
-## OMH と omher のインストール方法は？
+<https://omher.app/ja/faq/#platforms>
+## OMH と omher はどの OS に対応していますか？
 
-macOS と Linux では curl -fsSL https://omher.app/install | sh、続いて omh setup を実行します。ネイティブ Windows では PowerShell 5.1 以降で irm https://omher.app/install.ps1 | iex、続いて omh setup を実行します。Hermes Agent・OMH・omher デスクトップアプリを一つのコマンドでインストールするには、curl -fsSL https://omher.app/omher | sh、Windows では irm https://omher.app/omher.ps1 | iex を実行します。その後の手順はスタートガイドで説明しています。
+OMH は macOS、Linux、Windows で動作します。Windows では Windows PowerShell 5.1 以降でインストーラーを実行してください。デスクトップアプリの omher (英語の資料) は macOS 11 以降、Windows 10・11（x64）、Linux（x86_64）向けに配布しています。Linux 用 AppImage の実行には WebKitGTK 4.1 と FUSE 2 が必要です。
 
-## OMH はどのモデルを使いますか？
+<https://omher.app/ja/faq/#setup-check>
+## インストールしたプラグインが表示されないのはなぜですか？
 
-OMH は、有効であると確認したモデルを、一つに固定せず作業カテゴリ別に使います。各レーンには ultrabrain、deep、visual-engineering、quick などのカテゴリが付いており、カテゴリが順序付きモデルチェーンと推論 effort を選びます。これらは編集でき、omh model で選択画面を開きます。setup は利用不能な候補をスキップします。OMH 自身がモデルを呼び出すことはなく、プロバイダー設定は Hermes が管理します。モデルルーティング (英語の資料)を参照してください。
+OMH を設定した Hermes のプロファイルと、チャットで使っているプロファイルが同じか確認してください。そのプロファイルで omh doctor を実行し、案内に従います。未登録なら omh setup を実行し、Hermes を再読み込みします。プラグインが有効でも、個々の機能が実行されたかどうかは別途確認が必要です。プラグインの確認方法をご覧ください。
 
-## omher はマシン上の何にアクセスしますか？キーやコードを外部に送信しますか？
+<https://omher.app/ja/faq/#update-stale>
+## 更新しても以前と同じ動作をするのはなぜですか？
 
-omher はモデルプロバイダーの API キーを保持せず、自身でモデル呼び出しを行いません。呼び出しは Hermes が処理します。ローカルのボットチャットにはトークン保護されたループバックブリッジを使い、任意のリモートボットにはユーザーの SSH 接続を使います。アプリ更新と GitHub・GitLab 機能には、それぞれ別の通信経路があります。プロファイル変更は、表示名と画像、および文書化されたゲートウェイ経由の例外に限られます。これらの操作、ローカルファイル、承認はomher の境界契約に記載されています。
+開いたままのターミナルや共有の Hermes ゲートウェイでは、古いプラグインがメモリに残ることがあります。インストール元と公開リリースを照合して omh update を実行し、作業を終えてからターミナル画面を開き直してください。ゲートウェイを再起動するとほかのボットの処理が中断されることがあるため、再起動の要否は別途確認してください。
 
-## OMH は Windows と Linux で動作しますか？
+<https://omher.app/ja/faq/#models>
+## OMH は作業に使うモデルをどのように選びますか？
 
-はい。OMH は macOS・Linux・ネイティブ Windows で動作し、Windows でも全テストスイートが必須の CI ゲートになっています。Windows では Windows PowerShell 5.1 以降が必要な PowerShell インストーラーを使います。npm・Bun ランチャーは、Windows にはまだ対応していません。omher アプリは macOS 11 以降、Windows、Linux x86_64 向け AppImage として配布されます。それ以外の Linux マシンでは、アプリを除く Hermes と OMH を利用できます。
+OMH はセットアップ時に確認したモデルを使います。作業の種類ごとに、モデルを試す順序と推論の強度を設定できます。たとえば、簡単な調べものと複雑なレビューに異なるモデルを割り当てられます。プロバイダーへの接続は Hermes が管理します。詳しくはモデルの選択方法 (英語の資料)をご覧ください。
 
-## 同名の oh-my-hermes プロジェクトがあります。これはどれですか？
+<https://omher.app/ja/faq/#local-models>
+## 自分のパソコンで動かしているモデルも使えますか？
 
-この Oh My Hermes は、github.com/rlaope/oh-my-hermesのプロジェクトです。ウェブサイトは omher.app で、omh コマンドと omher デスクトップアプリを提供します。github.com/witt3rd/oh-my-hermesやgithub.com/Salomondiei08/oh-my-hermesなどにも同じ名前のリポジトリがありますが、別のプロジェクトです。このページの回答は rlaope/oh-my-hermes だけを対象としています。
+はい。Ollama や LM Studio などを使って、ローカルモデルを Hermes に接続できます。まず短い依頼で動作を確認してください。データをパソコンの外に出せない場合は、有効になっている外部ツールも確認しましょう。詳しくはローカルモデルガイドをご覧ください。
 
-## サポートへの問い合わせやバグ報告はどこでできますか？
+<https://omher.app/ja/faq/#license>
+## OMH は無料ですか？ モデルの利用料は誰に支払いますか？
 
-バグ、機能の要望、文書の不足については、github.com/rlaope/oh-my-hermes/issuesで GitHub Issue を作成してください。まず omh doctor を実行し、その出力、OS、Python バージョン、Hermes 設定の場所、影響があるのがインストール・ルーティング・生成されたスキル文のどれかを記載します。omher の「問題を報告」からは、必要事項があらかじめ入力された Issue がブラウザーで開きます。セキュリティの脆弱性は、SECURITY.mdの説明に従って非公開で報告してください。
+OMH とデスクトップアプリの omher は MIT ライセンスのもとで無料で利用できます。マスコットの Kami とプロジェクトのロゴは別扱いのブランド資産です。Hermes から接続するモデルプロバイダーによっては、リクエストに料金がかかります。料金表と利用明細は契約先でご確認ください。
+
+<https://omher.app/ja/faq/#model-usage>
+## 選んでいないモデルが利用状況に表示されるのはなぜですか？
+
+Hermes は会話の圧縮やバックグラウンドでのレビューに別のモデルを使うことがあります。OMH v5.0.7 では、これらのモデルがメインのモデルと同じ一覧に並ぶ場合があります。名前だけでは課金対象のトークン数は分からないので、セッションの合計とプロバイダーの明細を照合してください。新しい集計での役割の区分は開発版の資料で確認できます。
+
+<https://omher.app/ja/faq/#choose-skills>
+## 依頼するたびにスキルを選ぶ必要がありますか？
+
+いいえ。スキルとは、特定の作業の進め方をまとめた手順書です。欲しい結果を伝えれば、Hermes が OMH を使って適したスキルを探せます。使いたいスキルが決まっている場合は、依頼の中で名前を指定してください。詳しくはスキルの選び方をご覧ください。
+
+<https://omher.app/ja/faq/#resume-work>
+## ターミナルの作業をデスクトップで再開するにはどうすればよいですか？
+
+omher で同じ Hermes プロファイルを開き、「ターミナルで進めていた作業を続けて」と頼んでください。Hermes は最近のローカル作業の計画やチェックポイントを探します。共有チャンネルと定期実行ジョブは対象外です。OMH v5.0.7 ではローカルとして記録されたセッションを見つけられないことがあります。両方のプロファイルとバージョンを確認し、引き継ぎの条件をご覧ください。
+
+<https://omher.app/ja/faq/#check-results>
+## 頼んだ作業が終わったか、どう確認できますか？
+
+成果物を見せて、何を確認したか説明するよう Hermes に頼んでください。レポートなら文書を開いて出典をたどり、コードの変更なら実行したテストと合格した項目を聞きましょう。計画には、まだ終わっていない作業も含まれます。進捗の確認方法もご覧ください。
+
+<https://omher.app/ja/faq/#restart-check>
+## ゲートウェイを再起動したら、作業をやり直すべきですか？
+
+再実行する前に、まず処理先を確認してください。たとえばメッセージの送信中だった場合は、送信先のスレッドと作業履歴を照合します。セッションが復旧しても、送信が完了したとは限りません。分からない場合は Hermes に「再送せずに送信済みかだけ確認して」と頼みましょう。ゲートウェイの復旧もご覧ください。
+
+<https://omher.app/ja/faq/#omher-privacy>
+## omher での会話や API キーはどこに送られますか？
+
+omher はローカルのブリッジを介して同じ端末の Hermes ゲートウェイに接続します。リモートボットには SSH で接続します。プロバイダーの認証情報は Hermes が保持し、設定に従ってモデルにリクエストを送ります。アプリからプロファイル名や画像を変更できます。更新や外部連携では別の通信が発生します。機密情報を共有する前にアクセス権とプライバシー (英語の資料)をご確認ください。
+
+<https://omher.app/ja/faq/#diagnostics>
+## OMH はどんな問題を自分で検出できますか？
+
+omh doctor でインストールとプラグインの状態を確認できます。正常と表示されても、個別の作業が完了したかどうかは別途確認が必要です。開発版では、運用担当者がサンプルデータを使って隔離環境での自己診断を実行でき、必要に応じてローカルの異常の兆候も調べられます。OMH v5.0.7 にこの追加機能はありません。
+
+<https://omher.app/ja/faq/#safe-report>
+## 診断結果を共有する前に何を削除すればよいですか？
+
+omh doctor の出力から関連する行だけを抜き出し、API キー、トークン、個人用パス、非公開のメッセージを削除します。たとえば設定ファイルのパスは /Users/[name]/.hermes/config.yaml のようにユーザー名を伏せてください。OS、Python のバージョン、再現手順を添えます。報告時のチェックリストもご確認ください。
+
+<https://omher.app/ja/faq/#help>
+## 質問や不具合の報告はどこでできますか？
+
+使い方の質問やアイデアの相談はコミュニティの Discord へどうぞ。再現できる不具合、機能提案、文書の誤りは GitHub の報告フォームからお知らせください。診断結果を添える前に機密情報と個人用パスを削除してください。セキュリティ上の脆弱性は非公開の報告手順に沿ってご連絡ください。
 
 ---
 
@@ -828,6 +944,8 @@ Hermes に自然言語で、範囲が明確でレビュー可能な事実を記�
 次の順に診断します。記録は保存されたか、承認済みで最新か、スコープとプリンシパルがこの利用画面に一致したか、選択されたか、整形後の予算内に収まったか、ホストに届いたか、そしてモデルが実際に使ったかを確認します。想起の表示だけでは、この一連の確認をすべて満たせません。会話内ですでに提供された記録は、全文の再挿入が抑止されることもあります。
 
 「メモリが壊れている」と決めつけず、該当する記録と想起時の除外理由を Hermes に確認するよう依頼してください。予算を増やす前に、古くなったスコープやレビュー判断を修正します。コンテキストは届いたのに回答で無視された場合は、保存処理とは分けて、指示の競合やモデルの動作を調べます。コンテキスト不足ではなく誤ったワークフローが原因なら、スキルルーターのガイドを参照してください。
+
+作業の続きを探している場合は、別の画面で作業を再開する方法をご覧ください。
 
 ## Hermes が管理するメモリ：読み取りと書き込みは別です
 
@@ -968,6 +1086,8 @@ omh status
 
 通常は Hermes と自然言語でチャットします。より広い CLI は運用担当者向けの制御手段です。見つからないプラグインツールを直すためだけに、別のデスクトップアプリをインストールしないでください。まず、ホストが実際に使っているプロファイル、インタープリター、管理対象ストアを特定します。
 
+セットアップ後にプラグインが見つからない場合は、使用中の Hermes プロファイルと登録状況を確認してください。
+
 ## 有効化と選択は別の設定です
 
 プラグインの有効化とメモリプロバイダーの選択は別です。setup は管理対象の omh プラグインを有効にし、対応するプロバイダースロットが空いている場合に限り OMH メモリプロバイダーを選択します。OMH が動いているように見せるために別のプロバイダーを置き換えることはせず、既存の他者による所有を維持します。
@@ -995,6 +1115,8 @@ setup は標準の Hermes の表示動作を維持します。引数なしの he
 管理対象の更新には omh update を使い、最上位の要約をすべて成功と見なさず、部分的な失敗を確認します。明示的なソース更新やスキルディレクトリの更新は、ワークフローの内容だけを更新する場合があります。コマンドパッケージの置き換えやプラグインの更新を意味するわけではありません。起動中のターミナル UI やゲートウェイは、適切に再起動するまで、読み込んだ世代を保持する場合があります。
 
 削除には異なる範囲があります。特に omh uninstall --registration-only はプラグインディレクトリを残し、プラグインを無効化せず、plugins.enabled も変更しません。実行前に削除オプションを読んでください。登録のクリーンアップだけで、すべてのランタイム機能やユーザー所有ファイルが削除されるとは考えないでください。保護されたローカル編集は破棄せず、報告された拒否の理由を調べます。
+
+動作が変わらない場合は、更新が反映された範囲を確認してください。ログを公開する前に機密情報を取り除いてください。
 
 ## よくある質問
 
@@ -1078,6 +1200,8 @@ Esc が停止キーとして動作するとき、中断を要求するのは親�
 復旧対象となる失敗したゲートウェイの子では、上限付きの再試行範囲で接続を再起動し、開いていたセッションを再開できる場合があります。未回答の質問は回答なしで閉じられ、実行中のターンは失われたと報告されます。復旧処理は、その失われたターンを自動で再送しません。応答確認が不確かでも何も起きなかったとは言えないため、明示的に再送信する前に、履歴と外部への影響を確認してください。
 
 復旧を続けられない場合は、正しいプロファイルと resume コマンドで開き直します。ゲートウェイに古いプラグインコードが残っている場合は、プラグインの診断を参照してください。Windows コンソールの経路に関する文書やソーステストだけでは、各プラットフォームの実コンソール動作を観測した証拠にはなりません。このガイドも、その保証はしません。
+
+メッセージの送信やファイルの変更をやり直す前に、再起動前に完了した作業を確認してください。
 
 ## よくある質問
 

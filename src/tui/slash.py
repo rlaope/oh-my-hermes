@@ -123,6 +123,8 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("dag", LOCAL, "Show the delegation graph whole, with full boxes, in a pager", echo_bare=False),
     SlashCommand("bots", LOCAL, "Watch this machine's Hermes profiles, gateways and sessions, read-only (also Ctrl+S)",
                  echo_bare=False),
+    SlashCommand("watches", LOCAL, "Inspect cron watches and health or open controls (/watches new, /watches act PROFILE:JOB_ID)", echo_bare=False),
+    SlashCommand("kanban", LOCAL, "Browse Kanban tickets and Needs You (/kanban needs)", echo_bare=False),
     SlashCommand("gateway", LOCAL, "Restart Hermes' gateway and reattach to this session (/gateway restart)"),
     SlashCommand("copy", LOCAL, "Copy the last reply to the clipboard"),
     SlashCommand("image", LOCAL, "Attach an image file to the next message (/image <path>)"),
@@ -210,6 +212,8 @@ class SlashInvocation:
     for_plan_mode: bool = False
     rewind: object | None = field(default=None, compare=False)
     images: tuple[object, ...] = field(default=(), compare=False)  # the app's images a prompt it sends goes with
+    from_colon: bool = field(default=False, compare=False)
+    approved_draft: tuple[str, int, object] | None = field(default=None, compare=False)
 
     @property
     def text(self) -> str:
@@ -269,6 +273,8 @@ RUNS_DURING_TURN = frozenset({
     "diff",  # pages through the active session workspace's read-only Git diff
     "dag",  # pages through the delegation graph the HUD already read
     "bots",  # the read-only bot board
+    "watches",  # the read-only watches tab, or the watch-action strip, whose Hermes cron calls never touch the turn
+    "kanban",  # the Kanban strip under the composer; a ticket write goes to Hermes' board, never into the turn
     "copy",  # copies the last reply to the clipboard
     "theme",  # this terminal's look
     "wallpaper",  # this terminal's background and scene

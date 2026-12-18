@@ -635,7 +635,8 @@ class AppBottomRowsTests(unittest.TestCase):
         asking = drawn(app)
         armed(app)
         app._on_input(Key(DOWN))
-        app._on_input(Key(ENTER))  # allow once
+        drawn(app)  # the new scope must be on screen before Enter can allow it
+        app._on_input(Key(ENTER))  # allow this session
         after = drawn(app)
         self.assertEqual(self.where(after), self.where(before))  # the composer holds its row
         settled, live = call_row(after, "grep -rn x src"), call_row(after, "python3 check.py")

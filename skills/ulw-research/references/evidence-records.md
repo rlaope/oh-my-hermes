@@ -48,6 +48,20 @@ carry errors, not a purported usable plan.
 - `citation_policy`: exactly the declaration below. It records policy, not
   observed compliance or a citation check result.
 
+## Applicability before planning
+
+For each proposed option, use its `summary` to name the source conditions
+and the target. Record meaningful differences in `risks`. Put any assumption
+that could reverse the choice in `open_questions`, alongside the smallest
+local check, its baseline and the results that would accept or reject it.
+Keep a proposed check separate from observations. A partial dossier can
+inform independent choices while the affected choice stays open.
+
+For example, a gain on short English tasks leaves long multilingual tasks
+unmeasured. Compare both variants on the same target tasks, model version
+and budget. Adopt only if the agreed quality threshold is met within budget,
+reject a regression and leave an inconclusive comparison open.
+
 ## Typed claim records
 
 `research_claims/v1` declares explicit sources, claims, evidence and

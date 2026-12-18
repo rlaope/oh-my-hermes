@@ -23,12 +23,14 @@ import { AppsPage } from "../apps/AppsPage";
 import { TasksPage } from "../tasks/TasksPage";
 import { ThreadsOverview } from "../threads/ThreadsOverview";
 import { useLookAttributes, useThemeAttribute } from "./theme";
+import { applyDocumentZoom, useUiZoom } from "./zoom";
 import { useShortcuts } from "./shortcuts";
 import { useAsksBadge } from "./badge";
 import { useMruTracker } from "./mru";
 import { GotoPicker } from "./GotoPicker";
 import { startPeers } from "../peers/links";
 import { ForwardAsk } from "../peers/ForwardAsk";
+import { DeviceAuthorizeHost } from "../chat/cards/DeviceAuthorizeCard";
 import { useServerMode } from "./remote";
 import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
@@ -54,8 +56,11 @@ export function App() {
   const layout = useLayoutConfig();
   const [kanbanFocusChat, setKanbanFocusChat] = useState(false);
   const remote = useServerMode().mode === "remote";
+  const uiZoom = useUiZoom();
+  const effectiveZoom = layout.config.zoom ?? uiZoom;
   useThemeAttribute(s.ui.theme);
   useLookAttributes(s.ui.look);
+  useEffect(() => applyDocumentZoom(effectiveZoom), [effectiveZoom]);
   useShortcuts();
   useAsksBadge();
   useMruTracker();
@@ -127,7 +132,9 @@ export function App() {
   const showSidebarAgain = () =>
     void layout.writeLayout({ ...layout.config, sidebar: { ...layout.config.sidebar, hidden: false } });
   const showKanban = layout.config.view === "kanban" && s.ui.view === "chat" && !kanbanFocusChat;
-  const showKanbanReturn = layout.config.view === "kanban" && s.ui.view === "chat" && kanbanFocusChat;
+  // Rooms is a separate page over the board or a focused chat. Only a board card owns the room's return bar.
+  const showKanbanReturn = layout.config.view === "kanban" &&
+    ((s.ui.view === "chat" && kanbanFocusChat) || (s.ui.view === "rooms" && s.ui.roomFromKanban));
   const showFocusBar = focusTerminals && !layout.config.topBar.enabled;
   const showSidebarEscape = layout.config.sidebar.hidden && !layout.config.topBar.enabled;
   const winStyle: CSSProperties | undefined = layout.config.accent
@@ -194,7 +201,7 @@ export function App() {
                 <button
                   type="button"
                   className="kb-return-btn"
-                  onClick={() => setKanbanFocusChat(false)}
+                  onClick={s.ui.view === "rooms" ? s.closeSettings : () => setKanbanFocusChat(false)}
                   data-testid="kanban-return-btn"
                 >
                   {t("layout.kanbanBack")}
@@ -225,6 +232,7 @@ export function App() {
                   else void s.selectBot(botName);
                   setKanbanFocusChat(true);
                 }}
+                onOpenRoom={(roomId) => s.openRooms(roomId, { fromKanban: true })}
                 onSwitchDefault={() => void layout.writeLayout({ ...layout.config, view: "default" })}
               />
             ) : <Chat />}
@@ -243,6 +251,7 @@ export function App() {
         <TermMenu />
         <TermMediaHost />
         <ForwardAsk />
+        <DeviceAuthorizeHost />
         {/* after an unclean end: which saved terminals come back (restoreAsk.ts) */}
         <RestorePicker />
       </main>

@@ -42,9 +42,13 @@ from omh.tui.app import CARD_KEPT, CARD_LIVE, CARD_NONE, CLEAR_SCREEN_AND_SCROLL
 from omh.tui.gateway import Event, Response
 from omh.tui.keys import BUTTON_LEFT, CHAR, DOWN, ENTER, ESCAPE, UP, Key, Mouse
 from omh.tui.launch_card import (
+    KEYS,
+    SNAPSHOT_LIMIT,
     SNAPSHOT_SCHEMA,
+    TILES_STACK_BELOW,
     Facts,
     Paint,
+    boxed,
     family_members,
     grid,
     launch_card,
@@ -54,7 +58,7 @@ from omh.tui.launch_card import (
     write_snapshot,
 )
 from omh.tui.shortcuts import SHORTCUTS
-from omh.tui.style import NO_COLOR
+from omh.tui.style import NO_COLOR, Span
 from omh.tui.theme import (
     DEFAULT_LAUNCH,
     LAUNCH_PALETTES,
@@ -82,6 +86,7 @@ def texts(lines) -> list[str]:
 
 
 class StartClient(RecordingClient):
+    shared = False
     profile: str | None = None  # the `profile_name` session.create's info carries; None: no such key
     skills: dict | None = None  # the `skills` session.create's info carries (a shared gateway's names them all)
 
@@ -92,20 +97,22 @@ class StartClient(RecordingClient):
             info["profile_name"] = self.profile
         if self.skills is not None:
             info["skills"] = self.skills
-        return {"session_id": SID, "stored_session_id": "stored-1", "info": info}
+        return {"session_id": SID, "stored_session_id": "stored-1", "info": info,
+                **({"subscription_id": "sub-1"} if self.shared else {})}
 
 
 class Launched:
     """A launched app on a scripted terminal, its OMH home a temporary directory."""
 
     def __init__(self, rows: int = 42, cols: int = 150, look: str | None = None, env: dict | None = None,
-                 profile: str | None = None, skills: dict | None = None) -> None:
+                 profile: str | None = None, skills: dict | None = None, shared: bool = False) -> None:
         self.home = Path(tempfile.mkdtemp(prefix="omh-launch-test-")) / ".omh"
         if look is not None:
             write_launch_choice(self.home, look)
         self.client = StartClient()
         self.client.profile = profile
         self.client.skills = skills
+        self.client.shared = shared
         # OMH_TUI_MOUSE=0: reports only while the /theme picker takes clicks (`tests/test_tui_main_mouse.py` has the rest).
         self.app = App(ScriptedTerminal(rows, cols), self.client,
                        {"OMH_HOME": str(self.home), "OMH_TUI_MOUSE": "0", **(env or {})},
@@ -121,7 +128,7 @@ class Launched:
     def info(self, skills: dict | None = None) -> None:
         """Hermes' full session info; it names the profile session.create named, when that named one."""
         named = {"profile_name": self.client.profile} if self.client.profile is not None else {}
-        self.app._on_event(Event("session.info", SID, {"model": "openai/gpt-6.1-sol", "skills": skills or SKILLS,
+        self.app._on_event(Event("session.info", SID, {"model": "openai/gpt-6.1-sol", "skills": SKILLS if skills is None else skills,
                                                        **named}))
 
     def screen(self) -> list[str]:
@@ -294,6 +301,82 @@ class LaunchTests(unittest.TestCase):
         self.assertNotIn("/skills", screen)
         self.assertEqual(run.app.card_state, CARD_LIVE)
 
+    def test_a_shared_create_can_be_the_only_report_even_when_empty(self) -> None:
+        run = Launched(skills={}, shared=True)
+        screen = "\n".join(run.screen())
+        self.assertIn("none reported", screen)
+        self.assertNotIn("0 installed", screen)
+        self.assertNotIn("stale path", screen)
+        run.info()
+        self.assertIn("dag-ulw", "\n".join(run.screen()))
+
+    def test_missing_or_malformed_skills_settle_in_every_look_and_late_info_still_works(self) -> None:
+        run = Launched()
+        for skills in (None, [], {"general": "bad"}, {"general": [None]}, {"general": [""]}):
+            run.app._on_event(Event("session.info", SID, {"skills": skills}))
+        due = run.app.skills_due
+        self.assertIsNotNone(due)
+        run.app.clock = lambda: due
+        run.app.dirty = False
+        run.app._expire_calls()
+        self.assertTrue(run.app.dirty)
+        for look in LAUNCH_PRESETS:
+            with self.subTest(look=look):
+                run.app.launch_look = look
+                for room in (3, 30):
+                    rows = run.app._card_lines(100, room)
+                    self.assertIn("unavailable", "\n".join(texts(rows)))
+                    self.assertTrue(all(line_width(line) <= 100 for line in rows))
+                self.assertIn("unavailable", "\n".join(texts(run.app._launch_preview(100))))
+        run.info()
+        self.assertIn("dag-ulw", "\n".join(run.screen()))
+
+    def test_the_first_prompt_does_not_freeze_a_loading_message_in_scrollback(self) -> None:
+        run = Launched()
+        run.screen()
+        run.app._submit_prompt("hello")
+        self.assertNotIn("loading…", "\n".join(run.everything()))
+        self.assertEqual(run.app.card_state, CARD_KEPT)
+
+    def test_late_skills_and_catalog_update_the_preview_but_not_scrollback_on_resize(self) -> None:
+        run = Launched(env={"HERMES_HOME": HERMES}, profile="default")
+        run.screen()
+        run.app._submit_prompt("hello")
+        before = next(line for line in run.screen() if "skills unavailable" in line)
+        for report, expected in (("empty", "none reported"), ("catalog", "2 commands"), ("list", "installed")):
+            with self.subTest(report=report):
+                if report == "catalog":
+                    run.answer("commands.catalog", {"skill_count": 2})
+                else:
+                    run.info({} if report == "empty" else SKILLS)
+                self.assertIn(expected, "\n".join(texts(run.app._launch_preview(100))))
+                run.app._on_resize()
+                settled = run.app.redraw_at
+                run.app.clock = lambda: settled
+                run.app._redraw_when_settled()
+                self.assertIn(before, run.screen())
+        self.assertEqual(kept(run.home), replace(skill_rows(SKILLS), last_known=True))
+        narrower = run.app._card_lines(80, run.app.card_room)
+        self.assertIn("skills unavailable", "\n".join(texts(narrower)))
+        self.assertTrue(all(line_width(line) <= 80 for line in narrower))
+
+    def test_the_catalog_can_report_commands_but_never_an_installed_count(self) -> None:
+        for warning, expected in (("", "2 commands"), ("skill discovery unavailable", "unavailable")):
+            with self.subTest(warning=warning):
+                run = Launched(env={"HERMES_HOME": HERMES}, profile="default")
+                run.answer("commands.catalog", {"skill_count": 2, "warning": warning})
+                due = run.app.skills_due
+                run.app.clock = lambda: due
+                run.app._expire_calls()
+                screen = "\n".join(run.screen())
+                self.assertIn(expected, screen)
+                self.assertNotIn("2 installed", screen)
+                self.assertIsNone(kept(run.home))
+                run.info({})
+                self.assertIn("none reported" if warning else expected, "\n".join(run.screen()))
+                run.info()
+                self.assertIn("dag-ulw", "\n".join(run.screen()))
+
     def test_the_last_session_goes_into_the_card_instead_of_a_notice(self) -> None:
         run = Launched()
         run.answer("session.list", LAST)
@@ -445,6 +528,20 @@ class SnapshotTests(unittest.TestCase):
                                skills=empty)
                 self.assertIn("last-known", "\n".join(run.screen()))
 
+    def test_only_a_full_empty_report_supersedes_the_last_known_list(self) -> None:
+        first = self.first()
+        run = relaunch(first)
+        for info in ({"lazy": True, "skills": {}}, {"skills": {"general": "bad"}}, {"model": "m"}):
+            run.app._on_event(Event("session.info", SID, info))
+            self.assertIn("last-known", "\n".join(run.screen()))
+        run.info({})
+        screen = "\n".join(run.screen())
+        self.assertIn("none reported", screen)
+        self.assertNotIn("last-known", screen)
+        self.assertNotIn("omh-lone", screen)
+        self.assertEqual(kept(first.home), replace(skill_rows({}), last_known=True))
+        self.assertIn("none reported", "\n".join(relaunch(first).screen()))
+
     def test_another_hermes_home_or_profile_never_draws_this_ones_skills(self) -> None:
         first = self.first()
         for hermes_home, profile in (("/home/two/.hermes", "default"), (HERMES, "work"), (HERMES + "/", "default")):
@@ -502,6 +599,37 @@ class SnapshotTests(unittest.TestCase):
         snapshot_path(home).parent.mkdir(parents=True)
         snapshot_path(home).write_text(json.dumps(good), encoding="utf-8")
         self.assertEqual(kept(home).groups, (("plan", ("omh-plan",)),))  # the control: this one reads
+
+    def test_an_oversized_or_linked_snapshot_is_not_used_for_the_first_frame(self) -> None:
+        first = self.first()
+        path = snapshot_path(first.home)
+        original = path.read_bytes()
+        path.write_bytes(original.ljust(SNAPSHOT_LIMIT + 1))
+        self.assertIsNone(kept(first.home))
+        target = path.with_suffix(".saved")
+        target.write_bytes(original)
+        path.unlink()
+        try:
+            path.symlink_to(target)
+        except OSError:  # Windows may not grant symlink creation.
+            return
+        self.assertIsNone(kept(first.home))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires named pipes")
+    def test_a_snapshot_pipe_cannot_hold_the_first_frame_waiting_for_a_writer(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = snapshot_path(Path(folder))
+            path.parent.mkdir()
+            os.mkfifo(path)
+            # A blocking open would otherwise hang this test process as well as the TUI.
+            code = (
+                "from pathlib import Path; import sys; from omh.tui.launch_card import read_snapshot; "
+                "print(read_snapshot(Path(sys.argv[1]), sys.argv[2], 'default'))"
+            )
+            result = subprocess.run([sys.executable, "-P", "-c", code, folder, HERMES], timeout=10,
+                                    capture_output=True, text=True, check=True,
+                                    env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])})
+            self.assertEqual(result.stdout.strip(), "None")
 
     def test_a_snapshot_that_cannot_be_written_costs_nothing_but_the_next_first_frame(self) -> None:
         home = Path(tempfile.mkdtemp()) / ".omh"
@@ -816,10 +944,79 @@ class NarrowDiscoveryAndThemeDetailTests(unittest.TestCase):
                     joined = "\n".join(texts(lines))
                     self.assertIn("type / to find one", joined)
                     if look == "graphite" or width != 60:
-                        for key in ("/dag-ulw", "/resume", "/theme", "?"):
+                        for key in ("/dag-ulw", "/resume", "/theme", "/bots", "?"):
                             self.assertIn(key, joined)
                     if width <= 60 and room >= 8:
                         self.assertIn("+1 more", joined)  # single-column shows first item + overflow count
+
+    def test_a_box_top_edge_is_as_wide_as_its_rows_with_or_without_a_right_title(self) -> None:
+        # Without a right title the top edge used to come out one cell short, so "╮" sat left of the "│" under it.
+        p = paint()
+        body = [(Span("row"),), ()]
+        for width in (20, 40, 51, 54, 59, 60, 80, 100, 150):
+            for right in ((), (Span("type / to find one"),)):
+                with self.subTest(width=width, right=bool(right)):
+                    lines = boxed((Span("session"),), right, body, width, p)
+                    self.assertEqual([line_width(line) for line in lines], [width] * len(lines), texts(lines))
+                    top = texts(lines)[0]
+                    self.assertTrue(top.startswith("╭─ session ") and top.endswith("╮"), top)
+        for look in LAUNCH_PRESETS:  # every look's card, at phone and desktop widths: one width for every row
+            for width in (51, 54, 60, 100, 150):
+                with self.subTest(look=look, width=width):
+                    card = launch_card(look, CardTests.FACTS, paint(look), width, 40,
+                                       skill_rows(SKILLS, members=lambda: MEMBERS))
+                    self.assertEqual({line_width(line) for line in card}, {width}, texts(card))
+
+    def test_tiles_stack_session_and_start_here_at_phone_width(self) -> None:
+        # A phone's terminal (about 52-55 columns): side by side, both boxes cut every row ("run a go…"); stacked
+        # at full width, each row is whole.
+        facts = CardTests.FACTS
+        skills = skill_rows(SKILLS, members=lambda: MEMBERS)
+        for width in (52, 55, TILES_STACK_BELOW - 1):
+            with self.subTest(width=width):
+                card = launch_card("spectrum", facts, paint("spectrum"), width, 40, skills)
+                self.assertTrue(all(line_width(line) <= width for line in card))
+                rows = texts(card)
+                self.assertTrue(rows[0].startswith("╭─ session "), rows)
+                self.assertNotIn("start here", rows[0])
+                start = next(i for i, row in enumerate(rows) if row.startswith("╭─ start here "))
+                boxes = rows[: next(i for i, row in enumerate(rows) if row.startswith("╭─ skills"))]
+                self.assertFalse([row for row in boxes if "…" in row], boxes)
+                for key, words in KEYS:
+                    self.assertTrue([row for row in rows[start:] if key in row and words in row], (key, rows))
+                self.assertTrue([row for row in boxes if facts.last_title in row], boxes)
+        # From the threshold up the two boxes stay side by side, as before.
+        wide = texts(launch_card("spectrum", facts, paint("spectrum"), TILES_STACK_BELOW, 40, skills))
+        self.assertIn("session", wide[0])
+        self.assertIn("start here", wide[0])
+
+    def test_tiles_keep_skill_status_and_hidden_group_counts_across_the_stacking_threshold(self) -> None:
+        skills = skill_rows(SKILLS, members=lambda: MEMBERS)
+        p = paint("spectrum")
+        for width in (52, TILES_STACK_BELOW):
+            with self.subTest(width=width):
+                for facts, expected in ((Facts("m", "", "", skills_pending=False), "unavailable"),
+                                        (Facts("m", "", "", skill_commands=2), "2 commands")):
+                    rows = texts(launch_card("spectrum", facts, p, width, 40))
+                    self.assertIn(f"skills {expected}", "\n".join(rows))
+                short = "\n".join(texts(launch_card("spectrum", CardTests.FACTS, p, width, 8, skills)))
+                self.assertIn("skills 9 installed · +2 groups", short)
+                self.assertIn("dag-ulw", short)
+                self.assertNotIn("omh-code-review", short)
+
+    def test_keys_line_retains_all_essential_keys_in_narrow_boxed_and_ruled_widths(self) -> None:
+        from omh.tui.launch_card import keys_line
+
+        for look in ("spectrum", "graphite"):
+            p = paint(look)
+            for width in (34, 38):
+                with self.subTest(look=look, width=width):
+                    line = keys_line(p, width)
+                    text = line_text(line)
+                    self.assertLessEqual(line_width(line), width)
+                    for key in ("/dag-ulw", "/resume", "/theme", "/bots", "?"):
+                        self.assertIn(key, text)
+            self.assertEqual(line_text(keys_line(p, 34)), "/dag-ulw /resume /theme /bots ?")
 
     def test_launch_picker_detail_toggle_reveals_full_description_at_narrow_widths(self) -> None:
         from omh.tui.keys import CHAR, Key

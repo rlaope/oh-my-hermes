@@ -2,6 +2,7 @@
 // bridge. The board comes from rule 77's `bots.kanban_board` (mock.board sets it); the plans from `runs.list`.
 // Shots (the board and the Needs-you entry, dark and light): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -225,6 +226,150 @@ test("This bot: an opened plan card shows Done means from the run's criteria and
   await shot(page, "kv-plan-open-dark.png");
 });
 
+test("an expanded plan follows new verify reads without reloading unchanged PRs", async ({ page }) => {
+  const id = "dag:20261130_101010_abcdef12/retry";
+  const setRun = (api: string, docs: string) => mock("mock.runSet", {
+    bot: "kami",
+    run: {
+      id, kind: "dag", owner: { type: "bot", id: "kami" }, title: "retry", state: "running", started: NOW - 60,
+      criteria: [{ id: "api", text: "API works", status: api }, { id: "docs", text: "Docs match", status: docs }],
+      criteriaCount: { met: [api, docs].filter((status) => status === "met").length, total: 2 },
+      nodes: [{ id: "build", label: "build", deps: [], layer: 0, state: "done", attempts: [], pr: { number: 3320 } }],
+    },
+  });
+  const refresh = async () => {
+    const count = (await calls("runs.list")).length;
+    await page.getByTestId("items-refresh").click();
+    await expect.poll(async () => (await calls("runs.list")).length).toBeGreaterThan(count);
+  };
+  const reads = async (op: string) => (await calls(op)).filter((c) => c.params.run === id).length;
+  await setRun("met", "unmet");
+  await openItems(page);
+  const card = page.getByTestId("items-group-plans").locator(`[data-run="${id}"]`);
+  await card.getByTestId("items-plan-more").click();
+  const lines = card.getByTestId("items-plan-criteria").locator("li");
+  await expect(lines).toHaveText(["✓ met API works", "✕ unmet Docs match"]);
+  await expect.poll(() => reads("runs.prs")).toBe(1);
+  await refresh(); // Unchanged poll. The next revision still has one criterion met, but a different one.
+  await setRun("unmet", "met");
+  await refresh();
+  await expect(card.getByTestId("items-plan-criteria-count")).toHaveText("1/2 criteria met");
+  await expect(lines).toHaveText(["✕ unmet API works", "✓ met Docs match"]);
+  await setRun("unchecked", "unchecked");
+  await refresh();
+  await expect(card.getByTestId("items-plan-criteria-count")).toHaveText("0/2 criteria met");
+  await expect(lines).toHaveText(["○ unchecked API works", "○ unchecked Docs match"]);
+  await expect(card.getByTestId("items-plan-more")).toHaveAttribute("aria-expanded", "true");
+  expect(await reads("runs.get")).toBe(1);
+  expect(await reads("runs.prs")).toBe(1);
+});
+
+test("This bot: Done means opens each criterion with the status its verify node reported; the card, the run header and the node's drawer say the same", async ({ page }) => {
+  const id = "dag:20261130_101010_abcdef12/export-api";
+  const at = (n: number, outcome: string, read: string[]) => ({
+    n, outcome, started: NOW - 500 + n * 100, ended: NOW - 450 + n * 100,
+    criteria: ["api", "docs", "perf"].map((c, i) => ({ id: c, status: read[i] })),
+  });
+  await mock("mock.runSet", {
+    bot: "kami",
+    run: { id, kind: "dag", owner: { type: "bot", id: "kami" }, title: "export-api", goal: "Ship the export API with docs", state: "failed", started: NOW - 600, updated: NOW, ended: NOW - 250,
+      // what the bridge reads from the dag record: the verify node's last attempt, and no read at all for `ux`
+      criteria: [
+        { id: "api", text: "The export API returns CSV", status: "met", node: "check", attempt: 2 },
+        { id: "docs", text: "The docs page names the API", status: "unmet", node: "check", attempt: 2 },
+        { id: "perf", text: "An export of 10k rows takes under 2 s", status: "unobserved", node: "check", attempt: 2 },
+        { id: "ux", text: "The button says Export", status: "unchecked" },
+      ],
+      criteriaCount: { met: 1, total: 4 },
+      nodes: [
+        { id: "build", label: "build", deps: [], layer: 0, state: "done", role: "build", started: NOW - 600, ended: NOW - 500, attempts: [{ n: 1, outcome: "accepted", started: NOW - 600, ended: NOW - 500 }] },
+        { id: "check", label: "check", deps: ["build"], layer: 1, state: "failed", role: "verify", started: NOW - 400, ended: NOW - 250,
+          attempts: [at(1, "failed", ["met", "met", "met"]), at(2, "failed", ["met", "unmet", "unobserved"])] },
+      ] },
+  });
+  await openItems(page);
+  const card = page.getByTestId("items-group-plans").locator(`[data-run="${id}"]`);
+  await expect(card.getByTestId("items-plan-count")).toHaveText("1/2 done");
+  await expect(card.getByTestId("items-plan-criteria-count")).toHaveText("1/4 criteria met");
+  await card.getByTestId("items-plan-more").click();
+  const lines = card.getByTestId("items-plan-criteria").locator("li");
+  await expect(lines).toHaveText([
+    "✓ met The export API returns CSV",
+    "✕ unmet The docs page names the API",
+    "? unobserved An export of 10k rows takes under 2 s",
+    "○ unchecked The button says Export",
+  ]);
+  await expect(card.getByTestId("criteria-note")).toHaveText("OMH’s criteria view can differ from the verify node’s report. Not CI, review or merge evidence.");
+  await expect(lines.nth(1).getByTestId("criterion-status")).toHaveAttribute("title", "Read from verify node check, attempt 2");
+  // a word beside every mark, and colour only on top: four statuses, four colours, and only `met` takes the ok colour
+  const colours = await lines.getByTestId("criterion-status").evaluateAll((els) => els.map((el) => getComputedStyle(el).color));
+  const ok = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = "var(--ok-text)";
+    const c = getComputedStyle(probe).color;
+    probe.remove();
+    return c;
+  });
+  expect(new Set(colours).size).toBe(4);
+  expect(colours.map((c) => c === ok)).toEqual([true, false, false, false]);
+  await shot(page, "kv-plan-criteria-dark.png");
+  // the Plans tab's header shows the same count; the verify node's drawer lists what its last attempt read
+  await card.getByTestId("items-plan-open").click();
+  await expect(page.getByTestId("run-graph-box")).toHaveAttribute("data-run", id);
+  await expect(page.getByTestId("run-criteria-count")).toHaveText("· 1/4 criteria met");
+  await page.getByTestId("run-graph-box").locator('[data-testid="run-node"][data-node="check"]').click();
+  const drawer = page.getByTestId("run-drawer");
+  await expect(drawer).toHaveAttribute("data-node", "check");
+  await expect(drawer.getByTestId("run-criteria")).toContainText("Criteria as attempt 2 reported them");
+  await expect(drawer.getByTestId("run-criteria").locator("li")).toHaveText([
+    "✓ met The export API returns CSV",
+    "✕ unmet The docs page names the API",
+    "? unobserved An export of 10k rows takes under 2 s",
+  ]);
+  await shot(page, "kv-plan-criteria-drawer-dark.png");
+});
+
+test("This bot: a plan card started elsewhere says where; the person's own plans come first", async ({ page }) => {
+  const plan = (id: string, goal: string, origin: Record<string, unknown>) => ({
+    id, kind: "dag", owner: { type: "bot", id: "kami" }, title: id, goal, state: "running", started: NOW - 600, updated: NOW, origin,
+    nodes: [{ id: "n1", label: "n1", deps: [], layer: 0, state: "running", attempts: [] }],
+  });
+  const MINE = "dag:20261130_101010_abcdef13/from-chat";
+  const ROOM = "dag:20261130_101010_abcdef14/from-room";
+  const CRON = "dag:20261130_101010_abcdef15/from-cron";
+  // each runSet puts its run first in runs.list: the room's and the automation's runs are newer than the chat's
+  await mock("mock.runSet", { bot: "kami", run: plan(MINE, "Asked in the main chat", { session: "m-1", kind: "main" }) });
+  await mock("mock.runSet", { bot: "kami", run: plan(CRON, "Started by the morning brief", { session: "c-1", kind: "cron", title: "Morning brief" }) });
+  await mock("mock.runSet", { bot: "kami", run: plan(ROOM, "Started in a bot room", { session: "r-1", kind: "room", source: "bot_room", title: "Release triage" }) });
+  await openItems(page);
+  const plans = page.getByTestId("items-group-plans");
+  // the four seeded runs and these three, once the list has been read
+  await expect(plans.getByTestId("items-plan")).toHaveCount(7);
+  const order = await plans.getByTestId("items-plan").evaluateAll((els) => els.map((e) => e.getAttribute("data-run")));
+  expect(order[0]).toBe(MINE);
+  expect(order.indexOf(ROOM)).toBeLessThan(order.indexOf(CRON));
+  // a muted badge on the room's and the automation's runs, none on the main chat's
+  await expect(plans.locator(`[data-run="${MINE}"]`).getByTestId("items-plan-origin")).toHaveCount(0);
+  const room = plans.locator(`[data-run="${ROOM}"]`).getByTestId("items-plan-origin");
+  await expect(room).toHaveText("Room");
+  await expect(room).toHaveAttribute("data-kind", "room");
+  await expect(room).toHaveAttribute("title", "Started from Room");
+  await expect(plans.locator(`[data-run="${CRON}"]`).getByTestId("items-plan-origin")).toHaveText("Automation");
+  const css = await room.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { size: s.fontSize, radius: s.borderRadius };
+  });
+  expect(css).toEqual({ size: "10.5px", radius: "4px" });
+  await shot(page, "kv-plan-origin-dark.png");
+  // in Korean too
+  await page.evaluate(() => localStorage.setItem("omher.lang", "ko"));
+  await page.reload();
+  await page.getByTestId("tasks-open").click();
+  await page.getByTestId("tasks-scope-items").click();
+  await expect(page.getByTestId("items-group-plans").locator(`[data-run="${ROOM}"]`).getByTestId("items-plan-origin")).toHaveText("룸");
+  await expect(page.getByTestId("items-group-plans").locator(`[data-run="${CRON}"]`).getByTestId("items-plan-origin")).toHaveText("자동화");
+});
+
 test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘J, Dock); a CI wait, a retry and Hermes' acceptance receipt are not", async ({ page }) => {
   await mock("mock.board", { board: { ...BOARD, tasks: TASKS.filter((x) => x.id !== "t_1a2b3c0d") }, items: ITEMS });
   await page.emulateMedia({ colorScheme: "dark" });
@@ -272,6 +417,7 @@ test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘
   // the right panel's Needs you tab on kami lists it as its own kind
   await page.getByTestId("bot-kami").click();
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-needs").click();
   const card = page.getByTestId("needs-panel-blocked");
   await expect(card).toHaveCount(1);
@@ -310,6 +456,7 @@ test("Needs you: a legacy block with no kind is listed as not typed, in the stri
   // the panel's tab on friren says the same
   await page.getByTestId("bot-friren").click();
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
+  await dockPanel(page);
   await page.getByTestId("panel-tab-needs").click();
   await expect(page.getByTestId("needs-panel-blocked").getByTestId("needs-panel-reason")).toHaveText("Blocked · reason not typed");
 });

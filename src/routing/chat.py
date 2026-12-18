@@ -118,6 +118,7 @@ from .recommend import (
     has_strong_named_catalog_owner,
     recommendation_for_definition,
     recommend_skills,
+    shipped_trigger_pack_matches,
     user_trigger_pack_phrase_match,
 )
 from .query import RoutingQuery
@@ -1725,8 +1726,8 @@ def capability_family_verdict(
 def user_trigger_pack_route_hint(message: str) -> dict[str, str]:
     """Return this router's own dispatch for a message only a user pack recognises.
 
-    The hint rail has its own rule table, and that table knows shipped cue
-    phrases only. So a language added through `<omh-home>/routing/trigger-packs/`
+    The hint rail has its own rule table, which covers some shipped cues.
+    A language added through `<omh-home>/routing/trigger-packs/`
     upgraded scoring and left the hint silent, and one payload could report
     `no_hint` beside a high-confidence `route_decision` for the same text
     (#1535). The answer is not a second matcher inside the hint rail: this asks
@@ -1748,8 +1749,7 @@ def user_trigger_pack_route_hint(message: str) -> dict[str, str]:
     than restoring a defaulted parameter here.
 
     Empty when no user pack phrase is present, or when the router does not
-    dispatch. With no user packs installed the first line is the whole cost and
-    every shipped-language message keeps exactly today's hint.
+    dispatch. The shared bridge checks shipped packs separately.
     """
     skill, phrase = user_trigger_pack_phrase_match(message)
     if not skill:
@@ -1764,6 +1764,30 @@ def user_trigger_pack_route_hint(message: str) -> dict[str, str]:
     # message to a different owner, the hint has to name the owner the user
     # will actually be routed to, and the pack phrase stops being the cue.
     return {"workflow": selected, "matched_phrase": phrase if selected == skill else ""}
+
+
+def trigger_pack_route_hint(message: str) -> dict[str, str]:
+    """Keep the user-pack bridge first, then fill silent hints from shipped packs (#3604)."""
+    user_hint = user_trigger_pack_route_hint(message)
+    if user_hint:
+        return user_hint
+    # Skip the router on ordinary turns. A phrase in the text alone cannot name
+    # a workflow: the router may hold it back, ask, or select another owner.
+    cues = shipped_trigger_pack_matches(message)
+    if not cues:
+        return {}
+    route = route_chat_message(message, limit=1)
+    decision = route["route_decision"]
+    if decision.get("action") != "dispatch" or decision.get("confidence") != "high":
+        return {}
+    selected = decision.get("selected_skill")
+    for recommendation in route["recommendations"]:
+        if recommendation.get("skill") != selected:
+            continue
+        for marker in recommendation.get("matched", ()):
+            if phrase := cues.get((selected, marker)):
+                return {"workflow": selected, "matched_phrase": phrase, "origin": "shipped"}
+    return {}
 
 
 def _route_has_strong_blocked_owner(
@@ -2231,7 +2255,7 @@ def _with_canonical_display_names(routing_message: str) -> str:
     return canonical
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _route_chat_message_cached(
     message: str,
     source: str,
@@ -2949,7 +2973,7 @@ def _route_chat_message_cached(
     return decision.to_dict()
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _public_chat_route_payload_cached(
     message: str,
     source: str,
@@ -7855,7 +7879,7 @@ def _is_eligible_specific_capability_recommendation(recommendation: dict[str, ob
     return bool(next_action and next_action != "clarify_or_route")
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _is_broad_capability_catalog_question(message: str) -> bool:
     text = message.strip().lower()
     if any(phrase in text for phrase in _BROAD_CAPABILITY_CATALOG_PHRASES):
@@ -7899,7 +7923,7 @@ def _specific_capability_phrase_map() -> tuple[_SpecificCapabilityPhrase, ...]:
     return tuple(entries)
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _specific_capability_named_hits(message: str) -> tuple[str, ...]:
     text = message.strip().lower()
     matches: list[tuple[int, int, int, str]] = []
@@ -7918,7 +7942,7 @@ def _specific_capability_named_hits(message: str) -> tuple[str, ...]:
     return tuple(selected)
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _specific_capability_alias_hit(message: str) -> tuple[str, str]:
     text = message.strip().lower()
     if not _is_specific_capability_question_shape(text):
@@ -7960,7 +7984,7 @@ def _specific_capability_alias_phrase_map() -> tuple[_SpecificCapabilityPhrase, 
     return tuple(entries)
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _specific_capability_exact_id_hit(message: str) -> str | None:
     text = message.strip().lower()
     hits: list[str] = []

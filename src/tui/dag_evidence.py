@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
@@ -50,10 +50,12 @@ class StepEvidence:
     token: str
     handoff_checked: bool | None
     handoff_unread: str
+    observed_ids: tuple[str, ...] = field(default=(), kw_only=True)
     declared_criteria: tuple[DeclaredCriterion, ...]
     attempt_criteria: tuple[tuple[str, str], ...]
     receipt_status: str
     handoff: str
+    workspace: str = ""
 
 
 def selected_node(
@@ -170,6 +172,9 @@ def read_step_evidence(
         return None
     root, target, run, node, record, row = loaded
 
+    from ..plugin_bundle.omh.dag_run import checked_status
+
+    checks = {}
     declared: list[DeclaredCriterion] = []
     raw_criteria = record.get("criteria")
     if isinstance(raw_criteria, list):
@@ -179,6 +184,8 @@ def read_step_evidence(
                 if isinstance(cid, str) and cid:
                     ctext = clean_text(str(item.get("text") or "")).strip()
                     declared.append(DeclaredCriterion(id=cid, text=ctext))
+                    if isinstance(item.get("check"), str) and item["check"]:
+                        checks[cid] = item
 
     raw_attempts = row.get("attempts")
     if isinstance(raw_attempts, list):
@@ -195,7 +202,13 @@ def read_step_evidence(
     handoff_checked: bool | None = None
     handoff_unread = ""
     attempt_criteria: list[tuple[str, str]] = []
+    workspace = ""
     if isinstance(latest, Mapping):
+        from ..plugin_bundle.omh import dag_workspace
+
+        if (not record.get("kanban_dispatch") and latest.get("outcome") and latest["outcome"] != "carried"
+                and latest.get("lane") != "fanout"):
+            workspace = dag_workspace.describe(dag_workspace.view(latest))
         n_val = latest.get("n")
         attempt_n = n_val if isinstance(n_val, int) and not isinstance(n_val, bool) and n_val >= 1 else 0
         valid_n = attempt_n >= 1
@@ -213,13 +226,17 @@ def read_step_evidence(
             if isinstance(raw_att_crit, Mapping):
                 for cid, cstatus in raw_att_crit.items():
                     if isinstance(cid, str) and cid in declared_ids and isinstance(cstatus, str) and cstatus in _CRITERION_STATUSES:
+                        if cid in checks:
+                            cstatus = checked_status(checks[cid], latest, cstatus)
                         attempt_criteria.append((cid, cstatus))
 
+    observed = tuple(cid for cid, status in attempt_criteria if cid in checks and status == "met")
     handoff = _read_regular_handoff(root, target, run, node)
     return StepEvidence(
         owner_session_id=target,
         run_id=run,
         node_id=node,
+        workspace=workspace,
         attempt_count=attempt_count,
         attempt_n=attempt_n,
         outcome=outcome,
@@ -229,7 +246,8 @@ def read_step_evidence(
         handoff_unread=handoff_unread,
         declared_criteria=tuple(declared),
         attempt_criteria=tuple(attempt_criteria),
-        receipt_status="not_emitted",
+        receipt_status="observed" if observed else "not_emitted",
+        observed_ids=observed,
         handoff=handoff,
     )
 
@@ -261,7 +279,7 @@ def evidence(
             status_parts.append("Attempt unavailable")
         else:
             status_parts.append("Attempt 0")
-        status_parts.append("Receipts: Unverified (not emitted)")
+        status_parts.append("Receipts: observed at settle" if step.observed_ids else "Receipts: Unverified (not emitted)")
     status = " · ".join(status_parts)
 
     sections: list[str] = ["## Worker lifecycle"]
@@ -286,6 +304,8 @@ def evidence(
         if step.reason:
             attempt_line += f" · reason={_safe_field(step.reason, 200)}"
         sections.append(f"- Attempt: {attempt_line}")
+        if step.workspace:
+            sections.append(f"- {_safe_field(step.workspace, 1024)}")
     else:
         owner_g = _safe_field(node.get("owner_session_id"), 64)
         run_g = _safe_field(node.get("dag_run"), 40)
@@ -306,6 +326,7 @@ def evidence(
     sections.extend([
         "",
         "## Attempt-bound criteria",
+        "Evidence recorded at settle" if step and step.observed_ids else
         "Attempt criteria (self-reported attempt prose, not structured receipt proof):",
     ])
     if step is None or step.attempt_n < 1 or not step.token:
@@ -318,7 +339,10 @@ def evidence(
                 cid = _safe_field(crit.id, 40)
                 ctext = _safe_field(crit.text, 240)
                 if cid in crit_map:
-                    sections.append(f"- {cid}: {crit_map[cid]} ({token_label}) — {ctext}")
+                    label = ""
+                    if step.observed_ids:
+                        label = " observed" if cid in step.observed_ids else " reported"
+                    sections.append(f"- {cid}: {crit_map[cid]}{label} ({token_label}) — {ctext}")
                 else:
                     sections.append(f"- {cid}: Not recorded for this attempt ({token_label}) — {ctext}")
         else:
@@ -327,7 +351,8 @@ def evidence(
     sections.extend([
         "",
         "## Structured receipts",
-        "- Unavailable / Not emitted · Unverified",
+        "- Passing checks observed at settle for " + ", ".join(_safe_field(cid, 40) for cid in step.observed_ids)
+        if step and step.observed_ids else "- Unavailable / Not emitted · Unverified",
     ])
 
     sections.extend([

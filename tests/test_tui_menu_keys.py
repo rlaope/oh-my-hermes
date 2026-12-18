@@ -121,6 +121,24 @@ class EnterOnThePathMenuTests(unittest.TestCase):
         self.assertEqual(app.client.named("prompt.submit"), [{"session_id": SID, "text": "fix @src/foo.py"}])  # type: ignore[attr-defined]
 
 
+class NextPromptSuggestionTabTests(unittest.TestCase):
+    """The opt-in next-prompt suggestion fills only an empty composer, so an open `/` or `@` menu keeps Tab
+    (`tests/test_next_prompt_suggestion.py` holds the rest)."""
+
+    def test_an_open_path_menu_keeps_tab_over_an_armed_suggestion(self) -> None:
+        app = path_app()
+        app.suggestion = ("Run the full suite", SID)
+        app._on_input(Key(TAB))
+        self.assertEqual(app.composer.text, "fix @src/foo.py")
+
+    def test_an_open_slash_menu_keeps_tab_over_an_armed_suggestion(self) -> None:
+        app, _client = catalog_app()
+        type_text(app, "/mo")
+        app.suggestion = ("Run the full suite", SID)
+        app._on_input(Key(TAB))
+        self.assertEqual(app.composer.text, "/model ")
+
+
 class EscOnTheSlashMenuTests(unittest.TestCase):
     def test_esc_closes_the_slash_menu_without_arming_a_clear(self) -> None:
         app, _client = catalog_app()

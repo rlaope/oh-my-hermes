@@ -102,7 +102,7 @@ Read `references/render-qa-delivery.md` for measurement definitions and separate
 H.264 level, hardware decode, filesize/color/audio, and artistic/playback/listening
 gates. A numerical PASS alone is not artistic approval, accessibility certification,
 or a completed film. Review moving cut strips and the final encoded artifact;
-revise the weakest scene without exceeding the agreed budget.
+revise confirmed defects within the agreed budget.
 
 Method notes informed by Scenario's Kinetic Film exploration (https://www.scenario.com/explorations/kinetic-film/,
 skill ZIP sha256 2217ab5dbd452185a5c3c1509994da46b1ac20d2ebeaa888536244372ce73ebf). OMH wording and code;

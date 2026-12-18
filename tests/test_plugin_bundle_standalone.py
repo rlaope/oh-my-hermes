@@ -427,7 +427,7 @@ class HostLayoutRouterSeamTests(unittest.TestCase):
     def test_the_gate_sees_module_and_call_time_seams(self) -> None:
         seams = {(seam["scope"], seam["target"]) for seam in router_seams()}
         self.assertIn(("<module>", "omh.routing.visual_qa_cues"), seams)
-        self.assertIn(("_user_trigger_pack_route_decision", "omh.routing.chat"), seams)
+        self.assertIn(("_trigger_pack_route_decision", "omh.routing.chat"), seams)
 
     def test_module_scope_seams_bind_the_router_in_the_host_layout(self) -> None:
         # Pairing is necessary, not sufficient: a pair in the wrong order lets the

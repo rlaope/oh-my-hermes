@@ -32,6 +32,7 @@ omh -p &lt;profile&gt;</code></pre>
 </section><section class="docs-section" id="recovery"><h2>网关断连与平台限制</h2>
 <p>对于符合恢复条件、已失败的网关子进程，恢复机制可以在有限重试次数内重新建立连接并恢复当前会话。未回答的问题会关闭，运行中的轮次会被报告为丢失。恢复机制绝不会自动重发该轮次。明确重新提交之前，请检查历史和外部影响，因为确认回执不确定，并不意味着什么都没发生。</p>
 <p>如果无法继续恢复，请使用恢复命令和正确的配置档案重新打开会话。网关仍持有旧插件代码时，请参阅<a href="/docs/plugin/">插件诊断</a>。文档中的 Windows 控制台路径和源码测试，并不能证明每个平台上的真实控制台行为；本指南不作此类保证。</p>
+<p>重新发送消息或修改文件之前，请先<a href="/faq/#restart-check">确认重启前已经完成的操作</a>。</p>
 </section><section class="docs-section" id="faq"><h2>常见问题</h2>
 <!-- locale:faq -->
 </section><section class="docs-section" id="sources"><h2>实现来源</h2>

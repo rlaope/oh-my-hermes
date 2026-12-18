@@ -15,13 +15,15 @@ from ..catch_log import PLAN_CONTINUED, record_catch
 from ..consistency_trigger import (discard_snapshots, has_deferred_shell_call, is_readonly_shell_command,
                                    note_tool_batch, round_end_trigger, shell_changed_files, shell_spent_kinds,
                                    spend_shell_round_end, turn_lang_snapshots, turn_removed_symbols, turn_root)
+from ..dag_open_run_nudge import dag_followup
 from ..export_check import round_end_note as export_note
 from ..host_observation import observe_plugin_hook_call
 from ..impact_check import round_end_note
 from ..lang_check import round_end_note as lang_export_note
+from ..local_session_status import first_stop_note
 from ..test_expectation_check import round_end_note as test_note
 from ..todo_reconciliation import plan_continuation_parts
-from .nudge_budget import plan_nudge_allowed
+from .nudge_budget import plan_nudge_allowed, session_is_delegated, take_settlement
 
 _UI_SUFFIXES: Final = frozenset({".css", ".html", ".jsx", ".less", ".sass", ".scss", ".svelte", ".tsx", ".vue"})
 _DEPENDENCY_FILES: Final = frozenset(
@@ -131,11 +133,14 @@ def pre_verify(
         }
     )
     _ = observe_plugin_hook_call("pre_verify", observation)
+    dag_message = ""
+    if attempt_value is not None and str(platform) not in _NO_CHECKLIST_PLATFORMS and not _kwargs.get("parent_session_id"):
+        dag_message = _settlement_message(_kwargs, session_id)
     if attempt_value is None or not paths:
         if attempt_value == 0:
             # A stop with no edited path still ends the turn: its snapshots are not kept to the next one.
             discard_snapshots(session_id)
-        return None
+        return {"action": "continue", "message": dag_message} if dag_message else None
     # The opt-in cross-file impact check (`impact_check`) answers once per
     # turn, at the first stop, and does not depend on the coding posture: it
     # has a baseline only when this turn edited a Python file, which is the
@@ -182,7 +187,7 @@ def pre_verify(
     # export note already names is not named again.
     caller_message = (caller_note(session_id, turn_root(session_id), f"{impact_message}\n{export_message}")
                       if attempt_value == 0 else "")
-    surface_message = checklist_message = plan_message = ""
+    surface_message = checklist_message = plan_message = local_message = ""
     open_items = 0
     if valid_coding:
         plan_message, stamp, open_items = _session_plan_reading(_kwargs, session_id)
@@ -198,6 +203,10 @@ def pre_verify(
         # edit just earned, and the edits are the same on a later attempt of the
         # same turn, so repeating it would restate a request the turn already has.
         surface_message = _served_surface_message(paths) if attempt_value == 0 else ""
+        if attempt_value == 0 and str(platform) not in _NO_CHECKLIST_PLATFORMS:
+            local_message = first_stop_note(
+                session_id, changed_paths, root, final_response, hermes_home=_kwargs.get("hermes_home"),
+            )
         # The round-end check is one-shot for the same reason, and it is the
         # turn's only one: attempt 0 is the first stop after the edits, and the
         # host moves `attempt` past 0 once any nudge here continues the turn.
@@ -214,12 +223,13 @@ def pre_verify(
             # the export note included: that note continues the turn on its own
             # whatever the trigger says, because fixing the line it names is the work.
             alone = not (surface_message or impact_message or export_message or test_message or caller_message
-                          or plan_message)
+                          or plan_message or dag_message)
             if not alone or round_end_trigger(session_id, code_paths).fire:
                 # Beside a request to run or re-check something, the check must
                 # not say "do not re-run": that request stands.
                 checklist_message = (ROUND_END_CHECKLIST_BESIDE_A_RECHECK
-                                     if surface_message or impact_message or test_message else ROUND_END_CHECKLIST)
+                                     if surface_message or impact_message or test_message or local_message
+                                     else ROUND_END_CHECKLIST)
     if attempt_value == 0:
         # The turn's snapshots are spent at its first stop, read or not.
         discard_snapshots(session_id)
@@ -231,18 +241,19 @@ def pre_verify(
     # without a plan directive: an open plan means the turn goes on, so there
     # is no final answer to ask for yet.
     closing = ""
-    if (impact_message or export_message or test_message or caller_message or checklist_message) and not plan_message:
+    if (impact_message or export_message or test_message or caller_message or checklist_message
+            or local_message) and not (plan_message or dag_message):
         # A delegated child's reply is its parent's tool result: it returns
         # its full answer, never a sentinel, so nothing is stashed for it.
         # A broken call is a change the turn still has to make, so no
         # "nothing more changed" line is offered beside the caller note.
-        if str(platform) in _NO_CHECKLIST_PLATFORMS or caller_message \
+        if str(platform) in _NO_CHECKLIST_PLATFORMS or caller_message or local_message \
                 or not _stash_answer(session_id, final_response):
             closing = ROUND_END_CLOSING_UNSTASHED
         else:
             closing = ROUND_END_CLOSING
-    messages = [text for text in (surface_message, impact_message, export_message, test_message, caller_message,
-                                  checklist_message, plan_message, closing) if text]
+    messages = [text for text in (local_message, surface_message, impact_message, export_message, test_message, caller_message,
+                                  checklist_message, plan_message, dag_message, closing) if text]
     if not messages:
         return None
     # Recorded for the person once per turn. `attempt` is the only turn
@@ -379,6 +390,22 @@ def shell_round_end_note(session_id: object, turn_id: object, tool_call_id: obje
              if text}
     spend_shell_round_end(session_id, spoke)
     return "\n".join(text for text in (export_message, test_message, caller_message) if text)
+
+
+def _settlement_message(kwargs: dict[str, object], session_id: str) -> str:
+    pending = take_settlement(session_id)
+    if not pending:
+        return ""
+    path, run = pending
+    try:
+        home = str(runtime_paths.plugin_home(kwargs.get("omh_home")))
+        hermes = str(runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True))
+    except (runtime_paths.RuntimeBindingError, OSError, RuntimeError):
+        return ""
+    if session_is_delegated(session_id, omh_home=home):
+        return ""
+    result = dag_followup(session_id=session_id, omh_home=home, hermes_home=hermes, run=run, expected_path=path)
+    return result[2] if result else ""
 
 
 def _session_plan_reading(kwargs: dict[str, object], session_id: str) -> tuple[str, str, int]:

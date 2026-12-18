@@ -16,9 +16,8 @@ export const SHORTCUTS: [string, Key][] = [
   [`${MOD},`, "key.settings"],
   [MAC ? "⌘J" : "Ctrl+J · Ctrl+Shift+J", "key.nextAsk"],
   [MAC ? "⌥↑ · ⌥↓" : "Alt+↑ · Alt+↓", "key.ownMessages"],
-  [`${MOD}N`, "key.newSession"],
+  [MAC ? "⌘N · ⌘T" : "Ctrl+N · Ctrl+Shift+T", "key.newSession"],
   [MAC ? "⌘⇧N" : "Ctrl+Shift+N", "key.newBot"],
-  [MAC ? "⌘T" : "Ctrl+Shift+T", "key.newShell"],
   [MAC ? "⌘⇧] · ⌘⇧[" : "Ctrl+Shift+] · Ctrl+Shift+[", "key.stepSession"],
   [MAC ? "⌘⌥1 … ⌘⌥9" : "Ctrl+Alt+1 … Ctrl+Alt+9", "key.jumpSpace"],
   ["Ctrl+`", "key.termPanel"],
@@ -32,6 +31,7 @@ export const SHORTCUTS: [string, Key][] = [
   [MAC ? "⌘⇧⌥ ←↑↓→" : "Ctrl+Alt+Shift+ ←↑↓→", "key.movePane"],
   [MAC ? "⌘⇧↩" : "Ctrl+Shift+Enter", "key.zoomPane"],
   [MAC ? "⌘⌃=" : "Ctrl+Alt+=", "key.equalizePanes"],
+  [MAC ? "⌘= · ⌘- · ⌘0" : "Ctrl+= · Ctrl+- · Ctrl+0", "key.uiZoom"],
   [MAC ? "⌘= · ⌘- · ⌘0" : "Ctrl+= · Ctrl+- · Ctrl+0", "key.termFont"],
   ...(MAC
     ? ([

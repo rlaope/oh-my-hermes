@@ -69,6 +69,53 @@ class AstraRecognitionTests(unittest.TestCase):
         self.assertIsNone(model_contract(""))
 
 
+class Gpt63AstraTests(unittest.TestCase):
+    def test_api_contract_does_not_infer_codex_or_serving_modes(self) -> None:
+        contract = model_contract("gpt-6.3-astra")
+        self.assertIsNotNone(contract)
+        assert contract is not None
+        self.assertEqual(contract["reasoning_efforts"], ("low", "medium", "high", "xhigh", "max"))
+        self.assertEqual(contract["effort_default"], "")
+        self.assertNotIn("codex", contract.get("surface_efforts", {}))
+        self.assertEqual(
+            tuple(contract[key] for key in ("context_window_tokens", "max_input_tokens", "max_output_tokens")),
+            (1_050_000, 922_000, 128_000),
+        )
+        pricing = contract["pricing_usd_per_mtok"]
+        self.assertEqual(
+            tuple(pricing[key] for key in ("input", "cached_input", "output", "cache_write", "cache_write_12h")),
+            (8.0, 0.40, 40.0, 10.0, 20.0),
+        )
+        self.assertNotIn("ultrafast", pricing)
+        for suffix in ("fast", "batch", "pro", "ultrafast", "persistent"):
+            with self.subTest(suffix=suffix):
+                self.assertIsNone(model_contract_projection(f"gpt-6.3-astra-{suffix}"))
+
+    def test_explicit_routes_apply_api_floor_and_preserve_supported_efforts(self) -> None:
+        # The date is a generic projection fixture, not a published snapshot.
+        for model, provenance in (
+            ("gpt-6.3-astra", "exact"),
+            ("openai/gpt-6.3-astra", "exact"),
+            ("openai-codex/gpt-6.3-astra", "exact"),
+            ("openai/gpt-6.3-astra-2099-01-01", "dated_snapshot"),
+        ):
+            for effort, selected, kind in (
+                ("none", "low", EFFORT_FLOOR_KIND),
+                ("minimal", "low", EFFORT_FLOOR_KIND),
+                # Only the API contract was added, not executor-catalog authority.
+                ("high", "high", "catalog_no_authority_passthrough"),
+                ("max", "max", "catalog_no_authority_passthrough"),
+            ):
+                with self.subTest(model=model, effort=effort):
+                    route = resolve_model_route("hermes", requested_model=model, requested_effort=effort)
+                    self.assertEqual(route["model_family"], "gpt")
+                    self.assertEqual(route["selected_model"], model)
+                    self.assertEqual(route["selected_reasoning_effort"], selected)
+                    self.assertEqual(route["effort_change"]["kind"], kind)
+                    self.assertEqual(route["model_contract"]["contract_model_id"], "gpt-6.3-astra")
+                    self.assertEqual(route["model_contract"]["provenance"], provenance)
+
+
 class ContractRecordTests(unittest.TestCase):
     def test_declared_astra_forms_resolve_a_bounded_projection(self) -> None:
         base = model_contract("gpt-6-astra")
@@ -252,15 +299,16 @@ class EffortFloorTests(unittest.TestCase):
         self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
 
     def test_hermes_recommendation_path_applies_the_same_floor(self) -> None:
-        # GPT-6.2 Astra holds ultrabrain's GPT slot since 2026-11-18.
+        # GPT-6.3 Astra holds ultrabrain's GPT slot since 2026-12-12 (replacing
+        # GPT-6.2 Astra).
         route = resolve_model_route(
             "hermes",
             role="brain",
             requested_effort="off",
             requested_category="ultrabrain",
-            active_models=("gpt-6.2-astra",),
+            active_models=("gpt-6.3-astra",),
         )
-        self.assertEqual(route["selected_model"], "gpt-6.2-astra")
+        self.assertEqual(route["selected_model"], "gpt-6.3-astra")
         self.assertEqual(route["selected_reasoning_effort"], "low")
         self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
         # A model without a contract keeps the previous behavior byte for byte.
@@ -1351,7 +1399,7 @@ _GPT_62_FORMS = {
 class Gpt62ContractTests(unittest.TestCase):
     """GPT-6.2 Astra and GPT-6.2 Sol (2026-11-17), onboarded 2026-11-18: one
     exact contract each, read from their own pages; the `low`-floor ladder;
-    Astra's calibration text; and every slot of GPT-6 Astra and GPT-6.1 Sol,
+    Astra's composer text; and every slot of GPT-6 Astra and GPT-6.1 Sol,
     which leave the shipped chains and stay routable."""
 
     def test_every_served_form_resolves_its_own_contract(self) -> None:
@@ -1443,16 +1491,21 @@ class Gpt62ContractTests(unittest.TestCase):
 
     def test_codex_option_rows_are_the_surface_ladder_and_the_old_rows_stay(self) -> None:
         ids = [option["model_id"] for option in EXECUTOR_MODEL_OPTIONS["codex"]]
-        for model in (*_GPT_62, "gpt-6-astra", "gpt-6.1-sol"):
+        for model in ("gpt-6.3-astra", *_GPT_62, "gpt-6-astra", "gpt-6.1-sol"):
             with self.subTest(model=model):
                 self.assertEqual(ids.count(model), 1)
         for model in _GPT_62:
             row = next(option for option in EXECUTOR_MODEL_OPTIONS["codex"] if option["model_id"] == model)
             self.assertEqual(tuple(row["reasoning_efforts"]), model_contract(model)["surface_efforts"]["codex"])
-        self.assertEqual(ids[:2], list(_GPT_62))
-        for model in ("gpt-6-astra", "gpt-6.1-sol"):
+        # GPT-6.3 Astra replaced GPT-6.2 Astra at the top of the Codex options
+        # on 2026-12-12; GPT-6.2 Astra stays behind GPT-6.2 Sol as a previous
+        # Astra generation row.
+        self.assertEqual(ids[:2], ["gpt-6.3-astra", "gpt-6.2-sol"])
+        for model in ("gpt-6.2-astra", "gpt-6.1-sol"):
             row = next(option for option in EXECUTOR_MODEL_OPTIONS["codex"] if option["model_id"] == model)
             self.assertIn("previous", row["label"])
+        astra6 = next(option for option in EXECUTOR_MODEL_OPTIONS["codex"] if option["model_id"] == "gpt-6-astra")
+        self.assertIn("older", astra6["label"])
 
     def test_each_takes_every_slot_of_its_predecessor_in_both_lanes(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
@@ -1468,7 +1521,9 @@ class Gpt62ContractTests(unittest.TestCase):
             entry["model_id"] for categories in BUILTIN_CATEGORY_MODELS.values()
             for chain in categories.values() for entry in chain
         ]
-        for retired in ("gpt-6-astra", "gpt-6.1-sol"):
+        # GPT-6.2 Astra retired from every shipped chain on 2026-12-12 behind
+        # GPT-6.3 Astra; GPT-6.2 Sol keeps its shipped slots.
+        for retired in ("gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra"):
             self.assertNotIn(retired, hermes)
             self.assertNotIn(retired, maestro)
         self.assertEqual(
@@ -1477,15 +1532,15 @@ class Gpt62ContractTests(unittest.TestCase):
         )
         codex = BUILTIN_CATEGORY_MODELS["codex"]
         self.assertEqual(
-            sorted(category for category, chain in codex.items() if chain[0]["model_id"] == "gpt-6.2-astra"),
+            sorted(category for category, chain in codex.items() if chain[0]["model_id"] == "gpt-6.3-astra"),
             ["architect", "deep-work", "forensics", "ultrabrain"],
         )
         self.assertEqual(
-            {chain[0]["model_id"] for chain in codex.values()}, {"gpt-6.2-astra", "gpt-6.2-sol"}
+            {chain[0]["model_id"] for chain in codex.values()}, {"gpt-6.3-astra", "gpt-6.2-sol"}
         )
         for category, chain in SHIPPED_MODEL_RECOMMENDATIONS["categories"].items():
             for entry in chain:
-                if entry["model_alias"] in _GPT_62:
+                if entry["model_alias"] in ("gpt-6.3-astra", "gpt-6.2-sol"):
                     with self.subTest(category=category, model=entry["model_alias"]):
                         self.assertIn(entry["reasoning_effort"], model_contract(entry["model_alias"])["reasoning_efforts"])
 
@@ -1509,14 +1564,17 @@ class Gpt62ContractTests(unittest.TestCase):
                 change = route.get("effort_change")
                 self.assertEqual(change["kind"] if change else None, kind)
 
-    def test_exact_calibration_is_astra_wording_with_no_keep_working_text(self) -> None:
+    def test_sol_worker_and_inherited_astra_composers_with_no_keep_working_text(self) -> None:
+        astra = MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6-astra"]
+        self.assertEqual(MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6.2-astra"], astra)
         for model in _GPT_62:
             with self.subTest(model=model):
-                self.assertEqual(MODEL_HIGH_EFFORT_CALIBRATIONS[model], MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6-astra"])
                 self.assertEqual(MODEL_COMPOSITION_CALIBRATIONS[model], MODEL_COMPOSITION_CALIBRATIONS["gpt-6-astra"])
                 route = {"selected_model": f"openai/{model}-2026-11-17", "model_family": "gpt",
                          "selected_reasoning_effort": "xhigh"}
                 self.assertEqual(calibration_for_route(route), MODEL_HIGH_EFFORT_CALIBRATIONS[model])
+                self.assertEqual(calibration_for_route(route, family_only=True), HIGH_EFFORT_CALIBRATIONS["gpt"])
+                self.assertEqual(calibration_for_route({**route, "selected_reasoning_effort": "low"}), "")
                 for text in (MODEL_HIGH_EFFORT_CALIBRATIONS[model], MODEL_COMPOSITION_CALIBRATIONS[model]):
                     lowered = text.casefold()
                     for phrase in ("persist until", "bias towards action", "avoid stopping", "until their intended goal",
@@ -1812,9 +1870,40 @@ class DeepSeekV41Flash1017Tests(unittest.TestCase):
         self.assertNotIn("deepseek-v4.1-flash-1017", APPROX_PRICE_PER_MTOK)
         self.assertIn("DeepSeek-V4.1-Flash-1017", base["rollout"])
         self.assertEqual(base["served_ids"]["openrouter_snapshot_1017"], "deepseek/deepseek-v4.1-flash-1017")
-        # Only the declared spelling projects: another MMDD suffix stays
+        # Only the declared spellings project: another MMDD suffix stays
         # uncontracted until it gets its own row.
         for model_id in ("deepseek-v4.1-flash-1118", "deepseek-v4-pro-0813", "deepseek-flash-1017"):
+            with self.subTest(model_id=model_id):
+                self.assertIsNone(model_contract_projection(model_id))
+
+
+class DeepSeekV41Flash1214Tests(unittest.TestCase):
+    """The 2026-12-14 upgrade the `deepseek-flash` pointer now serves, under
+    the relay spelling DeepSeek itself does not accept."""
+
+    def test_the_relay_spelling_inherits_the_flash_contract_price_and_calibration(self) -> None:
+        from omh.plugin_bundle.omh.hermes_delegation import _approximate_cost_usd
+
+        base = model_contract("deepseek-v4.1-flash")
+        for form in ("deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1214"):
+            with self.subTest(form=form):
+                projection = model_contract_projection(form)
+                assert projection is not None
+                self.assertEqual(projection["contract_model_id"], "deepseek-v4.1-flash")
+                self.assertEqual(projection["provenance"], "declared_inheritance")
+                self.assertEqual(projection["reasoning_mode"], "thinking")
+                self.assertEqual(projection["service_tier"], "standard")
+                self.assertIs(model_contract(form), base)
+                self.assertAlmostEqual(
+                    _approximate_cost_usd(form, 1e6, 1e6, 0), _approximate_cost_usd("deepseek-v4.1-flash", 1e6, 1e6, 0)
+                )
+                route = {"selected_model": form, "model_family": "deepseek", "selected_reasoning_effort": "max"}
+                self.assertEqual(calibration_for_route(route), MODEL_HIGH_EFFORT_CALIBRATIONS["deepseek-v4.1-flash"])
+        self.assertNotIn("deepseek-v4.1-flash-1214", APPROX_PRICE_PER_MTOK)
+        self.assertIn("DeepSeek-V4.1-Flash-1214", base["rollout"])
+        self.assertEqual(base["served_ids"]["openrouter_snapshot_1214"], "deepseek/deepseek-v4.1-flash-1214")
+        self.assertEqual(base["served_ids"]["huggingface_1214"], "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+        for model_id in ("deepseek-v4.1-flash-1215", "deepseek-flash-1214"):
             with self.subTest(model_id=model_id):
                 self.assertIsNone(model_contract_projection(model_id))
 
@@ -2477,10 +2566,17 @@ class FableTwoContractTests(unittest.TestCase):
         from omh.coding.model_routing import CLAUDE_FRONTIER_CHAIN_MODELS
 
         ultrabrain = SHIPPED_MODEL_RECOMMENDATIONS["categories"]["ultrabrain"]
-        # GPT-6.2 Astra holds the GPT slot since 2026-11-18.
+        # GPT-6.3 Astra holds the GPT slot since 2026-12-12 (after GPT-6.2 Astra
+        # on 2026-11-18); Gemini 4 Carbon sits before the Claude tail since
+        # 2026-12-10.
         self.assertEqual(
             [(entry["model_alias"], entry["reasoning_effort"]) for entry in ultrabrain],
-            [("claude-fable-5-2", "xhigh"), ("gpt-6.2-astra", "xhigh"), ("claude-opus-5-5", "xhigh")],
+            [
+                ("claude-fable-5-2", "xhigh"),
+                ("gpt-6.3-astra", "xhigh"),
+                ("gemini-4-carbon", "high"),
+                ("claude-opus-5-5", "xhigh"),
+            ],
         )
         self.assertEqual(CLAUDE_FRONTIER_CHAIN_MODELS, ("claude-opus-5-5", "claude-fable-5-2", "opus"))
         for category, chain in SHIPPED_MODEL_RECOMMENDATIONS["categories"].items():

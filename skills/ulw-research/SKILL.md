@@ -15,6 +15,8 @@ metadata:
 
 # Research
 
+Visual research → `references/design-study.md`
+
 This is a Hermes-native `research` workflow skill.
 
 ## Why This Exists
@@ -23,7 +25,7 @@ This is a Hermes-native `research` workflow skill.
 
 ## First Steps
 
-- When Hermes' bundled `grounded-citations` skill is available, set the citation ledger up before the first retrieval: choose one run-private file, have the parent reset it once (`sources.py --ledger <path> reset`), and declare parent-only writes in every lane brief. No lane resets it. Discover the current search/read tools and authorized scope, then follow `references/search-method.md`: plan -> actual host search/read -> merge -> assess -> bounded retry. Use `omh_search` only when available; otherwise report the skill-only fallback. Keep direct file lookups direct.
+- When Hermes' bundled `grounded-citations` skill is available, set the citation ledger up before the first retrieval: choose one run-private file, have the parent reset it once (`sources.py --ledger <path> reset`), and declare parent-only writes in every lane brief. No lane resets it. Check tools and authorization. Follow `references/search-method.md` to plan, search and read on the host, merge, assess and bound retries. Use `omh_search` when available or report the skill-only fallback. Keep direct file lookups direct.
 
 ## Do Not Use When
 
@@ -64,7 +66,7 @@ Bad example:
 - If no archive access exists or the capture provider's paid authority is exhausted, record a temporal retrieval gap with no network action and keep the as-of claim in the annex; never substitute the current page for it.
 - If the evidence stays thin or contested, lower the stated confidence and keep the unresolved claims in the annex rather than flattening them.
 - If leads keep expanding past the declared budget, stop, record open leads in the dossier, and ask whether to extend the budget.
-- If enough evidence already exists and the real request is planning, hand off to `ulw-plan` with the recorded dossier.
+- When asked to plan with enough evidence, send the dossier to `omh-plan` for ordinary work or use `ulw-plan` for risky tradeoffs.
 - If the audience answer arrives after retrieval started, keep the evidence and re-render rather than re-running: the dossier feeds both branches.
 
 ## Workflow Lane
@@ -106,7 +108,7 @@ Quality bar:
 - Track axes, coverage, novel evidence and open leads in `research_progress/v1`; budget exhaustion or interruption stays partial, never saturation.
 - Mark every figure as measured, assumed, or derived, and carry retrieval dates for time-sensitive facts.
 - Keep historical-capture evidence and live-page evidence as two typed surfaces for a point-in-time or then-versus-now question; capture time, publication time, and retrieval time are independent clocks and none substitutes for another.
-- Distill the dossier into a plan-feed block - decision drivers, viable options with evidence, rejected candidates with reasons, risks, and open questions - so planning consumes conclusions, not raw notes.
+- For adoption, compare source and target model/version, tasks and environment in the plan-feed block as relevant. Keep reported gains external until reproduced. Specify the smallest local check and its accept/reject criteria.
 - Reserve the end of the run for synthesis; an interrupted run must still leave a partial dossier rather than lost context.
 - A mid-run user message is an interjection, not a stop: answer it briefly and, in the same reply, continue the run — re-read the phase todo when one is active and dispatch or advance the next pending step, or name the armed wait it is waiting on -- handle, bound completion signal, deadline -- instead of re-reading status. Only the user's explicit stop or cancel, or the engine's own completion gate, ends the run; when the interjection changes scope, say so and update the declared plan or todo instead of silently abandoning it. A mid-run message is the latest steering for the active task, not automatically a replacement objective: it replaces the objective when the user says so and steers the current one otherwise.
 - A follow-up that needs new authority, materially expands the scope, or changes external state not already authorized is described first and started only on the user's approval: the turn ends by naming that next action and asking whether to take it, as one question carrying the choices the user has, never by declaring what will not be done; persistence never broadens the authorized scope. A refused escalation is answered the same way, with a safer alternative inside the boundary or the authorization the boundary asks for — never a workaround or an indirect execution.

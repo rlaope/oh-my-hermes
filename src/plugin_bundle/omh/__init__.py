@@ -317,6 +317,11 @@ def register(ctx: _PluginContext) -> None:
         from .egress_attempts import register as register_egress_attempts
         register_egress_attempts(ctx, egress_config)
 
+    from .category_protocol import (
+        CATEGORY_PROTOCOL_SECTION_ID,
+        CATEGORY_PROTOCOL_SECTION_MAX_CHARS,
+        category_protocol_section,
+    )
     from .child_calibration import (
         CHILD_CALIBRATION_SECTION_ID,
         CHILD_CALIBRATION_SECTION_MAX_CHARS,
@@ -667,6 +672,18 @@ def register(ctx: _PluginContext) -> None:
             position="after_memory",
             max_chars=CHILD_CALIBRATION_SECTION_MAX_CHARS,
         )
+    # Per-category execution protocol + model-family micro-hint, rendered only
+    # for delegated children bound to an OMH mixture category at `subagent_start`
+    # without a custom identity prompt (`category_protocol`).
+    if not _section_already_registered(ctx, CATEGORY_PROTOCOL_SECTION_ID):
+        _register_optional_surface(
+            ctx,
+            "register_system_prompt_section",
+            CATEGORY_PROTOCOL_SECTION_ID,
+            category_protocol_section,
+            position="after_memory",
+            max_chars=CATEGORY_PROTOCOL_SECTION_MAX_CHARS,
+        )
     # Main-session counterpart: one per-family execution block, rendered once at
     # session start; children are excluded and keep their own section above.
     if not _section_already_registered(ctx, MAIN_CALIBRATION_SECTION_ID):
@@ -688,7 +705,6 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "transform_tool_result", transform_tool_result)
     _register_optional_hook(ctx, "transform_llm_output", transform_llm_output)
     _register_optional_hook(ctx, "pre_gateway_dispatch", pre_gateway_dispatch)
-    from .delegation_provider import OmhDelegationProvider
     from .hooks.ecosystem_hooks import (
         bind_ecosystem_context,
         kanban_task_blocked,
@@ -706,6 +722,8 @@ def register(ctx: _PluginContext) -> None:
     # Direct `ctx.register_delegation_provider(...)` call for Hermes' provider
     # discovery (`delegation.backend: omh`).
     if not secondary_collector and callable(getattr(ctx, "register_delegation_provider", None)):
+        from .delegation_provider import OmhDelegationProvider
+
         try:
             ctx.register_delegation_provider(OmhDelegationProvider())  # type: ignore[attr-defined]
         except (TypeError, ValueError):
@@ -754,6 +772,12 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_middleware(ctx, "llm_request", local_llm_request_middleware)
     _register_optional_middleware(ctx, "llm_execution", local_llm_execution_middleware)
     _register_optional_middleware(ctx, "tool_request", local_tool_request_middleware)
+    # Local guard state is per session; `on_session_end` fires every turn (turn_finalizer), so the
+    # reset rides the real session boundaries instead.
+    from .local_middleware import reset_local_session
+
+    _register_optional_hook(ctx, "on_session_finalize", reset_local_session)
+    _register_optional_hook(ctx, "on_session_reset", reset_local_session)
     _register_local_context_engine(
         ctx,
         build_engine=build_local_context_engine,

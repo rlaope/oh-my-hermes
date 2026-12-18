@@ -172,7 +172,7 @@ const SESSION_WRITE = /(["'`])session_write\1/;
 /** Files under src that hold code the page can run, scanned whatever their kind; and files that hold none (styles,
  *  data, pictures, fonts, notes). Any other kind fails the scan until it is put in one list or the other. */
 const CODE = /\.(?:[cm]?[jt]sx?|html?)$/;
-const NOT_CODE = /\.(?:css|json|md|txt|svg|png|woff2|bin)$/;
+const NOT_CODE = /\.(?:css|json|md|txt|svg|png|webp|woff2|bin)$/;
 
 /** Every source file (tests aside) and how many write forms it holds. */
 function writeCalls(): Record<string, number> {
@@ -193,6 +193,15 @@ function writeCalls(): Record<string, number> {
 }
 
 describe("every writer to a terminal's program goes through writePty", () => {
+  it("recognizes WebP images by their final extension and still checks code and unknown file types", () => {
+    expect(NOT_CODE.test("first-light.webp")).toBe(true);
+    for (const file of ["image.webp.ts", "image.webp.tsx", "image.webp.js", "image.webp.html"]) {
+      expect(CODE.test(file), file).toBe(true);
+      expect(NOT_CODE.test(file), file).toBe(false);
+    }
+    expect(NOT_CODE.test("image.webp.unknown")).toBe(false);
+  });
+
   it("the scanner sees every form a write past writePty could take", () => {
     const forms = [
       "host.write(id, d)",
@@ -221,7 +230,7 @@ describe("every writer to a terminal's program goes through writePty", () => {
 
   it("no other code writes: every write form in the page is one listed here", () => {
     // A new write must be added here on purpose. The pty hosts' `write` is reached only from writePty; the others
-    // write elsewhere: xterm's screen (engine.ts, the Terminal preview, the read-only viewer in sessions.ts), the
+    // write elsewhere: xterm's screen (engine.ts, the Terminal preview), the
     // TERMINALS status files bots read (termShare.ts's host, rule 34, which is not a terminal's input), the key hold's
     // own write function (termDeliver.ts, handed writePty by sessions.ts), and the hosts' own definitions of `write`.
     expect(writeCalls()).toEqual(EXPECTED_WRITES);
@@ -272,9 +281,9 @@ const EXPECTED_WRITES: Record<string, number> = {
   "sessions/inputTrace.ts": 3,
   // the key hold's write function (sessions.ts hands it writePty): Enter and the held keys
   "sessions/termDeliver.ts": 2,
-  // xterm's own screen: the read-only viewer, and a comment
-  "sessions/sessions.ts": 2,
-  "sessions/term/engine.ts": 6,
+  // xterm's own screen: the read-only viewer also uses the engine for its saved history
+  "sessions/sessions.ts": 1, // a comment
+  "sessions/term/engine.ts": 3, // whole or chunked replay, and live PTY output
   "settings/terminal/TermPreview.tsx": 1,
   // a comment naming panelTrace's write
   "terminal/terms.ts": 1,

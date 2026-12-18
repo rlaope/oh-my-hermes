@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { Bot, BridgeEvent } from "../lib/protocol";
+import { t } from "../i18n";
+import { fromCache } from "./listCache";
 import type { ThreadRow } from "./types";
 import { buildOverview, folderLeaf, threadsBadgeState } from "./overviewModel";
 import { rowPreview, rowStatus } from "./ThreadTree";
@@ -99,6 +101,46 @@ function seedMultiBot(): AppState {
 }
 
 describe("threads overview model", () => {
+  it("keeps an unknown preview distinct from an empty conversation across a restart", () => {
+    let s = reduce(initialState(), { type: "bots", bots: [bot("kami", "Kami")] });
+    s = { ...s, ui: { ...s.ui, roster: ["kami"] } };
+    const cached = fromCache({ thread: "older", title: "Previous work", started_at: 100, last: 200 });
+    const listed = row("older", "Previous work", { message_count: 5 });
+    const overviewText = () => buildOverview(s, "all", "").groups[0]!.entries[0]!.previewText;
+    for (const tr of [cached, listed]) {
+      s = reduce(s, { type: "threads", bot: "kami", threads: [tr] });
+      expect(rowPreview(s, "kami", tr, T0)).toEqual({ kind: "none", text: "", ts: 200 });
+      expect(overviewText()).toBe(t("threads.ov.notLoaded"));
+    }
+    const previewed = { ...listed, preview: "Review yesterday's changes" };
+    s = reduce(s, { type: "threads", bot: "kami", threads: [previewed] });
+    expect(rowPreview(s, "kami", previewed, T0).text).toContain(previewed.preview);
+    expect(overviewText()).toContain(previewed.preview);
+    const key = "fold:kami:older";
+    s = reduce(s, { type: "chat.opened", bot: key, now: T0, res: {
+      session_id: "older", model: "m", provider: "p", reasoning: "", running: false,
+      messages: [{ id: "answer", role: "assistant", text: "Finished review", ts: 250 }],
+    } });
+    expect(rowPreview(s, "kami", previewed, T0).text).toContain("Finished review");
+    expect(overviewText()).toContain("Finished review");
+  });
+
+  it("shows the empty message only after a successful open with no messages", () => {
+    let s = reduce(initialState(), { type: "bots", bots: [bot("kami", "Kami")] });
+    s = { ...s, ui: { ...s.ui, roster: ["kami"] } };
+    const tr = row("new", "", { message_count: 0 });
+    s = reduce(s, { type: "threads", bot: "kami", threads: [tr] });
+    const key = "fold:kami:new";
+    s = reduce(s, { type: "chat.failed", bot: key, message: "Timed out" });
+    expect(rowPreview(s, "kami", tr, T0).text).toBe("");
+    expect(buildOverview(s, "all", "").groups[0]!.entries[0]!.previewText).toBe(t("threads.ov.notLoaded"));
+    s = reduce(s, { type: "chat.opened", bot: key, now: T0, res: {
+      session_id: "new", model: "m", provider: "p", reasoning: "", running: false, messages: [],
+    } });
+    expect(rowPreview(s, "kami", tr, T0).text).toBe(t("thread.empty"));
+    expect(buildOverview(s, "all", "").groups[0]!.entries[0]!.previewText).toBe(t("thread.empty"));
+  });
+
   it("groups multi-bot threads, prioritizes needs_you > running > unread, and computes counts", () => {
     const s = seedMultiBot();
     const data = buildOverview(s, "all", "");
@@ -320,6 +362,40 @@ describe("threads overview model", () => {
     expect(after.groups[0]!.entries[0]!.status).toBe("done");
     expect(after.groups[0]!.entries[0]!.startedAtMs).toBeNull();
     expect(threadsBadgeState(s)).toBe("idle");
+    expect(rowStatus(s, "orca", tr)).toBe("done");
+  });
+
+  it("shows waiting instead of done while a background process is running, then clears on chat.bg(0)", () => {
+    let s = reduce(initialState(), { type: "bots", bots: [bot("orca", "Orca")] } as Action);
+    s = { ...s, ui: { ...s.ui, roster: ["orca"] } };
+    const tr = row("th-bg", "Watch PR #3570", { last: 200, cwd: "/work/omh" });
+    s = reduce(s, { type: "threads", bot: "orca", threads: [tr] } as Action);
+    s = ev(s, { event: "turn.start", bot: "orca", session: "th-bg" } as BridgeEvent, T0);
+    s = ev(s, { event: "message", bot: "orca", session: "th-bg", id: "m-bg", text: "Waiting on CI." } as BridgeEvent, T0 + 2_000);
+    s = ev(s, { event: "turn.end", bot: "orca", session: "th-bg", outcome: "done", bg_waiting: 1 } as BridgeEvent, T0 + 5_000);
+
+    const waitingOverview = buildOverview(s, "all", "");
+    expect(waitingOverview.counts.working).toBe(1);
+    expect(waitingOverview.counts.done).toBe(0);
+    expect(waitingOverview.groups[0]!.entries[0]!.status).toBe("waiting");
+    expect(rowStatus(s, "orca", tr)).toBe("waiting");
+    expect(threadsBadgeState(s)).toBe("running");
+    expect(s.chats["fold:orca:th-bg"]?.lastDone).toBeUndefined();
+
+    // Active filter includes waiting; Done filter excludes waiting.
+    expect(buildOverview(s, "active", "").groups).toHaveLength(1);
+    expect(buildOverview(s, "done", "").groups).toHaveLength(0);
+
+    // When the background process finishes (chat.bg -> 0), the thread leaves waiting.
+    s = ev(s, { event: "chat.bg", bot: "orca", session: "th-bg", bg_waiting: 0 } as BridgeEvent, T0 + 20_000);
+    expect(rowStatus(s, "orca", tr)).toBe("done");
+    expect(threadsBadgeState(s)).toBe("idle");
+
+    // Going offline clears bgWaiting on both chat and thread rows so disconnected peers do not stay stuck waiting.
+    s = ev(s, { event: "chat.bg", bot: "orca", session: "th-bg", bg_waiting: 2 } as BridgeEvent, T0 + 25_000);
+    expect(rowStatus(s, "orca", tr)).toBe("waiting");
+    s = ev(s, { event: "bot.status", bot: "orca", status: "offline", running: false } as BridgeEvent, T0 + 30_000);
+    expect(s.chats["fold:orca:th-bg"]?.bgWaiting).toBe(0);
     expect(rowStatus(s, "orca", tr)).toBe("done");
   });
 });

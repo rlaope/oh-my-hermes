@@ -188,6 +188,7 @@ export function watchForUpdates(
   host: UpdateHost,
   found: (u: PendingUpdate | null) => void,
   paused: () => boolean = () => false,
+  failed?: () => void,
 ): () => void {
   let live = true;
   let flying = false;
@@ -212,6 +213,7 @@ export function watchForUpdates(
       if (live && !paused()) found(u);
       plan(CHECK_EVERY_MS);
     } catch {
+      if (live && !paused()) failed?.();
       // offline or the endpoint is down: stay quiet and try again soon
       failures += 1;
       plan(retryDelay(failures));

@@ -29,11 +29,15 @@ from __future__ import annotations
 from functools import lru_cache
 import json
 from pathlib import Path
+import re
 from typing import Final, Mapping
 
 SETUP_PROFILE_NAME: Final = "setup-profile.json"
 POLICY_KEY: Final = "capability_policy"
 DISABLED_KEY: Final = "disabled_families"
+DEFAULT_BUILD_OWNER_POLICY_KEY: Final = "default_build_owner_policy"
+DEFAULT_BUILD_OWNER_POLICY_SCHEMA_VERSION: Final = "omh_default_build_owner_policy/v1"
+_DEFAULT_BUILD_OWNER_ID: Final = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 CAPABILITY_OFF_SCHEMA_VERSION: Final = "omh_capability_family_off/v1"
 CAPABILITY_OFF_REASON_CODE: Final = "capability_family_disabled"
 # Vendored from `omh.skills.catalog.CORE_SKILLS`; the bundle cannot import the
@@ -147,12 +151,37 @@ def capability_off_sentence(workflow: str, family_id: str) -> str:
     )
 
 
+def default_build_owner(omh_home: str | Path | None) -> str:
+    """The person's standing default coding owner from `<omh_home>/setup-profile.json`, or `""` when off."""
+    if omh_home is None or not str(omh_home):
+        return ""
+    try:
+        profile = json.loads((Path(omh_home) / SETUP_PROFILE_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return ""
+    if not isinstance(profile, dict):
+        return ""
+    policy = profile.get(DEFAULT_BUILD_OWNER_POLICY_KEY)
+    if not isinstance(policy, dict):
+        return ""
+    if policy.get("schema_version") != DEFAULT_BUILD_OWNER_POLICY_SCHEMA_VERSION:
+        return ""
+    owner = policy.get("owner")
+    if not isinstance(owner, str):
+        return ""
+    cleaned = owner.strip()
+    return cleaned if _DEFAULT_BUILD_OWNER_ID.fullmatch(cleaned) else ""
+
+
 __all__ = [
     "CAPABILITY_OFF_REASON_CODE",
     "CAPABILITY_OFF_SCHEMA_VERSION",
     "CORE_SKILLS",
+    "DEFAULT_BUILD_OWNER_POLICY_KEY",
+    "DEFAULT_BUILD_OWNER_POLICY_SCHEMA_VERSION",
     "capability_off_record",
     "capability_off_sentence",
+    "default_build_owner",
     "disabled_families_in_profile",
     "disabled_family_ids",
     "disabled_skill_families",

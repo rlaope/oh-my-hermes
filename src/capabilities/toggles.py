@@ -30,9 +30,11 @@ persisted file.
 from __future__ import annotations
 
 from typing import Any, Iterable
+import re
 
 from ..local_store import atomic_write_json, read_json_object
 from ..paths import OmhPaths
+from ..plugin_bundle.omh.user_owner_ids import configured_owner_ids
 from ..skills.catalog import CORE_SKILLS, installable_skill_names
 from .families import capability_family_cards, capability_family_projection
 
@@ -320,3 +322,84 @@ def org_rule_source_attestation_key_path(policy: dict[str, Any] | None) -> str:
     if not isinstance(policy, dict):
         return ""
     return str(policy.get("attestation_key_path", "") or "").strip()
+
+
+# ---------------------------------------------------------------------------
+# Standing default coding owner policy (opt-in, persisted in setup-profile.json)
+#
+# Off (empty owner) is the default so an install that predates this key keeps
+# requiring per-request owner naming. Turning it on is a deliberate local
+# decision owned by the person via `omh capability-policy default-build-owner`.
+DEFAULT_BUILD_OWNER_POLICY_SCHEMA_VERSION = "omh_default_build_owner_policy/v1"
+
+DEFAULT_BUILD_OWNER_POLICY_CLAIM_BOUNDARY = (
+    "The default build owner policy records the person's standing coding-owner default for "
+    "dag-ulw build nodes; it is not execution, review, CI, or merge evidence."
+)
+
+_BUILTIN_DEFAULT_BUILD_OWNERS = ("codex", "claude-code")
+_DEFAULT_BUILD_OWNER_ID = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+
+
+def build_default_build_owner_policy(owner: str = "") -> dict[str, Any]:
+    """Build the opt-in standing default build owner payload persisted in setup-profile.json."""
+    cleaned = str(owner or "").strip()
+    if cleaned and _DEFAULT_BUILD_OWNER_ID.fullmatch(cleaned) is None:
+        cleaned = ""
+    return {
+        "schema_version": DEFAULT_BUILD_OWNER_POLICY_SCHEMA_VERSION,
+        "owner": cleaned,
+        "claim_boundary": DEFAULT_BUILD_OWNER_POLICY_CLAIM_BOUNDARY,
+    }
+
+
+def read_default_build_owner_policy(paths: OmhPaths) -> dict[str, Any]:
+    """Read the standing default build owner policy from setup-profile.json; absent means off."""
+    profile = read_json_object(paths.setup_profile_path) or {}
+    policy = profile.get("default_build_owner_policy")
+    if not isinstance(policy, dict):
+        return build_default_build_owner_policy()
+    if policy.get("schema_version") != DEFAULT_BUILD_OWNER_POLICY_SCHEMA_VERSION:
+        return build_default_build_owner_policy()
+    owner = policy.get("owner", "")
+    if not isinstance(owner, str):
+        return build_default_build_owner_policy()
+    return build_default_build_owner_policy(owner)
+
+
+def write_default_build_owner_policy(paths: OmhPaths, owner: str) -> dict[str, Any]:
+    """Read-modify-write the standing default build owner policy, preserving every other profile field."""
+    policy = build_default_build_owner_policy(owner)
+    profile = read_json_object(paths.setup_profile_path) or {}
+    profile["default_build_owner_policy"] = policy
+    atomic_write_json(paths.setup_profile_path, profile, private=True)
+    return policy
+
+
+def default_build_owner_id(policy: dict[str, Any] | None) -> str:
+    """Return the configured default build owner id, or empty when off."""
+    if not isinstance(policy, dict):
+        return ""
+    owner = policy.get("owner", "")
+    if not isinstance(owner, str):
+        return ""
+    cleaned = owner.strip()
+    return cleaned if _DEFAULT_BUILD_OWNER_ID.fullmatch(cleaned) else ""
+
+
+def resolve_default_build_owner_target(paths: OmhPaths, raw: str) -> str:
+    """Resolve a CLI target (`off`, a built-in external owner, or a configured executor id)."""
+    cleaned = str(raw or "").strip()
+    if not cleaned:
+        raise CapabilityPolicyError(
+            "Default build owner is empty. Pass `off`, `codex`, `claude-code`, or a configured executor id."
+        )
+    if cleaned.casefold() == "off":
+        return ""
+    admitted = (*_BUILTIN_DEFAULT_BUILD_OWNERS, *sorted(configured_owner_ids(paths.omh_home)))
+    if cleaned in admitted:
+        return cleaned
+    raise CapabilityPolicyError(
+        f"Unknown or unconfigured default build owner: {cleaned!r}. "
+        f"Valid choices for this OMH home: {', '.join(admitted)}, or `off`."
+    )

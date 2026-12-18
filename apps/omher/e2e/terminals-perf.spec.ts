@@ -78,6 +78,54 @@ const printFor = (page: Page, ids: string[], ms: number) =>
 
 const renders = (page: Page) => page.evaluate(() => ({ ...((window as any).__omherRenders ?? {}) }) as Record<string, number>);
 
+test("background bot fragments leave the visible terminal, panel and session tree alone", async ({ page }) => {
+  await open(page);
+  const [first, shown] = await startShells(page, 2);
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-session", shown);
+  await page.keyboard.press("Control+Backquote");
+  await expect(page.getByTestId("termpanel-terminal").locator(".xterm-rows")).toContainText("login shell");
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-testid="termpanel-terminal"]'))).toBe(true);
+
+  // Deliver on separate frames. A single synchronous burst could pass just because the store batches appends.
+  const result = await page.evaluate(async () => {
+    const store = (await import("/src/state/store.ts" as string)).getStore();
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const counts = () => ({ ...(window as unknown as { __omherRenders: Record<string, number> }).__omherRenders });
+    store.dispatch({ type: "event", ev: { event: "turn.start", bot: "kami" }, now: Date.now() });
+    await frame();
+    await frame();
+    const before = counts();
+    let updates = 0;
+    const stop = store.subscribeView(() => updates++);
+    for (let i = 0; i < 24; i++) {
+      store.dispatch({ type: "event", ev: { event: "delta", bot: "kami", text: "x" }, now: Date.now() });
+      await frame();
+    }
+    await frame();
+    stop();
+    return { before, after: counts(), updates, text: store.getState().chats.kami.turn?.streaming };
+  });
+  expect(result.text).toBe("x".repeat(24));
+  expect(result.updates).toBeGreaterThan(10);
+  for (const part of ["TerminalPanel", "TerminalPane", "SessionView", "SessionList"]) {
+    expect(result.before[part], part).toBeGreaterThan(0);
+    // Allow separate startup or folder updates under load. Repainting once per frame would mean 24 or more.
+    expect(result.after[part] - result.before[part], part).toBeLessThanOrEqual(3);
+  }
+
+  // Focus survives, and real tab, language, search and selected-session changes still reach the same trees.
+  await page.keyboard.type("echo still-focused");
+  await expect(page.getByTestId("termpanel-terminal").locator(".xterm-rows")).toContainText("still-focused");
+  await page.getByTestId("termpanel-new").click();
+  await expect(page.getByTestId("termpanel-tab")).toHaveCount(2);
+  await page.evaluate(async () => (await import("/src/state/store.ts" as string)).getStore().actions.setLanguage("ko"));
+  await expect(page.getByTestId("termpanel-new")).toHaveAccessibleName("새 터미널");
+  await page.getByTestId("bot-search").fill("repo-0");
+  await expect(page.getByTestId(`session-${shown}`)).toHaveCount(0);
+  await page.getByTestId(`session-${first}`).locator(".ss-open").click();
+  await expect(page.getByTestId("terminal")).toHaveAttribute("data-session", first);
+});
+
 test("hidden output re-renders only its own row: idle rows never, the list a handful of times", async ({ page }) => {
   test.setTimeout(90_000);
   await open(page);

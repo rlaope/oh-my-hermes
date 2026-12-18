@@ -41,6 +41,7 @@ from .model_contracts import (
     RETENTION_NONE,
     RETENTION_NOT_RECORDED,
     TRAINING_USE_EXCLUDED,
+    TRAINING_USE_INCLUDED,
     TRAINING_USE_NOT_RECORDED,
     model_contract,
 )
@@ -117,6 +118,19 @@ def model_data_handling_verdict(
         return _verdict(model_id, VERDICT_UNKNOWN, REASON_AXIS_NOT_DECLARED)
     training_use = str(axis.get("training_use", TRAINING_USE_NOT_RECORDED))
     retention = str(axis.get("retention", RETENTION_NOT_RECORDED))
+    # A documented training use is a conflict on its own: no retention value
+    # could make the model permitting, so an unread retention does not turn
+    # a known "trains on input" into an unknown. The Google AI Ultra plan
+    # contracts are the first to carry this shape (Unpaid Services terms
+    # state training use and no retention period).
+    if training_use == TRAINING_USE_INCLUDED:
+        return _verdict(
+            model_id,
+            VERDICT_CONFLICTING,
+            REASON_TRAINING_USE_INCLUDES,
+            training_use=training_use,
+            retention=retention,
+        )
     if training_use == TRAINING_USE_NOT_RECORDED or retention == RETENTION_NOT_RECORDED:
         return _verdict(
             model_id,

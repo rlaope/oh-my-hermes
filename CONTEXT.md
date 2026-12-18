@@ -422,11 +422,15 @@ or Hermes reported the child failed; a failed or blocked node blocks only
 its dependents. Repair nodes stand in for a failed producer once all are
 accepted, and the nodes after it read the repair's handoff files; a failed
 verification node runs again instead, and only its own accepted re-run
-satisfies it; at most two repair cycles a node. When every node passed but
+satisfies it. Each failed root has two repair cycles by default. At define
+time the person can request a per-run cap of 2 to 10 cycles per root.
+Re-planning still starts at cycle two. When every node passed but
 the goal check finds work missing, `extend` adds a round of nodes to the
 same run (at most two rounds a run), under the same refusals as the first
-plan. Each node records where it came from: `define`, `repair:<root>` or
-`extend:<round>`. With a coding owner the person chose (the router's
+plan. After exhaustion the parent may explicitly add one round of new,
+independent work when `continuation.available` permits it. The failed root
+stays failed. Each node records its origin as `define`, `repair:<root>`,
+`extend:<round>` or `extend:stopped:1`. With a coding owner the person chose (the router's
 explicit-choice record, read exactly as the router reads it, and no older
 than a day: an external CLI spends the person's money and quota, so a stale
 choice starts nothing), the ready coding nodes go to that owner's fanout
@@ -479,6 +483,19 @@ main chat: Slack, Discord, Telegram and cron sessions. omher lists them and
 reads their last messages and never sends, answers or interrupts in them.
 _Avoid_: other chats (omher has one chat per bot), shared session, a place to
 type
+
+**omh-mobile**:
+The Android app in `apps/omh-mobile/` (Tauri 2 mobile, React
+UI, a Rust SSH client), with home-screen widgets. An iOS app is planned. It links to one macOS or Linux computer the person owns (Windows
+computers are planned: the app sends every command through a POSIX login
+shell) over SSH with its own key, shows that computer's state and OMH's
+state from `omh mobile status` (`omh_mobile_status/v1`), and opens the OMH TUI
+in the one tmux session named `omh-mobile` through `omh mobile session`. It
+makes no model or API call and is not part of the `omh` Python package; the
+`omh mobile` commands are the app-facing control plane on the computer. Contract:
+`docs/OMH-MOBILE.md`.
+_Avoid_: "omher mobile" or "OMH mobile" for the app, counting it as an OMH
+execution surface, a relay or port of its own, a mobile session per connection
 
 ### Hermes terminal surfaces
 
@@ -877,7 +894,10 @@ does:
   be the fork's turn end rather than the person's.
 - Before Hermes 0.21.4 (tag `v2026.9.21`) `transform_llm_output` is passed no
   `turn_id`, and OMH's handler returns nothing for an unkeyed turn, whether
-  it is a fork's or the person's.
+  it is a fork's or the person's, except the next-prompt strip, which runs
+  ahead of that gate: a reply ending in an `omh-next` block comes back
+  without it on any turn, keyed or not. On such a turn OMH's handler returns
+  a string, so it wins over any other plugin's `transform_llm_output`.
 
 What a person sees in the common case: their delegation route is untouched,
 and at most the `plugin_session_end` time in `omh_status` belongs to the

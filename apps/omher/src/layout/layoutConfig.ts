@@ -39,6 +39,7 @@ export interface LayoutConfig {
   sidebar: SidebarConfig;
   kanban: KanbanConfig;
   accent?: string;
+  zoom?: number;
 }
 
 export interface LayoutState {
@@ -51,6 +52,8 @@ export interface LayoutState {
 export const LAYOUT_EVENT = "omher-layout-changed";
 export const SIDEBAR_MIN = 180;
 export const SIDEBAR_MAX = 480;
+export const LAYOUT_ZOOM_MIN = 0.75;
+export const LAYOUT_ZOOM_MAX = 1.25;
 export const MAX_QUICK_LINKS = 12;
 export const MAX_LABEL_LEN = 48;
 export const MAX_TITLE_LEN = 80;
@@ -167,6 +170,15 @@ export function normalizeLayoutConfig(raw: unknown): { config: LayoutConfig; err
     }
   }
 
+  // zoom
+  let zoom: number | undefined;
+  if (obj.zoom !== undefined && obj.zoom !== null) {
+    if (typeof obj.zoom !== "number" || !Number.isFinite(obj.zoom)) {
+      return { config: defaultLayoutConfig(), error: "zoom must be a finite number (0.75..1.25)" };
+    }
+    zoom = Math.round(Math.min(LAYOUT_ZOOM_MAX, Math.max(LAYOUT_ZOOM_MIN, obj.zoom)) * 100) / 100;
+  }
+
   // topBar
   const topBarObj = obj.topBar === undefined ? {} : asRecord(obj.topBar);
   if (!topBarObj) {
@@ -266,6 +278,7 @@ export function normalizeLayoutConfig(raw: unknown): { config: LayoutConfig; err
     sidebar,
     kanban: { columns },
     ...(accent ? { accent } : {}),
+    ...(zoom !== undefined ? { zoom } : {}),
   };
   return { config, error: null };
 }

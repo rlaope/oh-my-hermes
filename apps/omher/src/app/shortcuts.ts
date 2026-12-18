@@ -9,8 +9,7 @@
 //           sends nothing for it there; a program that turned the Kitty keyboard protocol on gets it)  ⌘,  Settings
 //   ⌘J      jump to the next approval or question waiting on you (any bot or SESSIONS chat; Ctrl+Shift+J in a terminal off macOS)
 //   ⌘⇧G    maximise the side panel in place, or restore it (Esc restores; a closed panel opens on Plans; Ctrl+Shift+G in a terminal off macOS)
-//   ⌘N      the TERMINALS + menu (Shell or a CLI)
-//   ⌘T      instant new Shell in current folder, or auto-split when autoTileSplit is on (Ctrl+Shift+T off macOS)
+//   ⌘N / ⌘T the TERMINALS + launcher (Shell or a CLI; Ctrl+Shift+T off macOS, works from a focused terminal too)
 //   ⌘⇧]     the next terminal workspace/split unit (sidebar order, wrapping)  ⌘⇧[  the previous one
 //   ⌘W      (the menu's Close Window) closes the focused split pane while a split has the keyboard, else the window
 //   Esc     stop the running answer of the chat on screen (an open thread's, not its bot's main chat; only when no
@@ -39,6 +38,7 @@ import { getTermPanel, toggleTerminal } from "../terminal/state";
 import { programReadsKeys } from "../sessions/term/engine-input";
 import { listenMenuClose } from "./menuClose";
 import { latestMru, recentMru, recordMru } from "./mru";
+import { resetUserZoom, stepUserZoom } from "./zoom";
 import { threadKey } from "../threads/types";
 
 export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -72,7 +72,10 @@ export type ShortcutHit =
         | "toggle-sidebar"
         | "goto-picker"
         | "prev-target"
-        | "terminal";
+        | "terminal"
+        | "zoom-in"
+        | "zoom-out"
+        | "zoom-reset";
     };
 
 /** `letter` on a Latin layout; on a non-Latin one (Korean, Japanese, Russian...) the key that stands where it does. */
@@ -108,6 +111,22 @@ export function shortcutFor(e: ShortcutEvent, mac: boolean): ShortcutHit | null 
       if (idx !== null) return { kind: "space", index: idx };
     }
   }
+  if (mod && !e.altKey) {
+    // Global UI zoom (outside a terminal; inside a terminal engine-input.ts keeps Cmd/Ctrl+(=/-/0) for terminal font size).
+    const nonAsciiZoom = !/^[\x21-\x7e]$/.test(e.key);
+    if (
+      e.key === "=" ||
+      (e.key === "+" && e.code !== "BracketRight") ||
+      e.code === "NumpadAdd" ||
+      (nonAsciiZoom && e.code === "Equal")
+    ) {
+      return { kind: "zoom-in" };
+    }
+    if (!e.shiftKey) {
+      if (e.key === "-" || e.code === "NumpadSubtract" || (nonAsciiZoom && e.code === "Minus")) return { kind: "zoom-out" };
+      if (e.key === "0" || e.code === "Numpad0" || (nonAsciiZoom && e.code === "Digit0")) return { kind: "zoom-reset" };
+    }
+  }
   if (mod && e.shiftKey && !e.altKey) {
     if (isLetter(e, "g")) return { kind: "graph" };
     // ⇧ turns ] into } on US layouts: match literal bracket/brace first; fall back to physical key only for non-ASCII/IME
@@ -115,7 +134,7 @@ export function shortcutFor(e: ShortcutEvent, mac: boolean): ShortcutHit | null 
     if (e.key === "]" || e.key === "}" || (nonAsciiKey && e.code === "BracketRight")) return { kind: "session", step: 1 };
     if (e.key === "[" || e.key === "{" || (nonAsciiKey && e.code === "BracketLeft")) return { kind: "session", step: -1 };
     if (!mac) {
-      if (isLetter(e, "t")) return { kind: "new-shell" };
+      if (isLetter(e, "t")) return { kind: "new-session" };
       if (isLetter(e, "b")) return { kind: "toggle-sidebar" };
       if (isLetter(e, "p")) return { kind: "goto-picker" };
       if (isLetter(e, "j")) return { kind: "next-ask" };
@@ -131,7 +150,7 @@ export function shortcutFor(e: ShortcutEvent, mac: boolean): ShortcutHit | null 
     if (isLetter(e, "j")) return { kind: "next-ask" };
     if (isLetter(e, "n")) return { kind: "new-session" };
     if (mac) {
-      if (isLetter(e, "t")) return { kind: "new-shell" };
+      if (isLetter(e, "t")) return { kind: "new-session" };
       if (isLetter(e, "b")) return { kind: "toggle-sidebar" };
       if (isLetter(e, "p")) return { kind: "goto-picker" };
       if (isBackquote(e)) return { kind: "prev-target" };
@@ -316,6 +335,13 @@ export function useShortcuts(): void {
         if (!e.repeat) window.dispatchEvent(new CustomEvent("omher:space-jump", { detail: hit.index }));
         return;
       }
+      if (hit.kind === "new-session" && (mac || e.shiftKey)) {
+        if (!SESSIONS_ENTRY) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) openNewSessionMenu();
+        return;
+      }
       if (hit.kind === "new-shell") {
         if (!SESSIONS_ENTRY) return;
         e.preventDefault();
@@ -418,6 +444,15 @@ export function useShortcuts(): void {
             void getSessions().interrupt(s.ui.session);
           }
         }
+        return;
+      }
+      if (hit.kind === "zoom-in" || hit.kind === "zoom-out" || hit.kind === "zoom-reset") {
+        // Inside a focused terminal, engine-input.ts handles Cmd/Ctrl+(=/-/0) as terminal font size.
+        if (inTerminal(e.target)) return;
+        e.preventDefault();
+        if (hit.kind === "zoom-in") stepUserZoom(1);
+        else if (hit.kind === "zoom-out") stepUserZoom(-1);
+        else resetUserZoom();
         return;
       }
       e.preventDefault();

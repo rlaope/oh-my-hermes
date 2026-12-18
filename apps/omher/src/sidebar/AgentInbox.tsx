@@ -11,8 +11,7 @@ import { isRemote } from "../sessions/rterm";
 import { usePendingRequests } from "../sessions/termShare";
 import { useTermAsks } from "../sessions/termAsks";
 import { agentStateOf, needsYou, stateLine, stoppedWrong, useAgentStatesVersion } from "../sessions/agentState";
-import { flowingShown, termActs } from "../sessions/termActivity";
-import { workChangeAt } from "../sessions/workSignal";
+import { flowingShown, termActs, watchFlowing } from "../sessions/termActivity";
 import { revealFolder } from "../sessions/folders";
 import { sessionMatches } from "../sessions/SessionsSection";
 import { revealBotTop } from "./revealBot";
@@ -63,35 +62,7 @@ export function AgentInbox({ needle = "" }: { needle?: string }) {
   );
   useEffect(() => {
     const ids = liveIdsKey ? liveIdsKey.split("\n") : [];
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const check = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
-      const now = Date.now();
-      const flowingIds: string[] = [];
-      let nextChange = Infinity;
-      for (const id of ids) {
-        const a = termActs.get(id);
-        if (flowingShown(a, now)) {
-          flowingIds.push(id);
-          if (!a.progress) {
-            const at = workChangeAt(a.beats, a.keyAt, now);
-            if (at < nextChange) nextChange = at;
-          }
-        }
-      }
-      setFlowSig(flowingIds.join("\n"));
-      if (flowingIds.length > 0 && nextChange !== Infinity) {
-        timer = setTimeout(check, Math.max(0, nextChange - now) + 5);
-      }
-    };
-    check();
-    if (!ids.length) return;
-    const offs = ids.map((id) => termActs.subscribe(id, check));
-    return () => {
-      for (const off of offs) off();
-      if (timer !== null) clearTimeout(timer);
-    };
+    return watchFlowing(ids, termActs, (active) => setFlowSig(ids.filter((id) => active.has(id)).join("\n")));
   }, [liveIdsKey]);
 
   const listedBots = selectSidebarBots(s);
@@ -121,9 +92,12 @@ export function AgentInbox({ needle = "" }: { needle?: string }) {
     if (needle && !matchesSearch(needle, bot.display_name, bot.name)) continue;
     const chat = s.chats[bot.name];
     const threads = s.threads[bot.name] ?? [];
-    const threadTurn = threads.some((tr) => !!s.chats[threadKey(bot.name, tr.thread)]?.turn);
+    const threadTurn = threads.some((tr) => {
+      const tc = s.chats[threadKey(bot.name, tr.thread)];
+      return !!tc?.turn || (tc ? (tc.bgWaiting ?? 0) > 0 : (tr.bg_waiting ?? 0) > 0);
+    });
     const hasAsk = botAskSet.has(bot.name);
-    const isWorking = !!chat?.turn || threadTurn || !!bot.running;
+    const isWorking = !!chat?.turn || (chat?.bgWaiting ?? 0) > 0 || threadTurn || !!bot.running;
     const isDone =
       !!doneMark(chat, now) ||
       (s.unread[bot.name] ?? 0) > 0 ||

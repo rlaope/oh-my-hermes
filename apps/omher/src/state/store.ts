@@ -5,17 +5,21 @@ import { useSyncExternalStore } from "react";
 import { BridgeClient, type BridgeStatus } from "../lib/bridge";
 import { createNoteGate, noteFor, sessionNote, sessionRings, showNote, watchMissedNote, windowWatched, type SessionNote } from "../lib/notify";
 import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
+import { stripAnsi } from "../lib/ansi";
+import { maskSecrets } from "../lib/secrets";
+import { chatScrollKey, forgetScroll, loadScroll, roomScrollKey } from "../chat/parts/scrollMemory";
 import { promptText } from "../chat/parts/attachFiles";
 import { COMPUTER_TOOL, computerLine } from "../chat/activity/computerSteps";
 import { browserLine, isBrowserSentence } from "../chat/activity/browserSteps";
 import { liveVerb } from "../chat/activity/verbs";
-import { liveStepLabel } from "../chat/activity/groups";
+import { headline, liveStepLabel } from "../chat/activity/groups";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume";
-import { getDraft } from "../app/drafts";
+import { getDraft, roomDraftKey, setDraft, takeRoomDraft } from "../app/drafts";
 import { remoteOnly } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
+import { createViewUpdates } from "./viewUpdates";
 import { setPagePalette } from "../theme/pagePalette";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
@@ -30,6 +34,7 @@ import type {
   ChatOpenResult,
   ClarifyAnswers,
   ClarifyQuestion,
+  CronProofRead,
   HelloResult,
   FolderOpenResult,
   FolderResumeResult,
@@ -45,6 +50,10 @@ import type {
   UsageProvider,
   UsageResult,
   WorktreeDiff,
+  ShipCommit,
+  ShipPr,
+  ShipPush,
+  ShipState,
   MediaFile,
   SubagentState,
   AskSubagent,
@@ -56,6 +65,9 @@ import type {
   SlashCommand,
   Automation,
   CatalogResult,
+  CloudMachinesResult,
+  DeviceDeclaration,
+  DeviceRpcError,
   InspectResult,
   OpMap,
   PluginRow,
@@ -65,11 +77,17 @@ import type {
   ComputerToggle,
   BackupChain,
   BackupSet,
+  VoiceChatMode,
   VoiceInfo,
+  VoiceLiveHistoryMessage,
+  VoiceLiveSessionResult,
+  VoiceLiveStatus,
+  VoiceSendOptions,
   VoiceSpeech,
   DiffFile,
   PlanItem,
   Msg,
+  WorkLog,
   LostTurn,
   BotIncoming,
   ProcessDone,
@@ -77,7 +95,9 @@ import type {
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
-import { doneOf, sleptFor, type LastDone } from "./workStatus";
+import { fromCache, localThreadCache, type ThreadCache } from "../threads/listCache";
+import { doneOf, lastHeard, openAskKind, sleptFor, STALL_MS, type LastDone } from "./workStatus";
+import { clearPendingDeviceAuthorizesForBot, handleDeviceBridgeEvent, syncUserDeviceDeclaration } from "../lib/userDevice";
 
 export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
 
@@ -85,6 +105,8 @@ export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "di
 
 export interface Step {
   id: string;
+  /** Opaque identity shared by the live call and its saved result. */
+  workKey?: string;
   name: string;
   detail: string;
   startedAt: number; // ms
@@ -100,10 +122,14 @@ export interface Step {
   action?: string;
   /** terminal: the `# comment` its command starts with, as the bridge read it (masked, one line): the step's title. */
   label?: string;
+  /** Code point offset of the command after its verified first-line comment. */
+  commandAt?: number;
   /** A file edit's change, per file (SESSIONS agents), for the step's diff view. */
   diff?: DiffFile[];
-  /** Read back from a record with no later timestamp (a child's session): its length is unknown, none is shown. */
+  /** History timestamps are anchors only. Do not infer elapsed time, error output or live screenshots from them. */
   untimed?: boolean;
+  /** Measured by Hermes, independent of when the app received the events or opened history. */
+  durationMs?: number;
   /** A failed step's reason (rule 57): the end of its result, masked and clipped by the bridge; in memory only.
    *  `errorCut`: earlier text was left out. */
   error?: string;
@@ -120,6 +146,10 @@ export interface Turn {
   error?: string;
   /** Latest tool text ("Reading gateway.log") or status text. */
   status: string;
+  /** The status came from a tool. Its text can outlive that step or a change of language. */
+  toolStatus?: boolean;
+  /** Only a prompt-owned status may be cleared when the person answers it. */
+  waitingFor?: "approval" | "clarify";
   steps: Step[];
   skills: string[];
   /** Answer text streamed so far (cleared when the final `message` lands). */
@@ -128,6 +158,10 @@ export interface Turn {
   cut?: number;
   /** Last progress note since the latest tool started (may be a clarify preface or a previewed final). */
   lastProgress?: string;
+  /** The answer this turn delivered. Command output and clarify prefaces are separate assistant rows. */
+  answerId?: string;
+  /** Attached to a running bot conversation after the start. Its previous decisions have no response handles. */
+  resumed?: { receipts: ReceiptItem[]; label?: string };
   /** The first message the person sent while this turn's answer was already showing: the answer stays above it
    *  (it was read under the answer being written, and is answered next). A message sent before any of the answer
    *  showed is folded into this turn by Hermes (steer), so the answer lands after it as usual. */
@@ -188,6 +222,8 @@ export type MessageItem = {
   id: string;
   ts: number;
   text: string;
+  /** Saved history belongs to this reply only. Its rows enter the view, never the live event or prompt queues. */
+  workLog?: (ActivityItem | ReceiptItem)[];
   /** assistant rows only: the answer to an automation's delivered result, drawn under a "Watch · <name>" line. */
   watch?: { name: string; ts: number };
   /** Finalized with only interim text; keep the note's passive rendering. */
@@ -220,6 +256,8 @@ export type MessageItem = {
   steerLeftover?: boolean;
   /** user rows only: the input id `chat.send` answered for it (a split task card names its message by this id). */
   inputId?: string;
+  /** Same opaque admission on the send acknowledgment, queue and saved user row. */
+  admissionKey?: string;
   /** user rows only: the bot has it (chat.send went through, its turn started, or Hermes queued the steer), at this
    *  time (ms); 0 when the time is not known. Messenger-style "Read" under the person's last message. A send that
    *  failed, a refused or uncertain steer, or one the turn dropped unread never carries it. */
@@ -249,6 +287,8 @@ export interface SentFile {
   size: number;
   kind: "image" | "video" | "file";
   url: string | null;
+  /** A picture Hermes saved with the row (a chat read back): no bytes here, they come through `media.read`. */
+  path?: string;
 }
 
 /** One file to send: the Hermes attach call it takes, its bytes, and how the bubble shows it. */
@@ -262,6 +302,9 @@ export type ActivityItem = { kind: "activity"; id: string; ts: number; turn: Tur
 export type AskExpiry = "timeout" | "cancelled" | "resolved";
 export type ApprovalItem = {
   kind: "approval";
+  receiptKey?: string;
+  /** The turn that asked, if observed. Never infer ownership from row adjacency. */
+  turnId?: string;
   id: string;
   ts: number;
   request_id: string;
@@ -348,6 +391,15 @@ export type SystemItem = { kind: "system"; id: string; ts: number; text: string;
 type ProgressItem = { kind: "progress"; id: string; ts: number; text: string; turnId: string; clarifyContext?: boolean };
 /** "→ thread: <title>" under a main-chat answer: the bot opened `thread` (or the person sent a message there). */
 export type ThreadLinkItem = { kind: "threadLink"; id: string; ts: number; bot: string; thread: string; title: string };
+/** Result of loading a thread without opening it in the main column; `error` is the open failure. */
+export type ThreadPeekResult = { ok: true } | { ok: false; error: string };
+/** What `threadSend` observed: a confirmed send, a held queue row, an immediate command, or the failure. */
+export type ThreadSendResult =
+  | { status: "sent" }
+  | { status: "queued" }
+  | { status: "ran" }
+  | { status: "open-failed"; error: string }
+  | { status: "failed"; error: string };
 /** "Send this to <title>?" under a main-chat answer whose bot thought the person's message belongs in `thread`.
  *  `text` is that message; nothing is sent until Send there. `done`: what the person chose. `error`: the send was
  *  refused; `openError`: the thread could not be opened first, so nothing was sent (Send there tries again). */
@@ -429,7 +481,9 @@ export type ChatItem =
   | BotInItem
   | ProcessDoneItem
   | SplitTaskItem;
-export type TimelineItem = ChatItem;
+/** A historical decision has neither a request ID nor any choices to send back. */
+export type ReceiptItem = { kind: "receipt"; id: string; turnId: string; ts: number; command: string; resolved: ApprovalChoice; receiptKey?: string };
+export type TimelineItem = ChatItem | ReceiptItem;
 
 /** The chat key of the bot a teammate message names (`ref`, a profile as the bridge that read it knows it), when that
  *  bot is in the sidebar's list of bots: a bot on another computer names its own computer's profiles, so they are
@@ -539,9 +593,10 @@ export function foldQuietWakes(items: ChatItem[]): ChatItem[] {
   let out: ChatItem[] | null = null;
   for (let k = 0; k < items.length; k++) {
     const it = items[k];
-    const acc: ChatItem[] = out ?? items.slice(0, k);
-    const prev = acc[acc.length - 1];
+    const prev = out ? out[out.length - 1] : items[k - 1];
     if (it.kind === "processDone" && it.quiet && prev?.kind === "processDone" && prev.quiet) {
+      // Copy the prefix just once, and only when two lines actually fold.
+      const acc: ChatItem[] = out ?? items.slice(0, k);
       const { id: _i, ts: _t, times: _n, ...latest } = it;
       acc[acc.length - 1] = { ...prev, ...latest, id: prev.id, ts: prev.ts, times: (prev.times ?? 1) + (it.times ?? 1) };
       out = acc;
@@ -593,6 +648,23 @@ function withItemAtSlot(c: Chat, item: ChatItem): Chat {
   return withItems(c, [...c.items.slice(0, slot), item, ...c.items.slice(slot)]);
 }
 
+interface UnobservedEnd {
+  at: number;
+  answerId?: string;
+}
+
+type ModelDecision = {
+  status: "deferred" | "refused" | "confirmation_required";
+  request_id: string;
+  target_model: string;
+  target_provider: string;
+  message?: string;
+};
+
+export type ModelChange = Pick<OpMap["chat.set_model"]["params"], "model" | "provider" | "reasoning" | "restore_default">;
+type ModelRestore = OpMap["chat.set_model"]["result"]["restore"];
+type ModelRoute = ModelCurrent & { restore?: ModelRestore; reasoning_levels?: string[]; decision?: ModelDecision; decidedAt?: number };
+
 export interface Chat {
   /** user / assistant / activity / approval / clarify / routine rows in arrival order. */
   items: ChatItem[];
@@ -600,11 +672,19 @@ export interface Chat {
   messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];
   turn: Turn | null;
   lastTurn: Turn | null;
+  /** A final event can beat the first open reply, before there is a local turn to finish. */
+  unobservedEnd?: UnobservedEnd;
+  /** Live tools can arrive between a cold snapshot and its reply. Never start a turn from these alone. */
+  earlySteps?: Step[];
   model: string;
   provider: string;
   reasoning: string;
   /** What the route sends for `reasoning` when Hermes says so (`reasoning_wire`); "" when it does not. */
   reasoningWire: string;
+  /** A queued choice or a decision needing attention, scoped to the picker that requested it. */
+  modelDecision?: ModelDecision;
+  modelRestore?: ModelRestore;
+  modelDecidedAt?: number;
   /** A thread's chat only: the levels its own route sends (`thread.open`, a `chat.set_model` on it). A thread can
    *  run another model than the bot's main chat, whose levels are `models[bot].reasoning_levels`. */
   reasoningLevels?: string[];
@@ -639,13 +719,22 @@ export interface Chat {
   shots?: { id: string; url: string; n: number }[];
   /** Latest non-blocking `/btw` side-question answer received for this chat (`btw.answer`, rule 86). */
   btw?: { taskId: string; question: string; text: string; error: string; ts: number };
+  /** Monotonic counter bumped on each `chat.reset` so session controls refresh context breakdown. */
+  resetSeq?: number;
   /** How the last turn ended, for the done mark (workStatus.ts): unset for a quick reply with no steps. */
   lastDone?: LastDone;
   /** When the running turn last heard any bridge event (ms), for stall detection (workStatus.ts `isStalled`). */
   lastEventAt?: number;
+  /** The opt-in next prompt the last turn's end offered (`turn.end` `suggestion`, BOUNDARY rule 96): the empty
+   *  composer shows it and Tab fills it; it is never sent. A new turn, Esc, typing, a fill or leaving the chat drops it. */
+  suggestion?: string;
   /** The running turn was found on a read (a reconnect), so which step runs is not known: not quiet until its first
    *  event. */
   stepsUnknown?: boolean;
+  /** Running notify/watch background processes still waiting to wake this chat (BOUNDARY rule 100). */
+  bgWaiting?: number;
+  /** Wall-clock ms when `bgWaiting` was last updated from a live event, so stale open snapshots never overwrite it. */
+  bgAt?: number;
 }
 
 /** The composer's "Reply there" chip: a thread elsewhere the next message points the bot at. */
@@ -672,6 +761,8 @@ export interface Look {
   text: TextSize;
   /** The Plans panel's blobs in the empty room under a short plan (runs/PanelBlobs.tsx). On unless turned off. */
   blobs: boolean;
+  /** Ambient snow/stardust aura around the composer when focused, typing, or running (chat/parts/ComposerAura.tsx). */
+  aura: boolean;
 }
 export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose", "hermes", "amethyst"];
 export interface Ui {
@@ -695,6 +786,12 @@ export interface Ui {
   automation: string | null;
   /** Automations: the bot the list is filtered to when the page opens (a bot page's "Open in Automations"). */
   automationsBot: string | null;
+  /** Automations: whether the Activity & proof drawer was requested open (e.g. from Inspect run / Inspect watch). */
+  automationsProofOpen: boolean;
+  /** Automations: whether the proof link is an approximate timestamp match (from WatchLine) vs exact job_id. */
+  automationsProofApprox: boolean;
+  /** Automations: approximate watch run unix timestamp (seconds) when opened from WatchLine. */
+  automationsProofTs: number | null;
   pluginsBot: string | null;
   /** Apps: the bot whose apps the page shows. */
   appsBot: string | null;
@@ -703,6 +800,8 @@ export interface Ui {
   settingsPage: string;
   /** Sidebar: bots pinned to the top (in pin order). Saved on this computer. */
   pinned: string[];
+  /** Bots whose automatic Thread mode is turned off (`omher.threadModeOff`). Absent = ON (default). */
+  threadModeOff: string[];
   /** The roster: the bots the sidebar lists, in the order they joined (`omher.roster`). null until the first run of
    *  this build has chosen it (seedRoster). Other profiles on this computer join from the sidebar `+`. */
   roster: string[] | null;
@@ -713,6 +812,8 @@ export interface Ui {
   thread: string | null;
   /** Hosted Multi-Bot Room selected when `view` is "rooms". */
   roomId: string | null;
+  /** Only the current room opened directly from a board card gets a Kanban return bar. */
+  roomFromKanban: boolean;
   /** Whether the Create Room card is open inside `view` "rooms". */
   roomsCreating: boolean;
 }
@@ -737,21 +838,28 @@ export interface AppState {
   routines: Record<string, Routine[]>;
   /** Every bot's automations (`automations.list`, read from each profile's cron/jobs.json); null until read. */
   automations: Automation[] | null;
+  /** Read-only cron execution/delivery/incident proof (`automations.proof`, rule 95); null until requested. */
+  automationsProof: CronProofRead | null;
   /** Hosted Multi-Bot Rooms from Hermes `groups.list` (non-disbanded). */
   rooms: OpMap["rooms.list"]["result"]["rooms"];
   /** Served sibling profiles the gateway can seat in a Multi-Bot Room (`groups.capabilities`). */
   roomsSeatable: string[] | null;
+  /** Whether the host gateway advertises `groups.members.update` (Hermes 1.0.0+, rule 89). */
+  roomsCanEditMembers: boolean;
   roomsLoaded: boolean;
-  /** Monotonic push counter + affected room ids from bridge `rooms.changed` (Hermes `groups.changed`). */
-  roomsChangedSeq: number;
-  roomsChangedIds: string[];
+  /** Hermes Cloud accounts and machines from the local default gateway (`cloud.machines`, rule 88); null until read. */
+  cloud: CloudMachinesResult | null;
+  cloudLoading: boolean;
   /** Every local bot's messaging platforms (`bots.platforms`, OMH's read-only reader); null until read. */
   platforms: PlatformsRead | null;
   models: Record<string, ModelOptions>;
   /** Per bot: the composer's "Reply there" chip, if any. */
   replyTo: Record<string, ReplyChip | null>;
-  /** Per bot: its threads (bridge `thread.list`), newest first; absent until read. */
+  /** Per bot: its threads (bridge `thread.list`), newest first; absent until read. At boot the rows saved from the last
+   *  listing (threads/listCache.ts) stand in until the bridge answers. */
   threads: Record<string, ThreadRow[]>;
+  /** Bots whose `thread.list` failed again after its retries: one quiet line with Retry under the bot row. */
+  threadsFailed: Record<string, true>;
   /** Per bot: oh-my-her's dedicated separate KakaoTalk companion session id (`her.open`), absent until opened. */
   herSession: Record<string, string>;
   ui: Ui;
@@ -821,9 +929,34 @@ export function parsePlan(items: unknown): PlanItem[] {
   });
 }
 
+/** Match the bridge limits for terminal previews, including older peers.
+ *  Mask the whole line first. Count Unicode code points as the bridge does. */
+export function terminalPreview(value: string, limit: number): string {
+  const line = maskSecrets(stripAnsi(value).replace(/\s+/gu, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim());
+  const chars = Array.from(line);
+  return chars.length <= limit ? line : chars.slice(0, limit - 1).join("").trimEnd() + "…";
+}
+
 /** When a step ended: its start plus Hermes' duration when the end carries one (never after `now`), else `now`. */
 export const stepEnd = (s: Step, ms: unknown, now: number) =>
   typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? Math.min(now, s.startedAt + ms) : now;
+
+/** The bridge reserves zero for an unavailable duration. Reject invalid measurements from old or remote peers. */
+function measuredDuration(ms: unknown) {
+  return typeof ms === "number" && Number.isInteger(ms) && ms > 0 && ms <= 2_147_483_647 ? { durationMs: ms } : {};
+}
+
+function finishedStep(s: Step, ev: EventOf<"tool.end">, now: number): Step {
+  // A pair of events can arrive together. Keep the clock bounded but display the full measured interval.
+  return { ...s, endedAt: stepEnd(s, ev.ms, now), ok: ev.ok, ...(s.workKey ? measuredDuration(ev.ms) : {}) };
+}
+
+/** A subsequent read can supply timing for an exact match whose completion the app missed. */
+export function withSavedDuration(saved: Step, observed: Step): Step {
+  return observed.durationMs === undefined && saved.durationMs !== undefined &&
+    saved.workKey && saved.workKey === observed.workKey && saved.name === observed.name
+    ? { ...observed, durationMs: saved.durationMs } : observed;
+}
 
 /** The live text split for display: when it is the latest tool's text, `code` holds its command or path; a step's
  *  human label (stepStatus) stays whole. */
@@ -864,25 +997,68 @@ export function withShot(chats: Record<string, Chat>, key: string, id: string, u
   return next;
 }
 
-/** Whether a running turn has something for its activity line to say: a tool or skill ran, or the bot sent a
- *  status of its own. Before that (only thinking) the chat shows the typing bubble instead of the line. */
-/** The part of the answer being written that can be shown already: its whole lines, after the latest tool call,
- *  never a line still being typed and never an open code block (it shows once its closing fence came). Shown in
- *  pieces of whole lines, so the answer grows a line or paragraph at a time instead of word by word. */
-export function answerSoFar(t: Turn): string {
-  const text = hideSplitBlocks(t.streaming.slice(t.cut ?? 0).replace(/^\s+/, ""));
-  const end = text.lastIndexOf("\n");
-  if (end < 0) return "";
-  const lines = text.slice(0, end).split("\n");
-  let keep = lines.length;
-  let open = -1;
-  lines.forEach((l, i) => {
-    if (/^\s*(```|~~~)/.test(l)) open = open < 0 ? i : -1;
-  });
-  if (open >= 0) keep = open;
-  return lines.slice(0, keep).join("\n").trimEnd();
+// The unfinished line starts at nextLine. An open fence hides everything from its opening line.
+// Only an append can reuse these offsets. Tool calls, sealed progress, edits and replacement turns
+// get fresh objects with no inherited cursor. The cache holds no link to any earlier turn.
+type AnswerPreview = { nextLine: number; open: number; shown: string };
+const previews = new WeakMap<Turn, AnswerPreview>();
+
+// A delta only replaces the activity item. Its immutable output array therefore still has
+// no progress seal for this segment. A seal, a history replacement or any other change to
+// the rows gets a new array and must check the history again.
+const unsealed = new WeakMap<ChatItem[], string>();
+
+function streamDelta(chat: Chat, text: string, segment?: string): Chat {
+  if (!chat.turn) return chat;
+  if (segment && unsealed.get(chat.items) !== segment &&
+      chat.items.some((item) => item.kind === "progress" && item.id === segment)) return chat;
+  const next = patchTurn(chat, (turn) => appendDelta(turn, text));
+  if (segment) unsealed.set(next.items, segment);
+  return next;
 }
 
+function thinking(chat: Chat, text = ""): Chat {
+  if (!chat.turn) return chat;
+  const had = chat.turn.thinking ?? "";
+  const kept = typeof text === "string" && text && had.length < THINKING_MAX ? (had + text).slice(0, THINKING_MAX) : had;
+  if (chat.turn.status && kept === had) return chat;
+  return patchTurn(chat, (t) => ({ ...t, ...(t.status ? {} : { status: THINKING }), ...(kept ? { thinking: kept } : {}) }));
+}
+
+function appendDelta(turn: Turn, text: string): Turn {
+  const next = { ...turn, streaming: turn.streaming + text };
+  const preview = previews.get(turn);
+  if (preview) previews.set(next, preview);
+  return next;
+}
+
+function wholeLines(text: string, cut: number, previous?: AnswerPreview): AnswerPreview {
+  let nextLine = previous?.nextLine ?? cut;
+  let open = previous?.open ?? -1;
+  for (let end = text.indexOf("\n", nextLine); end >= 0; end = text.indexOf("\n", nextLine)) {
+    if (/^\s*(```|~~~)/.test(text.slice(nextLine, end))) open = open < 0 ? nextLine : -1;
+    nextLine = end + 1;
+  }
+  if (previous && nextLine === previous.nextLine) return previous;
+  return { nextLine, open, shown: text.slice(cut, open < 0 ? nextLine : open).trim() };
+}
+
+/** The whole lines after the last tool call or progress seal, excluding an unfinished code block. */
+export function answerSoFar(t: Turn): string {
+  const previous = previews.get(t);
+  const cut = t.cut ?? 0;
+  // A thread marker can straddle chunks. Check from the beginning of the unfinished line.
+  // Once one occurs, the split parser needs the entire segment (including any enclosing fence).
+  if (t.streaming.includes("omher-thread", previous?.nextLine ?? cut)) {
+    return wholeLines(hideSplitBlocks(t.streaming.slice(cut).trimStart()), 0).shown;
+  }
+  const preview = wholeLines(t.streaming, cut, previous);
+  previews.set(t, preview);
+  return preview.shown;
+}
+
+/** Whether a running turn has something for its activity line to say: a tool or skill ran, or the bot sent a
+ *  status of its own. Before that (only thinking) the chat shows the typing bubble instead of the line. */
 export function turnHasActivity(t: Turn): boolean {
   return t.steps.length > 0 || t.skills.length > 0 || !!(t.status && t.status !== THINKING && t.status !== WORKING) || !!t.plan?.length || !!t.thinking;
 }
@@ -903,7 +1079,7 @@ const emptyChat = (): Chat => ({
   turnSeq: 0,
 });
 
-const DEFAULT_LOOK: Look = { palette: "omh", bubbles: "soft", text: "small", blobs: true };
+const DEFAULT_LOOK: Look = { palette: "omh", bubbles: "soft", text: "small", blobs: true, aura: true };
 
 /** The stored look; the colour set it names is in force from here on (a terminal's theme reads it). */
 function readLook(): Look {
@@ -918,9 +1094,10 @@ function storedLook(): Look {
     const v = raw ? (JSON.parse(raw) as Partial<Look>) : {};
     return {
       palette: PALETTES.includes(v.palette as Palette) ? (v.palette as Palette) : DEFAULT_LOOK.palette,
-      bubbles: BUBBLE_STYLES.includes(v.bubbles as BubbleStyle) ? (v.bubbles as BubbleStyle) : "soft",
+      bubbles: BUBBLE_STYLES.includes(v.bubbles as BubbleStyle) ? (v.bubbles as BubbleStyle) : DEFAULT_LOOK.bubbles,
       text: v.text === "medium" || v.text === "large" ? v.text : "small",
       blobs: v.blobs !== false,
+      aura: v.aura !== false,
     };
   } catch {
     return { ...DEFAULT_LOOK };
@@ -948,6 +1125,9 @@ function readRoster(): string[] | null {
 }
 
 export const ROSTER_KEY = "omher.roster";
+
+/** The waits before thread.list is asked again after a failure (two retries, then the failed line). */
+export const THREAD_RETRY_MS = [800, 2_000] as const;
 
 /** The first roster (no `omher.roster` yet): the bot saved for resume, then the pinned bots that still exist; with
  *  neither, the default profile (else the first bot). Bots the person hid from the old sidebar never enter it. */
@@ -992,15 +1172,18 @@ export function initialState(): AppState {
     elsewhere: {},
     routines: {},
     automations: null,
+    automationsProof: null,
     rooms: [],
     roomsSeatable: null,
+    roomsCanEditMembers: false,
     roomsLoaded: false,
-    roomsChangedSeq: 0,
-    roomsChangedIds: [],
+    cloud: null,
+    cloudLoading: false,
     platforms: null,
     models: {},
     replyTo: {},
     threads: {},
+    threadsFailed: {},
     herSession: {},
     ui: {
       panelOpen: false,
@@ -1014,14 +1197,19 @@ export function initialState(): AppState {
       back: "chat",
       settingsPage: "general",
       pinned: readList("omher.pinned"),
+      threadModeOff: readList("omher.threadModeOff"),
       roster: readRoster(),
       focusAsk: null,
       session: null,
       thread: null,
       roomId: null,
+      roomFromKanban: false,
       roomsCreating: false,
       automation: null,
       automationsBot: null,
+      automationsProofOpen: false,
+      automationsProofApprox: false,
+      automationsProofTs: null,
       pluginsBot: null,
       appsBot: null,
       lang: readLang(),
@@ -1052,21 +1240,28 @@ export const fallbackNotice = (text: string, now: number, n: number): SystemItem
   notice: "fallback",
 });
 
+function waitingStatus(waitingFor: NonNullable<Turn["waitingFor"]>, language = lang()) {
+  return { waitingFor, status: tr(waitingFor === "approval" ? "live.waitApproval" : "live.waitAnswer", undefined, language), toolStatus: false };
+}
+
 /** The person answered a card: the running turn's "Waiting for approval / your answer" goes back to what the turn
  *  was doing (its latest step), or to the plain working line, unless another card still waits. */
 function doneWaiting(c: Chat): Chat {
   const t = c.turn;
-  if (!t || (t.status !== tr("live.waitApproval") && t.status !== tr("live.waitAnswer"))) return c;
-  if (c.items.some((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(c.items, i))) return c;
+  if (!t?.waitingFor) return c;
+  const remaining = openAskKind(c);
+  if (remaining) return patchTurn(c, (x) => ({ ...x, ...waitingStatus(remaining) }));
   const last = t.steps[t.steps.length - 1];
-  return patchTurn(c, (x) => ({ ...x, status: last && last.endedAt === undefined ? stepStatus(t.steps) : "" }));
+  const toolStatus = !!last && last.endedAt === undefined;
+  return patchTurn(c, (x) => ({ ...x, waitingFor: undefined, status: toolStatus ? stepStatus(t.steps) : t.resumed ? tr("live.continuing") : "", toolStatus }));
 }
 
 /** The agent took back the person's last message: it and everything after it leave the chat. */
-function rewind(c: Chat): Chat {
+function rewind(c: Chat, persistedOnly = false): Chat {
   let at = -1;
   for (let i = c.items.length - 1; i >= 0; i--) {
-    if (c.items[i].kind === "user") {
+    const it = c.items[i];
+    if (it.kind === "user" && (!persistedOnly || (!it.held && !it.error))) {
       at = i;
       break;
     }
@@ -1082,14 +1277,22 @@ function newTurn(chat: Chat, bot: string, now: number, status = ""): [Chat, Turn
   const seq = chat.turnSeq + 1;
   const turn: Turn = { id: `${bot}-t${seq}`, startedAt: now, status, steps: [], skills: [], streaming: "" };
   const item: ActivityItem = { kind: "activity", id: turn.id, ts: now / 1000, turn };
-  return [{ ...withItems(chat, [...chat.items, item]), turn, turnSeq: seq }, turn];
+  return [{ ...chat, items: [...chat.items, item], turn, turnSeq: seq }, turn];
 }
 
+// Activity rows never contribute to chat.messages. Keep that projection (and its objects) intact on every
+// streamed chunk. The live row is usually last, but a queued message or an ask can follow it.
 function patchTurn(chat: Chat, fn: (t: Turn) => Turn): Chat {
   if (!chat.turn) return chat;
   const turn = fn(chat.turn);
-  const items = chat.items.map((i) => (i.kind === "activity" && i.id === turn.id ? { ...i, turn } : i));
-  return { ...withItems(chat, items), turn };
+  for (let index = chat.items.length - 1; index >= 0; index--) {
+    const row = chat.items[index];
+    if (row.kind !== "activity" || row.id !== turn.id) continue;
+    const items = chat.items.slice();
+    items[index] = { ...row, turn };
+    return { ...chat, items, turn };
+  }
+  return { ...chat, turn };
 }
 
 /** Applies `fn` to the turn of activity item `id`, wherever it is (the running turn, the last one, or older). */
@@ -1098,7 +1301,8 @@ function patchTurnById(chat: Chat, id: string, fn: (t: Turn) => Turn): Chat {
   const items = chat.items.map((i) => (i.kind === "activity" && i.id === id ? { ...i, turn: (next = fn(i.turn)) } : i));
   if (!next) return chat;
   return {
-    ...withItems(chat, items),
+    ...chat,
+    items,
     turn: chat.turn?.id === id ? next : chat.turn,
     lastTurn: chat.lastTurn?.id === id ? next : chat.lastTurn,
   };
@@ -1257,6 +1461,20 @@ export function answerSlot(chat: Chat): number {
 
 /** Insert `extra` rows into `base` by ts, after the last row whose ts is <= theirs. */
 function mergeByTs(base: ChatItem[], extra: ChatItem[]): ChatItem[] {
+  if (!extra.length) return base;
+  // Ordinary reopens interleave a sorted history with sorted retained events. Take server rows
+  // first on ties. Reordered rows (e.g. a steer) still need the original last-match rule below.
+  const ordered = (rows: ChatItem[]) => rows.every((r, i) => i === 0 || rows[i - 1].ts <= r.ts);
+  if (ordered(base) && ordered(extra)) {
+    const merged: ChatItem[] = [];
+    let index = 0;
+    for (const r of extra) {
+      while (index < base.length && base[index].ts <= r.ts) merged.push(base[index++]);
+      merged.push(r);
+    }
+    while (index < base.length) merged.push(base[index++]);
+    return merged;
+  }
   const out = [...base];
   for (const r of extra) {
     let idx = out.length;
@@ -1291,7 +1509,136 @@ function routeLevels(chat: Chat, said: { model: string; provider: string; reason
   return chat.model === said.model && chat.provider === said.provider ? chat.reasoningLevels : undefined;
 }
 
-function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: string, since = Infinity): Chat {
+/** What a send with files reads as in the history: the typed words, without the attach calls' stand-in lines. */
+const typedOf = (sent: string) =>
+  sent.split("\n").filter((l) => !/^\[User attached image: [^\n\]]*\]$/.test(l.trim())).join("\n").trim();
+
+/** Resolve each saved row at most once. Reserve stable identities before matching older bridges' text,
+ *  or a new send with the same caption can take an older row's picture and read receipt. */
+function matchSends(items: ChatItem[], server: MessageItem[], byId: Map<string, MessageItem>): Map<MessageItem, MessageItem> {
+  const matched = new Map<MessageItem, MessageItem>();
+  const sent = items.filter((i): i is MessageItem => i.kind === "user" && !i.held);
+  if (!sent.length) return matched;
+  const available = new Set(server.filter((s) => s.kind === "user"));
+  const admissions = new Map<string, MessageItem>();
+  for (const row of available) if (row.admissionKey) admissions.set(row.admissionKey, row);
+  const claim = (i: MessageItem, s: MessageItem | undefined) => {
+    if (!s || (i.admissionKey && s.admissionKey && i.admissionKey !== s.admissionKey)) return;
+    if (available.delete(s)) matched.set(i, s);
+  };
+  for (const i of sent) claim(i, byId.get(i.id));
+  for (const i of sent) {
+    if (matched.has(i)) continue;
+    if (i.admissionKey) claim(i, admissions.get(i.admissionKey));
+    if (!matched.has(i) && i.id.startsWith("q-")) claim(i, byId.get("s-" + i.id.slice(2)));
+  }
+  for (const i of sent) {
+    if (matched.has(i) || i.error || !(i.id.startsWith("local-") || i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) continue;
+    const wire = i.sent ?? i.text;
+    const typed = i.files?.length ? typedOf(wire) : undefined;
+    let closest: MessageItem | undefined;
+    for (const row of available) {
+      if ((i.admissionKey && row.admissionKey) || row.ts < i.ts - 120) continue;
+      if (row.text !== wire && !(row.files?.length && row.text === typed)) continue;
+      if (!closest || Math.abs(row.ts - i.ts) < Math.abs(closest.ts - i.ts)) closest = row;
+    }
+    claim(i, closest);
+  }
+  return matched;
+}
+
+/** History carries only confirmed completions. The anchor is not a measured start or duration. */
+function savedSteps(log: WorkLog, at: number): Step[] {
+  return log.steps.map((s) => ({
+    id: s.id, workKey: s.id, name: s.name, detail: s.name === "terminal" ? terminalPreview(s.detail, 160) : s.detail,
+    ...(s.command_at && s.command_at > 0 ? { commandAt: s.command_at } : {}),
+    startedAt: at, endedAt: at, untimed: true, ...measuredDuration(s.ms),
+    ...(s.label ? { label: terminalPreview(s.label, 60) } : {}),
+    ...(s.action ? { action: s.action } : {}),
+    ...(typeof s.ok === "boolean" ? { ok: s.ok } : {}),
+  }));
+}
+
+function savedReceipts(log: WorkLog, turnId: string, anchor: string, ts: number): ReceiptItem[] {
+  return log.approvals.map(({ choice, command, receipt_key }, index) => ({
+    kind: "receipt", id: `receipt-${anchor}-${index}`, turnId, ts, resolved: choice, command,
+    ...(receipt_key ? { receiptKey: receipt_key } : {}),
+  }));
+}
+
+function savedWork(m: Msg): (ActivityItem | ReceiptItem)[] | undefined {
+  const log = m.work_log;
+  if (!log || m.role !== "assistant") return;
+  const id = `history-${m.id}`;
+  const at = m.ts * 1000;
+  const rows: (ActivityItem | ReceiptItem)[] = [];
+  if (log.steps.length) {
+    const steps = savedSteps(log, at);
+    rows.push({ kind: "activity", id, ts: m.ts, turn: {
+      id, answerId: m.id, startedAt: at, endedAt: at, outcome: "done", status: "", skills: [], streaming: "", steps,
+    } });
+  }
+  rows.push(...savedReceipts(log, id, m.id, m.ts));
+  return rows.length ? rows : undefined;
+}
+
+/** Older bridges gave streamed replies only a local id. Match each new saved row at most once, in
+ *  order, excluding previously known rows even when the bot repeated the same words. */
+function streamedAnswers(items: ChatItem[], server: Pick<MessageItem, "kind" | "id" | "text">[]): Map<string, string> {
+  const pairs = new Map<string, string>();
+  const streamed = items.filter((i): i is MessageItem => i.kind === "assistant" && /-t\d+-a$/.test(i.id));
+  if (!streamed.length) return pairs;
+  const known = new Set(items.filter((i) => i.kind === "assistant").map((i) => i.id));
+  const fresh = new Map<string, string[]>();
+  for (let k = server.length - 1; k >= 0; k--) {
+    const m = server[k];
+    if (m.kind !== "assistant" || known.has(m.id)) continue;
+    const text = m.text.trim();
+    const ids = fresh.get(text) ?? [];
+    ids.push(m.id);
+    fresh.set(text, ids);
+  }
+  for (const i of streamed) {
+    const id = fresh.get(i.text.trim())?.pop();
+    if (id) pairs.set(i.id, id);
+  }
+  return pairs;
+}
+
+/** Only update the reply to this resumed turn. A normal reopen could also replace a newer
+ *  prompt, mark a new turn finished, or change what the user has typed since the read began. */
+function resumedAnswer(chat: Chat, turn: Turn | UnobservedEnd, messages: Msg[]): Chat {
+  if (!turn.answerId) return chat;
+  const crossed = "at" in turn;
+  const at = crossed ? -1 : chat.items.findIndex((i) => i.kind === "activity" && i.turn === turn);
+  if (crossed ? chat.unobservedEnd !== turn || chat.stale : at < 0) return chat;
+  const replies = messages.filter((m) => m.role === "assistant" && !m.kind);
+  let id = turn.answerId;
+  if (!crossed && id === `${turn.id}-a`) {
+    const ids = streamedAnswers(chat.items, replies.map((m) => ({ kind: m.role, id: m.id, text: m.text })));
+    id = ids.get(id) ?? id;
+  }
+  const msg = replies.find((m) => m.id === id);
+  if (!msg) return chat;
+  const reply: MessageItem = {
+    kind: "assistant", id, text: msg.text, ts: msg.ts,
+    ...(msg.watch ? { watch: msg.watch } : {}),
+    ...(msg.work_log ? { workLog: savedWork(msg) } : {}),
+  };
+  const items = chat.items.slice();
+  const prior = items.findIndex((i) => i.kind === "assistant" && i.id === turn.answerId);
+  if (prior >= 0) items[prior] = reply;
+  else if (crossed) return withItems(chat, mergeByTs(items, [reply]));
+  else {
+    // The final text was delivered while the app was closed. Keep later turns and held rows below it.
+    const next = items.findIndex((i, k) => k > at && (i.kind === "activity" || (i.kind === "user" && !i.steered && !i.autoSteer)));
+    items.splice(next < 0 ? items.length : next, 0, reply);
+  }
+  const updated = withItems(chat, items);
+  return crossed || id === turn.answerId ? updated : patchTurnById(updated, turn.id, (t) => ({ ...t, answerId: id }));
+}
+
+function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: string, since = Infinity, botChat = true): Chat {
   // rows that are no message (rule 59: a teammate card, its reply line, a teammate's message, a finished process)
   // take their place among the messages and nothing else below reads them
   const res = opened.messages.some((m) => m.kind) ? { ...opened, messages: opened.messages.filter((m) => !m.kind) } : opened;
@@ -1300,22 +1647,31 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     id: m.id,
     ts: m.ts,
     text: m.text,
+    ...(m.work_log ? { workLog: savedWork(m) } : {}),
     ...(m.reply_to ? { reply: replyOf(m.reply_to) } : {}),
     ...(m.watch ? { watch: m.watch } : {}),
     ...(m.steered && m.role === "user" ? { steered: true, ...(m.steer_reply ? { steerReply: m.steer_reply } : {}) } : {}),
     ...(m.queued && m.role === "user" ? { waiting: true } : {}),
+    ...(m.admission_key && m.role === "user" ? { admissionKey: m.admission_key } : {}),
+    ...(m.files?.length && m.role === "user" ? { files: m.files.map((f) => ({ name: f.name, size: 0, kind: f.kind, url: null, path: f.path })) } : {}),
   }));
   // a reopened chat: a row of the person's with any bot row after it reached the bot (read at that row's time; a
   // steer at the time of the bot's first words after it); in a turn still running, its last row did too
-  server.forEach((m, k) => {
-    if (m.kind !== "user" || m.waiting) return;
-    const next = server.slice(k + 1).find((x) => x.kind === "assistant");
-    const steerAt = res.messages[k]?.steer_read;
-    if (next || steerAt) m.readAt = (steerAt ?? next?.ts ?? 0) * 1000;
-  });
-  const lastUser = [...server].reverse().find((m) => m.kind === "user" && !m.waiting);
+  // Walk back once for the next answer. Indexing in reverse keeps the first match on duplicate ids.
+  const byId = new Map<string, MessageItem>();
+  let nextAnswer: MessageItem | undefined;
+  let lastUser: MessageItem | undefined;
+  for (let k = server.length - 1; k >= 0; k--) {
+    const m = server[k];
+    if (chat.items.length) byId.set(m.id, m);
+    if (m.kind === "assistant") nextAnswer = m;
+    else if (!m.waiting) {
+      lastUser ??= m;
+      const steerAt = res.messages[k]?.steer_read;
+      if (nextAnswer || steerAt) m.readAt = (steerAt ?? nextAnswer?.ts ?? 0) * 1000;
+    }
+  }
   if (res.running && lastUser && lastUser.readAt === undefined) lastUser.readAt = 0;
-  const ids = new Set(server.map((m) => m.id));
   const teammates = new Map<string, ChatItem>();
   for (const m of opened.messages) {
     const it = m.kind ? teammateItem(m) : null;
@@ -1331,7 +1687,16 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   // which local rows the transcript already holds
   const transcript = server.filter((m) => !(m.kind === "user" && m.waiting));
   const lastServerTs = transcript.length ? transcript[transcript.length - 1].ts : 0;
+  const streamed = streamedAnswers(chat.items, server);
+  const sends = matchSends(chat.items, server, byId);
+  // A reply already confirmed by a snapshot fell outside the window or was rolled back. Drop
+  // its retained display rows too. This says nothing about live turns or still-pending requests.
+  const removed = new Set(chat.items.flatMap((i) => i.kind === "assistant" && i.workLog && !byId.has(i.id) ? [i.id] : []));
+  const removedTurns = new Set(removed.size ? chat.items.flatMap((i) =>
+    i.kind === "activity" && i.turn.outcome === "done" && i.turn.answerId && removed.has(i.turn.answerId) ? [i.id] : []) : []);
   const keep = chat.items.filter((i) => {
+    if (i.kind === "activity" && removedTurns.has(i.id)) return false;
+    if (i.kind === "approval" && i.turnId && i.resolved && removedTurns.has(i.turnId)) return false;
     // what the live events drew of a teammate message (rule 59): the history's copy replaces it, and what it covers
     // a thread's task card from Hermes' queue, before its row was saved (`s-<admission>`): this read says it again
     // while still unsaved, else the saved row's card replaced it; kept, it was a second card for the same task
@@ -1344,65 +1709,113 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     }
     if (i.kind !== "user" && i.kind !== "assistant") return true;
     if (i.kind === "user" && i.held) return true; // never sent: no server row can be its twin
-    if (ids.has(i.id)) {
-      const twin = server.find((s) => s.id === i.id);
-      if (twin && i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
+    const twin = i.kind === "user" ? sends.get(i) : byId.get(i.id);
+    if (twin) {
+      if (i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
       // a row the last read already matched to the person's send keeps what only this app has: its pictures, and the
       // text as typed with its skill tokens. History carries neither, so every later read used to drop them and the
       // picture the person sent vanished from the chat on the next re-read (a background notice, a reconnect)
-      if (twin && i.kind === "user" && i.steerPending) twin.steerPending = true;
-      if (twin && i.kind === "user" && (i.files || i.sent || i.skills))
+      if (i.kind === "user" && i.steerPending) twin.steerPending = true;
+      if (i.kind === "user" && i.inputId) twin.inputId = i.inputId;
+      if (i.kind === "user" && i.admissionKey) twin.admissionKey = i.admissionKey;
+      if (i.kind === "user" && (i.files || i.sent || i.skills))
         Object.assign(twin, { text: i.text, ...(i.sent ? { sent: i.sent } : {}), ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
       return false;
     }
     // the words before a question, kept live above its card: the history now carries that row too (bridge
-    // `_ask_notes`), so the local copy goes once the server has it
+    // `_turn_answers`), so the local copy goes once the server has it
     if (i.kind === "assistant" && i.id.startsWith("clarify-note-")) {
       const said = i.text.trim();
       return !server.some((s) => s.kind === "assistant" && s.text.trim() === said);
     }
     // a streamed turn's answer the app kept at turn.end (`<turn>-a`, Hermes sent no final message): once the history
     // has the saved row with the same words, that row is the answer and the local copy goes (it was drawn twice)
-    if (i.kind === "assistant" && /-t\d+-a$/.test(i.id)) {
-      const said = i.text.trim();
-      if (server.some((s) => s.kind === "assistant" && s.text.trim() === said)) return false;
-    }
-    if (i.id.startsWith("local-")) {
-      const sent = i.sent ?? i.text;
-      const twin = server.find((s) => s.kind === "user" && s.text === sent && s.ts >= i.ts - 120);
-      // what this app already saw (the send went through) stays read until the history says when
-      if (twin && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
-      // keep the local pictures, and the text as typed with its skill tokens (they go out hoisted)
-      if (twin && (i.files || i.sent || i.skills || i.steerPending))
-        Object.assign(twin, { text: i.text, sent, ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}), ...(i.steerPending ? { steerPending: true } : {}) });
-      if (twin && i.inputId && twin.kind === "user" && !twin.inputId) twin.inputId = i.inputId;
-      return !twin;
-    }
-    // a row of Hermes' queue as the last read showed it (`q-<admission>`, or still waiting): this read says it again
-    // (still waiting, or run and now in the transcript under its own id), so the old copy goes, even when its turn
-    // already started and it reads "Read"
-    // `s-<admission>`: the person's message of the turn that had just started, before Hermes saved it; the same holds
+    if (i.kind === "assistant" && (i.workLog || streamed.has(i.id))) return false;
+    if (i.id.startsWith("local-") || (i.kind === "user" && i.error)) return true;
+    // A pending admission not listed by this read has left the queue. Its saved row, when present,
+    // already took the local picture and input id through matchSends.
     if (i.kind === "user" && (i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) return false;
     return i.ts >= lastServerTs;
   });
+  // A read started before the picker heard a decision may still report the previous route.
+  const sameSession = !chat.sessionId || chat.sessionId === res.session_id;
+  const staleRoute = sameSession && (chat.modelDecidedAt ?? -Infinity) >= since;
   let next: Chat = {
     ...withItems(chat, foldQuietWakes(mergeByTs(serverAll, keep))),
-    model: res.model,
-    provider: res.provider,
-    reasoning: res.reasoning,
-    reasoningWire: res.reasoning_wire ?? "",
-    reasoningLevels: routeLevels(chat, res),
+    unobservedEnd: chat.unobservedEnd && chat.unobservedEnd.at >= since ? chat.unobservedEnd : undefined,
+    ...(chat.lastTurn && removedTurns.has(chat.lastTurn.id) ? { lastTurn: null, lastDone: undefined } : {}),
+    modelRestore: sameSession && (staleRoute || chat.modelDecision?.status === "deferred") ? chat.modelRestore : undefined,
+    modelDecision: sameSession ? chat.modelDecision : undefined,
+    model: staleRoute ? chat.model : res.model,
+    provider: staleRoute ? chat.provider : res.provider,
+    reasoning: staleRoute ? chat.reasoning : res.reasoning,
+    reasoningWire: staleRoute ? chat.reasoningWire : res.reasoning_wire ?? "",
+    reasoningLevels: staleRoute ? chat.reasoningLevels : routeLevels(chat, res),
     loaded: true,
+    earlySteps: undefined,
     sessionId: res.session_id,
     stale: false,
     lost: res.lost ?? [],
   };
-  if (res.running && !next.turn && !((next.lastTurn?.endedAt ?? -Infinity) >= since)) {
+  if (streamed.size) {
+    for (const i of keep) {
+      if (i.kind !== "activity" || !i.turn.answerId) continue;
+      const answerId = streamed.get(i.turn.answerId);
+      if (answerId) next = patchTurnById(next, i.id, (t) => ({ ...t, answerId }));
+    }
+  }
+  // A cold read and this chat's first live events can cross. Never attach the snapshot to
+  // a different run or replace a turn that was already being observed when we asked.
+  const sameTurn = Math.max(next.lastTurn?.endedAt ?? -Infinity, next.unobservedEnd?.at ?? -Infinity) < since;
+  const overlap = !chat.loaded && next.turn && (since === Infinity || next.turn.startedAt >= since);
+  if (res.running && sameTurn && (!next.turn || (botChat && overlap))) {
     // a turn found running on a read (a reconnect, a reopen). Only when the turn the outage cut off had a tool step
     // still running (stopped by the drop) may that tool still run: then it is not quiet until its first event. A silent
     // model turn keeps its quiet clock, from the reopen, so a stuck model still reads as quiet.
     const toolCut = !!next.lastTurn?.connLost && next.lastTurn.steps.some((st) => st.stopped && !st.late);
-    next = { ...newTurn(next, bot, now, WORKING)[0], ...(toolCut ? { stepsUnknown: true } : {}) };
+    // An approval may arrive live before the reply that establishes its running turn.
+    // Only bind unowned bot prompts from this first read, never older or independent asks.
+    const earlyAsks = botChat && !chat.loaded && !next.turn && since !== Infinity
+      ? next.items.filter((i): i is ApprovalItem => i.kind === "approval" && !i.turnId && !i.outside && !i.subagent &&
+        !i.plan && !i.expired && i.ts >= since / 1000 && i.ts <= now / 1000)
+      : [];
+    if (!next.turn) {
+      const start = earlyAsks.length ? earlyAsks[0].ts * 1000 : now;
+      next = { ...newTurn(next, bot, start, WORKING)[0], ...(toolCut ? { stepsUnknown: true } : {}) };
+      if (earlyAsks.length) {
+        const turnId = next.turn!.id;
+        const items = next.items.filter((i) => i.kind !== "approval" || !earlyAsks.includes(i));
+        next = withItems(next, [...items, ...earlyAsks.map((i) => ({ ...i, turnId }))]);
+      }
+    }
+    if (botChat) {
+      const work = res.active_work;
+      const early = chat.earlySteps?.filter((s) => since === Infinity || s.startedAt >= since) ?? [];
+      const waiting = openAskKind(next);
+      next = patchTurn(next, (t) => {
+        const live = [...early, ...t.steps];
+        const status = overlap ? t.status
+          : chat.early && chat.early.at >= Math.max(since, early.at(-1)?.startedAt ?? 0) ? chat.early.text : "";
+        const label = !waiting && !live.length && !status && res.active_label ? headline(terminalPreview(res.active_label, 60)) : undefined;
+        const prior = work ? savedSteps(work, now) : [];
+        const observed = new Map(live.map((step) => [step.workKey ?? step.id, step]));
+        const steps = prior.map((s) => {
+          const match = observed.get(s.id);
+          if (!match) return s;
+          observed.delete(s.id);
+          // A completed snapshot can cross a late live start. Never make a confirmed result run again.
+          return match.endedAt !== undefined ? withSavedDuration(s, match) : { ...s, id: match.id };
+        });
+        return {
+          ...t,
+          status: status || (live.length ? stepStatus(live) : label || tr("live.continuing")),
+          toolStatus: status ? t.toolStatus : !!live.length,
+          ...(waiting ? waitingStatus(waiting) : {}),
+          steps: [...steps, ...observed.values()],
+          resumed: { label, receipts: work ? savedReceipts(work, t.id, t.id, now / 1000) : [] },
+        };
+      });
+    }
   } else if (!res.running && next.turn && next.turn.startedAt < since) {
     next = endTurn(next, now, "done");
   }
@@ -1435,6 +1848,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   if (!res.running && !res.lost?.length && !next.turn && cut?.connLost && answer?.role === "assistant" && ours) {
     next = patchTurnById(next, cut.id, (x) => ({
       ...x,
+      answerId: answer.id,
       outcome: "done",
       error: undefined,
       connLost: undefined,
@@ -1443,6 +1857,12 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     // its done mark, as a normal end leaves it: ended when the answer was written (else when the outage cut it)
     const end = answer.ts * 1000 >= cut.startedAt ? answer.ts * 1000 : (cut.endedAt ?? now);
     next = { ...next, lastDone: doneOf(cut, end, "done") };
+  }
+  // Do not let a stale chat.open / thread.open snapshot overwrite a live turn or bg event received after `since`.
+  if (!next.turn && (chat.bgAt ?? 0) < since) {
+    const bgWaiting = opened.running ? 0 : Math.max(0, opened.bg_waiting ?? 0);
+    if (bgWaiting > 0) next = { ...next, bgWaiting, lastDone: undefined };
+    else if (next.bgWaiting) next = { ...next, bgWaiting: 0 };
   }
   return next;
 }
@@ -1458,7 +1878,8 @@ export type Action =
   | { type: "error"; message: string | null }
   | { type: "bots"; bots: Bot[] }
   | { type: "select"; bot: string; keepView?: boolean }
-  | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number }
+  | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean }
+  | { type: "chat.resumedAnswer"; bot: string; turn: Turn | UnobservedEnd; messages: Msg[] }
   /** Automation answers that came in while omher was closed (or not attached): `count` more unread. */
   | { type: "watch.missed"; bot: string; count: number }
   | {
@@ -1477,13 +1898,16 @@ export type Action =
       steer?: boolean;
       /** Restored from sessionStorage after reload: skip the send chime. */
       silent?: boolean;
+      /** Sent into Hermes' queue behind the running turn: that turn's answer stays above it, as for a held one. */
+      queued?: boolean;
     }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
+  | { type: "suggestion.drop"; bot: string }
   | QueueAction
   | { type: "send.failed"; bot: string; id: string; error: string }
   | { type: "send.retry"; bot: string; id: string }
   /** chat.send went through: the bot has the message (its "Read" mark). */
-  | { type: "send.ok"; bot: string; id: string; now: number; paused?: boolean; inputId?: string }
+  | { type: "send.ok"; bot: string; id: string; now: number; paused?: boolean; inputId?: string; admissionKey?: string }
   /** A chat's lost turns are now these (a folder chat after its Discard, which is not read again). */
   | { type: "chat.lost"; bot: string; lost: LostTurn[] }
   | { type: "event"; ev: BridgeEvent; now: number }
@@ -1494,19 +1918,29 @@ export type Action =
   | { type: "elsewhere"; bot: string; sessions: Away[] }
   | { type: "routines"; bot: string; routines: Routine[] }
   | { type: "automations"; automations: Automation[] }
-  | { type: "rooms.loaded"; rooms: OpMap["rooms.list"]["result"]["rooms"]; seatable?: string[] }
+  | { type: "automations.proof"; proof: CronProofRead }
+  | { type: "rooms.loaded"; rooms: OpMap["rooms.list"]["result"]["rooms"]; seatable?: string[]; canEditMembers?: boolean }
+  | { type: "cloud.loading"; loading: boolean }
+  | { type: "cloud.loaded"; cloud: CloudMachinesResult }
   | { type: "platforms"; platforms: PlatformsRead }
-  | { type: "ui.automations"; job?: string | null; bot?: string | null }
+  | {
+      type: "ui.automations";
+      job?: string | null;
+      bot?: string | null;
+      openProof?: boolean;
+      proofApprox?: boolean;
+      approxTs?: number | null;
+    }
   | { type: "ui.plugins"; bot?: string | null }
   | { type: "ui.apps"; bot?: string | null }
   | { type: "ui.tasks" }
   | { type: "ui.threads" }
-  | { type: "ui.rooms"; roomId?: string | null; create?: boolean }
+  | { type: "ui.rooms"; roomId?: string | null; create?: boolean; fromKanban?: boolean }
   | { type: "ui.lang"; lang: Lang }
   | { type: "models"; bot: string; options: ModelOptions }
-  | { type: "model.set"; bot: string; current: ModelCurrent & { reasoning_levels?: string[] } }
+  | { type: "model.set"; bot: string; current: ModelRoute }
   /** A thread's own model changed (`chat.set_model` with its `session`): that thread's chat only. */
-  | { type: "thread.model"; bot: string; thread: string; current: ModelCurrent & { reasoning_levels?: string[] } }
+  | { type: "thread.model"; bot: string; thread: string; current: ModelRoute }
   | { type: "ui.panel"; open?: boolean }
   | { type: "ui.panelTab"; tab: PanelTabId }
   | { type: "ui.run"; run: string | null }
@@ -1518,6 +1952,7 @@ export type Action =
   | { type: "ui.closeSettings" }
   | { type: "system.note"; bot: string; text: string; now: number }
   | { type: "ui.pin"; bot: string; on: boolean }
+  | { type: "ui.threadMode"; bot: string; on: boolean }
   | { type: "ui.roster"; roster: string[] }
   /** A sidebar row moved (drag or ⌥↑/⌥↓): the pin list and roster in their new order. */
   | { type: "ui.order"; pinned: string[]; roster: string[] }
@@ -1532,6 +1967,10 @@ export type Action =
   | { type: "turn.reasonMoved"; bot: string; error: string }
   /** A bot's threads as `thread.list` read them (rows the app already holds keep their live title and time). */
   | { type: "threads"; bot: string; threads: ThreadRow[] }
+  /** The rows saved from the last listing, for the bots not read yet in this run (boot, before any thread.list). */
+  | { type: "threads.cached"; threads: Record<string, ThreadRow[]> }
+  /** A bot's thread.list failed after its retries (true), or was read again (false). */
+  | { type: "threads.failed"; bot: string; failed: boolean }
   /** One thread joined (made here, or the bot opened one) or changed (named, active). */
   | { type: "thread.upsert"; bot: string; row: ThreadRow }
   /** A thread was archived: its row, its chat and the asks in it go. */
@@ -1641,6 +2080,29 @@ function reasked(c: Chat, kind: "approval" | "clarify", requestId: string): Chat
 const sameProgressText = (a: string, b: string) => a.trim().replace(/\s+/g, " ") === b.trim().replace(/\s+/g, " ");
 
 function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
+  if (ev.event === "model.outcome") {
+    const chat = state.chats[ev.session ? threadKey(ev.bot, ev.session) : ev.bot];
+    const pick = chat?.modelDecision;
+    if (!chat || pick?.status !== "deferred" || !ev.request_id || pick.request_id !== ev.request_id ||
+        pick.target_model !== ev.target_model || pick.target_provider !== ev.target_provider) return state;
+    const model = ev.model || chat.model;
+    const provider = ev.provider || chat.provider;
+    const sameRoute = model === chat.model && provider === chat.provider;
+    const previousLevels = ev.session ? chat.reasoningLevels : state.models[ev.bot]?.reasoning_levels;
+    const current: ModelRoute = {
+      model,
+      provider,
+      reasoning: ev.reasoning ?? chat.reasoning,
+      reasoning_wire: ev.reasoning_wire ?? (sameRoute ? chat.reasoningWire : ""),
+      // A refusal can omit committed fields. Its fallback levels cannot describe the last readback.
+      reasoning_levels: ev.model && ev.provider ? ev.reasoning_levels : previousLevels,
+      decision: ev.status === "applied" ? undefined : { ...pick, status: ev.status, message: ev.message },
+      decidedAt: now,
+    };
+    return reduceAction(state, ev.session
+      ? { type: "thread.model", bot: ev.bot, thread: ev.session, current }
+      : { type: "model.set", bot: ev.bot, current });
+  }
   if (ev.session && ev.event !== "folder.closed") {
     if (ev.event === "bot.status") return state; // a folder chat's turn never moves the bot's own status
     return reduceEvent(state, { ...ev, bot: folderKey(ev.bot, ev.session), session: undefined }, now);
@@ -1659,27 +2121,28 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const early = c.early && now - c.early.at <= EARLY_STATUS_MS ? c.early.text : "";
         // its turn started: the bot has the person's last sent message, or the oldest one Hermes kept waiting
         const got = startWaiting(c, now) ?? markRead(c, lastSent(c)?.id, now);
-        return { ...newTurn(endTurn(got, now, "done"), bot, now, early)[0], early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        // a suggestion is for the turn it came from, never one running (rule 96)
+        return {
+          ...newTurn(endTurn(got, now, "done"), bot, now, early)[0],
+          bgWaiting: 0,
+          bgAt: now,
+          early: null,
+          pendingTurn: null,
+          steeredUnread: undefined,
+          steerAck: null,
+          suggestion: undefined,
+        };
       });
     case "status": {
       // the agent's own retry of this turn: the line says which try, in the person's language
       const text = ev.retry ? tr("live.retrying", { n: ev.retry.attempt, max: ev.retry.max }) : ev.text;
       return touchChat(state, bot, (c) => {
-        const shown = c.turn ? patchTurn(c, (t) => ({ ...t, status: text })) : { ...c, early: { text, at: now } };
+        const shown = c.turn ? patchTurn(c, (t) => ({ ...t, status: text, waitingFor: undefined, toolStatus: false })) : { ...c, early: { text, at: now } };
         // Hermes switched to a backup model: a lasting row where it happened (each switch down the chain adds its
         // own), besides the passing status line
         return ev.fallback ? withItems(shown, [...shown.items, fallbackNotice(ev.text, now, shown.items.length)]) : shown;
       });
     }
-    case "thinking":
-      return touchChat(state, bot, (c) => {
-        if (!c.turn) return c;
-        const text = typeof ev.text === "string" ? ev.text : "";
-        const had = c.turn.thinking ?? "";
-        const kept = text && had.length < THINKING_MAX ? (had + text).slice(0, THINKING_MAX) : had;
-        if (c.turn.status && kept === had) return c;
-        return patchTurn(c, (t) => ({ ...t, ...(t.status ? {} : { status: THINKING }), ...(kept ? { thinking: kept } : {}) }));
-      });
     case "tool.diff": {
       const files = Array.isArray(ev.files) ? ev.files.filter((f) => f && typeof f.path === "string" && Array.isArray(f.lines)) : [];
       if (!files.length) return state;
@@ -1692,11 +2155,53 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "plan":
       return touchChat(state, bot, (c) => patchTurn(c, (t) => ({ ...t, plan: parsePlan(ev.items) })));
     case "rewound":
-      return touchChat(state, bot, (c) => rewind(c));
+      return touchChat(state, bot, (chat) => {
+        const c = { ...chat, unobservedEnd: undefined };
+        if (typeof ev.turns === "number" && ev.turns > 0) {
+          const heldItems = c.items.filter((i) => i.kind === "user" && i.held);
+          let baseItems = c.items.filter((i) => !(i.kind === "user" && i.held));
+          let undoId: string | null = null;
+          for (let i = baseItems.length - 1; i >= 0; i--) {
+            const it = baseItems[i];
+            if (it.kind === "user" && !it.error && /^\/undo(?:\s|$)/i.test(it.text.trim())) {
+              undoId = it.id;
+              baseItems = [...baseItems.slice(0, i), ...baseItems.slice(i + 1)];
+              break;
+            }
+          }
+          let next: Chat = {
+            ...withItems(c, baseItems),
+            ...(undoId && c.pendingTurn === undoId ? { pendingTurn: null } : {}),
+          };
+          for (let n = 0; n < ev.turns; n++) next = rewind(next, true);
+          const trailing: ChatItem[] = [];
+          if (ev.text?.trim()) {
+            trailing.push({ kind: "system", id: `rewound-${now}-${next.items.length}`, ts: now / 1000, text: ev.text.trim() });
+          }
+          if (heldItems.length) trailing.push(...heldItems);
+          return trailing.length ? withItems(next, [...next.items, ...trailing]) : next;
+        }
+        return rewind(c);
+      });
     case "tool.start":
       return touchChat(state, bot, (c0) => {
         // the note written before this call is the bot's first word on a steer it read
         const c = c0.steerAck && c0.turn ? ackSteer(c0, c0.turn.streaming.slice(Math.max(c0.steerAck.from, c0.turn.cut ?? 0))) : c0;
+        // Older bridges can send unmasked command previews. Mask before the label reaches the live status.
+        const terminal = ev.name === "terminal";
+        const label = typeof ev.label === "string" ? ev.label.trim() : "";
+        const step: Step = {
+          id: ev.tool_id,
+          ...(ev.work_key ? { workKey: ev.work_key } : {}),
+          ...(ev.command_at && ev.command_at > 0 ? { commandAt: ev.command_at } : {}),
+          name: ev.name,
+          detail: terminal ? terminalPreview(typeof ev.detail === "string" ? ev.detail : "", 160) : ev.detail,
+          startedAt: now,
+          ...(ev.dag?.length ? { dag: ev.dag } : {}),
+          ...(ev.action ? { action: ev.action } : {}),
+          ...(label ? { label: terminal ? terminalPreview(label, 60) : label } : {}),
+        };
+        if (!c.turn && !c.loaded && !bot.startsWith("agent:")) return { ...c, earlySteps: [...(c.earlySteps ?? []), step].slice(-500) };
         // an ask is a tool call too, and the words just before it are what the person has to read to answer:
         // keep them before the cut takes them (they show right above the card, see clarify.request)
         const ask = ev.name === "clarify";
@@ -1719,21 +2224,12 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const context = ask && !preface && c.turn?.lastProgress;
         const base = context ? withItems(c, c.items.map((i) => i.kind === "progress" && i.id === context ? { ...i, clarifyContext: true } : i)) : c;
         const stepped = patchTurn(base, (t) => {
-          const steps: Step[] = [
-            ...t.steps,
-            {
-              id: ev.tool_id,
-              name: ev.name,
-              detail: ev.detail,
-              startedAt: now,
-              ...(ev.dag?.length ? { dag: ev.dag } : {}),
-              ...(ev.action ? { action: ev.action } : {}),
-              ...(typeof ev.label === "string" && ev.label.trim() ? { label: ev.label.trim() } : {}),
-            },
-          ];
+          const steps = [...t.steps, step];
           return {
             ...t,
             status: stepStatus(steps),
+            waitingFor: undefined,
+            toolStatus: true,
             ...(ask ? { askNote: preface || undefined } : {}),
             lastProgress: undefined,
             // what was written before this call was commentary on it, not the answer
@@ -1747,18 +2243,24 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       // a tool step ended: Hermes hands what was steered in to the model with its result
       return touchChat(state, bot, (c0) => {
         const c = c0.steeredUnread ? consumeSteers({ ...c0, steeredUnread: undefined }, c0.steeredUnread) : c0;
+        if (!c.turn && c.earlySteps?.some((s) => s.id === ev.tool_id)) {
+          return { ...c, earlySteps: c.earlySteps.map((s) => s.id === ev.tool_id ? finishedStep(s, ev, now) : s) };
+        }
         // a teammate card's call that ended in error (rule 59)
         const id = `botask-${ev.tool_id}`;
         const marked = (x: Chat) =>
           ev.ok || !x.items.some((i) => i.id === id) ? x : withItems(x, x.items.map((i) => (i.kind === "botAsk" && i.id === id ? { ...i, failed: true } : i)));
-        if (!c.turn?.steps.some((s) => s.id === ev.tool_id)) return marked(lateStepEnd(c, ev, now));
+        if (!c.turn?.steps.some((s) => s.id === ev.tool_id)) {
+          // A step already in flight at attach time has no live start here. Do not invent a step or its timing.
+          const next = c.turn?.resumed?.label && c.turn.status === c.turn.resumed.label
+            ? patchTurn(c, (t) => ({ ...t, status: tr("live.continuing") })) : c;
+          return marked(lateStepEnd(next, ev, now));
+        }
         const err = stepError(ev);
         const next = marked(
           patchTurn(c, (t) => ({
             ...t,
-            // Hermes' own duration of the step (`ms`, from its duration_s) before when its end arrived: a parallel batch's
-            // ends arrive together, and each would get the batch's longest time
-            steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: stepEnd(s, ev.ms, now), ok: ev.ok, ...err } : s)),
+            steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...finishedStep(s, ev, now), ...err } : s)),
           })),
         );
         return err.error ? keptErrors(next) : next;
@@ -1819,19 +2321,36 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     }
     case "subagent": {
       const c = state.chats[bot];
-      const next = c && withSubagent(c, ev, now);
+      const event = ev.tool === "terminal" && typeof ev.step === "string" ? { ...ev, step: terminalPreview(ev.step, 120) } : ev;
+      const next = c && withSubagent(c, event, now);
       return next && next !== c ? { ...state, chats: { ...state.chats, [bot]: next } } : state;
     }
     case "skill":
       return touchChat(state, bot, (c) =>
         patchTurn(c, (t) => (t.skills.includes(ev.name) ? t : { ...t, skills: [...t.skills, ev.name] })),
       );
-    case "delta":
-      return touchChat(state, bot, (c) =>
-        ev.segment_id && c.items.some((i) => i.kind === "progress" && i.id === ev.segment_id)
-          ? c // replay of a segment already sealed by Hermes
-          : patchTurn(c, (t) => ({ ...t, streaming: t.streaming + ev.text })),
-      );
+    case "thinking":
+    case "delta": {
+      // Record the heartbeat in the same snapshot as the chunk. An ignored replay stays quiet.
+      const next = touchChat(state, bot, (c) => {
+        if (!c.turn) return c;
+        const streamed = ev.event === "delta" ? streamDelta(c, ev.text, ev.segment_id) : thinking(c, ev.text);
+        if (ev.event === "delta" && streamed === c) return c;
+        const updated = { ...streamed, lastEventAt: now, stepsUnknown: undefined };
+        // An unchanged thinking label is just a clock tick. A new label or thinking text is visible.
+        if (ev.event === "delta" || streamed === c) {
+          const revision = timelineRevisions.get(c);
+          if (revision) timelineRevisions.set(updated, revision);
+        }
+        // Neither stream changes an ask, its owning turn's lifetime or its subagents.
+        const waiting = asksByItems.get(c.items);
+        if (waiting && updated.items !== c.items) asksByItems.set(updated.items, waiting);
+        return updated;
+      });
+      const asks = asksByChats.get(state.chats);
+      if (asks) asksByChats.set(next.chats, asks);
+      return next;
+    }
     case "progress":
       return touchChat(state, bot, (c) => {
         const t = c.turn;
@@ -1862,6 +2381,38 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         ...c,
         btw: { taskId: ev.task_id, question: ev.question, text: ev.text, error: ev.error, ts: now },
       }));
+    case "chat.reset": {
+      const cleared = touchChat(state, bot, (c) => {
+        const remainingQueue = (c.queue ?? []).filter((qid) =>
+          c.items.some((i) => i.kind === "user" && i.id === qid && i.held),
+        );
+        const keptHeld = c.items.filter((i) => i.kind === "user" && i.held && remainingQueue.includes(i.id));
+        return {
+          ...withItems(c, [
+            { kind: "system", id: `reset-${ev.target_session_id || now}`, ts: now / 1000, text: tr("ctx.resetDone") },
+            ...keptHeld,
+          ]),
+          turn: null,
+          lastTurn: null,
+          unobservedEnd: undefined,
+          early: null,
+          pendingTurn: null,
+          lost: [],
+          queue: remainingQueue,
+          steering: null,
+          steeredUnread: undefined,
+          steerAck: null,
+          suggestion: undefined,
+          btw: undefined,
+          modelDecision: undefined,
+          modelRestore: undefined,
+          lastDone: undefined,
+          resetSeq: (c.resetSeq ?? 0) + 1,
+        };
+      });
+      if (!cleared.unread[bot]) return cleared;
+      return { ...cleared, unread: { ...cleared.unread, [bot]: 0 } };
+    }
     case "message": {
       let added = false;
       const next = touchChat(state, bot, (c) => {
@@ -1877,7 +2428,9 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // a steer read before this answer, with no note since: the answer is the bot's first word on it
         const acked = read.steerAck ? ackSteer(read, text) : read;
         const withoutPreview = preview ? withItems(acked, acked.items.filter((i) => i !== preview)) : acked;
-        const cleared = patchTurn({ ...withoutPreview, steeredUnread: undefined, steerAck: null }, (t) => ({ ...t, streaming: "", cut: undefined, lastProgress: undefined }));
+        const cleared = patchTurn({ ...withoutPreview, steeredUnread: undefined, steerAck: null }, (t) => ({
+          ...t, streaming: "", cut: undefined, lastProgress: undefined, answerId: ev.id,
+        }));
         const msg: MessageItem = { kind: "assistant", id: ev.id, ts: now / 1000, text, ...(!hasFinal ? { previewOnly: true } : {}), ...(ev.watch ? { watch: ev.watch } : {}) };
         const exists = cleared.items.some((i) => i.kind === "assistant" && i.id === ev.id);
         added = !exists;
@@ -1894,16 +2447,18 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const c = reasked(c0, "approval", ev.request_id);
         // chat.open replays asks that are still waiting; the card is already there.
         if (c.items.some((i) => i.kind === "approval" && i.request_id === ev.request_id)) return c;
-        const base = patchTurn(c, (t) => ({ ...t, status: tr("live.waitApproval") }));
+        const base = patchTurn(c, (t) => ({ ...t, ...waitingStatus("approval") }));
         const item: ApprovalItem = {
           kind: "approval",
+          ...(ev.receipt_key ? { receiptKey: ev.receipt_key } : {}),
+          ...(c.turn ? { turnId: c.turn.id } : {}),
           id: `approval-${ev.request_id}`,
           ts: now / 1000,
           request_id: ev.request_id,
           title: ev.title,
           command: ev.command,
           choices: ev.choices,
-          ...(ev.cwd ? { cwd: ev.cwd } : {}),
+          ...(typeof ev.cwd === "string" && ev.cwd.trim() ? { cwd: maskSecrets(ev.cwd) } : {}),
           ...(typeof ev.plan === "string" && ev.plan.trim() ? { plan: ev.plan } : {}),
           ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
           ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
@@ -1920,7 +2475,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // A question asked again after an outage keeps the context it had (its old row went with its old card).
         const before = c === c0 ? undefined : c0.items.find((i) => i.kind === "assistant" && i.id === `clarify-note-${ev.request_id}`);
         const note = c.turn?.askNote || (before?.kind === "assistant" ? before.text : "");
-        const asked = patchTurn(c, (t) => ({ ...t, status: tr("live.waitAnswer") }));
+        const asked = patchTurn(c, (t) => ({ ...t, ...waitingStatus("clarify") }));
         const qs = (ev.questions ?? []).filter((q) => q && typeof q.question === "string" && q.question.trim());
         const item: ClarifyItem = {
           kind: "clarify",
@@ -1942,34 +2497,52 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       });
     case "prompt.expired":
       return touchChat(state, bot, (c) =>
-        withItems(
+        doneWaiting(withItems(
           c,
           c.items.map((i) => {
             if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved) return { ...i, expired: ev.reason };
             if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined) return { ...i, expired: ev.reason };
             return i;
           }),
-        ),
+        )),
       );
     case "turn.end":
       return touchChat(state, bot, (c) => {
-        let base = c;
+        let base = c.turn ? c : { ...c, unobservedEnd: {
+          at: now, answerId: ev.outcome === "done" && !ev.quiet ? ev.answer_id : undefined,
+        }, earlySteps: undefined };
+        const bgWaiting = Math.max(0, ev.bg_waiting ?? 0);
         // rule 59: a turn a background completion opened ended on Hermes' silence token (`quiet`): what it streamed was
         // that token, so nothing is kept, and its line says already reported
         if (ev.quiet && ev.outcome === "done" && c.turn) {
           const turn = c.turn;
           const worked = turnHasActivity(turn) || c.items.some((i) => i.kind === "assistant" && i.ts * 1000 >= turn.startedAt);
           const hushed = quietWake(patchTurn(c, (t) => ({ ...t, streaming: "", cut: undefined })), turn.id, worked);
-          return { ...endTurn(hushed, now, "done"), lastTurn: worked ? hushed.turn : c.lastTurn, early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+          const ended = endTurn(hushed, now, "done", undefined, bgWaiting === 0);
+          return {
+            ...ended,
+            ...(bgWaiting > 0 ? { lastDone: undefined } : {}),
+            bgWaiting,
+            bgAt: now,
+            lastTurn: worked ? hushed.turn : c.lastTurn,
+            early: null,
+            pendingTurn: null,
+            steeredUnread: undefined,
+            steerAck: null,
+          };
         }
         // A done turn that streamed text but never sent the final message: keep what was said.
         // Only what came after the latest tool call: the text before it was commentary on that call, not the answer.
         const said = c.turn ? hideSplitBlocks(c.turn.streaming.slice(c.turn.cut ?? 0).trim()) : "";
         if (ev.outcome === "done" && c.turn && said) {
-          const text = said;
+          const id = ev.answer_id || `${c.turn.id}-a`;
           const slot = answerSlot(c);
-          base = withItems(c, [...c.items.slice(0, slot), { kind: "assistant", id: `${c.turn.id}-a`, ts: now / 1000, text }, ...c.items.slice(slot)]);
-          base = patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined }));
+          if (!c.items.some((i) => i.kind === "assistant" && i.id === id))
+            base = withItems(c, [...c.items.slice(0, slot), { kind: "assistant", id, ts: now / 1000, text: said }, ...c.items.slice(slot)]);
+          base = patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined, answerId: id }));
+        } else if (ev.outcome === "done" && ev.answer_id && c.turn && !c.turn.answerId) {
+          // The gateway may have delivered all of the answer while the window was closed.
+          base = patchTurn(base, (t) => ({ ...t, answerId: ev.answer_id }));
         }
         // a steer read with no note before the end: what the turn said last is the bot's word on it
         if (ev.outcome === "done" && c.turn && c.steerAck) base = ackSteer(base, c.turn.streaming.slice(Math.max(c.steerAck.from, c.turn.cut ?? 0)));
@@ -1980,17 +2553,53 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // the turn ended with a steer still unanswered: there is no answer left for it to join, so it reads as held
         // until the reply, or the steer's deadline, says what became of it
         if (c.steering) base = withItems(base, base.items.map((i) => (i.kind === "user" && i.id === c.steering && i.autoSteer ? (({ autoSteer: _a, ...m }) => m)(i) : i)));
-        return { ...endTurn(base, now, ev.outcome, ev.error), early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        // rule 96: the next prompt a turn that ended complete offers; any other end offers none
+        const suggestion = ev.outcome === "done" && !ev.quiet ? ev.suggestion?.text || undefined : undefined;
+        const ended = endTurn(base, now, ev.outcome, ev.error, bgWaiting === 0);
+        return {
+          ...ended,
+          ...(bgWaiting > 0 ? { lastDone: undefined } : {}),
+          bgWaiting,
+          bgAt: now,
+          early: null,
+          pendingTurn: null,
+          steeredUnread: undefined,
+          steerAck: null,
+          suggestion,
+        };
       });
-    case "bot.status":
-      return {
-        ...state,
-        bots: state.bots.map((b) => (b.name === bot ? { ...b, status: ev.status, running: ev.running } : b)),
-      };
+    case "chat.bg":
+      return touchChat(state, bot, (c) => {
+        const bgWaiting = Math.max(0, ev.bg_waiting ?? 0);
+        return { ...c, bgWaiting, bgAt: now, ...(bgWaiting > 0 ? { lastDone: undefined } : {}) };
+      });
+    case "bot.status": {
+      const bots = state.bots.map((b) => (b.name === bot ? { ...b, status: ev.status, running: ev.running } : b));
+      if (ev.status !== "offline") return { ...state, bots };
+      let chats = state.chats;
+      const prefix = `fold:${bot}:`;
+      for (const [k, c] of Object.entries(state.chats)) {
+        if ((k === bot || k.startsWith(prefix)) && (c.bgWaiting ?? 0) > 0) {
+          if (chats === state.chats) chats = { ...state.chats };
+          chats[k] = { ...c, bgWaiting: 0, bgAt: now };
+        }
+      }
+      const rows = state.threads[bot];
+      const nextThreads =
+        rows?.some((r) => (r.bg_waiting ?? 0) > 0)
+          ? { ...state.threads, [bot]: rows.map((r) => ((r.bg_waiting ?? 0) > 0 ? { ...r, bg_waiting: 0 } : r)) }
+          : state.threads;
+      return { ...state, bots, chats, threads: nextThreads };
+    }
     case "bot.restarted": {
-      if (!ev.ok || !(bot in state.models)) return state;
+      if (!ev.ok) return state;
       const { [bot]: _drop, ...models } = state.models;
-      return { ...state, models };
+      let next = bot in state.models ? { ...state, models } : state;
+      for (const [key, chat] of Object.entries(state.chats)) {
+        if (chat.modelDecision && (key === bot || key.startsWith(`fold:${bot}:`)))
+          next = touchChat(next, key, (c) => ({ ...c, modelDecision: undefined }));
+      }
+      return next;
     }
     case "elsewhere.update":
     case "bots.update":
@@ -2020,11 +2629,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       return touchChat(state, bot, (c) => withItems(c, [...c.items, item]));
     }
     case "rooms.changed":
-      return {
-        ...state,
-        roomsChangedSeq: state.roomsChangedSeq + 1,
-        roomsChangedIds: Array.isArray(ev.room_ids) ? ev.room_ids : [],
-      };
+      // The room page consumes each push through onBridgeEvent. A broad change reloads the list below.
+      return state;
     case "plugin.added": {
       const id = `plugin-added-${ev.name}-${ev.ts}`;
       if (state.chats[bot]?.items.some((i) => i.id === id)) return state;
@@ -2087,9 +2693,9 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
   }
 }
 
-/** Bridge events that say a running turn is alive (stall detection): anything the turn itself does or asks. */
+/** Bridge events that reset the stall clock here. Text and thinking chunks do it in their own update. */
 const LIVE_EVENTS = new Set<string>([
-  "turn.start", "status", "thinking", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill", "delta",
+  "turn.start", "status", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill",
   "progress", "message", "approval.request", "clarify.request", "prompt.expired", "plan", "command.output", "steer.leftover",
 ]);
 
@@ -2110,10 +2716,8 @@ export function reduce(state: AppState, a: Action): AppState {
   let at = 0;
   if (a.type === "event" && LIVE_EVENTS.has(a.ev.event)) {
     const k = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
-    // only news counts: an event the chat ignored (a replayed delta of a sealed segment) says nothing new. Thinking is
-    // a live heartbeat (Hermes sends a bare one per thinking/reasoning delta) and always counts, text or not
-    const said = a.ev.event === "thinking";
-    if (said || next.chats[k] !== state.chats[k]) [key, at] = [k, a.now];
+    // An event the chat ignored says nothing new.
+    if (next.chats[k] !== state.chats[k]) [key, at] = [k, a.now];
   } else if (a.type === "approval.resolved" || a.type === "clarify.resolved") [key, at] = [a.bot, Date.now()];
   const c = key ? next.chats[key] : undefined;
   const heard = key && c?.turn ? { ...next, chats: { ...next.chats, [key]: { ...c, lastEventAt: at, stepsUnknown: undefined } } } : next;
@@ -2136,7 +2740,7 @@ function reduceAction(state: AppState, a: Action): AppState {
       const chats: AppState["chats"] = {};
       // agent:<id> chats run in the desktop shell, not through Hermes: a bridge outage does not touch them
       for (const [b, c] of Object.entries(state.chats)) {
-        const observed = b.startsWith("agent:") ? c : settleSteers(c, { unknown: true });
+        const observed = b.startsWith("agent:") ? c : settleSteers(c.modelDecision ? { ...c, modelDecision: undefined } : c, { unknown: true });
         const ended =
           observed.turn && !b.startsWith("agent:") ? endTurn(patchTurn(observed, (x) => ({ ...x, connLost: true })), t, "interrupted", tr("live.lost"), false) : observed;
         // what Hermes runs is not known until the chat is read again: the steer queue waits for that. A bot's thread
@@ -2144,7 +2748,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         const { bot: owner, session } = chatTarget(b, botNames(state));
         const thread = !!session && !!state.threads[owner]?.some((r) => r.thread === session);
         const her = !!session && state.herSession[owner] === session;
-        chats[b] = isSessionChat(b) && !thread && !her ? ended : { ...ended, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        chats[b] = isSessionChat(b) && !thread && !her ? { ...ended, bgWaiting: 0 } : { ...ended, bgWaiting: 0, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       }
       return { ...state, conn: a.status, chats };
     }
@@ -2171,14 +2775,33 @@ function reduceAction(state: AppState, a: Action): AppState {
       };
     case "threads": {
       const had = new Map((state.threads[a.bot] ?? []).map((r) => [r.thread, r]));
+      let chats = state.chats;
       const rows = a.threads.map((r) => {
         const old = had.get(r.thread);
+        const key = threadKey(a.bot, r.thread);
+        const c = chats[key];
+        if (c && !c.turn) {
+          const nextBg = Math.max(0, r.bg_waiting ?? 0);
+          if ((c.bgWaiting ?? 0) !== nextBg) {
+            if (chats === state.chats) chats = { ...state.chats };
+            chats[key] = { ...c, bgWaiting: nextBg, ...(nextBg > 0 ? { lastDone: undefined } : {}) };
+          }
+        }
         // a re-list keeps what the app already learned: the name, the last activity, and the folder thread.open gave
         return old
           ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined, split: r.split || old.split }
           : r;
       });
-      return { ...state, threads: { ...state.threads, [a.bot]: rows } };
+      return { ...state, chats, threads: { ...state.threads, [a.bot]: rows } };
+    }
+    case "threads.cached": {
+      const add = Object.entries(a.threads).filter(([b]) => !state.threads[b]);
+      return add.length ? { ...state, threads: { ...state.threads, ...Object.fromEntries(add) } } : state;
+    }
+    case "threads.failed": {
+      if (!!state.threadsFailed[a.bot] === a.failed) return state;
+      const { [a.bot]: _was, ...rest } = state.threadsFailed;
+      return { ...state, threadsFailed: a.failed ? { ...rest, [a.bot]: true } : rest };
     }
     case "thread.upsert": {
       const list = state.threads[a.bot] ?? [];
@@ -2228,13 +2851,15 @@ function reduceAction(state: AppState, a: Action): AppState {
         ? { ...state, unread: { ...state.unread, [a.bot]: (state.unread[a.bot] ?? 0) + a.count } }
         : state;
     case "chat.opened":
-      return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since), openError: null }));
+      return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)), openError: null }));
+    case "chat.resumedAnswer":
+      return state.chats[a.bot] ? touchChat(state, a.bot, (c) => resumedAnswer(c, a.turn, a.messages)) : state;
     case "local.user":
       return touchChat(state, a.bot, (c0) => {
         // the running turn's answer stays above this message (answerSlot) when it is held (it goes out after the
         // turn, so the answer never covers it) or typed once the answer already shows; one steered in joins the
         // turn, so the answer and the live dots come under it, as in a messenger
-        const c = c0.turn && !c0.turn.before && !a.steer && (a.held || answerSoFar(c0.turn)) ? patchTurn(c0, (t) => ({ ...t, before: a.id })) : c0;
+        const c = c0.turn && !c0.turn.before && !a.steer && (a.held || a.queued || answerSoFar(c0.turn)) ? patchTurn(c0, (t) => ({ ...t, before: a.id })) : c0;
         const next = withItems(c, [
           ...c.items,
           {
@@ -2255,12 +2880,14 @@ function reduceAction(state: AppState, a: Action): AppState {
       });
     case "reply.set":
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
+    case "suggestion.drop":
+      return state.chats[a.bot]?.suggestion === undefined ? state : touchChat(state, a.bot, (c) => ({ ...c, suggestion: undefined }));
     case "chat.lost":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => ({ ...c, lost: a.lost })) : state;
     case "send.ok": {
       // the input id the bridge sent it with: a split task card that quotes this message names it by that id
-      const stamped = a.inputId && state.chats[a.bot]
-        ? touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, inputId: a.inputId } : i))))
+      const stamped = (a.inputId || a.admissionKey) && state.chats[a.bot]
+        ? touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, inputId: a.inputId, admissionKey: a.admissionKey } : i))))
         : state;
       // behind a turn Hermes lost: it waits in Hermes' queue (not read) until that turn is discarded
       if (a.paused && stamped.chats[a.bot])
@@ -2342,6 +2969,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, routines: { ...state.routines, [a.bot]: a.routines } };
     case "automations":
       return { ...state, automations: a.automations };
+    case "automations.proof":
+      return { ...state, automationsProof: a.proof };
     case "rooms.loaded": {
       const active = a.rooms.filter((r) => !r.disbanded);
       const keepRoom =
@@ -2352,20 +2981,35 @@ function reduceAction(state: AppState, a: Action): AppState {
         ...state,
         rooms: active,
         roomsSeatable: Array.isArray(a.seatable) ? a.seatable : state.roomsSeatable,
+        roomsCanEditMembers: typeof a.canEditMembers === "boolean" ? a.canEditMembers : state.roomsCanEditMembers,
         roomsLoaded: true,
         ui: {
           ...state.ui,
           roomId: keepRoom,
+          roomFromKanban: state.ui.roomFromKanban && keepRoom === state.ui.roomId,
           roomsCreating: active.length === 0 && state.ui.view === "rooms" ? true : state.ui.roomsCreating,
         },
       };
     }
+    case "cloud.loading":
+      return { ...state, cloudLoading: a.loading };
+    case "cloud.loaded":
+      return { ...state, cloud: a.cloud, cloudLoading: false };
     case "platforms":
       return { ...state, platforms: a.platforms };
     case "ui.automations":
       return {
         ...state,
-        ui: { ...state.ui, view: "automations", back: backOf(state.ui), automationsBot: a.bot ?? null, ...(a.job !== undefined ? { automation: a.job } : {}) },
+        ui: {
+          ...state.ui,
+          view: "automations",
+          back: backOf(state.ui),
+          automationsBot: a.bot ?? null,
+          automationsProofOpen: a.openProof ?? false,
+          automationsProofApprox: a.proofApprox ?? false,
+          automationsProofTs: a.approxTs ?? null,
+          ...(a.job !== undefined ? { automation: a.job } : {}),
+        },
       };
     case "ui.plugins":
       return { ...state, ui: { ...state.ui, view: "plugins", back: backOf(state.ui), ...(a.bot ? { pluginsBot: a.bot } : {}) } };
@@ -2390,12 +3034,19 @@ function reduceAction(state: AppState, a: Action): AppState {
           view: "rooms",
           back: backOf(state.ui),
           roomId: nextRoom,
+          roomFromKanban: !!a.fromKanban && !!nextRoom && !creating,
           roomsCreating: creating,
         },
       };
     }
-    case "ui.lang":
-      return { ...state, ui: { ...state.ui, lang: a.lang } };
+    case "ui.lang": {
+      const chats = { ...state.chats };
+      for (const [key, chat] of Object.entries(chats)) {
+        const waiting = chat.turn?.waitingFor;
+        if (waiting) chats[key] = patchTurn(chat, (t) => ({ ...t, ...waitingStatus(waiting, a.lang) }));
+      }
+      return { ...state, chats, ui: { ...state.ui, lang: a.lang } };
+    }
     case "models":
       if (state.models[a.bot] && JSON.stringify(state.models[a.bot]) === JSON.stringify(a.options)) return state;
       return { ...state, models: { ...state.models, [a.bot]: a.options } };
@@ -2406,6 +3057,9 @@ function reduceAction(state: AppState, a: Action): AppState {
         provider: a.current.provider,
         reasoning: a.current.reasoning,
         reasoningWire: a.current.reasoning_wire ?? "",
+        modelRestore: a.current.restore,
+        modelDecision: a.current.decision,
+        modelDecidedAt: a.current.decidedAt,
       }));
       return {
         ...next,
@@ -2434,6 +3088,9 @@ function reduceAction(state: AppState, a: Action): AppState {
         reasoning: a.current.reasoning,
         reasoningWire: a.current.reasoning_wire ?? "",
         reasoningLevels: routeLevels(c, a.current),
+        modelRestore: a.current.restore,
+        modelDecision: a.current.decision,
+        modelDecidedAt: a.current.decidedAt,
       }));
     case "ui.panel": {
       const open = a.open ?? !state.ui.panelOpen;
@@ -2481,6 +3138,10 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "ui.pin": {
       const rest = state.ui.pinned.filter((b) => b !== a.bot);
       return { ...state, ui: { ...state.ui, pinned: a.on ? [...rest, a.bot] : rest } };
+    }
+    case "ui.threadMode": {
+      const rest = state.ui.threadModeOff.filter((b) => b !== a.bot);
+      return { ...state, ui: { ...state.ui, threadModeOff: a.on ? rest : [...rest, a.bot] } };
     }
     case "ui.roster":
       return { ...state, ui: { ...state.ui, roster: a.roster } };
@@ -2599,13 +3260,14 @@ function lastSent(c: Chat): MessageItem | undefined {
 function startWaiting(c: Chat, now: number): Chat | undefined {
   const first = c.items.find((i) => i.kind === "user" && i.waiting);
   if (!first) return undefined;
-  return withItems(c, c.items.map((i) => (i === first && i.kind === "user" ? (({ waiting: _w, ...m }) => ({ ...m, readAt: now }))(i) : i)));
+  const items = c.items.map((i) => (i === first && i.kind === "user" ? (({ waiting: _w, ...m }) => ({ ...m, readAt: now }))(i) : i));
+  return { ...c, items };
 }
 
 /** Row `id` reached the bot at `now`: it reads "Read" (an earlier mark keeps its time). */
 function markRead(c: Chat, id: string | undefined, now: number): Chat {
   if (!id || !c.items.some((i) => i.kind === "user" && i.id === id && i.readAt === undefined && !i.held && !i.error)) return c;
-  return withItems(c, c.items.map((i) => (i.kind === "user" && i.id === id ? { ...i, readAt: now } : i)));
+  return { ...c, items: c.items.map((i) => (i.kind === "user" && i.id === id ? { ...i, readAt: now } : i)) };
 }
 
 /** How long a steer's reply line may be: one glance under the bubble. */
@@ -2705,7 +3367,12 @@ export interface SavedHeldItem {
   reply_to?: string;
   reply?: { source: string; label: string };
   skills?: string[];
+  /** The files it was held with: their names only (the bytes cannot cross a reload), so the restored bubble says
+   *  they were not kept instead of the row vanishing. */
+  files?: { name: string; size: number; kind: SentFile["kind"] }[];
 }
+
+const SAVED_FILE_KINDS = new Set<string>(["image", "video", "file"]);
 
 export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
   if (typeof sessionStorage === "undefined") return {};
@@ -2727,8 +3394,19 @@ export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
         if (typeof e.text !== "string" || typeof e.wire !== "string" || typeof e.tsMs !== "number" || !Number.isFinite(e.tsMs)) continue;
         const text = e.text.slice(0, HELD_QUEUE_MAX_TEXT);
         const wire = e.wire.slice(0, HELD_QUEUE_MAX_TEXT);
-        if (!text.trim() || !wire.trim()) continue;
-        const item: SavedHeldItem = { text, wire, tsMs: e.tsMs };
+        const files = Array.isArray(e.files)
+          ? e.files
+              .filter(
+                (f): f is { name: string; size: number; kind: SentFile["kind"] } =>
+                  !!f && typeof f === "object" && typeof f.name === "string" && f.name.length <= 256 &&
+                  typeof f.size === "number" && Number.isFinite(f.size) && SAVED_FILE_KINDS.has(f.kind),
+              )
+              .slice(0, 20)
+              .map(({ name, size, kind }) => ({ name, size, kind }))
+          : [];
+        // a picture sent on its own has no text: its file names are what it holds
+        if (!files.length && (!text.trim() || !wire.trim())) continue;
+        const item: SavedHeldItem = { text, wire, tsMs: e.tsMs, ...(files.length ? { files } : {}) };
         if (typeof e.afterId === "string" && e.afterId && e.afterId.length <= 256) item.afterId = e.afterId;
         if (typeof e.reply_to === "string" && e.reply_to && e.reply_to.length <= 256) item.reply_to = e.reply_to;
         if (e.reply && typeof e.reply === "object" && !Array.isArray(e.reply)) {
@@ -2781,6 +3459,9 @@ export function stripSavedHeldFromDrafts(
     if (!cur || !items.length) continue;
     let cursor = 0;
     for (const item of items) {
+      // one held with files comes back as a row that was not sent (its files cannot cross a reload): its words stay
+      // in the box, to go again with the files attached once more
+      if (item.files?.length) continue;
       const needle = item.text.trim();
       if (!needle) continue;
       let idx = cur.indexOf(needle, cursor);
@@ -2814,6 +3495,15 @@ function backOf(ui: Ui): Ui["back"] {
 /** Hermes' run states that mean a routine failed (the bridge's FAILED_RUN). */
 const FAILED_ROUTINE = new Set(["error", "failed", "failure", "delivery_failed", "blocked_config"]);
 
+/** Files sent in `bot`'s chat go to Hermes' own queue at once (`chat.send` with `queued`) instead of the app's: a turn
+ *  runs there, the bridge is up, the chat was read since it came back, and nothing the app holds waits ahead of them
+ *  (a row being steered into the turn does not wait: the files run after that turn either way). */
+export function toHermesQueue(state: AppState, bot: string): boolean {
+  const c = state.chats[bot];
+  if (!c?.turn || state.conn !== "open" || !c.loaded || c.stale || c.pendingTurn) return false;
+  return (c.queue ?? []).every((q) => c.items.some((i) => i.kind === "user" && i.id === q && i.autoSteer));
+}
+
 export function mustHold(state: AppState, bot: string): boolean {
   const c = state.chats[bot];
   return !!c && (!!c.turn || !!c.queue?.length || !!c.pendingTurn || !!c.stale || !!c.steering);
@@ -2830,6 +3520,18 @@ export function selectTimeline(state: AppState, bot: string): TimelineItem[] {
   return state.chats[bot]?.items ?? EMPTY_ITEMS;
 }
 const EMPTY_ITEMS: ChatItem[] = [];
+
+// Only the mounted timeline asks for a revision. Inherit the token across text appends
+// and clock-only heartbeats, never the old chat, row array or stream.
+const timelineRevisions = new WeakMap<Chat, symbol>();
+
+/** Pair with the visible answer text. Not a revision for raw readers or the stall clock. */
+export function timelineRevision(chat: Chat | undefined) {
+  if (!chat) return;
+  let revision = timelineRevisions.get(chat);
+  if (!revision) timelineRevisions.set(chat, revision = Symbol());
+  return revision;
+}
 
 /** One approval or question still waiting on the person, in any bot's chat. */
 export interface Ask {
@@ -2858,19 +3560,30 @@ export function askOpen(items: ChatItem[], it: ApprovalItem | ClarifyItem): bool
   return !!it.outside || owner === undefined || owner === -1;
 }
 
-let asksCache: { chats: AppState["chats"]; out: Ask[] } | null = null;
+const asksByChats = new WeakMap<AppState["chats"], Ask[]>();
+
+// A delta in one chat replaces state.chats. Only that chat's rows can change its waiting cards: askOpen reads
+// the same immutable array, including the owning turn and its subagents. Let old snapshots be collected.
+const asksByItems = new WeakMap<ChatItem[], (ApprovalItem | ClarifyItem)[]>();
 
 /** Every open ask across bots, oldest first. Memoised on `state.chats`, so safe to call from render. */
 export function selectAsks(state: AppState): Ask[] {
-  if (asksCache && asksCache.chats === state.chats) return asksCache.out;
+  const cached = asksByChats.get(state.chats);
+  if (cached) return cached;
   const out: Ask[] = [];
   for (const [bot, chat] of Object.entries(state.chats)) {
-    for (const it of chat.items) {
-      if ((it.kind === "approval" || it.kind === "clarify") && askOpen(chat.items, it)) out.push({ bot, item: it, ts: it.ts });
+    let waiting = asksByItems.get(chat.items);
+    if (!waiting) {
+      waiting = [];
+      for (const it of chat.items) {
+        if ((it.kind === "approval" || it.kind === "clarify") && askOpen(chat.items, it)) waiting.push(it);
+      }
+      asksByItems.set(chat.items, waiting);
     }
+    for (const item of waiting) out.push({ bot, item, ts: item.ts });
   }
   out.sort((a, b) => a.ts - b.ts);
-  asksCache = { chats: state.chats, out };
+  asksByChats.set(state.chats, out);
   return out;
 }
 
@@ -2880,7 +3593,6 @@ export function askFrom(state: AppState, key: string): string {
   return chatRoute(key)?.label ?? state.bots.find((b) => b.name === key)?.display_name ?? key;
 }
 
-/** One plain line for an ask: "Allow `rm -rf build/`?" or the (first) question. */
 /** An approval's title in the person's language. Hermes words it in English (its pattern's description, or the
  *  bridge's "Allow this command?"): a title it is known to send reads in the UI's language, and any other stays as
  *  Hermes wrote it in English and reads "Approval needed" in the others (its words stay in the card's tooltip). */
@@ -2891,8 +3603,18 @@ export function approvalTitle(title: string | undefined): string {
   return lang() === "en" ? title : tr("card.approvalNeeded");
 }
 
+/** Hermes uses this exact display target for a plugin's tool gate. Keep every other command verbatim. */
+export function approvalTool(it: Pick<ApprovalItem, "command" | "plan">): string | undefined {
+  return it.plan ? undefined : /^<([A-Za-z_][A-Za-z0-9_-]{0,63})> \(plugin approval rule\)$/.exec(it.command)?.[1];
+}
+
+/** One plain line for an ask: the requested tool, command or first question. */
 export function askText(it: ApprovalItem | ClarifyItem): string {
-  if (it.kind === "approval") return it.command ? tr("ask.allowCmd", { cmd: `\`${it.command}\`` }) : it.title ? approvalTitle(it.title) : tr("ask.allowThis");
+  if (it.kind === "approval") {
+    const tool = approvalTool(it);
+    if (tool) return tr("card.allowTool", { tool });
+    return it.command ? tr("ask.allowCmd", { cmd: `\`${it.command}\`` }) : it.title ? approvalTitle(it.title) : tr("ask.allowThis");
+  }
   const n = it.questions?.length ?? 0;
   return n > 1 ? tr("ask.questions", { n, first: it.questions![0].question }) : it.question;
 }
@@ -2946,11 +3668,13 @@ export interface Actions {
   selectBot(bot: string): Promise<void>;
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. */
-  send(text: string): Promise<void>;
+  send(text: string, voice?: VoiceSendOptions): Promise<void>;
   /** Explicit retry of a failed/uncertain plain-text message, in that same chat only. */
   retryMessage(key: string, id: string): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
+  /** Drop a chat's next-prompt suggestion (rule 96): Esc, typing, a fill, or the composer leaving the chat. */
+  dropSuggestion(key: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
   sendWithFiles(text: string, files: OutFile[]): Promise<void>;
   interrupt(): Promise<void>;
@@ -2970,10 +3694,16 @@ export interface Actions {
   loadRoutines(bot?: string): Promise<void>;
   /** Re-read every bot's automations (files only; no gateway). */
   loadAutomations(): Promise<void>;
+  /** Read-only cron execution/delivery/incident proof (`automations.proof`, rule 95). Fail-open (`unavailable`) when the read fails; in remote-only mode the server's bridge answers. */
+  loadAutomationsProof(): Promise<CronProofRead | null>;
   /** Re-read every bot's messaging platforms (OMH's read-only reader; `fresh`: the bot page's Read again). */
   loadPlatforms(fresh?: boolean): Promise<void>;
   /** Open the Automations page, on one job (`<bot>:<id>`) when given, its list filtered to `bot` when given. */
-  openAutomations(job?: string | null, bot?: string | null): void;
+  openAutomations(
+    job?: string | null,
+    bot?: string | null,
+    opts?: { openProof?: boolean; proofApprox?: boolean; approxTs?: number | null },
+  ): void;
   /** Open the Plugins page, scoped to `bot` when given (else the last one, else the selected bot). */
   openPlugins(bot?: string | null): void;
   /** Open the Apps page, scoped to `bot` when given (else the last one, else the selected bot). */
@@ -2983,7 +3713,7 @@ export interface Actions {
   /** Open the at-a-glance overview of all bots' threads (read-only over store state). */
   openThreads(): void;
   /** Open Multi-Bot Rooms on `roomId` (or open the create card when `opts.create` is true). */
-  openRooms(roomId?: string | null, opts?: { create?: boolean }): void;
+  openRooms(roomId?: string | null, opts?: { create?: boolean; fromKanban?: boolean }): void;
   /** Refresh hosted Multi-Bot Rooms into the shared store (used by Sidebar and RoomsPage). */
   loadRooms(bot?: string, opts?: { quiet?: boolean }): Promise<void>;
   /** Tasks › Linear: whether `bot`'s config names a Linear MCP server (bridge `tasks.linear`, config only). */
@@ -3008,17 +3738,45 @@ export interface Actions {
    *  of `hermes -p <bot> mcp install|login|remove <name>`. */
   appsList(bot: string): Promise<OpMap["apps.list"]["result"]>;
   appsRun(verb: "install" | "login" | "remove", bot: string, name: string): Promise<AppRun>;
+  /** Live MCP runtime status, tool probe, and gateway reload (Hermes 1.0.0+, rule 90). */
+  mcpStatus(bot: string): Promise<OpMap["mcp.status"]["result"]>;
+  mcpTest(bot: string, name: string, refresh?: boolean): Promise<OpMap["mcp.test"]["result"]>;
+  mcpReload(bot: string, confirm?: boolean): Promise<OpMap["mcp.reload"]["result"]>;
+  /** Hermes Cloud machines via the local default Hermes gateway (Hermes 1.0.0+, rule 88). */
+  loadCloud(opts?: { refresh?: boolean; accountId?: string; quiet?: boolean }): Promise<CloudMachinesResult | null>;
+  componentUpdate(params: OpMap["updates.component"]["params"]): Promise<OpMap["updates.component"]["result"]>;
+  cloudStart(agentId: string, accountId?: string): Promise<OpMap["cloud.start"]["result"]>;
+  cloudConnect(agentId: string, accountId?: string): Promise<OpMap["cloud.connect"]["result"]>;
+  /** The official ACP registry (BOUNDARY rule 94), read by this computer's bridge: its day-old cache or one pinned
+   *  HTTPS read. Refused in remote-only mode. */
+  acpRegistry(refresh?: boolean): Promise<OpMap["acp.registry"]["result"]>;
+  /** One registry agent's sanitized icon (rule 94); `svg` "" when there is none. */
+  acpIcon(id: string): Promise<OpMap["acp.icon"]["result"]>;
   /** Computer use (BOUNDARY rule 52): "This computer" through Hermes' own read-only status command, and each bot's
    *  switch from its gateway; a press runs one of Hermes' fixed computer-use commands. Only a bot name and on/off go out. */
   computerStatus(): Promise<ComputerStatus>;
   computerBot(bot: string): Promise<OpMap["computer.bot"]["result"]>;
   computerToggle(bot: string, on: boolean): Promise<ComputerToggle>;
   computerDriver(verb: "install" | "grant"): Promise<ComputerDriverRun>;
-  /** Voice (BOUNDARY rule 54): what the bot's config names for speech, a recording's transcript and one spoken part of
-   *  an answer, all through the bot's own Hermes. Only the bot, the bytes and their type, or the text and a part go out. */
+  /** Hermes named machines (BOUNDARY rule 105): Hermes' own list, and one SSH machine's bot switch. */
+  machinesList(): Promise<OpMap["machines.list"]["result"]>;
+  machinesSet(params: OpMap["machines.set"]["params"]): Promise<OpMap["machines.set"]["result"]>;
+  /** Voice (BOUNDARY rule 54 & rule 99): speech config, batch/streaming STT & TTS, leases, mode, and GPT-Live WebRTC. */
   voiceInfo(bot: string): Promise<VoiceInfo>;
   voiceTranscribe(bot: string, data_base64: string, mime: string): Promise<{ transcript: string; provider: string }>;
   voiceSpeak(bot: string, text: string, part: number): Promise<VoiceSpeech>;
+  voiceLiveStatus(bot: string): Promise<VoiceLiveStatus>;
+  voiceLiveSession(bot: string, sdp: string, history?: VoiceLiveHistoryMessage[]): Promise<VoiceLiveSessionResult>;
+  voiceLease(bot: string, kind: "stt" | "tts", lease: string, active: boolean): Promise<{ supported: boolean; active: boolean }>;
+  voiceSetMode(bot: string, mode: VoiceChatMode): Promise<VoiceLiveStatus>;
+  voiceSttStart(bot: string, sample_rate: number): Promise<{ stream_id: string }>;
+  voiceSttChunk(bot: string, stream_id: string, data_base64: string): Promise<Record<string, never>>;
+  voiceSttStop(bot: string, stream_id: string): Promise<Record<string, never>>;
+  voiceSttCancel(bot: string, stream_id: string): Promise<Record<string, never>>;
+  voiceTtsStart(bot: string): Promise<{ stream_id: string }>;
+  voiceTtsFeed(bot: string, stream_id: string, text: string): Promise<{ cut?: boolean }>;
+  voiceTtsFinish(bot: string, stream_id: string): Promise<Record<string, never>>;
+  voiceTtsStop(bot: string, stream_id: string): Promise<Record<string, never>>;
   /** A bot's backup models (BOUNDARY rule 71): read from its config, set through Hermes' own `config set` with the
    *  whole new list. Only the bot and provider/model pairs go out. */
   fallbackGet(bot: string): Promise<BackupChain>;
@@ -3026,13 +3784,13 @@ export interface Actions {
   fallbackSet(bot: string, chain: { provider: string; model: string }[], base: { provider: string; model: string }[]): Promise<BackupSet>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
   setLanguage(lang: Lang): void;
-  loadModels(bot?: string): Promise<void>;
+  loadModels(bot?: string, opts?: { maxAgeMs?: number }): Promise<void>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
-  setModel(change: { model?: string; provider?: string; reasoning?: string }, bot?: string): Promise<void>;
+  setModel(change: ModelChange, bot?: string): Promise<void>;
   /** Change the model or reasoning level of one thread of `bot` (`chat.set_model` with its `session`): that thread
    *  only. The bot's main chat, its other threads and the model a new thread starts on stay as they were. A refusal
    *  is reported through `lastError`, as `setModel`'s. */
-  threadSetModel(bot: string, thread: string, change: { model?: string; provider?: string; reasoning?: string }): Promise<void>;
+  threadSetModel(bot: string, thread: string, change: ModelChange): Promise<void>;
   /** Hermes' own readiness probe for a bot (`bots.ready`); never cached in the store (chat/connect/ready.ts keeps it). */
   botReady(bot: string, provider?: string): Promise<BotReady>;
   togglePanel(open?: boolean): void;
@@ -3054,6 +3812,8 @@ export interface Actions {
   closeSettings(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
+  /** Toggle automatic Thread mode (`omher-thread` splitting) for `bot` (default ON; saved on this computer). */
+  setThreadMode(bot: string, on: boolean): void;
   /** Put a bot in the roster (the sidebar list) or take it out ("Remove from list"; the profile stays). The last
    *  listed bot is never taken out; taking out the open bot opens the first one left. Saved on this computer. */
   listBot(bot: string, on: boolean): void;
@@ -3095,7 +3855,12 @@ export interface Actions {
   /** Side panel reads (never cached in the store; the panel keeps its own copy). */
   panelTerminal(bot: string): Promise<{ runs: TerminalRun[] }>;
   panelWorktrees(bot: string): Promise<{ worktrees: Worktree[] }>;
-  panelDiff(bot: string, path: string): Promise<WorktreeDiff>;
+  panelDiff(bot: string, path: string, scope?: "uncommitted" | "branch"): Promise<WorktreeDiff>;
+  /** The Diff tab's ship row (rule 93): each write runs on its own press, in one of the bot's own worktrees. */
+  shipState(bot: string, path: string): Promise<ShipState>;
+  shipCommit(bot: string, path: string, message: string, files?: string[]): Promise<ShipCommit>;
+  shipPush(bot: string, path: string): Promise<ShipPush>;
+  shipPr(bot: string, path: string, title: string, body?: string): Promise<ShipPr>;
   /** A file the bot sent (`MEDIA:` line); never cached in the store. */
   readMedia(bot: string, path: string, info?: boolean): Promise<MediaFile>;
   /** Runs tab reads (read-only: nothing here retries or cancels a run). */
@@ -3136,6 +3901,8 @@ export interface Actions {
   reloadPlugins(bot: string, name?: string): Promise<OpMap["plugins.reload"]["result"]>;
   /** Re-read a bot's threads (`thread.list`). */
   loadThreads(bot: string): Promise<void>;
+  /** The failed-list line's Retry: read the bot's threads again, with its short retries. */
+  retryThreads(bot: string): Promise<void>;
   /** A new, empty thread under `bot`, opened in the main column (the composer takes focus). */
   newThread(bot: string): Promise<string | null>;
   /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
@@ -3143,8 +3910,10 @@ export interface Actions {
   newThreadWith(bot: string, first: string): Promise<string | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
   openThread(bot: string, thread: string | null): Promise<void>;
-  /** Send in a thread; the first message names it. */
-  threadSend(bot: string, thread: string, text: string): Promise<void>;
+  /** Load `thread`'s messages into the store without switching away from the main chat (inline preview and link reply). */
+  peekThread(bot: string, thread: string): Promise<ThreadPeekResult>;
+  /** Send in a thread; the first message names it. Returns the observed outcome instead of resolving silently on error. */
+  threadSend(bot: string, thread: string, text: string, voice?: VoiceSendOptions): Promise<ThreadSendResult>;
   /** Open or resume `bot`'s dedicated separate oh-my-her KakaoTalk companion chat. */
   openHer(bot: string): Promise<string | null>;
   /** Send a message in oh-my-her's separate KakaoTalk chat (never touches the bot's main chat). Returns false if open failed. */
@@ -3162,6 +3931,7 @@ export interface Actions {
   chatBtw(bot: string, text: string, session?: string): Promise<OpMap["chat.btw"]["result"]>;
   chatBranch(bot: string, opts?: { title?: string; name?: string; through_message_id?: number; session?: string }): Promise<OpMap["chat.branch"]["result"]>;
   chatCompress(bot: string, session?: string): Promise<OpMap["chat.compress"]["result"]>;
+  chatReset(bot: string, session?: string): Promise<OpMap["chat.reset"]["result"]>;
   sessionContext(bot: string, session?: string): Promise<OpMap["session.context"]["result"]>;
   rollbackList(bot: string, session?: string): Promise<OpMap["rollback.list"]["result"]>;
   rollbackDiff(bot: string, hash: string, session?: string): Promise<OpMap["rollback.diff"]["result"]>;
@@ -3170,6 +3940,18 @@ export interface Actions {
   subagentsTail(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.tail"]["result"]>;
   subagentsSteer(bot: string, subagentId: string, text: string, session?: string): Promise<OpMap["subagents.steer"]["result"]>;
   subagentsInterrupt(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.interrupt"]["result"]>;
+  subagentsRoster(bot: string): Promise<OpMap["subagents.roster"]["result"]>;
+  delegationStatus(bot: string): Promise<OpMap["delegation.status"]["result"]>;
+  delegationPause(bot: string, paused: boolean): Promise<OpMap["delegation.pause"]["result"]>;
+  /** Rule 92: declare or withdraw this computer on Hermes v1.0.0 gateways. */
+  declareDevice(device: DeviceDeclaration | null, bot?: string): Promise<OpMap["device.declare"]["result"]>;
+  /** Rule 92: answer one pending server->client `device.*` ask. */
+  respondDevice(params: {
+    bot: string;
+    request_id: string;
+    result?: Record<string, unknown>;
+    error?: DeviceRpcError;
+  }): Promise<OpMap["device.respond"]["result"]>;
   /** Track D: Hosted rooms, cron inbox, plugin audit, skills detail & bot desktop (rule 87). */
   inboxList(bot: string, limit?: number): Promise<OpMap["inbox.list"]["result"]>;
   inboxRead(bot: string, sessionId: string, read?: boolean): Promise<OpMap["inbox.read"]["result"]>;
@@ -3181,7 +3963,7 @@ export interface Actions {
     bot: string,
     roomId: string,
     text: string,
-    opts?: { threadId?: string; attachments?: OpMap["rooms.send"]["params"]["attachments"] },
+    opts?: { threadId?: string; attachments?: OpMap["rooms.send"]["params"]["attachments"]; onRestore?: () => void },
   ): Promise<OpMap["rooms.send"]["result"]>;
   roomsStop(bot: string, roomId: string): Promise<OpMap["rooms.stop"]["result"]>;
   roomsRename(bot: string, roomId: string, name: string): Promise<OpMap["rooms.rename"]["result"]>;
@@ -3192,6 +3974,12 @@ export interface Actions {
     patch: Omit<OpMap["rooms.context"]["params"], "bot" | "room_id">,
   ): Promise<OpMap["rooms.context"]["result"]>;
   roomsContinue(bot: string, roomId: string, discussionEventId: string): Promise<OpMap["rooms.continue"]["result"]>;
+  roomsUpdateMembers(
+    bot: string,
+    roomId: string,
+    expectedRevision: number,
+    members: string[],
+  ): Promise<OpMap["rooms.update_members"]["result"]>;
   roomsApprove(
     bot: string,
     roomId: string,
@@ -3232,10 +4020,14 @@ export interface Store {
   getState(): AppState;
   /** State plus actions, one stable object per state version (for useSyncExternalStore). */
   getSnapshot(): AppState & Actions;
+  /** Synchronous side effects observe every change. UI updates may share a frame during text bursts. */
   subscribe(fn: () => void): () => void;
+  subscribeView(fn: () => void): () => void;
+  /** Per-message avatar readers need only the bot list. */
+  subscribeBots(fn: () => void): () => void;
   dispatch(a: Action): void;
   actions: Actions;
-  /** Stops the store's own timers (the sleep sampler `init` starts); a store dropped after `init` calls this. */
+  /** Stops the store's timers and pending view updates when the store is dropped. */
   dispose(): void;
 }
 
@@ -3261,12 +4053,16 @@ export interface StoreOptions {
   onSettled?: () => void;
   /** The snapshot saved before omher last closed (resume.ts), read once the bot list is known. */
   resume?: () => ResumeSnap | null;
+  /** Starts alongside the connection. Read before selecting the initial chat. */
+  readingReady?: Promise<void>;
   /** Bots hidden from the sidebar before the roster (`omher.hidden`): read once, when the first roster is chosen. */
   hiddenBots?: () => string[];
   /** When the person last saw each bot's automation answers (unix s; null: never recorded). Default: localStorage. */
   watchSeen?: { get(bot: string): number | null; set(bot: string, ts: number): void };
   /** Automation answers found on (re)opening a chat that the person has not seen: the app shows one note per bot. */
   onWatchMissed?: (bot: string, rows: Msg[], state: AppState) => void;
+  /** Each bot's last listed threads, drawn at boot until `thread.list` answers (`getStore()` wires localStorage). */
+  threadCache?: ThreadCache;
   /** Same-window reload persistence for text-only held queue items (`getStore()` wires `sessionHeldQueueStorage`). */
   heldQueue?: {
     read(): Record<string, SavedHeldItem[]>;
@@ -3314,7 +4110,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const now = opts.now ?? Date.now;
   let state = initialState();
   let roomsSeq = 0;
+  let cloudSeq = 0;
   const listeners = new Set<() => void>();
+  const views = createViewUpdates();
+  const botListeners = new Set<() => void>();
   let localSeq = 0;
   let snapshot: (AppState & Actions) | null = null;
   let started = false;
@@ -3337,14 +4136,40 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const pendingRestoredQueues = new Map<string, SavedHeldItem[]>(Object.entries(initialSavedHeld));
   let lastSavedHeldJson = pendingRestoredQueues.size ? JSON.stringify(initialSavedHeld) : "";
   let restoringQueue = false;
+  const threadCache = opts.threadCache;
+  // Creating a thread requests navigation now, before the bridge answers. Explicit
+  // selections (even a click back into the same chat) and later creates supersede it.
+  let navigation = 0;
   const dispatch = (a: Action) => {
+    if (a.type === "local.user" && !a.silent) forgetScroll(chatScrollKey(a.bot));
+    if (a.type === "thread.gone" || a.type === "chat.forget") {
+      const key = a.type === "thread.gone" ? threadKey(a.bot, a.thread) : a.bot;
+      modelWrites.delete(key);
+      forgetScroll(chatScrollKey(key));
+    }
     const next = reduce(state, a);
     if (next === state) return;
+    const was = state;
+    if (a.type === "select" || a.type === "ui.thread" || a.type === "ui.session" || a.type === "ui.rooms" || was.ui.view !== next.ui.view) navigation++;
     state = next;
+    // the rows a reload draws first: each bot's list saved when it changes (the store batches the write)
+    if (threadCache && was.threads !== next.threads && a.type !== "threads.cached")
+      for (const [b, rows] of Object.entries(next.threads)) if (was.threads[b] !== rows) threadCache.save(b, rows);
     snapshot = null;
     for (const l of [...listeners]) l();
+    if (was.bots !== next.bots) for (const l of [...botListeners]) l();
+    if (a.type === "event" && (a.ev.event === "delta" || (a.ev.event === "thinking" && !a.ev.text))) {
+      const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
+      const chat = was.chats[key];
+      // A bare thinking heartbeat can also change the status or clear a stall. Show those edges immediately.
+      const continuing = chat?.turn && !chat.stepsUnknown && a.now - lastHeard(chat) < STALL_MS &&
+        (a.ev.event === "delta" ? chat.turn.streaming.length > (chat.turn.cut ?? 0) : chat.turn === next.chats[key]?.turn);
+      views.notify(continuing ? "append" : "first");
+    } else views.notify("now");
     opts.onAction?.(a, state);
-    if (!restoringQueue) flushQueues();
+    // Text and thinking chunks cannot release a queue or alter its persisted rows.
+    // The bridge still resets this chat's quiet timer on every event.
+    if (!restoringQueue && !(a.type === "event" && (a.ev.event === "delta" || a.ev.event === "thinking"))) flushQueues();
   };
   // Thread chats (`fold:<bot>:<thread>` keys threadRoute made) and the ones removed here: a removed thread's held
   // rows never go out, not even when the archive itself ends its turn
@@ -3357,9 +4182,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const { bot, session } = chatTarget(key, botNames(state));
     return !(state.threads[bot] ?? []).some((r) => r.thread === session);
   };
-  /** Synchronously mirror confirmed waiting text-only queue items into sessionStorage so a page reload (Ctrl+R / F5)
-   *  keeps them queued in the timeline instead of dropping them. In-flight autoSteer and file-bearing items are left
-   *  out (in-flight steers may already be in Hermes; file closures cannot cross reload and fall back to heldDrafts). */
+  /** Synchronously mirror confirmed waiting queue items into sessionStorage so a page reload (Ctrl+R / F5) keeps them
+   *  queued in the timeline instead of dropping them. In-flight autoSteer items are left out (they may already be in
+   *  Hermes). A file-bearing item keeps only its files' names: their bytes cannot cross a reload, so it comes back as
+   *  a row that says so (its words go back to the box through heldDrafts), never silently without its files. */
   const persistHeldQueues = () => {
     if (!heldQueueStore) return;
     const out: Record<string, SavedHeldItem[]> = {};
@@ -3367,11 +4193,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (items.length && !threadGone(key)) out[key] = items;
     }
     for (const [key, c] of Object.entries(state.chats)) {
-      if (threadGone(key) || !c.queue?.length) continue;
+      if (!c.queue?.length || threadGone(key)) continue;
       const rows: SavedHeldItem[] = [];
       for (const id of c.queue) {
         const p = held.get(id);
-        if (!p || p.files?.length) continue;
+        if (!p) continue;
         const rowIdx = c.items.findIndex((i) => i.kind === "user" && i.id === id);
         const row = rowIdx >= 0 ? (c.items[rowIdx] as MessageItem) : undefined;
         if (!row || !row.held || row.autoSteer || row.steerUnknown || row.steerPending) continue;
@@ -3391,6 +4217,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           ...(p.reply_to ? { reply_to: p.reply_to } : {}),
           ...(row.reply ? { reply: row.reply } : {}),
           ...(row.skills?.length ? { skills: row.skills } : {}),
+          ...(p.files?.length ? { files: p.files.map(({ name, size, kind }) => ({ name, size, kind })) } : {}),
         });
       }
       if (rows.length) out[key] = out[key] ? [...out[key], ...rows] : rows;
@@ -3417,7 +4244,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       for (const item of saved) {
         const anchor = item.afterId ? existing.findIndex((i) => i.id === item.afterId) : -1;
         const scope = anchor >= 0 ? existing.slice(anchor + 1) : existing;
-        const dup = scope.some(
+        const dup = !!item.text.trim() && scope.some(
           (i) =>
             i.kind === "user" &&
             !i.held &&
@@ -3426,6 +4253,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         );
         if (dup) continue;
         const id = `local-${++localSeq}`;
+        if (item.files?.length) {
+          // its files did not survive the reload: it is not sent without them (the bot would get the words about a
+          // picture it never sees). The row shows the files it had and says they were not kept; its words are back
+          // in the box (heldDrafts), to send again with the files attached once more
+          dispatch({
+            type: "local.user",
+            bot: key,
+            id,
+            text: item.text.trim(),
+            now: Math.max(item.tsMs, now()),
+            files: item.files.map((f) => ({ ...f, url: null })),
+            ...(item.reply ? { reply: item.reply } : {}),
+            silent: true,
+          });
+          dispatch({ type: "send.failed", bot: key, id, error: tr("sq.filesLost") });
+          continue;
+        }
         held.set(id, { bot: key, text: item.text, wire: item.wire, ...(item.reply_to ? { reply_to: item.reply_to } : {}) });
         dispatch({
           type: "local.user",
@@ -3448,13 +4292,76 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** Every chat whose held head can go out now sends it (exactly once: it leaves the queue before the request). */
   const flushQueues = () => {
     for (const bot of Object.keys(state.chats)) {
-      if (threadGone(bot)) continue;
+      if (!state.chats[bot].queue?.length || threadGone(bot)) continue;
       const id = queueReady(state, bot);
       if (id && !flushing.has(bot)) void sendHeld(bot, id);
       // a message now held behind a turn (any path: typed, files, put back by a refused steer)
       if (waitsOnRead(state.chats[bot]) && !quietFor.has(bot)) watchTurn(bot);
     }
     persistHeldQueues();
+  };
+  // The bridge handles frames concurrently. Keep writes ordered within one chat so an older mutation
+  // cannot land last. Paint each pick immediately, but only a confirmed reply becomes the rollback point.
+  type ModelPick = OpMap["chat.set_model"]["result"];
+  type ModelWrites = {
+    bot: string;
+    confirmed: ModelRoute;
+    tail?: Promise<void>;
+    early?: Map<string, EventOf<"model.outcome">>;
+  };
+  const modelWrites = new Map<string, ModelWrites>();
+  const writeModel = async (
+    key: string,
+    bot: string,
+    initial: ModelRoute,
+    change: ModelChange,
+    request: () => Promise<ModelPick>,
+    apply: (current: ModelRoute) => void,
+  ) => {
+    const writes: ModelWrites = modelWrites.get(key) ?? { bot, confirmed: { ...initial, decision: state.chats[key]?.modelDecision } };
+    modelWrites.set(key, writes);
+    const origin = state.chats[key];
+    const changed = () => change.restore_default && (origin?.sessionId !== state.chats[key]?.sessionId ||
+      origin?.resetSeq !== state.chats[key]?.resetSeq);
+    const prior = writes.tail;
+    const send = async () => {
+      if (prior) await prior.catch(() => {}); // an earlier refusal does not cancel the next explicit pick
+      if (modelWrites.get(key) !== writes) throw new Error(tr("ask.offline", { bot }));
+      if (changed()) return;
+      const confirmed = await request();
+      if (modelWrites.get(key) !== writes) throw new Error(tr("ask.offline", { bot }));
+      // A deferred reply still describes the committed route. A reasoning edit does not supersede the pick.
+      const decision = confirmed.status === "deferred"
+        ? { status: confirmed.status, request_id: confirmed.request_id, target_model: confirmed.target_model, target_provider: confirmed.target_provider }
+        : change.model || change.restore_default ? undefined : writes.confirmed.decision;
+      writes.confirmed = change.restore_default
+        ? { ...confirmed, restore: confirmed.restore ?? "unconfirmed", decidedAt: now(),
+            decision: confirmed.restore === "busy" ? writes.confirmed.decision : decision }
+        : { ...confirmed, decision };
+    };
+    const pending = (writes.tail = send());
+    if (!change.restore_default) apply({
+      ...initial,
+      model: change.model ?? initial.model,
+      provider: change.provider ?? initial.provider,
+      reasoning: change.reasoning ?? initial.reasoning,
+      reasoning_wire: change.reasoning ?? initial.reasoning_wire,
+    });
+    const latest = () => modelWrites.get(key) === writes && writes.tail === pending;
+    try {
+      await pending;
+    } catch (e) {
+      if (change.restore_default) writes.confirmed = { ...writes.confirmed, restore: "unconfirmed" };
+      else if (latest()) fail(e);
+    }
+    if (latest()) {
+      modelWrites.delete(key);
+      if (changed()) return;
+      apply(writes.confirmed);
+      const pick = writes.confirmed.decision;
+      const early = pick && writes.early?.get(pick.request_id);
+      if (early) dispatch({ type: "event", ev: early, now: now() });
+    }
   };
   const sendHeld = async (bot: string, id: string) => {
     const p = held.get(id);
@@ -3468,6 +4375,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         let attachment_ids: string[] = [];
         if (p.files?.length) {
           if (remoteOnly()) throw new Error(tr("remote.noFiles"));
+          const beforeAttach = modelWrites.get(bot)?.tail;
+          if (beforeAttach) await beforeAttach;
           const results: AttachResult[] = [];
           for (const f of p.files) results.push(await bridge.request("chat.attach", { ...to, kind: f.attach, name: f.name, data_base64: await f.read() }));
           attachment_ids = results.map((r) => r.attachment_id).filter((aid): aid is string => !!aid);
@@ -3475,15 +4384,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
+        const pick = modelWrites.get(bot)?.tail;
+        if (pick) await pick;
         const r = await bridge.request("chat.send", {
           ...to,
           text: wire,
           ...(p.reply_to ? { reply_to: p.reply_to } : {}),
           ...(attachment_ids.length ? { attachment_ids } : {}),
+          ...(!to.session && state.ui.threadModeOff.includes(to.bot) ? { auto_thread: false } : {}),
           queued: true,
         });
-        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id });
-        idleLater(bot, id);
+        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
+        if (r?.reset || r?.rewound) held.delete(id);
+        else idleLater(bot, id);
       } catch (e) {
         dispatch({ type: "send.failed", bot, id, error: errText(e) });
       }
@@ -3502,7 +4415,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // list refreshed under an open box can still slip past it), so the text goes as typed and no skill is recorded
     const chip = state.replyTo[key] ?? null;
     const reply = chip ? { source: chip.source, label: chip.place } : undefined;
-    if (mustHold(state, key)) {
+    // a turn runs and nothing the app holds waits ahead: Hermes takes the files now and runs them after that turn in
+    // its own FIFO (`queued`), so the picture never waits on this app seeing the turn end
+    const queueNow = toHermesQueue(state, key);
+    if (!queueNow && mustHold(state, key)) {
       // held with its files: they are attached when it goes out (an attach stages for the very next send)
       const id = `local-${++localSeq}`;
       const t = text.trim();
@@ -3517,6 +4433,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (chip) dispatch({ type: "reply.set", bot: key, chip: null });
       return;
     }
+    // A refused pick must not stage files for a different model. Check again after the upload at send time.
+    const beforeAttach = modelWrites.get(key)?.tail;
+    if (beforeAttach) await beforeAttach;
     const results: AttachResult[] = [];
     for (const f of files) {
       try {
@@ -3529,16 +4448,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const sent = promptText(text, results);
     const id = `local-${++localSeq}`;
     const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
-    dispatch({ type: "local.user", bot: key, id, text: text.trim(), now: now(), reply, files: shown, sent });
+    dispatch({ type: "local.user", bot: key, id, text: text.trim(), now: now(), reply, files: shown, sent, ...(queueNow ? { queued: true } : {}) });
     if (chip) dispatch({ type: "reply.set", bot: key, chip: null });
     try {
+      const pick = modelWrites.get(key)?.tail;
+      if (pick) await pick;
       const r = await bridge.request("chat.send", {
         ...to,
         text: sent,
         ...(chip ? { reply_to: chip.session_id } : {}),
         ...(attachment_ids.length ? { attachment_ids } : {}),
+        ...(!to.session && state.ui.threadModeOff.includes(to.bot) ? { auto_thread: false } : {}),
+        ...(queueNow ? { queued: true } : {}),
       });
-      dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+      // queued behind the running turn: it waits in Hermes' queue (not read yet) until its own turn starts
+      dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused || (queueNow && !!state.chats[key]?.turn), inputId: r?.input_id, admissionKey: r?.admission_key });
     } catch (e) {
       dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
     }
@@ -3736,6 +4660,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const loadChat = async (bot: string, current: () => boolean = () => true) => {
     let res: ChatOpenResult;
     const since = now();
+    const previous = state.chats[bot];
     try {
       res = await bridge.request("chat.open", { bot });
     } catch (e) {
@@ -3746,6 +4671,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (!current()) return;
     catchUpWatch(bot, res.messages);
     dispatch({ type: "chat.opened", bot, res, now: now(), since });
+    reconcileCrossedEnd(bot, undefined, previous, res);
     restoreHeldQueue(bot);
   };
   /** A bot outside the sidebar list: ask its existing Bot Chat for the prompts waiting on the person. The bridge
@@ -3805,17 +4731,55 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       /* an older bridge without the op, or a failed read: the page shows what it last had */
     }
   };
+  // In remote-only mode this goes to the server's bridge like `automations.list` (rule 95, REMOTE_OPS "no fields"):
+  // the listed bots are the server's, and so is the ledger that proves them.
+  const loadAutomationsProof = async (): Promise<CronProofRead | null> => {
+    try {
+      const res = await bridge.request("automations.proof", {});
+      dispatch({ type: "automations.proof", proof: res });
+      return res;
+    } catch {
+      const res: CronProofRead = { omh: "unavailable", proof: null };
+      dispatch({ type: "automations.proof", proof: res });
+      return res;
+    }
+  };
   const modelsSeq: Record<string, number> = {};
-  const loadModels = async (bot?: string) => {
+  const modelsLoadedAt: Record<string, number> = {};
+  const modelsInFlight: Record<string, Promise<void> | undefined> = {};
+  const loadModels = async (bot?: string, loadOpts?: { maxAgeMs?: number }) => {
     const b = botArg(bot);
     if (!b) return;
-    const seq = (modelsSeq[b] = (modelsSeq[b] ?? 0) + 1);
-    try {
-      const options = await bridge.request("models.options", { bot: b });
-      if (modelsSeq[b] === seq) dispatch({ type: "models", bot: b, options });
-    } catch (e) {
-      if (modelsSeq[b] === seq) fail(e);
+    if (loadOpts?.maxAgeMs !== undefined) {
+      const loadedAt = modelsLoadedAt[b];
+      if (state.models[b] && loadedAt !== undefined && now() - loadedAt < loadOpts.maxAgeMs) return;
+      const pending = modelsInFlight[b];
+      if (pending !== undefined) return pending;
     }
+    const seq = (modelsSeq[b] = (modelsSeq[b] ?? 0) + 1);
+    const routeAtStart = state.models[b]?.current;
+    let run!: Promise<void>;
+    run = (async () => {
+      try {
+        const options = await bridge.request("models.options", { bot: b });
+        if (modelsSeq[b] === seq) {
+          modelsLoadedAt[b] = now();
+          // A main-chat pick or decision can overtake this read. Its route and levels are newer,
+          // but the catalog's provider list is still useful.
+          const latest = state.models[b];
+          const refreshed = latest && latest.current !== routeAtStart
+            ? { ...options, current: latest.current, reasoning_levels: latest.reasoning_levels }
+            : options;
+          dispatch({ type: "models", bot: b, options: refreshed });
+        }
+      } catch (e) {
+        if (modelsSeq[b] === seq) fail(e);
+      } finally {
+        if (modelsInFlight[b] === run) delete modelsInFlight[b];
+      }
+    })();
+    modelsInFlight[b] = run;
+    return run;
   };
 
   const online = (b: Bot) => b.status !== "offline";
@@ -3859,7 +4823,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "select", bot, keepView });
     markWatchSeen(bot);
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
-    if (!state.threads[bot]) jobs.push(loadThreads(bot));
+    if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
     if (!state.chats[bot]?.loaded || state.chats[bot]?.openError) jobs.push(readChat(bot).catch(fail));
     await Promise.all(jobs);
   };
@@ -3894,7 +4858,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         else staleThreads.add(t.bot);
       }
       const missingThreads = selectSidebarBots(state)
-        .filter((b) => online(b) && !state.threads[b.name] && !staleThreads.has(b.name) && !threadsInFlight.has(b.name))
+        .filter((b) => online(b) && !threadsListed.has(b.name) && !staleThreads.has(b.name) && !threadsInFlight.has(b.name))
         .map((b) => b.name);
       await Promise.allSettled([
         ...stale.map(readChat),
@@ -3914,6 +4878,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
    *  the list again for the prompts that may have arrived meanwhile. */
   const resync = async () => {
+    for (const k of Object.keys(modelsLoadedAt)) delete modelsLoadedAt[k];
     try {
       const r = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots: r.bots });
@@ -3983,6 +4948,35 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // ---- threads under a bot (bridge `thread.*`) ----
   const threadReq = <K extends keyof ThreadOps>(op: K, params: ThreadOps[K]["params"]): Promise<ThreadOps[K]["result"]> =>
     (bridge.request as unknown as (op: string, p: unknown) => Promise<ThreadOps[K]["result"]>)(op, params);
+  /** A tool that started while the app was away has no local start. Read its completed record once,
+   *  without relisting the bot, opening other threads or turning an optional read failure into a chat error. */
+  const refreshResumed = async (bot: string, thread: string | undefined, turn: Turn | UnobservedEnd) => {
+    const key = thread ? threadKey(bot, thread) : bot;
+    const session = state.chats[key]?.sessionId;
+    try {
+      const res = thread
+        ? await threadReq("thread.open", { bot, thread })
+        : await bridge.request("chat.open", { bot, existing_only: true });
+      if (state.chats[key]?.sessionId !== session || (!thread && session && res.session_id !== session)) return;
+      dispatch({ type: "chat.resumedAnswer", bot: key, turn, messages: res.messages });
+    } catch {
+      // The live reply and any already confirmed work stay visible. A normal reopen can still fill the gap.
+    }
+  };
+  // The gateway can finish writing an answer while its earlier running snapshot is still in flight.
+  // Wait for the read to land before asking again, so the bridge cannot coalesce the two requests.
+  const reconcileCrossedEnd = (bot: string, thread: string | undefined, previous: Chat | undefined, res: Pick<ChatOpenResult, "running" | "messages">) => {
+    const chat = state.chats[thread ? threadKey(bot, thread) : bot];
+    if (!res.running || !chat) return;
+    // A live start might also have crossed the first read. In that case the local turn
+    // already exists, but it was still missing its resumed flag at the time of completion.
+    const ended = chat.lastTurn;
+    const end = chat.unobservedEnd !== previous?.unobservedEnd ? chat.unobservedEnd :
+      !previous?.loaded && ended !== previous?.lastTurn && ended?.outcome === "done" && !ended.resumed ? ended : null;
+    if (!end?.answerId) return;
+    if (res.messages.some((m) => m.role === "assistant" && m.id === end.answerId && m.work_log)) return;
+    void refreshResumed(bot, thread, end);
+  };
   const threadRoute = (bot: string, thread: string) => {
     const key = threadKey(bot, thread);
     threadKeys.add(key);
@@ -3991,7 +4985,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         state.bots.find((b) => b.name === bot)?.display_name ?? bot
       }`,
       open: () => void actions.openThread(bot, thread),
-      send: (text) => actions.threadSend(bot, thread, text),
+      send: async (text) => { await actions.threadSend(bot, thread, text); },
       interrupt: () => actions.threadInterrupt(bot, thread),
       approve: async (request_id, choice) => {
         await bridge.request("approval.respond", { bot, session: thread, request_id, choice });
@@ -4044,10 +5038,48 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const PEEK_THREADS = 3;
   /** Per bot: count of `thread.list` requests currently in flight (guards opportunistic retries on bot.status). */
   const threadsInFlight = new Map<string, number>();
-  const loadThreads = async (bot: string) => {
+  /** Bots whose `thread.list` answered in this run (rows saved from the last run do not count). */
+  const threadsListed = new Set<string>();
+  /** One thread.list, asked again after each of THREAD_RETRY_MS when it fails; then it gives up (no endless loop): the
+   *  rows held (saved or read before) stay, and a bot that is up gets the quiet failed line with Retry. */
+  const listThreads = async (bot: string) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await threadReq("thread.list", { bot });
+      } catch (e) {
+        if (i >= THREAD_RETRY_MS.length) throw e;
+        await new Promise((r) => setTimeout(r, THREAD_RETRY_MS[i]));
+      }
+    }
+  };
+  // A cached row can be selected before a fresh bridge knows its id. The startup read and
+  // clicks during discovery share the same list, including its retries.
+  const cachedThread = (bot: string, thread: string) =>
+    !threadsListed.has(bot) && !threadKeys.has(threadKey(bot, thread)) && state.threads[bot]?.some((r) => r.thread === thread);
+  const firstLists = new Map<string, Promise<void>>();
+  const loadThreads = (bot: string): Promise<void> => {
+    if (threadsListed.has(bot)) return readThreads(bot);
+    const pending = firstLists.get(bot);
+    if (pending) return pending;
+    const first = readThreads(bot).finally(() => firstLists.delete(bot));
+    firstLists.set(bot, first);
+    return first;
+  };
+  const readThreads = async (bot: string) => {
     threadsInFlight.set(bot, (threadsInFlight.get(bot) ?? 0) + 1);
     try {
-      const r = await threadReq("thread.list", { bot });
+      let r: Awaited<ReturnType<typeof listThreads>>;
+      try {
+        r = await listThreads(bot);
+      } catch (e) {
+        // an offline bot stays quiet: it is read again when it comes online (bot.status)
+        if (state.bots.find((b) => b.name === bot)?.status !== "offline") dispatch({ type: "threads.failed", bot, failed: true });
+        throw e;
+      }
+      const selected = state.selectedBot === bot && state.ui.view === "chat" && state.ui.thread && cachedThread(bot, state.ui.thread)
+        ? state.ui.thread : null;
+      threadsListed.add(bot);
+      dispatch({ type: "threads.failed", bot, failed: false });
       dispatch({ type: "threads", bot, threads: r.threads });
       for (const row of r.threads) threadRoute(bot, row.thread);
       // Drop any saved held-queue entries for threads of this bot that were archived/deleted during reload.
@@ -4069,7 +5101,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // re-read elsewhere.
       const busy = r.threads.filter(
         (row) =>
-          (row.running || row.needs || pendingRestoredQueues.has(threadKey(bot, row.thread))) &&
+          (row.running || row.needs || (row.bg_waiting ?? 0) > 0 || pendingRestoredQueues.has(threadKey(bot, row.thread))) &&
           !state.chats[threadKey(bot, row.thread)]?.loaded,
       );
       let next = 0;
@@ -4080,8 +5112,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
       };
       void Promise.all(Array.from({ length: Math.min(PEEK_THREADS, busy.length) }, peek));
+      // A cached selection may have changed while the list was pending. Open only the one
+      // still on screen. A busy thread shares the open above; a removed one returns to main.
+      if (selected && !state.chats[threadKey(bot, selected)]?.loaded) {
+        if (liveThreads.has(threadKey(bot, selected))) await openOnce(bot, selected);
+        else dispatch({ type: "ui.thread", bot, thread: null });
+      }
     } catch {
-      /* an offline bot, or a bridge without threads: the bot row shows none */
+      /* an offline bot, or a bridge without threads: the rows held stay (none when there were none) */
     } finally {
       const left = (threadsInFlight.get(bot) ?? 1) - 1;
       if (left <= 0) threadsInFlight.delete(bot);
@@ -4092,10 +5130,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const loadThread = async (bot: string, thread: string, current: () => boolean = () => true) => {
     const key = threadRoute(bot, thread);
     const since = now();
+    const previous = state.chats[key];
     try {
       const res = await threadReq("thread.open", { bot, thread });
       if (!current()) return;
-      dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
+      dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since, thread: true });
+      reconcileCrossedEnd(bot, thread, previous, res);
       restoreHeldQueue(key);
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
@@ -4110,6 +5150,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // One thread.create, its row and chat opened; null (and a line where the person acted) when it is refused. A
   // `title` (a task's) names the thread until Hermes gives it one.
   const createThread = async (bot: string, title?: string): Promise<string | null> => {
+    const intent = ++navigation;
     try {
       const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
       const r = await threadReq("thread.create", title === undefined ? { bot, key } : { bot, key, title });
@@ -4117,11 +5158,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "thread.upsert", bot, row: { ...row, ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 } });
       const ck = threadRoute(bot, row.thread);
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
-      dispatch({ type: "ui.thread", bot, thread: row.thread });
+      if (intent === navigation) dispatch({ type: "ui.thread", bot, thread: row.thread });
       return row.thread;
     } catch (e) {
       fail(e);
-      threadNote(bot, tr("thread.newFailed", { error: errText(e) }));
+      threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation);
       return null;
     }
   };
@@ -4131,11 +5172,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const newThreads = new Map<string, Promise<string | null>>();
   // A thread action that failed says so where the person acted: the open chat of that bot (its main chat or the open
   // thread); from anywhere else the bot's chat opens with the line, since the sidebar + gives no room for one.
-  const threadNote = (bot: string, text: string) => {
+  const threadNote = (bot: string, text: string, mayNavigate = true) => {
     const here = state.selectedBot === bot && state.ui.view === "chat";
     const key = here && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
     const note = () => dispatch({ type: "system.note", bot: key, text, now: now() });
-    if (here) note();
+    if (here || !mayNavigate) note();
     else void selectBot(bot).then(note, note); // the chat's own read must not wipe the line
   };
 
@@ -4155,6 +5196,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }, 15_000);
       }
       bridge.onStatus((status) => {
+        if (status !== "open") modelWrites.clear();
         dispatch({ type: "conn", status, now: now() });
         if (status === "open") {
           if (opened) void resync().then(() => opts.onSettled?.());
@@ -4162,13 +5204,35 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
       });
       bridge.onAny((ev) => {
+        if (ev.event === "chat.reset") {
+          const key = ev.session ? threadKey(ev.bot, ev.session) : ev.bot;
+          modelWrites.delete(key);
+          forgetScroll(chatScrollKey(key));
+        }
+        if (ev.event === "model.outcome") {
+          // The gateway stream can beat the request's readback. Keep early decisions only for the
+          // duration of this chat's writes, then match against the bridge-issued request id.
+          const writes = modelWrites.get(ev.session ? threadKey(ev.bot, ev.session) : ev.bot);
+          if (writes) (writes.early ??= new Map()).set(ev.request_id, ev);
+        }
+        const ending = ev.event === "turn.end" && ev.outcome === "done" && !ev.quiet
+          ? state.chats[ev.session ? threadKey(ev.bot, ev.session) : ev.bot]?.turn : null;
         dispatch({ type: "event", ev, now: now() });
+        if (ending?.resumed) {
+          const ended = state.chats[ev.session ? threadKey(ev.bot, ev.session) : ev.bot]?.lastTurn;
+          if (ended?.id === ending.id) void refreshResumed(ev.bot, ev.session, ended);
+        }
         if (ev.event === "steer.leftover") {
           const key = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
+          let recovered = false;
           for (const row of state.chats[key]?.items ?? []) {
-            if (row.kind === "user" && row.held && row.steerLeftover && !held.has(row.id))
+            if (row.kind === "user" && row.held && row.steerLeftover && !held.has(row.id)) {
               held.set(row.id, { bot: key, text: row.text, wire: row.sent ?? row.text });
+              recovered = true;
+            }
           }
+          // This entry was recovered after dispatch. Save it without waiting for another event.
+          if (recovered) persistHeldQueues();
         }
         // a thread's turn started: a message held for it while it was on its way (a split thread) is steered in now
         if (ev.event === "turn.start" && ev.session) steerNext(folderKey(ev.bot, ev.session));
@@ -4178,7 +5242,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         opts.onEvent?.(ev.session ? { ...ev, bot: folderKey(ev.bot, ev.session) } : ev, state);
         for (const fn of [...eventFns]) fn(ev);
         if (ev.event === "elsewhere.update") void loadElsewhere(ev.bot);
-        if (ev.event === "turn.end") pruneHeld(ev.session ? folderKey(ev.bot, ev.session) : ev.bot);
+        if (ev.event === "turn.end" || ev.event === "chat.reset" || ev.event === "rewound")
+          pruneHeld(ev.session ? folderKey(ev.bot, ev.session) : ev.bot);
+        if (ev.event === "chat.reset" && ev.session) void loadThreads(ev.bot);
         // the chat's turn spoke: a message held behind it waits the full quiet time again
         if (quietFor.has(ev.session ? folderKey(ev.bot, ev.session) : ev.bot)) watchTurn(ev.session ? folderKey(ev.bot, ev.session) : ev.bot);
         // After a turn the person pointed at a thread, re-read the places so the bot's new reply shows there.
@@ -4217,8 +5283,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             dispatch({ type: "thread.note", bot: tev.bot, message: tev.message, item: { kind: "threadLink", id: `split-${tev.thread}`, ts: now() / 1000, bot: tev.bot, thread: tev.thread, title: tev.title } });
           } else if (tev.event === "thread.split_failed") {
             // a block the bot wrote opened no thread (or its task never reached it): the main chat says so
-            // past the turn's three threads (`limit`): the block opened nothing, and the line names it
-            const key = tev.stage === "send" ? "thread.splitSendFailed" : tev.stage === "limit" ? "thread.splitLimit" : "thread.splitFailed";
+            // past the turn's three threads (`limit`), or in a turn the person did not start (`unasked`): the block
+            // opened nothing, and the line names it
+            const key = tev.stage === "send" ? "thread.splitSendFailed" : tev.stage === "limit" ? "thread.splitLimit"
+              : tev.stage === "unasked" ? "thread.splitUnasked" : "thread.splitFailed";
             dispatch({ type: "system.note", bot: tev.bot, text: tr(key, { title: tev.title, error: tev.error }), now: now() });
           } else if (tev.event === "thread.route") {
             // the bot thinks the person's last message belongs in an open thread: ask, move nothing
@@ -4231,19 +5299,52 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           }
           // a thread the bot opened itself (or another window made): the list re-reads
           else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread)) void loadThreads(tev.bot);
-        } else {
+        } else if (ev.event === "turn.start" || ev.event === "turn.end" || ev.event === "chat.bg" || ev.event === "message" || ev.event === "session.title") {
           const row = threadOf(ev);
-          if (row && (ev.event === "turn.start" || ev.event === "turn.end" || ev.event === "message" || ev.event === "session.title")) {
+          if (row) {
             const title = ev.event === "session.title" ? ev.title.trim() : row.title;
-            dispatch({ type: "thread.upsert", bot: ev.bot, row: { ...row, title, last: now() / 1000, running: ev.event === "turn.start" || (ev.event !== "turn.end" && row.running) } });
+            const bg_waiting =
+              ev.event === "turn.end" || ev.event === "chat.bg"
+                ? Math.max(0, ev.bg_waiting ?? 0)
+                : ev.event === "turn.start"
+                  ? 0
+                  : row.bg_waiting;
+            dispatch({
+              type: "thread.upsert",
+              bot: ev.bot,
+              row: {
+                ...row,
+                title,
+                last: ev.event === "chat.bg" ? row.last : now() / 1000,
+                running: ev.event === "turn.start" || (ev.event !== "turn.end" && row.running),
+                bg_waiting,
+              },
+            });
           }
         }
+        if (
+          ev.event === "device.authorize" ||
+          ev.event === "device.exec" ||
+          ev.event === "device.cancel" ||
+          ev.event === "device.release" ||
+          ev.event === "device.expired"
+        ) {
+          void handleDeviceBridgeEvent(ev, (params) => bridge.request("device.respond", params));
+          return;
+        }
         // a bot that came online after cold boot / offline failure whose threads were never loaded yet: list them now
+        if (ev.event === "bot.status" && !ev.session) {
+          if (ev.status === "online") {
+            void syncUserDeviceDeclaration((device, b) => bridge.request("device.declare", b ? { bot: b, device } : { device }), ev.bot);
+          } else if (ev.status === "offline") {
+            clearPendingDeviceAuthorizesForBot(ev.bot);
+          }
+        }
         if (
           ev.event === "bot.status" &&
           !ev.session &&
           ev.status === "online" &&
-          !state.threads[ev.bot] &&
+          !threadsListed.has(ev.bot) &&
           !threadsInFlight.has(ev.bot) &&
           (ev.bot === state.selectedBot || selectSidebarBots(state).some((b) => b.name === ev.bot))
         ) {
@@ -4252,7 +5353,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // a restarted bot is attached again: its chat re-reads itself, as after a reconnect; a bot outside the list
         // is asked again, because the restart dropped the bridge's link to its Bot Chat
         if (ev.event === "bot.restarted" && ev.ok) {
+          for (const [key, writes] of modelWrites) if (writes.bot === ev.bot) modelWrites.delete(key);
           modelsSeq[ev.bot] = (modelsSeq[ev.bot] ?? 0) + 1;
+          delete modelsLoadedAt[ev.bot];
           if (state.chats[ev.bot]?.loaded) void readChat(ev.bot).catch(() => {});
           else if (selectUnlisted(state).some((b) => b.name === ev.bot)) void peekAsks(ev.bot);
           if (state.selectedBot === ev.bot) void loadModels(ev.bot);
@@ -4270,7 +5373,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       try {
         dispatch({ type: "hello", hello: await bridge.request("hello", {}) });
         const { bots } = await bridge.request("bots.list", {});
+        if (opts.readingReady) await opts.readingReady;
         dispatch({ type: "bots", bots });
+        // each bot's rows from the last listing, drawn now; its thread.list answer replaces them
+        const cached = threadCache?.read(bots.map((b) => b.name)) ?? {};
+        dispatch({ type: "threads.cached", threads: Object.fromEntries(Object.entries(cached).map(([b, rows]) => [b, rows.map(fromCache)])) });
+        void syncUserDeviceDeclaration((device, b) => bridge.request("device.declare", b ? { bot: b, device } : { device }));
         // Drop any saved held-queue entries belonging to bots that no longer exist.
         const knownBots = bots.map((b) => b.name);
         let prunedQueues = false;
@@ -4296,9 +5404,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
               : listed[0];
         void loadAutomations();
         void loadPlatforms();
+        void actions.loadCloud({ quiet: true });
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
         const loading = first ? selectBot(first) : Promise.resolve();
+        // Restore a cached selection now. Its first listing opens it if it is still selected.
+        const thread = back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
+        const has = () => !!thread && !!first && (state.threads[first] ?? []).some((r) => r.thread === thread);
+        const cachedSelection = has();
+        if (thread && first && cachedSelection) dispatch({ type: "ui.thread", bot: first, thread });
         if (back?.bot && back.bot === first) {
           const { panelOpen, panelTab, runsFull, runId } = back;
           // a TERMINALS session comes back open (sessions/entry.ts)
@@ -4306,6 +5420,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
         } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session });
         await loading;
+        if (!cachedSelection && thread && first && has() && state.selectedBot === first && state.ui.view === "chat" && !state.ui.thread)
+          await actions.openThread(first, thread);
         // Load the other listed chats too, so the sidebar can show previews and unread counts. A profile outside
         // the list is not opened as a chat (that would make its Bot Chat, and list it): it is only asked for the
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
@@ -4335,7 +5451,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       opts.onSettled?.();
     },
     selectBot,
-    async send(text) {
+    async send(text, voice) {
       const bot = state.selectedBot;
       const t = text.trim();
       if (!bot || !t) return;
@@ -4344,9 +5460,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const reply = chip ? { source: chip.source, label: chip.place } : undefined;
       const wire = toWire(t, skillNames.get(bot) ?? []);
       // /usage, /status and /model during a turn: at once, nothing queued (runNow)
-      if (!chip && runNow(bot, bot, t)) return;
+      if (!chip && !voice && runNow(bot, bot, t)) return;
       // a turn runs: omher holds it (steer queue) and sends it when the turn ends
-      if (holdIfBusy(bot, id, { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) }, { type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) })) {
+      if (!voice && holdIfBusy(bot, id, { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) }, { type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) })) {
         if (chip) dispatch({ type: "reply.set", bot, chip: null });
         return;
       }
@@ -4354,8 +5470,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) });
       if (chip) dispatch({ type: "reply.set", bot, chip: null });
       try {
-        const r = await bridge.request("chat.send", chip ? { bot, text: wire, reply_to: chip.session_id } : { bot, text: wire });
-        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+        const pick = modelWrites.get(bot)?.tail;
+        if (pick) await pick;
+        const r = await bridge.request("chat.send", {
+          bot,
+          text: wire,
+          ...(chip ? { reply_to: chip.session_id } : {}),
+          ...(state.ui.threadModeOff.includes(bot) ? { auto_thread: false } : {}),
+          ...(voice ?? {}),
+        });
+        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
+        if (r?.reset || r?.rewound) held.delete(id);
       } catch (e) {
         dispatch({ type: "send.failed", bot, id, error: errText(e) });
       }
@@ -4364,6 +5489,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const b = botArg(bot);
       if (b) dispatch({ type: "reply.set", bot: b, chip });
     },
+    dropSuggestion(key) {
+      dispatch({ type: "suggestion.drop", bot: key });
+    },
     async sendWithFiles(text, files) {
       const bot = state.selectedBot;
       if (!bot) return;
@@ -4371,7 +5499,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return sendFiles(bot, { bot }, text, files);
     },
     async threadSendWithFiles(bot, thread, text, files) {
-      if (!files.length) return actions.threadSend(bot, thread, text);
+      if (!files.length) {
+        await actions.threadSend(bot, thread, text);
+        return;
+      }
       const key = threadRoute(bot, thread);
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       // the row reads the first words at once, as a typed first message does; Hermes' own title replaces them
@@ -4399,7 +5530,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "queue.steered", bot, id, ok: false, now: now(), unknown: true });
       }, STEER_REPLY_MS);
       try {
-        const status = (await bridge.request("chat.steer", { ...chatTarget(bot, botNames(state)), text: p.wire })).status;
+        const target = chatTarget(bot, botNames(state));
+        const status = (
+          await bridge.request("chat.steer", {
+            ...target,
+            text: p.wire,
+            ...(!target.session && state.ui.threadModeOff.includes(target.bot) ? { auto_thread: false } : {}),
+          })
+        ).status;
         ok = status === "queued";
         // Hermes could not say whether the agent saw it: the same as no answer, the person decides
         unknown = status === "uncertain";
@@ -4465,16 +5603,24 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     draftClarify: (requestId, draft, bot) => dispatch({ type: "clarify.draft", bot, request_id: requestId, draft }),
     loadElsewhere,    loadRoutines,
     loadAutomations,
+    loadAutomationsProof,
     loadPlatforms,
     loadModels,
-    openAutomations: (job, bot) => {
-      dispatch({ type: "ui.automations", job, bot });
+    openAutomations: (job, bot, opts) => {
+      dispatch({
+        type: "ui.automations",
+        job,
+        bot,
+        openProof: opts?.openProof,
+        proofApprox: opts?.proofApprox,
+        approxTs: opts?.approxTs,
+      });
       void loadAutomations();
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
     openThreads: () => dispatch({ type: "ui.threads" }),
     openRooms: (roomId, opts) => {
-      dispatch({ type: "ui.rooms", roomId, create: opts?.create });
+      dispatch({ type: "ui.rooms", roomId, create: opts?.create, fromKanban: opts?.fromKanban });
     },
     async loadRooms(bot, opts) {
       const locals = state.bots.filter((b) => !b.host);
@@ -4484,7 +5630,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       try {
         const res = await bridge.request("rooms.list", { bot: host.name });
         if (seq !== roomsSeq) return;
-        dispatch({ type: "rooms.loaded", rooms: res.rooms, seatable: res.seatable });
+        dispatch({
+          type: "rooms.loaded",
+          rooms: res.rooms,
+          seatable: res.seatable,
+          canEditMembers: res.can_edit_members,
+        });
       } catch (e) {
         if (!opts?.quiet) throw e;
       }
@@ -4535,13 +5686,55 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         : verb === "login"
           ? bridge.request("apps.login", { bot, name })
           : bridge.request("apps.remove", { bot, name }),
+    mcpStatus: (bot) => bridge.request("mcp.status", { bot }),
+    mcpTest: (bot, name, refresh) => bridge.request("mcp.test", { bot, name, ...(refresh !== undefined ? { refresh } : {}) }),
+    mcpReload: (bot, confirm) => bridge.request("mcp.reload", { bot, ...(confirm !== undefined ? { confirm } : {}) }),
+    async loadCloud(opts) {
+      if (remoteOnly()) return null;
+      const seq = ++cloudSeq;
+      dispatch({ type: "cloud.loading", loading: true });
+      try {
+        const res = opts?.refresh
+          ? await bridge.request("cloud.refresh", opts.accountId ? { account_id: opts.accountId } : {})
+          : await bridge.request("cloud.machines", {});
+        if (seq !== cloudSeq) return null;
+        dispatch({ type: "cloud.loaded", cloud: res });
+        return res;
+      } catch (e) {
+        if (seq === cloudSeq) dispatch({ type: "cloud.loading", loading: false });
+        if (!opts?.quiet) throw e;
+        return null;
+      }
+    },
+    componentUpdate: (params) => bridge.request("updates.component", params),
+    cloudStart: (agentId, accountId) =>
+      bridge.request("cloud.start", accountId ? { agent_id: agentId, account_id: accountId } : { agent_id: agentId }),
+    cloudConnect: (agentId, accountId) =>
+      bridge.request("cloud.connect", accountId ? { agent_id: agentId, account_id: accountId } : { agent_id: agentId }),
+    acpRegistry: (refresh) => bridge.request("acp.registry", refresh ? { refresh: true } : {}),
+    acpIcon: (id) => bridge.request("acp.icon", { agent: id }),
     computerStatus: () => bridge.request("computer.status", {}),
     computerBot: (bot) => bridge.request("computer.bot", { bot }),
     computerToggle: (bot, on) => bridge.request("computer.toggle", { bot, on }),
     computerDriver: (verb) => (verb === "install" ? bridge.request("computer.install", {}) : bridge.request("computer.grant", {})),
+    machinesList: () => bridge.request("machines.list", {}),
+    machinesSet: (params) => bridge.request("machines.set", params),
     voiceInfo: (bot) => bridge.request("voice.info", { bot }),
     voiceTranscribe: (bot, data_base64, mime) => bridge.request("voice.transcribe", { bot, data_base64, mime }),
     voiceSpeak: (bot, text, part) => bridge.request("voice.speak", { bot, text, part }),
+    voiceLiveStatus: (bot) => bridge.request("voice.live_status", { bot }),
+    voiceLiveSession: (bot, sdp, history) =>
+      bridge.request("voice.live_session", history?.length ? { bot, sdp, history } : { bot, sdp }),
+    voiceLease: (bot, kind, lease, active) => bridge.request("voice.lease", { bot, kind, lease, active }),
+    voiceSetMode: (bot, mode) => bridge.request("voice.set_mode", { bot, mode }),
+    voiceSttStart: (bot, sample_rate) => bridge.request("voice.stt.start", { bot, sample_rate }),
+    voiceSttChunk: (bot, stream_id, data_base64) => bridge.request("voice.stt.chunk", { bot, stream_id, data_base64 }),
+    voiceSttStop: (bot, stream_id) => bridge.request("voice.stt.stop", { bot, stream_id }),
+    voiceSttCancel: (bot, stream_id) => bridge.request("voice.stt.cancel", { bot, stream_id }),
+    voiceTtsStart: (bot) => bridge.request("voice.tts.start", { bot }),
+    voiceTtsFeed: (bot, stream_id, text) => bridge.request("voice.tts.feed", { bot, stream_id, text }),
+    voiceTtsFinish: (bot, stream_id) => bridge.request("voice.tts.finish", { bot, stream_id }),
+    voiceTtsStop: (bot, stream_id) => bridge.request("voice.tts.stop", { bot, stream_id }),
     fallbackGet: (bot) => bridge.request("fallback.get", { bot }),
     fallbackSet: (bot, chain, base) => bridge.request("fallback.set", { bot, chain, base }),
     setLanguage(lang) {
@@ -4556,20 +5749,37 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async setModel(change, which) {
       const bot = which ?? state.selectedBot;
       if (!bot) return;
-      try {
-        const current = await bridge.request("chat.set_model", { bot, ...change });
-        dispatch({ type: "model.set", bot, current });
-      } catch (e) {
-        fail(e);
-      }
+      const prevChat = state.chats[bot];
+      const prevBot = state.bots.find((b) => b.name === bot);
+      const prevOpts = state.models[bot];
+      const current = {
+        model: prevChat?.model || prevOpts?.current.model || prevBot?.model || "",
+        provider: prevChat?.provider || prevOpts?.current.provider || prevBot?.provider || "",
+        reasoning: prevChat?.reasoning || prevOpts?.current.reasoning || "",
+        reasoning_wire: prevChat?.reasoning ? prevChat.reasoningWire : (prevOpts?.current.reasoning_wire ?? ""),
+        reasoning_levels: prevOpts?.reasoning_levels,
+      };
+      return writeModel(
+        bot, bot, current, change,
+        () => bridge.request("chat.set_model", { bot, ...change }),
+        (current) => dispatch({ type: "model.set", bot, current }),
+      );
     },
     async threadSetModel(bot, thread, change) {
-      try {
-        const current = await bridge.request("chat.set_model", { bot, session: thread, ...change });
-        dispatch({ type: "thread.model", bot, thread, current });
-      } catch (e) {
-        fail(e);
-      }
+      const key = threadKey(bot, thread);
+      const prevChat = state.chats[key];
+      const current = {
+        model: prevChat?.model || "",
+        provider: prevChat?.provider || "",
+        reasoning: prevChat?.reasoning || "",
+        reasoning_wire: prevChat?.reasoningWire ?? "",
+        reasoning_levels: prevChat?.reasoningLevels,
+      };
+      return writeModel(
+        key, bot, current, change,
+        () => bridge.request("chat.set_model", { bot, session: thread, ...change }),
+        (current) => dispatch({ type: "thread.model", bot, thread, current }),
+      );
     },
     botReady: (bot, provider) => bridge.request("bots.ready", provider ? { bot, provider } : { bot }),
     togglePanel: (open) => dispatch({ type: "ui.panel", open }),
@@ -4614,6 +5824,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     pinBot(bot, on) {
       dispatch({ type: "ui.pin", bot, on });
       saveList("omher.pinned", state.ui.pinned);
+    },
+    setThreadMode(bot, on) {
+      dispatch({ type: "ui.threadMode", bot, on });
+      saveList("omher.threadModeOff", state.ui.threadModeOff);
     },
     listBot,
     moveBot(bot, to) {
@@ -4719,7 +5933,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     avatarOf: (bot) => bridge.request("bots.avatar", { bot }),
     panelTerminal: (bot) => bridge.request("panel.terminal", { bot }),
     panelWorktrees: (bot) => bridge.request("panel.worktrees", { bot }),
-    panelDiff: (bot, path) => bridge.request("panel.diff", { bot, path }),
+    async panelDiff(bot, path, scope) {
+      const diff = await bridge.request("panel.diff", scope ? { bot, path, scope } : { bot, path });
+      // Older bridges ignore scope. Never bind Branch comments or ship controls to their default diff.
+      if (scope === "branch" && diff.scope !== "branch") throw new Error(tr("pn.branchUnsupported"));
+      return diff;
+    },
+    shipState: (bot, path) => bridge.request("panel.ship_state", { bot, path }),
+    shipCommit: (bot, path, message, files) => bridge.request("panel.commit", files ? { bot, path, message, files } : { bot, path, message }),
+    shipPush: (bot, path) => bridge.request("panel.push", { bot, path }),
+    shipPr: (bot, path, title, body) => bridge.request("panel.open_pr", { bot, path, title, body: body ?? "" }),
     // a thread's bubbles name their chat key (`fold:<bot>:<thread>`): the file is the bot's, asked as the bot
     readMedia: (key, path, info) => {
       const bot = chatTarget(key, botNames(state)).bot;
@@ -4761,6 +5984,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     restartScope: (bot) => bridge.request("bots.restart_scope", { bot }),
     reloadPlugins: (bot, name) => bridge.request("plugins.reload", name ? { bot, name } : { bot }),
     loadThreads,
+    async retryThreads(bot) {
+      dispatch({ type: "threads.failed", bot, failed: false });
+      await loadThreads(bot);
+    },
     newThread(bot) {
       // one press = one thread: a second press while the create is out reuses it (a fresh key would make a second thread)
       const out = newThreads.get(bot);
@@ -4778,11 +6005,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
       if (!thread) return selectBot(bot);
       dispatch({ type: "ui.thread", bot, thread });
+      if (cachedThread(bot, thread)) return loadThreads(bot);
       // a thread whose open failed (an automatic open refused by the 48-open cap, a gateway timeout) opens again
       const c = state.chats[threadKey(bot, thread)];
       if (!c?.loaded || c.openError) await openOnce(bot, thread);
     },
-    async threadSend(bot, thread, text) {
+    async peekThread(bot, thread) {
+      const key = threadKey(bot, thread);
+      const done = (): ThreadPeekResult => {
+        const c = state.chats[key];
+        return c?.loaded && !c.openError ? { ok: true } : { ok: false, error: c?.openError || READ_LOST };
+      };
+      if (cachedThread(bot, thread)) {
+        await loadThreads(bot);
+        // Selection or the busy-thread pass may already have opened this preview.
+        if (!threadKeys.has(key) || state.chats[key]?.loaded) return done();
+      }
+      const c = state.chats[key];
+      if (!c?.loaded || c.openError) await openOnce(bot, thread);
+      return done();
+    },
+    async threadSend(bot, thread, text, voice) {
       const key = threadRoute(bot, thread);
       const id = `local-${++localSeq}`;
       const t = text.trim();
@@ -4790,18 +6033,24 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const wire = toWire(t, skillNames.get(bot) ?? []);
       const skills = tokenNames(t, bot);
       // /usage and /status during the thread's turn: at once, nothing queued (runNow)
-      if (runNow(key, bot, t, thread)) return;
+      if (!voice && runNow(key, bot, t, thread)) return { status: "ran" };
       // typed while the thread's turn runs: the same steer queue as the main chat (held, sent in order)
-      if (holdIfBusy(key, id, { text: t, wire }, { type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills })) return;
+      if (!voice && holdIfBusy(key, id, { text: t, wire }, { type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills })) return { status: "queued" };
       dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills });
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
-      // the row reads the first words at once; Hermes' own title replaces them when it lands
-      if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(text), last: now() / 1000 } });
+      // the row reads the first words at once; Hermes' own title replaces them when it lands (never for /new or /undo)
+      if (row && !row.title && !/^\/(?:new|reset|clear|undo)(?:\s|$)/i.test(t))
+        dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(text), last: now() / 1000 } });
       try {
-        const r = await bridge.request("chat.send", { bot, session: thread, text: wire });
-        dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+        const pick = modelWrites.get(key)?.tail;
+        if (pick) await pick;
+        const r = await bridge.request("chat.send", { bot, session: thread, text: wire, ...(voice ?? {}) });
+        dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
+        return { status: "sent" };
       } catch (e) {
-        dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
+        const error = errText(e);
+        dispatch({ type: "send.failed", bot: key, id, error });
+        return { status: "failed", error };
       }
     },
     async openHer(bot) {
@@ -4843,7 +6092,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: t });
       try {
         const r = await bridge.request("chat.send", { bot, session, text: t });
-        dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+        dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
         return true;
       } catch (e) {
         if ((e as { code?: string })?.code === "not_found") {
@@ -4855,7 +6104,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
                 dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: t });
               }
               const r = await bridge.request("chat.send", { bot, session: fresh, text: t });
-              dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+              dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
               return true;
             } catch (retryErr) {
               dispatch({ type: "send.failed", bot: key, id, error: errText(retryErr) });
@@ -4936,6 +6185,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     chatBtw: (bot, text, session) => bridge.request("chat.btw", session ? { bot, text, session } : { bot, text }),
     chatBranch: (bot, opts) => bridge.request("chat.branch", { bot, ...(opts ?? {}) }),
     chatCompress: (bot, session) => bridge.request("chat.compress", session ? { bot, session } : { bot }),
+    chatReset: (bot, session) => bridge.request("chat.reset", session ? { bot, session } : { bot }),
     sessionContext: (bot, session) => bridge.request("session.context", session ? { bot, session } : { bot }),
     rollbackList: (bot, session) => bridge.request("rollback.list", session ? { bot, session } : { bot }),
     rollbackDiff: (bot, hash, session) => bridge.request("rollback.diff", session ? { bot, hash, session } : { bot, hash }),
@@ -4954,6 +6204,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       bridge.request("subagents.steer", session ? { bot, subagent_id: subagentId, text, session } : { bot, subagent_id: subagentId, text }),
     subagentsInterrupt: (bot, subagentId, session) =>
       bridge.request("subagents.interrupt", session ? { bot, subagent_id: subagentId, session } : { bot, subagent_id: subagentId }),
+    subagentsRoster: (bot) => bridge.request("subagents.roster", { bot }),
+    delegationStatus: (bot) => bridge.request("delegation.status", { bot }),
+    delegationPause: (bot, paused) => bridge.request("delegation.pause", { bot, paused }),
+    declareDevice: (device, bot) => bridge.request("device.declare", bot ? { bot, device } : { device }),
+    respondDevice: (params) => bridge.request("device.respond", params),
     inboxList: (bot, limit) => bridge.request("inbox.list", limit !== undefined ? { bot, limit } : { bot }),
     inboxRead: (bot, sessionId, read) => bridge.request("inbox.read", read !== undefined ? { bot, session_id: sessionId, read } : { bot, session_id: sessionId }),
     roomsList: (bot) => bridge.request("rooms.list", { bot }),
@@ -4966,20 +6221,43 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(sinceSeq !== undefined ? { since_seq: sinceSeq } : {}),
         ...(limit !== undefined ? { limit } : {}),
       }),
-    roomsSend: (bot, roomId, text, opts) =>
-      bridge.request("rooms.send", {
-        bot,
-        room_id: roomId,
-        text,
-        ...(opts?.threadId ? { thread_id: opts.threadId } : {}),
-        ...(opts?.attachments && opts.attachments.length > 0 ? { attachments: opts.attachments } : {}),
-      }),
+    roomsSend: async (bot, roomId, text, opts) => {
+      const settle = takeRoomDraft(roomId, text, opts?.onRestore);
+      let accepted = false;
+      try {
+        const result = await bridge.request("rooms.send", {
+          bot,
+          room_id: roomId,
+          text,
+          ...(opts?.threadId ? { thread_id: opts.threadId } : {}),
+          ...(opts?.attachments && opts.attachments.length > 0 ? { attachments: opts.attachments } : {}),
+        });
+        accepted = result.accepted;
+        return result;
+      } finally {
+        settle(accepted);
+      }
+    },
     roomsStop: (bot, roomId) => bridge.request("rooms.stop", { bot, room_id: roomId }),
     roomsRename: (bot, roomId, name) => bridge.request("rooms.rename", { bot, room_id: roomId, name }),
-    roomsDisband: (bot, roomId) => bridge.request("rooms.disband", { bot, room_id: roomId }),
+    roomsDisband: async (bot, roomId) => {
+      const result = await bridge.request("rooms.disband", { bot, room_id: roomId });
+      if (result.disbanded) {
+        forgetScroll(roomScrollKey(bot, roomId));
+        setDraft(roomDraftKey(roomId), "");
+      }
+      return result;
+    },
     roomsContext: (bot, roomId, patch) => bridge.request("rooms.context", { bot, room_id: roomId, ...patch }),
     roomsContinue: (bot, roomId, discussionEventId) =>
       bridge.request("rooms.continue", { bot, room_id: roomId, discussion_event_id: discussionEventId }),
+    roomsUpdateMembers: (bot, roomId, expectedRevision, members) =>
+      bridge.request("rooms.update_members", {
+        bot,
+        room_id: roomId,
+        expected_revision: expectedRevision,
+        members,
+      }),
     roomsApprove: (bot, roomId, p) => bridge.request("rooms.approve", { bot, room_id: roomId, ...p }),
     roomsRetry: (bot, roomId, p) => bridge.request("rooms.retry", { bot, room_id: roomId, ...p }),
     roomsDiscard: (bot, roomId, p) => bridge.request("rooms.discard", { bot, room_id: roomId, ...p }),
@@ -5000,9 +6278,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    subscribeView: views.subscribe,
+    subscribeBots(fn) {
+      botListeners.add(fn);
+      return () => botListeners.delete(fn);
+    },
     dispatch,
     actions,
     dispose() {
+      views.dispose();
+      botListeners.clear();
       if (wakeTimer !== null) clearInterval(wakeTimer);
       wakeTimer = null;
     },
@@ -5049,6 +6334,7 @@ export function setNotifyErrorsEnabled(on: boolean): void {
 let singleton: Store | null = null;
 export function getStore(): Store {
   return (singleton ??= createStore(new BridgeClient(), {
+    readingReady: loadScroll(),
     onEvent(ev, state) {
       notifySessionEvent(ev, state);
     },
@@ -5063,6 +6349,7 @@ export function getStore(): Store {
       }
     },
     hiddenBots: () => readList("omher.hidden"),
+    threadCache: typeof localStorage !== "undefined" ? localThreadCache() : undefined,
     heldQueue: sessionHeldQueueStorage,
   }));
 }
@@ -5146,8 +6433,8 @@ export function setSessionKeyLookup(fn: (id: string | null) => string | null): v
   sessionKeyOf = fn;
 }
 
-/** The whole view model plus actions. Re-renders on any state change. */
+/** The whole view model plus actions, sharing a frame for rapid text appends. */
 export function useStore(): AppState & Actions {
   const s = getStore();
-  return useSyncExternalStore(s.subscribe, s.getSnapshot, s.getSnapshot);
+  return useSyncExternalStore(s.subscribeView, s.getSnapshot, s.getSnapshot);
 }

@@ -23,6 +23,7 @@
 </section><section class="docs-section" id="diagnosis"><h2>기억한 규칙이 지켜지지 않을 때</h2>
 <p>순서대로 진단하세요. 기록이 저장되었나요? 승인되었고 최신 상태인가요? 범위와 principal이 이 화면에 맞나요? 선택되었나요? 구성된 맥락의 예산에 들어갔나요? host가 받았나요? model이 실제로 사용했나요? recall 표시는 이 전체 과정 중 일부만 알려 줍니다. 대화에 이미 제공한 기록은 전문의 반복 주입을 생략할 수도 있습니다.</p>
 <p>“메모리가 고장 났다”고 단정하지 말고 Hermes에 관련 기록과 recall 제외 사유를 확인해 달라고 요청하세요. 예산을 늘리기 전에 오래된 범위나 검토 결정을 바로잡으세요. 맥락이 전달됐는데 답변이 무시했다면, 저장 문제와 별개로 지침 충돌과 model 동작을 조사하세요. 맥락 누락이 아니라 잘못된 워크플로가 원인이라면 <a href="/docs/skill-router/">skill router 가이드</a>를 확인하세요.</p>
+<p>진행 중이던 작업을 찾으시나요? <a href="/faq/#resume-work">다른 화면에서 작업을 이어가는 방법</a>을 확인하세요.</p>
 </section><section class="docs-section" id="native"><h2>Hermes 소유 메모리: 읽기는 쓰기가 아닙니다</h2>
 <p>OMH는 Hermes 소유의 <code>MEMORY.md</code>나 <code>USER.md</code>를 직접 다시 쓰지 않습니다. 자문용 구현은 해당 파일의 읽기 전용 스냅샷을 읽어 항목과 용량을 확인할 수 있습니다. 이는 파일을 수정하는 것과도, 불투명한 host 내부 상태에 접근한다고 주장하는 것과도 다릅니다. Hermes 자체 파일의 편집은 계속 Hermes native 메모리 도구가 담당합니다.</p>
 </section><section class="docs-section" id="faq"><h2>자주 묻는 질문</h2>

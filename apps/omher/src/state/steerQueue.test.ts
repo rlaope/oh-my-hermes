@@ -641,6 +641,50 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     return { f, store, a: store.actions, chat: () => store.getState().chats.kami };
   };
 
+  it("persists a returned steer immediately even when a reread replaced the local id", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+    const { f, a, store, chat } = await busyPersisted();
+    f.setSteer("queued");
+    const text = "unread";
+    await a.send(text);
+    store.dispatch({
+      type: "chat.opened", bot: "kami", now: T0 + 2000,
+      res: {
+        session_id: "s-kami", running: true, model: "m", provider: "p", reasoning: "high",
+        messages: [{ id: "saved", role: "user", text, ts: T0 / 1000 + 1, steered: true }],
+      },
+    });
+    f.emit({ event: "steer.leftover", bot: "kami", text });
+    expect(heldIds(chat())).toEqual(["saved"]);
+    expect(readSavedHeldQueues().kami).toMatchObject([{ text }]);
+    await turn(f);
+    expect(f.sends()).toEqual([text]);
+  });
+
+  it("streams without rereading an attachment sent mid-turn: it went to Hermes' queue once, at once", async () => {
+    const ss = stubSessionStorage();
+    cleanup = ss.restore;
+    const { f, a, chat } = await busyPersisted();
+    let reads = 0;
+    await a.sendWithFiles("later", [{
+      get name() { reads++; return "photo.png"; }, size: 10, kind: "image", attach: "image", url: "blob:photo", read: async () => "AA==",
+    }]);
+    // out before the turn ends, into Hermes' own queue; nothing kept for a reload
+    expect(f.sends()).toHaveLength(1);
+    expect(readSavedHeldQueues()).toEqual({});
+    reads = 0;
+    for (const text of ["one", "two", "three"]) {
+      f.emit({ event: "thinking", bot: "kami" });
+      f.emit({ event: "delta", bot: "kami", text });
+    }
+    expect(chat().turn?.streaming).toBe("onetwothree");
+    expect(reads).toBe(0);
+    await turn(f);
+    expect(f.count("chat.attach")).toBe(1);
+    expect(f.sends()).toHaveLength(1);
+  });
+
   it("restores queued messages into the timeline across reload while turn is still running, then sends on turn.end without a phantom chime", async () => {
     const ss = stubSessionStorage();
     cleanup = ss.restore;
@@ -792,14 +836,38 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     expect(readSavedHeldQueues()).toEqual({});
   });
 
-  it("does not persist file-bearing held items to sessionStorage (they fall back to heldDrafts)", async () => {
+  it("a file-bearing held item keeps only its files' names across reload: the row comes back unsent, saying so", async () => {
     const ss = stubSessionStorage();
     cleanup = ss.restore;
 
     const { a, chat } = await busyPersisted();
-    await a.sendWithFiles("with photo", [{ name: "a.png", size: 10, kind: "image", attach: "image", url: null, read: async () => "AA==" }]);
-    expect(heldIds(chat())).toHaveLength(1);
+    // a message the app holds (its steer refused) waits ahead, so the picture behind it is held by the app too
+    await a.send("first");
+    await tick();
+    await a.sendWithFiles("wiper photo", [{ name: "wiper.png", size: 10, kind: "image", attach: "image", url: "blob:w", read: async () => "AA==" }]);
+    expect(heldIds(chat())).toHaveLength(2);
+    // no bytes and no blob URL are saved: only what the bubble needs to say what was lost
+    expect(readSavedHeldQueues().kami[1]).toEqual(expect.objectContaining({ text: "wiper photo", files: [{ name: "wiper.png", size: 10, kind: "image" }] }));
+
+    // reload while the turn still runs
+    const f2 = fake();
+    f2.setRunning(true);
+    let clock = T0 + 5_000;
+    const store2 = createStore(f2.bridge, { now: () => (clock += 10), heldQueue: sessionHeldQueueStorage });
+    await store2.actions.init();
+    const row = store2.getState().chats.kami.items.find((i) => i.kind === "user" && i.text === "wiper photo");
+    // never silently text-only: the file row stays (no picture: its bytes are gone) and it says why it was not sent
+    expect(row).toMatchObject({ files: [{ name: "wiper.png", size: 10, kind: "image", url: null }], error: "files were not kept across the reload, attach them again" });
+    expect(row).not.toHaveProperty("held");
+    // and it is never sent without its picture, not even after the turn (the text held ahead of it goes)
+    await turn(f2);
+    expect(f2.sends()).toEqual(["first"]);
     expect(readSavedHeldQueues()).toEqual({});
+  });
+
+  it("the words of a held item with files stay in the box after reload (heldDrafts is not stripped of them)", () => {
+    const saved = { kami: [{ text: "wiper photo", wire: "wiper photo", tsMs: T0, files: [{ name: "w.png", size: 1, kind: "image" as const }] }] };
+    expect(stripSavedHeldFromDrafts({ kami: "wiper photo" }, saved)).toEqual({ kami: "wiper photo" });
   });
 
   it("does not falsely dedupe a legitimate repeated message queued after an identical prompt started the turn", async () => {

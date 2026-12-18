@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ko",
-  "source_commit": "f96bef164cdb7611aeeb14b97221fc5b788678ef",
+  "source_commit": "6af778e59be2504908fdf6793e88d31bb5b187a6",
   "common": {
     "home_label": "홈",
     "docs_label": "문서",
@@ -11,7 +11,7 @@
   },
   "llms": {
     "title": "Oh My Hermes 한국어 자료",
-    "definition": "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 작업 종류별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 제공합니다. omher는 그 데스크톱 앱입니다.",
+    "definition": "Oh My Hermes(OMH)는 Nous Research의 Hermes Agent를 위한 독립 오픈소스 플러그인입니다. 원하는 결과를 평소 말투로 설명하면 OMH가 Hermes의 스킬 선택, 작업 분담과 결과 검증을 돕습니다. omher는 macOS, Windows, Linux에서 Hermes 봇과 대화할 수 있는 데스크톱 앱입니다.",
     "notice": "Oh My Hermes는 독립 오픈소스 프로젝트입니다. 이 자료는 한국어로 번역한 핵심 페이지를 다루며, 보조 기술 문서는 영문 참고 자료로 안내합니다.",
     "pages_heading": "한국어 페이지",
     "english_heading": "영문 참고 자료",
@@ -22,7 +22,7 @@
     "chain.head.category": "category",
     "chain.head.effort": "reasoning effort",
     "chain.note": "그 결과물은 준비된 routing 설정일 뿐이며, 제공자 가용성·자격 증명·디스패치·실행의 증거가 아닙니다.",
-    "chain.review": "다른 model이 diff를 깨뜨려 보는 검토",
+    "chain.review-deep": "다른 model이 diff를 깨뜨려 보는 검토",
     "chain.unspecified-high": "기본 작업 model",
     "footer.definition": "Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 일의 종류마다 model chain을 두고, 서브에이전트를 병렬로 돌리고, 전문 skill을 쓰고, 검증된 결과만 완료로 보고합니다. omher는 그 데스크톱 앱입니다.",
     "guide.fresh.body": "새 model이나 새 Hermes가 나오면 그냥 따라가지 않습니다. 돌아가는지 확인한 다음에 바꿉니다.",
@@ -55,8 +55,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "f41b908e82c8ef5b184bb03d306db98ae7e4783bcd9c1e95c7e9947c1cf5f45f",
-        "site/i18n.js": "4c59407fbad95566db2ad82824d7ff262eaa1f99ee56cfc9360698005ae33d47"
+        "site/index.html": "192b7c0aff6ab34967e9a8d937b1a43fd1ecd898b1fd538043abe4d760adfb99",
+        "site/i18n.js": "62b58c5a113bfa62cd7ade6cbac225c8f5714cd47ad1b3523c222dd73384c47c"
       },
       "metadata": {
         "title": "Oh My Hermes(OMH) · Hermes용 ultrawork 에이전트와 데스크톱 앱",
@@ -291,9 +291,9 @@
         {
           "selector": "[style=\"--c:var(--violet);transition-delay:.1s\"] b",
           "expect": {
-            "text": "Eighteen categories, an ordered chain each"
+            "text": "Nineteen categories, an ordered chain each"
           },
-          "text": "category 18개, 각각 순서가 있는 chain"
+          "text": "category 19개, 각각 순서가 있는 chain"
         },
         {
           "selector": "[style=\"--c:var(--pink);transition-delay:.26s\"] b",
@@ -445,7 +445,7 @@
         {
           "selector": ".nav",
           "expect": {
-            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH 5.3k Download app"
+            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH {star_count} Download app"
           },
           "attrs": {
             "aria-label": "주요 메뉴"
@@ -460,15 +460,6 @@
             "aria-label": "섹션 목차"
           },
           "inner_html": "\n  <a href=\"#run\">01<i>/dag-ulw</i></a>\n  <a href=\"#lanes\">02<i>lane</i></a>\n  <a href=\"#evidence\">03<i>증거</i></a>\n  <a href=\"#workflows\">04<i>ulw-*</i></a>\n  <a href=\"#skills\">05<i>skill</i></a>\n  <a href=\"#install\">06<i>설치</i></a>\n  <a href=\"#kami\">07<i>Kami</i></a>\n  <a href=\"#community\">08<i>커뮤니티</i></a>\n"
-        },
-        {
-          "selector": "[data-app-film=\"\"]",
-          "expect": {
-            "text": ""
-          },
-          "attrs": {
-            "aria-label": "omher: Kami에 릴리스 당일 작업 세 개를 요청하면 각각의 스레드를 직접 엽니다. 한 스레드는 수정을 Claude Code에 넘기고, 하나는 PR로 완료하고, 하나는 승인을 기다립니다. TERMINALS에서는 oh-my-hermes의 OMH 세션이 진행을 보고하고, 나란히 분할된 api-server의 Claude Code 칸이 작업을 시작합니다. 이어서 Kami가 후속 질문에 소요 시간이 표시된 세 단계와 스트리밍 답변으로 응답합니다."
-          }
         },
         {
           "selector": "[src=\"assets/omher-app.webp\"]",
@@ -593,7 +584,7 @@
         {
           "selector": ".nav [aria-label=\"Star oh-my-hermes on GitHub\"]",
           "expect": {
-            "text": "5.3k"
+            "text": "{star_count}"
           },
           "attrs": {
             "aria-label": "GitHub에서 oh-my-hermes에 Star 주기"
@@ -607,6 +598,20 @@
           "attrs": {
             "aria-label": "네 계층에 lane 일곱 개가 있으며, 모든 lane이 accepted로 끝났습니다."
           }
+        },
+        {
+          "selector": ".install-help [href=\"/faq/#setup-check\"]",
+          "expect": {
+            "text": "Why can’t Hermes see OMH?"
+          },
+          "text": "Hermes에서 OMH가 보이지 않나요?"
+        },
+        {
+          "selector": ".install-help [href=\"/faq/#update-stale\"]",
+          "expect": {
+            "text": "Why hasn’t my update taken effect?"
+          },
+          "text": "업데이트가 반영되지 않나요?"
         }
       ],
       "faq": [],
@@ -641,7 +646,6 @@
         "you like that, huh.": "이게 마음에 드시나 봐요.",
         "okay, last time.": "좋아요. 이번이 마지막이에요.",
         "phew.": "휴.",
-        "Copied": "복사했습니다",
         "Pause": "일시정지",
         "Play": "재생",
         "scroll": "아래로 스크롤",
@@ -664,9 +668,9 @@
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "ab660b00a6e52b0eb127dbc721f5ff4a23762c799fc3d35cde38e7922c6b4940",
-        "site/i18n.js": "4c59407fbad95566db2ad82824d7ff262eaa1f99ee56cfc9360698005ae33d47",
-        "site/guide/guide-i18n.js": "5873d07b82f7242e44191b4870d3417f4bd7fcb2d2b935c525ca25480461a48e"
+        "site/guide/index.html": "50d604a5317bf9170c5f873b107929aa8e0fb3613c451752b6c972f1c4af81c6",
+        "site/i18n.js": "62b58c5a113bfa62cd7ade6cbac225c8f5714cd47ad1b3523c222dd73384c47c",
+        "site/guide/guide-i18n.js": "0b98dcba7e78f55a139e0d1428dfd5bcbd0316676c780b81dbc13b66acfd52be"
       },
       "metadata": {
         "title": "Oh My Hermes 시작 가이드 · 설치, model과 dag-ulw",
@@ -700,7 +704,7 @@
         {
           "selector": ".nav",
           "expect": {
-            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH 5.3k"
+            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH {star_count}"
           },
           "attrs": {
             "aria-label": "주요 메뉴"
@@ -709,17 +713,17 @@
         {
           "selector": ".rail",
           "expect": {
-            "text": "01What it does 02Install 03Categories 04plan · dag-ulw 05Always current 06omh TUI 07omher desktop 08More"
+            "text": "01What it does 02Install 03Categories 04plan · dag-ulw 05Always current 06omh TUI 07omher desktop 08omh-mobile 09More"
           },
           "attrs": {
             "aria-label": "섹션 목차"
           },
-          "inner_html": "\n  <a href=\"#what\">01<i data-i18n=\"guide.toc.what\">하는 일</i></a>\n  <a href=\"#install\">02<i data-i18n=\"guide.toc.install\">설치</i></a>\n  <a href=\"#routing\">03<i data-i18n=\"guide.toc.routing\">category</i></a>\n  <a href=\"#dag\">04<i data-i18n=\"guide.toc.dag\">plan · dag-ulw</i></a>\n  <a href=\"#fresh\">05<i data-i18n=\"guide.toc.fresh\">늘 최신</i></a>\n  <a href=\"#tui\">06<i data-i18n=\"guide.toc.tui\">omh TUI</i></a>\n  <a href=\"#omher\">07<i data-i18n=\"guide.toc.omher\">omher desktop</i></a>\n  <a href=\"#more\">08<i data-i18n=\"guide.toc.more\">더 보기</i></a>\n"
+          "inner_html": "\n  <a href=\"#what\">01<i data-i18n=\"guide.toc.what\">하는 일</i></a>\n  <a href=\"#install\">02<i data-i18n=\"guide.toc.install\">설치</i></a>\n  <a href=\"#routing\">03<i data-i18n=\"guide.toc.routing\">category</i></a>\n  <a href=\"#dag\">04<i data-i18n=\"guide.toc.dag\">plan · dag-ulw</i></a>\n  <a href=\"#fresh\">05<i data-i18n=\"guide.toc.fresh\">늘 최신</i></a>\n  <a href=\"#tui\">06<i data-i18n=\"guide.toc.tui\">omh TUI</i></a>\n  <a href=\"#omher\">07<i data-i18n=\"guide.toc.omher\">omher desktop</i></a>\n  <a href=\"#mobile\">08<i data-i18n=\"guide.toc.mobile\">omh-mobile</i></a>\n  <a href=\"#more\">09<i data-i18n=\"guide.toc.more\">더 보기</i></a>\n"
         },
         {
           "selector": ".g-fall",
           "expect": {
-            "text": "deep Claude Opus 5.5highProvider said no GPT-6.2 SolhighNext in line runs"
+            "text": "deep Gemini 4 NeonhighProvider said no Gemini 4 CarbonhighNext in line runs"
           },
           "attrs": {
             "aria-label": "fallback 예시"
@@ -773,11 +777,32 @@
         {
           "selector": ".nav [aria-label=\"Star oh-my-hermes on GitHub\"]",
           "expect": {
-            "text": "5.3k"
+            "text": "{star_count}"
           },
           "attrs": {
             "aria-label": "GitHub에서 oh-my-hermes에 Star 주기"
           }
+        },
+        {
+          "selector": ".install-help [href=\"/faq/#first-task\"]",
+          "expect": {
+            "text": "What should I ask Hermes first?"
+          },
+          "text": "Hermes에게 처음에는 무엇을 요청하면 좋을까요?"
+        },
+        {
+          "selector": ".install-help [href=\"/faq/#setup-check\"]",
+          "expect": {
+            "text": "Why can’t Hermes see OMH?"
+          },
+          "text": "Hermes에서 OMH가 보이지 않나요?"
+        },
+        {
+          "selector": ".install-help [href=\"/faq/#model-usage\"]",
+          "expect": {
+            "text": "Why do I see another model?"
+          },
+          "text": "다른 모델이 표시되는 이유는 무엇인가요?"
         }
       ],
       "faq": []
@@ -785,7 +810,7 @@
     "/desktop/": {
       "mode": "partial",
       "source_files": {
-        "site/desktop/index.html": "e3f1f985ee870f2946ff9cf59195e8bfce08f83017d4fc5e385964fd37484317"
+        "site/desktop/index.html": "2c71c5939efd17d58d710c83ac5a937dc37ea6f04319b53455e5dad2ef1a07c9"
       },
       "metadata": {
         "title": "omher: Hermes Agent 봇을 위한 데스크톱 앱 | Oh My Hermes",
@@ -815,7 +840,7 @@
     "/features/": {
       "mode": "partial",
       "source_files": {
-        "site/features/index.html": "267b51c31b97fa6db762248ccc8ab618fc289d8500bb048b6e218304312df678"
+        "site/features/index.html": "f51287d41459588ef17ffe82576036eae6a4d2c12e8197371667bb06c8fb01d2"
       },
       "metadata": {
         "title": "OMH 기능: 워크플로, 장기 메모리, model과 화면 | Oh My Hermes",
@@ -830,63 +855,160 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "ee92606fb203f677e3d445f06d18c74227d07b0c9fdb9c12bf0c4a62a4742257"
+        "site/faq/index.html": "483b806dc5301122cc0858a194cc80a1e899033731e8b1a8b17a67936bc989b3"
       },
       "metadata": {
-        "title": "Hermes Agent용 OMH와 omher 자주 묻는 질문 | Oh My Hermes",
-        "description": "Hermes Agent용 MIT 라이선스 운영 계층 Oh My Hermes(OMH)와 omher 데스크톱 앱의 정의, 설치 명령, model, 개인정보 관련 접근 범위, 지원 플랫폼, 도움받는 방법을 설명합니다.",
+        "title": "Oh My Hermes 자주 묻는 질문 | 설치, 업데이트, 작업 복구",
+        "description": "Hermes Agent에 Oh My Hermes(OMH)를 설치하고 omher 데스크톱 앱에서 작업을 이어가는 방법을 알아보세요. 업데이트가 반영되지 않을 때의 확인 절차, 모델 사용료, 개인정보 보호와 안전한 버그 신고 방법도 안내합니다.",
         "breadcrumb_name": "자주 묻는 질문",
-        "image_alt": "Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트",
+        "image_alt": "Oh My Hermes와 Hermes 봇을 관리하는 데스크톱 앱 omher",
         "jsonld_strings": {}
       },
       "main_html": "pages/faq/main.html",
       "faq": [
         {
-          "question": "Oh My Hermes(OMH)는 무엇인가요?",
-          "answer_html": "<p>Oh My Hermes(OMH)는 Nous Research가 만든 Hermes Agent를 위한 오픈소스(MIT) 플러그인이자 운영 계층입니다. 사용자는 계속 Hermes와 대화합니다. OMH는 각 작업 lane에 고유한 skill과 model을 가진 동료를 배치해 병렬로 진행하게 합니다. <code>dag-ulw</code> 그래프 실행 같은 워크플로 skill, 작업 category별 model routing, 계획된 작업과 검증된 작업을 구분하는 상태 표시를 추가합니다.</p>"
+          "id": "what-is-omh",
+          "question": "Oh My Hermes(OMH)를 설치하면 Hermes Agent에 어떤 기능이 추가되나요?",
+          "answer_html": "<p>Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인이자 스킬 모음입니다. 평소처럼 채팅에서 목표를 설명하면 OMH가 Hermes의 <a href=\"/docs/skill-router/\">스킬 선택</a>을 돕고 작업을 단계별로 정리합니다. 어떤 결과에 검증 근거가 있는지도 보여 줍니다. 다른 도구를 추가로 연결하지 않고 Hermes만으로 시작할 수 있습니다.</p>"
         },
         {
-          "question": "OMH는 Hermes Agent와 어떤 관계인가요? 공식 제품인가요?",
-          "answer_html": "<p>OMH는 Nous Research의 Hermes Agent 위에 얹는 독립적인 비공식 계층입니다. 플러그인과 skill pack으로 Hermes에 로드되며, Hermes를 패치하거나 대체하지 않습니다. Hermes Marketplace의 <a href=\"https://hermes-agent.nousresearch.com/marketplace/omh\">hermes-agent.nousresearch.com/marketplace/omh</a>에 OMH 플러그인이 등록되어 있습니다. 도구와 사용자 컴퓨터에 쓰는 내용도 설명되어 있습니다.</p>"
+          "id": "everyday-use",
+          "question": "Oh My Hermes로 어떤 일을 할 수 있나요?",
+          "answer_html": "<p>회의록에서 결정된 사항을 뽑거나 보고서에 쓸 자료를 비교하고, 제품 출시 계획을 세울 수 있습니다. 원하는 결과물과 누가 읽을지를 Hermes에 알려 주세요. <a href=\"/use-cases/\">활용 사례</a>에서 대화만으로 초안이나 비교표, 체크리스트를 만드는 과정을 살펴보세요.</p>"
         },
         {
-          "question": "omher는 무엇인가요?",
-          "answer_html": "<p>omher는 macOS, Windows, Linux에서 Hermes 봇을 사용하는 데스크톱 앱입니다. Hermes profile 하나가 봇 하나입니다. 각 봇의 기본 채팅과 별도 작업 스레드를 보여 주고, Slack, Discord, Telegram, cron 세션에서 하는 일은 읽기 전용으로 표시합니다. Claude Code, Codex처럼 직접 시작한 터미널 세션도 나열합니다. omher는 OMH 저장소에 있지만 <code>omh</code> Python 패키지에는 포함되지 않습니다.</p>"
+          "id": "official",
+          "question": "OMH는 Hermes Agent의 공식 플러그인인가요?",
+          "answer_html": "<p>OMH는 Nous Research가 만든 Hermes Agent에 설치해 쓰는 독립적인 비공식 프로젝트입니다. Hermes 자체를 수정하거나 교체하지 않습니다. <a href=\"https://hermes-agent.nousresearch.com/marketplace/omh\">Hermes 마켓플레이스의 OMH 소개</a>에서 플러그인이 추가하는 도구와 컴퓨터에 기록하는 내용을 확인할 수 있습니다.</p>"
         },
         {
-          "question": "OMH는 무료인가요? 라이선스는 무엇인가요?",
-          "answer_html": "<p>네. OMH는 무료이며 MIT 라이선스의 오픈소스입니다. omher 데스크톱 앱에도 MIT 라이선스가 적용됩니다. 소스 코드, 릴리스, 설치 파일은 GitHub의 <a href=\"https://github.com/rlaope/oh-my-hermes\">github.com/rlaope/oh-my-hermes</a>에 공개되어 있습니다. Kami 마스코트와 oh-my-hermes·omher 로고는 프로젝트의 브랜드 자산이며 MIT 라이선스 적용 대상이 아닙니다.</p>"
+          "id": "what-is-omher",
+          "question": "OMH를 쓰려면 omher 데스크톱 앱이 필요한가요?",
+          "answer_html": "<p>아니요. 기존 Hermes 채팅에서도 OMH를 사용할 수 있습니다. <a href=\"/desktop/\">omher 데스크톱 앱</a>을 설치하면 Hermes 프로필마다 봇 하나가 표시됩니다. 각 봇의 기본 대화와 작업별 스레드를 따로 관리하고 Slack, Discord, Telegram, 예약 작업 세션의 활동도 살펴볼 수 있습니다.</p>"
         },
         {
+          "id": "other-projects",
+          "question": "같은 이름의 프로젝트 중 어떤 것이 OMH인가요?",
+          "answer_html": "<p>이 사이트에서 소개하는 Oh My Hermes는 <a href=\"https://github.com/rlaope/oh-my-hermes\">rlaope/oh-my-hermes</a>입니다. 공식 사이트는 omher.app이며 <code>omh</code> 명령과 omher 데스크톱 앱을 제공합니다. 설치 파일을 받을 때는 <a href=\"https://github.com/rlaope/oh-my-hermes/releases\">릴리스 목록</a>에서 저장소 소유자와 제품 이름을 확인하세요. 이름이 같은 다른 저장소는 별도 프로젝트입니다.</p>"
+        },
+        {
+          "id": "no-code",
+          "question": "코딩을 몰라도 쓸 수 있나요?",
+          "answer_html": "<p>네. 설정을 마치면 평소에 쓰는 말로 부탁하시면 됩니다. 예를 들어 초안을 붙여 넣고 “처음 보는 고객도 이해하기 쉽게 다듬어 줘”라고 해 보세요. 공유하기 전에 수정된 내용을 직접 확인하세요. <a href=\"/guide/\">시작 가이드</a>에서 더 알아보세요.</p>"
+        },
+        {
+          "id": "first-task",
+          "question": "설치 후 Hermes에 처음으로 무엇을 부탁하면 좋을까요?",
+          "answer_html": "<p>짧은 메모를 붙여 넣고 “이 메모를 출시 준비 체크리스트로 정리해 줘. 아직 결정하지 않은 항목을 표시하고, 내용을 보내기 전에 나한테 확인해 줘”라고 요청해 보세요. 답변에 실행할 항목과 결정이 필요한 사항이 나뉘어 있는지 확인하세요. <a href=\"/guide/\">시작 가이드</a>에서 더 알아볼 수 있습니다.</p>"
+        },
+        {
+          "id": "install",
           "question": "OMH와 omher는 어떻게 설치하나요?",
-          "answer_html": "<p>macOS와 Linux에서는 <code>curl -fsSL https://omher.app/install | sh</code>를 실행한 뒤 <code>omh setup</code>을 실행하세요. native Windows에서는 PowerShell 5.1 이상에서 <code>irm https://omher.app/install.ps1 | iex</code>를 실행하고 <code>omh setup</code>을 실행하세요. Hermes Agent, OMH, omher 데스크톱 앱을 명령 한 줄로 설치하려면 <code>curl -fsSL https://omher.app/omher | sh</code>를 실행하세요. Windows에서는 <code>irm https://omher.app/omher.ps1 | iex</code>를 사용하세요. 나머지는 <a href=\"/guide/\">시작 가이드</a>에서 설명합니다.</p>"
+          "answer_html": "<p>OMH만 설치하려면 macOS와 Linux에서는 <code>curl -fsSL https://omher.app/install | sh</code>를, Windows PowerShell 5.1 이상에서는 <code>irm https://omher.app/install.ps1 | iex</code>를 실행한 뒤 <code>omh setup</code>으로 설정하세요. Hermes Agent, OMH, omher를 함께 설치하려면 macOS와 Linux에서는 <code>curl -fsSL https://omher.app/omher | sh</code>를, Windows에서는 <code>irm https://omher.app/omher.ps1 | iex</code>를 사용하세요. <a href=\"/guide/\">시작 가이드</a>에서 다음 단계를 확인하세요.</p>"
         },
         {
-          "question": "OMH는 어떤 model을 사용하나요?",
-          "answer_html": "<p>OMH는 하나의 고정 model 대신 사용자가 활성 상태를 확인한 model을 작업 category별로 사용합니다. lane마다 <code>ultrabrain</code>, <code>deep</code>, <code>visual-engineering</code>, <code>quick</code> 같은 category가 붙습니다. category는 순서가 있는 model chain과 reasoning effort를 정하며 직접 편집할 수 있습니다. <code>omh model</code>은 선택기를 엽니다. setup은 사용할 수 없는 후보를 건너뜁니다. OMH는 model을 직접 호출하지 않으며 provider 설정은 Hermes가 담당합니다. <a href=\"/docs/model-routing/\">model routing</a>을 참고하세요.</p>"
+          "id": "existing-hermes",
+          "question": "이미 쓰고 있는 Hermes를 그대로 쓸 수 있나요?",
+          "answer_html": "<p>네. 기존 Hermes Agent에 OMH만 추가하면 됩니다. OMH 설치 프로그램을 선택하고, 사용 중인 프로필에서 <code>omh setup</code>을 실행한 뒤 Hermes를 다시 여세요. 데스크톱 앱을 설치하지 않아도 기존 환경에서 계속 대화할 수 있습니다. <a href=\"/docs/plugin/\">플러그인 안내</a>를 참고하세요.</p>"
         },
         {
-          "question": "omher는 내 컴퓨터에서 무엇에 접근하나요? 키나 코드를 다른 곳으로 보내나요?",
-          "answer_html": "<p>omher는 model provider API 키를 보관하거나 model을 직접 호출하지 않습니다. 해당 호출은 Hermes가 담당합니다. 로컬 봇 채팅은 토큰으로 보호되는 loopback bridge를 사용합니다. 선택 사항인 원격 봇은 사용자의 SSH 연결을 사용합니다. 앱 업데이트와 GitHub/GitLab 기능은 별도 네트워크 경로를 사용합니다. profile 변경은 표시 이름과 사진, 문서에 명시된 gateway 경유 예외로 제한됩니다. <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMHER-BOUNDARY.md\">omher 경계 문서</a>에 해당 작업, 로컬 파일, 승인이 나열되어 있습니다.</p>"
+          "id": "platforms",
+          "question": "OMH와 omher는 어떤 운영체제에서 사용할 수 있나요?",
+          "answer_html": "<p>OMH는 macOS, Linux, Windows에서 실행됩니다. Windows에서는 Windows PowerShell 5.1 이상에서 설치 프로그램을 실행하세요. <a href=\"/desktop/download/\">omher 데스크톱 앱</a>은 macOS 11 이상, Windows 10·11(x64), Linux(x86_64)를 지원합니다. Linux용 AppImage를 실행하려면 WebKitGTK 4.1과 FUSE 2가 필요합니다.</p>"
         },
         {
-          "question": "OMH는 Windows와 Linux에서도 실행되나요?",
-          "answer_html": "<p>네. OMH는 macOS, Linux, native Windows에서 실행됩니다. Windows에서는 전체 테스트 묶음이 강제 CI 게이트로 적용됩니다. Windows에서는 Windows PowerShell 5.1 이상이 필요한 PowerShell 설치 프로그램을 사용하세요. npm과 Bun launcher는 아직 Windows에서 지원하지 않습니다. omher 앱은 macOS 11 이상, Windows, Linux x86_64용 AppImage로 배포됩니다. 다른 Linux 컴퓨터에는 앱 없이 Hermes와 OMH가 설치됩니다.</p>"
+          "id": "setup-check",
+          "question": "설치했는데 Hermes에 OMH 플러그인이 보이지 않아요.",
+          "answer_html": "<p>지금 대화 중인 Hermes 프로필에서 <code>omh doctor</code>를 실행해 플러그인의 등록 상태를 확인하세요. 등록이 안 됐다면 같은 프로필에서 <code>omh setup</code>을 실행하고 Hermes를 다시 여세요. <a href=\"/docs/plugin/#faq\">플러그인이 활성화돼 있어도</a> 특정 작업에서 모든 훅이 실행됐다고 단정할 수는 없습니다.</p>"
         },
         {
-          "question": "oh-my-hermes라는 다른 프로젝트도 있던데, 이 프로젝트는 어느 것인가요?",
-          "answer_html": "<p>이 Oh My Hermes는 <a href=\"https://github.com/rlaope/oh-my-hermes\">github.com/rlaope/oh-my-hermes</a>의 프로젝트입니다. 웹사이트는 omher.app이며, <code>omh</code> 명령과 omher 데스크톱 앱을 제공합니다. <a href=\"https://github.com/witt3rd/oh-my-hermes\">github.com/witt3rd/oh-my-hermes</a>, <a href=\"https://github.com/Salomondiei08/oh-my-hermes\">github.com/Salomondiei08/oh-my-hermes</a> 등 같은 이름을 쓰는 다른 저장소는 별도 프로젝트입니다. 이 페이지의 답변은 rlaope/oh-my-hermes만 설명합니다.</p>"
+          "id": "update-stale",
+          "question": "업데이트했는데 왜 이전 버전처럼 동작하나요?",
+          "answer_html": "<p>실행 중인 터미널 세션이나 여러 봇이 공유하는 Hermes 게이트웨이가 이전 플러그인 코드를 계속 사용할 수 있습니다. 설치 경로에 맞는 <a href=\"https://github.com/rlaope/oh-my-hermes/releases\">릴리스</a>를 확인하고 <code>omh update</code>를 실행하세요. 진행 중인 작업을 마친 뒤 터미널 화면을 다시 여세요. 게이트웨이를 재시작하면 다른 봇의 작업도 중단될 수 있으니 재시작이 필요한지 별도로 확인하세요.</p>"
         },
         {
-          "question": "도움이나 버그 제보는 어디에서 하나요?",
-          "answer_html": "<p>버그, 기능 요청, 문서 누락은 <a href=\"https://github.com/rlaope/oh-my-hermes/issues\">github.com/rlaope/oh-my-hermes/issues</a>에 GitHub issue로 알려 주세요. 먼저 <code>omh doctor</code>를 실행하고 출력, OS, Python 버전, Hermes config 위치, 설치·routing·생성된 skill 문구 중 영향을 받는 항목을 포함하세요. omher의 문제 신고 기능은 내용이 미리 채워진 issue를 브라우저에서 엽니다. 보안 취약점은 <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md\">SECURITY.md</a>에 따라 비공개로 제보하세요.</p>"
+          "id": "models",
+          "question": "OMH는 작업에 사용할 모델을 어떻게 고르나요?",
+          "answer_html": "<p>OMH는 초기 설정 때 사용자가 확인한 모델을 사용합니다. 작업 유형마다 모델을 시도할 순서와 추론 수준을 설정할 수 있습니다. 예를 들어 간단한 조회와 복잡한 검토에 서로 다른 모델을 쓸 수 있습니다. 모델 제공업체와의 연결은 Hermes가 관리합니다. <a href=\"/docs/model-routing/\">모델 선택 방식</a>을 확인하세요.</p>"
+        },
+        {
+          "id": "local-models",
+          "question": "내 컴퓨터에서 실행하는 모델도 쓸 수 있나요?",
+          "answer_html": "<p>네. Ollama나 LM Studio 같은 도구로 로컬 모델을 Hermes에 연결할 수 있습니다. 짧은 요청으로 먼저 작동을 확인하세요. 데이터를 컴퓨터 밖으로 보낼 수 없는 환경이라면 어떤 외부 도구가 켜져 있는지도 확인하세요. <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/LOCAL-MODELS.md\">로컬 모델 안내</a>를 참고하세요.</p>"
+        },
+        {
+          "id": "license",
+          "question": "OMH와 omher는 무료인가요? 모델 사용료도 포함되나요?",
+          "answer_html": "<p>OMH와 omher 소스 코드는 <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/LICENSE\">MIT 라이선스</a>로 무료로 사용할 수 있습니다. 모델 제공업체의 API 사용료나 구독료는 별도입니다. 요금은 Hermes에 연결한 제공업체의 계정에서 확인하세요. 프로젝트 로고와 마스코트 Kami는 MIT 라이선스 적용 대상에서 제외됩니다.</p>"
+        },
+        {
+          "id": "model-usage",
+          "question": "선택하지 않은 모델이 사용 내역에 보이는 이유는 무엇인가요?",
+          "answer_html": "<p>Hermes는 대화 압축이나 백그라운드 검토에 별도 모델을 사용할 수 있습니다. OMH v5.0.7에서는 주 모델과 보조 모델이 같은 목록에 표시되기도 합니다. 모델 이름만으로는 과금된 토큰 수를 알 수 없으니 세션 합계와 제공업체의 사용 내역을 대조하세요. <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models\">개발판 문서</a>에서 새 요약 화면이 모델별 역할을 어떻게 구분하는지 확인할 수 있습니다.</p>"
+        },
+        {
+          "id": "choose-skills",
+          "question": "작업할 때마다 스킬을 직접 골라야 하나요?",
+          "answer_html": "<p>아니요. 스킬은 특정 작업을 수행하는 방법을 정리한 지침입니다. 원하는 결과를 말하면 Hermes가 OMH를 통해 알맞은 스킬을 찾을 수 있습니다. 쓰고 싶은 스킬이 있다면 요청할 때 이름을 알려 주세요. <a href=\"/docs/skill-router/\">스킬 선택 방식</a>을 살펴보세요.</p>"
+        },
+        {
+          "id": "resume-work",
+          "question": "터미널에서 하던 일을 데스크톱에서 어떻게 이어가나요?",
+          "answer_html": "<p>같은 Hermes 프로필로 omher를 열고 “터미널에서 하던 일을 이어서 해 줘”라고 요청하세요. Hermes는 최근 로컬 작업의 계획과 체크포인트를 찾습니다. 공유 채널과 예약 작업은 별도로 관리됩니다. OMH v5.0.7에서는 로컬로 기록된 세션이 누락될 수 있습니다. 두 곳의 프로필과 버전을 확인한 뒤 <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md#picking-work-up-on-another-surface\">작업 이어받기 규칙</a>을 참고하세요.</p>"
+        },
+        {
+          "id": "check-results",
+          "question": "부탁한 일이 끝났는지 어떻게 확인하나요?",
+          "answer_html": "<p>Hermes에 결과물을 보여 주고 무엇을 확인했는지 설명해 달라고 하세요. 보고서라면 문서를 열어 출처를 따라가 보세요. 코드를 수정했다면 어떤 테스트를 실행했고 무엇이 통과했는지 물어보세요. 계획에 적힌 일은 아직 남아 있을 수 있습니다. <a href=\"/docs/dag-ulw/\">작업 진행 상황 확인 방법</a>을 참고하세요.</p>"
+        },
+        {
+          "id": "restart-check",
+          "question": "게이트웨이를 재시작한 뒤 같은 작업을 다시 요청해도 될까요?",
+          "answer_html": "<p>먼저 실제로 작업이 완료됐는지 확인하세요. 예를 들어 메시지를 보내던 중이었다면 받는 쪽 스레드와 작업 기록을 대조하세요. 세션이 복구됐다는 사실만으로 전송 여부를 알 수는 없습니다. 결과가 불분명하면 Hermes에 “다시 보내지 말고 전송됐는지만 확인해 줘”라고 요청하세요. <a href=\"/docs/tui/#faq\">게이트웨이 복구 안내</a>를 참고하세요.</p>"
+        },
+        {
+          "id": "omher-privacy",
+          "question": "omher에서 대화 내용과 API 키는 어떻게 처리되나요?",
+          "answer_html": "<p>omher는 컴퓨터 안의 브리지를 통해 로컬 Hermes 게이트웨이에 연결합니다. 원격 봇에는 SSH로 연결합니다. 모델 제공업체의 인증 정보는 Hermes가 보관하며, 사용자 설정에 따라 모델에 요청을 보냅니다. 앱에서 프로필 이름과 사진을 바꿀 수 있습니다. 업데이트와 외부 서비스 연동에는 별도의 네트워크 연결을 사용합니다. 민감한 정보를 공유하기 전에 <a href=\"/desktop/security/\">접근 권한과 개인정보 처리 방식</a>을 확인하세요.</p>"
+        },
+        {
+          "id": "diagnostics",
+          "question": "OMH가 스스로 어떤 문제를 확인할 수 있나요?",
+          "answer_html": "<p><code>omh doctor</code>로 설치와 플러그인 상태를 확인할 수 있습니다. 진단 결과가 정상이어도 특정 작업의 완료 여부는 따로 확인해야 합니다. 개발판에서는 운영자가 예시 데이터로 <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators\">격리된 환경에서 자체 검사</a>를 실행하고, 원할 때만 로컬 기록에서 이상 징후를 확인할 수 있습니다. 이 추가 검사는 OMH v5.0.7에 포함되지 않습니다.</p>"
+        },
+        {
+          "id": "safe-report",
+          "question": "버그를 신고하기 전에 어떤 정보를 가려야 하나요?",
+          "answer_html": "<p><code>omh doctor</code> 결과에서 문제와 관련된 부분만 남기세요. API 키, 토큰, 개인 경로와 대화 내용을 지우고, 예를 들어 설정 파일의 위치는 <code>/Users/[name]/.hermes/config.yaml</code>처럼 가리세요. 운영체제와 파이썬 버전, 재현 단계, 예상한 결과와 실제 결과를 함께 적어 주세요. <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/SUPPORT.md\">제보 안내</a>를 참고하세요.</p>"
+        },
+        {
+          "id": "help",
+          "question": "질문이나 버그 제보는 어디에 하나요?",
+          "answer_html": "<p>사용법이나 아이디어는 <a href=\"https://discord.gg/SuwJxE84j\">커뮤니티 Discord</a>에서 나누세요. 재현되는 버그, 기능 제안, 문서 오류는 <a href=\"https://github.com/rlaope/oh-my-hermes/issues/new/choose\">GitHub 양식</a>으로 보내 주세요. 진단 결과는 관련 부분만 남기고 키·토큰·개인 경로를 가리세요. 보안 취약점은 <a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md\">비공개 신고 절차</a>를 따라 주세요.</p>"
         }
-      ]
+      ],
+      "labels": {
+        "topics": [
+          "처음 시작하기",
+          "설치와 업데이트",
+          "모델과 비용",
+          "작업 이어가기와 복구",
+          "개인정보 보호와 지원"
+        ],
+        "shortcuts": [
+          "설치 확인",
+          "업데이트",
+          "작업 이어가기",
+          "도움 요청"
+        ],
+        "nav": "주제별 질문",
+        "quick": "바로가기"
+      }
     },
     "/docs/memory/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/memory/index.html": "7c373c322fb514e9226a7d8593e9948bd12d089ef1e12aae410e7d9453ec5200"
+        "site/docs/memory/index.html": "9a8f254078aeaf9e0ec0186fc014af11e80e532a96b1c62c608cd2c90164e5c6"
       },
       "metadata": {
         "title": "Hermes Agent용 OMH 장기 프로젝트 메모리 | Oh My Hermes",
@@ -910,7 +1032,7 @@
     "/docs/skill-router/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/skill-router/index.html": "14f45fb6a0ee23d2f09c9bf50808d23a510b936eac5cfff0b4dff4c20490b3fc"
+        "site/docs/skill-router/index.html": "2287fa38aaccb49da849debbc5875c5da31a742c36c28fe20798a61ccd32ad67"
       },
       "metadata": {
         "title": "OMH 스킬라우터: Hermes Agent의 워크플로 선택 | Oh My Hermes",
@@ -934,7 +1056,7 @@
     "/docs/plugin/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/plugin/index.html": "7c854091691ff59b8ef2c96f7bf72dc575b61294298af685db57886f152578a9"
+        "site/docs/plugin/index.html": "954c8215d11d2f536265ce6a3bef6a7229629e4b09d77dc0a70e0d2540bf9434"
       },
       "metadata": {
         "title": "Hermes Agent용 OMH 플러그인: 설치와 호환성 | Oh My Hermes",
@@ -958,7 +1080,7 @@
     "/docs/tui/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/tui/index.html": "89b99d0f857d1ac266a4dafa3a1bfd4db0d82322785314ef49ca01c39b4e24b0"
+        "site/docs/tui/index.html": "0fec00865e9b8db9ac6f509824baa2724dc116cefaa37e11ca63c0cdb20ff707"
       },
       "metadata": {
         "title": "OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes",
@@ -982,7 +1104,7 @@
     "/docs/dag-ulw/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/dag-ulw/index.html": "a4e3c5f2f2dc4169530e2ee52ef0909f96db4d0b57b489384cd88a24deb2d5f0"
+        "site/docs/dag-ulw/index.html": "594f3e649db4a7730c3ae834fa36cfc0b10a55d8d4cdbe518d7e5aab0dfe6840"
       },
       "metadata": {
         "title": "dag-ulw 그래프 엔지니어링 | Oh My Hermes",

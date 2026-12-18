@@ -18,14 +18,18 @@ function formatTtl(seconds: number | null): string {
 export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; session?: string; inline?: boolean }) {
   const s = useStore();
   const chatKey = session ? folderKey(bot.name, session) : bot.name;
-  const chatLoaded = !!s.chats[chatKey]?.loaded;
-  const btwAnswer = s.chats[chatKey]?.btw;
+  const chat = s.chats[chatKey];
+  const chatLoaded = !!chat?.loaded;
+  const chatRunning = !!chat?.turn;
+  const resetSeq = chat?.resetSeq ?? 0;
+  const btwAnswer = chat?.btw;
   const rootRef = useRef<HTMLDivElement>(null);
   const [ctx, setCtx] = useState<ContextSnap | null>(null);
   const [open, setOpen] = useState(inline);
-  const [btwOpen, setBtwOpen] = useState(inline);
+  const [btwOpen, setBtwOpen] = useState(false);
   const [btwText, setBtwText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [statusLine, setStatusLine] = useState<string | null>(null);
 
   const loadCtx = useCallback(
@@ -45,13 +49,28 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
     let dead = false;
     setCtx(null);
     setOpen(inline);
-    setBtwOpen(inline);
+    setBtwOpen(false);
+    setConfirmReset(false);
     setStatusLine(null);
     void loadCtx(() => dead);
     return () => {
       dead = true;
     };
   }, [loadCtx, inline]);
+
+  useEffect(() => {
+    if (resetSeq === 0) return;
+    let dead = false;
+    setConfirmReset(false);
+    void loadCtx(() => dead);
+    return () => {
+      dead = true;
+    };
+  }, [resetSeq, loadCtx]);
+
+  useEffect(() => {
+    if (!open) setConfirmReset(false);
+  }, [open]);
 
   useEffect(() => {
     if (inline || !open) return;
@@ -69,12 +88,12 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
     };
   }, [inline, open]);
 
-  const runAction = async (fn: () => Promise<string>) => {
+  const runAction = async (fn: () => Promise<string>, opts?: { skipReload?: boolean }) => {
     setBusy(true);
     setStatusLine(null);
     try {
       setStatusLine(await fn());
-      void loadCtx();
+      if (!opts?.skipReload) void loadCtx();
     } catch (e) {
       setStatusLine(bridgeErrorText(e));
     } finally {
@@ -122,6 +141,11 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         <span>{t("ctx.title")}</span>
         {ctxBadge && <span className="pn-badge">{ctxBadge}</span>}
       </div>
+      {pct !== null && (
+        <div className="sess-bar" aria-hidden="true">
+          <div className="sess-bar-fill" style={{ width: `${Math.max(2, Math.min(100, pct))}%` }} />
+        </div>
+      )}
       {((ctx && ctx.context_max > 0) || cacheLabel) && (
         <div className="sess-pop-meta">
           <span>
@@ -145,11 +169,9 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         </div>
       )}
       <div className="sess-pop-actions">
-        {!inline && (
-          <button type="button" className="pn-btn" onClick={() => setBtwOpen((v) => !v)} data-testid="sess-btw-toggle">
-            {t("ctx.btw")}
-          </button>
-        )}
+        <button type="button" className="pn-btn" onClick={() => setBtwOpen((v) => !v)} data-testid="sess-btw-toggle">
+          {t("ctx.btw")}
+        </button>
         <button
           type="button"
           className="pn-btn"
@@ -178,6 +200,47 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
         >
           {t("ctx.branch")}
         </button>
+        {confirmReset ? (
+          <>
+            <button
+              type="button"
+              className="pn-btn"
+              disabled={busy || chatRunning}
+              onClick={() => {
+                setConfirmReset(false);
+                void runAction(
+                  async () => {
+                    await getStore().actions.chatReset(bot.name, session);
+                    return t("ctx.resetDone");
+                  },
+                  { skipReload: true },
+                );
+              }}
+              data-testid="sess-reset-confirm"
+            >
+              {t("ctx.resetConfirm")}
+            </button>
+            <button
+              type="button"
+              className="pn-btn"
+              disabled={busy}
+              onClick={() => setConfirmReset(false)}
+              data-testid="sess-reset-cancel"
+            >
+              {t("ctx.resetCancel")}
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="pn-btn"
+            disabled={busy || chatRunning}
+            onClick={() => setConfirmReset(true)}
+            data-testid="sess-reset-btn"
+          >
+            {t("ctx.reset")}
+          </button>
+        )}
       </div>
       {btwOpen && (
         <div className="sess-btw-box" data-testid="sess-btw-drawer">
@@ -219,7 +282,7 @@ export function SessionToolsBar({ bot, session, inline = false }: { bot: Bot; se
 
   if (inline) {
     return (
-      <div className="pn-card" style={{ marginBottom: 10 }} data-testid="session-tools">
+      <div className="pn-card" data-testid="session-tools">
         {panelBody}
       </div>
     );

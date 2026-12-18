@@ -59,6 +59,36 @@ category used to hide:
 | `fail_open` | A timed-out callback is skipped and the agent continues. A `pre_verify` gate is bounded and fail-open, so a hung gate lets the turn finish. |
 | `not_applicable` | The hook is outside the host's timeout allowlist, so no host timeout applies. Naming a fail mode here would invent one. |
 
+## Continuing a long DAG run
+
+The parent can finish a wave without editing its plan. A successful
+`omh_dag` settlement that changed the run gives `pre_verify` one chance to
+check for a safe next step in that run. The hook rechecks the stored state,
+live children and budget before asking the parent to continue. Reading
+status does not earn another attempt. A new turn drops an unused check.
+The normal Hermes limit on verification attempts still applies.
+
+Hermes 1.0.7 only invokes this hook after file edits. On tool-only turns,
+the DAG result itself names the next action. The foreground
+[OMH TUI](OMH-TUI-BOUNDARY.md) has a bounded fallback for observed
+settlements. Other clients need their host to supply the next turn if the
+parent ends early. The plugin starts no timer or background worker.
+
+## Diagnosing a slow tool call
+
+A saved working directory can point at an offline drive or network share.
+OMH limits how long the optional workspace snapshot can delay a tool call
+([consistency check](CAPABILITY_IMPACT.md)). It leaves Hermes' hook timeout
+and its safety decisions unchanged.
+
+If a call still stalls, inspect the gateway log for a warning from
+`omh.tool_hooks` containing `slow pre_tool_call`. After a callback returns
+from a stage taking at least one second, OMH reports its slowest stage and
+elapsed milliseconds, at most once per stage per minute. For example,
+`profile_binding` covers profile resolution and `tool_burst` covers the
+usage record. A warning carries no command, path, tool argument or session
+identifier. A callback that never returns cannot emit this timing summary.
+
 ## Reading the result
 
 The `declared_hooks` block carries `declaration_status` (`absent`, `declared`,

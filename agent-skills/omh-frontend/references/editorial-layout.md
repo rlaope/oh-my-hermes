@@ -19,10 +19,9 @@ the boxes carry equal weight.
 
 ## The seven axes
 
-Choose one value per axis and write one line of reason, taken from the subject:
-what the page shows, how many images it has and at what ratio, and how much
-text it carries. The values below are a vocabulary to start from, not a closed
-list; a value that fits the subject and is not listed is allowed.
+For a choice that affects the layout, give one line of reason from the subject.
+Consider the images, their ratios and the actual length of the copy. The
+examples are a starting vocabulary, not a closed list.
 
 1. **Skeleton / grid** - single column, two-column split, left margin with a
    pinned label, asymmetric twelve-column, stacked full-bleed bands, offset
@@ -46,55 +45,30 @@ list; a value that fits the subject and is not listed is allowed.
    folded into the first screen. Corner radius is not this axis; it belongs
    to the contract's Shapes section.
 
-State the seven values and their reasons in the plan before building. A value
-with no reason from the subject is the unmade decision this list exists to
-expose.
+## Test alternatives when the direction is open
 
-## Choosing against the familiar
+Sketch from the actual material first. If the first arrangement hides the
+subject, try a different path through the same content before borrowing a
+style. Compare which details survive at the smallest target width. Keep a
+familiar structure when it best supports the task.
 
-Taking the most familiar value on every axis yields an average page, because
-nothing on it came from the subject. As a judgement rule: pick at least two
-axes from the less familiar candidates, and write what in the subject earns
-each. This is a review prompt, not a quota; a stated reason that the familiar
-value fits keeps it.
-
-## Differ from the previous output
-
-A user who receives pages that all share one composition has received one page
-several times. Before choosing, read the record of the last few pages built for
-this user, and change at least three of the seven axes from the most recent
-one. When the user asks for "like last time", follow the record instead.
-
-The record is one line per page with these fields: date, project, and the seven
-axis values. Keep it in a file under the project; when there is no project,
-keep it under the user's state directory. This reference names the fields and
-leaves the path to the project's own conventions. Append the line when the page
-is accepted, so a rejected draft does not count as history.
+If the user asks for continuity, use the approved work as the reference.
+For an isolated repair, leave the frame intact. No cross-project history or
+variation quota is needed.
 
 ## One frame, varied interiors
 
-Inside one site, pages share the frame: skeleton, navigation and what sits in
-the screen corners, section boundary, and theme. They do not share the inner
-composition, because a shared frame already makes them one site. Within a page,
-consecutive sections of the same kind change composition. Candidates: a
-timeline, a mirrored split, one large figure with one line, three small cases,
-a step-by-step story. Three sections in a row built from the same card row read
-as one section repeated.
+Within a product, pages share the frame when it helps navigation. Repeat a
+layout for items people compare. Change the composition when the reading
+task changes, such as moving from a timeline to a featured artifact. Use a
+change of ground or color mode to signal a meaningful transition and check
+contrast through it.
 
-## One mode per page
+## Static and moving layouts
 
-A light page stays light from the first screen to the footer, and a dark page
-stays dark. A single section flipped to the other mode reads as a different
-page pasted in, unless the flip marks the one signature moment and the plan
-says so.
-
-## Static first
-
-Build the page with no motion, hover effect, scroll effect, or shader. Capture
-it at the widths that matter and review the still. Add motion only after the
-still layout holds on its own, and then sparingly, one effect for one reason.
-Motion added early hides weak hierarchy behind movement, and a reviewer cannot
-tell which of the two is carrying the page.
+For a reading page, test the still layout before adding movement. For an
+experience built around time, prototype the critical transition early.
+Check the start, handoff and settled frames and the reduced-motion path.
 
 ## Images
 
@@ -121,10 +95,8 @@ does not show the page holds at phone width.
 
 ## Record the choice
 
-Put one comment at the top of the page's stylesheet with the chosen axis
-values, in the same order as the record line. The next person to edit the page,
-and the next build for this user, can read the decision without reverse
-engineering it from the CSS.
+Document consequential layout choices in the project's existing design
+record. Keep the reason and the breakpoint or task that would invalidate it.
 
 ## Boundary
 

@@ -1124,19 +1124,29 @@ def build_project_memory_review(
 ) -> dict[str, object]:
     candidates = _read_project_memory_candidates(paths)
     if candidate_id:
+        # An explicit id stays inspectable whatever its disposition; only the
+        # count and the card's actions follow the stored status (#3554).
         candidates = [candidate for candidate in candidates if candidate.get("candidate_id") == candidate_id]
     else:
-        candidates = [candidate for candidate in candidates if str(candidate.get("status", "")) in {"pending_review", "blocked_review_required"}]
+        candidates = [candidate for candidate in candidates if _candidate_awaits_review(candidate)]
     cards = [build_project_memory_review_card(candidate) for candidate in candidates[: max(limit, 0)]]
     return {
         "schema_version": PROJECT_MEMORY_REVIEW_QUEUE_SCHEMA_VERSION,
         "policy": read_project_memory_policy(paths),
         "cards": cards,
         "card_count": len(cards),
-        "pending_count": len(candidates),
+        "pending_count": sum(1 for candidate in candidates if _candidate_awaits_review(candidate)),
         "redaction_policy": "metadata_only",
         "claim_boundary": "Project memory review is prepared context review only; it is not execution, review, CI, merge, or Hermes internal-memory evidence.",
     }
+
+
+_AWAITING_REVIEW_STATUSES = frozenset({"pending_review", "blocked_review_required"})
+
+
+def _candidate_awaits_review(candidate: dict[str, Any]) -> bool:
+    """True while a reviewer's decision is still owed: the one rule the queue, its count and a card's actions share."""
+    return str(candidate.get("status", "")) in _AWAITING_REVIEW_STATUSES
 
 
 def build_project_memory_review_card(candidate: dict[str, Any]) -> dict[str, object]:
@@ -1145,15 +1155,22 @@ def build_project_memory_review_card(candidate: dict[str, Any]) -> dict[str, obj
     displayed = _project_memory_review_card_projection(candidate)
     safety = displayed["safety"] if isinstance(displayed["safety"], dict) else {}
     safety_status = str(safety.get("status", "needs_review"))
-    recommended_action = "reject" if safety_status == "blocked" else "approve_or_reject"
+    # A decided candidate (rejected, approved, superseded, retired) is shown by id with its stored disposition and
+    # offers no decision: the revision already binds the status, so this changes no fingerprint (#3554).
+    pending = _candidate_awaits_review(candidate)
+    if not pending:
+        recommended_action = "none"
+    else:
+        recommended_action = "reject" if safety_status == "blocked" else "approve_or_reject"
     return {
         "schema_version": PROJECT_MEMORY_REVIEW_CARD_SCHEMA_VERSION,
         "review_revision": project_memory_review_revision(candidate),
         **displayed,
+        "status": str(candidate.get("status", "")),
         "recommended_action": recommended_action,
         "actions": [
-            {"id": "approve_memory", "enabled": safety_status != "blocked"},
-            {"id": "reject_memory", "enabled": True},
+            {"id": "approve_memory", "enabled": pending and safety_status != "blocked"},
+            {"id": "reject_memory", "enabled": pending},
             {"id": "show_memory_status", "enabled": True},
         ],
         "redaction_policy": "metadata_only",

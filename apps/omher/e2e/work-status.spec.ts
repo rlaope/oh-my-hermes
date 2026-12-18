@@ -167,7 +167,7 @@ async function nowLineRun(page: Page, bot: string, extra: Record<string, unknown
   await tl(page).evaluate((el) => (el.scrollTop = 200));
   await expect(line).toBeVisible();
   await expect(line).toHaveAttribute("data-state", "live");
-  await expect(line.getByTestId("now-line-text")).toContainText("notes.md");
+  await expect(line.getByTestId("now-line-text")).toHaveText("Reading");
   // it hangs at the top of the column and takes no room
   const [lb, tb] = [(await line.boundingBox())!, (await tl(page).boundingBox())!];
   expect(Math.abs(lb.y - tb.y)).toBeLessThan(4);
@@ -192,6 +192,23 @@ test("NowLine: scrolled up during a turn in the bot's chat it shows the step; a 
   await open(page);
   await mock("mock.manual", { bot: "kami" });
   await nowLineRun(page, "kami");
+});
+
+test("NowLine: a finished response with two failed steps has a count and no success check", async ({ page }) => {
+  await open(page);
+  await mock("mock.manual", { bot: "kami" });
+  await emit(
+    ev("kami", "turn.start"),
+    ev("kami", "tool.start", { tool_id: "t1", name: "terminal", detail: "pnpm build" }),
+    ev("kami", "tool.end", { tool_id: "t1", name: "terminal", ok: false, ms: 10 }),
+    ev("kami", "tool.start", { tool_id: "t2", name: "terminal", detail: "pnpm test" }),
+    ev("kami", "tool.end", { tool_id: "t2", name: "terminal", ok: false, ms: 10 }),
+    ev("kami", "turn.end", { outcome: "done" }),
+  );
+  const line = tl(page).getByTestId("now-line");
+  await expect(line.getByTestId("now-line-text")).toHaveText("Response ended · 2 steps failed");
+  await expect(line.locator(".now-ic.warn")).toHaveText("!");
+  await expect(line.locator(".now-ic.ok")).toHaveCount(0);
 });
 
 test("NowLine: the same in a thread chat", async ({ page }) => {
@@ -321,7 +338,8 @@ test("NowLine during an open approval: the static waiting dot, never the working
   await emit(...filler("kami"));
   await expect(tl(page).getByText("Note 30:")).toBeVisible();
   await emit(ev("kami", "turn.start"), ev("kami", "approval.request", { request_id: "ap-n", title: "Run shell command", command: "ls", choices: ["once", "deny"] }));
-  await expect(tl(page).getByTestId("activity-waiting")).toHaveCount(1);
+  await expect(tl(page).getByTestId("card-approval")).toBeVisible();
+  await expect(tl(page).getByTestId("activity-waiting")).toHaveCount(0);
   await tl(page).evaluate((el) => (el.scrollTop = 0));
   const line = tl(page).getByTestId("now-line");
   await expect(line).toBeVisible();

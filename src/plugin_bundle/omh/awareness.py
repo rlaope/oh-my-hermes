@@ -25,7 +25,7 @@ from .invocation_cues import invoked_instruction
 from .name_report_cues import about_the_skill
 from .data_share_cues import DATA_SHARE_REVIEW_PHRASES, data_share_phrases_said, data_share_request_admitted
 from .pi_family_names import RUNTIME_HOME
-from .plain_question_cues import definition_question, plain_question
+from .plain_question_cues import definition_question, plain_question, session_followup_question
 from .executor_cues import (
     CODING_DELIVERY_REQUEST_PHRASES as _CODING_DELIVERY_REQUEST_PHRASES,
     CODING_DELIVERY_REQUEST_TOKENS as _CODING_DELIVERY_REQUEST_TOKENS,
@@ -300,7 +300,7 @@ except ImportError:  # pragma: no cover - standalone plugin hosts keep the fallb
 def _router_policy_module() -> object | None:
     """`routing.policy` when the router is importable, else None.
 
-    Resolved at call time, like `_user_trigger_pack_route_decision` below, and
+    Resolved at call time, like `_trigger_pack_route_decision` below, and
     for the same reason: a module-level `from ...routing.policy import` that
     runs while `policy` is half-initialised raises the ImportError the
     standalone-host fallback catches, and the process then keeps the
@@ -935,6 +935,7 @@ _WORKFLOW_CONTEXT_CARD_BY_WORKFLOW = {
     "inference-serving": "research_and_ops",
     "model-finetuning": "research_and_ops",
     "model-compression": "research_and_ops",
+    "heretic": "research_and_ops",
     "feedback-triage": "research_and_ops",
     "meeting-brief": "research_and_ops",
     "strategy-brief": "research_and_ops",
@@ -971,6 +972,7 @@ _WORKFLOW_CONTEXT_CARD_BY_WORKFLOW = {
     "localization-review": "materials_and_visuals",
     "achievements": "automation_and_status",
     "capability-toggle": "automation_and_status",
+    "mobile-pair": "automation_and_status",
     "running-work-board": "automation_and_status",
     "todo-checklist": "automation_and_status",
     "workspace-audit": "automation_and_status",
@@ -1078,6 +1080,11 @@ _AWARENESS_MESSAGE_MARKERS = (
     "whats running",
     "which units are running",
     "running work board",
+    # Pairing the omh-mobile app: whole phrases only; a bare "phone" or
+    # "pair" is ordinary English.
+    "pair my phone",
+    "pair the phone",
+    "모바일 페어링",
     "뭐 돌고 있어",
     "뭐가 돌고 있어",
     "뭐 돌고있어",
@@ -1523,6 +1530,24 @@ _ROUTE_HINT_RULES = (
         # and a lone token here would pull their requests into a toggle.
         "tokens": (),
         "adjacent_workflows": ("doctor", "skill", "memory-sync"),
+    },
+    {
+        "id": "mobile_pair",
+        "workflow": "mobile-pair",
+        "lane": "automation_and_status",
+        "next_action": "run_mobile_pair",
+        "reason": "The user wants the omh-mobile phone app paired with this computer.",
+        "fallback_action": "run_mobile_pair",
+        "phrases": (
+            "pair my phone",
+            "omh mobile pair",
+            "pair omh mobile",
+            "모바일 페어링",
+            "omh 모바일 연결",
+        ),
+        # No bare token: `phone` and `pair` alone belong to everyday requests.
+        "tokens": (),
+        "adjacent_workflows": ("doctor", "mobile-release"),
     },
     {
         "id": "running_work_board",
@@ -5707,7 +5732,7 @@ def _awareness_context_matches_message_cached(message: str) -> tuple[bool, str]:
         or _spend_awareness_marked(raw_text)
         or _data_share_awareness_marked(raw_text)
         or show_reel_request_admitted(raw_text)
-        or _user_trigger_pack_hinted(message)
+        or _trigger_pack_hinted(message)
     )
     # `degraded[0][1]` is lossless here because the `_localized_routing_text`
     # call above is the sole guarded call in this function body, so the
@@ -5736,7 +5761,8 @@ def _data_share_awareness_marked(text: str) -> bool:
 
 
 def awareness_route_hint(
-    message: str, *, max_hints: int = 2, context_removed: bool = False, profile_owner: str = ""
+    message: str, *, max_hints: int = 2, context_removed: bool = False, profile_owner: str = "",
+    allow_session_followup: bool = False,
 ) -> dict[str, object]:
     """Return bounded message-specific workflow hints without exposing raw text.
 
@@ -5761,8 +5787,9 @@ def awareness_route_hint(
     # The predicate reads the raw message: person_request_text strips the
     # newline and the executable projection masks the URL or fence that mark work.
     plain = bool(request) and plain_question(message)
+    followup = bool(request) and allow_session_followup and session_followup_question(message)
     return _copy_awareness_route_hint_payload(
-        _awareness_route_hint_cached(request, max(max_hints, 0), context_removed, plain, profile_owner)
+        _awareness_route_hint_cached(request, max(max_hints, 0), context_removed, plain, profile_owner, followup)
     )
 
 
@@ -5852,7 +5879,7 @@ def _route_hint_with_action_labels(hint: dict[str, object]) -> dict[str, object]
 @lru_cache(maxsize=512)
 def _awareness_route_hint_cached(
     message: str, max_hints: int, context_removed: bool = False, plain_knowledge_question: bool = False,
-    profile_owner: str = "",
+    profile_owner: str = "", session_followup: bool = False,
 ) -> dict[str, object]:
     degraded: list[tuple[str, str]] = []
     matching_message = executable_routing_text(message)
@@ -5980,15 +6007,22 @@ def _awareness_route_hint_cached(
                 continue
             phrase_matches = _route_hint_phrase_matches(rule, routing_normalized)
             token_matches = [token for token in rule["tokens"] if token in tokens]
+            if rule["id"] == "scheduled_ops" and token_matches:
+                # A source basename alone says nothing about scheduling.
+                # Keep explicit phrases and any occurrence outside the path.
+                prose = re.sub(r"\b[\w-]+\.(?:[cm]?[jt]sx?|pyi?|rs|go|java|rb|php|swift|kt|cs|cpp|c|h)\b",
+                               "", routing_normalized)
+                token_matches = [token for token in token_matches if re.search(rf"\b{re.escape(token)}\b", prose)]
             if rule["id"] == "jit_learn" and jit_learn_match and not phrase_matches and not token_matches:
                 phrase_matches = ["guard:jit_learn"]
             if rule["id"] == "long_document_reading" and not phrase_matches and long_document_page_count_match:
                 phrase_matches = ["guard:long_document_page_count"]
             if not phrase_matches and not token_matches:
                 continue
-            if plain_knowledge_question and (not phrase_matches or definition_question(message)):
-                # A definition names a concept, not a task, even when it quotes a whole cue phrase.
-                # Other plain shapes retain phrase hints for live lookups and status requests.
+            if session_followup or (plain_knowledge_question and (not phrase_matches or definition_question(message))):
+                # A definition or settled in-session recall follow-up names a concept or earlier reply,
+                # not a new task, even when it quotes a cue phrase. Other plain shapes retain phrase hints
+                # for live lookups and status requests.
                 continue
             workflow = str(rule["workflow"])
             next_action = str(rule["next_action"])
@@ -6124,13 +6158,11 @@ def _awareness_route_hint_cached(
                 )
                 del hints[hint_limit:]
         if not hints:
-            # Last resort, and only here: every rule above reads shipped cue
-            # phrases, so a message whose only trigger lives in the person's own
-            # language pack falls through all of them. The original message goes
-            # in because the router has to see what the router saw.
-            user_pack_hint = _user_trigger_pack_route_hint(message)
-            if user_pack_hint:
-                hints.append(user_pack_hint)
+            # The hint rules cover only some pack phrases. Ask the router
+            # about the original message only when every rule stayed silent.
+            pack_hint = _trigger_pack_route_hint(message)
+            if pack_hint:
+                hints.append(pack_hint)
     control = dag_ulw_control(matching_message)
     if control:
         # A stop or status word for the dag-ulw run in progress: that run's own action, and no other hint, so
@@ -6939,6 +6971,7 @@ def awareness_primer_payload() -> dict[str, object]:
                 "inference-serving",
                 "model-finetuning",
                 "model-compression",
+                "heretic",
                 "research-brief",
                 "market-research",
                 "strategy-brief",
@@ -7050,6 +7083,7 @@ def awareness_primer_payload() -> dict[str, object]:
                 "morning-brief",
                 "doctor",
                 "capability-toggle",
+                "mobile-pair",
                 "skill",
                 "ask",
                 "jev-ask",
@@ -7309,9 +7343,9 @@ def awareness_primer_context() -> str:
             # 10 of the 14 held-out Korean requests main lost after the line
             # landed (deepseek-v4.1-flash-ultrafast, owner's measurement).
             (
-                "OMH skills are for work the user asks you to do, in any language: code, data, documents, "
-                "research, projects, team or business tasks; load the one that fits. "
-                "Personal life and small talk need none."
+                "OMH skills are for work in any language: code, data, docs, research, "
+                "projects, team or business tasks; load what fits. Small talk, simple questions, and "
+                "settled follow-ups need no skill or re-reading."
             ),
             # Collision rule, previously reachable only inside the omh-routing
             # skill body — a document the model must have already chosen to
@@ -7515,6 +7549,7 @@ _DIRECT_WORKFLOW_NEXT_ACTIONS = {
     "inference-serving": "prepare_inference_serving",
     "model-finetuning": "prepare_finetune_decision",
     "model-compression": "prepare_compression_plan",
+    "heretic": "prepare_steering_plan",
     "award-bar-score": "prepare_award_bar_score",
     "tech-debt-audit": "prepare_tech_debt_audit",
     "refactor-plan": "prepare_refactor_plan",
@@ -8451,7 +8486,7 @@ def _long_document_request_signal(text: str) -> bool:
     return _long_document_guard_applies(normalized, _routing_tokens(normalized))
 
 
-def _user_trigger_pack_route_decision(message: str) -> dict[str, str]:
+def _trigger_pack_route_decision(message: str) -> dict[str, str]:
     """Ask the router itself; empty in a standalone host with no `omh` package.
 
     The import is deferred to call time on purpose, unlike the module-level
@@ -8469,50 +8504,23 @@ def _user_trigger_pack_route_decision(message: str) -> dict[str, str]:
     was empty in every Hermes chat (#2129).
     """
     try:
-        from ...routing.chat import user_trigger_pack_route_hint
+        from ...routing.chat import trigger_pack_route_hint
     except ImportError:
         try:
-            from omh.routing.chat import user_trigger_pack_route_hint
+            from omh.routing.chat import trigger_pack_route_hint
         except ImportError:  # pragma: no cover - exercised by standalone plugin hosts.
             return {}
-    return user_trigger_pack_route_hint(message)
+    return trigger_pack_route_hint(message)
 
 
-def _user_trigger_pack_hinted(message: str) -> bool:
-    """Whether this OMH home's own trigger language pack earns the message a route hint (#2284).
-
-    The markers `awareness_context_matches_message` reads are shipped cues and
-    ASCII tokens, so a later turn written wholly in a pack's language (Cyrillic,
-    say) armed nothing and its route hint was never recomputed, while the same
-    message on a first turn was hinted. This asks the hint bridge itself rather
-    than whether a pack phrase appears: a phrase whose words the pack holds back
-    scores as a phrase only and never dispatches, and the bridge answers only a
-    dispatch, so arming on the phrase alone refreshed context for a turn that
-    had no hint to show. The bridge reads the phrase with the router's word
-    edges, so a phrase inside a longer word arms nothing either. With no user
-    pack installed the bridge answers from a cached empty tuple.
-
-    `_user_trigger_pack_route_decision` carries the deferred, doubly guarded
-    import; a standalone plugin host has no router to ask and arms nothing here.
-    """
-    return bool(_user_trigger_pack_route_decision(message))
+def _trigger_pack_hinted(message: str) -> bool:
+    """Refresh later turns only for a pack dispatch, as on the first turn (#2284)."""
+    return bool(_trigger_pack_route_decision(message))
 
 
-def _user_trigger_pack_route_hint(message: str) -> dict[str, object]:
-    """Build the hint a person's own trigger language pack earns (#1535).
-
-    The rule table above carries shipped cue phrases only, so a language added
-    through `<omh-home>/routing/trigger-packs/` reached scoring and never this
-    rail. Teaching the table to read pack files would put a second, blinder
-    matcher beside the router; instead this asks the router for the decision it
-    already made, exactly as the long-document guard above does, so a hinted
-    workflow is by construction the workflow the message routes to.
-
-    A standalone plugin host has no installed `omh` package to ask, so the
-    guarded import leaves this inert there and the rail keeps today's shape.
-    Callers reach it only when no rule fired, so no existing hint can move.
-    """
-    decision = _user_trigger_pack_route_decision(message)
+def _trigger_pack_route_hint(message: str) -> dict[str, object]:
+    """Render the router's pack decision using the workflow's existing hint card."""
+    decision = _trigger_pack_route_decision(message)
     if not decision:
         return {}
     workflow = str(decision.get("workflow") or "")
@@ -8545,7 +8553,12 @@ def _user_trigger_pack_route_hint(message: str) -> dict[str, object]:
     # decision does not rest on; the cue falls back to the rule id and the reason
     # drops the causal claim with it.
     matched_phrase = str(decision.get("matched_phrase") or "")
-    if matched_phrase:
+    hint_id = "user_trigger_pack"
+    if decision.get("origin") == "shipped":
+        hint_id = "shipped_trigger_pack"
+        matched_cue = matched_phrase
+        reason = "The router matched a bundled language pack phrase and dispatches to this workflow."
+    elif matched_phrase:
         matched_cue = matched_phrase
         reason = (
             "A trigger language pack installed in this OMH home names this phrase for this workflow, "
@@ -8558,7 +8571,7 @@ def _user_trigger_pack_route_hint(message: str) -> dict[str, object]:
             "the router weighed the whole message and dispatches it to this workflow."
         )
     hint: dict[str, object] = {
-        "id": "user_trigger_pack",
+        "id": hint_id,
         "workflow": workflow,
         "lane": lane,
         "next_action": next_action,

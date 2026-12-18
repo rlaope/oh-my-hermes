@@ -1075,7 +1075,8 @@ def _delegation_protocol_platform_check(paths: OmhPaths) -> Check:
     platform Hermes builds a child with (`delegation_protocol.CHILD_PLATFORM`).
     Hermes is not importable in tests, so that match is pinned on OMH's side
     only, and a rename would leave every child without the protocol while
-    nothing said so. This reads the literal from `tools/delegate_tool.py`.
+    nothing said so. This reads the literal from `agent/subagents/spawn.py`
+    (current Hermes) or `tools/delegate_tool.py` (older Hermes).
     Read-only and static: a source literal is what the installation declares,
     not what a running host did. A miss warns and never fails, as for the other
     optional surfaces; without an install there is nothing to read.
@@ -1090,31 +1091,51 @@ def _delegation_protocol_platform_check(paths: OmhPaths) -> Check:
             f"Hermes install not found at {install_dir}; delegate child platform check skipped",
             observed=False,
         )
-    source = install_dir / "tools" / "delegate_tool.py"
+    candidates = (
+        install_dir / "agent" / "subagents" / "spawn.py",
+        install_dir / "tools" / "delegate_tool.py",
+    )
     literal = f'platform="{CHILD_PLATFORM}"'
     reach = "the only platform the OMH delegation protocol section renders for"
     next_action = (
         "until OMH matches this Hermes, paste the protocol lines from "
         "`omh coding composition-guide --model <your model>` into each delegate_task goal that needs them"
     )
-    text = read_bounded_text(source)
-    if text is None:
+    read_sources: list[Path] = []
+    unreadable_existing: list[Path] = []
+    for candidate in candidates:
+        text = read_bounded_text(candidate)
+        if text is None:
+            if candidate.exists() or candidate.is_symlink():
+                unreadable_existing.append(candidate)
+            continue
+        if literal in text:
+            return Check(
+                "plugin_delegation_protocol", True,
+                f"Hermes builds a delegate_task child with {literal} ({candidate}), {reach}",
+            )
+        read_sources.append(candidate)
+    if unreadable_existing:
+        tried = " or ".join(str(candidate) for candidate in unreadable_existing)
         return Check(
             "plugin_delegation_protocol", True,
-            f"could not read {source}, so whether Hermes still builds a delegate_task child with {literal}, "
+            f"could not read {tried}, so whether Hermes still builds a delegate_task child with {literal}, "
             f"{reach}, is not established",
             severity="warning", next_action=next_action, observed=False,
         )
-    if literal not in text:
+    if read_sources:
         return Check(
             "plugin_delegation_protocol", True,
-            f"{source} no longer builds a delegate_task child with {literal}, {reach}, "
+            f"{read_sources[0]} no longer builds a delegate_task child with {literal}, {reach}, "
             "so Hermes children may run without the protocol",
             severity="warning", next_action=next_action,
         )
+    tried = " or ".join(str(candidate) for candidate in candidates)
     return Check(
         "plugin_delegation_protocol", True,
-        f"Hermes builds a delegate_task child with {literal} ({source}), {reach}",
+        f"could not read {tried}, so whether Hermes still builds a delegate_task child with {literal}, "
+        f"{reach}, is not established",
+        severity="warning", next_action=next_action, observed=False,
     )
 
 

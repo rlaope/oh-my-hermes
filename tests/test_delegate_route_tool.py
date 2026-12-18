@@ -786,11 +786,17 @@ class DelegateRouteToolTest(unittest.TestCase):
             result["applied"],
             {"alias": "claude-opus-5-5", "model": "claude-opus-5-5"},
         )
-        # The chain from the named entry onward: Opus 5.5 sits second in
-        # unspecified-high since 2026-10-13, with Kimi K3.1 Pro behind it.
+        # The candidates are the chain behind its head: Gemini 4 Hydrogen at
+        # high (second since 2026-12-10), Opus 5.5, then Kimi K3.1 Pro.
         self.assertEqual(
             result["fallback_candidates"],
             [
+                {
+                    "alias": "gemini-4-hydrogen",
+                    "provider": "",
+                    "model": "gemini-4-hydrogen",
+                    "reasoning_effort": "high",
+                },
                 {
                     "alias": "claude-opus-5-5",
                     "provider": "",
@@ -819,11 +825,17 @@ class DelegateRouteToolTest(unittest.TestCase):
         self.assertEqual(result["from"], "glm-5.3-flash")
         # quick runs the owner-ordered Flash -> Luna -> Haiku 5.5 -> Kimi
         # sequence (2026-10-13: Fable 5.1 left the tail, a frontier model at
-        # the end of a cheap lane), so a rejected ecosystem cannot exhaust
-        # the chain.
+        # the end of a cheap lane), with Gemini 3.5 Flash-Lite second since
+        # 2026-12-10, so a rejected ecosystem cannot exhaust the chain.
         self.assertEqual(
             result["fallback_candidates"],
             [
+                {
+                    "alias": "gpt-6-luna",
+                    "provider": "",
+                    "model": "gpt-6-luna",
+                    "reasoning_effort": "low",
+                },
                 {
                     "alias": "claude-haiku-5-5",
                     "provider": "",
@@ -840,7 +852,7 @@ class DelegateRouteToolTest(unittest.TestCase):
         )
         self.assertEqual(
             read_delegation_route(self.home),
-            {"model": "gpt-6-luna", "reasoning_effort": "low"},
+            {"model": "gemini-3.5-flash-lite", "reasoning_effort": "low"},
         )
 
     def test_an_exhausted_chain_clears_the_route_to_parent_inheritance(self):
@@ -849,7 +861,7 @@ class DelegateRouteToolTest(unittest.TestCase):
         # fallback past the end restores inheritance instead of routing one
         # more rejection.
         self._call(action="set", category="quick")
-        for _ in range(3):
+        for _ in range(4):
             self._call(action="fallback", category="quick")
         result = self._call(action="fallback", category="quick")
         self.assertEqual(result["status"], "exhausted_to_inherit")
@@ -1088,7 +1100,7 @@ class RouteProvenanceRecordingTest(unittest.TestCase):
     def test_set_fallback_and_exhaustion_each_record_their_origin(self):
         first = self._call(action="set", category="quick", host_session="s1")
         self.assertEqual(first["route_provenance"], "recorded")
-        for _ in range(3):
+        for _ in range(4):
             self._call(action="fallback", category="quick", host_session="s1")
         last = self._call(action="fallback", category="quick", host_session="s1")
         self.assertEqual(last["status"], "exhausted_to_inherit")
@@ -1097,11 +1109,11 @@ class RouteProvenanceRecordingTest(unittest.TestCase):
         records = load_delegation_route_provenance(self.omh_home)
         self.assertEqual(
             [record["origin"] for record in records],
-            ["head", *["fallback"] * 3, "exhausted_to_inherit"],
+            ["head", *["fallback"] * 4, "exhausted_to_inherit"],
         )
         self.assertEqual(records[0]["alias"], "glm-5.3-flash")
         self.assertEqual(records[1]["from_alias"], "glm-5.3-flash")
-        self.assertEqual(records[1]["alias"], "gpt-6-luna")
+        self.assertEqual(records[1]["alias"], "gemini-3.5-flash-lite")
         self.assertEqual(records[-1]["category"], "quick")
         self.assertEqual(records[-1]["from_alias"], "kimi-k3.1-pro")
 
@@ -1129,7 +1141,7 @@ class RouteProvenanceRecordingTest(unittest.TestCase):
         # history to avoid borrowing someone else's.
         owner = "20260920_233032_739b8a"
         self._call(action="set", category="quick", host_session=owner)
-        for _ in range(4):
+        for _ in range(5):
             self._call(action="fallback", category="quick", host_session=owner)
         self._call(action="set", category="quick", model="my-model", host_session=owner)
         self._call(action="clear", host_session=owner)
@@ -1164,3 +1176,60 @@ class DelegateRouteSchemaExampleTest(unittest.TestCase):
         model_id, effort = HERMES_MIXTURE_CATEGORY_CHAINS["ultrabrain"][0][:2]
         description = OMH_DELEGATE_ROUTE_SCHEMA["parameters"]["properties"]["category"]["description"]
         self.assertIn(f"ultrabrain -> {model_id} {effort}", description)
+
+
+class GeminiRouteFallbackTest(unittest.TestCase):
+    """The fallback walk settles a Google plan/key tie by the same rule as set.
+
+    Before: the fallback path wrote the Gemini entry with no provider when
+    both the Google AI Ultra plan and a Gemini API key were linked, so the
+    child inherited the session's provider and failed.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.home = Path(self._tmp.name)
+        self.omh_home = self.home / ".omh"
+        (self.home / "config.yaml").write_text("model:\n  provider: anthropic\n", encoding="utf-8")
+        (self.home / "auth.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "providers": {"anthropic": {"access_token": "t"}},
+                    "credential_pool": {
+                        "google-ai-ultra": [{"access_token": "x", "source": "manual:loopback_pkce"}]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (self.home / ".env").write_text("GEMINI_API_KEY=abc\n", encoding="utf-8")
+
+    def _call(self, **args):
+        return json.loads(
+            omh_delegate_route_handler(
+                {"hermes_home": str(self.home), "omh_home": str(self.omh_home), **args},
+                session_id="host-session",
+            )
+        )
+
+    def test_the_fallback_tie_pins_the_plan_with_the_notice(self):
+        self.assertEqual(self._call(action="set", category="deep")["applied"]["provider"], "google-ai-ultra")
+        result = self._call(action="fallback", category="deep")
+        self.assertEqual(result["status"], "fell_back", result)
+        self.assertEqual(result["applied"]["alias"], "gemini-4-carbon")
+        self.assertEqual(result["applied"]["provider"], "google-ai-ultra")
+        self.assertEqual(result["provider_pinned"]["pinned_provider"], "google-ai-ultra")
+        self.assertIn("Both Google routes are linked", result["gemini_route_notice"])
+        self.assertEqual(read_delegation_route(self.home).get("provider"), "google-ai-ultra")
+
+    def test_the_fallback_tie_follows_the_picked_key(self):
+        from omh.commands.provider_entitlements import record_gemini_route
+
+        record_gemini_route(self.omh_home, "api_key")
+        self.assertEqual(self._call(action="set", category="deep")["applied"]["provider"], "gemini")
+        result = self._call(action="fallback", category="deep")
+        self.assertEqual(result["applied"]["alias"], "gemini-4-carbon")
+        self.assertEqual(result["applied"]["provider"], "gemini")
+        self.assertNotIn("gemini_route_notice", result)

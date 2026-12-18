@@ -14,13 +14,15 @@
 
 **Hermes Agent のためのオールインワンパッケージ。一度インストールしたら、`dag-ulw` と入力するだけ。**
 
-[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=58a6ff&labelColor=black&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases) [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=3fb950&labelColor=black&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes) [![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=bc8cff&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors) [![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=e3b341&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers) [![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=white&labelColor=black&style=flat-square)](LICENSE) [![Docs](https://img.shields.io/badge/docs-omher.app-58a6ff?labelColor=black&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/)
+[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases) [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes) [![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=B9A3E9&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors) [![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=EAAF55&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers) [![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=DDD7E9&labelColor=08070D&style=flat-square)](LICENSE) [![Docs](https://img.shields.io/badge/docs-omher.app-CE8FD2?labelColor=08070D&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/ja/)
 
 [English](README.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | [Русский](README.ru.md) | [한국어](README.ko.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md) | [Italiano](README.it.md)
 
 **oh-my-hermes** は [Hermes Agent](https://github.com/NousResearch/hermes-agent) の上に載る運用レイヤーです。<br>
 話しかける相手は Hermes のまま。OMH がスキルと lane ごとのモデルを選び、作業を並列で回します。<br>
 Hermes にパッチを当てたり置き換えたりせず、計画しただけの作業を完了とは報告しません。
+
+[よくある質問](https://omher.app/ja/faq/)
 
 </div>
 
@@ -69,6 +71,20 @@ omh setup
 
 <br>
 
+<div align="center">
+
+### omher desktop
+
+<a href="https://omher.app/ja/#omher"><img src="assets/omher-hero.webp" alt="ダークモードの omher デスクトップアプリ: 左サイドバーに Tasks・ボット Kami（スレッド付き）・Friren・Juno・Pip と web-app の Claude Code／Codex ターミナル、中央に Kami チャット、右側に 6 ノードの Docs dark mode DAG グラフ" width="1000"></a>
+
+Hermes ボットとコーディングエージェントを 1 つのウィンドウに — ボット別スレッドモード、インライン回答プレビュー、公式 `/new`・`/undo` セッション制御に対応。
+
+[ライブプレビュー →](https://omher.app/ja/#omher) · [macOS (Apple silicon)](https://omher.app/ja/#omher) · [macOS (Intel)](https://omher.app/ja/#omher) · [Linux](https://omher.app/ja/#omher) · [Windows](https://omher.app/ja/#omher) · [全リリース →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+
+</div>
+
+<br>
+
 ## Graph Engineering
 
 **`/dag-ulw` と打つだけで、あなたもグラフエンジニアリングの達人。**
@@ -77,7 +93,7 @@ omh setup
 別のノードが目標を検証してから、報告が届きます。
 
 <p align="center">
-  <img src="assets/omh-dag-ulw-tui.gif" alt="/dag-ulw を実行する OMH TUI: プロンプトを入力すると 7 レーンのボックスグラフが定義され、レーンが Claude Opus 5.5、GPT-6.1 Sol、DeepSeek V4.1 Flash、GLM 5.3、Kimi K3.1 Pro でレイヤーごとに走り、すべて accepted で終わります" width="900">
+  <img src="assets/omh-dag-ulw-tui.gif" alt="/dag-ulw を実行する OMH TUI: プロンプトを入力すると 7 レーンのボックスグラフが定義され、レーンが Claude Opus 5.5、GPT-6.1 Sol、DeepSeek V4.1 Flash、GLM 5.3、Kimi K3.1 Pro でレイヤーごとに走り、すべて accepted で終わります" width="1000">
 </p>
 
 > **ベースにしたプロジェクト**

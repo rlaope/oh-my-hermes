@@ -7,11 +7,14 @@ edited files. No signal skips the check; anything undecidable fires it, as it fi
 
 from __future__ import annotations
 
+import contextvars
 import os
 import shutil
 import tempfile
+import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -229,6 +232,12 @@ class SnapshotStateTest(_Workspace):
         self.write("src/app/units.py", TO_CENTS)
         body = "*** Begin Patch\n*** Update File: src/app/units.py\n@@\n-x\n+y\n*** Add File: src/app/added.py\n+z\n*** End Patch\n"
         ct.snapshot_before_edit({"tool_name": "patch", "session_id": SESSION, "turn_id": "t1"}, {"mode": "patch", "patch": body})
+        self.assertEqual(sorted(ct._sessions[SESSION]["before"].values()), ["", TO_CENTS])
+
+    def test_modeless_v4a_patch_headers_are_snapshotted(self):
+        self.write("src/app/units.py", TO_CENTS)
+        body = "*** Begin Patch\n*** Update File: src/app/units.py\n@@\n-x\n+y\n*** Add File: src/app/added.py\n+z\n*** End Patch\n"
+        ct.snapshot_before_edit({"tool_name": "patch", "session_id": SESSION, "turn_id": "t1"}, {"patch": body})
         self.assertEqual(sorted(ct._sessions[SESSION]["before"].values()), ["", TO_CENTS])
 
     def test_snapshots_are_bounded_per_session_and_across_sessions(self):
@@ -566,6 +575,194 @@ class IndexCostTest(_Workspace):
         changed = self.edit("src/app/a.py", "return 1", "return 2")
         self.assertEqual(self.verdict(changed), ct.Verdict(True, "opaque_edit", "src/app/b.py"))
 
+    def test_blocked_walk_cannot_hold_a_command_or_publish_a_late_index(self):
+        # os.walk may block on *its first yield*, before _walk can look at the clock.
+        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+        def stuck_walk(root):
+            entered.set()
+            try:
+                release.wait(3)
+                return [(root, [], [])]
+            finally:
+                finished.set()
+
+        self.read()
+        with mock.patch.object(ct.os, "walk", side_effect=stuck_walk) as walk, \
+                mock.patch.object(ct, "INDEX_SECONDS", 0.2):
+            try:
+                self.first_call()
+                self.assertTrue(entered.is_set())
+                self.assertFalse(finished.is_set(), "tool hook waited for the filesystem")
+                self.assertEqual(ct._sessions[SESSION]["unindexed"], ("index_budget", "deadline"))
+                ct.snapshot_before_edit({"tool_name": "execute_code", "session_id": SESSION, "turn_id": "t2"}, {})
+                walk.assert_called_once()
+            finally:
+                release.set()
+                self.assertTrue(finished.wait(2))
+        self.assertIsNone(ct._sessions[SESSION]["index"])
+        self.assertEqual(ct.round_end_trigger(SESSION, ()), ct.Verdict(True, "index_budget", "deadline"))
+
+    def test_stalled_session_root_is_not_replaced_by_the_process_cwd_or_a_late_answer(self):
+        profile = contextvars.ContextVar("test_profile", default="wrong")
+        token = profile.set("existing-session")
+        self.addCleanup(profile.reset, token)
+        release = threading.Event()
+        observed = []
+
+        def root(task_id):
+            observed.append((task_id, profile.get(), threading.current_thread()))
+            release.wait(3)
+            return str(self.root)
+
+        with mock.patch.object(ct, "_workspace_root", side_effect=root) as lookup, \
+                mock.patch.object(ct, "_index") as index, mock.patch.object(ct, "INDEX_SECONDS", 0.2):
+            try:
+                ct.snapshot_before_edit({"tool_name": "execute_code", "session_id": SESSION,
+                                         "task_id": "task-a", "turn_id": "t1"}, {})
+                self.assertEqual(observed[0][:2], ("task-a", "existing-session"))
+                self.assertIsNone(ct.turn_root(SESSION))
+                self.first_call()
+                lookup.assert_called_once()
+                index.assert_not_called()
+                self.assertTrue(ct.round_end_trigger(SESSION, ("changed.py",)).fire)
+            finally:
+                release.set()
+        self.turn = "t2"
+        self.first_call()
+        observed[0][2].join(2)
+        self.assertEqual(ct._sessions[SESSION]["turn"], "t2")
+        self.assertIsNotNone(ct._sessions[SESSION]["index"])
+
+    def test_a_delayed_root_lookup_cannot_overwrite_or_edit_a_newer_turn(self):
+        def resolve(task_id):
+            if task_id == "older":
+                ct.snapshot_before_edit({"tool_name": "read_file", "session_id": SESSION,
+                                         "task_id": "newer", "turn_id": "t2"}, {})
+            return str(self.root / task_id)
+
+        with mock.patch.object(ct, "_workspace_root", side_effect=resolve):
+            ct.snapshot_before_edit({"tool_name": "patch", "session_id": SESSION,
+                                     "task_id": "older", "turn_id": "t1"}, {"path": "old.py"})
+        self.assertEqual(ct.turn_root(SESSION), str(self.root / "newer"))
+        state = ct._sessions[SESSION]
+        self.assertEqual(state["turn"], "t2")
+        self.assertFalse(state["edit_tool"])
+        self.assertFalse(state["indexed"])
+        self.assertEqual(state["before"], {})
+
+    def test_stalled_named_read_cannot_publish_text_or_queue_other_sessions(self):
+        self.write("a.py", UNITS)
+        self.first_call()
+        release = threading.Event()
+        threads = []
+
+        def held_read(*args, **kwargs):
+            threads.append(threading.current_thread())
+            release.wait(3)
+            return "late text"
+
+        with mock.patch.object(ct, "_PROBE_SLOTS", threading.BoundedSemaphore(1)), \
+                mock.patch.object(ct, "INDEX_SECONDS", 0.2), mock.patch.object(ct, "_read", side_effect=held_read):
+            try:
+                ct.snapshot_before_edit({"tool_name": "terminal", "session_id": SESSION, "turn_id": self.turn},
+                                        {"command": "cat a.py"})
+                self.assertEqual(len(threads), 1)
+                self.assertTrue(threads[0].is_alive())
+                with mock.patch.object(ct, "_workspace_root") as lookup:
+                    self.first_call(session="other")
+                    lookup.assert_not_called()
+                    self.assertEqual(ct._sessions["other"]["unindexed"], ("index_budget", "root_busy"))
+            finally:
+                release.set()
+                for worker in threads:
+                    worker.join(2)
+            self.assertFalse(threads[0].is_alive())
+            self.assertEqual(ct._sessions[SESSION]["named"], {})
+            self.turn = "next"
+            self.first_call(session="other")
+            self.assertIsNotNone(ct._sessions["other"]["index"])
+
+    def test_blocked_existing_session_still_reaches_the_ledger_and_another_profile_can_run(self):
+        from omh.plugin_bundle.omh.hooks import tool_hooks
+
+        blocked, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+        def lookup(task):
+            if task == "old":
+                blocked.set()
+                release.wait(5)
+                finished.set()
+            return str(self.root)
+
+        self.read()
+        with mock.patch.object(ct, "_workspace_root", side_effect=lookup), \
+                mock.patch.object(tool_hooks, "record_tool_call") as ledger:
+            try:
+                for task, tool, args in (("old", "terminal", {"command": "echo ok"}),
+                                         ("other", "execute_code", {"code": "print(1)"})):
+                    tool_hooks.pre_tool_call(
+                        session_id=SESSION if task == "old" else "peer-session", task_id=task,
+                        tool_name=tool, args=args, turn_id="next", tool_call_id=task,
+                        omh_home=str(self.root / task / "omh"), hermes_home=str(self.root / task / "hermes"))
+                self.assertTrue(blocked.is_set())
+                self.assertFalse(finished.is_set())
+                self.assertEqual([c.args[0] for c in ledger.call_args_list], ["terminal", "execute_code"])
+                self.assertEqual(ct.turn_root("peer-session"), str(self.root))
+                self.assertIsNone(ct.turn_root(SESSION))
+            finally:
+                release.set()
+                self.assertTrue(finished.wait(2))
+
+    def test_an_unavailable_probe_never_suppresses_a_real_pre_tool_gate(self):
+        from omh.plugin_bundle.omh.hooks import tool_hooks
+
+        with mock.patch.object(ct, "_PROBE_SLOTS", threading.BoundedSemaphore(0)), \
+                mock.patch.object(tool_hooks, "record_tool_call") as ledger:
+            result = tool_hooks.pre_tool_call(
+                session_id=SESSION, turn_id=self.turn, tool_name="terminal",
+                args={"command": "omh capability-policy default-build-owner codex"},
+                omh_home=str(self.root / "omh"), hermes_home=str(self.root / "hermes"))
+        self.assertEqual(result["action"], "block")
+        self.assertIn("default-build-owner", result["message"])
+        ledger.assert_not_called()
+        self.assertEqual(ct.round_end_trigger(SESSION, ()), ct.Verdict(True, "index_budget", "root_busy"))
+
+    def test_repeated_tools_without_new_paths_spawn_no_more_workers(self):
+        self.first_call()
+        with mock.patch.object(ct.threading, "Thread") as thread:
+            self.first_call()
+            self.read()
+            thread.assert_not_called()
+
+    def test_slow_directory_checks_stop_the_first_non_read_and_cache_the_budget(self):
+        clock = mock.Mock(wraps=ct.time)
+        clock.monotonic.return_value = 0.0
+        checked = []
+
+        def slow_link(path):
+            checked.append(path)
+            clock.monotonic.return_value += ct.INDEX_SECONDS
+            return False
+
+        with mock.patch.object(ct, "time", clock), mock.patch.object(
+            ct.os, "walk", return_value=[(str(self.root), ["a", "b", "c"], [])]
+        ) as walk, mock.patch.object(ct.os.path, "islink", side_effect=slow_link):
+            ct.snapshot_before_edit({"tool_name": "terminal", "session_id": SESSION, "turn_id": "t1"},
+                                    {"command": "echo ok"})
+            self.assertEqual(checked, [str(self.root / "a")])
+            self.assertEqual(ct._sessions[SESSION]["unindexed"], ("index_budget", "deadline"))
+            ct.snapshot_before_edit({"tool_name": "execute_code", "session_id": SESSION, "turn_id": "t2"}, {})
+            walk.assert_called_once()
+            self.assertIsNone(ct._sessions[SESSION]["index"])
+
+    def test_directory_only_level_counts_toward_the_entry_limit(self):
+        with mock.patch.object(ct, "MAX_SCAN_ENTRIES", 1), mock.patch.object(
+            ct.os, "walk", return_value=[(str(self.root), [".hidden", "a", "b"], [])]
+        ):
+            self.first_call()
+        self.assertEqual(ct._sessions[SESSION]["unindexed"], ("index_budget", "entries"))
+
     def test_an_over_budget_root_is_not_walked_again_within_the_ttl(self):
         self.write("src/app/a.py", "def a():\n    return 1\n")
         with mock.patch.object(ct, "MAX_SCAN_ENTRIES", 1):
@@ -808,6 +1005,52 @@ class ScanBoundsTest(_Workspace):
         os.symlink(outside.name, self.root / "src/vendor")
         changed = self.edit("src/app/units.py", "100", "1000")
         self.assertEqual(self.verdict(changed), ct.Verdict(True, "outside_link", "src/vendor"))
+
+    def test_walk_stops_before_the_next_build_probe_when_metadata_runs_over_deadline(self):
+        self.write("source.py", UNITS)
+        for target in ("build", "dist", "build/objects"):
+            with self.subTest(target=target):
+                now = 0.0
+                probes = []
+                closed = []
+
+                def slow_is_dir():
+                    nonlocal now
+                    now = 2.0
+                    return False
+
+                def entries():
+                    for name in ("first.o", "second.o"):
+                        probes.append(name)
+                        entry = mock.Mock()
+                        entry.name = name
+                        entry.is_dir.side_effect = slow_is_dir
+                        yield entry
+
+                @contextmanager
+                def scandir(directory):
+                    try:
+                        if Path(directory) == self.root / target:
+                            yield entries()
+                        else:
+                            child = mock.Mock()
+                            child.name = "objects"
+                            child.is_dir.return_value = True
+                            yield iter([child])
+                    finally:
+                        closed.append(Path(directory))
+
+                root = str(self.root)
+                level = (root, [target.split("/")[0]], ["source.py"])
+                found = []
+                with mock.patch.object(ct.os, "walk", return_value=[level]), \
+                        mock.patch.object(ct.os, "scandir", scandir), \
+                        mock.patch.object(ct.time, "monotonic", lambda: now):
+                    with self.assertRaisesRegex(ct._Budget, "^deadline$"):
+                        found.extend(ct._walk(root, ct.PYTHON_SUFFIXES, deadline=1.0))
+                self.assertEqual(probes, ["first.o"])
+                self.assertIn(self.root / target, closed)
+                self.assertEqual(found, [])
 
     def test_build_and_dist_copies_are_not_copies(self):
         self.write("src/app/invoice.py", INVOICE)

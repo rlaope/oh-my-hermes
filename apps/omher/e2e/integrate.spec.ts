@@ -11,6 +11,7 @@
 // - maximised Plans: the graph starts at the plan title's x
 // Shots (first): OMHER_SHOTS=<dir> -> integrate-{sidebar-dark,sidebar-light,thread-with-harness,terminal}.png
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
 
@@ -335,6 +336,7 @@ test("agent chat: grandchild on the step indent, no 0.0s, a single command not r
   await mock("mock.demo");
   await setup(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   // the tabs slide in with the panel: press one once it has stopped
   await motionDone(page);
   await page.getByTestId("panel-tab-runs").click();
@@ -377,6 +379,7 @@ test("maximised Plans: the graph starts at the plan title's x", async ({ page })
   await mock("mock.demo");
   await setup(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   // the tabs slide in with the panel: press one once it has stopped
   await motionDone(page);
   await page.getByTestId("panel-tab-runs").click();

@@ -340,6 +340,35 @@ class DoctorPlatformCheckTests(unittest.TestCase):
         # The literal the doctor looks for is the platform the section renders for.
         self.assertNotEqual(_render("subagent"), "")
 
+    def test_current_hermes_subagents_spawn_layout_reads_ok_and_warns_on_rename(self) -> None:
+        spawn = self.paths.hermes_home / "hermes-agent" / "agent" / "subagents" / "spawn.py"
+        spawn.parent.mkdir(parents=True)
+        spawn.write_text(_HERMES_CHILD_BUILD_LINE, encoding="utf-8")
+        check = _delegation_protocol_platform_check(self.paths)
+        self.assertEqual((check.ok, check.severity, check.observed), (True, "ok", True))
+        self.assertIn('platform="subagent"', check.message)
+        self.assertIn(str(spawn), check.message)
+
+        spawn.write_text(_HERMES_CHILD_BUILD_LINE.replace('platform="subagent"', 'platform="worker"'), encoding="utf-8")
+        renamed = _delegation_protocol_platform_check(self.paths)
+        self.assertEqual((renamed.ok, renamed.severity, renamed.observed), (True, "warning", True))
+        self.assertIn(str(spawn), renamed.message)
+        self.assertIn('no longer builds a delegate_task child with platform="subagent"', renamed.message)
+
+        spawn.write_text(_HERMES_CHILD_BUILD_LINE + "#" * MAX_BOUNDED_READ_BYTES, encoding="utf-8")
+        oversized = _delegation_protocol_platform_check(self.paths)
+        self.assertEqual((oversized.ok, oversized.severity, oversized.observed), (True, "warning", False))
+        self.assertIn("is not established", oversized.message)
+
+        # When both spawn.py (oversized/unreadable) and a readable tools/delegate_tool.py
+        # without the literal coexist, the check must report observed=False rather than
+        # falsely claiming Hermes dropped the platform.
+        self.install("def delegate_task():\n    return None\n")
+        mixed = _delegation_protocol_platform_check(self.paths)
+        self.assertEqual((mixed.ok, mixed.severity, mixed.observed), (True, "warning", False))
+        self.assertIn(str(spawn), mixed.message)
+        self.assertIn("is not established", mixed.message)
+
     def test_a_renamed_platform_warns_and_says_what_to_do(self) -> None:
         self.install(_HERMES_CHILD_BUILD_LINE.replace('platform="subagent"', 'platform="delegate"'))
         check = _delegation_protocol_platform_check(self.paths)

@@ -19,9 +19,13 @@ import sys
 from urllib.parse import urljoin, urlsplit, urlunsplit
 import xml.etree.ElementTree as ET
 
+if __package__:
+    from .site_faq.languages import FAQ_ONLY, LOCALES, SITE_LANGUAGES, TRANSLATIONS, languages_for
+else:
+    from site_faq.languages import FAQ_ONLY, LOCALES, SITE_LANGUAGES, TRANSLATIONS, languages_for
+
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://omher.app"
-LOCALES = {"en": ("en", "en_US", "English"), "ko": ("ko", "ko_KR", "한국어"), "ja": ("ja", "ja_JP", "日本語"), "zh": ("zh-Hans", "zh_CN", "中文")}
 PATHS = ("/", "/guide/", "/desktop/", "/features/", "/faq/", "/docs/memory/", "/docs/skill-router/", "/docs/plugin/", "/docs/tui/", "/docs/dag-ulw/")
 VOID = set("area base br col embed hr img input link meta param source track wbr".split())
 ATTRS = {"alt", "title", "aria-label", "placeholder"}
@@ -219,11 +223,18 @@ def safe_html(value, *, answer=False, partial=False):
     return doc
 
 
-def substitute(value, count):
+def substitute(value, count, stars=None):
     require(isinstance(value, str), "expected string")
     unknown = re.findall(r'\{([a-zA-Z_]+)\}', value)
-    require(all(x == "skill_count" for x in unknown), f"unsupported placeholder: {unknown}")
-    return value.replace("{skill_count}", str(count))
+    require(all(x in {"skill_count", "star_count"} for x in unknown), f"unsupported placeholder: {unknown}")
+    require("{star_count}" not in value or stars is not None, "{star_count} needs one baked star count in the page")
+    return value.replace("{skill_count}", str(count)).replace("{star_count}", stars or "")
+
+
+def baked_stars(doc):
+    """The page's own star text: stamp_site_counts.py bakes a live, volatile value."""
+    values = {doc.text(n) for n in doc.nodes if 'data-stars' in n.attrs or 'data-star-count' in n.attrs}
+    return values.pop() if len(values) == 1 else None
 
 
 def fields(value, required, optional=()):
@@ -237,6 +248,7 @@ def apply_patches(source, patches, count, *, expected_source=None, reference_sou
     doc = Document(source)
     expected = Document(expected_source or source)
     changes, used, targets = [], set(), []
+    stars = baked_stars(expected)
     for patch in patches:
         fields(patch, {"selector", "expect"}, {"text", "inner_html", "data_tw", "attrs"})
         fields(patch["expect"], {"text"})
@@ -255,7 +267,7 @@ def apply_patches(source, patches, count, *, expected_source=None, reference_sou
             require(node.tag not in {"body", "main", "svg", "defs", "filter", "path", "g"}, "patch must target a small display node")
             require(node.end_inner - node.inner <= 32768, "patch container is too large")
             require(not any(n.tag == 'svg' for n in doc.nodes if node.inner <= n.start < node.end_inner), 'patch must not copy an SVG container')
-        wanted = normalized(substitute(patch["expect"]["text"], count))
+        wanted = normalized(substitute(patch["expect"]["text"], count, stars))
         if expected.text(before) != wanted:
             accepted_generated_change = False
             if not has_content and reference_source is not None:
@@ -263,11 +275,11 @@ def apply_patches(source, patches, count, *, expected_source=None, reference_sou
                 ref_node = reference.one(patch['selector'])
                 counters = [n for n in reference.nodes if 'data-skn' in n.attrs]
                 ref_count = int(counters[0].attrs['data-skn']) if counters else count
-                ref_wanted = normalized(substitute(patch['expect']['text'], ref_count))
+                ref_wanted = normalized(substitute(patch['expect']['text'], ref_count, baked_stars(reference)))
                 accepted_generated_change = reference.text(ref_node) == ref_wanted and semantic_source(expected_source or source, page_path) == semantic_source(model_reference(reference_source, page_path), page_path)
             require(accepted_generated_change, f"stale patch {patch['selector']}: expected {wanted!r}, observed {expected.text(before)!r}")
         if has_content:
-            value = escape(substitute(patch["text"], count)) if "text" in patch else substitute(patch["inner_html"], count)
+            value = escape(substitute(patch["text"], count, stars)) if "text" in patch else substitute(patch["inner_html"], count, stars)
             safe = safe_html(value, partial=True) if "inner_html" in patch and value else Document(value)
             styles = lambda nodes: sorted(n.attrs['style'] for n in nodes if 'style' in n.attrs)
             require(styles(safe.nodes) == styles(n for n in doc.nodes if node.inner <= n.start < node.end_inner), 'patch changed inline style contract')
@@ -281,7 +293,7 @@ def apply_patches(source, patches, count, *, expected_source=None, reference_sou
                 tw = patch["data_tw"]
                 require(isinstance(tw, list) and tw, "invalid data_tw")
                 require(all(isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) and x[1] in {"", "dim", "spec"} for x in tw), "invalid data_tw segment")
-                tw = [[substitute(x[0], count), x[1]] for x in tw]
+                tw = [[substitute(x[0], count, stars), x[1]] for x in tw]
                 require(normalized(''.join(x[0] for x in tw)) == plain(value), "data_tw differs from displayed text")
                 attrs["data-tw"] = json.dumps(tw, ensure_ascii=False, separators=(',', ':'))
             elif "data-tw" in node.attrs:
@@ -400,7 +412,7 @@ def read_dictionary(source):
         if owner is values:
             require(quoted, f"i18n key must be quoted: {key}")
     for key, entry in values.items():
-        require(isinstance(entry, dict) and entry.keys() == LOCALES.keys(), f"invalid locale dictionary: {key}")
+        require(isinstance(entry, dict) and entry.keys() == SITE_LANGUAGES.keys(), f"invalid locale dictionary: {key}")
         require(all(isinstance(v, str) and v for v in entry.values()), f"invalid dictionary string: {key}")
     tail = re.sub(r'/\*[\s\S]*?\*/|//[^\n]*', '', source[parser.pos:]).strip()
     require(tail == (';' if re.search(r'^window\.OMH_I18N\s*=', source, re.M) else ');'), 'unsupported i18n trailing code')
@@ -787,7 +799,13 @@ def localize_jsonld(blocks, replacements, locale, path):
     return walk(data)
 
 
+def paths_for(locale):
+    return ('/faq/',) if locale in FAQ_ONLY else PATHS
+
+
 def localized_path(locale, path):
+    if path not in paths_for(locale):
+        return path
     return path if locale == 'en' else '/' + locale + path
 
 
@@ -796,11 +814,11 @@ def owned(name, content):
 
 
 def alternates(path):
-    return [(info[0], ORIGIN + localized_path(locale, path)) for locale, info in LOCALES.items()] + [('x-default', ORIGIN + path)]
+    return [(info[0], ORIGIN + localized_path(locale, path)) for locale, info in languages_for(path).items()] + [('x-default', ORIGIN + path)]
 
 
 def picker(path, locale, label='Language'):
-    links = ''.join(f'<li><a data-lang="{key}" lang="{info[0]}" hreflang="{info[0]}" href="{localized_path(key, path)}"' + (' aria-current="page"' if key == locale else '') + f'>{info[2]}</a></li>' for key, info in LOCALES.items())
+    links = ''.join(f'<li><a data-lang="{key}" lang="{info[0]}" hreflang="{info[0]}" href="{localized_path(key, path)}"' + (' aria-current="page"' if key == locale else '') + f'>{info[2]}</a></li>' for key, info in languages_for(path).items())
     return '<nav class="locale-picker" data-locale-picker aria-label="' + escape(label, quote=True) + '"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">' + escape(LOCALES[locale][2]) + '</button><ul id="locale-links">' + links + '</ul></nav>'
 
 
@@ -861,7 +879,12 @@ def git_blob(root, commit, path):
 def validate_catalog(root, locale, cache):
     folder = root / 'tools/site_locales' / locale
     catalog = read_json(checked_file(folder, 'catalog.json').read_text(encoding='utf-8'))
-    fields(catalog, {'schema_version', 'locale', 'source_commit', 'common', 'llms', 'i18n_overrides', 'pages'})
+    fields(catalog, {'schema_version', 'locale', 'source_commit', 'common', 'llms', 'i18n_overrides', 'pages'}
+           | ({'chrome'} if locale in FAQ_ONLY else set()))
+    if locale in FAQ_ONLY:
+        fields(catalog['chrome'], FAQ_CHROME)
+        require(all(isinstance(v, str) and v.strip() for v in catalog['chrome'].values()), f'{locale}: missing FAQ label')
+        require(catalog['i18n_overrides'] == {}, f'{locale}: FAQ has no runtime dictionary')
     require(type(catalog['schema_version']) is int and catalog['schema_version'] == 1 and catalog['locale'] == locale, f'{locale}: unsupported schema/locale')
     require(isinstance(catalog['source_commit'], str) and re.fullmatch('[a-f0-9]{40}', catalog['source_commit']), f'{locale}: invalid source_commit')
     fields(catalog['common'], {'home_label', 'docs_label', 'english_fallback_label', 'faq_heading', 'language_label'})
@@ -869,10 +892,13 @@ def validate_catalog(root, locale, cache):
     for group in ['common', 'llms']:
         require(all(isinstance(x, str) and x.strip() for x in catalog[group].values()), f'{locale}: empty {group} string')
     require(isinstance(catalog['i18n_overrides'], dict), 'i18n_overrides must be object')
-    require(isinstance(catalog['pages'], dict) and catalog['pages'].keys() == set(PATHS), f'{locale}: expected exactly ten paths')
+    require(isinstance(catalog['pages'], dict) and catalog['pages'].keys() == set(paths_for(locale)), f'{locale}: unexpected translation paths')
     for path, entry in catalog['pages'].items():
         mode = 'existing_i18n' if path in {'/', '/guide/'} else 'partial'
-        fields(entry, {'mode', 'source_files', 'metadata', 'faq', 'patches' if mode == 'existing_i18n' else 'main_html'}, {'runtime_strings'} if path == '/' else ())
+        required = {'mode', 'source_files', 'metadata', 'faq', 'patches' if mode == 'existing_i18n' else 'main_html'}
+        if path == '/faq/':
+            required.add('labels')
+        fields(entry, required, {'runtime_strings'} if path == '/' else ())
         require(entry['mode'] == mode, f'{locale}{path}: wrong mode')
         files = {'site/' + english_rel(path)}
         if mode == 'existing_i18n':
@@ -904,9 +930,16 @@ def validate_catalog(root, locale, cache):
         require(len(meta['title']) <= 70 and 50 <= len(normalized(meta['description'])) <= 230, f'{locale}{path}: metadata snippet length')
         require(isinstance(entry['faq'], list), f'{locale}{path}: faq must be array')
         for item in entry['faq']:
-            fields(item, {'question', 'answer_html'})
+            fields(item, {'id', 'question', 'answer_html'} if path == '/faq/' else {'question', 'answer_html'})
             require(isinstance(item['question'], str) and item['question'].strip() and '<' not in item['question'] and '>' not in item['question'], 'FAQ question must be text')
             safe_html(item['answer_html'], answer=True)
+        if path == '/faq/':
+            labels = entry['labels']
+            fields(labels, {'topics', 'shortcuts', 'nav', 'quick'})
+            for key, count in [('topics', 5), ('shortcuts', 4)]:
+                require(isinstance(labels[key], list) and len(labels[key]) == count, f'{locale}: invalid FAQ {key}')
+            require(all(isinstance(text, str) and text.strip() for text in
+                        [labels['nav'], labels['quick'], *labels['topics'], *labels['shortcuts']]), f'{locale}: empty FAQ label')
         if mode == 'partial':
             require(entry['main_html'] == 'pages/' + path.strip('/') + '/main.html', f'{locale}{path}: main_html path differs')
             checked_file(folder, entry['main_html'])
@@ -917,15 +950,48 @@ def faq_nodes(source, path):
     doc = Document(source)
     if path == '/faq/':
         nodes = doc.select('section.faq-page__item')
+        ids = [n.attrs.get('id') for n in nodes]
+        require(all(re.fullmatch('[a-z][a-z0-9-]*', key or '') for key in ids)
+                and len(set(ids)) == len(ids), 'FAQ missing or duplicate question ID')
         return doc, [(n, doc.one('#' + n.attrs['id'] + ' h2')) for n in nodes]
     sections = doc.select('#faq')
     return doc, [(n, n) for n in doc.select('#faq h3')] if sections else []
 
 
-def fill_faq(main, source, path, faq):
+def answer_contract(doc):
+    return {
+        "links": sorted(n.attrs.get('href', '') for n in doc.select('a')),
+        "commands": sorted(doc.text(n) for n in doc.select('code')),
+        "releases": sorted(re.findall(r'v[0-9]+[.][0-9]+[.][0-9]+', doc.text(doc.one('p')))),
+    }
+
+
+def keyed_faq(original, slots, faq):
+    """Bind translations by anchor. A missing entry must never shift later answers."""
+    ids = [item.get('id') for item in faq]
+    expected = [section.attrs['id'] for section, _ in slots]
+    require(all(isinstance(key, str) for key in ids) and len(set(ids)) == len(ids)
+            and set(ids) == set(expected), 'FAQ missing, duplicate or unknown translation ID')
+    by_id = dict(zip(ids, faq))
+    for (section, _), key in zip(slots, expected):
+        answer = safe_html(by_id[key]['answer_html'], answer=True)
+        require(answer.outer(answer.one('p')) == answer.source.strip(), f'FAQ {key}: expected one paragraph')
+        english = answer_contract(Document(original.outer(section)))
+        translated = answer_contract(answer)
+        for aspect in english:
+            require(english[aspect] == translated[aspect], f'FAQ {key}: {aspect} differ')
+    return [by_id[key] for key in expected]
+
+
+def fill_faq(main, source, path, faq, labels=None):
     original, slots = faq_nodes(source, path)
     require(len(slots) == len(faq), f'{path}: FAQ count expected {len(slots)}, observed {len(faq)}')
     require(main.count('<!-- locale:faq -->') == bool(faq), f'{path}: FAQ marker must occur exactly once iff FAQ exists')
+    if path == '/faq/':
+        from site_faq.navigation import navigation
+        require(main.count('<!-- locale:faq-nav -->') == 1, 'FAQ navigation marker required')
+        faq = keyed_faq(original, slots, faq)
+        main = main.replace('<!-- locale:faq-nav -->', navigation({f['id']: f['question'] for f in faq}, labels))
     fragments = []
     for (container, heading), item in zip(slots, faq):
         h = original.source[heading.start:heading.inner] + escape(item['question']) + original.source[heading.end_inner:heading.end]
@@ -934,15 +1000,7 @@ def fill_faq(main, source, path, faq):
         else:
             value = h + item['answer_html']
         fragments.append(value)
-    result = main.replace('<!-- locale:faq -->', '\n'.join(fragments))
-    if path == '/faq/':
-        doc, changes = Document(result), []
-        for (container, _), item in zip(slots, faq):
-            for link in doc.select('a'):
-                if link.attrs.get('href') == '#' + container.attrs['id']:
-                    changes.append((link.inner, link.end_inner, escape(item['question'])))
-        result = edits(result, changes)
-    return result
+    return main.replace('<!-- locale:faq -->', '\n'.join(fragments))
 
 
 def partial_main(root, locale, path, entry, source):
@@ -955,7 +1013,7 @@ def partial_main(root, locale, path, entry, source):
     old = original.one('main')
     for key in ['id', 'class', 'tabindex']:
         require(old.attrs.get(key) == node.attrs.get(key), f'{locale}{path}: main {key} changed')
-    main = fill_faq(main, source, path, entry['faq'])
+    main = fill_faq(main, source, path, entry['faq'], entry.get('labels'))
     doc = Document(main)
     expected_ids = {n.attrs['id'] for n in original.nodes if old.start <= n.start < old.end and 'id' in n.attrs}
     observed_ids = [n.attrs['id'] for n in doc.nodes if 'id' in n.attrs]
@@ -967,6 +1025,11 @@ def partial_main(root, locale, path, entry, source):
 
 # Parent-owned repeated chrome, not page translations. Page prose stays in catalogs.
 CHROME = {
+    'Skip to content': ('본문으로 건너뛰기', '本文へスキップ', '跳至正文'),
+    'Primary': ('기본 메뉴', 'メインメニュー', '主菜单'),
+    'Primary navigation': ('주요 탐색', 'メインナビゲーション', '主导航'),
+    'Open OMH on GitHub': ('GitHub에서 OMH 열기', 'GitHub で OMH を開く', '在 GitHub 上查看 OMH'),
+    'GitHub repository': ('GitHub 저장소', 'GitHub リポジトリ', 'GitHub 仓库'),
     'Back to docs': ('문서로 돌아가기', 'ドキュメントに戻る', '返回文档'),
     'Desktop': ('데스크톱', 'デスクトップ', '桌面'), 'Product': ('제품', '製品', '产品'),
     'Resources': ('자료', '資料', '资源'), 'Project': ('프로젝트', 'プロジェクト', '项目'),
@@ -989,16 +1052,32 @@ CHROME = {
 }
 
 
-def translate_chrome(source, locale, common, dictionary):
+FAQ_CHROME = {
+    'Skip to content', 'Primary', 'Primary navigation', 'Product', 'Docs', 'Start Guide', 'FAQ',
+    'Open OMH on GitHub', 'GitHub repository',
+    'Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.',
+}
+
+
+def translate_chrome(source, locale, common, dictionary, chrome=None):
     doc, changes = Document(source), []
     main = doc.one('main')
-    mapping = {k: v[['ko', 'ja', 'zh'].index(locale)] for k, v in CHROME.items()}
+    mapping = dict(chrome) if chrome else {k: v[['ko', 'ja', 'zh'].index(locale)] for k, v in CHROME.items()}
     mapping.update({'Home': common['home_label'], 'Docs': common['docs_label'], 'Documentation': common['docs_label']})
     for values in dictionary.values():
         if locale in values:
             mapping.setdefault(plain(values['en']), values[locale])
     for node in doc.nodes:
-        if main.start <= node.start < main.end or node.children or node.tag in {'script', 'style', 'title'}:
+        if main.start <= node.start < main.end:
+            continue
+        if 'faq-page' in main.attrs.get('class', '').split():
+            attrs = {k: mapping[v] for k, v in node.attrs.items() if k in ('aria-label', 'title') and v in mapping}
+            if attrs:
+                changes.append((node.start, node.inner, start_tag(doc, node, attrs)))
+            if 'skip-link' in node.attrs.get('class', '').split() and doc.text(node) in mapping:
+                changes.append((node.inner, node.end_inner, escape(mapping[doc.text(node)])))
+                continue
+        if node.children or node.tag in {'script', 'style', 'title'}:
             continue
         if not any(a.tag in {'header', 'footer', 'nav'} for a in ancestors(node)):
             continue
@@ -1095,12 +1174,16 @@ def normalize_links(source, path, locale, fallback):
                 if n.tag == 'a' and key == 'href' and value.startswith('/') and not value.startswith('//'):
                     parts = urlsplit(value)
                     page_path = parts.path
-                    if page_path in PATHS:
+                    if page_path in paths_for(locale):
                         value = urlunsplit(('', '', localized_path(locale, page_path), parts.query, parts.fragment))
-                    elif page_path.endswith('/') and not any(page_path.startswith('/' + lang + '/') for lang in ['ko', 'ja', 'zh']):
-                        attrs.update({'lang': 'en', 'hreflang': 'en'})
+                    elif page_path.endswith('/') and not any(page_path.startswith('/' + lang + '/') for lang in TRANSLATIONS):
+                        attrs['hreflang'] = 'en'
+                        if path != '/faq/':
+                            attrs = {'lang': 'en', **attrs}
                         # Visible hint, not a title-only inaccessible fallback.
-                        changes.append((n.end_inner, n.end_inner, '<span class="locale-fallback"> (' + escape(fallback) + ')</span>'))
+                        if 'brand' not in n.attrs.get('class', '').split():
+                            hint = 'EN' if locale in FAQ_ONLY and any(a.tag == 'header' for a in ancestors(n)) else fallback
+                            changes.append((n.end_inner, n.end_inner, '<span class="locale-fallback"> (' + escape(hint) + ')</span>'))
                 if value != n.attrs[key]:
                     attrs[key] = value
         if 'srcset' in n.attrs:
@@ -1155,7 +1238,14 @@ def set_head(source, path, locale, entry, common):
         changes.append((start, end, ''))
     data = localize_jsonld(blocks, meta['jsonld_strings'], locale, path)
     if entry['faq']:
-        data.append({'@context': 'https://schema.org', '@type': 'FAQPage', 'inLanguage': LOCALES[locale][0], 'url': canonical, 'mainEntity': [{'@type': 'Question', 'name': f['question'], 'acceptedAnswer': {'@type': 'Answer', 'text': plain(normalize_links(f['answer_html'], path, locale, common['english_fallback_label']))}} for f in entry['faq']]})
+        entities = []
+        for (section, _), (question, answer) in zip(faq_nodes(source, path)[1], visible_faq(doc, path), strict=True):
+            entity = {'@type': 'Question', 'name': question, 'acceptedAnswer': {'@type': 'Answer', 'text': answer}}
+            if path == '/faq/':
+                entity['url'] = canonical + '#' + section.attrs['id']
+            entities.append(entity)
+        data.append({'@context': 'https://schema.org', '@type': 'FAQPage', 'inLanguage': LOCALES[locale][0],
+                     'url': canonical, 'mainEntity': entities})
     if path != '/':
         crumbs = [{'name': common['home_label'], 'url': localized_path(locale, '/')}, {'name': meta['breadcrumb_name'], 'url': localized_path(locale, path)}]
         data.append({'@context': 'https://schema.org', '@type': 'BreadcrumbList', 'itemListElement': [{'@type': 'ListItem', 'position': i + 1, 'name': c['name'], 'item': ORIGIN + c['url']} for i, c in enumerate(crumbs)]})
@@ -1214,13 +1304,13 @@ def commit_date(root, paths):
 def render_sitemap(root, source, catalogs):
     tree = ET.fromstring(source)
     paths = sitemap_paths(source)
-    baseline = [p for p in paths if not any(p.startswith('/' + l + '/') for l in ['ko', 'ja', 'zh'])]
-    require(len(baseline) == 36 and set(PATHS) <= set(baseline), 'expected existing 36 English URLs')
-    expected = set(baseline) | {localized_path(l, p) for l in ['ko', 'ja', 'zh'] for p in PATHS}
+    baseline = [p for p in paths if not any(p.startswith('/' + l + '/') for l in TRANSLATIONS)]
+    require(len(baseline) == 37 and set(PATHS) <= set(baseline), 'expected existing 37 English URLs')
+    expected = set(baseline) | {localized_path(l, p) for l in TRANSLATIONS for p in paths_for(l)}
     require(set(paths) <= expected, 'unexpected sitemap locale path')
     nodes = {n.findtext('{' + SM + '}loc')[len(ORIGIN):]: n for n in tree}
     for locale in LOCALES:
-        for path in PATHS:
+        for path in paths_for(locale):
             target = localized_path(locale, path)
             if target not in nodes:
                 nodes[target] = ET.SubElement(tree, '{' + SM + '}url')
@@ -1249,7 +1339,7 @@ def render_all(root=ROOT, site=None):
     root = Path(root)
     site = Path(site) if site is not None else root / 'site'
     cache = {}
-    catalogs = {l: validate_catalog(root, l, cache) for l in ['ko', 'ja', 'zh']}
+    catalogs = {l: validate_catalog(root, l, cache) for l in TRANSLATIONS}
     dictionary = read_dictionary(checked_file(root, 'site/i18n.js').read_text(encoding='utf-8'))
     guide = read_dictionary(checked_file(root, 'site/guide/guide-i18n.js').read_text(encoding='utf-8'))
     output = {}
@@ -1275,7 +1365,7 @@ def render_all(root=ROOT, site=None):
                 # runtime display regions, even though the schema field is optional.
                 if path == '/' and runtime_keys(source):
                     result = bake_runtime(result, entry.get('runtime_strings', {}), count, locale)
-            result = translate_chrome(result, locale, catalog['common'], strings)
+            result = translate_chrome(result, locale, catalog['common'], strings, catalog.get('chrome'))
             result = normalize_links(result, path, locale, catalog['common']['english_fallback_label'])
             # Breadcrumb links are already language-specific; head is applied last.
             result = set_head(result, path, locale, entry, catalog['common'])
@@ -1300,9 +1390,19 @@ def render_all(root=ROOT, site=None):
     import render_site_geo as geo
     for locale, catalog in catalogs.items():
         info = catalog['llms']
-        parts = ['# ' + info['title'], '', '> ' + info['definition'], '', info['notice'], '', '## ' + info['install_heading'], '', *geo.INSTALL, '', '## ' + info['pages_heading'], '']
+        parts = ['# ' + info['title'], '', '> ' + info['definition'], '', info['notice']]
+        install = next((row for row in catalog['pages']['/faq/']['faq'] if row['id'] == 'install'), None)
+        if install:
+            answer = Document(install['answer_html'])
+            # Keep shell commands distinct from suffixes in the surrounding language.
+            snippet = Document(edits(answer.source, [
+                (n.start, n.end, '`' + answer.contents(n) + '`') for n in answer.select('code')
+            ]))
+            parts += ['', '## ' + info['install_heading'], '', snippet.text(snippet.one('p')),
+                      f'<{ORIGIN}/{locale}/faq/#install>']
+        parts += ['', '## ' + info['pages_heading'], '']
         full = ['# ' + info['full_heading'], '', '> ' + info['definition'], '', info['notice']]
-        for path in PATHS:
+        for path in paths_for(locale):
             rel = locale + '/' + english_rel(path)
             page = geo._Page()
             page.feed(output[rel])
@@ -1360,14 +1460,14 @@ def jsonld_nodes(value):
 def verify_outputs(site, output):
     site = Path(site)
     paths = sitemap_paths(output['sitemap.xml'])
-    expected_locales = {localized_path(l, p) for l in ['ko', 'ja', 'zh'] for p in PATHS}
-    actual_locales = {p for p in paths if re.match(r'^/(ko|ja|zh)/', p)}
-    require(len(paths) == 66 and actual_locales == expected_locales, 'expected 36 English and 30 locale sitemap URLs')
+    expected_locales = {localized_path(l, p) for l in TRANSLATIONS for p in paths_for(l)}
+    actual_locales = {p for p in paths if p.split('/')[1] in TRANSLATIONS}
+    require(len(paths) == 37 + len(expected_locales) and actual_locales == expected_locales, 'unexpected locale sitemap URLs')
     require(not any('graph-engineering' in p for p in paths), 'unsupported alias URL')
     xml = ET.fromstring(output['sitemap.xml'])
     for node in xml:
         p = node.findtext('{' + SM + '}loc')[len(ORIGIN):]
-        locale = next((l for l in ['ko', 'ja', 'zh'] if p.startswith('/' + l + '/')), 'en')
+        locale = next((l for l in TRANSLATIONS if p.startswith('/' + l + '/')), 'en')
         page = p[len(locale) + 1:] if locale != 'en' else p
         links = [(n.get('hreflang'), n.get('href')) for n in node.findall('{' + XHTML + '}link')]
         require(links == (alternates(page) if page in PATHS else []), f'{p}: sitemap hreflang mismatch')
@@ -1396,7 +1496,7 @@ def verify_outputs(site, output):
             require(unquote(absolute.fragment) in ids, f'{base}: missing target fragment: {url}')
 
     for locale in LOCALES:
-        for path in PATHS:
+        for path in paths_for(locale):
             rel = ('' if locale == 'en' else locale + '/') + english_rel(path)
             doc = load(rel)
             canonical = doc.one('[rel="canonical"]').attrs.get('href')
@@ -1411,21 +1511,28 @@ def verify_outputs(site, output):
             for script in doc.select('script'):
                 if script.attrs.get('type') == 'application/ld+json':
                     nodes.extend(jsonld_nodes(read_json(doc.contents(script))))
+            if locale != 'en' or path == '/faq/':
+                visible = visible_faq(doc, path)
+                faqs = [n for n in nodes if n.get('@type') == 'FAQPage']
+                require(len(faqs) == bool(visible), f'{rel}: FAQ block count mismatch')
+                if visible:
+                    entities = faqs[0]['mainEntity']
+                    require([(q['name'], q['acceptedAnswer']['text']) for q in entities] == visible,
+                            f'{rel}: visible FAQ and JSON-LD differ')
+                if path == '/faq/':
+                    require(visible, f'{rel}: missing FAQ answers')
+                    sections = doc.select('section.faq-page__item')
+                    require([q.get('url') for q in entities] == [canonical + '#' + s.attrs['id'] for s in sections],
+                            f'{rel}: FAQ source URLs differ')
             if locale != 'en':
                 require(doc.text(doc.one('h1')), f'{rel}: empty h1')
                 og = [n.attrs.get('content') for n in doc.select('meta') if n.attrs.get('property') == 'og:locale']
                 require(og == [LOCALES[locale][1]], f'{rel}: og:locale mismatch')
-                faqs = [n for n in nodes if n.get('@type') == 'FAQPage']
-                visible = visible_faq(doc, path)
-                require(len(faqs) == bool(visible), f'{rel}: FAQ block count mismatch')
-                if visible:
-                    structured = [(n['name'], n['acceptedAnswer']['text']) for n in faqs[0]['mainEntity']]
-                    require(structured == visible, f'{rel}: visible FAQ and JSON-LD differ')
                 crumbs = [n for n in nodes if n.get('@type') == 'BreadcrumbList']
                 require(len(crumbs) == (path != '/'), f'{rel}: breadcrumb block count')
                 if path != '/':
                     items = crumbs[0]['itemListElement']
-                    require(items[0]['item'] == ORIGIN + '/' + locale + '/' and items[-1]['item'] == canonical, f'{rel}: breadcrumb URLs')
+                    require(items[0]['item'] == ORIGIN + localized_path(locale, '/') and items[-1]['item'] == canonical, f'{rel}: breadcrumb URLs')
             for n in doc.nodes:
                 if n.tag == 'link' and n.attrs.get('rel') in {'canonical', 'alternate'}:
                     continue
@@ -1478,12 +1585,24 @@ def verify_build(site):
     require(len(full.encode('utf-8')) < 400_000, 'root llms-full size budget')
     for path in paths:
         require(f']({ORIGIN}{path})' in llms, f'llms missing URL: {path}')
-    for locale in ['ko', 'ja', 'zh']:
+    for locale in LOCALES:
+        prefix = '' if locale == 'en' else locale + '/'
+        faq = Document(output[prefix + 'faq/index.html'])
+        corpus = full if locale == 'en' else checked_file(site, prefix + 'llms-full.txt').read_text(encoding='utf-8')
+        line = 'URL: ' + ORIGIN + '/' + prefix + 'faq/\n'
+        require(corpus.count(line) == 1, f'{locale}: missing or duplicate FAQ in full text')
+        page = corpus.split(line, 1)[1].split('\n---\n', 1)[0]
+        for item, (question, answer) in zip(faq.select('section.faq-page__item'), visible_faq(faq, '/faq/'), strict=True):
+            url = ORIGIN + '/' + prefix + 'faq/#' + item.attrs['id']
+            snippet = f'<{url}> ## {question} {answer}'
+            require(normalized(page).count(normalized(snippet)) == 1 and page.count(f'<{url}>') == 1,
+                    f'{locale}: missing or inconsistent FAQ text for {url}')
+    for locale in TRANSLATIONS:
         text = checked_file(site, locale + '/llms.txt').read_text(encoding='utf-8')
         body = checked_file(site, locale + '/llms-full.txt').read_text(encoding='utf-8')
         got = re.findall(r'^URL: ' + re.escape(ORIGIN) + r'([^\s]+)$', body, re.M)
-        require(got == [localized_path(locale, p) for p in PATHS], f'{locale}: full text must contain exactly its ten pages')
-        for path in PATHS:
+        require(got == [localized_path(locale, p) for p in paths_for(locale)], f'{locale}: unexpected pages in full text')
+        for path in paths_for(locale):
             require(f']({ORIGIN}{localized_path(locale, path)})' in text, f'{locale}: llms missing page')
         require(f'URL: {ORIGIN}/{locale}/' not in full, 'root full must not duplicate locale bodies')
     return len(paths)

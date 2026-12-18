@@ -18,20 +18,28 @@ export function stopSpeech(): void {
   p?.stop();
 }
 
-/** The part that plays now, for anything in the page that moves with the voice (oh-my-her's mouth): the element, for
- *  its clock, and the bytes it plays; null when the part ends. One listener, in this page only: nothing is sent. */
-export type SpeechTap = (playing: { audio: HTMLAudioElement; bytes: Blob } | null) => void;
+/** The audio that plays now, for anything in the page that moves with the voice (oh-my-her's mouth): either a decoded
+ *  part (`audio` + `bytes`, rule 54 read-aloud) or a live Web Audio `analyser` (rule 99 speak-stream PCM / GPT-Live
+ *  WebRTC); null when playback ends. One listener, in this page only: nothing is sent. */
+export type SpeechTapPayload =
+  | { audio: HTMLAudioElement; bytes: Blob }
+  | { analyser: AnalyserNode };
+export type SpeechTap = (playing: SpeechTapPayload | null) => void;
 let tap: SpeechTap | null = null;
 export function setSpeechTap(fn: SpeechTap | null): void {
   tap = fn;
 }
-const tell = (playing: Parameters<SpeechTap>[0]) => {
+const tell = (playing: SpeechTapPayload | null) => {
   try {
     tap?.(playing);
   } catch {
     // a listener's fault never stops the voice
   }
 };
+/** Forward a live AnalyserNode (streaming PCM or WebRTC remote track) to oh-my-her's mouth tap. */
+export function setLiveSpeechTap(analyser: AnalyserNode | null): void {
+  tell(analyser ? { analyser } : null);
+}
 
 function base64Blob(b64: string, mime: string): Blob {
   const bin = atob(b64);
@@ -79,12 +87,13 @@ function playPart(r: VoiceSpeech, live: { stopped: boolean; halt?: () => void })
 export type SpeechState = { kind: "loading" } | { kind: "playing"; part: number; parts: number; cut: boolean; textMax: number; provider: string };
 
 /** Read `text` aloud through `speak` (the bridge's `voice.speak` for one bot), part after part, fetching the next
- *  while one plays. Any answer already being read stops first. Resolves when the last part ends or it is stopped;
- *  rejects with the bridge's refusal or a playback failure. */
+ *  while one plays. When `stream` is provided (rule 99 `speak-stream` PCM relay), it streams sentence-by-sentence
+ *  first and falls back automatically to `speak` if the gateway answers `fallback` or lacks streaming TTS. */
 export function readAloud(
   text: string,
   speak: (text: string, part: number) => Promise<VoiceSpeech>,
   onState: (s: SpeechState) => void,
+  stream?: () => Promise<{ feed(d: string): void; finish(): void; stop(): void; done: Promise<"done" | "fallback"> } | null>,
 ): { stop(): void; done: Promise<void> } {
   stopSpeech();
   const live: { stopped: boolean; halt?: () => void } = { stopped: false };
@@ -102,6 +111,21 @@ export function readAloud(
   };
   const done = (async () => {
     onState({ kind: "loading" });
+    if (stream) {
+      const s = await stream().catch(() => null);
+      if (live.stopped) {
+        s?.stop();
+        return;
+      }
+      if (s) {
+        live.halt = () => s.stop();
+        s.feed(text);
+        s.finish();
+        const outcome = await s.done;
+        live.halt = undefined;
+        if (live.stopped || outcome === "done") return;
+      }
+    }
     let next = ask(0);
     for (let part = 0; ; part += 1) {
       const r = await next;

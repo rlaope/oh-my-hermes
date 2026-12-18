@@ -1,5 +1,5 @@
-// Commands that deserve a warning line on the approval card. This only adds a label; the buttons keep
-// the same weight and order (Deny first), and Hermes' own approval rules decide what is asked at all.
+// Commands that deserve a warning line on the approval card. Flagged commands keep Deny first.
+// Hermes decides which commands require approval.
 import { t, type Key } from "../../i18n";
 
 const RULES: [RegExp, Key][] = [

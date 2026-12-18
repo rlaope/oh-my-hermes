@@ -14,7 +14,7 @@ from test_tui_modes import answer, make_app, type_text
 from test_tui_resume_feedback import reply
 
 from omh.tui.app import LOCAL_RESUME_PAGE_LIMIT, LOCAL_RESUME_WAIT_SECONDS
-from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, TAB, Key
+from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, TAB, Key, Paste
 from omh.tui import profile_sessions
 from omh.tui.profile_sessions import Inventory
 from omh.tui.session_picker import DELETE, PickerAction, SessionPicker, SessionRow, session_rows
@@ -58,12 +58,17 @@ class ProfileSessionsTests(unittest.TestCase):
         self.named = self.root / "profiles" / "night" / "state.db"
         self.env = {"HERMES_HOME": str(self.named.parent)}
 
-    def open_picker(self, *, profile: str = "night", shared: bool = True, **options):
+    def open_picker(self, *, profile: str = "night", shared: bool = True, current: str = "",
+                    command: str = "/sessions", **options):
         app, client = make_app(environ=self.env, **options)
         app.launch_profile = profile
         app.shared_gateway = shared
-        type_text(app, "/sessions")
-        app._on_input(Key(ENTER))
+        app.stored_id = current
+        if command == "ctrl+x":
+            app._on_input(Key(CHAR, "x", ctrl=True))
+        else:
+            type_text(app, command)
+            app._on_input(Key(ENTER))
         expected = {"limit": 100, "incremental": True} if shared else {"limit": 100}
         self.assertEqual([method for method, _ in client.calls], ["session.list", "session.active_list"])
         self.assertEqual(client.calls[0], ("session.list", expected))
@@ -73,6 +78,89 @@ class ProfileSessionsTests(unittest.TestCase):
     def take_inventory(self, app) -> None:
         app.profile_read[1].result(5)
         app._take_profile_sessions()
+
+    def test_table_highlights_current_in_either_arrival_order(self) -> None:
+        from omh.tui.gateway import Response
+
+        with closing(create_store(self.default)) as db:
+            insert(db, "current-tip", "Other profile", activity=500)
+            insert(db, "ordinary", "Newest ordinary", activity=600)
+        with closing(create_store(self.named)) as db:
+            insert(db, "night-new", "Newer night chat", activity=300)
+            insert(db, "current-tip", "Current local chat", activity=200)
+        for command in ("/sessions", "/resume", "ctrl+x"):
+            for local_first in (True, False):
+                with self.subTest(command=command, local_first=local_first):
+                    app, client = self.open_picker(command=command, current="current-tip")
+                    picker = app.picker
+                    if local_first:
+                        self.take_inventory(app)
+                        selected = picker.selected()
+                        self.assertEqual((selected.profile, selected.label, selected.id, selected.read_only),
+                                         ("night", "Current local chat", "", True))
+                        short = picker.lines(80, DEFAULT_THEME, 3, 700)
+                        self.assertTrue(any(line_text(line).startswith("❯ ● Current local chat") for line in short))
+                        self.assertEqual([method for method, _ in client.calls],
+                                         ["session.list", "session.active_list", "session.active_list"])
+                    reply(app, client, {"sessions": [
+                        {"id": "current-root", "resolved_id": "current-tip", "title": "Current chat", "activity_at": 100},
+                    ]})
+                    self.assertEqual(picker.selected().id, "current-root")
+                    if not local_first:
+                        self.take_inventory(app)
+                    self.assertEqual([row.label for row in picker.visible()], [
+                        "Newest ordinary", "Other profile", "Current chat", "Newer night chat",
+                    ])
+                    selected = picker.selected()
+                    self.assertEqual((selected.profile, selected.id, selected.local, selected.read_only),
+                                     ("night", "current-root", None, False))
+                    short = picker.lines(80, DEFAULT_THEME, 3, 700)
+                    self.assertTrue(any(line_text(line).startswith("❯ ● Current chat") for line in short))
+
+                    # A newer waiting block stays ahead of the current row's block, even with a fresher ordinary row.
+                    app._on_response(Response(2, {"sessions": [{"id": "current-tip", "status": "waiting"},
+                                                               {"id": "night-new", "status": "waiting"}]}, None))
+                    app._on_response(Response(3, {"sessions": [{"id": "current-tip", "status": "waiting"}]}, None))
+                    self.assertEqual([row.label for row in picker.visible()], [
+                        "Other profile", "Current chat", "Newer night chat", "Newest ordinary",
+                    ])
+                    self.assertEqual(picker.selected().id, "current-root")
+                    self.assertEqual((app.sid, app.stored_id), ("live-1", "current-tip"))
+                    self.assertEqual([method for method, _ in client.calls],
+                                     ["session.list", "session.active_list", "session.active_list"])
+
+    def test_local_current_requires_a_match_in_the_known_gateway_profile(self) -> None:
+        with closing(create_store(self.default)) as db:
+            insert(db, "current", "Other profile", activity=200)
+            insert(db, "recent", "Newest chat", activity=500)
+        with closing(create_store(self.named)) as db:
+            insert(db, "night-chat", "Night chat", activity=300)
+        for profile, current in (("night", "current"), ("", "current"), ("default", "")):
+            with self.subTest(profile=profile, current=current):
+                app, _ = self.open_picker(profile=profile, current=current)
+                self.take_inventory(app)
+                self.assertEqual(app.picker.selected().label, "Newest chat")
+                lines = app.picker.lines(80, DEFAULT_THEME, 10, 700)
+                self.assertFalse(any("●" in line_text(line) for line in lines))
+
+    def test_late_current_does_not_replace_manual_selection(self) -> None:
+        with closing(create_store(self.named)) as db:
+            insert(db, "first", "First chat", activity=400)
+            insert(db, "second", "Second chat", activity=300)
+        for event, expected in ((Key(DOWN), "Second chat"), (Paste("chat"), "First chat"),
+                                (Key(TAB, shift=True), "First chat"), (Key(CHAR, "r", ctrl=True), "First chat")):
+            with self.subTest(event=event):
+                app, client = self.open_picker(current="current")
+                self.take_inventory(app)
+                app._on_input(event)
+                reply(app, client, {"sessions": [
+                    {"id": "current", "title": "Current chat", "activity_at": 100},
+                    {"id": "first-owner", "resolved_id": "first"},
+                    {"id": "second-owner", "resolved_id": "second"},
+                ]})
+                selected = app.picker.selected()
+                self.assertEqual(selected.label, expected)
+                self.assertIsNone(selected.local)
 
     def test_all_profiles_scope_navigation_paging_and_read_only_history(self) -> None:
         with closing(create_store(self.default)) as db:
@@ -302,13 +390,13 @@ class ProfileSessionsTests(unittest.TestCase):
     def test_enter_before_gateway_list_arrives_resumes_when_authorized(self) -> None:
         with closing(create_store(self.named)) as db:
             insert(db, "local-open", "Locally open")
-        app, client = self.open_picker()
+        app, client = self.open_picker(current="current")
         self.take_inventory(app)
         self.assertIn("Enter checks for resume", app.picker.keys()[0])
         app._on_input(Key(ENTER))
         self.assertEqual([method for method, _ in client.calls], ["session.list", "session.active_list"])
         self.assertIsNone(app.profile_history)
-        reply(app, client, {"sessions": [{"id": "local-open"}]})
+        reply(app, client, {"sessions": [{"id": "current"}, {"id": "local-open"}]})
         self.assertEqual(client.calls[-1], ("session.resume", {"session_id": "local-open", "cols": 80}))
         self.assertEqual(app.sid, "live-1")
         answer(app, client, {"session_id": "live-2", "stored_session_id": "local-open", "messages": []})

@@ -449,7 +449,7 @@ else
   t="$f.part.$$"
   if head -c {size} > "$t" && "$py" -c '{check}' "$t" {sha12}; then mv -f "$t" "$f"; else rm -f "$t"; echo OMHER_PEER_BAD_COPY; exit 5; fi
 fi
-OMHER_BRIDGE_TOKEN={token} exec "$py" "$f" --port {remote_port} --exit-on-stdin-eof"#,
+OMHER_BRIDGE_TOKEN={token} exec "$py" "$f" --port {remote_port} --app --exit-on-stdin-eof"#,
         discover = DISCOVER_PYTHON,
     )
 }
@@ -1455,7 +1455,8 @@ mod tests {
         assert!(s.contains("f=\"$d/omher_bridge-0123456789ab.py\""));
         assert!(s.contains("head -c 1234 > \"$t\""));
         // the token rides the environment, never the remote process list
-        assert!(s.ends_with("OMHER_BRIDGE_TOKEN=deadbeef exec \"$py\" \"$f\" --port 40002 --exit-on-stdin-eof"));
+        // `--app`: the person pressed Connect, so this bridge may change that computer's Hermes (BOUNDARY rule 97)
+        assert!(s.ends_with("OMHER_BRIDGE_TOKEN=deadbeef exec \"$py\" \"$f\" --port 40002 --app --exit-on-stdin-eof"));
         assert!(!s.contains("--token") && !s.contains('!'));
         assert!(!s.contains(".hermes/peer") && !s.contains("> \"$h"), "never writes under the Hermes home");
         // every redirect or move targets $t or $f, both under ~/.omher/peer
@@ -1681,7 +1682,7 @@ mod tests {
         assert!(first.contains("OMHER_PEER_NEED"), "{first}");
         let stored = home.join(format!(".omher/peer/omher_bridge-{sha}.py"));
         assert_eq!(std::fs::read(&stored).unwrap(), body);
-        assert!(first.contains(&format!("BRIDGE {} --port 40123 --exit-on-stdin-eof token=abcdef01", stored.display())), "{first}");
+        assert!(first.contains(&format!("BRIDGE {} --port 40123 --app --exit-on-stdin-eof token=abcdef01", stored.display())), "{first}");
         let second = go(b"");
         assert!(second.contains("OMHER_PEER_HAVE") && !second.contains("NEED"), "{second}");
         // a corrupt copy is never kept

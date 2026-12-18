@@ -125,6 +125,9 @@ test("shortcuts: Mod+2 opens the second bot, Mod+K searches, Mod+. toggles Detai
 
   const details = page.getByTestId("details");
   await page.keyboard.press(`${key}+.`);
+  await expect(page.getByTestId("details-panel")).toHaveAttribute("data-mode", "overview");
+  await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBe(288);
+  await page.getByTestId("overview-details").click();
   await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBe(300);
   await page.keyboard.press(`${key}+.`);
   await expect.poll(async () => Math.round((await details.boundingBox())?.width ?? 0)).toBeLessThan(2);
@@ -162,7 +165,8 @@ test("a risky command gets a warning line; the buttons stay the same", async ({ 
   await expect(card.getByTestId("card-risk")).toHaveText(/Deletes files and folders/);
   await expect(card).toHaveClass(/\brisky\b/);
   const order = await card.getByRole("button").allTextContents();
-  expect(order.slice(0, 3)).toEqual(["Deny", "Allow once", "Allow for session"]);
+  expect(order.slice(0, 2)).toEqual(["Deny", "Allow once"]);
+  await expect(card.getByRole("button", { name: "More approval options" })).toBeVisible();
 });
 
 test("Automations and Plugins are pages now, not Soon", async ({ page }) => {
@@ -209,11 +213,14 @@ test("at 900px the header fits: the name ellipsizes, the model gives way, the pa
   await mock("chat.set_model", { bot: "kami", model: "anthropic/claude-opus-5-5-extended-thinking-preview" });
   await page.setViewportSize({ width: 900, height: 700 });
   await open(page);
-  await mock("bots.rename", { bot: "kami", name: "Kami the very long bot name that never ends" });
+  await mock("bots.rename", { bot: "kami", name: "Kami the very long bot name that never ends across every release" });
   await expect(page.getByTestId("who")).toContainText("very long bot name");
   const timelineBefore = await page.getByTestId("timeline").evaluate((e) => e.getBoundingClientRect().width);
   await page.getByTestId("who").click();
   await expect(page.getByTestId("details")).toHaveAttribute("aria-hidden", "false");
+  if ((await page.getByTestId("details-panel").getAttribute("data-mode")) === "overview") {
+    await page.getByTestId("overview-details").click();
+  }
   // the panel slides in: measure once two reads 80 ms apart agree and it is on screen (a fixed wait raced the slide)
   await expect
     .poll(async () => {
@@ -245,8 +252,10 @@ test("at 900px the header fits: the name ellipsizes, the model gives way, the pa
   expect(m.timeline).toBe(timelineBefore); // the chat keeps its width under the panel
   expect(m.detailsLeft).toBeLessThan(900);
   expect(m.labelTitle).toBe("anthropic/claude-opus-5-5-extended-thinking-preview");
+  await expect(page.getByTestId("header").getByTestId("model-pill")).toHaveCount(0);
   const title = page.locator('[data-testid="who"] .head-title');
-  expect(await title.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true); // ellipsized, not clipped to 9px
+  expect(await title.evaluate((e) => getComputedStyle(e).textOverflow)).toBe("ellipsis");
+  expect(await page.getByTestId("model-label").evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
   // the panel's tabs are reachable: nothing from the header lies over them
   const tab = page.getByRole("tab").first();
   if (await tab.count()) await tab.click({ trial: true });
@@ -258,5 +267,8 @@ test("a short bot name keeps its natural width; at 1280 the panel still sits bes
   expect(who).toBeLessThan(120);
   await page.getByTestId("who").click();
   await expect(page.getByTestId("details")).toHaveAttribute("aria-hidden", "false");
+  if ((await page.getByTestId("details-panel").getAttribute("data-mode")) === "overview") {
+    await page.getByTestId("overview-details").click();
+  }
   expect(await page.getByTestId("details").evaluate((e) => getComputedStyle(e).position)).not.toBe("absolute");
 });

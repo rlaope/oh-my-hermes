@@ -2,12 +2,12 @@
 // the chat, paste, chips with limits, and sending as `chat.attach` for each file, then `chat.send`.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-const SHOTS = process.env.OMHER_SHOTS || join(homedir(), ".hermes/profiles/kami/cache/scratch/omher-v02");
+// screenshots stay in the app's own ignored test-results/, never under anyone's Hermes home
+const SHOTS = process.env.OMHER_SHOTS || join(process.cwd(), "test-results", "shots", "omher-v02");
 const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "media", "chart.png"));
 const PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
 
@@ -76,8 +76,9 @@ test("the + sits at the composer's left edge, level with Send, always there", as
   const box = (await page.getByTestId("composer-box").boundingBox())!;
   expect(Math.round(p.width)).toBe(26);
   expect(Math.round(p.height)).toBe(26);
-  expect(p.x + p.width).toBeLessThanOrEqual(input.x); // typed text starts after it
-  expect(p.x - box.x).toBeLessThan(14); // at the far-left edge
+  // Two-row composer: + sits on the bottom toolbar directly under the full-width textarea, level with Send.
+  expect(p.y).toBeGreaterThanOrEqual(input.y + input.height - 2);
+  expect(p.x - box.x).toBeLessThan(18); // at the far-left edge
   expect(Math.abs(p.y + p.height / 2 - (send.y + send.height / 2))).toBeLessThanOrEqual(2);
   const style = await plus.evaluate((e) => {
     const s = getComputedStyle(e);
@@ -257,6 +258,74 @@ test("send attaches each chip in order, then sends; the bubble shows the files",
   }
   await expect(mine.getByTestId("sent-file").first().getByTestId("media-file-name")).toHaveText("report.pdf");
 });
+
+for (const scenario of ["Bot Chat", "thread", "refused thread send"] as const) {
+  test(`${scenario} keeps the next draft through an attachment send`, async ({ page }) => {
+    const refused = scenario === "refused thread send";
+    const bot = scenario === "Bot Chat" ? "friren" : "kami";
+    const session = scenario === "Bot Chat" ? undefined :
+      (await mock("mock.threads", { bot, threads: [{ title: "Files" }] })).result.threads[0];
+    const calls: Record<string, string>[] = [];
+    let releaseUpload: (() => void) | undefined;
+    await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+      const server = ws.connectToServer();
+      let firstUpload: string | undefined;
+      ws.onMessage((raw) => {
+        const msg = JSON.parse(String(raw));
+        if (msg.op === "chat.attach" || msg.op === "chat.send") calls.push(msg);
+        if (msg.op === "chat.attach") firstUpload ??= msg.id;
+        if (refused && msg.op === "chat.send" && calls.length === 2) {
+          ws.send(JSON.stringify({ id: msg.id, ok: false, error: { code: "bad_request", message: "send refused" } }));
+          return;
+        }
+        server.send(raw);
+      });
+      server.onMessage((raw) => {
+        if (firstUpload && JSON.parse(String(raw)).id === firstUpload) releaseUpload = () => ws.send(raw);
+        else ws.send(raw);
+      });
+    });
+    if (scenario !== "Bot Chat") {
+      expect(session).toBeTruthy();
+      await page.goto("/");
+      await page.getByTestId(`thread-row-${session}`).click();
+      await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", session);
+    } else await openFriren(page);
+
+    const input = page.getByTestId("composer");
+    const chips = page.getByTestId("attach-chip");
+    const first = "first message";
+    const next = refused ? first : "next draft";
+    const filename = refused ? "first.txt" : "next.txt";
+    await dropFiles(page, [{ name: "first.txt", type: "text/plain", text: "original" }]);
+    await input.fill(first);
+    await input.press("Enter");
+    await expect.poll(() => !!releaseUpload).toBe(true);
+    await input.fill("");
+    await input.fill(next);
+    if (scenario === "Bot Chat") {
+      await pickFiles(page, [{ name: filename, mimeType: "text/plain", buffer: Buffer.from("later") }]);
+    } else await dropFiles(page, [{ name: filename, type: "text/plain", text: "later" }]);
+    releaseUpload!();
+
+    if (refused) await expect(page.locator(".msg-err")).toContainText("send refused");
+    await expect(page.getByTestId("send")).toBeEnabled();
+    await expect(input).toHaveValue(next);
+    await expect(chips).toHaveCount(1);
+    await expect(chips).toHaveAttribute("data-name", filename);
+    expect(calls.map((c) => c.op)).toEqual(["chat.attach", "chat.send"]);
+    await input.press("Enter");
+    await expect.poll(() => calls.length).toBe(4);
+    expect(calls.map((c) => [c.op, c.bot, c.session, c.name, c.data_base64, c.text])).toEqual([
+      ["chat.attach", bot, session, "first.txt", Buffer.from("original").toString("base64"), undefined],
+      ["chat.send", bot, session, undefined, undefined, `@file:.hermes/attachments/first.txt\n\n${first}`],
+      ["chat.attach", bot, session, filename, Buffer.from("later").toString("base64"), undefined],
+      ["chat.send", bot, session, undefined, undefined, `@file:.hermes/attachments/${filename}\n\n${next}`],
+    ]);
+    await expect(input).toHaveValue("");
+    await expect(chips).toHaveCount(0);
+  });
+}
 
 test("a sound file the person sends plays in their bubble, as a bot's audio does", async ({ page }) => {
   await openFriren(page);

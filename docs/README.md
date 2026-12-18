@@ -35,7 +35,9 @@ references rather than normal user steps.
 | Use OMH workflows in Claude Code, Codex, Cursor, opencode, OpenClaw, or pi | [Agent Skills projection](AGENT-SKILLS.md) |
 | Publish npm/Bun and Homebrew artifacts | [Package-manager distribution](DISTRIBUTION.md) |
 | Configure editable Hermes/Maestro model routing | [Installation: Guided Model Setup](INSTALLATION.md#guided-model-setup) |
+| Run OMH with local and open-weight models (Ollama, llama.cpp, vLLM, presets, benchmarks) | [Local and Open-Weight Models](LOCAL-MODELS.md) |
 | Install on native Windows, and know what is POSIX-only there | [Installation: Windows](INSTALLATION.md#windows) |
+| Put the omh-mobile phone app on an Android phone and pair it with your computer | [omh-mobile: Install and set up](OMH-MOBILE.md#install-and-set-up) |
 | Understand what OMH is and is not | [Direction](DIRECTION.md) |
 | Understand modules, artifacts, and ownership | [Architecture](ARCHITECTURE.md) |
 | Inspect the runtime-readable capability map | [Capabilities](CAPABILITIES.md) |
@@ -50,6 +52,7 @@ references rather than normal user steps.
 | Browse all generated skills and harness metadata | [Workflow Reference](WORKFLOWS.md) |
 | Find opportunities, tailor truthful applications and track confirmed outcomes | [Career workflow](AI-JOB-SEARCH.md) |
 | Run optional polygon intersection, public biomedical reconciliation or prepared-input docking | [Domain science toolkits](domain-skills/README.md) |
+| Choose visual techniques and compare renders across revisions | [Design studies and matched review](DESIGN-STUDIES.md) |
 | Apply Apple UI design/review/improvement guidance | [Apple Design Guidance](APPLE-DESIGN.md) |
 | Track the external skill sources our skills reconstruct | [Skill Upstream Sources](SKILL-SOURCES.md) |
 | Check whether a skill folder loads in Hermes, Claude Code, Codex and other hosts, offline | [Skill Host-Fit Check](SKILL-EVAL.md) |
@@ -173,6 +176,7 @@ findable only by knowing its filename.
 | Desktop UI design tokens, solid-matte surface rules, and brand marks for `apps/omher/` | [omher Design Contract](../apps/omher/DESIGN.md) |
 | UI–bridge WebSocket protocol reference for `apps/omher/` | [omher API](omher/api.md) |
 | How `apps/omher/` identifies Hermes vs external coding harnesses and marks | [omher Harness Identification](omher/harness-identification.md) |
+| What the omh-mobile phone app runs on the computer over SSH: `omh mobile status` and `omh mobile session` (app-facing control plane), and pairing the phone with `omh mobile pair` | [omh-mobile](OMH-MOBILE.md) |
 | Full text of every scoped exception to core OMH's no-network rule (summarized in `AGENTS.md`) | [Implementation Boundaries](IMPLEMENTATION-BOUNDARIES.md) |
 | Long form of the engineering pitfalls `CLAUDE.md` lists one line each | [Engineering Pitfalls](ENGINEERING-PITFALLS.md) |
 | Repo-wide CI invariants, bundle/SQLite/Desktop rules, and fast pre-push contract gate for multi-session agents | [Multi-Session Agent Contributor Invariants](AGENT-INVARIANTS.md) |

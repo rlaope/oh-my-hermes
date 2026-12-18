@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>FAQ: OMH and omher for Hermes Agent | Oh My Hermes</title>
-    <meta name="description" content="Answers about Oh My Hermes (OMH), the MIT-licensed operating layer for Hermes Agent, and omher, its desktop app: what they are, install commands, models, privacy, platforms, and support.">
+    <meta name="description" content="Set up Oh My Hermes (OMH) for Hermes Agent, check your plugin, understand model costs, recover tasks in omher and share diagnostic details safely.">
     <link rel="canonical" href="https://omher.app/faq/">
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
     <meta property="og:title" content="Oh My Hermes FAQ">
-    <meta property="og:description" content="Answers about Oh My Hermes (OMH), the MIT-licensed operating layer for Hermes Agent, and omher, its desktop app: what they are, install commands, models, privacy, platforms, and support.">
+    <meta property="og:description" content="Set up Oh My Hermes (OMH) for Hermes Agent, check your plugin, understand model costs, recover tasks in omher and share diagnostic details safely.">
     <meta property="og:url" content="https://omher.app/faq/">
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
@@ -18,7 +18,7 @@
     <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Oh My Hermes FAQ">
-    <meta name="twitter:description" content="Answers about Oh My Hermes (OMH), the MIT-licensed operating layer for Hermes Agent, and omher, its desktop app: what they are, install commands, models, privacy, platforms, and support.">
+    <meta name="twitter:description" content="Set up Oh My Hermes (OMH) for Hermes Agent, check your plugin, understand model costs, recover tasks in omher and share diagnostic details safely.">
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
     <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
     <meta name="twitter:site" content="@rlaope">
@@ -29,6 +29,8 @@
     <link rel="manifest" href="../site.webmanifest">
     <meta name="theme-color" content="#04070c">
     <link rel="stylesheet" href="../styles.css">
+    <script defer src="/faq/navigation.js"></script>
+    <!-- faq:schema:begin -->
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -37,86 +39,223 @@
           "@type": "FAQPage",
           "@id": "https://omher.app/faq/#faq",
           "url": "https://omher.app/faq/",
+          "inLanguage": "en",
           "name": "Oh My Hermes FAQ",
           "mainEntity": [
             {
               "@type": "Question",
-              "name": "What is Oh My Hermes (OMH)?",
+              "url": "https://omher.app/faq/#what-is-omh",
+              "name": "What does Oh My Hermes add to Hermes Agent?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Oh My Hermes (OMH) is an open-source (MIT) plugin and operating layer for Hermes Agent, the agent built by Nous Research. You keep talking to Hermes, and OMH puts a coworker with its own skill and model on each lane of the work, in parallel. It adds workflow skills such as dag-ulw graph runs, model routing per work category, and status labels that keep planned work apart from verified work."
+                "text": "Oh My Hermes (OMH) is an open-source plugin and skill pack for Hermes Agent. You describe a goal in chat. OMH helps Hermes choose relevant skills, organize work into steps and show which results have supporting evidence. You can start with Hermes alone."
               }
             },
             {
               "@type": "Question",
-              "name": "How is OMH related to Hermes Agent? Is it official?",
+              "url": "https://omher.app/faq/#everyday-use",
+              "name": "What can I use Oh My Hermes for?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "OMH is an independent, unofficial layer on top of Hermes Agent, which Nous Research builds. It loads into Hermes as a plugin and a skill pack, and it never patches or replaces Hermes. The OMH plugin is listed in the Hermes Marketplace at hermes-agent.nousresearch.com/marketplace/omh, with a description of its tools and what they write on your machine."
+                "text": "Turn meeting notes into a list of decisions, compare sources for a report or plan a launch. Tell Hermes what you want to take away and who will read it. The examples show how a conversation can lead to a draft, a comparison or a checklist."
               }
             },
             {
               "@type": "Question",
-              "name": "What is omher?",
+              "url": "https://omher.app/faq/#official",
+              "name": "Is OMH an official Hermes Agent product?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "omher is a desktop app for your Hermes bots on macOS, Windows and Linux, where each Hermes profile is one bot. It shows each bot's main chat, threads for separate tasks, and, read-only, what the bot does in its Slack, Discord, Telegram and cron sessions. It also lists the terminal sessions you start, such as Claude Code or Codex. omher lives in the OMH repository but is not part of the omh Python package."
+                "text": "No. Nous Research builds Hermes Agent. Oh My Hermes is an independent project that uses Hermes’ plugin system. You keep your existing Hermes installation, and OMH leaves its source code untouched. The Hermes Marketplace listing describes the plugin’s tools and what they write to your machine."
               }
             },
             {
               "@type": "Question",
-              "name": "Is OMH free? What is the license?",
+              "url": "https://omher.app/faq/#what-is-omher",
+              "name": "Do I need the omher desktop app to use OMH?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Yes, OMH is free and open source under the MIT License, and the omher desktop app is MIT licensed as well. The source code, releases and installers are public on GitHub at github.com/rlaope/oh-my-hermes. The Kami mascot and the oh-my-hermes and omher logos are brand assets of the project and are not covered by the MIT License."
+                "text": "No. You can use OMH in your existing Hermes chat. The optional omher desktop app shows each Hermes profile as a bot with its own main conversation and separate task threads. It also lets you inspect activity in Slack, Discord, Telegram and scheduled sessions."
               }
             },
             {
               "@type": "Question",
+              "url": "https://omher.app/faq/#other-projects",
+              "name": "Which oh-my-hermes repository should I use?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "This FAQ covers rlaope/oh-my-hermes, the project behind omher.app, the omh command and the omher desktop app. Several independent projects share the name. Before following an installation guide, check the repository owner and compare its download links with this project’s releases."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#no-code",
+              "name": "Do I need to know how to code?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "No. Once setup is complete, you can describe a task in everyday language. For example, paste a rough draft and ask Hermes to make it clearer for a new customer. Read the suggested changes before you share the result. See the getting started guide."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#first-task",
+              "name": "What should I ask Hermes to do first?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Start with a small task you can check in chat. Paste a few notes and ask, “Turn these notes into a launch checklist. Flag missing decisions and ask before sending anything.” Review the checklist and open questions before requesting any action. The Start Guide walks through setup."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#install",
               "name": "How do I install OMH and omher?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "On macOS and Linux, run curl -fsSL https://omher.app/install | sh, then omh setup. On native Windows, run irm https://omher.app/install.ps1 | iex in PowerShell 5.1 or newer, then omh setup. To install Hermes Agent, OMH and the omher desktop app in one command, run curl -fsSL https://omher.app/omher | sh, or irm https://omher.app/omher.ps1 | iex on Windows. The Start Guide covers the rest."
+                "text": "For OMH, run curl -fsSL https://omher.app/install | sh on macOS or Linux, or irm https://omher.app/install.ps1 | iex in Windows PowerShell. Then run omh setup. To install Hermes Agent, OMH and the desktop app together, use curl -fsSL https://omher.app/omher | sh on macOS or Linux, or irm https://omher.app/omher.ps1 | iex on Windows. See the Start Guide."
               }
             },
             {
               "@type": "Question",
-              "name": "Which models does OMH use?",
+              "url": "https://omher.app/faq/#existing-hermes",
+              "name": "Can I keep my current Hermes setup?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "OMH uses the models you confirm are active, chosen per work category rather than one fixed model. Each lane is tagged with a category such as ultrabrain, deep, visual-engineering or quick, and the category picks an ordered model chain and reasoning effort that you can edit; omh model opens the picker. Setup skips unavailable candidates. OMH never invokes a model itself, and provider configuration stays with Hermes. See model routing."
+                "text": "Yes. If you already use Hermes Agent, you can add OMH to your existing installation. Choose the OMH installer, run omh setup for the profile you use and reopen Hermes. You can keep chatting there without installing the desktop app. See the plugin guide."
               }
             },
             {
               "@type": "Question",
-              "name": "What does omher touch on my machine? Does it send my keys or code anywhere?",
+              "url": "https://omher.app/faq/#platforms",
+              "name": "Which operating systems can run OMH and omher?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "omher holds no model-provider API key and makes no model call itself; Hermes handles those calls. Local bot chats use a token-protected loopback bridge; optional remote bots use your SSH connection. App updates and GitHub/GitLab features have separate network paths. Profile changes are limited to the display name and picture plus documented gateway-mediated exceptions. The omher boundary lists these operations, local files, and approvals."
+                "text": "OMH runs on macOS, Linux and native Windows. On Windows, use the installer with Windows PowerShell 5.1 or later. The omher desktop downloads cover macOS 11 or later, Windows 10 and 11 on x64, and Linux on x86_64. The Linux AppImage needs WebKitGTK 4.1 and FUSE 2."
               }
             },
             {
               "@type": "Question",
-              "name": "Does OMH run on Windows and Linux?",
+              "url": "https://omher.app/faq/#setup-check",
+              "name": "Why can’t I see the plugin after installation?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Yes, OMH runs on macOS, Linux and native Windows, and its full test suite is an enforcing CI gate on Windows. On Windows, use the PowerShell installer, which needs Windows PowerShell 5.1 or newer; the npm and Bun launchers are not yet supported there. The omher app ships for macOS 11 or later, Windows, and Linux x86_64 as an AppImage. Other Linux machines get Hermes and OMH without the app."
+                "text": "Check that you set up OMH for the same Hermes profile you’re using in chat. Run omh doctor in that profile and follow its advice. If registration is missing, run omh setup and reload Hermes. An enabled plugin alone cannot tell you whether a particular feature ran. See plugin checks."
               }
             },
             {
               "@type": "Question",
-              "name": "There are other projects called oh-my-hermes. Which one is this?",
+              "url": "https://omher.app/faq/#update-stale",
+              "name": "Why do I still see the old behavior after an update?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "This Oh My Hermes is the project at github.com/rlaope/oh-my-hermes, with its website at omher.app, the omh command and the omher desktop app. Other repositories, such as github.com/witt3rd/oh-my-hermes and github.com/Salomondiei08/oh-my-hermes, use the same name and are separate projects. The answers on this page describe rlaope/oh-my-hermes only."
+                "text": "An open terminal session or shared Hermes gateway can keep the previous plugin code in memory. Check your installation channel against the published releases and run omh update. Finish active work before restarting the terminal interface. Check separately whether the gateway needs a restart, which can interrupt other bots."
               }
             },
             {
               "@type": "Question",
-              "name": "Where do I get help or report a bug?",
+              "url": "https://omher.app/faq/#models",
+              "name": "How does OMH choose a model for a task?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Open a GitHub issue at github.com/rlaope/oh-my-hermes/issues for bugs, feature requests and documentation gaps. Run omh doctor first and include its output, your OS, Python version, Hermes config location, and whether install, routing or generated skill text is affected. In omher, Report a problem opens a prefilled issue in your browser. Report security vulnerabilities privately, as SECURITY.md describes."
+                "text": "OMH uses the models you confirm during setup. Each type of work has an ordered list of model choices and a reasoning setting. For example, a quick lookup and a complex review can use different models. Hermes manages provider access. See how model selection works."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#local-models",
+              "name": "Can I use a model running on my own computer?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Yes. You can connect Hermes to a local model through tools such as Ollama or LM Studio. Start with a short request to check that it works. If you need everything to stay on your computer, also check which external tools you enable. See the local model guide."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#license",
+              "name": "Is OMH free, and who bills me for model use?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "OMH and the omher desktop app are free to use under the MIT License. The Kami mascot and the project logos are separate brand assets. A model provider you connect through Hermes may charge for requests. Check your provider’s pricing and usage records for those costs."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#model-usage",
+              "name": "Why does my usage report list a model I didn’t choose?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Hermes can use other models for context compression or background review. OMH v5.0.7 may list those models alongside the main model. A name in that list doesn’t tell you how many tokens the provider billed. Compare the session totals with your provider’s records. The development documentation explains how newer summaries separate model roles."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#choose-skills",
+              "name": "Do I have to choose a skill for every task?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "No. Describe the outcome you want and Hermes can use OMH to find a relevant skill. A skill is a set of instructions for a particular kind of work. If you already know which one you want, mention it in your request. Learn how skills are selected."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#resume-work",
+              "name": "How do I pick up terminal work on the desktop?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Open the same Hermes profile in omher and ask, “Continue what I was doing in the terminal.” Hermes can look up recent local plans and checkpoints. Shared channels and scheduled jobs stay separate. OMH v5.0.7 can miss sessions recorded as local. Check both profiles and versions, then see the recovery rules."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#check-results",
+              "name": "How can I tell whether my task is finished?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Ask Hermes to show you the result and explain what it checked. For a report, open the document and follow the sources. For a code change, ask which tests ran and what passed. A plan describes work that may still be ahead. See how tasks are tracked."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#restart-check",
+              "name": "Should I retry a task after the gateway restarts?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Check the destination before you retry. For example, if Hermes was sending a message, look in the receiving thread and compare it with the task history. A restored session alone cannot confirm delivery. If the outcome is unclear, ask Hermes to check without sending again. See gateway recovery."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#omher-privacy",
+              "name": "Where do my chats and API keys go when I use omher?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "The omher desktop app connects to your local Hermes gateway through a local bridge. Remote bots use your SSH connection. Hermes holds the provider credentials and sends model requests according to your configuration. The app can change profile names and pictures. Updates and integrations have separate network connections. Review desktop access and privacy before sharing sensitive material."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#diagnostics",
+              "name": "What can OMH check on its own?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Run omh doctor to check installation and plugin health. A healthy result cannot confirm that a specific task finished. On the development branch, operators can also run an isolated self-check with sample data and optionally inspect local signals. OMH v5.0.7 does not include that additional check."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#safe-report",
+              "name": "What should I remove from a diagnostic report?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Share only the relevant lines from omh doctor. Remove API keys, tokens, personal paths, private messages and unrelated output. For example, replace the username in a configuration path with a label like /Users/[name]/.hermes/config.yaml. Include your operating system, Python version and steps to reproduce the problem. See the reporting checklist."
+              }
+            },
+            {
+              "@type": "Question",
+              "url": "https://omher.app/faq/#help",
+              "name": "Where can I ask a question or report a bug?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Ask usage questions and discuss early ideas in the community Discord. For a reproducible bug, feature proposal or documentation error, choose a GitHub issue form and remove secrets and personal paths before sharing diagnostics. For a security vulnerability, follow the private reporting instructions."
               }
             }
           ]
@@ -141,7 +280,8 @@
       ]
     }
     </script>
-  <!-- locale:owned:seo:begin --><link rel="alternate" hreflang="en" href="https://omher.app/faq/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/faq/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/faq/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/faq/"><link rel="alternate" hreflang="x-default" href="https://omher.app/faq/"><meta property="og:locale" content="en_US"><!-- locale:owned:seo:end --><!-- locale:owned:css:begin --><link rel="stylesheet" href="/locales.css"><!-- locale:owned:css:end --><!-- locale:owned:runtime:begin --><script src="/locale-runtime.js"></script><!-- locale:owned:runtime:end --></head>
+    <!-- faq:schema:end -->
+  <!-- locale:owned:seo:begin --><link rel="alternate" hreflang="en" href="https://omher.app/faq/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/faq/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/faq/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/faq/"><link rel="alternate" hreflang="de" href="https://omher.app/de/faq/"><link rel="alternate" hreflang="es" href="https://omher.app/es/faq/"><link rel="alternate" hreflang="fr" href="https://omher.app/fr/faq/"><link rel="alternate" hreflang="it" href="https://omher.app/it/faq/"><link rel="alternate" hreflang="pt-BR" href="https://omher.app/pt-br/faq/"><link rel="alternate" hreflang="ru" href="https://omher.app/ru/faq/"><link rel="alternate" hreflang="x-default" href="https://omher.app/faq/"><meta property="og:locale" content="en_US"><!-- locale:owned:seo:end --><!-- locale:owned:css:begin --><link rel="stylesheet" href="/locales.css"><!-- locale:owned:css:end --><!-- locale:owned:runtime:begin --><script src="/locale-runtime.js"></script><!-- locale:owned:runtime:end --></head>
 
   <body class="docs-page">
     <a class="skip-link" href="#content">Skip to content</a>
@@ -155,7 +295,7 @@
         <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
         </a>
-      <!-- locale:owned:picker:begin --><nav class="locale-picker" data-locale-picker aria-label="Language"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">English</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/faq/" aria-current="page">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/faq/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/faq/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/faq/">中文</a></li></ul></nav><!-- locale:owned:picker:end --></nav>
+      <!-- locale:owned:picker:begin --><nav class="locale-picker" data-locale-picker aria-label="Language"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">English</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/faq/" aria-current="page">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/faq/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/faq/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/faq/">中文</a></li><li><a data-lang="de" lang="de" hreflang="de" href="/de/faq/">Deutsch</a></li><li><a data-lang="es" lang="es" hreflang="es" href="/es/faq/">Español</a></li><li><a data-lang="fr" lang="fr" hreflang="fr" href="/fr/faq/">Français</a></li><li><a data-lang="it" lang="it" hreflang="it" href="/it/faq/">Italiano</a></li><li><a data-lang="pt-br" lang="pt-BR" hreflang="pt-BR" href="/pt-br/faq/">Português (Brasil)</a></li><li><a data-lang="ru" lang="ru" hreflang="ru" href="/ru/faq/">Русский</a></li></ul></nav><!-- locale:owned:picker:end --></nav>
     </header>
 
     <main class="faq-page" id="content" tabindex="-1">
@@ -164,70 +304,182 @@
       </nav>
       <header class="faq-page__head">
         <h1>Oh My Hermes FAQ</h1>
-        <p class="faq-page__lede">Short answers about Oh My Hermes (OMH) and the omher desktop app, taken from the project's own documentation.</p>
-        <ol class="faq-page__toc" aria-label="Questions">
-          <li><a href="#what-is-omh">What is Oh My Hermes (OMH)?</a></li>
-          <li><a href="#official">How is OMH related to Hermes Agent? Is it official?</a></li>
-          <li><a href="#what-is-omher">What is omher?</a></li>
-          <li><a href="#license">Is OMH free? What is the license?</a></li>
-          <li><a href="#install">How do I install OMH and omher?</a></li>
-          <li><a href="#models">Which models does OMH use?</a></li>
-          <li><a href="#omher-privacy">What does omher touch on my machine? Does it send my keys or code anywhere?</a></li>
-          <li><a href="#platforms">Does OMH run on Windows and Linux?</a></li>
-          <li><a href="#other-projects">There are other projects called oh-my-hermes. Which one is this?</a></li>
-          <li><a href="#help">Where do I get help or report a bug?</a></li>
-        </ol>
+        <p class="faq-page__lede">Get started with OMH in Hermes Agent, pick up work in the omher desktop app and troubleshoot a task that stopped.</p>
       </header>
+      <!-- faq:nav:begin -->
+      <nav class="faq-page__quick" aria-label="Quick links">
+        <a href="#setup-check">Check setup<span aria-hidden="true">↓</span></a>
+        <a href="#update-stale">Update<span aria-hidden="true">↓</span></a>
+        <a href="#resume-work">Resume work<span aria-hidden="true">↓</span></a>
+        <a href="#help">Get help<span aria-hidden="true">↓</span></a>
+      </nav>
+      <nav class="faq-page__toc" aria-label="Browse questions">
+        <button hidden type="button" aria-expanded="true" aria-controls="faq-topics">Browse questions</button>
+        <div id="faq-topics">
+          <strong>Getting started</strong>
+          <ul>
+            <li><a href="#what-is-omh">What does Oh My Hermes add to Hermes Agent?</a></li>
+            <li><a href="#everyday-use">What can I use Oh My Hermes for?</a></li>
+            <li><a href="#official">Is OMH an official Hermes Agent product?</a></li>
+            <li><a href="#what-is-omher">Do I need the omher desktop app to use OMH?</a></li>
+            <li><a href="#other-projects">Which oh-my-hermes repository should I use?</a></li>
+            <li><a href="#no-code">Do I need to know how to code?</a></li>
+            <li><a href="#first-task">What should I ask Hermes to do first?</a></li>
+          </ul>
+          <strong>Installation and updates</strong>
+          <ul>
+            <li><a href="#install">How do I install OMH and omher?</a></li>
+            <li><a href="#existing-hermes">Can I keep my current Hermes setup?</a></li>
+            <li><a href="#platforms">Which operating systems can run OMH and omher?</a></li>
+            <li><a href="#setup-check">Why can’t I see the plugin after installation?</a></li>
+            <li><a href="#update-stale">Why do I still see the old behavior after an update?</a></li>
+          </ul>
+          <strong>Models and cost</strong>
+          <ul>
+            <li><a href="#models">How does OMH choose a model for a task?</a></li>
+            <li><a href="#local-models">Can I use a model running on my own computer?</a></li>
+            <li><a href="#license">Is OMH free, and who bills me for model use?</a></li>
+            <li><a href="#model-usage">Why does my usage report list a model I didn’t choose?</a></li>
+          </ul>
+          <strong>Work and recovery</strong>
+          <ul>
+            <li><a href="#choose-skills">Do I have to choose a skill for every task?</a></li>
+            <li><a href="#resume-work">How do I pick up terminal work on the desktop?</a></li>
+            <li><a href="#check-results">How can I tell whether my task is finished?</a></li>
+            <li><a href="#restart-check">Should I retry a task after the gateway restarts?</a></li>
+          </ul>
+          <strong>Privacy and support</strong>
+          <ul>
+            <li><a href="#omher-privacy">Where do my chats and API keys go when I use omher?</a></li>
+            <li><a href="#diagnostics">What can OMH check on its own?</a></li>
+            <li><a href="#safe-report">What should I remove from a diagnostic report?</a></li>
+            <li><a href="#help">Where can I ask a question or report a bug?</a></li>
+          </ul>
+        </div>
+      </nav>
+      <!-- faq:nav:end -->
 
+      <div class="faq-page__answers">
         <section class="faq-page__item" id="what-is-omh">
-          <h2>What is Oh My Hermes (OMH)?</h2>
-          <p>Oh My Hermes (OMH) is an open-source (MIT) plugin and operating layer for Hermes Agent, the agent built by Nous Research. You keep talking to Hermes, and OMH puts a coworker with its own skill and model on each lane of the work, in parallel. It adds workflow skills such as <code>dag-ulw</code> graph runs, model routing per work category, and status labels that keep planned work apart from verified work.</p>
+          <h2>What does Oh My Hermes add to Hermes Agent?</h2>
+          <p>Oh My Hermes (OMH) is an open-source plugin and skill pack for Hermes Agent. You describe a goal in chat. OMH helps Hermes <a href="/docs/skill-router/">choose relevant skills</a>, organize work into steps and show which results have supporting evidence. You can start with Hermes alone.</p>
+        </section>
+
+        <section class="faq-page__item" id="everyday-use">
+          <h2>What can I use Oh My Hermes for?</h2>
+          <p>Turn meeting notes into a list of decisions, compare sources for a report or plan a launch. Tell Hermes what you want to take away and who will read it. The <a href="/use-cases/">examples</a> show how a conversation can lead to a draft, a comparison or a checklist.</p>
         </section>
 
         <section class="faq-page__item" id="official">
-          <h2>How is OMH related to Hermes Agent? Is it official?</h2>
-          <p>OMH is an independent, unofficial layer on top of Hermes Agent, which Nous Research builds. It loads into Hermes as a plugin and a skill pack, and it never patches or replaces Hermes. The OMH plugin is listed in the Hermes Marketplace at <a href="https://hermes-agent.nousresearch.com/marketplace/omh">hermes-agent.nousresearch.com/marketplace/omh</a>, with a description of its tools and what they write on your machine.</p>
+          <h2>Is OMH an official Hermes Agent product?</h2>
+          <p>No. Nous Research builds Hermes Agent. Oh My Hermes is an independent project that uses Hermes’ plugin system. You keep your existing Hermes installation, and OMH leaves its source code untouched. The <a href="https://hermes-agent.nousresearch.com/marketplace/omh">Hermes Marketplace listing</a> describes the plugin’s tools and what they write to your machine.</p>
         </section>
 
         <section class="faq-page__item" id="what-is-omher">
-          <h2>What is omher?</h2>
-          <p>omher is a desktop app for your Hermes bots on macOS, Windows and Linux, where each Hermes profile is one bot. It shows each bot's main chat, threads for separate tasks, and, read-only, what the bot does in its Slack, Discord, Telegram and cron sessions. It also lists the terminal sessions you start, such as Claude Code or Codex. omher lives in the OMH repository but is not part of the <code>omh</code> Python package.</p>
+          <h2>Do I need the omher desktop app to use OMH?</h2>
+          <p>No. You can use OMH in your existing Hermes chat. The optional <a href="/desktop/">omher desktop app</a> shows each Hermes profile as a bot with its own main conversation and separate task threads. It also lets you inspect activity in Slack, Discord, Telegram and scheduled sessions.</p>
         </section>
 
-        <section class="faq-page__item" id="license">
-          <h2>Is OMH free? What is the license?</h2>
-          <p>Yes, OMH is free and open source under the MIT License, and the omher desktop app is MIT licensed as well. The source code, releases and installers are public on GitHub at <a href="https://github.com/rlaope/oh-my-hermes">github.com/rlaope/oh-my-hermes</a>. The Kami mascot and the oh-my-hermes and omher logos are brand assets of the project and are not covered by the MIT License.</p>
+        <section class="faq-page__item" id="other-projects">
+          <h2>Which oh-my-hermes repository should I use?</h2>
+          <p>This FAQ covers <a href="https://github.com/rlaope/oh-my-hermes">rlaope/oh-my-hermes</a>, the project behind omher.app, the <code>omh</code> command and the omher desktop app. Several independent projects share the name. Before following an installation guide, check the repository owner and compare its download links with this project’s <a href="https://github.com/rlaope/oh-my-hermes/releases">releases</a>.</p>
+        </section>
+
+        <section class="faq-page__item" id="no-code">
+          <h2>Do I need to know how to code?</h2>
+          <p>No. Once setup is complete, you can describe a task in everyday language. For example, paste a rough draft and ask Hermes to make it clearer for a new customer. Read the suggested changes before you share the result. See the <a href="/guide/">getting started guide</a>.</p>
+        </section>
+
+        <section class="faq-page__item" id="first-task">
+          <h2>What should I ask Hermes to do first?</h2>
+          <p>Start with a small task you can check in chat. Paste a few notes and ask, “Turn these notes into a launch checklist. Flag missing decisions and ask before sending anything.” Review the checklist and open questions before requesting any action. The <a href="/guide/">Start Guide</a> walks through setup.</p>
         </section>
 
         <section class="faq-page__item" id="install">
           <h2>How do I install OMH and omher?</h2>
-          <p>On macOS and Linux, run <code>curl -fsSL https://omher.app/install | sh</code>, then <code>omh setup</code>. On native Windows, run <code>irm https://omher.app/install.ps1 | iex</code> in PowerShell 5.1 or newer, then <code>omh setup</code>. To install Hermes Agent, OMH and the omher desktop app in one command, run <code>curl -fsSL https://omher.app/omher | sh</code>, or <code>irm https://omher.app/omher.ps1 | iex</code> on Windows. <a href="/guide/">The Start Guide</a> covers the rest.</p>
+          <p>For OMH, run <code>curl -fsSL https://omher.app/install | sh</code> on macOS or Linux, or <code>irm https://omher.app/install.ps1 | iex</code> in Windows PowerShell. Then run <code>omh setup</code>. To install Hermes Agent, OMH and the desktop app together, use <code>curl -fsSL https://omher.app/omher | sh</code> on macOS or Linux, or <code>irm https://omher.app/omher.ps1 | iex</code> on Windows. See the <a href="/guide/">Start Guide</a>.</p>
         </section>
 
-        <section class="faq-page__item" id="models">
-          <h2>Which models does OMH use?</h2>
-          <p>OMH uses the models you confirm are active, chosen per work category rather than one fixed model. Each lane is tagged with a category such as <code>ultrabrain</code>, <code>deep</code>, <code>visual-engineering</code> or <code>quick</code>, and the category picks an ordered model chain and reasoning effort that you can edit; <code>omh model</code> opens the picker. Setup skips unavailable candidates. OMH never invokes a model itself, and provider configuration stays with Hermes. See <a href="/docs/model-routing/">model routing</a>.</p>
-        </section>
-
-        <section class="faq-page__item" id="omher-privacy">
-          <h2>What does omher touch on my machine? Does it send my keys or code anywhere?</h2>
-          <p>omher holds no model-provider API key and makes no model call itself; Hermes handles those calls. Local bot chats use a token-protected loopback bridge; optional remote bots use your SSH connection. App updates and GitHub/GitLab features have separate network paths. Profile changes are limited to the display name and picture plus documented gateway-mediated exceptions. The <a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMHER-BOUNDARY.md">omher boundary</a> lists these operations, local files, and approvals.</p>
+        <section class="faq-page__item" id="existing-hermes">
+          <h2>Can I keep my current Hermes setup?</h2>
+          <p>Yes. If you already use Hermes Agent, you can add OMH to your existing installation. Choose the OMH installer, run <code>omh setup</code> for the profile you use and reopen Hermes. You can keep chatting there without installing the desktop app. See the <a href="/docs/plugin/">plugin guide</a>.</p>
         </section>
 
         <section class="faq-page__item" id="platforms">
-          <h2>Does OMH run on Windows and Linux?</h2>
-          <p>Yes, OMH runs on macOS, Linux and native Windows, and its full test suite is an enforcing CI gate on Windows. On Windows, use the PowerShell installer, which needs Windows PowerShell 5.1 or newer; the npm and Bun launchers are not yet supported there. The omher app ships for macOS 11 or later, Windows, and Linux x86_64 as an AppImage. Other Linux machines get Hermes and OMH without the app.</p>
+          <h2>Which operating systems can run OMH and omher?</h2>
+          <p>OMH runs on macOS, Linux and native Windows. On Windows, use the installer with Windows PowerShell 5.1 or later. The <a href="/desktop/download/">omher desktop downloads</a> cover macOS 11 or later, Windows 10 and 11 on x64, and Linux on x86_64. The Linux AppImage needs WebKitGTK 4.1 and FUSE 2.</p>
         </section>
 
-        <section class="faq-page__item" id="other-projects">
-          <h2>There are other projects called oh-my-hermes. Which one is this?</h2>
-          <p>This Oh My Hermes is the project at <a href="https://github.com/rlaope/oh-my-hermes">github.com/rlaope/oh-my-hermes</a>, with its website at omher.app, the <code>omh</code> command and the omher desktop app. Other repositories, such as <a href="https://github.com/witt3rd/oh-my-hermes">github.com/witt3rd/oh-my-hermes</a> and <a href="https://github.com/Salomondiei08/oh-my-hermes">github.com/Salomondiei08/oh-my-hermes</a>, use the same name and are separate projects. The answers on this page describe rlaope/oh-my-hermes only.</p>
+        <section class="faq-page__item" id="setup-check">
+          <h2>Why can’t I see the plugin after installation?</h2>
+          <p>Check that you set up OMH for the same Hermes profile you’re using in chat. Run <code>omh doctor</code> in that profile and follow its advice. If registration is missing, run <code>omh setup</code> and reload Hermes. An enabled plugin alone cannot tell you whether a particular feature ran. See <a href="/docs/plugin/#faq">plugin checks</a>.</p>
+        </section>
+
+        <section class="faq-page__item" id="update-stale">
+          <h2>Why do I still see the old behavior after an update?</h2>
+          <p>An open terminal session or shared Hermes gateway can keep the previous plugin code in memory. Check your installation channel against the <a href="https://github.com/rlaope/oh-my-hermes/releases">published releases</a> and run <code>omh update</code>. Finish active work before restarting the terminal interface. Check separately whether the gateway needs a restart, which can interrupt other bots.</p>
+        </section>
+
+        <section class="faq-page__item" id="models">
+          <h2>How does OMH choose a model for a task?</h2>
+          <p>OMH uses the models you confirm during setup. Each type of work has an ordered list of model choices and a reasoning setting. For example, a quick lookup and a complex review can use different models. Hermes manages provider access. See <a href="/docs/model-routing/">how model selection works</a>.</p>
+        </section>
+
+        <section class="faq-page__item" id="local-models">
+          <h2>Can I use a model running on my own computer?</h2>
+          <p>Yes. You can connect Hermes to a local model through tools such as Ollama or LM Studio. Start with a short request to check that it works. If you need everything to stay on your computer, also check which external tools you enable. See the <a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/LOCAL-MODELS.md">local model guide</a>.</p>
+        </section>
+
+        <section class="faq-page__item" id="license">
+          <h2>Is OMH free, and who bills me for model use?</h2>
+          <p>OMH and the omher desktop app are free to use under the <a href="https://github.com/rlaope/oh-my-hermes/blob/main/LICENSE">MIT License</a>. The Kami mascot and the project logos are separate brand assets. A model provider you connect through Hermes may charge for requests. Check your provider’s pricing and usage records for those costs.</p>
+        </section>
+
+        <section class="faq-page__item" id="model-usage">
+          <h2>Why does my usage report list a model I didn’t choose?</h2>
+          <p>Hermes can use other models for context compression or background review. OMH v5.0.7 may list those models alongside the main model. A name in that list doesn’t tell you how many tokens the provider billed. Compare the session totals with your provider’s records. The <a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#run-summary-models">development documentation</a> explains how newer summaries separate model roles.</p>
+        </section>
+
+        <section class="faq-page__item" id="choose-skills">
+          <h2>Do I have to choose a skill for every task?</h2>
+          <p>No. Describe the outcome you want and Hermes can use OMH to find a relevant skill. A skill is a set of instructions for a particular kind of work. If you already know which one you want, mention it in your request. Learn <a href="/docs/skill-router/">how skills are selected</a>.</p>
+        </section>
+
+        <section class="faq-page__item" id="resume-work">
+          <h2>How do I pick up terminal work on the desktop?</h2>
+          <p>Open the same Hermes profile in omher and ask, “Continue what I was doing in the terminal.” Hermes can look up recent local plans and checkpoints. Shared channels and scheduled jobs stay separate. OMH v5.0.7 can miss sessions recorded as local. Check both profiles and versions, then see the <a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md#picking-work-up-on-another-surface">recovery rules</a>.</p>
+        </section>
+
+        <section class="faq-page__item" id="check-results">
+          <h2>How can I tell whether my task is finished?</h2>
+          <p>Ask Hermes to show you the result and explain what it checked. For a report, open the document and follow the sources. For a code change, ask which tests ran and what passed. A plan describes work that may still be ahead. See <a href="/docs/dag-ulw/">how tasks are tracked</a>.</p>
+        </section>
+
+        <section class="faq-page__item" id="restart-check">
+          <h2>Should I retry a task after the gateway restarts?</h2>
+          <p>Check the destination before you retry. For example, if Hermes was sending a message, look in the receiving thread and compare it with the task history. A restored session alone cannot confirm delivery. If the outcome is unclear, ask Hermes to check without sending again. See <a href="/docs/tui/#faq">gateway recovery</a>.</p>
+        </section>
+
+        <section class="faq-page__item" id="omher-privacy">
+          <h2>Where do my chats and API keys go when I use omher?</h2>
+          <p>The omher desktop app connects to your local Hermes gateway through a local bridge. Remote bots use your SSH connection. Hermes holds the provider credentials and sends model requests according to your configuration. The app can change profile names and pictures. Updates and integrations have separate network connections. Review <a href="/desktop/security/">desktop access and privacy</a> before sharing sensitive material.</p>
+        </section>
+
+        <section class="faq-page__item" id="diagnostics">
+          <h2>What can OMH check on its own?</h2>
+          <p>Run <code>omh doctor</code> to check installation and plugin health. A healthy result cannot confirm that a specific task finished. On the development branch, operators can also run an <a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/HARNESS_QUALITY.md#omh-self-check-for-maintainers-and-hermes-operators">isolated self-check</a> with sample data and optionally inspect local signals. OMH v5.0.7 does not include that additional check.</p>
+        </section>
+
+        <section class="faq-page__item" id="safe-report">
+          <h2>What should I remove from a diagnostic report?</h2>
+          <p>Share only the relevant lines from <code>omh doctor</code>. Remove API keys, tokens, personal paths, private messages and unrelated output. For example, replace the username in a configuration path with a label like <code>/Users/[name]/.hermes/config.yaml</code>. Include your operating system, Python version and steps to reproduce the problem. See the <a href="https://github.com/rlaope/oh-my-hermes/blob/main/SUPPORT.md">reporting checklist</a>.</p>
         </section>
 
         <section class="faq-page__item" id="help">
-          <h2>Where do I get help or report a bug?</h2>
-          <p>Open a GitHub issue at <a href="https://github.com/rlaope/oh-my-hermes/issues">github.com/rlaope/oh-my-hermes/issues</a> for bugs, feature requests and documentation gaps. Run <code>omh doctor</code> first and include its output, your OS, Python version, Hermes config location, and whether install, routing or generated skill text is affected. In omher, Report a problem opens a prefilled issue in your browser. Report security vulnerabilities privately, as <a href="https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md">SECURITY.md</a> describes.</p>
+          <h2>Where can I ask a question or report a bug?</h2>
+          <p>Ask usage questions and discuss early ideas in the <a href="https://discord.gg/SuwJxE84j">community Discord</a>. For a reproducible bug, feature proposal or documentation error, choose a <a href="https://github.com/rlaope/oh-my-hermes/issues/new/choose">GitHub issue form</a> and remove secrets and personal paths before sharing diagnostics. For a security vulnerability, follow the <a href="https://github.com/rlaope/oh-my-hermes/blob/main/SECURITY.md">private reporting instructions</a>.</p>
         </section>
+      </div>
     </main>
 
     <footer class="footer"><span>Oh My Hermes is MIT licensed, an independent, unofficial layer on top of Hermes Agent.</span><span><a href="/docs/">Docs</a></span></footer>

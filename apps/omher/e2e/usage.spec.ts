@@ -137,6 +137,45 @@ test("hover shows the card: plan, then each window with % and reset", async ({ p
   await expect(page.getByTestId("usage-card")).toHaveCount(0);
 });
 
+test("Settings › General › Show details on hover off: a mark opens its card only on a click, and the choice stays", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("nav-settings").click();
+  const toggle = page.getByTestId("set-hover-cards");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await page.getByTestId("bot-kami").click();
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  const card = page.getByTestId("usage-card");
+  // hover (and keyboard focus) open nothing
+  await page.getByTestId("usage-codex").hover();
+  await page.waitForTimeout(300);
+  await expect(card).toHaveCount(0);
+  await page.getByTestId("usage-codex").focus();
+  await page.waitForTimeout(150);
+  await expect(card).toHaveCount(0);
+  // a click opens it, pinned: it stays while the pointer moves away, Escape closes it
+  await page.getByTestId("usage-codex").click();
+  await expect(card).toBeVisible();
+  await page.getByTestId("bot-friren").hover();
+  await expect(card).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  // saved across a reload
+  await page.reload();
+  await expect(page.getByTestId("usage")).toBeVisible();
+  await page.getByTestId("usage-claude").hover();
+  await page.waitForTimeout(300);
+  await expect(card).toHaveCount(0);
+  // back on: hover opens the card again
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("set-hover-cards").click();
+  await expect(page.getByTestId("set-hover-cards")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("bot-kami").click();
+  await page.getByTestId("usage-codex").hover();
+  await expect(card).toBeVisible();
+});
+
 test("Claude from a refused request alone shows Limited until … and no %", async ({ page }) => {
   await open(page);
   await page.getByTestId("usage-claude").hover();

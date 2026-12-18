@@ -59,6 +59,7 @@ from .expert_question_rendering import (
     expert_question_reference_lines,
     expert_questions_markdown,
 )
+from .design_craft import design_study_pointer
 from .frontend_editorial_layout_reference import editorial_layout_reference
 from .frontend_mobile_density_reference import mobile_density_gate_reference
 from .procedure_rendering import (
@@ -3588,15 +3589,15 @@ def _progressive_workflow_body(definition: SkillDefinition, name: str) -> str:
 {_opening_steps_block(definition)}
 ## Idea Videos
 
-An explainer, motion graphics, kinetic type, a logo or title intro, a 3D scene, a data-viz animation, a music visual or a short, with no product claim, real UI or brand asset on screen, takes this lane. It skips the source register, the rights register and the 3-concept comparison; it never skips a render.
+An explainer, motion graphics, kinetic type, a logo or title intro, a 3D scene, a data-viz animation, a music visual or a short, with no product claim, real UI or brand asset on screen, takes this lane. It skips the source register, the rights register and the full concept comparison; it never skips a render.
 
 - Defaults, each labeled as an assumption and overridden by anything the user said: 16:9 1920x1080, 30 fps, 20-30 s when no duration is given (about 2.5 s per beat), muted unless music is asked for, on-screen text in the user's language. Ask only for a fact that cannot be recovered.
-- Pick one concept from its genre recipe in `references/genres.md` and record its assumptions. Then probe the renderer, because the file you write depends on it.
+- Choose a concept from the brief and record its assumptions. Use `references/genres.md` for optional techniques. Then probe the renderer, because the file you write depends on it.
 - Probe the renderer read-only, in the order `references/genres.md` gives: the `hyperframes` CLI only when `command -v hyperframes` finds it (`npx` would download it), then `toolkit/scripts/render.mjs` (setup in `toolkit/README.md`: `skill_view(name='omh-show-reel', file_path='toolkit/README.md')`) with a local Chrome, `puppeteer-core` and FFmpeg, then a frame renderer already installed (such as Python with Pillow) piped to FFmpeg. If none runs, HOLD with the exact install command and ask for consent once; never install, download fonts or call a paid API on your own.
 - Author for the renderer found, with a deterministic seek and no `Math.random()` or wall clock: HyperFrames takes `data-*` timing and a paused GSAP timeline; `render.mjs` renders only a `new_project.py NEW --font FILE` scaffold, not a standalone HTML.
-- Render 3 style frames and view them, render a draft, view its contact sheet, and rebuild the weakest beat once. Export, then measure codec, dimensions, fps, duration, size and sha256 with `ffprobe`; deliver the path with those facts. A storyboard or an HTML file alone is HOLD, not delivery.
-- Fill the frame, use one hue family plus at most one accent, add no meta text (window titles, dimension labels, invented paths), draw no rounded "document" cards as a metaphor, and move the camera on one continuous path rather than stopping at every beat.
-- A promo or social clip of 15 s or less holds one hero scene with no meta text and one number; check a still sheet against `references/craft-design.md` (Short promo clips) before rendering. One that shows an official logo or a product is a brand asset and takes the full method below, with those one-scene rules for the shot itself.
+- Inspect style frames at the riskiest beats, play a moving draft and review its contact sheet. Keep valid beats. For a specific defect, revise within budget, replay the affected transition and check what must stay intact. Export, then measure codec, dimensions, fps, duration, size and sha256 with `ffprobe`; deliver the path with those facts. A storyboard or an HTML file alone is HOLD, not delivery.
+- Compose for the target crop. Tie each accent and camera move to a reading cue. Hold the camera still when the action carries the beat. Remove decorative meta text (window titles, dimension labels, invented paths).
+- Choose cuts by purpose. Keep required dates, captions and evidence readable even in a short clip. Reserve the single-stat brand promo recipe in `references/craft-design.md` for the matching brief.
 - A product claim, a real UI or a brand asset on screen moves the video to the full method below.
 
 {bundled_boundary}## Production Method
@@ -3702,6 +3703,14 @@ def workflow_skill_from_definition(
             if definition.progressive_disclosure and target == "hermes"
             else _workflow_full_body(definition, name, target)
         )
+    pointer = design_study_pointer(name)
+    if pointer:
+        # Keep the original introductory paragraph for the public skill guide.
+        intro, _, rest = body.partition("\n\n")
+        if rest.startswith("Required: "):
+            first, _, rest = rest.partition("\n\n")
+            intro += "\n\n" + first
+        body = f"{intro}\n\n{pointer}\n\n{rest}"
     return SkillTemplate(name, _frontmatter(name, definition.description, target) + "\n" + body)
 
 
@@ -8790,6 +8799,12 @@ behavior from passive local inspection, the state-writing `omh doctor --json`
 diagnostic, and safe inspection of the resolved OMH home (`~/.omh` by default,
 but overridable).
 
+For "which local models should I route to on my machine" questions (a RAM,
+VRAM, MacBook, Mac Studio or GPU size, Ollama, llama.cpp, LM Studio or vLLM),
+read `docs/LOCAL-MODELS.md` section "Spec-based routing recipes" on the
+current ref and answer with the matching row's command and measured basis.
+Ask for the memory size only when the user gave none.
+
 For retained knowledge or memory questions, load
 `references/long-term-memory.md`. It distinguishes reviewed OMH project memory
 from Hermes private long-term memory and points to `docs/MEMORY.md` and
@@ -9013,6 +9028,18 @@ For published behavior, read the current `MODEL_OPTI.md`, `docs/FANOUT.md`,
 `docs/INSTALLATION.md`, relevant command help, and implementation at the
 disclosed official ref. Treat documented defaults as versioned product facts,
 not proof that this machine uses them.
+
+## Local Model Recommendations by Machine Spec
+
+When the user asks which local or open-weight models to put on which
+categories for their hardware, read `docs/LOCAL-MODELS.md` on the disclosed
+ref, section "Spec-based routing recipes". Match the stated memory (unified
+memory or VRAM) to one row, quote its `omh model-chains preset ...` command
+and its measured basis, and point to `--dry-run --json` before applying. If
+the stated spec falls between rows, offer the lower row. Do not recommend a
+model the section does not list, and do not quote a score the measured tier
+tables do not carry. Applying a preset is a mutation: route it to
+`omh-model-setup`.
 
 ## Passive Local Commands
 
@@ -10106,6 +10133,20 @@ carry errors, not a purported usable plan.
 - `citation_policy`: exactly the declaration below. It records policy, not
   observed compliance or a citation check result.
 
+## Applicability before planning
+
+For each proposed option, use its `summary` to name the source conditions
+and the target. Record meaningful differences in `risks`. Put any assumption
+that could reverse the choice in `open_questions`, alongside the smallest
+local check, its baseline and the results that would accept or reject it.
+Keep a proposed check separate from observations. A partial dossier can
+inform independent choices while the affected choice stays open.
+
+For example, a gain on short English tasks leaves long multilingual tasks
+unmeasured. Compare both variants on the same target tasks, model version
+and budget. Adopt only if the agreed quality threshold is met within budget,
+reject a regression and leave an inconclusive comparison open.
+
 ## Typed claim records
 
 `research_claims/v1` declares explicit sources, claims, evidence and
@@ -10504,8 +10545,7 @@ a cleanup pass treats each one.
 
 Every item is a question, not a ban. A stated reason closes it and the
 pattern stays: the brand asks for it, legibility or contrast needs it, the view
-is a dense data screen, or the project's design system says so. No reason
-means the default was never chosen, and that is the finding.
+is a dense data screen, or the project's design system says so. When intent is unclear, locate the visible harm before changing the work.
 
 ## The six prompts
 
@@ -10517,7 +10557,7 @@ the last three are findings it hands on.
 | Shadows everywhere | one shadow repeated on cards, icons, logos, and page backgrounds alike | delete each shadow that marks neither a raised layer nor an interaction |
 | Extreme gradients | loud multi-stop gradients on surfaces, buttons, or headline text | delete or flatten them unless the brand owns that look |
 | Stacked section labels | a small label, a heading, a subheading, and one more paragraph over each section; decorative emoji badges | delete every layer that repeats what the heading says |
-| Korean body text below 14px | Korean body copy at 11-13px | raise it to 14px; a dense data table keeps its size only with the reason written down |
+| Korean body text below 14px | Korean body copy at 11-13px | check dense Hangul and punctuation in the rendered font and fallback at the target size, then flag any loss of legibility |
 | Default palette | a framework-default blue (`#3B82F6`) or a blue-to-purple scheme nobody chose | report it; a new palette is a design decision for `omh-frontend` |
 | Uniform grid | rows of equal cards in a perfect 3 or 4 columns when the items are not equals | report it; a new layout is `omh-frontend` work |
 
@@ -11507,6 +11547,12 @@ After a push or PR update, use `toolkit/scripts/verify_landed.py` to read the
 local head, remote head, worktree state, and PR state back before repeating
 the claim.
 
+If the watch itself fails and needs a code fix, inspect
+`omh watches remediate PROFILE:JOB_ID`. The handoff is prepared, not evidence
+that a worktree was opened or a fix ran. Confirm the repository before opening
+`omh -w`, and create a triage ticket only on explicit request. This does not
+extend the PR monitor's deadline or fix-round cap.
+
 ## 1. Confirm in one line, then create
 
 > Watch acme/widgets#42 every 5 minutes for two hours, wake me only when its
@@ -12049,6 +12095,21 @@ ignored:
 | Backfill | None; missed windows are never replayed one by one. One extra run is `{NATIVE_CRON_TOOL}` action `run`, which fires at once in the background, or `hermes cron run`, which runs it on the scheduler's next tick. | `no_backfill` is native. `backfill_bounded_window` means the user asking for each of those runs. |
 | Failure pause | No automatic pause. After several failures in a row (`cron.failure_nudge_threshold`, default 3, one value for every job) the failure notice suggests pausing; the pause is `{NATIVE_CRON_TOOL}` action `pause` or `hermes cron pause`. `failure_deliver` sends failure notices somewhere other than `deliver`. | `pause_after_consecutive_failures` holds only when someone acts on that notice. |
 
+### Opt-in `quiet_swe_watch` preset
+
+When the person opts in to `quiet_swe_watch` (`--policy-preset quiet_swe_watch`
+or `policy_preset="quiet_swe_watch"`), all five failure-policy postures are
+filled in at once while bare recurring intents keep `unspecified` defaults:
+
+- `overlap`: `skip_when_running`
+- `missed_run`: `run_once_when_late`
+- `retry`: `no_retry` (max attempts `0`)
+- `backfill`: `no_backfill` (max windows `0`)
+- `failure_pause`: `pause_after_consecutive_failures` (`threshold=3`)
+
+`pause_after_consecutive_failures` still holds only when someone acts on
+Hermes's review notice; Hermes cron does not auto-pause on its own.
+
 ## Delivery target
 
 Name the destination, the silence rule, and what a no-change occurrence does.
@@ -12066,6 +12127,24 @@ only on change becomes the prompt's last instruction - a final reply of
 previous output, which "changed since last time" needs. A `monitor` source (a
 URL, or a script whose output is deterministic) skips the model entirely when
 nothing changed; it is the user's source, never one OMH writes.
+
+## One-off to ongoing watch graduation
+
+When a one-off check (CI status, PR state, logs, inbox, or issues) is worth
+repeating, offer a **"Keep watching this?"** card before preparing a recurring
+job:
+
+- **Scope**: what is checked and what counts as a change worth reporting.
+- **Cadence**: the interval or schedule in one of Hermes' forms.
+- **Quiet by default**: `[SILENT]` when nothing changed plus `continuity`
+  (`only_report_changes`).
+- **One confirmation**: wait for a single yes before preparing or creating the
+  job; Activation is never OMH's.
+
+Opt-in `watch_graduation` (`--watch-graduation` or `watch_graduation=True` on
+the scheduled ops blueprint) defaults silence to `only_report_changes`
+(`[SILENT]` + `continuity=True`) and suggests `quiet_swe_watch`, while bare
+blueprints keep `report_each_run`.
 
 ## The native blueprint
 
@@ -12120,6 +12199,9 @@ Status comes from Hermes, never from the blueprint:
 - `hermes cron runs <job_id>` - the attempts Hermes recorded.
 - `hermes cron incidents` - failures grouped by job and error. `detected` and
   `alerted` are open; `hermes cron incidents ack <id>` closes one.
+- `omh hermes cron-proof` - read-only proof across the default profile and
+  `profiles/*` (`jobs`, `runs`, `incidents`, delivery/output summaries) without
+  modifying Hermes state.
 
 An occurrence of a saved recurring intent links to a Hermes run only through
 that run's own reference.
@@ -13356,6 +13438,10 @@ What the agreement figure licenses:
 | 0.4 to 0.6 | usable only to compare two runs against the same rubric, never as an absolute score |
 | above 0.6 | usable as an absolute score, reported with the agreement figure beside it |
 
+For visual preference, no agreement band grants a universal aesthetic score.
+Calibrate to the audience and task. Blind the labels, reverse the order and
+leave inconsistent preferences unresolved. Check task failures separately.
+
 Where those bands come from: they are the conventional reading of a
 chance-corrected agreement statistic, not a figure measured here. No judge
 this repository uses has been checked against them, and none can be yet - OMH's
@@ -14255,16 +14341,14 @@ rendered states - including reduced motion and keyboard-only traversal.
 def _chart_styling_reference() -> str:
     return """# Chart Styling
 
-A chart is a component, and it answers to the same token system as every other
-component. A chart themed by hand - colors pasted into a config object, fonts
-set in a stylesheet the chart library never reads - is the first surface to
-drift when the theme changes, and the first to break in dark mode.
+A chart should preserve the meaning of its marks across themes and exports.
 
 ## Chart tokens
 
-Define the chart's tokens beside the rest of the palette - `colors:` entries
-in `DESIGN.md`, then CSS variables under `:root` redefined under the dark
-theme - never inline in a chart config:
+For a themed web app, define the roles beside the palette in `DESIGN.md`.
+Use CSS variables when the renderer can read them. For canvas, a native
+renderer or a standalone export, resolve the same roles through its own
+configuration. Check the rendered result after a theme change or export.
 
 - **Categorical** - `chart-1` .. `chart-N`, one hue per series, chosen to be
   distinguishable from each other and from the status colors.
@@ -14323,11 +14407,11 @@ with color-vision deficiency, and marks need their own contrast.
 
 ## Categorical slot exhaustion
 
-When the series outnumber the categorical slots, do not generate more hues.
+When the series outnumber the categorical slots, do not generate more hues by reflex.
 Near-duplicate colors are worse than no color, because they invite a reader
 to match the wrong series. Instead:
 
-- group the long tail into an "Other" series;
+- group the long tail into an "Other" series only if aggregation is valid and preserves the comparison;
 - use direct labels at the line ends or bar tips instead of a color legend;
 - or split into small multiples that share an axis.
 
@@ -14378,7 +14462,7 @@ documentation text is reproduced.
 Chart tokens, a mapping choice, or a prepared handoff are not a rendered
 chart, a measured contrast ratio, or a visual-QA PASS. Those stay
 `prepared_not_observed` until the selected coding owner supplies captures in
-both color modes and in the loading, no-data, and error states.
+the supported modes and applicable loading, no-data, and error states.
 """
 
 
@@ -14400,13 +14484,9 @@ def _rendered_scene_reference_templates_cached() -> tuple[SkillReferenceTemplate
 def _rendered_scene_craft_reference() -> str:
     return """# Rendered Scene Craft
 
-A 3D or canvas scene (WebGL or WebGPU, a three.js-style engine, a voxel world,
-a generative canvas) fails differently from a page. There is no layout to
-break and the console can be clean, and the scene can still ship flat: neutral
-light, a toy palette, a first frame that contradicts its own title, and small
-animated things that read as debris. Two builds of the same brief are judged on
-the frame a person sees first, so this reference treats that frame as the
-product.
+Judge the first frame and the promised experience separately. A WebGL
+landscape, an unlit diagram and a generative canvas can succeed with very
+different treatments. Name the intended read and when it should happen.
 
 ## The first frame is the product
 
@@ -14418,28 +14498,27 @@ product.
   README) is a check against that frame: the named landmarks are in view, the
   advertised effects are visible, and a count the HUD prints matches what the
   scene draws.
-- The hero subject is framed whole at the default camera. A cropped finial or
-  a landmark hidden behind the ridge is a framing defect, not a matter of
-  taste.
+- For a complete object view, check the silhouette at the narrowest aspect
+  ratio. Keep an intentional crop for a detail or reveal and inspect the
+  promised view at the relevant time. Verify the transition in playback.
 
 ## Light before geometry
 
-More geometry does not fix a flat frame; light does.
+For a naturalistic scene, try the following tools where they improve depth.
+For unlit graphics or abstract scenes, compare silhouette, overlap, motion
+and value at delivery size. Preserve flat fills when they carry the design.
 
-- One key light with a colour temperature chosen for the time of day: low and
+- One key light with a colour temperature chosen for the time of day, low and
   warm for golden hour, high and neutral at noon, cool and dim at night. An
   ambient term alone produces the flat, shadowless look.
 - A fill from the sky and ground colours (a hemisphere-style light), so faces
   turned from the key keep hue instead of going grey.
-- Tone mapping set explicitly (a filmic curve) with sRGB output. Linear output
-  without tone mapping reads washed out in the shadows or harsh in the
-  highlights, and that is the usual difference between a scene that looks
-  rendered and one that looks unfinished.
+- For high dynamic range light, compare tone mapping on the brightest and
+  darkest materials. Match the output display and avoid converting twice.
 - Shadows from the key light wherever geometry stacks or overlaps; voxel faces
   of similar value merge into one mass without them.
-- Atmosphere: fog or depth haze coloured from the sky gradient, so the
-  foreground separates from the backdrop. Use a sky gradient matched to the
-  key light rather than a flat clear colour.
+- Distance fog or depth haze coloured from the sky gradient can separate
+  planes. Remove it when it hides landmarks or flattens a small screen.
 - Stacked similar layers (roof tiers, terraces, cliff bands) need value
   separation, either from the light or from a step in the palette.
 
@@ -14449,8 +14528,8 @@ More geometry does not fix a flat frame; light does.
   reads as what it is at the default camera distance: a silhouette (a wing
   pair, a V, an elongated petal), a palette colour, and motion that fits it. A
   single dark cube reads as floating debris, even when the code calls it a bird.
-- Pure black or unlit instances are a defect until the code shows they were
-  intended. A near-black colour comes from the palette, under a name.
+- A black silhouette can be intentional. Check its separation from the
+  background throughout the motion before changing the material.
 - Advertised quantities are visible quantities. If the copy promises thousands
   of petals and the first frame shows a handful, the copy or the emitter is
   wrong.
@@ -14465,9 +14544,8 @@ revision:
 - every time of day the scene advertises, plus night when it has a cycle;
 - a settled frame and a motion frame for each particle or creature layer.
 
-Each capture is judged on the checks above. A claim that does not match its
-frame, a small object that does not read, flat light with no value range, a
-cropped hero, and stray dark geometry each become one `differences` entry.
+Record a `differences` entry for each broken promise or obscured detail.
+Locate it by camera, time and object. A lighting technique earns no points.
 A frame rate is reported only with the device class and resolution it was
 measured on.
 
@@ -14964,12 +15042,8 @@ def _design_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
     )
 
 
-# The one sentence every design surface holds the work to. Defined once so a
-# future re-cut of the bar (a brand analogy going stale) is a single edit.
-DESIGN_NAMED_BAR = (
-    "what a senior product designer at a top-tier product company — the "
-    "Linear/Stripe/Supabase class — would sign off on"
-)
+# Shared across media so the audience and the work define the quality bar.
+DESIGN_NAMED_BAR = "clear hierarchy, legible detail and a distinctive response to the brief"
 
 # Concept lineage only. The wording in these references is OMH's own — the
 # nearest upstream architecture (the frontend skill credited below) is under
@@ -15290,15 +15364,12 @@ awards need **more than 20 votes** and a judge average above 6. The 40/30/30
 split is reported rather than stated in the jury rules, so when the artifact
 depends on the ratio, mark it reported and score the axes separately too.
 
-## The bar is a pass mark, not a ranking
+## Separate the published threshold from the sample
 
-Daily winners cluster immediately above the cutoff: most sit between 8.0 and
-8.5, and a score above 8.6 is the exception. The distribution is a spike at the
-threshold because 8.0 is where the award starts. "Award-winning" therefore
-means *cleared the published floor of 8.0*, not exceptional, and a brief that
-treats it as exceptional overbuilds. The day's cut can sit higher than 8.0.
+Report the distance to the applicable threshold. A selected sample cannot
+estimate the chance of an award or what a different jury will reward.
 
-## The three axes move together
+## Check the contribution of each axis
 
 Nine sampled entries, per-axis public scores:
 
@@ -15315,23 +15386,14 @@ Nine sampled entries, per-axis public scores:
 | Royal Green | 6.97 | 6.97 | 6.93 | 6.96 | 0.04 |
 
 The spread between a site's own three axes has a median of 0.10 and a maximum
-of 0.50. The spread between sites is 1.94. **Axis spread is roughly a twentieth
-of site spread**, so judges rate a site, not three independent properties.
+of 0.50. Those observations describe this sample only. Recheck an unusual
+split against the actual page. A compelling visual idea can coexist with a
+broken interaction at any total.
 
-Two rules follow, and they bound how this skill reports:
-
-- Treat a lopsided profile as a reason to re-read the evidence. In the nine
-  sampled entries the largest gap between a site's own axes was 0.50, so a gap
-  above 1.0 in a self-assessment means re-check the evidence for both axes
-  before reporting it; it is not proof the scoring is wrong.
-- A weak axis is worth naming only near the threshold. MECHA is the case:
-  Innovation 0.50 below UX drags a would-be 8.2 to 8.05. Below 8.0 the axis
-  gap is not the problem, because **the whole site is the problem** and moving
-  one axis 0.1 changes nothing.
-
-Report the constraint honestly: at 7.3, say the site needs a level change, not
-an axis fix. Reserve binding-constraint language for totals inside about 0.3
-of the threshold, where a single axis can still decide it.
+For each plausible repair, multiply its estimated axis change by the stated
+weight. Show the assumption and compare it to the gap. Report ties and
+uncertainty if the evidence cannot distinguish the contributions. Never
+discount a task failure because fixing it would move the total very little.
 
 ## What winners actually ship
 
@@ -15340,33 +15402,23 @@ bundles:
 
 | Capability | Sites | Read |
 | --- | --- | --- |
-| `clamp()` fluid type | 8/9 | Entry fee, not innovation |
-| Self-hosted or variable font | 8/9 | Entry fee |
+| `clamp()` fluid type | 8/9 | Observed approach to responsive type |
+| Self-hosted or variable font | 8/9 | Observed font delivery |
 | `mix-blend-mode` | 6/9 | Common craft signal |
 | Lenis or GSAP motion | 6/9 | Common, not required |
 | `prefers-reduced-motion` | 6/9 | See below |
 | Three.js or WebGL | 3/9 | **Not required** |
 
-Two readings the table earns:
-
-- **Fluid type and real typography are the floor.** The one site without
-  `clamp()` and the one without a variable or self-hosted face are the bottom
-  two scores. These buy no points; their absence costs them.
-- **WebGL is not the price of Innovation.** Only a third of the sample ships
-  3D at all, and the 8.50 entry scores 8.53 on Innovation with GSAP and
-  scroll work alone. A brief that treats WebGL as the requirement is buying
-  the most expensive path to an axis that accepts cheaper ones.
+The nine sites cannot establish that a tool caused a score. Compare the
+same content at narrow and wide sizes and with fallback fonts. Check the
+intended experience with reduced motion. A legible system face or static
+composition can serve the work. No library or font technology earns points.
 
 ## What the innovation axis costs
 
-Of the six sites shipping a motion library, **three respect
-`prefers-reduced-motion` and three do not**. So the tradeoff is real at the
-cutoff: some entries do buy Innovation by dropping the media query.
-
-The two highest-scoring entries both ship heavy motion *and* respect it. That
-is the pattern worth copying — the accessible path is not the lower-scoring
-path, and the sites that skipped the query did not out-score the ones that
-kept it.
+Three of the six sites using motion libraries included
+`prefers-reduced-motion` and three did not. Inspect actual behaviour before
+judging accessibility. A media query alone cannot prove the result.
 
 The budgets stay authoritative. When an innovation move breaks one:
 
@@ -15412,19 +15464,15 @@ body, or any site named above.
 def _taste_foundations_reference() -> str:
     return f"""# Taste Foundations
 
-**Hold the work to {DESIGN_NAMED_BAR}. Technically clean output that reads
-flat does not clear this bar — flatness is a defect to fix, not a baseline
-to accept.** Generic output is not a neutral outcome; it is the specific
-failure this reference exists to prevent.
+**Hold the work to {DESIGN_NAMED_BAR}.** Name what the audience should
+notice or do. Review the result against that aim and the approved system.
 
-## Name one primary direction
+## Choose a direction from the brief
 
-Taste directions pull in different directions; blending them by accident
-produces mud. Name ONE primary direction in the `DESIGN.md` Overview. An
-element genuinely borrowed from another direction is allowed — named there
-with its reason — so a hybrid brief (a premium marketing shell over an
-operational product) stays expressible without dissolving into no direction
-at all.
+Start from the content before reading examples. Describe the organizing
+idea in the `DESIGN.md` Overview. Keep an established direction for a repair.
+The following examples can be combined, adapted or set aside. A product
+might pair an expressive public face with a quiet operational workspace.
 
 - **Operational** — dense internal tools and dashboards where utility
   leads: information density over drama, native controls, stable
@@ -15448,7 +15496,8 @@ into the `DESIGN.md` Do's and Don'ts as concrete rules a reviewer can check
 against a screenshot. A style name with no rules is the same unactionable
 negation as "make it modern".
 
-**Neobrutalism**, as a worked example:
+**Neobrutalism**, one interpretation for a playful action surface. Adapt
+the choices to the actual brand and motion limits.
 
 - Thick, solid borders on every element, usually in one dark ink color.
 - Hard shadows: a flat offset with zero blur, in the same ink. The offset
@@ -15458,8 +15507,8 @@ negation as "make it modern".
 - Square or near-square corners, heavy display type.
 - The active state presses into its shadow: the element translates by the
   shadow offset and the shadow shrinks to nothing.
-- Contrast check every saturated fill against the ink text on it; loud
-  yellows and pinks pass, mid-tone blues and greens often do not.
+- Measure contrast for the actual ink and fill pair. A hue name alone
+  cannot establish readability.
 - A dark-mode border strategy, decided up front: a dark ink border vanishes
   on a dark ground, so the dark theme needs a light ink or a lighter surface
   layer, not the light theme's border inverted by accident.
@@ -15486,45 +15535,18 @@ large typographic wordmark, a dense link grid, or cards. On mobile the link
 columns collapse - into stacked groups or disclosure sections - instead of
 shrinking to unreadable type.
 
-## The default aesthetic you already carry
+## Test an inherited style
 
-A coding model does not start neutral. Left to its own judgment it converges
-on one house style — cream and off-white grounds, a serif display face over a
-quiet sans, muted terracotta or clay accents, wide margins, an editorial
-rhythm. It is a real aesthetic and often a good one, but it is a prior, not a
-response to the brief, and it arrives whether or not anyone chose it.
+Compare a decision with the audience's task. Cream paper, serif display
+type and terracotta accents can help a reading page feel warm. They can
+also work on a dashboard when status remains distinct and the figures
+line up. Conversely, a neutral sans serif can fail a reading page if its
+measure and line spacing make it hard to track the next line.
 
-Say which case the brief is before using it:
-
-- **It suits** editorial and long-form reading, portfolio and studio sites,
-  hospitality, food, wellness, and print-adjacent marketing — briefs where
-  warmth and unhurried calm are the product.
-- **It is a failure mode** for dashboards, developer tools, admin consoles,
-  fintech, trading, analytics, and anything data-dense. Cream grounds wash out
-  status color, serif display faces fight tabular figures, and editorial
-  margins spend the width a dense table needs. An operational brief rendered
-  in the default prior reads as a blog that grew a table.
-
-## Overriding the default takes tokens, not negations
-
-"Don't make it look AI-generated", "make it minimal", "less generic", "more
-modern" — none of these move the output. They retire one default and leave the
-next-most-likely default in its place, which is usually the same house style
-with the serif swapped out. A negation names what to stop; it never names
-where to go.
-
-An override is actionable only when it carries concrete values:
-
-- a palette as hex — every background layer, every text level, the accent and
-  its budget;
-- a typeface stack — display family, text family, and fallbacks, including the
-  CJK stack when the audience needs one;
-- the geometry that travels with them: radius, border weight, spacing base.
-
-Those land in `DESIGN.md` as `colors:`, `typography:`, `rounded:`, and
-`spacing:` tokens before implementation starts. When the direction arrives as
-negations only, convert it into tokens and state them back — a named palette
-and stack the user can reject is a decision; "less AI-looking" is not.
+When asked for something less generic, identify the visible problem first.
+A repeated card grid may obscure a lead story. Try changing the order and
+scale with the existing palette and typeface. Check the first read again.
+Record the chosen tokens in `DESIGN.md` when the design system changes.
 
 ## Review prompts — not bans
 
@@ -15552,27 +15574,26 @@ closes it and keeps the pattern.
 - **The uniform grid** — a perfect 3- or 4-column row is right when the items
   are peers of equal weight. When they are not, an asymmetric or bento rhythm
   says which one leads, and the uniform grid says nothing leads.
-- **CJK body under 14px** — Korean, Japanese, and Chinese glyphs carry more
-  strokes inside the same em. Copy that reads cleanly at 13px in Latin is
-  degraded in CJK: hold a 14px floor for Korean body text, and measure
-  captions against that floor instead of shrinking below it.
+- **CJK body size** — can a reader distinguish dense characters, dates and
+  punctuation with the actual font and fallback? Compare the same line at
+  delivery size and zoom. Respect the product's minimum type size.
 
-## Anti-slop checklist — reject on sight
+## Anti-slop checklist — locate an effect before revising
 
-- Template gravity: rows of three equal cards, hero-icon-grid boilerplate,
-  floating decorative shapes with no content role.
-- One-note palette: a single flood color plus gray, no layered backgrounds,
-  no semantic states.
+- Template gravity: equal cards that bury a priority. Retain aligned peers
+  when comparison is the task.
+- One-note palette: a missing state distinction. A monochrome treatment can
+  use weight, labels and shape to communicate every state.
 - Weak hierarchy: adjacent text sizes doing three jobs, everything at
   medium weight, headings that do not organize scanning.
 - Arrhythmic spacing: values off the scale, sections that touch, sibling
   padding that differs for no stated reason.
 - Placeholder gravity: lorem-shaped copy, unrealistic content, empty states
   never designed.
-- Missing states: any interactive primitive without hover, focus-visible,
-  active, disabled, loading, error, and empty treatments.
-- Motion as decoration: animation that communicates neither state nor
-  causality, or that ignores `prefers-reduced-motion`.
+- Missing states: an action whose focus, availability, progress or result
+  cannot be determined. Test the states the control can actually enter.
+- Motion as decoration: movement that competes with reading, obscures a
+  state change or ignores `prefers-reduced-motion`.
 - CJK as an afterthought: Latin-tuned line-height and truncation applied
   unchanged to a Korean, Japanese, or Chinese audience.
 
@@ -15630,11 +15651,9 @@ Review prompts - a stated reason keeps each one:
   the history, or only the result? The history belongs in a changelog or a case
   study.
 
-Reject on sight:
-
-- 01 / 02 / 03 numbering on content that has no order. Numbers promise a
-  sequence; use them only when the reader must take the items in that order.
-- An outcome number with no source.
+Check whether 01 / 02 / 03 numbering implies a false sequence. Stable
+reference numbers are useful when people need to cite items. An outcome
+number with no source must be removed or substantiated.
 
 The test for any number on the page is: "what is this number trying to prove?"
 
@@ -15668,38 +15687,20 @@ reproduced, and the examples and wording here are OMH's own.
 def _tui_craft_reference() -> str:
     return f"""# TUI Craft
 
-**Hold terminal UI work to {DESIGN_NAMED_BAR}. A default widget is
-scaffolding, not finished UI — an unstyled list, table, or panel shipped
-as it came out of the framework does not clear this bar any more than a
-default-template web page would.** The terminal is a design medium with
-its own materials — cells, box-drawing, a color budget, a keyboard — not
-a place where the taste bar stops applying.
-
-## Defaults are scaffolding
-
-Framework widgets render something so development can start; what they
-render is the placeholder, not the product. Every visible widget gets a
-deliberate pass — selection treatment, header styling, alignment,
-truncation, foreground hierarchy — or a stated decision in `DESIGN.md`
-that the default genuinely matches the contract. "It rendered" is the
-terminal's technically clean but flat: a defect to fix, not a baseline
-to accept.
+**Hold terminal UI work to {DESIGN_NAMED_BAR}.** Check the actual terminal
+with focused and unfocused panes, a long selection and a narrow viewport.
+Keep a default widget when it communicates the state and supports the task.
 
 ## Borders are weight — spend them sparingly
 
-A border is the heaviest structural device a terminal has, and the
-easiest to reach for. Boxes around everything read as noise, not
-structure. Build hierarchy with spacing — blank lines, indents, column
-gutters — and a muted-color ladder first: bright foreground for primary
-content, dimmed for secondary, faint for chrome. Reserve borders for the
-one or two containers that must read as containers. Typical failure:
-every panel boxed, so no panel leads.
+Compare borders with spacing and a muted-color ladder. In a dense dashboard
+borders can separate independent streams. In a command log they can cost
+the last visible line of context. Check which pane owns the next keypress.
 
-## Name one terminal aesthetic
+## Terminal directions
 
-As with web taste directions, blending terminal aesthetics by accident
-produces mud. Name ONE in the `DESIGN.md` Overview and execute it
-consistently across every screen, prompt, help line, and empty state:
+Use these as examples. A hybrid can work when keys, labels and selection
+remain consistent across screens.
 
 - **Minimal utility** — quiet monochrome plus one accent; density and
   alignment do the hierarchy work. Typical failure: reading as unstyled
@@ -15716,9 +15717,9 @@ consistently across every screen, prompt, help line, and empty state:
 
 ## Box-drawing and color strategy
 
-- Pick one box-drawing family — light, heavy, double, or rounded — and
-  never mix families on one surface. Mixed corner styles are the
-  template gravity of the terminal.
+- A consistent box-drawing family makes joins easier to read. Mixed weights
+  can distinguish an active pane. Inspect corners in the fallback font and
+  confirm focus remains clear without color.
 - Decide the color floor. Truecolor is not guaranteed: define the
   palette as roles (background layers, text ladder, accent, semantic
   states), give every role a 256-color fallback, and degrade
@@ -15744,19 +15745,16 @@ A terminal is a grid of cells, and text is not one cell per character.
 
 ## Keyboard states are the interaction states
 
-There is no pointer. Focus, selection, and activation must each be
-visible at a glance — a focus treatment that is only the hardware cursor
-fails on sight. Cover focused, selected, active, disabled, loading,
-empty, and error treatments for every interactive widget, and keep the
-available keys discoverable on screen — a help line or footer — not
-memorized folklore.
+Test without a pointer. Make focus, selection and activation distinguishable
+and expose available keys. When mouse input is supported, test click, drag
+and wheel behaviour separately, including return to keyboard control.
 
 ## Verify at named sizes — the pasted render is the screenshot
 
 Terminal work has a screenshot-equivalent: rendered output captured at
-an explicit size. Verification renders at 80x24 and 120x40 minimum —
-plus the sizes the product actually targets — and pastes the captured
-output as evidence. A claim without a pasted render at a named size is a
+an explicit size. Use the supported sizes, including a short terminal and a
+wide one where applicable. Start with 80x24 and 120x40 when unspecified.
+Keep the pasted render and dimensions. Without them the result remains a
 prepared claim, not an observed one.
 
 ## Short-terminal squeeze — a named defect class
@@ -15765,28 +15763,23 @@ When height shrinks, something must yield, and unowned yielding is the
 defect: docked chrome crushing the content area, prompts pushed out of
 view, scroll regions collapsing to zero. Decide in `DESIGN.md` which
 region owns flexibility, what collapses first, and the minimum height
-below which the surface degrades gracefully instead of breaking. The
-80x24 render is the check that this decision was actually made.
+below which the surface degrades gracefully instead of breaking. Verify the transition just above and below that boundary.
 
-## Anti-slop checklist — TUI rejects
+## Anti-slop checklist — TUI review
 
-These extend the anti-slop checklist in `taste-foundations.md`; reject
-on sight:
+These extend the anti-slop checklist in `taste-foundations.md`. Locate
+the user-visible failure before prescribing a change.
 
-- Unstyled default widget: a framework list, table, or panel shipped
-  with its out-of-the-box styling.
-- Border noise: boxes as the only structural device, panels boxed by
-  reflex, mixed box-drawing families on one surface.
-- Colorless hierarchy: everything at default foreground, or one accent
-  doing every job with no muted ladder beneath it.
+- Unstyled default widget: a selected row loses its marker on blur.
+- Border noise: adjacent boxes make ownership of content ambiguous.
+- Colorless hierarchy: status and selection become indistinguishable.
 - Truecolor gamble: a palette that quantizes to mud on a 256-color
   terminal because no fallback was ever chosen.
 - Cursor-only focus: interactive widgets whose focus state is invisible
   without hunting for the hardware cursor.
 - Keybinding folklore: interactions that exist but appear nowhere on
   screen.
-- One-size render: verified only in the author's terminal, with no
-  80x24 or 120x40 evidence.
+- One-size render: missing evidence at a required terminal size.
 - Squeeze blindness: a short terminal crushing chrome into content
   because no region was chosen to yield.
 
@@ -15809,13 +15802,8 @@ from those sources is reproduced either; the wording here is OMH's own.
 def _screenshot_loop_reference() -> str:
     return f"""# Screenshot Iteration Loop
 
-**Code that was only read is UI that was never seen.** Structural
-reasoning predicts what the pixels should be; only a rendered capture
-shows what they are. After implementation lands on a web surface, the
-work is not done until the loop below has run to an empty difference
-list — a first pass that "looks done" from the code usually is not, and
-two or three rounds are the normal cost of clearing
-{DESIGN_NAMED_BAR}.
+Judge {DESIGN_NAMED_BAR} on fresh captures. Set an iteration budget.
+Keep the best valid revision and record any unresolved finding.
 
 ## Live environment first
 
@@ -15828,36 +15816,31 @@ diff, is the surface under review.
 
 ## During implementation
 
-The loop below judges a finished surface. Before it, every change that
-affects what renders gets its own look: after the change, capture the
-affected page, state, or (for a 3D or canvas scene) the default camera and
-each declared preset, and read the capture before making the next change. A
-batch of unseen edits compounds: a shifted layout, a wrong colour, or a
-broken frame hides behind the next edit, and the final loop then has to
-unwind several defects at once. A change that was not looked at is not done.
-This does not replace the loop: the 1440/768/375 pass still runs once the
-work lands.
+Inspect each visible change as a coherent unit. A batch of unseen edits compounds
+risk, so capture the affected state before moving to a different problem.
+For a 3D scene inspect the default camera and each declared preset. This
+does not replace the loop at target widths such as 1440/768/375.
 
 ## The loop
 
 1. Implement against `DESIGN.md` (the contract from
    `design-system-contract.md` — it exists before any component code).
-2. Capture the affected pages and states at 1440px, 768px, and 375px
-   wide — desktop, tablet, and mobile. These are the web minimum, the
-   counterpart of the TUI's 80x24 and 120x40; add the widths the
-   product actually targets. Capture each in every theme the contract
+2. Capture the affected pages and states at the required widths and both
+   sides of risky breakpoints. If unspecified, start with 1440px, 768px, and 375px
+   for desktop, tablet and mobile, like the TUI's 80x24 and 120x40.
+   Capture each in every theme the contract
    defines, and once with `prefers-reduced-motion: reduce` for any surface
    that animates. Take the 375 capture with touch and mobile-user-agent
-   emulation on when the session can set them; a width-only capture is
-   named as such. A surface people use on a phone also goes through
+   emulation when the session supports both. Use the same settings at
+   other phone widths. A width-only capture is named as such. A surface people use on a phone also goes through
    `references/mobile-density-gate.md`.
 3. Compare each capture against the comparison target, side by side.
-4. List every difference — spacing, weight, color, alignment,
-   truncation, state treatment — however small. A difference you did
-   not write down is a difference you never judged.
-5. Fix, recapture at the same widths, re-compare.
-6. Exit only when the difference list is empty. An exhausted iteration
-   budget is a reportable blocker, not a quiet exit.
+4. Separate defects from approved differences and preferences. Record the
+   reason for each accepted difference. Preserve exact targets for a match.
+5. Fix the smallest cause, recapture under identical conditions and check a
+   neighboring state. Revert a regression to the stronger valid version.
+6. Stop once required checks pass and no unresolved defects remain. If the
+   budget runs out, report the outstanding defects and missing evidence.
 
 ## Comparison target
 
@@ -15893,9 +15876,8 @@ enumeration of what to capture — every route, viewport, scroll
 position, modal/tab state, and CJK-heavy region — is owned by
 `visual-qa`'s viewport_state_capture_matrix/v1; when the surface has
 more than the pages just touched, capture from that matrix instead of
-re-deriving a private list, and read 1440/768/375 as this loop's
-minimum widths inside the matrix's viewport axis. An empty difference
-list ends the loop; it is not PASS. PASS, REVISE, or BLOCK stays with
+re-deriving a private list. A completed loop closes the builder's review
+only. On its own it is not PASS. PASS, REVISE, or BLOCK stays with
 `visual-qa`, judged on observed captures whose source lineage matches
 the target.
 
@@ -16030,72 +16012,52 @@ and PASS verdicts belong to the visual-QA owner and stay observed-only.
 def _design_critique_rubric_reference() -> str:
     return f"""# Design Critique Rubric
 
-The critique lane's question is never "is it correct?" — it is "does this
-clear {DESIGN_NAMED_BAR}?". **Technically clean but flat fails.** Judge each
-axis explicitly; a PASS with no named evidence per axis is not a review.
+Judge {DESIGN_NAMED_BAR} against the brief. Preserve a deliberate flat
+style when the hierarchy reads. Inspect each
+applicable axis explicitly. Name the reason for exclusions before scoring.
+A print poster has no hover state. Changing a brand mark to win points for
+novelty breaks a fidelity brief. A PASS needs evidence for each relevant axis.
 
 ## Axes
 
 - **Hierarchy** — one glance names what leads, what supports, what recedes.
   FAIL: adjacent elements competing at equal weight; headings that do not
   organize scanning.
-- **Type discipline** — a modular scale is in use; display and body behave
-  differently on purpose. FAIL: arbitrary sizes, one step doing three jobs,
-  broken CJK line-height.
-- **Spacing rhythm** — values come from the scale; sibling gaps agree;
-  sections breathe in proportion to their weight. FAIL: off-scale values,
-  touching sections, arrhythmic padding, a logo or identity mark with less
-  than one of its own text rows of clear space from the frame or window edge
-  (an intentional crop is exempt).
-- **Color system** — layered backgrounds, text hierarchy through color, a
-  deliberate accent budget, semantic states. FAIL: one flood color plus
-  gray; decorative gradients with no role; contrast under the floor.
-  For a composed frame (promo, poster, slide, end card), judge harmony from
-  a written hue-family list, not by eye: every family on screen with its hex
-  values and where it appears (background, chrome, subject, logo, captions,
-  accents). The captured product or brand palette is given and never
-  repainted; the surrounding composition adds at most one accent family
-  beyond it. Neutrals, semantic-state colors and data-series palettes are
-  listed but not counted. Text contrast is at least 4.5:1, or 3:1 for large
-  type, on the background it actually sits on. Run the list before render;
-  after render it only confirms.
-- **State coverage** — primitives show hover, focus-visible, active,
-  disabled, loading, error, and empty. FAIL: any interactive element with
-  only a default state.
-- **Signature** — at least one deliberate element a template would not
-  have. FAIL: nothing distinguishes this surface from its framework's
-  example app.
-- **Motion restraint** — animation communicates state or causality within
-  duration tokens and respects reduced motion. FAIL: decorative motion,
-  scroll hijacking, ignored `prefers-reduced-motion`.
+- **Type discipline** — check that readers can separate headings from
+  evidence and captions. FAIL: ambiguous levels or broken CJK line-height.
+- **Spacing rhythm** — inspect the gaps between and within groups. FAIL:
+  a caption attaches to the wrong figure or an approved logo loses its
+  required clear space.
+- **Color system** — value, contrast and semantic roles guide attention.
+  FAIL: indistinguishable states, competing accents or insufficient contrast.
+  For a composed frame, map authored colors to roles. Sample text against
+  its actual background at the worst crop or frame. Check at least 4.5:1,
+  or 3:1 for large type where applicable. Preserve supplied brand colors.
+  Use labels or shape alongside color for semantic states and data series.
+- **State coverage** — test each reachable state. FAIL when focus,
+  availability, progress or recovery cannot be determined.
+- **Signature** — for an identity brief, test recognition at its smallest
+  intended size. Preserve conventions in a fidelity or repair task. FAIL: the approved mark
+  loses its defining feature or becomes unreadable.
+- **Motion restraint** — movement may serve expression, orientation or
+  feedback. FAIL when it obscures the task, traps scrolling or ignores
+  `prefers-reduced-motion`.
 - **CJK and localization fit** — when the audience needs it: fallback
   stacks, line-height, and truncation behave in the heavy script. FAIL:
   Latin-tuned metrics breaking CJK text.
-- **Default-prior fit** — the surface does not silently inherit the model's
-  own house aesthetic (cream ground, serif display, terracotta accent) where
-  the brief is operational or data-dense. FAIL: an editorial prior applied to
-  a dashboard, fintech, or developer-tool surface with no stated reason.
-- **Chosen, not inherited** — framework blue, glass surfaces, gradient
-  accents, the default UI typeface, per-surface shadows, uniform column
-  grids, and decorative meta text (window title bars, dimension labels,
-  invented paths) each carry a stated reason or are replaced. FAIL: a default present
-  with no rationale, checked against the review prompts in
-  `omh-frontend/references/taste-foundations.md`.
-- **Material credibility** — for a composed frame that shows a physical
-  product (a device, a package, hardware), the object reads as a lit model
-  with real materials and a measured tonal range. FAIL: an object built from
-  stacked flat layers, a surface whose measured bulk sits near white around a
-  radial hotspot, or a brand title set in a generic face where the brand's own
-  live typeface was available.
-- **Short-clip discipline** — for a promo or social clip of 15 s or less:
-  one hero scene held throughout, the official logo unboxed at 25% or more of
-  the frame height in the opening, one key number smaller than the logo, and
-  smooth dithered gradients with local light on the subject. FAIL: scene
-  cuts or an end-card lockup, meta text (explanatory labels, subheads, IDs,
-  URLs, footnotes), a second number or a giant extruded one, a small or boxed
-  logo, slop UI (glass cards, pill or "LIVE" badges, stat boxes, invented
-  terminal or dashboard UI), visible banding, or no still sheet reviewed before
-  render.
+- **Fit to the brief** — use the review prompts in
+  `omh-frontend/references/taste-foundations.md`. Cite a visible failure
+  such as a grid that obscures priority. A familiar pattern can be right.
+- **Material credibility** — for photographic product work, inspect
+  contact, reflections, surface texture and protected marks. Judge a
+  stylized illustration by its intended shapes and edge treatment.
+- **Short-clip discipline** — choose by message. A single-stat brand promo
+  can hold one hero scene with its approved mark and verified figure. A demo
+  needs the action and result. A montage can cut and an event spot can carry
+  multiple dates. The brief and required copy take precedence. FAIL: missing
+  qualifications, illegible captions, invented UI, visible banding or an
+  unreadable transition. Inspect the still sheet before render and play the
+  final encode at normal speed.
 
 ## Scoring the axes
 
@@ -16110,12 +16072,10 @@ REVISE and another edit-and-recapture round is owed, not a softer adjective.
 
 - Review content accuracy and hierarchy before visual polish; a beautiful
   wrong page fails first on content.
-- Name the taste direction the work claims — the primary direction
-  (operational, minimalist/editorial, premium/soft, or bold/expressive)
-  declared per the frontend skill's
-  `omh-frontend/references/taste-foundations.md` — then judge inside it: an
-  operational tool is not failed for lacking gloss, and a premium surface
-  is failed for it.
+- Name the intended direction and judge inside it. Examples include
+  operational, minimalist/editorial, premium/soft and bold/expressive.
+  A quiet premium product might rely on precise type and material texture.
+  Separate taste preferences from defects that violate the brief.
 - Every FAIL names the axis, the evidence, and the smallest change that
   would flip it.
 - A PASS requires fresh rendered evidence from the visual-QA owner across
@@ -16242,15 +16202,17 @@ continuity of the motion itself as observed evidence, not the stillness.
   enters the frame matches the declared origin. An entry from a location other
   than the declared origin is a continuity defect even if the motion after it
   looks smooth.
-- **No teleport** — per-frame displacement stays within the cap derived from
-  the declared speed. If the declared speed implies at most N pixels (or
-  units) per frame, any observed jump larger than that is a teleport: an
-  object skipping intermediate positions between consecutive frames.
-- **Force direction equals motion direction** — when a force is applied
-  (knockback, push, impulse), the direction of the observed displacement
-  equals the sign and direction of the applied force. Motion in the opposite
-  direction of the declared force, or motion with no declared force, is a
-  defect.
+- **No teleport** — follow one landmark in scene coordinates. Undo the camera
+  transform, use actual presentation timestamps and compare distance with
+  the declared speed cap times elapsed time plus tracking tolerance. Split at
+  cuts and intentional resets. Flag dropped or repeated frames separately.
+- **Impulse and braking** — for constant mass, compare the change in velocity
+  with the net impulse. Measure velocity on each side of the event from
+  position differences divided by elapsed time. A leftward impulse can slow
+  a rightward object from +8 to +3 units/s. Acceleration to +12 under the
+  same net impulse is a defect. Coasting at +8 with zero net force is valid.
+  If timing, scale, camera motion or other forces cannot be resolved, mark
+  the physics check `not_observed`. Judge authored easing by its declared curve.
 - **Monotonic resource bars** — HP and resource bars fall (or rise) only as
   declared effects allow. An unexplained jump upward or downward between
   frames — a bar that drops in one frame by more than any declared effect
@@ -16266,6 +16228,21 @@ continuity of the motion itself as observed evidence, not the stillness.
 - **Record evidence** — for every finding, record the frame indices or
   timestamps at which the defect is observed. A continuity claim that cannot
   be located in time cannot be re-checked.
+
+## Play the transition
+
+Inspect the lead-in, contact, settling pose and both sides of every suspect
+cut at delivery size. Track identity, occlusion, gaze and screen direction.
+Watch the final encode at normal speed for stutter, missed beats, caption
+holds and audio sync when present. Recheck the same timestamps after repair.
+Stills alone cannot establish playback or listening quality.
+
+For interactive motion, interrupt the transition mid-flight, reverse it and
+repeat with `prefers-reduced-motion: reduce`. Check focus, hit targets and
+the resulting state. Replace nonessential travel and parallax with a direct
+state change while keeping the outcome understandable. An encoded video
+needs a separately authored alternative when requested. A player preference
+alone cannot change baked-in motion.
 
 ## Boundary
 

@@ -1,0 +1,135 @@
+# Volltext auf Deutsch
+
+> Oh My Hermes (OMH) ist ein unabhängiges Open-Source-Plugin für Hermes Agent von Nous Research. Beschreibe dein Ziel im Chat. OMH hilft Hermes, passende Skills auszuwählen, die Arbeit aufzuteilen und Ergebnisse zu prüfen. Mit der Desktop-App omher kannst du unter macOS, Windows und Linux mit deinen Hermes-Bots arbeiten.
+
+Hier findest du die häufigsten Fragen zu Oh My Hermes auf Deutsch. Weiterführende Anleitungen sind auf Englisch verfügbar.
+
+---
+
+# Oh My Hermes FAQ | Installation, Updates und Hilfe
+
+URL: https://omher.app/de/faq/
+
+# Häufige Fragen zu Oh My Hermes
+
+Hier erfährst du, wie du OMH einrichtest, in der Desktop-App omher weiterarbeitest und Probleme löst.
+
+<https://omher.app/de/faq/#what-is-omh>
+## Was bringt mir Oh My Hermes in Hermes Agent?
+
+Oh My Hermes (OMH) ist ein Open-Source-Plugin für Hermes Agent und bringt eine Sammlung von Skills mit. Du beschreibst dein Ziel im Chat. OMH hilft Hermes, passende Skills auszuwählen (auf Englisch), die Arbeit in Schritte zu gliedern und zu zeigen, welche Ergebnisse belegt sind. Für den Einstieg reicht Hermes allein.
+
+<https://omher.app/de/faq/#everyday-use>
+## Wofür kann ich Oh My Hermes nutzen?
+
+Lass dir die Beschlüsse aus einem Besprechungsprotokoll zusammenstellen, vergleiche Quellen für einen Bericht oder plane einen Produktstart. Sag Hermes, welches Ergebnis du brauchst und für wen es bestimmt ist. Die Beispiele (auf Englisch) zeigen, wie im Gespräch ein Entwurf, ein Vergleich oder eine Checkliste entsteht.
+
+<https://omher.app/de/faq/#official>
+## Ist OMH ein offizielles Produkt von Hermes Agent?
+
+Nein. Nous Research entwickelt Hermes Agent. Oh My Hermes ist ein unabhängiges Projekt und nutzt das Plugin-System von Hermes. Deine bisherige Hermes-Installation bleibt erhalten und OMH ändert den Quellcode von Hermes nicht. Im Hermes Marketplace erfährst du, welche Werkzeuge das Plugin mitbringt und was sie auf deinem Rechner speichern.
+
+<https://omher.app/de/faq/#what-is-omher>
+## Brauche ich die Desktop-App omher, um OMH zu nutzen?
+
+Nein. Du kannst OMH direkt in deinem bisherigen Hermes-Chat nutzen. Die optionale Desktop-App omher (auf Englisch) zeigt jedes Hermes-Profil als Bot mit einer eigenen Hauptunterhaltung und separaten Gesprächsverläufen für einzelne Aufgaben. Außerdem kannst du die Aktivitäten in Slack, Discord, Telegram und geplanten Sitzungen einsehen.
+
+<https://omher.app/de/faq/#other-projects>
+## Welches Repository namens oh-my-hermes ist das richtige?
+
+Diese FAQ bezieht sich auf rlaope/oh-my-hermes, das Projekt hinter omher.app, dem Befehl omh und der Desktop-App omher. Es gibt mehrere unabhängige Projekte mit diesem Namen. Prüfe vor der Installation, wem das Repository gehört, und vergleiche die Downloadlinks der Anleitung mit den veröffentlichten Versionen dieses Projekts.
+
+<https://omher.app/de/faq/#no-code>
+## Muss ich programmieren können?
+
+Nein. Nach der Einrichtung kannst du deine Aufgabe in eigenen Worten beschreiben. Füge zum Beispiel einen ersten Entwurf ein und bitte Hermes, den Text für neue Kunden verständlicher zu formulieren. Lies die Änderungsvorschläge, bevor du das Ergebnis weitergibst. Mehr dazu in der Einstiegsanleitung (auf Englisch).
+
+<https://omher.app/de/faq/#first-task>
+## Welche Aufgabe kann ich Hermes zum Einstieg geben?
+
+Probiere eine kleine Aufgabe aus, deren Ergebnis du im Chat prüfen kannst. Füge ein paar Notizen ein und schreibe zum Beispiel „Erstelle daraus eine Checkliste für den Produktstart. Markiere offene Entscheidungen und frag mich, bevor du etwas verschickst.“ Prüfe die Liste und die offenen Fragen, bevor du weitere Schritte anstößt. Die Einstiegsanleitung (auf Englisch) hilft dir bei der Einrichtung.
+
+<https://omher.app/de/faq/#install>
+## Wie installiere ich OMH und omher?
+
+Für OMH führst du unter macOS oder Linux curl -fsSL https://omher.app/install | sh aus, unter Windows in PowerShell irm https://omher.app/install.ps1 | iex. Starte danach omh setup. Um Hermes Agent, OMH und die Desktop-App zusammen zu installieren, verwende unter macOS oder Linux curl -fsSL https://omher.app/omher | sh und unter Windows irm https://omher.app/omher.ps1 | iex. Die nächsten Schritte findest du in der Einstiegsanleitung (auf Englisch).
+
+<https://omher.app/de/faq/#existing-hermes>
+## Kann ich meine bisherige Hermes-Installation behalten?
+
+Ja. Wenn du Hermes Agent bereits nutzt, kannst du OMH zu deiner bestehenden Installation hinzufügen. Wähle das Installationsprogramm für OMH, führe omh setup für dein gewohntes Profil aus und öffne Hermes erneut. Du kannst dort auch ohne Desktop-App weiterchatten. Weitere Hinweise findest du in der Plugin-Anleitung (auf Englisch).
+
+<https://omher.app/de/faq/#platforms>
+## Auf welchen Betriebssystemen laufen OMH und omher?
+
+OMH läuft auf macOS, Linux und direkt unter Windows. Führe das Installationsprogramm unter Windows mit Windows PowerShell 5.1 oder neuer aus. Die Desktop-App omher (auf Englisch) gibt es für macOS ab Version 11, Windows 10 und 11 auf x64 sowie Linux auf x86_64. Das AppImage für Linux benötigt WebKitGTK 4.1 und FUSE 2.
+
+<https://omher.app/de/faq/#setup-check>
+## Warum sehe ich das Plugin nach der Installation nicht?
+
+Prüfe, ob du OMH für dasselbe Hermes-Profil eingerichtet hast, das du im Chat nutzt. Führe dort omh doctor aus und folge den Hinweisen. Fehlt die Registrierung, führe omh setup aus und lade Hermes neu. Ein aktives Plugin allein belegt noch nicht, dass eine bestimmte Funktion ausgeführt wurde. Mehr dazu unter Plugin prüfen (auf Englisch).
+
+<https://omher.app/de/faq/#update-stale>
+## Warum ändert sich nach dem Update nichts?
+
+Eine offene Terminalsitzung oder ein gemeinsam genutztes Hermes-Gateway kann noch den alten Plugin-Code im Speicher haben. Prüfe die veröffentlichten Versionen für deinen Installationskanal und führe omh update aus. Schließe laufende Aufgaben ab, bevor du die Terminaloberfläche neu startest. Prüfe gesondert, ob das Gateway einen Neustart braucht. Er kann andere Bots unterbrechen.
+
+<https://omher.app/de/faq/#models>
+## Wie wählt OMH für eine Aufgabe ein Modell aus?
+
+OMH verwendet die Modelle, die du bei der Einrichtung bestätigst. Für jede Aufgabenart gibt es eine Rangfolge der Modelle und eine Einstellung für den Denkaufwand. So kann Hermes für eine kurze Recherche ein anderes Modell nutzen als für eine aufwendige Prüfung. Hermes verwaltet den Zugang zu den Anbietern. Mehr zur Modellauswahl (auf Englisch).
+
+<https://omher.app/de/faq/#local-models>
+## Kann ich ein Modell auf meinem eigenen Rechner nutzen?
+
+Ja. Über Programme wie Ollama oder LM Studio kannst du Hermes mit einem lokalen Modell verbinden. Teste die Verbindung zunächst mit einer kurzen Anfrage. Wenn alle Daten auf deinem Rechner bleiben sollen, prüfe auch, welche externen Werkzeuge du aktivierst. Mehr dazu in der Anleitung für lokale Modelle.
+
+<https://omher.app/de/faq/#license>
+## Ist OMH kostenlos und wer rechnet die Modellnutzung ab?
+
+OMH und die Desktop-App omher kannst du unter der MIT-Lizenz kostenlos nutzen. Für das Maskottchen Kami und die Projektlogos gelten gesonderte Nutzungsbedingungen. Wenn du über Hermes einen Modellanbieter einbindest, kann dieser Anfragen berechnen. Die Kosten entnimmst du seiner Preisliste und deiner Nutzungsübersicht.
+
+<https://omher.app/de/faq/#model-usage>
+## Warum erscheint ein Modell in der Nutzungsübersicht, das ich nicht ausgewählt habe?
+
+Hermes kann weitere Modelle einsetzen, um den Kontext zu kürzen oder im Hintergrund Ergebnisse zu prüfen. OMH v5.0.7 kann sie neben dem Hauptmodell aufführen. Aus dem Namen allein geht nicht hervor, wie viele Tokens der Anbieter abgerechnet hat. Vergleiche die Sitzungssummen mit seinen Angaben. Die Dokumentation zur Entwicklungsversion erklärt, wie neuere Übersichten die Aufgaben der Modelle unterscheiden.
+
+<https://omher.app/de/faq/#choose-skills>
+## Muss ich für jede Aufgabe einen Skill auswählen?
+
+Nein. Beschreibe das gewünschte Ergebnis und Hermes kann mithilfe von OMH einen passenden Skill finden. Ein Skill enthält Anweisungen für eine bestimmte Art von Aufgabe. Wenn du schon weißt, welchen Skill du verwenden möchtest, nenne ihn in deiner Anfrage. So funktioniert die Auswahl von Skills (auf Englisch).
+
+<https://omher.app/de/faq/#resume-work>
+## Wie setze ich eine Aufgabe aus dem Terminal in der Desktop-App fort?
+
+Öffne dasselbe Hermes-Profil in omher und schreibe „Mach da weiter, wo ich im Terminal aufgehört habe.“ Hermes kann aktuelle lokale Pläne und Zwischenstände abrufen. Gemeinsame Kanäle und geplante Aufgaben bleiben getrennt. OMH v5.0.7 findet unter Umständen nicht alle als lokal erfassten Sitzungen. Prüfe an beiden Stellen Profil und Version und lies die Hinweise zum Fortsetzen von Aufgaben.
+
+<https://omher.app/de/faq/#check-results>
+## Woran erkenne ich, dass meine Aufgabe erledigt ist?
+
+Bitte Hermes, dir das Ergebnis zu zeigen und seine Prüfungen zu erläutern. Öffne bei einem Bericht das Dokument und prüfe die Quellen. Frage bei Codeänderungen, welche Tests gelaufen sind und welche bestanden wurden. Ein Plan kann noch ausstehende Arbeit enthalten. So kannst du den Aufgabenfortschritt verfolgen (auf Englisch).
+
+<https://omher.app/de/faq/#restart-check>
+## Soll ich eine Aufgabe nach einem Neustart des Gateways erneut starten?
+
+Prüfe zuerst, ob das Ergebnis schon da ist. Wenn Hermes etwa eine Nachricht verschicken sollte, vergleiche den Gesprächsverlauf beim Empfänger mit dem Aufgabenverlauf. Eine wiederhergestellte Sitzung allein belegt die Zustellung nicht. Wenn du unsicher bist, bitte Hermes, die Zustellung zu prüfen, ohne erneut zu senden. Mehr zur Wiederherstellung nach einem Gateway-Neustart (auf Englisch).
+
+<https://omher.app/de/faq/#omher-privacy>
+## Was passiert mit meinen Chats und API-Schlüsseln, wenn ich omher nutze?
+
+Die Desktop-App omher verbindet sich über eine lokale Schnittstelle mit deinem lokalen Hermes-Gateway. Für entfernte Bots nutzt sie deine SSH-Verbindung. Hermes verwaltet die Zugangsdaten der Anbieter und sendet Modellanfragen gemäß deinen Einstellungen. Die App kann Profilnamen und Bilder ändern. Updates und Integrationen nutzen eigene Netzwerkverbindungen. Lies die Hinweise zu Zugriff und Datenschutz (auf Englisch), bevor du vertrauliche Inhalte teilst.
+
+<https://omher.app/de/faq/#diagnostics>
+## Was kann OMH selbst prüfen?
+
+Mit omh doctor prüfst du die Installation und den Zustand des Plugins. Auch wenn alles in Ordnung ist, musst du den Abschluss einzelner Aufgaben gesondert prüfen. In der Entwicklungsversion können Betreiber zusätzlich einen isolierten Selbsttest mit Beispieldaten ausführen und auf Wunsch lokale Hinweise auf Probleme auswerten. OMH v5.0.7 enthält diesen zusätzlichen Test noch nicht.
+
+<https://omher.app/de/faq/#safe-report>
+## Was sollte ich aus einem Diagnosebericht entfernen?
+
+Teile nur die relevanten Zeilen aus der Ausgabe von omh doctor. Entferne API-Schlüssel, Tokens, persönliche Dateipfade, private Nachrichten und alles, was mit dem Problem nichts zu tun hat. Ersetze etwa im Pfad zur Konfigurationsdatei deinen Benutzernamen durch einen Platzhalter wie in /Users/[name]/.hermes/config.yaml. Nenne Betriebssystem, Python-Version und die Schritte, mit denen sich der Fehler reproduzieren lässt. Die Checkliste für Fehlermeldungen hilft dabei.
+
+<https://omher.app/de/faq/#help>
+## Wo kann ich Fragen stellen oder Fehler melden?
+
+Im Discord der Community kannst du Fragen zur Nutzung stellen und erste Ideen besprechen. Für reproduzierbare Fehler, Funktionsvorschläge oder Fehler in der Dokumentation wähle das passende GitHub-Formular. Entferne vertrauliche Daten und persönliche Dateipfade, bevor du Diagnoseinformationen teilst. Bei Sicherheitslücken nutze bitte die Anleitung zur vertraulichen Meldung.

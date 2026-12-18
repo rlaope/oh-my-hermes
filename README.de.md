@@ -14,18 +14,20 @@
 
 **Das All-in-one-Paket für Hermes Agent. Einmal installieren, dann einfach `dag-ulw` eingeben.**
 
-[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=58a6ff&labelColor=black&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
-[![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=3fb950&labelColor=black&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
-[![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=bc8cff&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors)
-[![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=e3b341&labelColor=black&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers)
-[![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=white&labelColor=black&style=flat-square)](LICENSE)
-[![Docs](https://img.shields.io/badge/docs-omher.app-58a6ff?labelColor=black&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/)
+[![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
+[![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
+[![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=B9A3E9&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors)
+[![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=EAAF55&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers)
+[![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=DDD7E9&labelColor=08070D&style=flat-square)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-omher.app-CE8FD2?labelColor=08070D&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/)
 
 [English](README.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | [Русский](README.ru.md) | [한국어](README.ko.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Português (Brasil)](README.pt-BR.md) | [Italiano](README.it.md)
 
 **oh-my-hermes** ist eine Betriebsschicht für [Hermes Agent](https://github.com/NousResearch/hermes-agent).<br>
 Du sprichst weiter mit Hermes. OMH wählt den Skill und ein Modell für jede Lane und arbeitet parallel.<br>
 Es patcht oder ersetzt Hermes nie und meldet geplante Arbeit nie als erledigt.
+
+[Häufige Fragen](https://omher.app/de/faq/)
 
 </div>
 
@@ -99,7 +101,7 @@ Dein Ziel wird zu einem Graphen kleiner Knoten, die parallel laufen, jeder auf s
 Ein eigener Knoten prüft das Ziel, bevor du den Bericht bekommst.
 
 <p align="center">
-  <img src="assets/omh-dag-ulw-tui.gif" alt="Die OMH-TUI führt /dag-ulw aus: Der Prompt wird getippt, der Box-Graph mit sieben Lanes wird definiert, die Lanes laufen Schicht für Schicht auf Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 und Kimi K3.1 Pro, und jede Lane endet als akzeptiert" width="900">
+  <img src="assets/omh-dag-ulw-tui.gif" alt="Die OMH-TUI führt /dag-ulw aus: Der Prompt wird getippt, der Box-Graph mit sieben Lanes wird definiert, die Lanes laufen Schicht für Schicht auf Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 und Kimi K3.1 Pro, und jede Lane endet als akzeptiert" width="1000">
 </p>
 
 > **Aufgebaut auf**

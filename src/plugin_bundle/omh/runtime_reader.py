@@ -112,6 +112,7 @@ from .todo_store import (
     strip_control_characters,
     todo_items_digest,
     todo_path,
+    todo_session_lineage,
 )
 from .iso_datetime import strict_fromisoformat
 
@@ -1127,7 +1128,7 @@ def _ordered_activity_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return running + blocked + done
 
 
-def _hud_kanban_lanes(hermes: Path, session_ref: str) -> dict[str, Any]:
+def _hud_kanban_lanes(hermes: Path, session_ref: str, *, omh_home: Path | None = None) -> dict[str, Any]:
     """Board lanes for the HUD, scoped like the native delegate rows.
 
     The existence check comes first so an install with no board never opens
@@ -1135,9 +1136,9 @@ def _hud_kanban_lanes(hermes: Path, session_ref: str) -> dict[str, Any]:
     """
     db = kanban_db_path(hermes)
     if db is None or not db.is_file():
-        return read_kanban_lanes(hermes, session_ids=set(), limit=ACTIVITY_ROW_LIMIT)
+        return read_kanban_lanes(hermes, session_ids=set(), limit=ACTIVITY_ROW_LIMIT, omh_home=omh_home)
     owners = conversation_session_ids(hermes, session_ref) if session_ref else set()
-    return read_kanban_lanes(hermes, session_ids=owners, limit=ACTIVITY_ROW_LIMIT)
+    return read_kanban_lanes(hermes, session_ids=owners, limit=ACTIVITY_ROW_LIMIT, omh_home=omh_home)
 
 
 def read_omh_hud(
@@ -1329,7 +1330,7 @@ def read_omh_hud(
     # runtime store nor state.db's delegate rows describe. Read-only, and
     # owned by the same conversation identities the native reader owns
     # delegate_task children with; see kanban_board_reader.
-    kanban = _hud_kanban_lanes(hermes, reference if scoped else "")
+    kanban = _hud_kanban_lanes(hermes, reference if scoped else "", omh_home=home)
     payload["kanban"] = {
         "board": kanban["board"],
         "dispatcher_presence": kanban["dispatcher_presence"],
@@ -2820,7 +2821,7 @@ def _todo_summary(
         session_ref or tui_session_ref,
         mru_allowed=not (tui_identity_expected and not session_ref and not tui_session_ref),
     )
-    record, own_record = _own_todo_record(home, session_id)
+    record, own_record = _own_todo_record(home, session_id, hermes=hermes)
     if not own_record:
         # No per-session record: the home-wide file answers, gated below by
         # the identity or write-time rule so another session's plan stays out.
@@ -3077,12 +3078,23 @@ def _live_deferred_reason(record: dict[str, Any], items: list[dict[str, Any]]) -
     return reason
 
 
-def _own_todo_record(home: Path, session_id: str) -> tuple[dict[str, Any], bool]:
-    """The per-session record for ``session_id``, and whether it is one."""
+def _own_todo_record(
+    home: Path, session_id: str, *, hermes: Path | None = None
+) -> tuple[dict[str, Any], bool]:
+    """The per-session record for ``session_id`` (or its closest compaction ancestor), and whether it is one."""
     if not session_id:
         return {}, False
-    record = _read_hud_json(todo_path(home, session_id), root=home)
-    return record, record.get("schema_version") == TODO_SCHEMA_VERSION
+    primary = todo_path(home, session_id)
+    record = _read_hud_json(primary, root=home)
+    if record.get("schema_version") == TODO_SCHEMA_VERSION:
+        return record, True
+    if hermes is None or not primary.parent.is_dir():
+        return record, False
+    for ancestor in todo_session_lineage(session_id, hermes_home=hermes)[1:]:
+        candidate = _read_hud_json(todo_path(home, ancestor), root=home)
+        if candidate.get("schema_version") == TODO_SCHEMA_VERSION:
+            return candidate, True
+    return record, False
 
 
 def _reading_session(

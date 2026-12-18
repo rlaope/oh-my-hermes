@@ -27,9 +27,12 @@ def unsafe_removal_reason(path: Path, *, hermes_home: Path | None = None) -> str
 
 
 def linked_removal_reason(path: Path, boundary: Path) -> str | None:
-    """Do not follow a directory link inside the installation boundary."""
-    current = path.expanduser().absolute()
-    boundary = boundary.expanduser().absolute()
+    """Do not follow a directory link or parent traversal inside the installation boundary."""
+    expanded_path = path.expanduser()
+    if ".." in expanded_path.parts:
+        return "removal target contains parent directory traversal"
+    current = Path(os.path.abspath(expanded_path))
+    boundary = Path(os.path.abspath(boundary.expanduser()))
     if not current.is_relative_to(boundary):
         return "removal target is outside its managed directory"
     while True:

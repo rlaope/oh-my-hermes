@@ -108,7 +108,7 @@ class TrackCBridgeOpsTests(unittest.TestCase):
         compress_kw = calls[4][1]
         self.assertEqual(compress_kw["operation"], "compress")
         self.assertEqual(compress_kw["payload"], {})
-        self.assertNotIn("mcp.reload", bridge.ops)
+        self.assertNotIn("mcp.servers.set_api_key", bridge.ops)
 
     def test_btw_complete_stream_event_emits_btw_answer(self) -> None:
         bridge = ob.Bridge(token="test")

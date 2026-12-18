@@ -41,6 +41,8 @@ OPTIONAL_HOOKS = (
     "kanban_task_claimed",
     "kanban_task_completed",
     "on_human_input_request",
+    "on_session_finalize",
+    "on_session_reset",
     "on_session_start",
     "on_skill_lifecycle",
     "post_api_request",

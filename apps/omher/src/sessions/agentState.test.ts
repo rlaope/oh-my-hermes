@@ -296,7 +296,63 @@ describe("the poll", () => {
     facts = [{ pty: 7, status: "busy", tail: { turn: "open", changedAt: NOW } }];
     await vi.advanceTimersByTimeAsync(1_000);
     expect(changes.at(-1)).toEqual(["a", "working:"]);
+    expect(vi.getTimerCount()).toBe(1); // only the next tick, no deadlines from the three quick answers
     stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a rejected ask drops its deadline and the next tick still asks", async () => {
+    vi.useFakeTimers();
+    const ask = vi.fn(async () => { throw new Error("shell unavailable"); });
+    const stop = startAgentStatePoll(
+      {
+        rows: () => [{ id: "a", pty: 7, agent: "codex" }],
+        ask,
+        listOk: () => false,
+        local: () => ({ working: false, screen: "approve" }),
+        changed: vi.fn(),
+        model: vi.fn(),
+      },
+      1_000,
+    );
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(agentStateOf("a")?.by).toBe("screen");
+    expect(vi.getTimerCount()).toBe(1);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stopping with an ask in flight clears its deadline immediately and ignores the late answer", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    let answer!: (facts: ShellFacts[]) => void;
+    const changed = vi.fn();
+    const model = vi.fn();
+    const edits = vi.fn();
+    const stop = startAgentStatePoll(
+      {
+        rows: () => [{ id: "a", pty: 7, agent: "codex" }],
+        ask: () => new Promise<ShellFacts[]>((resolve) => { answer = resolve; }),
+        listOk: () => false,
+        local: () => ({ working: false, screen: "approve" }),
+        changed,
+        model,
+        edits,
+      },
+      1_000,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(vi.getTimerCount()).toBe(1);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+    answer([{ pty: 7, tail: { turn: "open", model: "gpt-5", changedAt: NOW } }]);
+    await vi.advanceTimersByTimeAsync(ASK_TIMEOUT_MS);
+    expect(agentStateOf("a")).toBeUndefined();
+    expect(changed).not.toHaveBeenCalled();
+    expect(model).not.toHaveBeenCalled();
+    expect(edits).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("asks nothing and changes nothing while the session ends, and goes on after", async () => {

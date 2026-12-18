@@ -558,6 +558,37 @@ class CoverageCliTests(unittest.TestCase):
         self.assertNotIn(sensitive, stderr)
         self.assertIn("inventory_digest", stderr)
 
+    def test_gpt_63_astra_is_covered_and_retired_gpt_62_astra_drops_chain_dimensions(self) -> None:
+        report = build_model_contract_coverage(
+            _inventory(("openai/gpt-6.3-astra", "openai/gpt-6.2-astra"))
+        )
+        rows = {row["requested_model"]: row for row in report["comparison"]["models"]}
+
+        astra63 = rows["openai/gpt-6.3-astra"]
+        self.assertEqual(astra63["status"], "exact")
+        self.assertEqual(astra63["contract_model_id"], "gpt-6.3-astra")
+        self.assertEqual(astra63["dimensions"]["calibration"]["high_effort"], "model_specific")
+        self.assertEqual(astra63["dimensions"]["calibration"]["composition"], "model_specific")
+        self.assertEqual(astra63["dimensions"]["provider_eligibility"]["status"], "covered")
+        self.assertEqual(
+            astra63["dimensions"]["category_projection"]["categories"],
+            ["architect", "deep-work", "forensics", "ultrabrain"],
+        )
+        self.assertEqual(astra63["dimensions"]["price"]["status"], "documented_list")
+        self.assertEqual(astra63["dimensions"]["docs"]["status"], "covered")
+
+        astra62 = rows["openai/gpt-6.2-astra"]
+        self.assertEqual(astra62["status"], "exact")
+        self.assertEqual(astra62["contract_model_id"], "gpt-6.2-astra")
+        self.assertEqual(astra62["dimensions"]["calibration"]["high_effort"], "model_specific")
+        self.assertEqual(astra62["dimensions"]["calibration"]["composition"], "model_specific")
+        self.assertEqual(astra62["dimensions"]["provider_eligibility"]["families"], [])
+        self.assertEqual(astra62["dimensions"]["provider_eligibility"]["status"], "missing")
+        self.assertEqual(astra62["dimensions"]["category_projection"]["categories"], [])
+        self.assertEqual(astra62["dimensions"]["category_projection"]["status"], "missing")
+        self.assertEqual(astra62["dimensions"]["price"]["status"], "documented_list")
+        self.assertEqual(astra62["dimensions"]["docs"]["status"], "covered")
+
 
 if __name__ == "__main__":
     unittest.main()

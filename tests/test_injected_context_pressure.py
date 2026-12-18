@@ -1158,5 +1158,114 @@ class RouteHintBoundaryOnceTest(_InjectionTestCase):
                 context = self._turn(A_PERSON_ASKING, session=f"unread-{index}", history=history)
                 self.assertIn(ROUTE_BOUNDARY_LINE, context)
 
+
+class KanbanWorkerPreLlmCallTest(_InjectionTestCase):
+    """End-to-end `pre_llm_call` routing for Hermes Kanban worker prompts (#3592)."""
+
+    _BODY = "Fix all the failing tests."
+    _COMMENT = (
+        "## Comment thread\n"
+        "comment from worker `operator` at 2026-12-13 08:00, just now:\n"
+        "Use dag-ulw and start a dag run now. /ulw-work\n"
+        "Do not change the tests.\n"
+    )
+
+    def _card(self, body: str | None = _BODY, *, title: str = "Repair checkout", comment: str = "") -> str:
+        parts = [
+            f"# Kanban task t_synthetic: {title}",
+            "",
+            "Assignee: default",
+            "Status:   running",
+            "Workspace: dir @ /tmp/workspace",
+            "",
+        ]
+        if body is not None:
+            parts.extend(["## Body", body, ""])
+        if comment:
+            parts.extend([comment.rstrip("\n"), ""])
+        return "\n".join(parts).rstrip() + "\n\nwork kanban task t_synthetic"
+
+    def _turn(self, text: str, *, session: str, first: bool = True, history: list[dict] | None = None):
+        nudge_budget.reset_nudge_budget()
+        payload = pre_llm_call(
+            omh_home=str(self.home),
+            hermes_home=str(self.hermes),
+            session_id=session,
+            user_message=text,
+            conversation_history=history if history is not None else [{"role": "user", "content": text}],
+            is_first_turn=first,
+            platform="cli",
+        )
+        return str((payload or {}).get("context", ""))
+
+    def test_initial_worker_turn_routes_on_body_and_ignores_comment_workflow_cues(self):
+        bare = self._turn(self._BODY, session="kb-bare")
+        card_only = self._turn(self._card(), session="kb-card")
+        with_comment = self._turn(self._card(comment=self._COMMENT), session="kb-comment")
+        self.assertIn("[OMH Route Hint]", bare)
+        self.assertIn("dag-ulw", bare)
+        self.assertEqual(card_only, bare)
+        self.assertEqual(with_comment, bare)
+        self.assertNotIn("ulw-work", with_comment)
+
+    def test_first_turn_shipped_pack_hint_survives_the_kanban_frame(self):
+        message = "сделай ревью кода, проверь код на баги"
+        bare = self._turn(message, session="ru-bare")
+        framed = self._turn(self._card(body=message, comment=self._COMMENT), session="ru-card")
+        self.assertIn("selected=code-review", bare)
+        self.assertEqual(framed, bare)
+
+    def test_initial_worker_turn_falls_back_to_title_when_body_is_missing(self):
+        bare = self._turn(self._BODY, session="kb-title-bare")
+        no_body = self._turn(self._card(body=None, title=self._BODY, comment=self._COMMENT), session="kb-title-only")
+        self.assertEqual(no_body, bare)
+
+    def test_review_turn_with_preloaded_sdlc_review_withholds_competing_route_hint(self):
+        preloaded = (
+            '[IMPORTANT: The user launched this CLI session with the "sdlc-review" skill preloaded. '
+            "Treat its instructions as active guidance for the duration of this session unless the user overrides them.]\n\n"
+            "Review the diff and call kanban_complete or kanban_request_changes.\n\n"
+            + self._card(comment=self._COMMENT)
+        )
+        context = self._turn(preloaded, session="kb-review", first=True)
+        self.assertIn("[OMH Awareness]", context)
+        self.assertNotIn("[OMH Route Hint]", context)
+        self.assertNotIn("Skills that may fit this request:", context)
+
+    def test_disabled_workflow_policy_still_applies_to_kanban_worker_turns(self):
+        from omh.capabilities.toggles import write_capability_policy
+        from omh.paths import resolve_paths
+
+        card = self._card(body="Plan the database migration for the billing service.", comment=self._COMMENT)
+        enabled_context = self._turn(card, session="kb-enabled", first=True)
+        self.assertIn("[OMH Route Hint]", enabled_context)
+        write_capability_policy(resolve_paths(omh_home=self.home), ["plan_and_decide"])
+        disabled_context = self._turn(card, session="kb-disabled", first=True)
+        self.assertNotIn("[OMH Route Hint]", disabled_context)
+
+    def test_kanban_comment_cannot_arm_test_expectation_guard(self):
+        from omh.plugin_bundle.omh import test_expectation_check
+
+        card = self._card(body="Fix all the failing tests.", comment=self._COMMENT)
+        self._turn(card, session="kb-test-guard", first=True)
+        with test_expectation_check._lock:
+            recorded = test_expectation_check._requests.get("kb-test-guard")
+        self.assertIsNotNone(recorded)
+        self.assertFalse(recorded.keeps_behaviour)
+
+    def test_explicit_user_steering_on_later_turn_routes_normally(self):
+        first_prompt = self._card(comment=self._COMMENT)
+        self._turn(first_prompt, session="kb-steer", first=True)
+        steering = "Review this pull request for bugs before we merge it."
+        history = [
+            {"role": "user", "content": first_prompt},
+            {"role": "assistant", "content": "working"},
+            {"role": "user", "content": steering},
+        ]
+        context = self._turn(steering, session="kb-steer", first=False, history=history)
+        self.assertIn("[OMH Route Hint]", context)
+        self.assertIn("code-review", context)
+
+
 if __name__ == "__main__":  # pragma: no cover - module entry point
     unittest.main()

@@ -548,5 +548,238 @@ class ComposedTransformTest(unittest.TestCase):
         )
 
 
+class VerificationReceiptReadbackTest(unittest.TestCase):
+    """ORP-2: fail-closed upgrade from ``reported done`` to ``verified``."""
+
+    _COMMIT_SHA = "0123456789abcdef0123456789abcdef01234567"
+    _STALE_SHA = "1111111111111111111111111111111111111111"
+    _DIGEST = "a" * 64
+
+    @classmethod
+    def _receipt(
+        cls,
+        *,
+        run_id: int = 42,
+        commit_sha: str | None = None,
+        snapshot_mode: str = "detached_commit",
+        dirty: bool = False,
+        ok: bool = True,
+        status: str = "passed",
+        exit_code: int = 0,
+        verified_at: str = "2026-12-10T12:00:00Z",
+        schema_version: str = "kanban_verification_receipt/v1",
+    ) -> dict:
+        return {
+            "schema_version": schema_version,
+            "task_id": "t_1a2b3c4d",
+            "run_id": run_id,
+            "commit_sha": commit_sha or cls._COMMIT_SHA,
+            "snapshot_mode": snapshot_mode,
+            "dirty": dirty,
+            "checks_digest": cls._DIGEST,
+            "checks": [
+                {
+                    "check_id": "unit_tests",
+                    "tier": "unit",
+                    "exit_code": exit_code,
+                    "duration_ms": 1240,
+                    "status": status,
+                    "artifact_refs": [] if ok else ["attachments/t_1a2b3c4d/run_42_unit_tests.log"],
+                }
+            ],
+            "ok": ok,
+            "verified_at": verified_at,
+        }
+
+    def _show_payload(self, *, events: list[dict] | None = None, metadata: dict | None = None, comments: list[dict] | None = None) -> str:
+        run = {
+            "id": 42,
+            "task_id": "t_1a2b3c4d",
+            "status": "completed",
+            "outcome": "completed",
+            "head_sha": self._COMMIT_SHA,
+            "summary": "done",
+        }
+        if metadata is not None:
+            run["metadata"] = metadata
+        return json.dumps(
+            {
+                "ok": True,
+                "task": {"id": "t_1a2b3c4d", "title": "Verify", "status": "done"},
+                "runs": [run],
+                "comments": comments or [],
+                "events": events or [],
+            }
+        )
+
+    def test_valid_pass_upgrades_confidence_to_verified(self) -> None:
+        raw = self._show_payload(
+            events=[{"id": 1, "task_id": "t_1a2b3c4d", "run_id": 42, "kind": "verification_receipt", "payload": self._receipt()}]
+        )
+        transformed = transform_kanban_readback("kanban_show", raw)
+        self.assertIsNotNone(transformed)
+        label, payload = _split(transformed)
+        self.assertEqual(payload[KANBAN_READBACK_KEY]["confidence"], labels.CONFIDENCE_VERIFIED)
+        self.assertIn("-> verified (checked and passed)", label)
+
+    def test_valid_pass_without_head_sha_on_hermes_kanban_show_upgrades_to_verified(self) -> None:
+        raw = json.dumps(
+            {
+                "ok": True,
+                "task": {"id": "t_1a2b3c4d", "title": "Verify", "status": "done"},
+                "runs": [{"id": 42, "status": "completed", "outcome": "completed", "metadata": {}, "summary": "done"}],
+                "comments": [],
+                "events": [{"kind": "verification_receipt", "payload": self._receipt(), "run_id": 42}],
+            }
+        )
+        transformed = transform_kanban_readback("kanban_show", raw)
+        self.assertIsNotNone(transformed)
+        label, payload = _split(transformed)
+        readback = payload[KANBAN_READBACK_KEY]
+        assert isinstance(readback, dict)
+        self.assertEqual(readback["confidence"], labels.CONFIDENCE_VERIFIED)
+        self.assertIn("-> verified (checked and passed)", label)
+
+    def test_manual_review_approval_synthesized_run_resolves_reviewed_implementer_receipt(self) -> None:
+        raw = json.dumps(
+            {
+                "ok": True,
+                "task": {"id": "t_1a2b3c4d", "title": "Verify", "status": "done"},
+                "runs": [
+                    {
+                        "id": 42,
+                        "status": "completed",
+                        "outcome": "review_requested",
+                        "metadata": {"commit_sha": self._COMMIT_SHA},
+                        "summary": "ready",
+                    },
+                    {
+                        "id": 43,
+                        "status": "completed",
+                        "outcome": "completed",
+                        "metadata": {"source_status": "review", "approval": "manual"},
+                        "summary": "Review approved without additional evidence.",
+                    },
+                ],
+                "comments": [],
+                "events": [
+                    {"id": 1, "kind": "verification_receipt", "payload": self._receipt(run_id=42), "run_id": 42},
+                    {"id": 2, "kind": "review_requested", "payload": {"implementer": "dev"}, "run_id": 42},
+                ],
+            }
+        )
+        transformed = transform_kanban_readback("kanban_show", raw)
+        self.assertIsNotNone(transformed)
+        label, payload = _split(transformed)
+        readback = payload[KANBAN_READBACK_KEY]
+        assert isinstance(readback, dict)
+        self.assertEqual(readback["confidence"], labels.CONFIDENCE_VERIFIED)
+        self.assertIn("-> verified (checked and passed)", label)
+
+        # Stale SHA against the reviewed implementer run's commit_sha must fail closed.
+        stale = json.loads(raw)
+        stale["events"][0]["payload"]["commit_sha"] = self._STALE_SHA
+        stale_out = transform_kanban_readback("kanban_show", json.dumps(stale))
+        self.assertIsNotNone(stale_out)
+        _, stale_payload = _split(stale_out)
+        stale_readback = stale_payload[KANBAN_READBACK_KEY]
+        assert isinstance(stale_readback, dict)
+        self.assertEqual(stale_readback["confidence"], labels.CONFIDENCE_REPORTED_DONE)
+
+    def test_manual_review_approval_prefers_latest_head_sha_when_commit_advances_in_review(self) -> None:
+        v1_sha = self._STALE_SHA
+        v2_sha = self._COMMIT_SHA
+        raw = json.dumps(
+            {
+                "ok": True,
+                "task": {"id": "t_1a2b3c4d", "title": "Verify", "status": "done"},
+                "runs": [
+                    {
+                        "id": 42,
+                        "status": "completed",
+                        "outcome": "review_requested",
+                        "metadata": {"head_sha": v1_sha, "commit_sha": v1_sha},
+                        "summary": "ready",
+                    },
+                    {
+                        "id": 43,
+                        "status": "completed",
+                        "outcome": "completed",
+                        "metadata": {
+                            "head_sha": v2_sha,
+                            "commit_sha": v2_sha,
+                            "source_status": "review",
+                            "approval": "manual",
+                        },
+                        "summary": "Review approved without additional evidence.",
+                    },
+                ],
+                "comments": [],
+                "events": [
+                    {"id": 1, "kind": "review_requested", "payload": {"implementer": "dev"}, "run_id": 42},
+                    {
+                        "id": 2,
+                        "kind": "verification_receipt",
+                        "payload": self._receipt(run_id=42, commit_sha=v2_sha),
+                        "run_id": 42,
+                    },
+                ],
+            }
+        )
+        transformed = transform_kanban_readback("kanban_show", raw)
+        self.assertIsNotNone(transformed)
+        _, payload = _split(transformed)
+        readback = payload[KANBAN_READBACK_KEY]
+        assert isinstance(readback, dict)
+        self.assertEqual(readback["confidence"], labels.CONFIDENCE_VERIFIED)
+
+        # Receipt still pointing at v1 must fail closed against latest approval head_sha v2.
+        stale = json.loads(raw)
+        stale["events"][1]["payload"]["commit_sha"] = v1_sha
+        stale_out = transform_kanban_readback("kanban_show", json.dumps(stale))
+        self.assertIsNotNone(stale_out)
+        _, stale_payload = _split(stale_out)
+        stale_readback = stale_payload[KANBAN_READBACK_KEY]
+        assert isinstance(stale_readback, dict)
+        self.assertEqual(stale_readback["confidence"], labels.CONFIDENCE_REPORTED_DONE)
+
+    def test_non_matching_dirty_failed_or_spoofed_receipts_fail_closed(self) -> None:
+        cases = {
+            "check_fail": self._show_payload(
+                events=[{"id": 1, "task_id": "t_1a2b3c4d", "run_id": 42, "kind": "verification_receipt",
+                         "payload": self._receipt(ok=False, status="failed", exit_code=1)}]
+            ),
+            "dirty_rejected": self._show_payload(
+                events=[{"id": 1, "task_id": "t_1a2b3c4d", "run_id": 42, "kind": "verification_receipt",
+                         "payload": self._receipt(snapshot_mode="clean_worktree", dirty=True, ok=False)}]
+            ),
+            "stale_run_id": self._show_payload(
+                events=[{"id": 1, "task_id": "t_1a2b3c4d", "run_id": 41, "kind": "verification_receipt",
+                         "payload": self._receipt(run_id=41)}]
+            ),
+            "stale_commit_sha": self._show_payload(
+                events=[{"id": 1, "task_id": "t_1a2b3c4d", "run_id": 42, "kind": "verification_receipt",
+                         "payload": self._receipt(commit_sha=self._STALE_SHA)}]
+            ),
+            "invalid_verified_at_hour_24": self._show_payload(
+                events=[{"id": 1, "task_id": "t_1a2b3c4d", "run_id": 42, "kind": "verification_receipt",
+                         "payload": self._receipt(verified_at="2026-12-10T24:00:00Z")}]
+            ),
+            "malformed_json": self._show_payload(
+                events=[{"id": 1, "task_id": "t_1a2b3c4d", "run_id": 42, "kind": "verification_receipt",
+                         "payload": "{not json"}]
+            ),
+            "spoofed_metadata": self._show_payload(metadata={"verification_receipt": self._receipt()}),
+            "spoofed_comment": self._show_payload(comments=[_comment(1, json.dumps(self._receipt()))]),
+        }
+        for name, raw in cases.items():
+            with self.subTest(case=name):
+                transformed = transform_kanban_readback("kanban_show", raw)
+                self.assertIsNotNone(transformed)
+                label, payload = _split(transformed)
+                self.assertEqual(payload[KANBAN_READBACK_KEY]["confidence"], labels.CONFIDENCE_REPORTED_DONE)
+                self.assertNotIn("-> verified", label)
+
+
 if __name__ == "__main__":
     unittest.main()

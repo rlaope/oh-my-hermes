@@ -233,6 +233,48 @@ class SharedPreambleCacheTests(unittest.TestCase):
 
 
 class CalibrationSelectionTests(unittest.TestCase):
+    def test_flash_eco_high_unit_reuses_flash_worker_only(self) -> None:
+        from omh.coding.model_contracts import model_contract_projection
+        from omh.plugin_bundle.omh.child_calibration import CHILD_PLATFORM, child_calibration_section
+
+        model = "deepseek/deepseek-v4.1-flash-eco"
+        unit = _contract_unit(
+            [
+                {"unit_id": "work", "title": "Parser fix", "owner": "hermes", "file_scope": ["src/"],
+                 "role": "implementation", "model": model, "reasoning_effort": "high"},
+                {"unit_id": "docs", "title": "Docs", "owner": "hermes", "file_scope": ["docs/"]},
+            ],
+            "work",
+        )
+        route = unit["handoff"]["model_route"]
+        flash = MODEL_HIGH_EFFORT_CALIBRATIONS["deepseek-v4.1-flash"]
+        family = HIGH_EFFORT_CALIBRATIONS["deepseek"]
+        self.assertEqual(route["selected_model"], model)
+        self.assertIsNone(model_contract_projection(model))
+        self.assertEqual(calibration_for_route(route), flash)
+        self.assertEqual(calibration_for_route(route, family_only=True), family)
+        self.assertEqual(composition_calibration_for_model(model), MAIN_AGENT_COMPOSITION_CALIBRATIONS["deepseek"])
+        self.assertEqual(child_calibration_section({"platform": CHILD_PLATFORM, "model": model}), family)
+
+        # The experiment replaced only the inherited block in the rendered prompt.
+        baseline = assemble_unit_prompt(unit, _GOAL, route={**route, "selected_model": ""})
+        actual = _assembled(unit)
+        self.assertIn("unit.calibration[deepseek-v4.1-flash]", actual.names())
+        self.assertEqual(actual.text, baseline.text.replace(family, flash))
+
+    def test_flash_eco_worker_requires_the_measured_id_family_and_effort(self) -> None:
+        model = "deepseek/deepseek-v4.1-flash-eco"
+        route = {"selected_model": model, "model_family": "deepseek", "selected_reasoning_effort": "high"}
+        family = HIGH_EFFORT_CALIBRATIONS["deepseek"]
+        for other in ("deepseek-v4.1-flash-eco", "other/deepseek-v4.1-flash-eco", model + "-1214", model + "-fast"):
+            with self.subTest(model=other):
+                self.assertEqual(calibration_for_route({**route, "selected_model": other}), family)
+        for effort in ("", "low", "medium", "xhigh", "max"):
+            with self.subTest(effort=effort):
+                self.assertEqual(calibration_for_route({**route, "selected_reasoning_effort": effort}),
+                                 family if effort in HIGH_EFFORT_TIER else "")
+        self.assertEqual(calibration_for_route({**route, "model_family": "qwen"}), HIGH_EFFORT_CALIBRATIONS["qwen"])
+
     def test_dotted_qwen_cli_contract_reaches_both_calibration_tables(self) -> None:
         from omh.coding.model_contracts import model_contract_projection
 
@@ -277,6 +319,21 @@ class CalibrationSelectionTests(unittest.TestCase):
                 self.assertEqual(json.loads(stdout)["calibration"], MAIN_AGENT_COMPOSITION_CALIBRATIONS[calibration_key])
                 self.assertIsNone(model_contract_projection(model))
 
+    def test_astra_63_focused_search_is_specific_to_its_high_effort_units(self) -> None:
+        block = MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6.3-astra"]
+        previous = MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6.2-astra"]
+        self.assertNotEqual(block, previous)
+        self.assertEqual(previous, MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6-astra"])
+        self.assertEqual(composition_calibration_for_model("gpt-6.3-astra"),
+                         composition_calibration_for_model("gpt-6.2-astra"))
+        route = {"selected_model": "openai-codex/gpt-6.3-astra-2099-01-01", "model_family": "gpt",
+                 "selected_reasoning_effort": "xhigh"}
+        self.assertEqual(calibration_for_route(route), block)
+        self.assertEqual(calibration_for_route(route, family_only=True), HIGH_EFFORT_CALIBRATIONS["gpt"])
+        self.assertEqual(calibration_for_route({**route, "selected_reasoning_effort": "medium"}), "")
+        self.assertEqual(calibration_for_route({**route, "selected_model": "gpt-6.3-astra-fast"}),
+                         HIGH_EFFORT_CALIBRATIONS["gpt"])
+
     def test_high_effort_codex_brain_gets_gpt_calibration(self) -> None:
         unit = _contract_unit(
             [
@@ -286,9 +343,11 @@ class CalibrationSelectionTests(unittest.TestCase):
             "brain",
         )
         prompt = build_unit_prompt(unit, _GOAL)
-        # The codex brain chain head is GPT-6.1 Sol at `high` (2026-10-01),
-        # whose exact-model override replaces the `gpt` family block.
-        self.assertIn(MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6.1-sol"], prompt)
+        # Older Astra and Sol blocks used to match byte for byte. Check the
+        # selected worker explicitly before checking its rendered guidance.
+        model = unit["handoff"]["model_route"]["selected_model"]
+        self.assertEqual(model, "gpt-6.3-astra")
+        self.assertEqual(prompt.count(MODEL_HIGH_EFFORT_CALIBRATIONS[model]), 1)
         self.assertNotIn(HIGH_EFFORT_CALIBRATIONS["gpt"], prompt)
 
     def test_high_effort_claude_brain_gets_claude_calibration(self) -> None:

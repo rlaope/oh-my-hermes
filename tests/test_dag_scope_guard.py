@@ -82,6 +82,14 @@ class ScopeIsEnforcedTest(_Run):
     def test_a_write_outside_the_scope_is_blocked(self) -> None:
         self.assertBlocked(self.write("child-api", "src/other.py"), "api")
 
+    def test_a_link_inside_a_scoped_directory_cannot_redirect_a_write_to_a_sibling(self) -> None:
+        link = self.workspace / "src/api/link"
+        try:
+            link.symlink_to("../ui.py")
+        except OSError:
+            self.skipTest("cannot create symlinks here")
+        self.assertBlocked(self.write("child-api", str(link)), "api")
+
     def test_a_write_into_a_sibling_nodes_scope_is_blocked(self) -> None:
         self.assertBlocked(self.write("child-api", "src/ui.py"), "api")
         self.assertBlocked(self.write("child-ui", "src/api.py"), "ui")
@@ -99,6 +107,12 @@ class ScopeIsEnforcedTest(_Run):
     def test_a_v4a_patch_is_blocked_when_any_header_is_outside(self) -> None:
         body = "*** Begin Patch\n*** Update File: src/api.py\n@@\n-a\n+b\n*** Update File: src/ui.py\n@@\n-a\n+b\n"
         self.assertBlocked(self.write("child-api", "", tool="patch", args={"mode": "patch", "patch": body}), "api")
+        self.assertBlocked(self.write("child-api", "", tool="patch", args={"patch": body}), "api")
+        self.assertBlocked(
+            self.write("child-api", "", tool="patch",
+                       args={"mode": "patch", "path": "src/ui.py", "old_string": "a", "new_string": "b"}),
+            "api",
+        )
 
     def test_dot_dot_out_of_the_scope_is_blocked(self) -> None:
         self.assertBlocked(self.write("child-api", "src/api/../ui.py"), "api")

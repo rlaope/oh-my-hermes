@@ -15,7 +15,7 @@ const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_REMOTE_SHOTS || "";
 const URL_ = `ws://127.0.0.1:${MOCK}/?token=e2e`;
 
-type Start = { mode: "local" | "remote"; host?: string; label?: string; update?: string; linkLost?: boolean; checkMs?: number };
+type Start = { mode: "local" | "remote"; host?: string; label?: string; update?: string; linkLost?: boolean; checkMs?: number; fresh?: boolean };
 
 async function stub(page: Page, start: Start) {
   await page.addInitScript(
@@ -25,13 +25,17 @@ async function stub(page: Page, start: Start) {
       // the first load seeds the "mode file"; a reload reads what the page last made of it
       if (!sessionStorage.getItem("e2e.seeded")) {
         sessionStorage.setItem("e2e.seeded", "1");
+        if (start.fresh) {
+          localStorage.removeItem("omher.onboarded");
+          localStorage.removeItem("omher.roster");
+        }
         if (start.mode === "remote") localStorage.setItem(KEY, JSON.stringify({ host: start.host, label: start.label }));
         else localStorage.removeItem(KEY);
       }
       const file = () => JSON.parse(localStorage.getItem(KEY) || "null") as { host: string; label: string } | null;
       const calls: unknown[] = [];
       w.__gateCalls = calls;
-      let lost = false;
+      let lost = start.linkLost ?? false;
       w.__loseLink = (v: boolean) => (lost = v);
       w.__OMHER_GATE__ = {
         status: async () => {
@@ -115,12 +119,16 @@ async function shots(page: Page, name: string) {
 
 test.use({ colorScheme: "dark" });
 
-test("the first screen offers both: install here, or connect to a server over SSH", async ({ page }) => {
-  await stub(page, { mode: "local" });
+test("start offers local installation and SSH without running either one", async ({ page }) => {
+  await stub(page, { mode: "local", fresh: true });
+  const ops = sentOps(page);
   await page.goto("/");
-  // the server choice sits under Details (first-run screen, 2026-12-03): the first screen shows Install alone
+  await page.getByTestId("welcome-start").click();
+  // The server choice sits under Details. No remote check or install runs on start.
   await expect(page.getByTestId("setup-install")).toBeVisible();
   await expect(page.getByTestId("gate-choices")).toHaveCount(0);
+  expect(await calls(page)).toEqual([]);
+  expect(ops).toEqual([]);
   await shots(page, "gate-install");
   await page.getByTestId("setup-details-toggle").click();
   await page.getByTestId("gate-choices").getByTestId("gate-choice-remote").click();
@@ -133,6 +141,7 @@ test("the first screen offers both: install here, or connect to a server over SS
   await page.getByTestId("remote-port").fill("70000");
   await expect(page.getByTestId("remote-port-bad")).toBeVisible();
   await page.getByTestId("remote-port").fill("");
+  expect(await calls(page)).toEqual([]);
   await shots(page, "gate-connect");
 });
 
@@ -157,6 +166,7 @@ test("Check lists the server's bots before anything is saved; Connect lands in t
   await page.getByTestId("remote-use").click();
   await expect(page.getByTestId("bridge-gate")).toHaveCount(0);
   await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await expect(page.getByTestId("welcome-screen")).toHaveCount(0);
   expect(await calls(page)).toEqual([
     ["remote_check", "demo@vps", 2222],
     ["remote_use", "VPS", "demo@vps", 2222, "c1"],
@@ -220,10 +230,10 @@ test("a link lost after the app was up is said in the bar, not the install scree
 });
 
 test("before the app was up, a server still connecting says so by name", async ({ page }) => {
-  await stub(page, { mode: "remote", host: "demo@vps", label: "VPS" });
-  await page.addInitScript(() => (window as unknown as { __loseLink: (v: boolean) => void }).__loseLink(true));
+  await stub(page, { mode: "remote", host: "demo@vps", label: "VPS", fresh: true, linkLost: true });
   await page.goto("/");
   await expect(page.getByTestId("remote-head")).toHaveText("Connecting to VPS…");
+  await expect(page.getByTestId("welcome-screen")).toHaveCount(0);
   await expect(page.getByTestId("bridge-error")).toContainText("Connection refused");
   await expect(page.getByTestId("remote-leave")).toBeVisible();
   await expect(page.getByTestId("setup-install")).toHaveCount(0);
@@ -368,6 +378,21 @@ test("a Check that answers after its form is gone closes its link", async ({ pag
 });
 
 // ---- round 2: the page's one outgoing filter and the shell's local-Hermes refusal (rule 47) ----
+
+/** The ops the page sent to the (server's) mock bridge whose name is `op`, with their params. */
+async function mockCalls(op: string): Promise<{ op: string; params: Record<string, unknown> }[]> {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  const reply = await new Promise<{ result: { calls: { op: string; params: Record<string, unknown> }[] } }>((res) => {
+    ws.onmessage = (m) => res(JSON.parse(String(m.data)));
+    ws.send(JSON.stringify({ id: "mc1", op: "mock.calls" }));
+  });
+  ws.close();
+  return reply.result.calls.filter((c) => c.op === op);
+}
 
 /** A control op to the mock bridge on its own socket (not the page's). */
 async function mockOp(op: string, params: Record<string, unknown> = {}): Promise<void> {
@@ -562,4 +587,20 @@ test("on a server a saved oh-my-hermes terminal is not started, by itself or by 
   // the rows are kept as saved, for when this computer is used again
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("omher.resume") || "null"));
   expect(saved.sessions.find((x: { id: string }) => x.id === "s91")).toMatchObject({ agent: "omh", cwd: "/fixture/local/omh-work" });
+});
+
+test("on a server, the Activity & proof drawer reads the server's own proof (rule 95)", async ({ page }) => {
+  await stub(page, { mode: "remote", host: "demo@vps", label: "VPS" });
+  await page.goto("/");
+  await page.getByTestId("nav-automations").click();
+  await expect(page.getByTestId("automations")).toBeVisible();
+  await page.getByTestId("auto-list").locator(".au-row").first().getByRole("button").first().click();
+  await expect(page.getByTestId("proof-toggle")).toHaveAttribute("aria-expanded", "false");
+  await page.getByTestId("proof-toggle").click();
+  // the listed bots are the server's, so the read goes to the server's bridge with no fields, and its answer shows
+  await expect(page.getByTestId("proof-states").or(page.getByTestId("proof-no-exec"))).toBeVisible();
+  await expect(page.getByTestId("proof-unavailable")).toHaveCount(0);
+  const sent = await mockCalls("automations.proof");
+  expect(sent.length).toBeGreaterThan(0);
+  for (const c of sent) expect(Object.keys(c.params ?? {}).filter((k) => k !== "id" && k !== "op")).toEqual([]);
 });

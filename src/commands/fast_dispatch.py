@@ -3,9 +3,10 @@
 `omh.commands.main` imports every command module up front to build the full
 parser, which costs most of a second before the command runs. When argv opens
 with a subcommand named here, `main` builds a parser with the same top-level
-options and only that subcommand's registrar, and runs it. Everything else
-(help, version, an unknown or abbreviated word, an option before the
-subcommand) goes through the full parser exactly as before.
+options and only that subcommand's registrar, and runs it. A leading
+`--pretty` takes no value and leaves the next token unambiguous. Other
+prefixes and unknown words fall back to the full parser. The entry point
+handles standalone help and version requests before reaching this module.
 
 A registrar may register more than one subcommand (`setup` registers `doctor`,
 `update`, ...); the fast parser holds them all. The table is checked against
@@ -52,11 +53,13 @@ SUBCOMMAND_REGISTRARS: dict[str, tuple[str, str]] = {
     "install": ("setup", "_add_top_level_commands"),
     "learning": ("learning", "_add_learning_commands"),
     "list": ("setup", "_add_top_level_commands"),
+    "local-setup": ("local_setup", "_add_local_setup_commands"),
     "loop": ("loop", "_add_loop_commands"),
     "materials": ("materials", "_add_materials_commands"),
     "mcp": ("mcp", "_add_mcp_commands"),
     "memory": ("memory", "_add_memory_commands"),
     "menubar": ("menubar", "_add_menubar_commands"),
+    "mobile": ("mobile", "_add_mobile_commands"),
     "model": ("model_chains", "_add_model_chains_commands"),
     "model-chains": ("model_chains", "_add_model_chains_commands"),
     "ops": ("ops", "_add_ops_commands"),
@@ -82,16 +85,18 @@ SUBCOMMAND_REGISTRARS: dict[str, tuple[str, str]] = {
     "update": ("setup", "_add_top_level_commands"),
     "update-check": ("update_check", "_add_update_check_commands"),
     "visual": ("visual", "_add_visual_commands"),
+    "watches": ("watches", "_add_watches_commands"),
     "web-qa": ("web_qa", "_add_web_qa_commands"),
     "worktree": ("worktree", "_add_worktree_commands"),
 }
 
 
 def registrar_for(argv: list[str]):
-    """The registrar for argv's subcommand when argv opens with one named here, else None."""
-    if not argv:
+    """Look up an exact leading subcommand, optionally after a single literal --pretty."""
+    index = 1 if argv and argv[0] == "--pretty" else 0
+    if len(argv) <= index:
         return None
-    entry = SUBCOMMAND_REGISTRARS.get(argv[0])
+    entry = SUBCOMMAND_REGISTRARS.get(argv[index])
     if entry is None:
         return None
     module, function = entry
@@ -164,6 +169,9 @@ def _command_module(module: str):
     if module == "learning":
         from . import learning as loaded
         return loaded
+    if module == "local_setup":
+        from . import local_setup as loaded
+        return loaded
     if module == "loop":
         from . import loop as loaded
         return loaded
@@ -178,6 +186,9 @@ def _command_module(module: str):
         return loaded
     if module == "menubar":
         from . import menubar as loaded
+        return loaded
+    if module == "mobile":
+        from . import mobile as loaded
         return loaded
     if module == "model_chains":
         from . import model_chains as loaded
@@ -229,6 +240,9 @@ def _command_module(module: str):
         return loaded
     if module == "visual":
         from . import visual as loaded
+        return loaded
+    if module == "watches":
+        from . import watches as loaded
         return loaded
     if module == "web_qa":
         from . import web_qa as loaded
@@ -584,7 +598,7 @@ def run_command(args: argparse.Namespace, raw_argv: list[str]) -> int:
 
 
 def fast_main(raw_argv: list[str]) -> int | None:
-    """Run argv through its own subcommand's parser; None when argv does not open with a known subcommand."""
+    """Run argv through its own subcommand's parser; None when the registrar is ambiguous or unknown."""
     registrar = registrar_for(raw_argv)
     if registrar is None:
         return None

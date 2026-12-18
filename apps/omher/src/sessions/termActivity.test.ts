@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ageOf } from "./SessionsSection";
 import { HOLD_MS, NEWEST_MS, type Beat } from "./workSignal";
-import { ageBucket, ageChangeAt, createTermActivity, faceKey, flowing, flowingShown, nextBusySince, nextFaceAt } from "./termActivity";
+import { ageBucket, ageChangeAt, createTermActivity, faceKey, flowing, flowingShown, nextBusySince, nextFaceAt, watchFlowing } from "./termActivity";
 
 describe("termActivity store", () => {
   it("notifies only the session that changed", () => {
@@ -35,9 +35,83 @@ describe("termActivity store", () => {
     expect(s.get("a")).toEqual({ lastLine: undefined, oscTitle: "claude" });
   });
 
+  it("drops a closed terminal's output and spinner once without touching the other rows", () => {
+    const s = createTermActivity();
+    s.patch("gone", { progress: true, cwd: "/work", lastLine: "building", oscTitle: "codex" });
+    s.patch("open", { progress: true, lastLine: "testing" });
+    const before = s.get("open");
+    const changes: string[][] = [];
+    const off = watchFlowing(["gone", "open"], s, (active) => changes.push([...active.keys()]));
+    s.forget("gone");
+    s.forget("gone");
+    expect(changes).toEqual([["gone", "open"], ["open"]]);
+    expect(s.get("gone")).toBe(s.get("unknown"));
+    expect(s.get("open")).toBe(before);
+    off();
+  });
+
   it("an unknown session reads as nothing, the same object every time", () => {
     const s = createTermActivity();
     expect(s.get("x")).toBe(s.get("y"));
+  });
+});
+
+describe("group activity", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reads only the changed session and signals only membership changes", () => {
+    const s = createTermActivity();
+    const ids = Array.from({ length: 100 }, (_, i) => String(i));
+    const get = vi.spyOn(s, "get");
+    const changes: string[][] = [];
+    const off = watchFlowing(ids, s, (active) => changes.push([...active.keys()]));
+    expect(get).toHaveBeenCalledTimes(ids.length);
+    get.mockClear();
+    for (let i = 0; i < 1_000; i++) {
+      s.patch("0", i % 2 ? { keyAt: i } : { oscTitle: String(i) });
+    }
+    expect(get).toHaveBeenCalledTimes(1_000);
+    expect(changes).toEqual([[]]);
+    s.patch("1", { progress: true });
+    s.patch("0", { progress: true });
+    s.patch("1", { keyAt: Date.now() });
+    s.patch("1", { progress: false });
+    expect(changes).toEqual([[], ["1"], ["1", "0"], ["0"]]);
+    off();
+    get.mockClear();
+    s.patch("0", { progress: false });
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("shares one timer, notices quiet extensions and expires only due sessions", () => {
+    vi.useFakeTimers();
+    const s = createTermActivity();
+    const t = Date.now();
+    const log = (end: number) => [end - 900, end].map((at) => ({ at, line: true }));
+    s.patch("a", { beats: log(t) });
+    s.patch("c", { progress: true });
+    const changes: string[][] = [];
+    const off = watchFlowing(["a", "b", "c"], s, (active) => changes.push([...active.keys()]));
+    s.patch("b", { beats: log(t - HOLD_MS + 500) });
+    expect(vi.getTimerCount()).toBe(1);
+    const get = vi.spyOn(s, "get");
+    vi.advanceTimersByTime(505);
+    expect(get.mock.calls).toEqual([["b"]]);
+    vi.advanceTimersByTime(495);
+    s.patch("a", { beats: log(t + 1_000) }, true);
+    vi.advanceTimersByTime(HOLD_MS - 1);
+    expect(changes).toEqual([["a", "c"], ["a", "c", "b"], ["a", "c"]]);
+    vi.advanceTimersByTime(6);
+    expect(changes.at(-1)).toEqual(["c"]);
+    expect(vi.getTimerCount()).toBe(0);
+    s.patch("b", { beats: log(Date.now()) });
+    s.patch("b", { keyAt: Date.now() });
+    expect(changes.slice(-2)).toEqual([["c", "b"], ["c"]]);
+    s.patch("a", { beats: log(Date.now()) });
+    off();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 

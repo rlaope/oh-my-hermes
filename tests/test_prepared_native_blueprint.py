@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _cli_harness import run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -358,6 +359,64 @@ class SkillMapsOntoNativeCronTests(unittest.TestCase):
             any(rule.startswith("OMH creates, pauses, and removes no cron job:") for rule in _definition().safety_rules)
         )
         self.assertIn("Activation is never OMH's", _section(_reference(), "## The native blueprint"))
+
+
+class WatchGraduationBlueprintTests(unittest.TestCase):
+    def test_bare_blueprint_preserves_report_each_run_and_omits_watch_graduation(self) -> None:
+        blueprint = build_scheduled_ops_blueprint(
+            "every weekday run an uptime check and send a Slack digest",
+            created_at="2026-06-16T00:00:00Z",
+        )
+        self.assertEqual(blueprint["silence_policy"]["mode"], "report_each_run")
+        self.assertNotIn("continuity", blueprint["native_blueprint"]["cronjob_manage_create"])
+        self.assertNotIn("watch_graduation", blueprint)
+
+    def test_watch_graduation_defaults_silence_to_only_report_changes_and_attaches_metadata(self) -> None:
+        blueprint = build_scheduled_ops_blueprint(
+            "every weekday run an uptime check and send a Slack digest",
+            watch_graduation=True,
+            created_at="2026-06-16T00:00:00Z",
+        )
+        self.assertEqual(validate_hermes_ops_blueprint(blueprint), [])
+        self.assertEqual(blueprint["silence_policy"]["mode"], "only_report_changes")
+        self.assertFalse(blueprint["silence_policy"]["requires_confirmation"])
+        self.assertTrue(
+            blueprint["native_blueprint"]["block"]["prompt"].endswith(
+                "If nothing changed since the previous run, reply with [SILENT] alone."
+            )
+        )
+        self.assertIs(blueprint["native_blueprint"]["cronjob_manage_create"]["continuity"], True)
+        self.assertEqual(
+            blueprint["watch_graduation"],
+            {
+                "status": "prepared",
+                "enabled": True,
+                "suggested_preset": "quiet_swe_watch",
+                "authority": "prepared_only",
+                "note": blueprint["watch_graduation"]["note"],
+            },
+        )
+
+    def test_cli_blueprint_watch_graduation_flag(self) -> None:
+        with TemporaryDirectory() as tmp:
+            status, stdout, stderr = run_cli(
+                [
+                    "--omh-home",
+                    str(Path(tmp) / ".omh"),
+                    "ops",
+                    "blueprint",
+                    "every weekday run an uptime check and send a Slack digest",
+                    "--watch-graduation",
+                    "--dry-run",
+                ]
+            )
+            self.assertEqual(status, 0, stderr)
+            payload = json.loads(stdout)
+            blueprint = payload["blueprint"]
+            self.assertEqual(blueprint["silence_policy"]["mode"], "only_report_changes")
+            self.assertIs(blueprint["native_blueprint"]["cronjob_manage_create"]["continuity"], True)
+            self.assertEqual(blueprint["watch_graduation"]["suggested_preset"], "quiet_swe_watch")
+            self.assertTrue(payload["boundary"]["prepared_is_not_observed"])
 
 
 if __name__ == "__main__":

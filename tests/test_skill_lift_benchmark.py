@@ -162,7 +162,7 @@ class SkillLiftBenchmarkTests(unittest.TestCase):
         payload = hermes_skill_parity_payload()
         self.assertTrue(payload["ok"])
         self.assertEqual(len(payload["consolidation_candidates"]), len(CONSOLIDATION_CANDIDATES))
-        self.assertEqual(payload["catalog"]["value_mechanism_counts"]["executable_toolkit"], 17)
+        self.assertEqual(payload["catalog"]["value_mechanism_counts"]["executable_toolkit"], 18)
 
 
 if __name__ == "__main__":

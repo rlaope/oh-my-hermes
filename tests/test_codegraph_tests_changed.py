@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import json
 import unittest
 from unittest import mock
@@ -418,6 +419,29 @@ class TestSelectionTests(unittest.TestCase):
         else:
             self.assertEqual(variant["status"], "missing")
             self.assertEqual(payload["selected_tests"][0]["changed_paths"], ["src\\pkg\\leaf.py"])
+
+    def test_utf8_bom_preserves_test_selection(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _sample_repo(root)
+            test = root / "tests" / "test_leaf.py"
+            test.write_bytes(codecs.BOM_UTF8 + test.read_bytes())
+
+            payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py"])
+
+        self.assertEqual(payload["scanner_warnings"], [])
+        self.assertIn("tests/test_leaf.py", payload["selected_test_paths"])
+
+    def test_truncated_utf8_bom_still_warns(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _sample_repo(root)
+            (root / "tests" / "test_leaf.py").write_bytes(codecs.BOM_UTF8[:2])
+
+            payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py"])
+
+        self.assertEqual(len(payload["scanner_warnings"]), 1)
+        self.assertIn("tests/test_leaf.py: UnicodeDecodeError", payload["scanner_warnings"][0])
 
     def test_unparseable_test_module_surfaces_as_a_scanner_warning(self) -> None:
         with TemporaryDirectory() as tmp:

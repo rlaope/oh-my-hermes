@@ -71,6 +71,7 @@
 </section><section class="docs-section" id="diagnosis"><h2>记住的规则未被遵守时</h2>
 <p>按顺序排查：记录是否已存储；是否已批准且仍有效；作用域和身份主体是否匹配当前界面；是否被选中；是否符合渲染预算；宿主是否收到；模型是否真正使用？单个召回指示无法回答这整条链上的所有问题。已在当前对话中提供过的记录，也可能不会再次完整注入。</p>
 <p>请 Hermes 检查相关记录及召回排除原因，不要直接假定“记忆坏了”。先修正过期的作用域或审核决定，再考虑增加预算。如果上下文已经送达，但回答忽略了它，应将指令冲突和模型行为与存储问题分开调查。如果结果来自错误的工作流，而非缺失上下文，请参阅<a href="/zh/docs/skill-router/">技能路由器指南</a>。</p>
+<p>想继续之前的任务？请参阅<a href="/zh/faq/#resume-work">如何在另一个界面继续工作</a>。</p>
 </section><section class="docs-section" id="native"><h2>Hermes 原生记忆：读取不等于写入</h2>
 <p>OMH 不会直接改写归 Hermes 所有的 <code>MEMORY.md</code> 或 <code>USER.md</code>。其辅助检查实现可以读取这些文件的只读快照，检查条目和容量。这既不等于修改文件，也不意味着可以访问不透明的宿主内部状态。Hermes 仍通过自己的原生记忆工具编辑这些文件。</p>
 </section><section class="docs-section" id="faq"><h2>常见问题</h2>

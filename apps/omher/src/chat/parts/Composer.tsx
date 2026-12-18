@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Bot, Skill } from "../../lib/protocol";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Bot, Skill, VoiceSendOptions } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
+import { ComposerAura } from "./ComposerAura";
 import { AttachButton, Chips, chipsFor, filesFromTransfer, pluginName, useDropZone, type Chip } from "./Attach";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
@@ -13,8 +14,10 @@ import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand
 import { getDraft, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
+import { commandLike, suggestionKey } from "./nextPrompt";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
 import { useVoiceMic } from "../voice/useVoiceMic";
+import { useVoiceCall } from "../voice/useVoiceCall";
 import { insertTranscript } from "../voice/voice";
 import {
   clearDesignElements,
@@ -54,7 +57,10 @@ const appliedDrafts = new WeakSet<object>();
  * rest of the message as its first message (threadCommand.ts); the token never reaches the bot.
  * ArrowUp on the first line and ArrowDown on the last walk the person's earlier prompts of this chat (promptHistory.ts).
  * With `voice` (a bot's main chat or thread) a microphone records in this window and the bot's own Hermes puts what was
- * said in the draft at the caret, unsent (BOUNDARY rule 54); Enter stops a recording, Escape cancels it. */
+ * said in the draft at the caret, unsent (BOUNDARY rule 54); Enter stops a recording, Escape cancels it.
+ * The opt-in next-prompt suggestion (BOUNDARY rule 96) the chat's last turn offered (`Chat.suggestion`) shows as ghost
+ * text in the mirror layer of the empty box: Tab, or ArrowRight at the end, fills the box with it (never while an IME
+ * composes); Esc or any typing drops it, and so does leaving the chat. It is never sent: Enter stays the person's. */
 export function Composer({
   bot,
   running,
@@ -70,6 +76,7 @@ export function Composer({
   skillsOf,
   plugins: pluginsOn = false,
   commands,
+  modelControl,
   tools,
   action,
   foot,
@@ -77,6 +84,7 @@ export function Composer({
   onNewThread,
   history,
   voice,
+  onVoiceSend,
 }: {
   bot: Bot;
   running: boolean;
@@ -100,6 +108,8 @@ export function Composer({
   plugins?: boolean;
   /** An agent's own commands and skills, listed when the box starts with `/` (or `$`); none = no menu. */
   commands?: AgentCommand[];
+  /** Model control placed on the composer's bottom-left action bar (bot main chats and threads). */
+  modelControl?: ReactNode;
   /** Controls in the row before Send (a New session chat's agent picker). */
   tools?: ReactNode;
   /** Stands in for Send (a terminal agent's Start). */
@@ -116,9 +126,12 @@ export function Composer({
   history?: string[];
   /** The bot whose own Hermes turns the composer's recordings into text (a bot's main chat or one of its threads). */
   voice?: Bot;
+  /** Sends a spoken turn during an active realtime voice call (`voice_turn` / `surface: "voice-live"`, rule 99). */
+  onVoiceSend?: (text: string, opts: VoiceSendOptions) => Promise<void> | void;
 }) {
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
+  const textRevision = useRef(0);
   useEffect(() => setDraft(bot.name, text), [bot.name, text]);
   const [chips, setChips] = useState<Chip[]>([]);
   const [sending, setSending] = useState(false);
@@ -133,6 +146,10 @@ export function Composer({
   const good = chips.filter((c) => !c.reason);
   const has = text.trim().length > 0 || good.length > 0 || designElements.length > 0;
   const store = useStore();
+  const suggestion = store.chats[bot.name]?.suggestion ?? "";
+  const dropSuggestion = store.dropSuggestion;
+  // a suggestion is for the chat it came from: leaving the chat (another bot, thread or session) drops it
+  useEffect(() => () => dropSuggestion(bot.name), [dropSuggestion, bot.name]);
   // where an ArrowUp/ArrowDown walk through `history` stands (promptHistory.ts)
   const recall = useRef<Recall>(null);
   // leaving this chat mid-walk keeps the text typed before the walk as the draft, not the prompt on show
@@ -140,6 +157,7 @@ export function Composer({
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
+    textRevision.current++;
     recall.current = null;
     setErr(null); // a refusal shown under the box (a skill or ./thread with a file) is about the old text
     setText(next);
@@ -161,6 +179,7 @@ export function Composer({
   const [skills, setSkills] = useState<Skill[] | null>(null);
   const [caret, setCaret] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
+  const [typePulse, setTypePulse] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState<number | null>(null);
   const placeCaret = useRef<number | null>(null);
@@ -240,6 +259,7 @@ export function Composer({
   /** A recalled prompt (or the draft back) fills the box, caret at the end; a picker its text would open stays shut,
    *  so the next arrow keeps walking. */
   const showRecalled = (el: HTMLTextAreaElement, step: Step) => {
+    textRevision.current++;
     recall.current = step.recall;
     const next = step.text;
     const f = fragmentAt(next, next.length);
@@ -392,9 +412,44 @@ export function Composer({
     edit(put.text);
   };
   const mic = useVoiceMic({ bot: voice, offline, insert: insertWords, focusBox: () => ref.current?.focus() });
+  const call = useVoiceCall({
+    bot: voice,
+    chatKey: bot.name,
+    offline,
+    onVoiceSend,
+    onStop,
+    cancelDictation: mic.cancel,
+  });
+  const [spark, setSpark] = useState(false);
+  const sparkTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const triggerSpark = useCallback(() => {
+    setSpark(false);
+    if (sparkTimer.current) clearTimeout(sparkTimer.current);
+    requestAnimationFrame(() => {
+      setSpark(true);
+      sparkTimer.current = setTimeout(() => setSpark(false), 520);
+    });
+  }, []);
+  useEffect(() => () => { if (sparkTimer.current) clearTimeout(sparkTimer.current); }, []);
+
+  // the suggestion shows only in an empty box the person can type in, between turns, with nothing else of theirs on it
+  // (never one this box would run as a command: `./thread`, `$skill`)
+  const ghost = suggestion && !commandLike(suggestion, names) && !text && !chips.length && !designElements.length && !reply && !running && !asking && !offline && !mic.busy
+    ? suggestion
+    : "";
+  // what a screen reader hears about it: a visually hidden node the box points at (aria-describedby)
+  const ghostSay = useId();
+  /** Tab or ArrowRight on the ghost: the box holds the suggestion, caret at its end, and the suggestion is spent. It
+   *  only fills the box; sending it stays the person's Enter. */
+  const fillSuggestion = () => {
+    placeCaret.current = ghost.length;
+    edit(ghost);
+    dropSuggestion(bot.name);
+  };
 
   const send = async () => {
     if (!has || offline || sending) return;
+    triggerSpark();
     const sentDesign = designElements;
     if (threadCmd && onNewThread) {
       if (good.length) return setErr(t("thread.cmdFiles"));
@@ -425,13 +480,16 @@ export function Composer({
       edit("");
       return;
     }
+    // A new draft can have the same text and filenames as the one still uploading.
+    const submittedRevision = textRevision.current;
+    const submittedChips = new Set(good.map((c) => c.id));
     setSending(true);
     setErr(null);
     if (sentDesign.length > 0) clearDesignElements(bot.name);
     try {
       await onSendFiles(outText, good);
-      edit("");
-      setChips((cur) => cur.filter((c) => c.reason)); // red chips stay: they were never sent
+      if (textRevision.current === submittedRevision) edit("");
+      setChips((cur) => cur.filter((c) => !submittedChips.has(c.id)));
     } catch (e) {
       if (sentDesign.length > 0) restoreDesignElements(bot.name, sentDesign);
       setErr(e instanceof Error ? e.message : String(e));
@@ -464,9 +522,11 @@ export function Composer({
       onKeyDown={(e) => {
         // Escape cancels a recording (or its transcription) here, before it could stop the bot's running answer; an open
         // picker took it first
-        if (e.key === "Escape" && mic.busy && !e.defaultPrevented && !imeComposing(e)) {
+        if (e.key === "Escape" && (mic.busy || call.active || call.cardOpen) && !e.defaultPrevented && !imeComposing(e)) {
           e.preventDefault();
-          mic.cancel();
+          if (mic.busy) mic.cancel();
+          else if (call.active) call.end();
+          else call.closeCard();
         }
       }}
     >
@@ -482,7 +542,19 @@ export function Composer({
             : tx("cmp.skillHint", { example: <code>/plan</code>, bot: bot.display_name })}
         </div>
       )}
-      <div className={`composer${has ? " has" : ""}`} data-testid="composer-box">
+      <div className="composer-stage">
+        {store.ui.look.aura && (
+          <ComposerAura
+            active={focused || has}
+            typing={focused && has}
+            running={running}
+            spark={spark}
+            pulse={typePulse}
+            caretFrac={Math.min(0.92, 0.06 + ((caret ?? text.length) % 72) / 76)}
+          />
+        )}
+        <div className={`composer${has ? " has" : ""}${running ? " running" : ""}${spark ? " spark" : ""}`} data-testid="composer-box">
+        {call.strip}
         {mic.line}
         <Chips chips={chips} onRemove={remove} />
         {err && (
@@ -544,20 +616,23 @@ export function Composer({
             })}
           </div>
         )}
-        <div className="composer-row">
-          {onSendFiles && (
-            <AttachButton
-              disabled={offline || sending}
-              onFiles={add}
-              plugins={pluginsOn ? readPlugins : undefined}
-              onPlugin={addPlugin}
-              onManage={() => store.openPlugins(bot.name)}
-            />
-          )}
+        <div className="composer-input">
           <div className="cm-field">
-            <div className="cm-mirror" ref={mirror} aria-hidden="true" data-testid="composer-mirror">
-              {tokens.length || picking ? mirrorText(text, tokens, picking && frag ? frag.start : null, anchor) : null}
+            <div className={`cm-mirror${ghost ? " ghosted" : ""}`} ref={mirror} aria-hidden="true" data-testid="composer-mirror">
+              {ghost ? (
+                <>
+                  <span className="cm-ghost" data-testid="composer-suggestion">{ghost}</span>
+                  <span className="cm-ghost-k">{t("cmp.suggestKey")}</span>
+                </>
+              ) : tokens.length || picking ? (
+                mirrorText(text, tokens, picking && frag ? frag.start : null, anchor)
+              ) : null}
             </div>
+            {ghost && (
+              <span id={ghostSay} className="cm-ghost-say" data-testid="composer-suggestion-say">
+                {t("cmp.suggestion", { text: ghost })}
+              </span>
+            )}
             <textarea
               ref={ref}
               rows={1}
@@ -566,19 +641,24 @@ export function Composer({
               autoCapitalize="off"
               autoCorrect="off"
               placeholder={
-                offline
-                  ? (offlineText ?? t("cmp.offline", { bot: bot.display_name }))
-                  : reply
-                    ? t("cmp.replyThere", { bot: bot.display_name })
-                    : asking
-                      ? t("cmp.asking")
-                      : t("cmp.message", { bot: bot.display_name })
+                ghost
+                  ? "" // the mirror draws the suggestion in the placeholder's place
+                  : offline
+                    ? (offlineText ?? t("cmp.offline", { bot: bot.display_name }))
+                    : reply
+                      ? t("cmp.replyThere", { bot: bot.display_name })
+                      : asking
+                        ? t("cmp.asking")
+                        : t("cmp.message", { bot: bot.display_name })
               }
               aria-label={t("cmp.message", { bot: bot.display_name })}
+              aria-describedby={ghost ? ghostSay : undefined}
               data-testid="composer"
               onChange={(e) => {
+                if (suggestion) dropSuggestion(bot.name); // any typing (an IME's too) drops the suggestion
                 edit(e.target.value);
                 trackCaret(e.target);
+                setTypePulse((n) => n + 1);
               }}
               onSelect={(e) => trackCaret(e.currentTarget)}
               onScroll={syncMirror}
@@ -592,6 +672,13 @@ export function Composer({
               }}
               onKeyDown={(e) => {
                 const composing = imeComposing(e);
+                const key = suggestionKey(e, ghost, composing, e.currentTarget.selectionEnd === e.currentTarget.value.length);
+                if (key) {
+                  e.preventDefault();
+                  if (key === "fill") fillSuggestion();
+                  else dropSuggestion(bot.name);
+                  return;
+                }
                 if (threadPicking && !composing) {
                   // Enter or Tab puts `./thread ` in; Enter on a finished `./thread` sends (a new empty thread)
                   if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && tFrag !== "thread")) && !e.shiftKey) {
@@ -686,28 +773,60 @@ export function Composer({
               }}
             />
           </div>
-          {mic.button}
-          {tools}
-          {action ? (
-            action
-          ) : showStop ? (
-            <button type="button" className="send stop" aria-label={t("cmp.stop")} title={t("cmp.stop")} onClick={onStop} data-testid="stop">
-              <StopIcon />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="send"
-              aria-label={t("cmp.send")}
-              title={t("cmp.send")}
-              disabled={!has || offline || sending}
-              onClick={() => void send()}
-              data-testid="send"
-            >
-              <ArrowUp />
-            </button>
-          )}
         </div>
+        <div className="composer-bar">
+          <div className="composer-left">
+            {onSendFiles && (
+              <AttachButton
+                disabled={offline}
+                onFiles={add}
+                plugins={pluginsOn ? readPlugins : undefined}
+                onPlugin={addPlugin}
+                onManage={() => store.openPlugins(bot.name)}
+              />
+            )}
+            {modelControl}
+          </div>
+          <div className="composer-right">
+            {mic.button}
+            {call.button}
+            {tools}
+            {action ? (
+              action
+            ) : showStop ? (
+              <button type="button" className="send stop" aria-label={t("cmp.stop")} title={t("cmp.stop")} onClick={onStop} data-testid="stop">
+                <StopIcon />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="send"
+                aria-label={t("cmp.send")}
+                title={t("cmp.send")}
+                disabled={!has || offline || sending}
+                onClick={() => void send()}
+                data-testid="send"
+              >
+                <ArrowUp />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+      {store.ui.look.aura && store.ui.look.palette !== "hermes" && (
+        <button
+          type="button"
+          className="composer-aura-hide"
+          tabIndex={-1}
+          onClick={() => store.setLook({ aura: false })}
+          aria-label={t("look.hideSnowTip")}
+          title={t("look.hideSnowTip")}
+          data-testid="composer-aura-hide"
+        >
+          <span>{t("look.hideSnow")}</span>
+          <CloseIcon />
+        </button>
+      )}
       </div>
       {heldNote && has && (
         <div className="cmp-held" role="note" data-testid="composer-held">

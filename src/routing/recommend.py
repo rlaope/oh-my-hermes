@@ -29,6 +29,7 @@ from ..plugin_bundle.omh.show_reel_cues import show_reel_request_admitted
 from .missed_route import is_missed_route_feedback
 from .omh_help import is_omh_docs_question
 from .trigger_language_packs import (
+    ORIGIN_SHIPPED,
     ORIGIN_USER,
     TriggerLanguagePack,
     is_latin_script,
@@ -44,6 +45,7 @@ from .bot_template_cues import (
     bot_template_korean_unanchored,
     bot_template_names_the_job,
 )
+from .heretic_cues import HERETIC_SHARED_PHRASES, heretic_korean_match, heretic_korean_unanchored
 from .skill_eval_cues import (
     SKILL_EVAL_JOB_PHRASES,
     SKILL_EVAL_SHARED_PHRASES,
@@ -352,6 +354,19 @@ _TODO_CHECKLIST_EXPLICIT_PHRASES = tuple(
     )
 )
 
+# Match the entire original turn. A phrase also hits "close the story book",
+# and masking a quoted modifier or stripping a path can hide the real object.
+_STORY_CLOSE_REQUESTS = frozenset({
+    "close this story, it is done",
+    "close this story",
+    "close out this story",
+    "close the user story",
+    "close this code story",
+    "wrap up the story",
+    "this story is finished",
+    "close the story",
+})
+
 
 # `app-debugging` holds back every token its phrases are built from (see
 # `_WHOLE_PHRASE_ONLY_TRIGGER_TOKENS`), which leaves a complete phrase at the
@@ -478,6 +493,27 @@ _RELEASE_CUT_EXPLICIT_PHRASES = tuple(
 _SKILL_EVAL_EXPLICIT_PHRASES = tuple(
     normalized_phrase(phrase)
     for phrase in (*SKILL_EVAL_JOB_PHRASES, *SKILL_EVAL_SHARED_PHRASES)
+)
+
+# `heretic` names a training-free edit of a model's behavior. Every everyday
+# token its phrases are built from is held back, so only these complete phrases
+# score. The shared phrases ("uncensor", "reduce sycophancy", "heretic") are
+# also said of a page, an email or a person; the everyday-sense check withdraws
+# them before this runs unless they come alone or beside a word of model
+# weights. The Korean phrases pass `heretic_korean_match`.
+_HERETIC_EXPLICIT_PHRASES = tuple(
+    normalized_phrase(phrase)
+    for phrase in (
+        *HERETIC_SHARED_PHRASES,
+        "abliteration",
+        "abliterate",
+        "abliterating",
+        "directional ablation",
+        "refusal suppression",
+        "refusal direction",
+        "training-free steering",
+        "model steering",
+    )
 )
 
 _AGENT_INSTRUCTIONS_EXPLICIT_PHRASES = tuple(
@@ -1751,6 +1787,19 @@ _SKILL_POLICIES = {
             "fixes at their source (not_loaded first), and offer the with/without reference only for a lift question."
         ),
     ),
+    "heretic": RecommendationPolicy(
+        next_action="prepare_steering_plan",
+        evidence_boundary=(
+            "A steering plan is not an edited model, a refusal or behavior rate, a KL value or a task score until "
+            "observed; OMH edits no weights and runs no model, and no edited model is kept without the unmodified "
+            "baseline scored on the same held-out prompts and task."
+        ),
+        wrapper_guidance=(
+            "Prepare steering_target/v1 with the lane (a style behavior or `refusal`), scorer and margin; "
+            "contrast_prompt_plan/v1 from the person's prompt sets with a held-out split; steering_damage_gate/v1 "
+            "with KL and the held-out task score for every lane; and steering_trial_pick/v1 from the toolkit scripts."
+        ),
+    ),
     "bot-template": RecommendationPolicy(
         next_action="prepare_bot_template",
         evidence_boundary=(
@@ -2036,6 +2085,19 @@ _SKILL_POLICIES.update(
             wrapper_guidance=(
                 "Name the capability family and the requested state, list the workflows it withholds and the core "
                 "skills it always retains, and state the command that reverses it. Never guess the family."
+            ),
+        ),
+        "mobile-pair": RecommendationPolicy(
+            next_action="run_mobile_pair",
+            evidence_boundary=(
+                "`omh mobile pair` writes one tagged SSH key line and reads host facts; it is not "
+                "evidence that the SSH server is on, that the phone connected, or that its host key was pinned."
+            ),
+            wrapper_guidance=(
+                "Explain interactive terminal access as this account and obtain explicit consent before running "
+                "`omh mobile pair --allow-interactive --json '<key>'`. Report status, host, port, "
+                "user and the ed25519 fingerprint, and hand every administrator or settings-window step back to the "
+                "person. Never ask for the phone's secret key."
             ),
         ),
         "running-work-board": RecommendationPolicy(
@@ -2848,7 +2910,7 @@ def recommendation_for_definition(
     ).to_dict()
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _recommend_skills_cached(key: _RawMessageKey, apply_guardrails: bool) -> tuple[Recommendation, ...]:
     q = key.query or RoutingQuery.from_message(key.raw)
     prepared_definitions = _prepared_routable_definitions()
@@ -3470,6 +3532,39 @@ _WHOLE_PHRASE_ONLY_TRIGGER_TOKENS = {
             "will",
         }
     ),
+    # `heretic` is built from "model", "steering", "vector", "remove",
+    # "reduce", "fewer", "less", "refusals", "censorship", "direction" and
+    # "training" -- a steering wheel, an antenna's steering vector, fewer
+    # customer refusals and a less formal email all say them. Only its complete
+    # phrases score. "abliterated" names a model already edited, which is then
+    # quantized or served by its own owner, so it is not credited either.
+    "heretic": frozenset(
+        {
+            "abliterated",
+            "activation",
+            "ablation",
+            "censorship",
+            "direction",
+            "directional",
+            "fewer",
+            "free",
+            "less",
+            "model",
+            "reduce",
+            "refusal",
+            "refusals",
+            "remove",
+            "steering",
+            "suppression",
+            "sycophancy",
+            "sycophantic",
+            "the",
+            "training",
+            "training-free",
+            "vector",
+            "vectors",
+        }
+    ),
     # `internal-audit` is built from "internal", "control", "audit", "test",
     # "sampling", "evidence", "material", "weakness", "significant",
     # "deficiency", "segregation", "duties" and "sox" -- a codebase audit, a
@@ -3603,6 +3698,12 @@ _WHOLE_PHRASE_ONLY_TRIGGER_TOKENS = {
             "wallet",
         }
     ),
+    # `mobile-pair` is built from "pair", "phone", "connect", "link", "app"
+    # and "mobile": "my phone will not pair with my headphones" offered it as
+    # a bare-token clarify candidate. Only the complete phrases score, and
+    # "pair my phone" / "pair the phone" also need a word of the computer, SSH
+    # or OMH beside them unless said alone (`EVERYDAY_SENSE_PHRASES`).
+    "mobile-pair": frozenset({"app", "connect", "link", "mobile", "pair", "pairing", "phone"}),
     # `mobile-release` is built from "app", "store", "play", "google",
     # "release", "code", "signing", "privacy", "data", "safety", "form",
     # "review", "track" and "android" -- a phone's store app, a gift card, a
@@ -4581,6 +4682,28 @@ def user_trigger_pack_phrase_match(query: str | RoutingQuery) -> tuple[str, str]
 
 
 @lru_cache(maxsize=1)
+def _shipped_trigger_pack_cues() -> tuple[tuple[str, str, str], ...]:
+    """Index authored cue labels by the same skill and trigger fold the scorer reports."""
+    return tuple(
+        (skill, phrase, normalized_phrase(phrase))
+        for pack in _trigger_pack_packs()
+        if pack.origin == ORIGIN_SHIPPED
+        for skill, phrases in pack.skills
+        for phrase in phrases
+    )
+
+
+def shipped_trigger_pack_matches(query: str | RoutingQuery) -> dict[tuple[str, str], str]:
+    """Candidates for the hint bridge. Only the router can confirm which actually scored."""
+    normalized = RoutingQuery.coerce(query).normalized
+    return {
+        (skill, f"trigger:{folded}"): phrase
+        for skill, phrase, folded in _shipped_trigger_pack_cues()
+        if folded in normalized and _trigger_phrase_match(normalized, folded)
+    }
+
+
+@lru_cache(maxsize=1)
 def _pack_trigger_token_holdback() -> dict[str, frozenset[str]]:
     return {
         skill: _normalized_trigger_token_holdback(frozenset(tokens))
@@ -4868,6 +4991,10 @@ def _score_definition(
         normalized_query
     ):
         return None
+    if explicit_skill != definition.name and definition.name == "heretic" and heretic_korean_unanchored(
+        normalized_query
+    ):
+        return None
 
     if definition.name == explicit_skill:
         score += 12
@@ -5044,7 +5171,10 @@ def _score_definition(
     ):
         score += 12
         matched.add("direct:ops_review_risks_and_blockers")
-    if definition.name == "todo-checklist" and _todo_checklist_explicit_match(normalized_query):
+    if definition.name == "todo-checklist" and (
+        _todo_checklist_explicit_match(normalized_query)
+        or " ".join(normalized_phrase(raw_query).split()).removesuffix(".") in _STORY_CLOSE_REQUESTS
+    ):
         score += 30
         matched.add("direct:todo_checklist")
     if definition.name == "release-cut" and _release_cut_explicit_match(normalized_query):
@@ -5068,6 +5198,9 @@ def _score_definition(
     if definition.name == "bot-template" and _bot_template_explicit_match(normalized_query):
         score += 30
         matched.add("direct:bot_template")
+    if definition.name == "heretic" and _heretic_explicit_match(normalized_query):
+        score += 30
+        matched.add("direct:heretic")
     if definition.name == "data-pipelines" and _data_pipelines_explicit_match(normalized_query):
         score += 30
         matched.add("direct:data_pipelines")
@@ -5993,6 +6126,13 @@ def _skill_eval_explicit_match(normalized_query: str) -> bool:
     if any(phrase_is_spoken(normalized_query, phrase) for phrase in _SKILL_EVAL_EXPLICIT_PHRASES):
         return True
     return skill_eval_korean_match(normalized_query)
+
+
+def _heretic_explicit_match(normalized_query: str) -> bool:
+    """A phrase that names a training-free behavior edit of a model, in English or anchored Korean."""
+    if any(phrase_is_spoken(normalized_query, phrase) for phrase in _HERETIC_EXPLICIT_PHRASES):
+        return True
+    return heretic_korean_match(normalized_query)
 
 
 def _bot_template_explicit_match(normalized_query: str) -> bool:

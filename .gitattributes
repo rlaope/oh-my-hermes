@@ -46,6 +46,12 @@ agent-skills/omh-commit-pr-authoring/toolkit/** text eol=lf
 src/skills/inference_serving_toolkit/** text eol=lf
 skills/omh-inference-serving/toolkit/** text eol=lf
 agent-skills/omh-inference-serving/toolkit/** text eol=lf
+src/skills/heretic_toolkit/** text eol=lf
+skills/omh-heretic/toolkit/** text eol=lf
+agent-skills/omh-heretic/toolkit/** text eol=lf
+src/skills/verification_gate_toolkit/** text eol=lf
+skills/omh-verification-gate/toolkit/** text eol=lf
+agent-skills/omh-verification-gate/toolkit/** text eol=lf
 # The pack's digest inventory, copied verbatim as every installer's receipt.
 agent-skills/.omh-agent-skills-manifest.json text eol=lf
 
@@ -110,3 +116,10 @@ apps/omher/src/sessions/term/fixtures/*.bin binary
 # Recorded `hermes auth list` output (the bridge pool parser's fixtures): Hermes ends its listing with a blank line,
 # kept as recorded, so the whitespace gate does not apply to them.
 apps/omher/bridge/tests/fixtures/auth-list/*.txt -whitespace
+
+# Vite-built static preview bundle (contains minified Three.js GLSL shader strings with tabs/trailing spaces).
+site/app-preview/assets/** -whitespace
+
+# The generated Desktop plugin and standalone archive must match across checkouts.
+examples/desktop-plugins/omh-celestials/** text eol=lf
+src/install/desktop/omh-celestials/plugin.js text eol=lf

@@ -20,7 +20,12 @@ load_local_package()
 
 from _delegation_state import PARENT, dispatched, homes, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
-from omh.plugin_bundle.omh.delegation_ledger import observe_delegate_call  # noqa: E402
+from omh.plugin_bundle.omh.delegation_ledger import (  # noqa: E402
+    observe_delegate_call,
+    observe_subagent_stop,
+    read_ledger,
+)
+from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from test_dag_tool import FEATURE, call, child_started, handoff, node, slots_table  # noqa: E402
 
 FORBIDDEN = dag_run.FORBIDDEN_PREFIX
@@ -178,6 +183,241 @@ class ChildExitSettleTests(unittest.TestCase):
         self.assertEqual(accepted["status"], "ok", accepted)
         attempt = next(item for item in stored["nodes"] if item["id"] == "api")["attempts"][-1]
         self.assertNotIn("child_exit", attempt)
+
+
+class LifecycleStageTests(unittest.TestCase):
+    def test_node_moves_through_all_five_named_stages(self) -> None:
+        fresh = dag_run.new_record(PARENT, "feat", "", "", [node("api", scope=("a.py",)),
+                                                            node("ui", depends_on=("api",), scope=("b.py",))], 0)
+        derived = dag_run.derive(fresh, [], 0.0)
+        self.assertEqual(derived["api"]["stage"], "defined")
+        self.assertEqual(derived["ui"]["stage"], "defined")
+
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
+                                                     node("ui", depends_on=("api",), scope=("b.py",))])
+            defined = call(action="status", run="feat")
+            by_id = {row["id"]: row for row in defined["nodes"]}
+            self.assertEqual(by_id["ui"]["stage"], "defined")
+            self.assertEqual(by_id["api"]["stage"], "dispatched")
+            stored = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
+            self.assertEqual(stored["nodes"][0]["attempts"][-1]["stage"], "dispatched")
+
+            now = time.time()
+            child_started(home, "feat", "api", now=now)
+            running_status = call(action="status", run="feat")
+            api_row = next(row for row in running_status["nodes"] if row["id"] == "api")
+            self.assertEqual(api_row["stage"], "running")
+
+            stop(home, "child-api", "completed", now=now + 1)
+            terminal_status = call(action="status", run="feat")
+            api_row = next(row for row in terminal_status["nodes"] if row["id"] == "api")
+            self.assertEqual(api_row["stage"], "terminal")
+
+            handoff(home, "feat", "api")
+            settled = call(action="settle", run="feat", node="api", outcome="accepted")
+            self.assertEqual(settled["status"], "ok", settled)
+            settled_status = call(action="status", run="feat")
+            api_row = next(row for row in settled_status["nodes"] if row["id"] == "api")
+            self.assertEqual(api_row["stage"], "settled")
+            stored = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
+            self.assertEqual(stored["nodes"][0]["attempts"][-1]["stage"], "settled")
+
+    def test_legacy_attempts_without_stage_remain_valid_and_derive_stage(self) -> None:
+        record = dag_run.new_record(PARENT, "feat", "", "", [node("api", scope=("a.py",))], 0)
+        legacy_open = {"n": 1, "handed_out_at": 10.0, "fallback": False, "settled_at": None, "outcome": "",
+                       "reason": "", "provider_error": False}
+        record["nodes"][0]["attempts"] = [legacy_open]
+        self.assertTrue(dag_run._record_shape_ok(record))
+        self.assertEqual(dag_run.attempt_stage(legacy_open), "dispatched")
+        self.assertEqual(dag_run.attempt_stage(legacy_open, {"child_session_id": "c1"}), "running")
+        self.assertEqual(dag_run.attempt_stage(legacy_open, {"child_session_id": "c1", "stop": {"status": "completed"}}),
+                         "terminal")
+        legacy_closed = {**legacy_open, "settled_at": 20.0, "outcome": "accepted"}
+        self.assertEqual(dag_run.attempt_stage(legacy_closed), "settled")
+
+        bad = copy.deepcopy(record)
+        bad["nodes"][0]["attempts"][0]["stage"] = "unknown_stage"
+        self.assertFalse(dag_run._record_shape_ok(bad))
+
+
+class HandoffPathExpansionTests(unittest.TestCase):
+    def test_handoff_placeholders_expand_in_task_and_export_without_mutating_record(self) -> None:
+        with homes() as home:
+            record = dag_run.new_record(PARENT, "feat", "", "", [
+                node("api", scope=("a.py",), prompt="DO: build api\nSCOPE: a.py\nVERIFY: pytest\nWrite {{handoff}}"),
+                node("ui", depends_on=("api",), scope=("b.py",),
+                     prompt="DO: read {{handoff:api}} then write {{handoff}}\nSCOPE: b.py\nVERIFY: pytest"),
+            ], 0)
+            api_path = dag_run.node_handoff(record, home.omh, "api")
+            ui_path = dag_run.node_handoff(record, home.omh, "ui")
+            api_ctx = context_of(record, "api", home)
+            ui_ctx = context_of(record, "ui", home)
+            exported = dag_tool.export_goal(record, [{"unit_id": "api"}, {"unit_id": "ui"}], omh_home=home.omh)
+        self.assertIn(f"Write {api_path}", api_ctx)
+        self.assertIn(f"read {api_path} then write {ui_path}", ui_ctx)
+        self.assertNotIn("{{handoff", api_ctx)
+        self.assertNotIn("{{handoff", ui_ctx)
+        self.assertIn(f"Write {api_path}", exported)
+        self.assertIn(f"read {api_path} then write {ui_path}", exported)
+        self.assertIn("{{handoff}}", record["nodes"][0]["prompt"])
+
+    def test_handoff_placeholder_respects_backend_root_and_carried_handoff(self) -> None:
+        with homes() as home:
+            record = dag_run.new_record(PARENT, "feat", "", "", [
+                node("api", scope=("a.py",)),
+                node("ui", depends_on=("api",), scope=("b.py",),
+                     prompt="DO: read {{handoff:api}} and write {{handoff}}\nSCOPE: b.py\nVERIFY: pytest"),
+            ], 0)
+            record["handoff_root"] = "/remote/user/.omh/dag"
+            record["nodes"][0]["attempts"] = [{
+                "n": 1, "handed_out_at": 1.0, "settled_at": 2.0, "outcome": dag_run.CARRIED,
+                "carried_from": {"run": "prev", "handoff": "/remote/user/.omh/dag/prior/prev/api.md"},
+            }]
+            ui_ctx = context_of(record, "ui", home)
+            ui_path = dag_run.node_handoff(record, home.omh, "ui")
+        self.assertIn("read /remote/user/.omh/dag/prior/prev/api.md", ui_ctx)
+        self.assertIn(f"and write {ui_path}", ui_ctx)
+        self.assertTrue(ui_path.startswith("/remote/user/.omh/dag/"))
+
+    def test_lint_warns_when_hand_typed_handoff_path_disagrees_or_ref_is_unknown(self) -> None:
+        with homes() as home:
+            good_rec = dag_run.new_record(PARENT, "feat", "", "", [node("api", scope=("a.py",))], 0)
+            canonical = dag_run.node_handoff(good_rec, home.omh, "api")
+            matching = dag_run.new_record(PARENT, "feat", "", "", [
+                node("api", scope=("a.py",),
+                     prompt=f"DO: see docs/dag/design.md and write {canonical}\nSCOPE: a.py\nVERIFY: pytest"),
+            ], 0)
+            self.assertFalse(any(f.startswith("handoff_path_mismatch:") for f in matching["lint"]), matching["lint"])
+            self.assertFalse(any(f.startswith("handoff_ref_unknown:") for f in matching["lint"]), matching["lint"])
+
+            mismatched = dag_run.new_record(PARENT, "feat", "", "", [
+                node("api", scope=("a.py",),
+                     prompt="DO: write ~/.omh/runtime/dag/feat/api.md\nSCOPE: a.py\nVERIFY: pytest"),
+                node("ui", depends_on=("api",), scope=("b.py",),
+                     prompt="DO: read {{handoff:ghost}}\nSCOPE: b.py\nVERIFY: pytest"),
+            ], 0)
+        self.assertTrue(any(f.startswith("handoff_path_mismatch:api:") for f in mismatched["lint"]), mismatched["lint"])
+        self.assertIn("handoff_ref_unknown:ui:ghost", mismatched["lint"])
+
+
+class VerifyToolHistoryTests(unittest.TestCase):
+    def _define_and_start_verify(self, home) -> float:
+        slots_table(home)
+        home.hermes.joinpath("config.yaml").write_text("delegation:\n  max_concurrent_children: 10\n")
+        call(action="define", run="feat", nodes=[
+            node("api", scope=("a.py",)),
+            node("verify", role="verify", depends_on=("api",)),
+        ])
+        now = time.time()
+        child_started(home, "feat", "api", now=now)
+        handoff(home, "feat", "api")
+        stop(home, "child-api", "completed", now=now + 1)
+        self.assertEqual(call(action="settle", run="feat", node="api", outcome="accepted")["status"], "ok")
+        child_started(home, "feat", "verify", now=now + 2)
+        handoff(home, "feat", "verify")
+        return now + 2
+
+    def _stop_with_tools(self, home, child: str, history: list, *, now: float) -> None:
+        observe_subagent_stop(
+            {"parent_session_id": PARENT, "parent_turn_id": "turn-3", "child_session_id": child, "child_role": "leaf",
+             "child_summary": "SECRET SUMMARY TEXT", "child_status": "completed", "tool_call_history": history,
+             "duration_ms": 4_000, **home.hooks()},
+            now=now,
+        )
+
+    def test_verify_child_that_only_read_and_wrote_is_refused_accepted_and_marked_unrun_on_fail(self) -> None:
+        with homes() as home:
+            now = self._define_and_start_verify(home)
+            self._stop_with_tools(home, "child-verify", [
+                {"tool": "read_file", "args": {"path": "SECRET_ARG"}},
+                {"tool_name": "write_file", "output": "SECRET_OUT"},
+            ], now=now + 1)
+            refused = call(action="settle", run="feat", node="verify", outcome="accepted")
+            failed = call(action="settle", run="feat", node="verify", outcome="failed", reason="verify did not run")
+            stored = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
+            ledger_text = "".join(path.read_text(encoding="utf-8") for path in home.omh.rglob("*.json"))
+        self.assertEqual(refused["reason"], "verify_never_ran")
+        self.assertEqual(failed["status"], "ok", failed)
+        attempt = next(item for item in stored["nodes"] if item["id"] == "verify")["attempts"][-1]
+        self.assertEqual(attempt["child_tools"], {"read_file": 1, "write_file": 1})
+        self.assertIs(attempt["verify_ran"], False)
+        self.assertNotIn("SECRET_ARG", ledger_text)
+        self.assertNotIn("SECRET_OUT", ledger_text)
+
+    def test_verify_child_that_ran_terminal_is_accepted_and_failed_marks_verify_ran_true(self) -> None:
+        with homes() as home:
+            now = self._define_and_start_verify(home)
+            self._stop_with_tools(home, "child-verify", [
+                {"name": "read_file"},
+                {"tool": "terminal"},
+                {"tool": "terminal"},
+                "write_file",
+            ], now=now + 1)
+            accepted = call(action="settle", run="feat", node="verify", outcome="accepted")
+            stored = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
+        self.assertEqual(accepted["status"], "ok", accepted)
+        attempt = next(item for item in stored["nodes"] if item["id"] == "verify")["attempts"][-1]
+        self.assertEqual(attempt["child_tools"], {"read_file": 1, "terminal": 2, "write_file": 1})
+        self.assertIs(attempt["verify_ran"], True)
+
+        with homes() as home:
+            now = self._define_and_start_verify(home)
+            self._stop_with_tools(home, "child-verify", [{"tool": "execute_code"}, {"tool": "write_file"}], now=now + 1)
+            failed = call(action="settle", run="feat", node="verify", outcome="failed", reason="tests failed")
+            stored = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
+        self.assertEqual(failed["status"], "ok", failed)
+        attempt = next(item for item in stored["nodes"] if item["id"] == "verify")["attempts"][-1]
+        self.assertIs(attempt["verify_ran"], True)
+
+    def test_verify_without_tool_history_remains_backwards_compatible(self) -> None:
+        with homes() as home:
+            now = self._define_and_start_verify(home)
+            stop(home, "child-verify", "completed", now=now + 1)
+            accepted = call(action="settle", run="feat", node="verify", outcome="accepted")
+            stored = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
+            ledger = read_ledger(home.omh, PARENT)
+        self.assertEqual(accepted["status"], "ok", accepted)
+        attempt = next(item for item in stored["nodes"] if item["id"] == "verify")["attempts"][-1]
+        self.assertNotIn("child_tools", attempt)
+        self.assertNotIn("verify_ran", attempt)
+        verify_child = next(c for c in ledger["children"] if c["child_session_id"] == "child-verify")
+        self.assertNotIn("tools", verify_child["stop"])
+
+    def test_non_verify_node_is_not_refused_for_read_write_tools(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            home.hermes.joinpath("config.yaml").write_text("delegation:\n  max_concurrent_children: 10\n")
+            call(action="define", run="feat", nodes=FEATURE)
+            now = time.time()
+            child_started(home, "feat", "api", now=now)
+            handoff(home, "feat", "api")
+            self._stop_with_tools(home, "child-api", [{"tool": "read_file"}, {"tool": "write_file"}], now=now + 1)
+            accepted = call(action="settle", run="feat", node="api", outcome="accepted")
+            stored = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
+        self.assertEqual(accepted["status"], "ok", accepted)
+        attempt = next(item for item in stored["nodes"] if item["id"] == "api")["attempts"][-1]
+        self.assertEqual(attempt["child_tools"], {"read_file": 1, "write_file": 1})
+        self.assertNotIn("verify_ran", attempt)
+
+    def test_unjoined_stop_preserves_tool_history_for_verify(self) -> None:
+        from omh.plugin_bundle.omh.delegation_ledger import with_unjoined_stop
+
+        with homes() as home:
+            now = time.time()
+            observe_subagent_stop(
+                {"parent_session_id": PARENT, "parent_turn_id": "turn-3", "child_session_id": "child-rotated",
+                 "child_role": "leaf", "child_summary": "SECRET", "child_status": "completed",
+                 "tool_call_history": [{"tool": "read_file"}, {"tool": "write_file"}],
+                 "duration_ms": 2_000, **home.hooks()},
+                now=now,
+            )
+            ledger = read_ledger(home.omh, PARENT)
+        attached = with_unjoined_stop({"child_session_id": "child-rotated"}, ledger["unjoined_stops"])
+        self.assertEqual(attached["stop"]["tools"], {"read_file": 1, "write_file": 1})
+        self.assertEqual(dag_run.child_tools(attached), {"read_file": 1, "write_file": 1})
+        self.assertFalse(dag_run.verify_ran(dag_run.child_tools(attached)))
 
 
 if __name__ == "__main__":

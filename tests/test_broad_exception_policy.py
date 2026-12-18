@@ -396,7 +396,7 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         INTENTIONAL,
         "The register-time warm-up only pre-loads modules; it computes and returns nothing. A failed import "
         "leaves the modules unloaded, and each call site (`context_brief._capability_family_cards`, "
-        "`awareness._user_trigger_pack_route_decision`) imports them again and takes its own guarded, "
+        "`awareness._trigger_pack_route_decision`) imports them again and takes its own guarded, "
         "reported path, exactly as it did with no warm-up.",
     ),
     ClassifiedSite(
@@ -405,6 +405,13 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         INTENTIONAL,
         "Already carries the #637 split: ImportError/ModuleNotFoundError takes the standalone "
         "path, any other exception returns `_observation_error(...)` with the error text.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/hooks/tool_hooks.py",
+        "report",
+        INTENTIONAL,
+        "A host-provided log handler can raise arbitrary exceptions. A failed diagnostic after a pre-tool "
+        "decision must never replace a safety veto with a missing directive.",
     ),
     ClassifiedSite(
         "src/plugin_bundle/omh/hooks/tool_hooks.py",
@@ -567,11 +574,20 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "src/commands/setup.py",
         "_installer_self_update_release",
         INTENTIONAL,
-        "`omh update` on an installer-managed stable install asks npm for the newest release through "
+        "An installer-managed `omh update` targeting stable asks npm for the newest release through "
         "the update notice's urllib reader, which can raise an http.client error this module may not "
-        "import as well as OSError and ValueError. Any failure returns the skip reason naming the "
-        "error, so the command package stays on the installed release and the card says why; it is "
-        "never relabeled as an update, and it never falls back to the `main` archive.",
+        "import as well as OSError and ValueError. A failure returns a reason to skip a stable refresh "
+        "or stop a switch from main. Neither path falls back to the `main` archive.",
+    ),
+    ClassifiedSite(
+        "src/commands/local_setup.py",
+        "_safe_call",
+        INTENTIONAL,
+        "`omh local-setup` probes four loopback runtime ports through the loopback bridge. A non-HTTP "
+        "listener on one of them (an SSH banner on :8080) raises an http.client error this module may "
+        "not import, alongside OSError and ValueError. The handler turns any failure into that engine's "
+        "`unreachable` row naming the exception class, so the other engines' models and the JSON plan "
+        "still come out. It is never relabeled as a discovered model or an empty healthy engine.",
     ),
     ClassifiedSite(
         "src/commands/docs.py",
@@ -990,6 +1006,13 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
     ),
     ClassifiedSite(
         "src/plugin_bundle/omh/consistency_trigger.py",
+        "run_workspace_probe",
+        INTENTIONAL,
+        "Transfers any workspace reader error through its private future to the observing hook, which keeps "
+        "the same budget and failure handling as inline reads. A worker cannot update turn state on its own.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/consistency_trigger.py",
         "snapshot_before_edit",
         INTENTIONAL,
         "Runs in pre_tool_call before an edit and must never fail or alter that edit. A failure is logged as a "
@@ -1255,8 +1278,12 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # `_resolve_profile_omh_home`, `_append_skill_telemetry_jsonl`, `_emit_kanban_event` (2 handlers),
 # `_safe_default_hermes_home`, `_deliver_warm_review`, `maybe_run_warm_reviewer`,
 # `_resolve_workspace_root` (2 handlers), `emit_session_update`, `post_omh_card`, and `_rpc_dag_state`.
-EXPECTED_HANDLER_COUNT = 135
-EXPECTED_ANCHOR_COUNT = 122
+# 135 -> 136 / 122 -> 123: `local_setup._safe_call`, the `omh local-setup` runtime probe (a non-HTTP
+# listener's http.client error is that engine's `unreachable` row, never a crash that drops the others).
+# 136 -> 137 / 123 -> 124: run_workspace_probe returns a read failure to its original caller (#3721).
+# 137 -> 138 / 124 -> 125: slow-stage diagnostics cannot change pre-tool decisions (#3721).
+EXPECTED_HANDLER_COUNT = 138
+EXPECTED_ANCHOR_COUNT = 125
 
 
 class DerivedSite(NamedTuple):

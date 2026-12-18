@@ -120,8 +120,8 @@ test("light: a selected segment stands out from its track on the Settings pages"
   await page.getByTestId("settings-nav-general").click();
   const c = await page.getByTestId("theme-seg").evaluate((seg) => ({ track: getComputedStyle(seg).backgroundColor, on: getComputedStyle(seg.querySelector("button.on")!).backgroundColor }));
   expect(c.track, JSON.stringify(c)).not.toBe(c.on);
-  // the track is --raise2 (#e9e5eb), the selected segment white
-  expect(c.track).toBe("rgb(233, 229, 235)");
+  // the track is --raise2 (#e4e7ec), the selected segment white
+  expect(c.track).toBe("rgb(228, 231, 236)");
 });
 
 test("Computer is a page now: no Soon mark in the nav", async ({ page }) => {

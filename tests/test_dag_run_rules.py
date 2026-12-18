@@ -297,7 +297,8 @@ class ParkedNodeTests(unittest.TestCase):
                                                   "settled_at": 101 if outcome else None}]
                 derived = dag_run.derive(record, [], 200)
                 self.assertEqual(derived["a"], {"child": None, "attempts": 1, "waits_on": [],
-                                                "held_by": [], "state": expected})
+                                                "held_by": [], "state": expected,
+                                                "stage": dag_run.lifecycle_stage(expected)})
                 dependent = {"accepted": "ready", "failed": "held", "blocked": "held"}.get(outcome, "waiting")
                 self.assertEqual(derived["b"]["state"], dependent)
                 self.assertEqual(dag_run.cycles_left(record, "a"), dag_run.MAX_REPAIR_CYCLES)
@@ -1338,7 +1339,7 @@ class ReviewCategoryLintTests(unittest.TestCase):
                            ("flash", "glm-5.3-flash", "low"))
         architect_only = options(("sol", "openai/gpt-6.1-sol", "medium"), ("kimi-x", "kimi-k3.1-pro", "xhigh"),
                                  ("flash", "glm-5.3-flash", "low"))
-        served = options(("sol", "openai/gpt-6.1-sol", "medium"), ("astra", "openai/gpt-6.2-astra", "xhigh"),
+        served = options(("sol", "openai/gpt-6.1-sol", "medium"), ("astra", "openai/gpt-6.3-astra", "xhigh"),
                          ("flash", "glm-5.3-flash", "low"))
         definitions = [node("api", scope=("src/api.py",)), node("ui", category="unspecified-low", scope=("src/ui.py",)),
                        node("diff", category="review", depends_on=("api", "ui"), role="review"),
@@ -1681,7 +1682,8 @@ class GoalVerdictTests(unittest.TestCase):
             handoff(home, "feat", "survey")
             done = call(action="settle", run="feat", node="survey", outcome="accepted")
         self.assertEqual((done["state"], done["verdict"], done["verdict_reasons"]), ("done", "unverified", ["no_producers"]))
-        self.assertIn("nothing was built for a verify node to check", done["say"])
+        self.assertIn("no declared producers or verification node", done["say"])
+        self.assertNotIn("No node wrote files", done["say"])
         self.assertNotIn("extend", done["say"])
 
     def test_the_graph_names_a_verdict_only_for_a_finished_run(self) -> None:

@@ -188,3 +188,104 @@ and its "no limit" row is the lane's first baseline.
   host.)
 - Windows (ConPTY) and Linux. The bench and every test that starts a program are unix-only; macOS is the only place
   they ran.
+
+## Interactive echo with a one-shot flush
+
+[interactive.json](interactive.json) compares `3f421ed48` with the same code plus the candidate
+`src-tauri/src/sessions.rs`. It records both Git blobs because only formatting, a comment and test code changed
+after timing. On one M4 Pro running macOS 26.6.2, the median of four runs of 200 single-byte writes to raw
+`/bin/cat` fell from **5.100 to 0.099 ms** and the median run p95 from **5.286 to 0.195 ms**. Timing ends at
+the Rust sink and excludes IPC and rendering. Bulk throughput fell slightly from 206.14 to 203.90 MiB/s and CPU
+time rose from 3.073 to 3.108 ms/MiB. The two Ctrl+C pairs are a check with a simulated busy page.
+
+To repeat, build each arm in `src-tauri` with `cargo test --locked --release --lib --no-run` and keep both test
+executables. Set `OMHER_PTY_BENCH_BUSY_PAGE=1` and point `OMHER_PTY_BENCH_FILE` at 200 copies of a 1 MiB block
+of repeating lowercase ASCII a–z, restarting at a for each block. Set `OMHER_PTY_BENCH_ONE` in turn to `echo`,
+`sink_cat` and `page_interrupt_20ms`. Follow each scenario's `pair_order` in the JSON, using a fresh process for
+each arm under the heavy lock above. Run the binary with `pty_bench::pty_bench_one --exact --ignored --nocapture
+--test-threads=1` and take each field's median across all `PTY_BENCH` rows for that arm and scenario.
+
+## Agent screen reads, closure and an ordinary shell control
+
+The app checks the bottom of an agent terminal for a possible permission
+dialog. A regular build log can rule it out after one row. A real dialog
+still needs its options, title and a second matching read before the full
+screen is used for the answer card.
+
+[Detector samples](screen-scan.json) compare the detector from `2ab733f8e`
+with the recorded candidate blob on one M4 Pro Mac. Both read the same
+populated xterm buffer with 120 columns, no renderer and the locked xterm
+package. The candidate uses a fresh cache in each scan, indexed by distance
+from the bottom just as in `sessions.ts`. The input ends with a normal log line. Repeated reads hit xterm's
+own line cache. For each height and arm, warm up for 500 scans, then take
+the median of all six batches of 1,000 scans in the recorded order.
+
+| Screen | Rows read per scan, base → candidate | Median batch time, base → candidate |
+| --- | ---: | ---: |
+| 30 rows | 30 → 1 | 0.483 → 0.179 ms |
+| 96 rows | 96 → 1 | 0.730 → 0.134 ms |
+
+To repeat with Node 24 or later, run the following in `apps/omher` with
+the recorded candidate checked out. The script verifies the base blob.
+
+```sh
+d=$(mktemp -d)
+git show 2ab733f8e:apps/omher/src/sessions/term/screenAsk.ts > "$d/base.mts"
+node bench/pty/screen-scan.mjs "$d/base.mts"
+```
+
+The batch is artificial. A running agent screen is inspected on a 250 ms
+timer when output arrives, with a separate confirmation delay. The
+classifier test also replays recorded Claude Code and Codex dialogs.
+[Captured card checks](detector.json) compare two reads 300 ms apart across
+18 cases from both agents. All 36 checks preserved debounce behavior and
+card contents. For the recorded 30-row Claude Code and Codex dialogs the
+first check translated 18 and 21 rows respectively. The confirmed card read
+all 30 rows once, reusing the rows already inspected. A blank screen still
+required every row. The lifecycle tests cover a PTY that starts late, output after Restart,
+Undo and final close.
+
+### Four local PTYs
+
+[Native shell samples and source IDs](terminal-flow.json) compare the same
+base against its three changed terminal files, leaving the xterm engine
+unchanged. The same macOS debug Tauri shell used WKWebView, WebGL, a
+development Vite server and four real zsh PTYs per launch. The bridge's
+bot list was synthetic. One tab was visible and three detached. No coding
+agent ran in these tabs. This checks the common terminal path separately
+from the detector.
+
+The planned order was six alternating pairs. All twelve launches met the visibility checks.
+The analysis uses baseA, newA, newB, baseB, baseC, newC, newD, baseD, baseE, newE, newF, baseF. Each launch exercised 48 idle keys, 768 visible
+lines, 96 scroll steps, selection, 384 lines in each detached tab, three
+rounds of 3,200 numbered ANSI rows per tab with 16 keys after each round,
+and split Unicode and escape sequences. Each arm verified
+230,400 numbered rows and 19,174,020 bytes of
+ordered credit at the page callback. Timing starts at xterm input for
+individual keys and at command dispatch for four-way bulk output.
+
+| Median | Base | Candidate | Samples per arm |
+| --- | ---: | ---: | ---: |
+| Idle key to render callback | 2 ms | 2 ms | 288 |
+| First key after each burst to parsed buffer | 1.5 ms | 1 ms | 18 |
+| First key after each burst to render callback | 10 ms | 5.5 ms | 18 |
+| Post-burst key to parsed buffer | 1 ms | 1 ms | 288 |
+| Post-burst key to render callback | 2 ms | 2 ms | 288 |
+| Manual scroll callback interval | 17 ms | 17 ms | 570 |
+| Four programs to the last parsed marker, including shell setup | 46.5 ms | 42 ms | 18 |
+| Bulk rounds and subsequent keys, app and WebKit CPU | 0.93 s | 0.895 s | 6 |
+| Entire workload, app and WebKit CPU | 2.905 s | 2.74 s | 6 |
+| End of run, summed app and WebKit RSS | 805.55 MiB | 814.65 MiB | 6 |
+
+Timings pool all observations per arm, dropping the first scroll callback
+of each launch. Resource figures use medians of per-launch totals. The
+post-burst render medians across launches were 2, 2, 2, 2, 2, 3 ms in the
+base and 2, 2, 2, 2, 5.5, 2 ms in the candidate. The p95 over all
+288 post-burst keys was 15 → 15 ms, using nearest rank.
+For just the first key of each round, the p95 to the parsed buffer was
+3 → 6 ms and the p95 to the renderer was 18 → 13 ms.
+The full post-burst key timings were unchanged. The first-key sample is
+small and noisy, and this shell control never invoked an agent detector.
+The observed differences cannot establish a general terminal speedup.
+Render callbacks precede physical display. RSS may count shared pages twice.
+These short runs cannot establish long-term usage or hardware GPU load.

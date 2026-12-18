@@ -35,6 +35,70 @@ const approval = (b: string, id: string): BridgeEvent => ({
 });
 
 describe("selectAsks", () => {
+  it("streaming in another bot skips an unchanged history, but ending the owning turn removes its card", () => {
+    let s = run(initialState(), [
+      { event: "turn.start", bot: "busy" },
+      { event: "turn.start", bot: "waiting" },
+      approval("waiting", "a1"),
+    ]);
+    let reads = 0;
+    const waiting = s.chats.waiting;
+    const items = new Proxy(waiting.items, {
+      get(target, key, receiver) {
+        if (key === "0") reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    s = { ...s, chats: { ...s.chats, waiting: { ...waiting, items } } };
+    expect(selectAsks(s).map((a) => a.item.request_id)).toEqual(["a1"]);
+    expect(reads).toBeGreaterThan(0);
+    reads = 0;
+    s = run(s, [{ event: "delta", bot: "busy", text: "answer" }], T0 + 3000);
+    expect(selectAsks(s).map((a) => a.item.request_id)).toEqual(["a1"]);
+    expect(reads).toBe(0);
+    s = run(s, [{ event: "turn.end", bot: "waiting", outcome: "interrupted" }], T0 + 4000);
+    expect(selectAsks(s)).toEqual([]);
+  });
+
+  it("streaming words into an active chat keeps its open asks without revisiting old rows", () => {
+    let s = run(initialState(), [{ event: "turn.start", bot: "kami" }, approval("kami", "q")]);
+    let reads = 0;
+    const old = { id: "old", text: "earlier", ts: 1, get kind() { reads++; return "assistant" as const; } };
+    const chat = s.chats.kami;
+    s = { ...s, chats: { kami: { ...chat, items: [old, ...chat.items] } } };
+    expect(selectAsks(s).map((a) => a.item.request_id)).toEqual(["q"]);
+    expect(reads).toBeGreaterThan(0);
+    reads = 0;
+    s = run(s, [{ event: "delta", bot: "kami", text: "hello" }], T0 + 3000);
+    expect(selectAsks(s).map((a) => a.item.request_id)).toEqual(["q"]);
+    expect(reads).toBe(0);
+    s = run(s, [{ event: "prompt.expired", bot: "kami", request_id: "q", reason: "timeout" }], T0 + 4000);
+    expect(selectAsks(s)).toEqual([]);
+  });
+
+  it("reuses the complete waiting list across text chunks without mixing chats or revisions", () => {
+    const original = run(initialState(), [
+      { event: "turn.start", bot: "kami" },
+      approval("kami", "one"),
+      { event: "turn.start", bot: "lin", session: "thread" },
+      { event: "clarify.request", bot: "lin", session: "thread", request_id: "two", question: "Which?", choices: ["a", "b"] },
+    ]);
+    const asks = selectAsks(original);
+    expect(asks.map((a) => a.item.request_id)).toEqual(["one", "two"]);
+    const newer = run(original, [
+      { event: "delta", bot: "kami", text: "one" },
+      { event: "delta", bot: "lin", session: "thread", text: "two" },
+    ], T0 + 4000);
+    expect(selectAsks(newer)).toBe(asks);
+    expect(newer.chats.kami.lastEventAt).toBe(T0 + 4000);
+    expect(newer.chats[folderKey("lin", "thread")].lastEventAt).toBe(T0 + 5000);
+    expect(original.chats.kami.turn?.streaming).toBe("");
+    const expired = run(newer, [{ event: "prompt.expired", bot: "kami", request_id: "one", reason: "timeout" }]);
+    expect(selectAsks(expired).map((a) => a.item.request_id)).toEqual(["two"]);
+    const fork = run(original, [{ event: "delta", bot: "kami", text: "different snapshot" }]);
+    expect(selectAsks(fork).map((a) => a.item.request_id)).toEqual(["one", "two"]);
+  });
+
   it("lists open approvals and questions across bots, oldest first, and drops answered or expired ones", () => {
     let s = run(initialState(), [
       { event: "turn.start", bot: "friren" },

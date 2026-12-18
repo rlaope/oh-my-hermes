@@ -109,6 +109,19 @@ body.side-resizing * {
   pointer-events: none;
   z-index: 1;
 }
+/* the chevron names the open bot's threads it hides ("2 more"), beside it, in the timestamp gray */
+.side-sec[data-more-label]:has(> [data-more="below"], > [data-more="both"], > [data-fade])::after {
+  content: attr(data-more-label);
+  padding-left: calc(50% + 9px);
+  box-sizing: border-box;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--quiet);
+  white-space: nowrap;
+}
+.side-sec[data-more-label]:has(> [data-fade])::after {
+  padding-top: 14px; /* on the chevron's line, under the fade */
+}
 .side-sec:has(> [data-fade])::after {
   height: 28px;
   background:
@@ -192,6 +205,7 @@ body.side-resizing * {
 }
 .ss-h {
   font-size: 10.5px;
+  line-height: 15px;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.07em;
@@ -231,9 +245,21 @@ body.side-resizing * {
 .ss-item.off:hover {
   background: none;
 }
+.ss-item:focus,
 .ss-item:focus-visible {
   outline: none;
   background: var(--raise2);
+}
+.ss-launcher-dlg .ss-item:focus,
+.ss-launcher-dlg .ss-item:focus-visible,
+.ss-launcher-dlg .ss-fold:focus,
+.ss-launcher-dlg .ss-fold:focus-visible,
+.ss-launcher-dlg .ss-reg-open:focus,
+.ss-launcher-dlg .ss-reg-open:focus-visible {
+  outline: none;
+  background: var(--active-row);
+  color: var(--ink);
+  box-shadow: inset 2.5px 0 0 var(--accent);
 }
 .ss-item:disabled .ss-ic {
   /* the official mark stays as is; "Not installed" in the text says why the row is off */
@@ -571,6 +597,33 @@ body.side-resizing * {
 .ss-head-mark {
   width: 26px;
   height: 26px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+/* Compact terminal header: tight 38px bar gives TUI/CLI panes more vertical rows without cramping controls */
+.head.ss-head-term {
+  height: 38px;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+}
+.head.ss-head-term .ss-head-mark {
+  width: 20px;
+  height: 20px;
+}
+.head.ss-head-term .head-title[data-testid="session-title"] {
+  font-size: 13px;
+}
+.head.ss-head-term .ss-head-path,
+.head.ss-head-term .ss-head-st {
+  font-size: 11px;
+}
+.head.ss-head-term .head-right {
+  gap: 4px;
+}
+.head.ss-head-term .ui-ib {
+  width: 24px;
+  height: 24px;
 }
 /* the session's name: it can be a long sentence, so it gives way to the path and the controls */
 .head .head-title[data-testid="session-title"] {
@@ -700,18 +753,7 @@ body.side-resizing * {
 .ss-split-side.dim > .ss-ended {
   opacity: var(--pane-dim);
 }
-/* Active focus border: crisp 2px top edge + subtle perimeter hairline + whisper-soft top ambient wash + 140ms GPU pulse */
-.ss-split[data-focus-border="true"] .ss-split-side.focused::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 28px;
-  z-index: 1;
-  pointer-events: none;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent);
-}
+/* Active focus border: crisp 2px top edge + subtle 1px perimeter hairline (no top gradient wash over TUI line 1) */
 .ss-split[data-focus-border="true"] .ss-split-side.focused::after {
   content: "";
   position: absolute;
@@ -721,7 +763,7 @@ body.side-resizing * {
   opacity: 0.88;
   box-shadow:
     inset 0 2px 0 0 color-mix(in srgb, var(--accent) 82%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, var(--line-strong));
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, var(--line-strong));
 }
 .ss-split[data-focus-border="true"] .ss-split-side.focus-pulse::after {
   animation: focus-border-pulse var(--dur-focus) var(--ease-out-quint) both;
@@ -1170,6 +1212,82 @@ body.split-dragging .xterm {
 .ss-restart:hover {
   color: var(--ink);
 }
+/* A normal footer keeps the last lines of restored output clear of the action. */
+.ss-idle.is-paused:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.ss-paused {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--muted);
+}
+.ss-idle .ss-paused {
+  cursor: pointer;
+}
+.ss-chat:not(.ss-idle) > .ss-paused {
+  width: min(var(--thread-w), calc(100% - 32px));
+  margin-inline: auto;
+  padding-inline: 0;
+}
+.ss-paused-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ss-paused-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ss-paused-title svg {
+  flex: none;
+}
+.ss-paused-prog {
+  color: var(--body);
+}
+.ss-paused-sub {
+  flex-basis: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ss-resume-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  background: var(--raise2);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+}
+.ss-resume-btn svg {
+  color: var(--muted);
+}
+.ss-resume-btn:hover {
+  border-color: var(--line-strong);
+  background: var(--hover);
+}
+.ss-resume-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 /* an approval or question waits: amber, the app's "needs attention" colour (never the brand gradient) */
 :root {
   --needs: #eaaf55;
@@ -1546,8 +1664,8 @@ body.split-dragging .xterm {
   height: 30px;
   padding: 0 10px;
   border-radius: var(--r);
-  background: var(--g-accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: 12px;
   font-weight: 560;
   flex: none;
@@ -1558,7 +1676,8 @@ body.split-dragging .xterm {
   color: var(--quiet);
 }
 .ss-go:not(:disabled):hover {
-  filter: brightness(1.08);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* "1 still running in the background" (or "1 waiting in the background"): a quiet label after the status, never a
@@ -2084,20 +2203,7 @@ body.split-dragging .xterm {
   display: grid;
   place-items: center;
 }
-.side,
-.head,
-.dock,
-/* the running colour (a row's lane and spinner, the running dots and counts): omher's brand violet, the wordmark
-   lavender on dark (6.2:1 on the sidebar) and the logo violet on light (4.5:1), never the warning yellow */
-.sd {
-  --term-run: var(--w1);
-}
-[data-theme="light"] .side,
-[data-theme="light"] .head,
-[data-theme="light"] .dock,
-[data-theme="light"] .sd {
-  --term-run: var(--l1);
-}
+/* --term-run is unified in theme/tokens.css (:root / [data-theme="light"]) */
 .tst.busy {
   color: var(--term-run);
 }
@@ -2934,7 +3040,7 @@ body.split-dragging .xterm {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: min(13vh, 108px);
+  padding-top: min(10vh, 84px);
   background: rgba(0, 0, 0, 0.56);
   animation: ss-launch-fade 120ms ease-out both;
 }
@@ -2954,8 +3060,9 @@ body.split-dragging .xterm {
   position: relative;
   left: auto;
   right: auto;
-  width: min(500px, calc(100vw - 32px));
-  max-height: min(70vh, 540px);
+  width: min(680px, calc(100vw - 48px));
+  min-height: min(360px, 54vh);
+  max-height: min(82vh, 720px);
   display: flex;
   flex-direction: column;
   background: color-mix(in srgb, var(--pop) 97%, var(--bg));
@@ -3343,4 +3450,90 @@ body.split-dragging .xterm {
   font-size: 11px;
   font-weight: 500;
   flex: none;
+}
+
+/* Hermes Cloud machines in sidebar & Cmd+T launcher (rule 88) */
+.tg-dev-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--muted);
+}
+.tg-dev-dot.connected {
+  background: var(--ok);
+}
+.tg-dev-dot.ready {
+  background: var(--ansi-4, #7aa7f5);
+}
+.tg-dev-dot.failed {
+  background: var(--danger);
+}
+.ss-dev-dot.asleep,
+.tg-dev-dot.asleep {
+  background: var(--muted);
+}
+.tg-cloud.asleep .tg-dev-n {
+  color: var(--muted);
+}
+.tg-cloud-tag {
+  margin-left: auto;
+  padding: 0 5px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 4px;
+  background: var(--raise2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  flex: none;
+}
+.tg-cloud-act {
+  height: 20px;
+  padding: 0 7px;
+  margin-right: 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--raise2);
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+}
+.tg-cloud-act:hover {
+  background: var(--hover);
+}
+.ss-cloud-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+.ss-cloud-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ss-cloud-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.ss-cloud-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.ss-cloud-msg {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--body);
+}
+.ss-cloud-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }

@@ -47,6 +47,7 @@ from _local_package import load_local_package
 load_local_package()
 from omh.plugin_bundle.omh.hooks.llm_hooks import awareness_system_prompt_section
 from omh.plugin_bundle.omh.omh_identities import identity_catalog_context
+from omh.plugin_bundle.omh.category_protocol import category_protocol_for, category_protocol_section
 from omh.plugin_bundle.omh.child_calibration import child_calibration_section
 from omh.plugin_bundle.omh.delegation_protocol import delegation_protocol_section
 from omh.plugin_bundle.omh.main_calibration import main_calibration_section
@@ -58,6 +59,9 @@ for platform in ("cli", "discord", "cron", "subagent"):
         out[f"{platform}/{model}"] = {
             "omh.awareness": awareness_system_prompt_section(info),
             "omh.awareness/no-identities": awareness_system_prompt_section({**info, "omh_home": empty}),
+            "omh.category-protocol": category_protocol_section(info),
+            "omh.category-protocol/review-deep": category_protocol_for("review-deep", model),
+            "omh.category-protocol/quick": category_protocol_for("quick", model),
             "omh.child-calibration": child_calibration_section(info),
             "omh.delegation-protocol": delegation_protocol_section(info),
             "omh.main-calibration": main_calibration_section(info),

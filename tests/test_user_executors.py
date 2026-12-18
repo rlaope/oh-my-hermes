@@ -790,7 +790,7 @@ class OperatorHomeTests(unittest.TestCase):
 
 class PresetTests(unittest.TestCase):
     def test_every_preset_row_validates_as_an_opt_in_reference(self) -> None:
-        self.assertEqual(len(preset_ids()), 9)
+        self.assertEqual(len(preset_ids()), 10)
         for preset_id in preset_ids():
             with self.subTest(preset_id=preset_id):
                 preset = PRESETS[preset_id]
@@ -915,6 +915,26 @@ class RenderUserArgvTests(unittest.TestCase):
 
         argv = render_user_argv(spec, prompt="p", prompt_file=prompt_file)
         self.assertEqual(argv, ["my-agent", "--task-file", str(prompt_file)])
+
+    def test_agy_keeps_the_prompt_attached_after_optional_flags(self) -> None:
+        spec, issues = validate_executor_entry("agy", {"preset": "agy"})
+        self.assertEqual(issues, ())
+        assert spec is not None
+        prompt = "--flag $(id); `pwd` 'quote'\n{brace} | $HOME"
+        for model, effort, flags in (
+            ("", "", []),
+            ("m", "", ["--model", "m"]),
+            ("", "high", ["--effort", "high"]),
+            ("m", "high", ["--model", "m", "--effort", "high"]),
+        ):
+            with self.subTest(model=model, effort=effort):
+                argv = render_user_argv(spec, prompt=prompt, model=model, effort=effort)
+                self.assertEqual(argv, ["agy", *flags, "-p", prompt])
+
+        self.assertEqual(render_user_argv(spec, prompt="next"), ["agy", "-p", "next"])
+        self.assertEqual(PRESETS["agy"].argv, ("agy", "-p", "{prompt}"))
+        self.assertEqual(PRESETS["agy"].model, ("--model", "{model}"))
+        self.assertEqual(PRESETS["agy"].effort, ("--effort", "{effort}"))
 
     def test_devin_session_fragments_render_before_the_prompt_separator(self) -> None:
         spec, issues = validate_executor_entry("devin", {"preset": "devin"})

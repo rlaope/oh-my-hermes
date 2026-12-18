@@ -31,6 +31,7 @@ import {
   type UsageMeter,
 } from "./usageFormat";
 import { useUsagePrefs } from "./usagePrefs";
+import { useHoverCards } from "./hoverCards";
 
 const REFRESH_MS = 60_000;
 const R = 11.5;
@@ -337,6 +338,8 @@ export function Usage() {
 
   activeAnchorRef.current = activeAnchor;
   const isPinned = Boolean(open?.pinned && activeAnchor);
+  // Settings › General › Sidebar › "Show details on hover": off, a card opens only on a click (pinned)
+  const peek = useHoverCards() && !isPinned;
 
   useEffect(() => {
     if (open && !activeAnchor) setOpen(null);
@@ -431,8 +434,8 @@ export function Usage() {
               data-testid="usage-api"
               aria-label={apiSummary(apiProviders).meterLabel}
               aria-expanded={isActive}
-              onMouseEnter={() => !isPinned && setOpen({ kind: "meter", id: API_METER_ID, pinned: false })}
-              onFocus={() => !isPinned && setOpen({ kind: "meter", id: API_METER_ID, pinned: false })}
+              onMouseEnter={() => peek && setOpen({ kind: "meter", id: API_METER_ID, pinned: false })}
+              onFocus={() => peek && setOpen({ kind: "meter", id: API_METER_ID, pinned: false })}
               onClick={() =>
                 setOpen(activeAnchor === API_METER_ID && isPinned ? null : { kind: "meter", id: API_METER_ID, pinned: true })
               }
@@ -456,8 +459,8 @@ export function Usage() {
             data-state={p.state}
             aria-label={meterLabel(p)}
             aria-expanded={isActive}
-            onMouseEnter={() => !isPinned && setOpen({ kind: "meter", id: p.id, pinned: false })}
-            onFocus={() => !isPinned && setOpen({ kind: "meter", id: p.id, pinned: false })}
+            onMouseEnter={() => peek && setOpen({ kind: "meter", id: p.id, pinned: false })}
+            onFocus={() => peek && setOpen({ kind: "meter", id: p.id, pinned: false })}
             onClick={() =>
               setOpen(activeAnchor === p.id && isPinned ? null : { kind: "meter", id: p.id, pinned: true })
             }
@@ -480,8 +483,8 @@ export function Usage() {
           data-testid="usage-more"
           aria-label={t("use.moreLabel", { n: overflow.length })}
           aria-expanded={activeAnchor === MORE_METER_ID}
-          onMouseEnter={() => !isPinned && setOpen({ kind: "more", pinned: false })}
-          onFocus={() => !isPinned && setOpen({ kind: "more", pinned: false })}
+          onMouseEnter={() => peek && setOpen({ kind: "more", pinned: false })}
+          onFocus={() => peek && setOpen({ kind: "more", pinned: false })}
           onClick={() => setOpen(activeAnchor === MORE_METER_ID && isPinned ? null : { kind: "more", pinned: true })}
         >
           <span className="usage-more-n">+{overflow.length}</span>

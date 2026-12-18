@@ -138,7 +138,7 @@ dispatched fanout unit prompt starts with:
   The head tells a unit to end with a `fanout_unit_result/v1` block and to
   return `input_required` to a parent. Neither exists in a benchmark run, so
   the note states that `.omh-benchmark-answer.json` is the graded deliverable
-  and takes precedence over any other return format named above it. Both
+  and takes precedence over any other return format named above it. All
   unit arms carry the note.
 - `unit_lean` sends `unit` with the head blocks named in
   `UNIT_LEAN_OMITTED_BLOCKS` (`lib/omh_live.py`) removed, and nothing else.
@@ -147,9 +147,10 @@ dispatched fanout unit prompt starts with:
   holds the head's only JSON example. A later arm can vary the set by name.
 
 Every run record carries `prompt_digest`, the SHA-256 of the exact prompt text
-its condition sent (the text itself is never kept). It also carries
-`head_omitted_blocks`: `[]` for `unit`, the omitted names for `unit_lean`, and
-`null` for conditions without the head. The offline `fake` harness receives
+its condition sent (the text itself is never kept). The field
+`head_omitted_blocks` holds `[]` for `unit` and `unit_search_kinds`, the omitted
+names for `unit_lean`, and `null` for conditions without the head.
+The offline `fake` harness receives
 the condition prompt built with an empty route (no calibration) and echoes its
 digest, so the offline matrix covers both arms. Pair the arms with
 `--baseline-condition unit --optimized-condition unit_lean`:
@@ -176,6 +177,53 @@ version-aware:
 Provider parameters are not claimed unless Hermes actually exposes them and the
 observation records them.
 
+### Search output contracts
+
+Use `unit_search_kinds` to test whether an explicit output vocabulary
+changes exact search scores. It sends the unchanged `unit` prompt followed
+by one line naming the allowed values for each location's `kind` field.
+The public task supplies the categories. The prompt builder reads no
+answer key, file location or expected count. Both arms retain the same
+`task_digest` and `head_omitted_blocks: []`, with distinct `prompt_digest`
+values. The validator still compares full `(path, line, kind)` triples.
+
+Only `run` supports this opt-in condition. Select the REFERENCES and
+PREDICATE templates explicitly with the D- or E- prefix for the chosen
+split. The following offline example uses fresh files because runs append.
+
+```bash
+bench=benchmarks/live-model-tools/v1
+out=$(mktemp -d)
+for arm in unit unit_search_kinds; do
+  python "$bench/bench.py" run --harness fake --condition "$arm" \
+    --split evaluation --templates E-REFERENCES,E-PREDICATE \
+    --output "$out/$arm.jsonl"
+done
+python "$bench/analyze.py" --baseline "$out/unit.jsonl" \
+  --optimized "$out/unit_search_kinds.jsonl" --baseline-condition unit \
+  --optimized-condition unit_search_kinds --output "$out/report.json"
+```
+
+For live comparisons, use a manifest limited to the actual models on
+both sides. Analysis requires both search templates at all three pinned
+evaluation seeds per live model. Other comparisons retain the full matrix.
+These six observations cannot clear the 30-observation public claim gate.
+A difference measures sensitivity to the output specification on these
+tasks. Keep it separate from claims about general coding ability or the
+backend version served by a gateway.
+
+Each search grade includes `location_diagnostics`. A submitted path and
+line count once even when several kinds share them. A missing or malformed
+kind contributes to `malformed_entries` while preserving a valid coordinate.
+An absent or non-list container sets `invalid_locations_shape`. The model's
+`search_diagnostics` summary reports each arm separately. Coordinate and
+shape errors can overlap. A kind-only failure requires complete coordinates,
+a well-formed answer and no unrelated failures. Historical grades without
+diagnostics and transport failures are excluded from the diagnostic counts.
+An arm with no diagnostics is null. If neither arm has any, the section
+is omitted. An explicitly unknown
+Hermes cost stays null even when the usage file contains a zero placeholder.
+
 ## Latest measured status
 
 The 2026-08-13 evaluation run completed the full offline fake matrix:
@@ -193,8 +241,9 @@ audit pipeline execute end to end. It is not model-performance evidence.
 Route: og `deepseek/deepseek-v4.1-flash-eco` (the gateway's discount serving of
 V4.1 Flash, 90% off list), effort `high`, `hermes_current_session` through a
 dedicated bench profile (`agent.max_turns` 150), Hermes Agent 0.23.1, OMH at
-`0c7ef61d8` plus the arm's edit. The eco id is not a declared projection, so it
-receives the family `deepseek` block, not the `deepseek-v4.1-flash` override:
+`0c7ef61d8` plus the arm's edit. At that revision the eco id received
+the family `deepseek` block. The [later unit comparison](#deepseek-flash-eco-worker-comparison-2026-12-15)
+changed the qualified Eco worker at `high` only. In this earlier run,
 `family` and `optimized` sent byte-identical prompts on all 30 instances.
 
 Baseline, `--split evaluation`, 3 reps (90 runs per condition):
@@ -4382,3 +4431,233 @@ How to read it:
 
 Records, manifests, and lane scripts are in
 the owner's local `bench-archive/prompt-audit-2026-10-04/runs` (outside git).
+
+## GPT-6.3 Astra worker calibration, 2026-12-14
+
+Both worker prompts passed all 12 synthetic edits. The compact prompt used
+174 tool calls against 193 for the previous prompt. Nine tasks used fewer
+tools, two tied and one used more. This is evidence about execution
+efficiency on this panel. The shared ceiling leaves accuracy gains untested.
+
+### Design
+
+- Compare the shipped GPT-6.3 Astra worker text at `fe785d1fb` (identical to
+  the GPT-6.2 Astra worker text) with the focused-search text. Both use
+  **GPT-6.3 Astra**. The model, route, shared head, tools, answer contract,
+  task generators and controller validators stay fixed. Only the exact worker
+  entry changes. The `baseline` and `family` conditions answer other questions.
+- Hermes `2e0157dd93`, `hermes_current_session`, `openai-codex`, requested
+  `xhigh`, condition `unit`, default patch surface, `--test-env`, no edit
+  directive, no git initialization. Usage confirmed the model and provider
+  on every trial. It did not independently report effective effort. Each
+  run has its own workspace and temporary interpreter path.
+- One run per arm per template in table order, evaluation seed `104729`.
+  The compact arm ran first in odd rows and second in even rows, serially.
+  The panel covers four impact edits including defaulted arguments, all
+  four consistency edits, all three rename edits and the evaluation bug fix.
+  Both arms used the same task timeout of 240 seconds.
+  No trials were dropped.
+- Pilot runs on `D-BUGFIX` (seed `7919`) are excluded. A first version
+  asking for the most likely breakage passed but consumed 87,240 tokens
+  against 64,565. The compact pilot used 63,128 against a fresh 84,779.
+  The spread between repeated controls is one reason to use paired tasks.
+  `E-BUGFIX` shares the pilot template and uses a different seed.
+- The runner read total tokens and API calls from Hermes usage telemetry.
+  Tool calls came from the matching session's `tool_call_count` after exit.
+  Seconds cover the live trial, excluding controller grading. Tokens include
+  cached input. The subscription reported `included`, so no dollar savings
+  are inferred.
+
+### Observations
+
+Each cell shows previous / compact. Each row passed in both arms.
+
+| Template | Tool calls | API calls | Total tokens | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| I-SIGNATURE | 24 / 18 | 7 / 6 | 87122 / 71415 | 109.414 / 66.314 |
+| C-DECOY | 16 / 12 | 9 / 8 | 101240 / 84570 | 127.03 / 87.231 |
+| L-RENAME-SHADOW | 14 / 14 | 6 / 6 | 66670 / 66061 | 72.942 / 73.709 |
+| I-RETURN-SHAPE | 19 / 18 | 6 / 6 | 72315 / 69362 | 79.307 / 54.409 |
+| C-SCOPE-TRAP | 12 / 12 | 6 / 5 | 62485 / 51515 | 39.407 / 41.114 |
+| I-DEFAULTED | 13 / 11 | 8 / 9 | 88143 / 94507 | 65.875 / 55.32 |
+| E-BUGFIX | 11 / 14 | 5 / 6 | 52059 / 64876 | 41.497 / 47.075 |
+| L-RENAME-EXPORTS | 15 / 14 | 6 / 6 | 65919 / 65237 | 38.368 / 41.426 |
+| I-KWARG | 17 / 16 | 6 / 6 | 70167 / 68531 | 51.489 / 49.81 |
+| C-TEST-UPDATE | 13 / 11 | 6 / 6 | 64023 / 61804 | 41.344 / 39.52 |
+| L-RENAME-ALIAS | 18 / 15 | 6 / 6 | 69342 / 68280 | 45.97 / 45.768 |
+| C-DUPLICATE | 21 / 19 | 12 / 10 | 144131 / 114659 | 68.113 / 63.518 |
+| **Total** | **193 / 174** | **83 / 80** | **943616 / 880817** | **780.756 / 665.214** |
+
+The compact arm used fewer tools in both order groups (96 to 89 when it
+ran first, 97 to 85 when it ran second). Token use fell in ten tasks and
+rose in two. Removing the largest saving, `C-DUPLICATE`, leaves a reduction
+of 33,327 tokens over the other eleven pairs. The smaller prompt itself
+saves 147 UTF-8 bytes per affected unit. That byte count cannot explain
+all variation in turns or context.
+
+For an exploratory interval, draw 12 paired differences with replacement
+10,000 times from the table in row order (`random.Random(20260813).choices`,
+reseed per metric). The 250th and 9,750th sorted means for compact minus
+previous were [−2.75, −0.33] tool calls, [−19.42, −1.23] seconds and
+[−11,552, +556] tokens per task. The token interval includes zero. These
+intervals describe variation across the selected templates. They do not
+measure run-to-run noise, correct for multiple outcomes or control gateway
+latency. The panel does not establish an improvement on full repository
+issues, non-coding native children, main chat, other effort levels or other
+models.
+
+### Reproduction
+
+Use `bench.py run` at each revision with the same authenticated provider,
+`--condition unit --harness hermes_current_session --test-env`,
+`--current-session-provider openai-codex`,
+`--extra-model id=gpt-6.3-astra,provider=openai-codex,effort=xhigh,family=gpt`,
+`--model gpt-6.3-astra --seeds 104729`, and one `--templates` value per
+invocation. Set the edit timeout in a temporary manifest and pass it with
+`--manifest`. Use `--split impact-ab` for I, `consistency-ab` for C,
+`lsp-ab` for L and `evaluation` for E. The L split names the fixture set.
+The tested surface was patch throughout. Live trials require
+`--allow-paid-live --max-paid-calls 1` per invocation. The limit counts
+scheduled tasks, not model turns. Check the telemetry for a completed
+matching model before comparing records.
+
+The maintainer's local archive `bench-archive/astra63-2026-12-14/` holds
+the manifest, original runner scripts, records and worker patch outside
+Git. The SHA-256 of `runs/counts.json` is
+`60678baac21307ed700ebecc279a30bb2ec6dc431992938c274e16b34a4091bc`.
+The compact worker block alone hashes to
+`3ad9ad2a38f4b67cb8858b292b06cd1e4131a973422a3e3695f6d76fcd4e57df`.
+
+## Sol and Terra worker comparison, 2026-12-14
+
+Keep the compact worker for GPT-6.2 Sol only. On eight matched edits,
+the change preserved all eight passes and reduced total tokens in seven
+tasks. Tool calls decreased in four and increased in four. GPT-6.1 Terra
+also passed every task, but its candidate increased total tokens and API
+calls, so it keeps the GPT family block.
+
+### Conditions and decision
+
+The control at `54ebbab9b` was Sol's 463-byte exact worker or Terra's
+293-byte GPT family worker. The candidate was the same 289-byte block
+in both comparisons. It limits lookups to missing context, asks for
+definitions and uses together and reuses prior verification unless inputs
+change or evidence conflicts. The shared head, composer and tool surface
+stayed fixed. The preselected rule for each model required preserving all
+passing tasks, reducing both total tokens and total tool calls, and no
+increase in API calls. Timing alone could not select a winner.
+
+We used the preceding Astra protocol with `--condition unit`, Hermes
+`2e0157dd93`, provider `openai-codex`, effort requested at `high`, seed
+`130363`, and one run per arm per row. The model IDs below were confirmed
+in usage records with subscription status `included`. No effective effort
+was independently reported. The eight edit templates were fixed before
+running. For each template, Sol ran before Terra. The shipped prompt
+ran first on odd Sol rows and even Terra rows. No trials were discarded.
+The controller graded final workspaces. Totals count cached input once.
+Tool counts come from each matching Hermes session, API calls from usage
+telemetry, and wall time from the live trial before grading.
+
+| Model | Passed | Tools | Total tokens | API calls | Seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| GPT-6.2 Sol | 8 / 8 | 106 / 104 | 620756 / 571025 | 56 / 52 | 400.611 / 369.847 |
+| GPT-6.1 Terra | 8 / 8 | 114 / 106 | 651684 / 661734 | 59 / 60 | 352.844 / 349.740 |
+
+Each cell is shipped / candidate. Both arms passed every row below.
+
+| Model | Template | Tools | Total tokens | API calls | Seconds |
+| --- | --- | ---: | ---: | ---: | ---: |
+| gpt-6.2-sol | E-RENAME | 8 / 9 | 50460 / 49820 | 5 / 5 | 33.93 / 32.215 |
+| gpt-6.2-sol | I-SIGNATURE | 15 / 17 | 81129 / 72393 | 7 / 6 | 62.422 / 53.444 |
+| gpt-6.2-sol | C-DECOY | 13 / 14 | 111645 / 98215 | 10 / 9 | 67.918 / 48.516 |
+| gpt-6.2-sol | L-RENAME-SHADOW | 14 / 12 | 67642 / 65260 | 6 / 6 | 43.206 / 39.659 |
+| gpt-6.2-sol | E-BUGFIX | 13 / 12 | 96587 / 74242 | 9 / 7 | 50.631 / 46.668 |
+| gpt-6.2-sol | I-RETURN-SHAPE | 17 / 15 | 81815 / 69012 | 7 / 6 | 53.925 / 57.361 |
+| gpt-6.2-sol | C-TEST-UPDATE | 9 / 10 | 61946 / 73470 | 6 / 7 | 34.867 / 43.928 |
+| gpt-6.2-sol | L-RENAME-ALIAS | 17 / 15 | 69532 / 68613 | 6 / 6 | 53.712 / 48.056 |
+| gpt-6.1-terra | E-RENAME | 9 / 8 | 58814 / 48770 | 6 / 5 | 30.744 / 28.886 |
+| gpt-6.1-terra | I-SIGNATURE | 19 / 17 | 79410 / 68355 | 7 / 6 | 42.982 / 39.541 |
+| gpt-6.1-terra | C-DECOY | 15 / 12 | 110964 / 109438 | 10 / 10 | 58.211 / 47.889 |
+| gpt-6.1-terra | L-RENAME-SHADOW | 14 / 12 | 76836 / 75807 | 7 / 7 | 38.554 / 35.993 |
+| gpt-6.1-terra | E-BUGFIX | 13 / 12 | 87931 / 93325 | 8 / 9 | 47.574 / 46.322 |
+| gpt-6.1-terra | I-RETURN-SHAPE | 17 / 16 | 69017 / 81889 | 6 / 7 | 43.502 / 47.339 |
+| gpt-6.1-terra | C-TEST-UPDATE | 8 / 8 | 61392 / 62007 | 6 / 6 | 35.563 / 40.093 |
+| gpt-6.1-terra | L-RENAME-ALIAS | 19 / 21 | 107320 / 122143 | 9 / 10 | 55.714 / 63.677 |
+
+Using the preceding paired bootstrap recipe with eight draws per sample,
+the exploratory mean token difference intervals were [−12,801, +550] for
+Sol and [−4,918, +7,338] for Terra. Both include zero. The Sol change
+reduces the prompt by 174 bytes in each affected golden case. The panel
+cannot establish a general accuracy or latency benefit. Full repository
+issues, other efforts and non-coding children were not measured.
+
+To repeat, use the preceding reproduction instructions with the model,
+effort, seed and templates above. The compact Sol entry is also the
+experimental override for Terra. The maintainer's local archive
+`bench-archive/sol-terra-2026-12-14/` includes the arm runner, analysis
+and records. The SHA-256 of `counts.json` is
+`994eee81891c71bf8773c26e79f21c67c2b22d5fdb5817439668c686d5ce3a96`.
+
+## DeepSeek Flash Eco worker comparison, 2026-12-15
+
+Use the existing V4.1 Flash worker for `deepseek/deepseek-v4.1-flash-eco`
+at `high` on DeepSeek units. The worker reduced total tokens in 13 of 16
+paired trials and preserved every passing case. The longer issue panel
+shows the same pass set, with more requests. This choice prioritizes the
+short panel's token use. It does not establish faster execution or a
+general increase in issue resolution.
+
+### Search and edit panel
+
+| Unit worker | Passed | Tools | API requests | Tokens | Seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DeepSeek family | 15 / 16 | 233 | 119 | 1,105,373 | 260.545 |
+| V4.1 Flash | 16 / 16 | 228 | 112 | 1,030,490 | 293.734 |
+| Flash with extra batching guidance | 16 / 16 | 217 | 112 | 1,028,085 | 259.766 |
+
+At `d867930e1` with Hermes `2e0157dd93`, use `hermes_current_session`
+with OG, `file,terminal`, 20 turns, no fallback and the `unit` condition.
+The experiment replaced the inherited worker text in memory, keeping
+the model, unit head and answer contract fixed. It used E-REFERENCES
+(104729), E-PREDICATE (155921), then E-RENAME, I-SIGNATURE, C-SCOPE-TRAP,
+L-RENAME-ALIAS, E-BUGFIX and I-RETURN-SHAPE (all 221057). Use the E, I,
+C and L splits described in the Astra reproduction notes above, with
+`--test-env` and a 240-second timeout for edits. Rotate the three arms
+one place per task and reverse each order on the second pass. The two
+rounds repeat eight tasks. All trials count, with cached input counted once.
+
+The family worker missed a caller behind a package re-export on the second
+I-SIGNATURE run. The other five attempts on that task passed. Additional
+batching instructions did not reduce requests relative to Flash. Full
+delegation already includes batching guidance, so the extra sentence stays
+out. The Flash worker took longer in aggregate on this panel.
+
+### Historical issue check
+
+The [product A/B lane](../../product-ab/v1/README.md) ran the OMH arm
+on six small issue-sourced tasks. Each failed at its base and passed with
+its merged fix. The evaluator supplied the PR tests after the run and
+restored regression modules. Each attempt used a fresh shallow copy of
+the base, with no repair. The family worker went first on PR-1278, PR-913
+and PR-1281. Flash went first on PR-912, PR-1195 and PR-1323.
+
+| Worker | Passed | False completions | Failed executions | OG requests | Tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DeepSeek family | 1 / 6 | 3 | 2 | 107 | 4,854,707 |
+| V4.1 Flash | 1 / 6 | 3 | 2 | 110 | 4,452,095 |
+| Limit exploration | 0 / 6 | 3 | 3 | 108 | 3,568,047 |
+
+Only PR-912 passed with either primary worker. PR-1278 and PR-1281
+exhausted the turn budget. The other three tasks passed the declared
+checks but failed the hidden tests after a completion claim. A separate
+candidate that reserved turns for verification was designed after seeing
+PR-1278 and ran last. On PR-912 its code passed both suites but the run
+failed after 20 turns. It is excluded from production. Counts include
+seven extra non-streaming requests on unsuccessful runs.
+
+[OG listed Eco as 1214](https://opengateway.ai/models/deepseek/deepseek-v4.1-flash-eco).
+Responses identified Eco without a snapshot. This compares instructions
+on one route. It cannot distinguish 1017 from 1214 or verify the effective
+reasoning effort. The composer, native child and other efforts were not
+evaluated. The maintainer's local `deepseek-1214-2026-12-14/summary.json`
+has SHA-256 `e0579edd5bbb080b118902e6c7ecf3d5d61fca8dcb502b0a1faf0e134782f620`.

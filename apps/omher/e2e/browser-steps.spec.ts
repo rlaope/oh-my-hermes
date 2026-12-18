@@ -39,7 +39,7 @@ async function browserTurn(page: Page) {
   await page.getByTestId("composer").fill("/browser log in to the shop");
   await page.getByTestId("composer").press("Enter");
   const act = page.locator('[data-testid=activity][data-state=done]').last();
-  await expect(act.getByTestId("activity-text")).toContainText("6 steps");
+  await expect(act.getByTestId("activity-text")).toHaveText("Work log");
   await act.getByTestId("activity-toggle").click();
   const steps = act.getByTestId("activity-details").getByTestId("activity-step");
   await expect(steps).toHaveCount(6);
@@ -134,7 +134,7 @@ test("what the bot typed into the page never appears in it", async ({ page }) =>
   await page.getByTestId("composer").fill("/browser log in to the shop");
   await page.getByTestId("composer").press("Enter");
   const act = page.locator('[data-testid=activity][data-state=done]').last();
-  await expect(act.getByTestId("activity-text")).toContainText("6 steps");
+  await expect(act.getByTestId("activity-text")).toHaveText("Work log");
   await act.getByTestId("activity-toggle").click();
   await expect(act.getByTestId("activity-step")).toHaveCount(6);
   const html = await page.content();

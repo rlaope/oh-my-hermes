@@ -128,7 +128,7 @@ section[id]{scroll-margin-top:40px}
 h2{margin:0 0 22px;font:500 clamp(36px,4.6vw,62px)/1.06 var(--sans);letter-spacing:-.04em;text-wrap:balance}
 h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-repeat;padding-bottom:4px}
 .body{color:var(--ink-2);font-size:19px;font-weight:300;line-height:1.65;max-width:720px;margin:0 0 36px;text-wrap:pretty}
-.body code,.g-card p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
+.body code,.g-card p code,.g-step p code,.g-mlist p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
 .rv{opacity:0;transform:translateY(26px);filter:blur(10px);transition:opacity var(--scene) var(--ease),transform var(--scene) var(--ease),filter var(--scene) var(--ease)}
 .rv.in{opacity:1;transform:none;filter:none}
 :lang(ko) .body,:lang(ko) h1,:lang(ko) h2,:lang(ko) h3,:lang(ko) p{word-break:keep-all}
@@ -190,6 +190,9 @@ h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-
 .g-step p{margin:0 0 24px;color:var(--ink-2);font-size:16.5px;font-weight:300;min-height:3.2em}
 .g-step .cmd{width:100%}
 .g-step .cmd > div{flex:1;padding:14px 16px;font-size:14px}
+.install-help{display:flex;flex-wrap:wrap;gap:8px 26px;margin:24px 0 0}
+.install-help a{color:var(--ink-2);font:500 14px/1.6 var(--sans);text-decoration:underline;text-decoration-color:var(--pink);text-underline-offset:4px;padding:4px 0}
+.install-help a:is(:hover,:focus-visible){color:var(--pink)}
 details.g-det{margin-top:28px;border:1px solid var(--line);border-radius:18px;padding:0 26px;background:rgba(17,14,24,.5)}
 details.g-det summary{cursor:pointer;list-style:none;padding:22px 0;font:500 16px var(--sans);color:var(--ink-2)}
 details.g-det summary::-webkit-details-marker{display:none}
@@ -442,6 +445,12 @@ kbd{margin:0 2px}
 .g-four .g-card{display:flex;flex-direction:column}
 .g-four .g-card .g-more{margin-top:auto;padding-top:22px}
 
+/* 08 omh-mobile: commands sit at the bottom of each step and wrap instead of scrolling */
+#mobile .g-step{display:flex;flex-direction:column}
+#mobile .g-step .cmd{margin-top:auto}
+#mobile .g-step .cmd > div{white-space:normal;-webkit-mask-image:none;mask-image:none}
+#mobile .g-step .cmd code{white-space:normal}
+
 </style>
 <title>Oh My Hermes 入门指南：安装、模型路由与工作流</title><link rel="canonical" href="https://omher.app/zh/guide/"><meta property="og:title" content="Oh My Hermes 入门指南：安装、模型路由与工作流"><meta name="twitter:title" content="Oh My Hermes 入门指南：安装、模型路由与工作流"><meta name="description" content="从安装和设置开始了解 Oh My Hermes（OMH）：配置工作类别与模型链，区分规划和 dag-ulw 图工程，查看更新维护机制，并认识 OMH 终端界面和 omher 桌面应用各自负责的功能与边界。"><meta property="og:description" content="从安装和设置开始了解 Oh My Hermes（OMH）：配置工作类别与模型链，区分规划和 dag-ulw 图工程，查看更新维护机制，并认识 OMH 终端界面和 omher 桌面应用各自负责的功能与边界。"><meta name="twitter:description" content="从安装和设置开始了解 Oh My Hermes（OMH）：配置工作类别与模型链，区分规划和 dag-ulw 图工程，查看更新维护机制，并认识 OMH 终端界面和 omher 桌面应用各自负责的功能与边界。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/guide/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"入门指南","item":"https://omher.app/zh/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
 <body class="guide-page">
@@ -455,7 +464,7 @@ kbd{margin:0 2px}
       <a class="nav__guide" href="/zh/guide/" aria-current="page" data-i18n="nav.guide">入门指南</a>
       <nav class="locale-picker" data-locale-picker aria-label="选择语言"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">中文</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/guide/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/guide/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/guide/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/guide/" aria-current="page">中文</a></li></ul></nav>
       <a class="pill" href="https://discord.gg/SuwJxE84j" aria-label="Discord：Oh-My-Hermes 社区"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
-      <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="在 GitHub 上为 oh-my-hermes 加星标"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><b data-stars="5311">5.3k</b></a>
+      <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="在 GitHub 上为 oh-my-hermes 加星标"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><b data-stars="6773">6.8k</b></a>
     </nav>
   </div>
 </header>
@@ -468,7 +477,8 @@ kbd{margin:0 2px}
   <a href="#fresh">05<i data-i18n="guide.toc.fresh">始终最新</i></a>
   <a href="#tui">06<i data-i18n="guide.toc.tui">omh 终端界面</i></a>
   <a href="#omher">07<i data-i18n="guide.toc.omher">omher 桌面应用</i></a>
-  <a href="#more">08<i data-i18n="guide.toc.more">更多</i></a>
+  <a href="#mobile">08<i data-i18n="guide.toc.mobile">omh-mobile</i></a>
+  <a href="#more">09<i data-i18n="guide.toc.more">更多</i></a>
 </nav>
 
 <main id="content">
@@ -506,6 +516,11 @@ kbd{margin:0 2px}
     <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.install.s2.t">接入 Hermes</h3><p data-i18n="guide.install.s2.d">安装技能，并把 OMH 注册到 Hermes。</p><div class="cmd"><div><span class="p">$</span><code>omh setup</code></div><button class="copy" type="button" data-copy-text="omh setup" data-i18n="hero.copy">复制</button></div></div>
     <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.install.s3.t">选择模型</h3><p data-i18n="guide.install.s3.d">打开选择器，每个类别一行，用方向键切换模型和推理强度。</p><div class="cmd"><div><span class="p">$</span><code>omh model</code></div><button class="copy" type="button" data-copy-text="omh model" data-i18n="hero.copy">复制</button></div></div>
   </div>
+  <p class="install-help">
+    <a href="/zh/faq/#first-task" data-locale-fixed="">第一次使用时，可以请 Hermes 做什么？</a>
+    <a href="/zh/faq/#setup-check" data-locale-fixed="">为什么 Hermes 找不到 OMH？</a>
+    <a href="/zh/faq/#model-usage" data-locale-fixed="">为什么会显示其他模型？</a>
+  </p>
   <details class="g-det rv">
     <summary data-i18n="guide.install.more">Windows，或一次装好 Hermes、OMH 和桌面应用</summary>
     <div class="g-det__body">
@@ -524,34 +539,37 @@ kbd{margin:0 2px}
     <header><code>quick</code><span data-i18n="guide.route.cat.quick">短任务</span></header>
     <ol class="g-chain">
       <li><b>1</b><span class="g-model"><img src="/assets/models/zhipu-color.svg" alt="" width="20" height="20"><span>GLM 5.3 Flash</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>2</b><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6 Luna</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>3</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Haiku 5.5</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>4</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>2</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 3.5 Flash-Lite</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>3</b><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6 Luna</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>4</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Haiku 5.5</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>5</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--low">low</em></span></li>
     </ol>
   </article>
   <article class="g-cat rv">
     <header><code>deep</code><span data-i18n="guide.route.cat.deep">主力默认</span></header>
     <ol class="g-chain">
-      <li><b>1</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>2</b><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6.2 Sol</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>3</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>1</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Neon</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>2</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Carbon</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>3</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>4</b><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6.2 Sol</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>5</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--high">high</em></span></li>
     </ol>
   </article>
   <article class="g-cat rv">
     <header><code>visual-engineering</code><span data-i18n="guide.route.cat.visual">界面与前端</span></header>
     <ol class="g-chain">
       <li><b>1</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Fable 5.2</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>2</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>3</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Argon</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>2</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Hydrogen</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>3</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
       <li><b>4</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--high">high</em></span></li>
     </ol>
   </article>
 </div>
 <div class="g-fall rv" aria-label="回退示例" data-fall>
   <span class="g-fall__lab caps"><code>deep</code></span>
-  <div class="g-fall__step g-fall__step--no"><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.no">提供方拒绝</small></div>
+  <div class="g-fall__step g-fall__step--no"><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Neon</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.no">提供方拒绝</small></div>
   <span class="g-fall__arrow" aria-hidden="true"></span>
-  <div class="g-fall__step g-fall__step--go"><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6.2 Sol</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.runs">顺位下一个运行</small></div>
+  <div class="g-fall__step g-fall__step--go"><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Carbon</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.runs">顺位下一个运行</small></div>
 </div>
 <!-- omh:guide-chains:end -->
   <p class="body rv" data-i18n="guide.route.rule" style="margin-top:30px">如果提供方拒绝某个模型，列表里的下一个接手。OMH 不会悄悄换成更弱的模型。</p>
@@ -654,8 +672,23 @@ kbd{margin:0 2px}
   </div>
 </section>
 
+<section class="s" id="mobile" aria-labelledby="mobile-t">
+  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="mobile-t" data-i18n="guide.mobile.title">手机上的 omh-mobile</h2><p class="body" data-i18n="guide.mobile.body">一款通过 SSH 连接你自己一台电脑的 Android 应用。它显示电脑和 OMH 的状态，在手机终端里打开 OMH TUI，状态也会显示在主屏幕小部件上。它不调用任何模型或 API。</p></div>
+  <div class="g-steps">
+    <div class="g-step rv"><span class="g-step__n">1</span><h3 data-i18n="guide.mobile.s1.t">构建并安装应用</h3><p data-i18n-html="guide.mobile.s1.d">目前还没有应用商店版本，也没有预构建的 APK。在 <code>apps/omh-mobile</code> 里运行 <code>pnpm install</code> 和下面的构建（需要 Android SDK、NDK 和 JDK 17），再用 <code>adb install</code> 安装 APK。</p><div class="cmd"><div><span class="p">$</span><code>pnpm tauri android build <span class="nw">--debug</span> <span class="nw">--apk</span> <span class="nw">--target aarch64</span></code></div><button class="copy" type="button" data-copy-text="pnpm tauri android build --debug --apk --target aarch64" data-i18n="hero.copy">复制</button></div></div>
+    <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.mobile.s2.t">与电脑配对</h3><p data-i18n="guide.mobile.s2.d">配对后，手机可以用你的电脑账户执行命令。请仅在信任这部手机时，从应用设置页复制包含手机公钥的命令并在电脑上运行。</p><div class="cmd"><div><span class="p">$</span><code>omh mobile pair --allow-interactive '&lt;key&gt;'</code></div></div></div>
+    <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.mobile.s3.t">固定主机密钥并打开</h3><p data-i18n-html="guide.mobile.s3.d">输入命令打印出的主机、端口和用户，核对指纹后固定。终端会接入 tmux 会话 <code>omh-mobile</code>，手机离开时它也会继续运行。</p><div class="cmd"><div><span class="p">$</span><code>omh mobile session</code></div></div></div>
+  </div>
+  <div class="g-mlist g-mlist--3 rv" style="margin-top:56px">
+    <div><h3 data-i18n="guide.mobile.widgets.t">主屏幕小部件</h3><p data-i18n-html="guide.mobile.widgets">18 个 Android 小部件：状态、todo、DAG 运行、会话、仪表和 ASCII 艺术。四个金色 Hermes 小部件会在 <code>hermes-mobile</code> 里打开 Hermes Agent TUI。</p></div>
+    <div><h3 data-i18n="guide.mobile.away.t">不在家时</h3><p data-i18n="guide.mobile.away">通往电脑的线路需要你自己准备，比如 Tailscale。应用不开放端口，也不运行中继。</p></div>
+    <div><h3 data-i18n="guide.mobile.not.t">暂不支持</h3><p data-i18n="guide.mobile.not">iOS 版暂未提供，应用也连不上 Windows 电脑。电脑需要 macOS 或 Linux、OMH、SSH 服务器和 tmux。</p></div>
+  </div>
+  <a class="g-link rv" style="margin-top:30px" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMH-MOBILE.md#install-and-set-up"><span data-i18n="guide.mobile.docs">安装指南与故障排查</span> ↗</a>
+</section>
+
 <section class="s" id="more" aria-labelledby="more-t">
-  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="more-t" data-i18n="guide.more.title">其他功能</h2></div>
+  <div class="rv"><div class="kicker caps"><b>09</b></div><h2 id="more-t" data-i18n="guide.more.title">其他功能</h2></div>
   <div class="g-mlist g-mlist--3 rv">
     <div><h3 data-i18n="guide.more.maestro.t">ulw-maestro</h3><p data-i18n="guide.more.maestro">把编码任务交给 Claude Code 或 Codex，运行中也能随时调整方向。</p></div>
     <div><h3 data-i18n="guide.more.evidence.t">验证状态</h3><p data-i18n="guide.more.evidence">只有测试、审查或 CI 实际通过，运行才算经过验证。</p></div>
@@ -676,7 +709,7 @@ kbd{margin:0 2px}
 
 <script src="/i18n.js"></script>
 <script src="/guide/guide-i18n.js"></script>
-<script>Object.entries({"hero.lead":"你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。它绝不修改或替代 Hermes，也不会把仅有计划的工作报告为完成。","feat.models.title":"每个工作分支，都有合适的模型。","feat.models.body":"每个工作分支都有工作类别：\u003ccode>ultrabrain\u003c/code>、\u003ccode>deep\u003c/code>、\u003ccode>visual-engineering\u003c/code>、\u003ccode>quick\u003c/code> 等。类别决定该分支的模型链和推理强度，每条模型链都可编辑。提供商拒绝某个模型时，会转到链中的下一个模型，而不是悄悄降级。","feat.models.link":"查看各工作分支使用的模型","feat.memory.title":"值得信赖的长期项目记忆。","feat.native.body":"直接运行 \u003ccode>omh\u003c/code>，会通过 Hermes 网关打开 OMH 自己的终端界面；用 \u003ccode>/theme\u003c/code> 切换启动外观。\u003ccode>/dag-ulw\u003c/code> 先输出方框任务图，再显示实时工作分支树，包含各分支的模型、effort 和 token 数。可在智能体列表中引导或中断智能体，用 \u003ccode>!\u003c/code> 执行一行 shell 命令，并用 Esc Esc 回退。","feat.evidence.body":"每个状态都说明所处阶段及 OMH 的确定程度。只有测试、审查或 CI 门禁实际通过，运行才算经过验证。","ev.plan.body":"提示词或计划已就绪，尚未执行任何工作。","ev.running.body":"执行器正在运行，OMH 正在观察其进展。","ev.reported.body":"执行器报告已完成，但结果尚未检查。","ev.verified.body":"测试、审查或 CI 门禁已实际通过。","dag.caption":"OMH 终端界面的真实录屏：七个工作分支、四层，每个分支最终都被接受。","dag.graph.caption":"根据演示运行绘制的示意图。悬停或聚焦某个工作分支，可查看其等待的依赖及后续连接。","install.doctor.note":"之后用 \u003ccode>omh update\u003c/code> 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。","sponsors.opengateway":"通过一个兼容 OpenAI 的端点接入多家模型提供商，并自动进行故障切换。感谢对开源的支持。","models.title":"每个工作分支使用各自的模型","models.lead":"十八个类别各有一条有序模型链。\u003ccode>omh model\u003c/code> 打开选择器：方向键选择类别，左右键更换首选模型，减号和加号调整 effort。在 OMH 终端界面中，\u003ccode>/omh-model\u003c/code> 会打开同一个选择器。","route.state.owner_default":"没有符合条件的候选，所选执行者保留其默认模型。","chain.title":"内置模型链及其顺序","chain.edit":"每条模型链都可自行重新排序。编辑 \u003ccode>~/.omh/routing/model-chains.json\u003c/code>，再运行 \u003ccode>omh model-chains show\u003c/code>，输出当前生效的配置。","chain.review":"由另一个模型尝试找出变更中的问题","chain.swarm":"多个工作者并行处理互不重叠的部分","chain.forensics":"追查实时症状或已捕获追踪记录的根因","ulw.lead":"十条面向长期目标的工作分支。用自然语言说出触发词，其余交给 Hermes 路由。","ulw.context.title":"术语对齐","ulw.interview.title":"深度访谈","ulw.research.title":"调研","ulw.research.body":"参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。","ulw.work.body":"把已接受的计划拆成互不重叠的工作分支，各有负责人、验收标准和验证。两个分支绝不编辑同一个文件。","ulw.loop.title":"目标循环","footer.definition":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","dag.graph.done":"七个工作分支全部被接受","nav.star":"加星标","nav.star.label":"在 GitHub 上为 oh-my-hermes 加星标","nav.star.stars":"{n} 个星标","guide.toc.dag":"规划 · dag-ulw","guide.toc.tui":"omh 终端界面","guide.toc.omher":"omher 桌面应用","guide.lede":"OMH 是构建在 \u003ca href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent\u003c/a> 之上的工作层。你照常与 Hermes 对话；OMH 将工作拆成多个分支，让各分支使用适合自己的模型同时运行。","guide.what.c1.d":"每个工作分支都有一个类别，例如 \u003ccode>quick\u003c/code> 或 \u003ccode>deep\u003c/code>；类别决定模型及其推理强度（effort）。","guide.what.c4.t":"长期项目记忆","guide.install.s3.d":"打开选择器，每个类别一行，用方向键切换模型和推理强度。","guide.dag.title":"规划与 dag-ulw","guide.dag.plan.t":"规划","guide.dag.prompt":"修复登录缺陷","guide.tui.title":"\u003ccode>omh\u003c/code> 终端界面","guide.tui.body":"直接运行 \u003ccode>omh\u003c/code>，会在 Hermes 上打开 OMH 自己的终端界面。所有模型调用和审批仍由 Hermes 负责，OMH 只负责界面。\u003ccode>/dag-ulw\u003c/code> 先绘制任务图，再显示实时工作分支树，列出各分支的模型、effort 和 token 数。","guide.omher.title":"omher 桌面应用（beta）","guide.more.evidence":"只有测试、审查或 CI 实际通过，运行才算经过验证。","guide.more.lsp":"定义、引用和重命名来自语言服务器，而不是文本搜索。默认关闭。"}).forEach(function(e){window.OMH_I18N.strings[e[0]]["zh"]=e[1];});</script><script src="/app.js"></script>
+<script>Object.entries({"hero.lead":"你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。它绝不修改或替代 Hermes，也不会把仅有计划的工作报告为完成。","feat.models.title":"每个工作分支，都有合适的模型。","feat.models.body":"每个工作分支都有工作类别：\u003ccode>ultrabrain\u003c/code>、\u003ccode>deep\u003c/code>、\u003ccode>visual-engineering\u003c/code>、\u003ccode>quick\u003c/code> 等。类别决定该分支的模型链和推理强度，每条模型链都可编辑。提供商拒绝某个模型时，会转到链中的下一个模型，而不是悄悄降级。","feat.models.link":"查看各工作分支使用的模型","feat.memory.title":"值得信赖的长期项目记忆。","feat.native.body":"直接运行 \u003ccode>omh\u003c/code>，会通过 Hermes 网关打开 OMH 自己的终端界面；用 \u003ccode>/theme\u003c/code> 切换启动外观。\u003ccode>/dag-ulw\u003c/code> 先输出方框任务图，再显示实时工作分支树，包含各分支的模型、effort 和 token 数。可在智能体列表中引导或中断智能体，用 \u003ccode>!\u003c/code> 执行一行 shell 命令，并用 Esc Esc 回退。","feat.evidence.body":"每个状态都说明所处阶段及 OMH 的确定程度。只有测试、审查或 CI 门禁实际通过，运行才算经过验证。","ev.plan.body":"提示词或计划已就绪，尚未执行任何工作。","ev.running.body":"执行器正在运行，OMH 正在观察其进展。","ev.reported.body":"执行器报告已完成，但结果尚未检查。","ev.verified.body":"测试、审查或 CI 门禁已实际通过。","dag.caption":"OMH 终端界面的真实录屏：七个工作分支、四层，每个分支最终都被接受。","dag.graph.caption":"根据演示运行绘制的示意图。悬停或聚焦某个工作分支，可查看其等待的依赖及后续连接。","install.doctor.note":"之后用 \u003ccode>omh update\u003c/code> 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。","sponsors.opengateway":"通过一个兼容 OpenAI 的端点接入多家模型提供商，并自动进行故障切换。感谢对开源的支持。","models.title":"每个工作分支使用各自的模型","models.lead":"十九个类别各有一条有序模型链。\u003ccode>omh model\u003c/code> 打开选择器：方向键选择类别，左右键更换首选模型，减号和加号调整 effort。在 OMH 终端界面中，\u003ccode>/omh-model\u003c/code> 会打开同一个选择器。","route.state.owner_default":"没有符合条件的候选，所选执行者保留其默认模型。","chain.title":"内置模型链及其顺序","chain.edit":"每条模型链都可自行重新排序。编辑 \u003ccode>~/.omh/routing/model-chains.json\u003c/code>，再运行 \u003ccode>omh model-chains show\u003c/code>，输出当前生效的配置。","chain.review-deep":"由另一个模型尝试找出变更中的问题","chain.swarm":"多个工作者并行处理互不重叠的部分","chain.forensics":"追查实时症状或已捕获追踪记录的根因","ulw.lead":"十条面向长期目标的工作分支。用自然语言说出触发词，其余交给 Hermes 路由。","ulw.context.title":"术语对齐","ulw.interview.title":"深度访谈","ulw.research.title":"调研","ulw.research.body":"参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。","ulw.work.body":"把已接受的计划拆成互不重叠的工作分支，各有负责人、验收标准和验证。两个分支绝不编辑同一个文件。","ulw.loop.title":"目标循环","footer.definition":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","dag.graph.done":"七个工作分支全部被接受","nav.star":"加星标","nav.star.label":"在 GitHub 上为 oh-my-hermes 加星标","nav.star.stars":"{n} 个星标","guide.toc.dag":"规划 · dag-ulw","guide.toc.tui":"omh 终端界面","guide.toc.omher":"omher 桌面应用","guide.lede":"OMH 是构建在 \u003ca href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent\u003c/a> 之上的工作层。你照常与 Hermes 对话；OMH 将工作拆成多个分支，让各分支使用适合自己的模型同时运行。","guide.what.c1.d":"每个工作分支都有一个类别，例如 \u003ccode>quick\u003c/code> 或 \u003ccode>deep\u003c/code>；类别决定模型及其推理强度（effort）。","guide.what.c4.t":"长期项目记忆","guide.install.s3.d":"打开选择器，每个类别一行，用方向键切换模型和推理强度。","guide.dag.title":"规划与 dag-ulw","guide.dag.plan.t":"规划","guide.dag.prompt":"修复登录缺陷","guide.tui.title":"\u003ccode>omh\u003c/code> 终端界面","guide.tui.body":"直接运行 \u003ccode>omh\u003c/code>，会在 Hermes 上打开 OMH 自己的终端界面。所有模型调用和审批仍由 Hermes 负责，OMH 只负责界面。\u003ccode>/dag-ulw\u003c/code> 先绘制任务图，再显示实时工作分支树，列出各分支的模型、effort 和 token 数。","guide.omher.title":"omher 桌面应用（beta）","guide.more.evidence":"只有测试、审查或 CI 实际通过，运行才算经过验证。","guide.more.lsp":"定义、引用和重命名来自语言服务器，而不是文本搜索。默认关闭。"}).forEach(function(e){window.OMH_I18N.strings[e[0]]["zh"]=e[1];});</script><script src="/app.js"></script>
 <script src="/guide/guide.js"></script>
 </body>
 </html>

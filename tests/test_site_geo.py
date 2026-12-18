@@ -99,6 +99,43 @@ class SiteGeoTests(unittest.TestCase):
         for app in apps.values():
             self.assertEqual(app["author"], {"@id": author["@id"]})
 
+    def test_contextual_help_links_reach_the_individual_answers(self) -> None:
+        faq = (SITE / "faq/index.html").read_text(encoding="utf-8")
+        targets = {
+            "index.html": ("setup-check", "update-stale"),
+            "guide/index.html": ("first-task", "setup-check", "model-usage"),
+            "docs/index.html": ("setup-check", "update-stale"),
+            "docs/memory/index.html": ("resume-work",),
+            "docs/tui/index.html": ("restart-check",),
+            "docs/plugin/index.html": ("setup-check", "update-stale", "safe-report"),
+        }
+        for page, fragments in targets.items():
+            main = (SITE / page).read_text(encoding="utf-8").split("<main", 1)[1].split("</main>", 1)[0]
+            for fragment in fragments:
+                with self.subTest(page=page, fragment=fragment):
+                    self.assertIn(f'href="/faq/#{fragment}"', main)
+                    self.assertEqual(faq.count(f'id="{fragment}"'), 1)
+
+    def test_full_text_pairs_each_answer_with_its_localized_source(self) -> None:
+        # The locale builder uses the same parser on translated FAQ HTML.
+        # Source fragments are citations, never extra sitemap page records.
+        for prefix in ("", *(lang + "/" for lang in self.mod.TRANSLATIONS)):
+            with self.subTest(prefix=prefix):
+                canonical = f"{ORIGIN}/{prefix}faq/"
+                page = self.mod._Page()
+                page.feed(
+                    f'<link rel="canonical" href="{canonical}"><main>'
+                    '<header><h1>FAQ</h1><nav><a href="#setup-check">Is OMH active?</a></nav></header>'
+                    '<section class="faq-page__item" id="setup-check"><h2>Is OMH active?</h2>'
+                    '<p>Run <code>omh doctor</code>.</p></section>'
+                    '<section class="faq-page__item" id="help"><h2>Need help?</h2>'
+                    '<p>Ask on Discord.</p></section></main>'
+                )
+                self.assertEqual([line for line in page.text().splitlines() if line], [
+                    "# FAQ", f"<{canonical}#setup-check>", "## Is OMH active?", "Run omh doctor.",
+                    f"<{canonical}#help>", "## Need help?", "Ask on Discord.",
+                ])
+
     def test_links_below_the_root_do_not_need_a_trailing_slash(self) -> None:
         # /docs (no slash) once resolved "skills/" to /skills/, a 404 that
         # search engines then quoted. Only root-level pages, generated pages
@@ -130,6 +167,9 @@ class SiteGeoTests(unittest.TestCase):
             urls = self.mod.sitemap_urls(site)
             llms = (site / "llms.txt").read_text(encoding="utf-8")
             self.assertTrue(llms.startswith("# Oh My Hermes (OMH) and omher\n\n> Oh My Hermes (OMH) is "))
+            self.assertIn("plugin for Hermes Agent", llms)
+            self.assertIn("omher is the desktop app", llms)
+            self.assertIn("`irm https://omher.app/install.ps1 | iex`, then `omh setup`", llms)
             self.assertIn("curl -fsSL https://omher.app/install | sh", llms)
             self.assertIn("curl -fsSL https://omher.app/omher | sh", llms)
             for url in urls:
@@ -137,6 +177,11 @@ class SiteGeoTests(unittest.TestCase):
                     self.assertIn(f"]({url})", llms)
             full = (site / "llms-full.txt").read_text(encoding="utf-8")
             self.assertLess(len(full.encode("utf-8")), 400_000)
+            faq = (site / "faq/index.html").read_text(encoding="utf-8")
+            fragments = re.findall(r'<section class="faq-page__item" id="([^"]+)"', faq)
+            self.assertTrue(fragments)
+            self.assertEqual(re.findall(r"^<https://omher\.app/faq/#([^>]+)>$", full, re.M), fragments)
+            self.assertFalse(any("#" in url for url in urls))
             for name in self.mod.skill_names():
                 if not self.mod.is_ulw(name):
                     self.assertIn(f"\n- {name}: ", full)
@@ -145,7 +190,7 @@ class SiteGeoTests(unittest.TestCase):
             self.assertNotRegex(sitemap, r"<lastmod>(?!\d{4}-\d{2}-\d{2}</lastmod>)")
             for url in urls:
                 locale = self.mod.locale_for(self.mod.url_path(url))
-                home = f"{ORIGIN}/{locale}/" if locale else f"{ORIGIN}/"
+                home = f"{ORIGIN}/{locale}/" if locale and locale not in self.mod.FAQ_ONLY else f"{ORIGIN}/"
                 page = self.mod.parse(self.mod.local(site, url))
                 crumbs = [json.loads(b) for b in page.jsonld]
                 lists = [c for c in crumbs if c.get("@type") == "BreadcrumbList"]

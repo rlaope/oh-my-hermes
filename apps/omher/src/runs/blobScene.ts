@@ -44,13 +44,13 @@ export const MAX_PARTICLES = 24;
 export const MAX_MOTES = 16;
 /** The aura's strength follows the running nodes up to this many. */
 export const AURA_LEVELS = 4;
-/** The body colours: the bots' faces' palette (assets/avatars/face-*.svg) as four gradient pairs, top left to bottom
- *  right, none of them a face's own and all four apart at a glance: pink, violet, periwinkle, sky. */
+/** The body colours: refined jelly-pastel gradient pairs harmonised with deep charcoal & OMH pink-violet accents
+ *  (rose-pink, amethyst-lilac, periwinkle-iris, ice-mint sky). */
 export const FAMILY: [string, string][] = [
-  ["#f07cc4", "#d33c8d"],
-  ["#be79d0", "#8f7ff0"],
-  ["#8f7ff0", "#5fb6e8"],
-  ["#a9dcf6", "#5fb6e8"],
+  ["#f79ad3", "#cf3b8a"],
+  ["#cfa0f4", "#7e5ce6"],
+  ["#95a5ff", "#5298e8"],
+  ["#9ee3f7", "#52b8c9"],
 ];
 export const TINTS = FAMILY.length;
 /** A resting blob's next gesture (a yawn, a look around) comes after this long: a scene at rest is calm. */

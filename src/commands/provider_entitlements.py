@@ -20,6 +20,8 @@ from typing import Any
 
 from ..local_store import atomic_write_text
 from ..plugin_bundle.omh.hermes_delegation import (
+    GEMINI_ROUTE_CHOICES,
+    GEMINI_ROUTE_IGNORED_STATUS,
     PROVIDER_ENTITLEMENTS_SCHEMA_VERSION,
     load_provider_entitlements,
     parse_provider_entitlements,
@@ -97,7 +99,50 @@ def record_provider_kind(omh_home, provider_id: str, kind: str | None) -> dict[s
     }
     if excluded:
         document["excluded_providers"] = sorted(excluded)
+    if existing and "gemini_route" in existing:
+        document["gemini_route"] = existing["gemini_route"]
     payload["path"] = write_provider_entitlements(omh_home, document)
     payload["status"] = "cleared" if kind is None else "recorded"
     payload["providers"] = dict(providers)
+    return payload
+
+
+def record_gemini_route(omh_home, route: str | None) -> dict[str, Any]:
+    """Set (``plan`` / ``api_key``) or clear (``None``) the Google route choice.
+
+    The choice only matters on a machine that links both the Google AI Ultra
+    plan and a Gemini API key (GEMINI_ROUTE_CHOICES in hermes_delegation).
+    Same contract as `record_provider_kind`: the rest of the document is kept,
+    an invalid document is refused rather than rewritten, and a no-op writes
+    no bytes and reports `unchanged`.
+    """
+    existing, status = load_provider_entitlements(omh_home)
+    payload: dict[str, Any] = {
+        "schema_version": PROVIDER_RECORD_SCHEMA_VERSION,
+        "path": str(provider_entitlements_path(omh_home)),
+        "gemini_route": route,
+        "document_status": status,
+    }
+    if status.startswith("invalid:"):
+        payload["status"] = "refused_invalid_document"
+        return payload
+    if route is not None and route not in GEMINI_ROUTE_CHOICES:
+        raise ValueError("gemini_route must be one of " + ", ".join(GEMINI_ROUTE_CHOICES))
+    # A document whose only problem is an unreadable `gemini_route` loads
+    # with the field unset; it is rewritten here, so the command repairs it.
+    repairing = status.startswith(GEMINI_ROUTE_IGNORED_STATUS)
+    if (existing or {}).get("gemini_route") == route and not repairing:
+        payload["status"] = "unchanged"
+        return payload
+    document: dict[str, Any] = {
+        "schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION,
+        "providers": dict(existing["providers"]) if existing else {},
+        "subscription_clis": list(existing["subscription_clis"]) if existing else [],
+    }
+    if existing and existing.get("excluded_providers"):
+        document["excluded_providers"] = sorted(existing["excluded_providers"])
+    if route is not None:
+        document["gemini_route"] = route
+    payload["path"] = write_provider_entitlements(omh_home, document)
+    payload["status"] = "cleared" if route is None else "recorded"
     return payload

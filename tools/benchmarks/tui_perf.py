@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # The tree being measured: this checkout, or the base tree `--compare` hands a child process.
 TREE = Path(os.environ.get("OMH_PERF_TREE") or ROOT)
 SCHEMA = "omh_tui_perf/v1"
-CASES = ("frame", "redraw", "stream", "keystroke", "idle", "plugin", "startup")
+CASES = ("frame", "resume", "redraw", "stream", "keystroke", "idle", "plugin", "warmup", "startup")
 
 SIZES = {
     "full": {"turns": (10, 100, 1000, 5000), "redraw_repeat": 5, "stream_chars": 40000, "composer": (100, 1000, 5000, 20000),
@@ -147,6 +147,7 @@ def row(case: str, label: str, **metrics: float) -> dict:
 # --- cases ---------------------------------------------------------------------------------------------------------
 
 def case_frame(size: dict) -> list[dict]:
+    _load()  # Select the checkout before the first direct omh import, even under python -P.
     from omh.tui.keys import CHAR, Key
     rows = []
     for turns in size["turns"]:
@@ -183,6 +184,26 @@ def case_frame(size: dict) -> list[dict]:
                         steady_frame_p50_ms=p50(steady), steady_frame_p95_ms=p95(steady),
                         steady_frame_bytes=steady_bytes, key_frame_p50_ms=p50(keyed), key_frame_bytes=key_bytes,
                         busy_tick_p50_ms=p50(tick), busy_tick_bytes=tick_bytes))
+    return rows
+
+
+def case_resume(size: dict) -> list[dict]:
+    """A resumed session builds its history and prints a bounded tail, unlike `frame`."""
+    rows = []
+    for turns in size["turns"]:
+        messages = [m for i in range(turns) for m in (
+            {"role": "user", "text": f"question {i}: 한국어 질문 🎯 please explain"},
+            {"role": "assistant", "text": reply_text(i)},
+        )]
+        app, term = make_app(clock=lambda: 1000.0)
+        before = term.bytes
+        start = time.perf_counter()
+        app._draw_history(messages)
+        built = time.perf_counter()
+        render(app)
+        end = time.perf_counter()
+        rows.append(row("resume", f"{turns} turns", history_ms=(built - start) * 1000,
+                        total_ms=(end - start) * 1000, output_bytes=term.bytes - before))
     return rows
 
 
@@ -367,6 +388,25 @@ def case_plugin(size: dict) -> list[dict]:
         rec.append((time.perf_counter() - t0) * 1000)
         rec_sizes.append(len(out))
     rows.append(row("plugin", "omh_recommend", p50_ms=p50(rec), max_ms=max(rec), result_bytes_p50=p50(rec_sizes)))
+    for turns in (0, *size["turns"]):
+        history = [{"content": "ok", "api_content": "ok\ncontext"} for _ in range(turns)]
+        miss = sample(lambda: llm_hooks._replayed_workflow_line(history), size["samples"])
+        recent = history + [{"content": "ok", "api_content": "ok\n" + llm_hooks.ACTIVE_WORKFLOW_HEAD + " plan"}]
+        hit = sample(lambda: llm_hooks._replayed_workflow_line(recent), size["samples"])
+        rows.append(row("plugin", f"workflow replay, {turns} older turns", miss_p50_ms=p50(miss), recent_p50_ms=p50(hit)))
+    return rows
+
+
+def case_warmup(size: dict) -> list[dict]:
+    """Registration starts background imports. Each delay needs its own fresh interpreter."""
+    _load()
+    rows = []
+    for delay in (0, 100, 500):
+        probe = Path(__file__).with_name("plugin_start.py")
+        done = subprocess.run([sys.executable, "-P", str(probe), str(delay)], cwd=TREE,
+                              env={**os.environ, "PYTHONPATH": os.pathsep.join([str(TREE), str(TREE / "tests")])},
+                              check=True, capture_output=True, text=True, timeout=60)
+        rows.append(row("warmup", f"first call after {delay} ms", **json.loads(done.stdout)))
     return rows
 
 
@@ -410,8 +450,9 @@ def case_startup(size: dict) -> list[dict]:
                 **{name: p50([m[name] for m in marks_all if name in m]) for name in names})]
 
 
-RUNNERS = {"frame": case_frame, "redraw": case_redraw, "stream": case_stream, "keystroke": case_keystroke,
-           "idle": case_idle, "plugin": case_plugin, "startup": case_startup}
+RUNNERS = {"frame": case_frame, "resume": case_resume, "redraw": case_redraw, "stream": case_stream,
+           "keystroke": case_keystroke, "idle": case_idle, "plugin": case_plugin, "warmup": case_warmup,
+           "startup": case_startup}
 
 
 def run_cases(cases: tuple[str, ...], size_name: str) -> dict:

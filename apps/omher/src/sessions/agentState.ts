@@ -380,6 +380,7 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let busy = false;
+  let cancelWait: (() => void) | undefined;
   /** the ask out now, and since when */
   let out: { at: number; p: Promise<ShellFacts[] | null> } | null = null;
   /** per row: when its list was last asked, the back-off now, what it said */
@@ -418,7 +419,18 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
           void mine.p.finally(() => {
             if (out === mine) out = null;
           });
-          got = await Promise.race([mine.p, new Promise<null>((res) => setTimeout(() => res(null), ASK_TIMEOUT_MS))]);
+          // End this tick's wait on stop even if the shell never replies. Only the shell or staleness retires the ask.
+          const deadline = new Promise<null>((resolve) => {
+            const id = setTimeout(() => resolve(null), ASK_TIMEOUT_MS);
+            cancelWait = () => {
+              clearTimeout(id);
+              resolve(null);
+            };
+          });
+          got = await Promise.race([mine.p, deadline]);
+          cancelWait?.();
+          cancelWait = undefined;
+          if (stopped || sessionEnding()) return;
         }
         const now = Date.now();
         const seen: { row: PollRow; edits: { path: string; at: number }[] }[] = [];
@@ -458,6 +470,7 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
   return () => {
     stopped = true;
     polling = false;
+    cancelWait?.();
     if (timer !== null) clearTimeout(timer);
   };
 }

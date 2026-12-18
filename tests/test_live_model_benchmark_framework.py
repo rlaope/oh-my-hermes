@@ -45,6 +45,7 @@ UPSTREAM_MODULE_NAME = "omh_live_model_tool_framework_upstream"
 # wrapper entry fails the parity test loudly, and a wrapper class that is not
 # listed here fails it too.
 UPSTREAM_CLASS_BY_WRAPPER: dict[str, str] = {
+    "SearchDiagnosticsDelegationTests": "SearchDiagnosticsTests",
     "OmhBenchmarkFrameworkDelegationTests": "OmhBenchmarkFrameworkTests",
     "OmhTargetedManifestAnalysisDelegationTests": "OmhTargetedManifestAnalysisTests",
 }
@@ -116,6 +117,12 @@ class _UpstreamDelegationBase(unittest.TestCase):
 
 
 class OmhBenchmarkFrameworkDelegationTests(_UpstreamDelegationBase):
+    def test_unit_search_kinds_compares_only_explicit_search_templates(self) -> None:
+        self._delegate(
+            "OmhBenchmarkFrameworkTests",
+            "test_unit_search_kinds_compares_only_explicit_search_templates",
+        )
+
     def test_doctor_reports_omh_hermes_child_contract(self) -> None:
         self._delegate(
             "OmhBenchmarkFrameworkTests",
@@ -231,6 +238,29 @@ class OmhTargetedManifestAnalysisDelegationTests(_UpstreamDelegationBase):
             "OmhTargetedManifestAnalysisTests",
             "test_cli_analyze_defaults_to_canonical_manifest",
         )
+
+
+class SearchDiagnosticsDelegationTests(_UpstreamDelegationBase):
+    def test_kind_only_mismatch_still_fails_exact_scoring(self) -> None:
+        self._delegate("SearchDiagnosticsTests", "test_kind_only_mismatch_still_fails_exact_scoring")
+
+    def test_distinct_coordinates_and_kind_sets(self) -> None:
+        self._delegate("SearchDiagnosticsTests", "test_distinct_coordinates_and_kind_sets")
+
+    def test_malformed_entries_do_not_change_existing_set_scoring(self) -> None:
+        self._delegate("SearchDiagnosticsTests", "test_malformed_entries_do_not_change_existing_set_scoring")
+
+    def test_malformed_kind_preserves_path_and_line_only(self) -> None:
+        self._delegate("SearchDiagnosticsTests", "test_malformed_kind_preserves_path_and_line_only")
+
+    def test_wrong_container_is_distinct_from_empty_search_results(self) -> None:
+        self._delegate("SearchDiagnosticsTests", "test_wrong_container_is_distinct_from_empty_search_results")
+
+    def test_analysis_counts_only_observed_search_diagnostics(self) -> None:
+        self._delegate("SearchDiagnosticsTests", "test_analysis_counts_only_observed_search_diagnostics")
+
+    def test_lsp_grades_keep_their_existing_contract(self) -> None:
+        self._delegate("SearchDiagnosticsTests", "test_lsp_grades_keep_their_existing_contract")
 
 
 class UpstreamDelegationParityTests(unittest.TestCase):

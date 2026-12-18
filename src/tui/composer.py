@@ -267,15 +267,38 @@ def _chunk(text: str, masked: bool, labels: Mapping[str, str]) -> _Chunk:
     return units, shown, widths
 
 
-def _shape(text: str, masked: bool, labels: Mapping[str, str], kept: dict[tuple[str, bool], _Chunk]) -> _Shape:
+def _shared_lines(previous: _Shape, text: str) -> int:
+    """Cluster count through the last unchanged newline for an edit on the final line.
+
+    Neither a grapheme nor a wrapped row crosses this boundary. Compare the actual
+    normalized strings, so undo, paste, and replacements need no edit tracking.
+    """
+    end = previous.text.rfind(NEWLINE, 0, len(text)) + 1
+    if end and text.startswith(previous.text[:end]):
+        return _cluster_index(previous.bounds, end)
+    return 0
+
+
+def _shape(text: str, masked: bool, labels: Mapping[str, str], kept: dict[tuple[str, bool], _Chunk],
+           previous: _Shape | None = None) -> _Shape:
     """`text` measured chunk by chunk; `kept` holds the chunks measured last time, so an edit measures only its own.
 
-    `kept` is replaced by the chunks of `text`, and must be emptied when `labels` change."""
+    `kept` is replaced by the chunks measured in the edited suffix, and must be emptied when `labels` change."""
     now: dict[tuple[str, bool], _Chunk] = {}
     units: list[str] = []
     shown: list[str] = []
     widths: list[int | None] = []
-    for piece in _CHUNK_EDGE.split(text):
+    bounds: list[int] = []
+    start = offset = 0
+    if previous is not None and not masked and not previous.masked and not labels:
+        start = _shared_lines(previous, text)
+        if start:
+            offset = previous.bounds[start]
+            units = previous.units[:start]
+            shown = previous.shown[:start]
+            widths = previous.widths[:start]
+            bounds = previous.bounds[:start]
+    for piece in _CHUNK_EDGE.split(text[offset:]):
         key = (piece, masked)
         chunk = now[key] = now.get(key) or kept.get(key) or _chunk(piece, masked, labels)
         units += chunk[0]
@@ -283,7 +306,7 @@ def _shape(text: str, masked: bool, labels: Mapping[str, str], kept: dict[tuple[
         widths += chunk[2]
     kept.clear()
     kept.update(now)
-    bounds = list(accumulate(map(len, units), initial=0))
+    bounds.extend(accumulate(map(len, units[start:] if start else units), initial=offset))
     return _Shape(text, masked, units, bounds, shown, widths)
 
 
@@ -614,6 +637,7 @@ class Composer:
     _paste_count: int = field(default=0, init=False, repr=False, compare=False)
     _token_count: int = field(default=0, init=False, repr=False, compare=False)
     _draft: str = field(default="", init=False, repr=False, compare=False)
+    _draft_pastes: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
     _draft_images: dict[str, tuple[str, object]] = field(default_factory=dict, init=False, repr=False, compare=False)
     _avail: int | None = field(default=None, init=False, repr=False, compare=False)
     _scroll: int = field(default=0, init=False, repr=False, compare=False)
@@ -705,7 +729,7 @@ class Composer:
             if labels != self._chunk_labels:
                 self._chunks.clear()
                 self._chunk_labels = labels
-            shape = self._shaped = _shape(self.text, self.masked, labels, self._chunks)
+            shape = self._shaped = _shape(self.text, self.masked, labels, self._chunks, shape)
         return shape
 
     def _rows(self, avail: int) -> tuple[_Shape, list[_Row]]:
@@ -713,9 +737,19 @@ class Composer:
         shape = self._measured()
         laid = self._laid
         if laid is None or laid[0] is not shape or laid[1] != avail:
-            fitted = _fit_tokens(shape, avail, self.images)
-            breaks = [] if shape.masked else [unit in WORD_BREAKS for unit in shape.units]
-            laid = self._laid = (shape, avail, _layout(fitted.widths, avail, breaks), fitted)
+            fitted = _fit_tokens(shape, avail, self.images) if self.images else shape
+            start = 0
+            if laid and laid[1] == avail and not self.images and not shape.masked and not laid[0].masked:
+                start = _shared_lines(laid[0], shape.text)
+            units = shape.units[start:] if start else shape.units
+            breaks = [] if shape.masked else [unit in WORD_BREAKS for unit in units]
+            rows = _layout(fitted.widths[start:] if start else fitted.widths, avail, breaks)
+            if start and laid:
+                # The layout may lag the last measurement when several keys arrive
+                # together. Only reuse rows shared with the last *rendered* text.
+                prefix = bisect_right(laid[2], start - 1, key=lambda row: row.start)
+                rows = laid[2][:prefix] + [_Row(r.start + start, r.end + start, r.hard) for r in rows]
+            laid = self._laid = (shape, avail, rows, fitted)
         return laid[3], laid[2]
 
     def _set(self, text: str, caret: int) -> None:
@@ -725,7 +759,7 @@ class Composer:
         bounds = self._measured().bounds
         self.caret = bounds[_cluster_index(bounds, min(len(_nfc(text[:caret])), len(full)))]
 
-    def _replace(self, start: int, end: int, insert: str = "") -> None:
+    def _replace(self, start: int, end: int, insert: str = "", *, chips: Collection[str] = ()) -> None:
         session = self._insert_change
         record = None
         if session is not None and session.eligible and not self._replaying:
@@ -738,7 +772,23 @@ class Composer:
             for chip_start, chip_end in self._chip_spans():
                 if chip_start < end and chip_end > start:
                     start, end = min(start, chip_start), max(end, chip_end)
-        self._set(self.text[:start] + insert + self.text[end:], start + len(insert))
+        left, right = self.text[:start], self.text[end:]
+        if self.pastes:
+            # Only spans outside the edit were chips. A literal label can arrive all at once,
+            # be typed a character at a time, or form across a deletion. Move the old chips to
+            # an unused label before joining the slices so the new text remains ordinary text.
+            for label, pasted in tuple(self.pastes.items()):
+                if label in chips:
+                    continue
+                reach = len(label) - 1
+                if label not in left[max(0, len(left) - reach):] + insert + right[:reach]:
+                    continue
+                del self.pastes[label]
+                if label in left or label in right:
+                    fresh = self._chip_label(pasted, taken=left + insert + right)
+                    self.pastes[fresh] = pasted
+                    left, right = left.replace(label, fresh), right.replace(label, fresh)
+        self._set(left + insert + right, len(left) + len(insert))
         if self.pastes:
             self.pastes = {label: text for label, text in self.pastes.items() if label in self.text}
             self._caret_off_chip(forward=True)
@@ -864,7 +914,7 @@ class Composer:
             return
         label = self._chip_label(cleaned)
         self.pastes[label] = cleaned
-        self._replace(self.caret, self.caret, label)
+        self._replace(self.caret, self.caret, label, chips=(label,))
 
     def _chip_label(self, cleaned: str, taken: Collection[str] = ()) -> str:
         """A label for a chip holding `cleaned` whose number no label in the text has, nor any in `pastes` or
@@ -897,6 +947,18 @@ class Composer:
         self._step(before, typed=False)
         self._clamp_normal()
 
+    def _bind_chips(self, text: str, chips: Collection[tuple[str, str]]) -> tuple[str, set[str]]:
+        """Give restored or yanked chips new labels if the destination already uses theirs."""
+        bound = set()
+        for label, pasted in chips:
+            if self.pastes.get(label, pasted) != pasted or (label in self.text and label not in self.pastes):
+                new_label = self._chip_label(pasted, taken=text)
+                text = text.replace(label, new_label)
+                label = new_label
+            self.pastes[label] = pasted
+            bound.add(label)
+        return text, bound
+
     def restore(self, shown: str, chips: Sequence[tuple[str, str]], images: Sequence[tuple[str, object]] = ()) -> None:
         """Put back, at the caret, a text a submit showed as `shown`: its `chips` (label, text) are chips again, and
         its `images` (label, image) tokens."""
@@ -904,8 +966,8 @@ class Composer:
         self._invalidate_reselection()
         self._clear_visual()
         before = self._state()
-        self.pastes.update(chips)
-        self._replace(self.caret, self.caret, self._tokens_for(_clean(shown, self.masked), images))
+        shown, bound = self._bind_chips(shown, chips)
+        self._replace(self.caret, self.caret, self._tokens_for(_clean(shown, self.masked), images), chips=bound)
         self._step(before, typed=False)
         self._clamp_normal()
 
@@ -952,7 +1014,7 @@ class Composer:
         self._set(text, caret)
         self._typing_at = None
         self.history_index = None  # the text is no history entry any more
-        self._draft, self._draft_images = "", {}
+        self._draft, self._draft_images, self._draft_pastes = "", {}, {}
 
     def _units(self) -> tuple[list[str], list[int], int]:
         """Clusters, their boundaries, and the caret's cluster index."""
@@ -970,7 +1032,7 @@ class Composer:
         self._last_search = None
         self._load("")
         self.history_index = None
-        self._draft, self._draft_images = "", {}
+        self._draft, self._draft_images, self._draft_pastes = "", {}, {}
         self.pastes = {}
         self.images = {}
         self._paste_count = 0
@@ -1983,15 +2045,7 @@ class Composer:
         register = self._register
         if register is None:
             return
-        # A chip whose label a chip of other text now has (the labels count from 1 again once the composer
-        # empties) is put under a label of its own.
-        text = register.text
-        for label, pasted in register.pastes.items():
-            if self.pastes.get(label, pasted) != pasted or (label in self.text and label not in self.pastes):
-                new_label = self._chip_label(pasted, taken=register.pastes)
-                text = text.replace(label, new_label)
-                label = new_label
-            self.pastes[label] = pasted
+        text, bound = self._bind_chips(register.text, register.pastes.items())
         copies: list[str] = []
         for _ in range(times):
             fresh: dict[int, str] = {}
@@ -2004,14 +2058,14 @@ class Composer:
         if register.linewise:
             block = NEWLINE.join(copies)
             at = bounds[end] if after else bounds[start]
-            self._replace(at, at, NEWLINE + block if after else block + NEWLINE)
+            self._replace(at, at, NEWLINE + block if after else block + NEWLINE, chips=bound)
             self.caret = at + 1 if after else at
             units, bounds, index = self._atoms()
             line_start, line_end = _line_of(units, index)
             self.caret = bounds[_first_blank_free(units, line_start, line_end)]
             return
         at = bounds[index + 1] if after and index < end else bounds[index]
-        self._replace(at, at, "".join(copies))
+        self._replace(at, at, "".join(copies), chips=bound)
         units, bounds, index = self._atoms()
         if index > 0:
             self.caret = bounds[index - 1]  # on the last character put
@@ -2161,6 +2215,7 @@ class Composer:
             return
         if self.history_index is None:
             self._draft, self._draft_images = self.text, dict(self.images)  # its tokens come back with it
+            self._draft_pastes, self.pastes = dict(self.pastes), {}
             self.history_index = len(self.history) - 1
         else:
             self.history_index -= 1
@@ -2175,8 +2230,9 @@ class Composer:
             return
         self.history_index = None
         self.images = {**self.images, **self._draft_images}
+        self.pastes = self._draft_pastes
         self._load(self._draft)
-        self._draft, self._draft_images = "", {}
+        self._draft, self._draft_images, self._draft_pastes = "", {}, {}
 
     # -- drawing --------------------------------------------------------------
 

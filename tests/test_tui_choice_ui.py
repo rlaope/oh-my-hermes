@@ -74,6 +74,9 @@ def composer_drawn(app: App, screen: list[str]) -> bool:
 
 def armed(app: App) -> None:
     """The open slot has been open past its arm delay."""
+    if app.slot is not None and app.slot.method == "approval":
+        app._render()  # the arm delay for a grant starts at the first readable frame
+        app.approval_visible_at = app.clock() - 10.0
     app.slot_opened_at = app.clock() - 10.0
 
 
@@ -358,8 +361,8 @@ class ClarifyFieldTests(unittest.TestCase):
         rule = "─" * 80
         self.assertEqual(
             screen[info - 8 : info],
-            [rule, "▌ Which color?", "▌", "▌ ❯ 1. red", "▌   2. blue", "▌   3. Type something.", rule,
-             "  Enter to select · ↑↓ to navigate · Esc to cancel"],
+            [rule, "▌ Which color?", "▌", "▌ ❯ 1. red", "▌   2. blue", "▌   3. Type something.",
+             "  Enter to select · ↑↓ to navigate · Esc to cancel", rule],
         )
 
     def test_typing_a_character_opens_the_field_with_it_and_enter_sends_the_answer(self) -> None:
@@ -460,7 +463,7 @@ class PickerTests(unittest.TestCase):
 
     def test_the_info_line_says_the_pickers_keys_not_the_composers(self) -> None:
         # The picker's keys stand in for the composer's line while it has them, and leave with it.
-        keys = {"sessions": "↑↓ move · enter switches · ctrl+r renames · ctrl+d deletes · esc closes", "rewind": "↑↓ move · enter edits it · esc closes",
+        keys = {"sessions": "↑↓ move · enter switches · ctrl+r renames · ctrl+d deletes · esc closes", "rewind": "↑↓ move · enter edits only · esc closes",
                 "model": "↑↓ move · enter switches this session · esc closes"}
         for name, opener in self.openers():
             with self.subTest(picker=name):

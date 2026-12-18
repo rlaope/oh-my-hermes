@@ -13,6 +13,8 @@ metadata:
 
 # Localization Review
 
+Review Korean and English in context. Check glyph fallback, reading order and reflow under expansion. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `localization-review` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

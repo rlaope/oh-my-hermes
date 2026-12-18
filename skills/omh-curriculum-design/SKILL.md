@@ -17,6 +17,8 @@ metadata:
 
 Required: learners, learning goal, prerequisites, constraints. Output: curriculum_learner_outcome_brief/v1, curriculum_alignment_map/v1, curriculum_sequence_design/v1, curriculum_validation_disposition/v1.
 
+For visual teaching material, verify that learners can trace the example and access the same evidence without the graphic. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 ## Why This Exists
 
 `curriculum-design` makes outcomes, sequence, assessment, and constraints reviewable before materials or LMS work.

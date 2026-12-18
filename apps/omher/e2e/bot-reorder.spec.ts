@@ -43,7 +43,8 @@ async function holdAndDrag(page: Page, bot: string, onto: string, { ms = 450, re
 test.beforeEach(async ({ page }) => {
   await mock("mock.reset");
   await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  // Give the first roster mount the test's remaining startup budget on a cold CI worker.
+  await page.getByTestId("bot-kami").waitFor({ state: "visible" });
   expect(await listed(page)).toEqual(["kami", "friren", "default", "omh-tui"]);
 });
 

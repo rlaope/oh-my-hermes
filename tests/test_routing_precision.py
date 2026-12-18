@@ -126,7 +126,12 @@ class RoutingPrecisionTests(unittest.TestCase):
         # Its review round adds four repository template files named like a template id.
         # Its verification round adds four: a template deleted, removed, exported, or built in Python.
         # Its last round adds two bot templates written in Python beside a template id.
-        self.assertEqual(payload["summary"]["case_count"], 1632)
+        # heretic adds eight: a manga page, a news site, a heretic on trial, an antenna, the assistant's
+        # own reply, customers' refusals, a plain Korean sycophancy ask and a show flat.
+        # A Russian code-review fragment stays below dispatch (#3604).
+        # Story modifiers, a negation, a question and an editing clause stay off the close route (#1789).
+        # mobile-pair adds two: a car over Bluetooth and headphones.
+        self.assertEqual(payload["summary"]["case_count"], 1649)
         self.assertEqual(payload["summary"]["passing_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_case_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_passing_count"], payload["summary"]["case_count"])
@@ -324,7 +329,11 @@ class RoutingPrecisionTests(unittest.TestCase):
         # Its review round adds a Korean template file edit that keeps content-operator and a Korean recommend ask.
         # Its verification round adds a Korean delete that keeps code-review.
         # Its last round adds Korean Python code for a pr-review bot template, which keeps code-review.
-        self.assertEqual(payload["summary"]["intervention_case_count"], 1496)
+        # heretic adds six steering requests (three Korean) and two owner-keeping controls.
+        # A Russian review with a bug check dispatches (#3604).
+        # Whole story-close requests reach the checklist (#1789).
+        # mobile-pair adds two pairing requests (one Korean).
+        self.assertEqual(payload["summary"]["intervention_case_count"], 1515)
         self.assertEqual(
             payload["summary"]["intervention_passing_count"], payload["summary"]["intervention_case_count"]
         )

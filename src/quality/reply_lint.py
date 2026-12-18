@@ -117,6 +117,8 @@ _RECORD_ID_TERMS: tuple[str, ...] = (
     "simple-work",
     "google-search",
     "x-search",
+    "review-deep",
+    "review-wide",
     "unspecified-high",
     "unspecified-low",
     "done_unverified",
@@ -131,7 +133,7 @@ _RECORD_ID_TERMS: tuple[str, ...] = (
 )
 _ORDINARY_CATEGORY_IDS: frozenset[str] = frozenset(
     {
-        "architect", "artistry", "capable", "deep", "deep-work", "forensics", "quick", "review",
+        "architect", "artistry", "capable", "deep", "deep-work", "forensics", "quick",
         "swarm", "synthesize", "writing",
     }
 )
@@ -167,6 +169,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_cost_receipt/v1",
     "omh_dag/v1",
     "omh_dag_result/v1",
+    "omh_default_build_owner_policy/v1",
     "omh_degradation/v1",
     "omh_desktop_dag/v1",
     "omh_desktop_hud/v1",
@@ -191,8 +194,14 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_interact_result/v1",
     "omh_jev_ask_record/v1",
     "omh_jev_ask_result/v1",
+    "omh_kanban_contract/v1",
+    "omh_kanban_dag_evidence/v1",
+    "omh_kanban_dag_verdict/v1",
     "omh_kanban_readback/v1",
+    "omh_kanban_receipt_ledger/v1",
+    "omh_kanban_task_binding/v1",
     "omh_lifecycle_projection/v1",
+    "omh_local_session_status/v1",
     "omh_loop_result/v1",
     "omh_memory_attention/v1",
     "omh_memory_audience/v1",
@@ -271,6 +280,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_toolcall_rule_faults/v1",
     "omh_toolcall_rules/v1",
     "omh_truncated_read/v1",
+    "omh_tui_theme/v1",
     "omh_work_resume/v1",
     "omh_wrapper_session_ref/v1",
 )
@@ -309,6 +319,7 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH board readback]",
     "[OMH board]",
     "[OMH Capability Off]",
+    "[OMH capability policy]",
     "[OMH Code-Mode Discipline]",
     "[OMH Console Choices]",
     "[OMH Context Budget]",
@@ -322,6 +333,10 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH group chat]",
     "[OMH Identity Catalog]",
     "[OMH Identity Warning]",
+    "[OMH kanban lifecycle]",
+    "[OMH local guard]",
+    "[OMH local patch recovery]",
+    "[OMH next prompt]",
     "[OMH Plan Follow-on]",
     "[OMH plan todo]",
     "[OMH PR delivery]",

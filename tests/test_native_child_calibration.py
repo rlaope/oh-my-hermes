@@ -69,6 +69,14 @@ class NativeChildCalibrationTests(unittest.TestCase):
         callback = self.section()["content"]
         cases = {
             "openai/gpt-6-astra": "gpt-6-astra",
+            "gpt-6.2-astra": "gpt-6.2-astra",
+            "gpt-6.2-sol": "gpt-6.2-sol",
+            "openai-codex/gpt-6.2-sol-2026-11-17": "gpt-6.2-sol",
+            "gpt-6.2-sol-ultrafast": "gpt",
+            "gpt-6.3-astra": "gpt-6.3-astra",
+            "openai/gpt-6.3-astra": "gpt-6.3-astra",
+            "openai-codex/gpt-6.3-astra-2099-01-01": "gpt-6.3-astra",
+            "gpt-6.3-astra-fast": "gpt",
             "gateway/openai/GPT-6.1-SOL": "gpt-6.1-sol",
             "openai/gpt-6.1-sol-pro": "gpt-6.1-sol",
             "gpt-6.1-sol-2026-10-01": "gpt-6.1-sol",
@@ -123,8 +131,11 @@ class NativeChildCalibrationTests(unittest.TestCase):
                 self.assertTrue(text)
                 self.assertLessEqual(len(text.strip()), section["max_chars"])
                 self.assertNotIn("<!-- hermes-plugin-sections:", text)
-                blocks = [_host_framed(s["id"], s["content"](info))
-                          for s in sorted(ctx.sections, key=lambda s: s["id"])]
+                blocks = [
+                    _host_framed(s["id"], rendered)
+                    for s in sorted(ctx.sections, key=lambda s: s["id"])
+                    if (rendered := s["content"](info))
+                ]
                 total = len(_HOST_SECTIONS_CONTAINER) + len("\n\n".join(blocks))
                 self.assertLess(total, 4000)  # OMH's tighter share of the host's 8000.
 

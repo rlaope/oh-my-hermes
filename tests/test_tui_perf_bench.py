@@ -45,6 +45,19 @@ class TuiPerfBenchSmokeTests(unittest.TestCase):
                 self.assertTrue(isinstance(value, (int, float)) and math.isfinite(value) and value >= 0,
                                 (result["case"], name, value))
 
+    def test_resume_counts_output_and_the_first_turn_uses_a_fresh_registered_host(self):
+        resume = [r["metrics"] for r in self.payload["results"] if r["case"] == "resume"]
+        self.assertEqual(len(resume), 2)
+        for metrics in resume:
+            self.assertGreater(metrics["output_bytes"], 0)
+            self.assertGreaterEqual(metrics["total_ms"], metrics["history_ms"])
+        first = [r["metrics"] for r in self.payload["results"] if r["case"] == "warmup"]
+        self.assertEqual(len(first), 3)
+        for metrics in first:
+            self.assertGreater(metrics["context_bytes"], 0)
+            self.assertGreaterEqual(metrics["total_ms"], metrics["register_ms"])
+            self.assertGreaterEqual(metrics["total_ms"], metrics["first_call_ms"])
+
     def test_startup_metrics_or_windows_skip(self):
         startup = [r for r in self.payload["results"] if r["case"] == "startup"]
         from omh.tui import terminal

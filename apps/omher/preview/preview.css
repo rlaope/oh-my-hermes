@@ -41,8 +41,8 @@ html .window.panel-open:has(.ss-view):has(.pn-wide[data-tab="runs"]) {
   padding: 9px 14px;
   border-radius: 8px;
   border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
-  background: var(--pop, #1c1a22);
-  color: var(--ink, #f2eef8);
+  background: var(--pop, #191b20);
+  color: var(--ink, #f3f4f6);
   font: 500 13px/1.4 var(--font);
   box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.5);
   opacity: 0;

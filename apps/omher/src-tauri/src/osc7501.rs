@@ -95,6 +95,18 @@ enum ScanState {
     OverEsc,
 }
 
+/// In ground state only ESC ] can start an OSC. Skip whole runs of ANSI redraws even when
+/// the read ends mid-escape. Keep a trailing ESC so the next read can complete the pair.
+pub(crate) fn next_osc_start(bytes: &[u8]) -> Option<usize> {
+    // Bulk byte searches reject most chunks without walking every CSI sequence.
+    if bytes.contains(&b']') && bytes.contains(&0x1b) {
+        if let Some(i) = bytes.windows(2).position(|pair| pair == b"\x1b]") {
+            return Some(i);
+        }
+    }
+    bytes.ends_with(b"\x1b").then(|| bytes.len() - 1)
+}
+
 /// Streaming OSC 7501 scanner for PTY output chunks.
 #[derive(Debug, Clone)]
 pub struct Scanner {
@@ -117,10 +129,16 @@ impl Scanner {
     pub fn feed(&mut self, mut bytes: &[u8], on_event: &mut dyn FnMut(Osc7501Event)) {
         while !bytes.is_empty() {
             if self.st == ScanState::Ground {
-                match bytes.iter().position(|b| *b == 0x1b) {
+                match next_osc_start(bytes) {
                     Some(i) => {
-                        self.st = ScanState::Esc;
                         bytes = &bytes[i + 1..];
+                        // Consume a complete header at once. Split or unrelated headers still use the streaming states.
+                        if let Some(body) = bytes.strip_prefix(b"]").and_then(|rest| rest.strip_prefix(PREFIX)) {
+                            self.st = ScanState::Body;
+                            bytes = body;
+                        } else {
+                            self.st = ScanState::Esc;
+                        }
                     }
                     None => return,
                 }
@@ -415,6 +433,30 @@ mod tests {
         assert_eq!(blocked.kind.as_deref(), Some("permission"));
         assert_eq!(blocked.app.as_deref(), Some("codex"));
         assert_eq!(blocked.label.as_deref(), Some("Allow rm?"));
+    }
+
+    #[test]
+    fn skips_redraws_and_keeps_split_osc_for_both_scanners() {
+        let mut stream = b"\x1b[32m[build]\x1b[0m\x1b[1A\x1b[K".repeat(64);
+        assert_eq!(next_osc_start(&stream), None);
+        stream.push(0x1b);
+        assert_eq!(next_osc_start(&stream), Some(stream.len() - 1));
+        // Consecutive escapes, a real status, then a resume report with a different terminator.
+        let first = stream.len();
+        stream.extend_from_slice(b"\x1b]7501;state=done\x07\x1b[K[ok]\x1b]7577;clear=1\x1b\\");
+        assert_eq!(next_osc_start(&stream), Some(first));
+        for split in 0..=stream.len() {
+            let mut status = Scanner::new();
+            let mut resume = crate::program_resume::Scanner::default();
+            let mut events = Vec::new();
+            let mut reports = Vec::new();
+            for chunk in [&stream[..split], &stream[split..]] {
+                status.feed(chunk, &mut |ev| events.push(ev.state));
+                resume.feed(chunk, &mut |body| reports.push(body.to_vec()));
+            }
+            assert_eq!(events, [Status::Done], "split at {split}");
+            assert_eq!(reports, [b"clear=1".to_vec()], "split at {split}");
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@
 // refresh, and a refresh with data already on screen never flashes "Loading…" or an empty list.
 // Every case here failed on a5ee635a7 (the base of the omher work-status PR).
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { mock } from "./term-find-helpers";
 import { motionDone } from "./motion";
 
@@ -21,8 +22,8 @@ async function openKami(page: Page) {
   await expect(page.getByTestId("bubble-user").first()).toBeVisible();
 }
 
-/** A finished turn with `n` command steps and a short answer, the view at the bottom. */
-async function finishedTurn(page: Page, n: number, answer = "All checks ran.") {
+/** A finished turn with `n` command steps and the view at the bottom. */
+async function finishedTurn(page: Page, n: number, answer = "All checks ran.", split = false) {
   await mock("mock.manual", { bot: "kami" });
   await openKami(page);
   await page.getByTestId("composer").fill("run every check");
@@ -30,7 +31,7 @@ async function finishedTurn(page: Page, n: number, answer = "All checks ran.") {
   await expect(page.getByTestId("stop")).toBeVisible();
   const events: Record<string, unknown>[] = [];
   for (let i = 0; i < n; i++) {
-    events.push({ event: "tool.start", bot: "kami", tool_id: `st${i}`, name: "terminal", detail: `node checks/check-${i}.mjs --all` });
+    events.push({ event: "tool.start", bot: "kami", tool_id: `st${i}`, name: "terminal", ...(split && i === 6 ? { label: "Check the remaining files" } : {}), detail: `node checks/check-${i}.mjs --all` });
     events.push({ event: "tool.end", bot: "kami", tool_id: `st${i}`, name: "terminal", ok: true });
   }
   events.push({ event: "message", bot: "kami", id: "st-answer", text: answer }, { event: "turn.end", bot: "kami", outcome: "done" });
@@ -39,37 +40,58 @@ async function finishedTurn(page: Page, n: number, answer = "All checks ran.") {
   await expect(tl(page).getByText(answer.split("\n")[0].slice(0, 20))).toBeVisible();
 }
 
-test("opening a finished turn's \"Worked for …\" line at the bottom keeps the line under the pointer", async ({ page }) => {
-  await finishedTurn(page, 12);
+test("opening the last work log keeps its heading under the pointer and reveals the first group", async ({ page }) => {
+  await finishedTurn(page, 12, LONG);
+  await expect.poll(() => tl(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await expect.poll(() => tl(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(40);
-  const toggle = tl(page).getByTestId("activity").last().getByTestId("activity-toggle");
+  const activity = tl(page).getByTestId("activity").last();
+  const toggle = activity.getByTestId("activity-toggle");
+  await expect(activity.getByTestId("activity-text")).toHaveText("Work log");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
   const before = (await toggle.boundingBox())!;
   await toggle.click();
-  await expect(tl(page).getByTestId("activity").last()).toHaveClass(/open/);
+  await expect(activity).toHaveClass(/open/);
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(activity.getByTestId("activity-group")).toHaveAttribute("aria-expanded", "false");
+  await expect(activity.getByTestId("activity-group").locator(".k")).toHaveText("Commands");
   // the details are drawn and every observer has run
   await page.waitForTimeout(400);
   const after = (await toggle.boundingBox())!;
   expect(Math.abs(after.y - before.y), "the clicked line moved away from the pointer").toBeLessThanOrEqual(2);
+  await expect(activity.getByTestId("activity-group")).toBeInViewport({ ratio: 1 });
   // a click again closes it, from the same place
   await toggle.click();
-  await expect(tl(page).getByTestId("activity").last()).not.toHaveClass(/open/);
+  await expect(activity).not.toHaveClass(/open/);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
 });
 
-test("the open details' \"raw commands\" switch at the bottom keeps itself under the pointer", async ({ page }) => {
-  await finishedTurn(page, 12);
+test("expanding command previews at the bottom keeps their control under the pointer", async ({ page }) => {
+  await finishedTurn(page, 12, LONG, true);
   const act = tl(page).getByTestId("activity").last();
   await act.getByTestId("activity-toggle").click();
   await expect(act).toHaveClass(/open/);
+  await expect(act.getByTestId("activity-group").last()).toBeInViewport({ ratio: 1 });
   // back to the bottom, as a person reading the end of the details is
   await tl(page).evaluate((el) => (el.scrollTop = el.scrollHeight));
   await page.waitForTimeout(300);
   const raw = act.getByTestId("activity-raw-toggle");
+  await expect(raw).toHaveText("Expand all commands");
+  await expect(raw).toHaveAttribute("aria-pressed", "false");
+  await expect(act.getByTestId("activity-step")).toHaveCount(0);
+  await expect(raw).toBeInViewport();
   const before = (await raw.boundingBox())!;
   await raw.click();
   await expect(act.getByTestId("activity-step")).toHaveCount(12);
+  await expect(raw).toHaveAttribute("aria-pressed", "true");
+  await expect(act.getByTestId("activity-group").last()).toHaveAttribute("aria-expanded", "true");
   await page.waitForTimeout(400);
   const after = (await raw.boundingBox())!;
   expect(Math.abs(after.y - before.y), "the clicked switch moved away from the pointer").toBeLessThanOrEqual(2);
+  await raw.press("Space");
+  await expect(raw).toBeFocused();
+  await expect(raw).toHaveAttribute("aria-pressed", "false");
+  await expect(act.getByTestId("activity-step")).toHaveCount(0);
+  await expect(act.getByTestId("activity-group").last()).toHaveAttribute("aria-expanded", "false");
 });
 
 test("Items: the bot's status changing keeps the open item and the list (no spinner, no reset)", async ({ page }) => {
@@ -154,6 +176,7 @@ test("a run node's open chat keeps its rows when the node finishes (no Loading�
   await page.setViewportSize({ width: 1440, height: 900 });
   await openKami(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   await motionDone(page);
   await page.getByTestId("panel-tab-runs").click();
   const box = page.getByTestId("run-graph-box");

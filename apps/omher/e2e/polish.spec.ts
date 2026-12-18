@@ -1,6 +1,7 @@
 // The v0.2 polish pass: what each fix promises, measured. (The sidebar split is in sessions.spec.ts, the graph in
 // runs.spec.ts.)
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -130,7 +131,7 @@ test("the bridge goes away: the composer says so and waits, then comes back by i
 test("one divider across the window: the side panel's tab bar ends where the chat header ends", async ({ page }) => {
   await open(page);
   await page.getByTestId("places").click();
-  await expect(page.getByTestId("details-panel")).toBeVisible();
+  await dockPanel(page);
   const [head, tabs] = await page.evaluate(() => [
     document.querySelector(".head")!.getBoundingClientRect().bottom,
     document.querySelector(".details .details-h")!.getBoundingClientRect().bottom,
@@ -142,6 +143,7 @@ test("a narrow chat column: a bubble may use the column, instead of a sentence i
   await page.setViewportSize({ width: 1100, height: 760 });
   await open(page);
   await page.getByTestId("places").click();
+  await dockPanel(page);
   // the tabs slide in with the panel: press one once it has stopped
   await motionDone(page);
   await page.getByTestId("panel-tab-terminal").click();
@@ -317,11 +319,11 @@ test("lines that carry information are 12px in --muted, not the 11px tertiary gr
   await page.getByTestId("bot-friren").click();
   await expect(page.getByTestId("chat-error")).toBeVisible();
   expect(await look("[data-testid=chat-error]")).toEqual([muted, "12px"]);
-  // the key hint beside an approval's buttons
+  // the quiet overflow action beside the two decision buttons
   await page.getByTestId("bot-kami").click();
   await mock("mock.ask", { bot: "kami", kind: "approval" });
   await expect(page.getByTestId("card-approval")).toBeVisible();
-  expect(await look(".card-keys")).toEqual([muted, "12px"]);
+  await expect(page.getByTestId("card-approval").getByRole("button", { name: "More approval options" })).toHaveCSS("color", muted);
 });
 
 test("question cards: a clarify's choices are the interview's chips, one control in one style", async ({ page }) => {
@@ -358,7 +360,7 @@ test("text fields take one calm focus: a 1px edge in --muted, the sidebar search
     expect(sideFocus.shadow).not.toBe(before);
     expect(sideFocus.shadow).toBe(`${muted} 0px 0px 0px 1px inset`);
     expect(sideFocus.outline).toBe("none");
-    await page.getByTestId("head-right").locator("button").first().click();
+    await page.getByTestId("model-pill").click();
     const search = page.locator(".mp-search");
     await expect(page.getByTestId("model-search")).toBeFocused();
     const pick = await search.evaluate((e) => ({ edge: getComputedStyle(e).borderTopColor, width: getComputedStyle(e).borderTopWidth, outline: getComputedStyle(e).outlineStyle }));
@@ -407,6 +409,7 @@ test("side panel tabs: a hovered tab never looks selected (no fill), only the se
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
   await page.getByTestId("who").click();
+  await dockPanel(page);
   // the click on Terminal widens the panel, which slides another tab under the pointer
   await page.getByTestId("panel-tab-terminal").click();
   await page.getByTestId("panel-tab-diff").hover();

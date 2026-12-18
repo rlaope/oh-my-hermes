@@ -1,13 +1,18 @@
 // The composer's microphone (BOUNDARY rule 54): press to record in this window, press again (or Enter) to stop,
-// Cancel (or Escape) to discard. The recording goes to the bot's own Hermes for its transcript, which lands in the draft
-// at the caret and is never sent by omher. The microphone opens only on the press and every track is stopped on stop,
-// cancel, an error, a chat switch, the window being hidden and the composer going away.
+// Cancel (or Escape) to discard what is not in the draft yet. While it records, the recording goes to the bot's own
+// Hermes slice by slice (voice.ts SLICE_*), each slice a whole file of its own and one request at a time, and each
+// transcript lands in the draft at the caret as it comes, never sent by omher. While a slice is with Hermes the next
+// one keeps recording (it is cut only once that answer is back), so no slices queue up when Hermes is slower than
+// speech: a stop waits for what is on its way plus the last slice, about one transcription.
+// The microphone opens only on the press and every track is stopped on stop, cancel, an error, a chat switch, the
+// window being hidden and the composer going away.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bot, VoiceInfo } from "../../lib/protocol";
 import { useStore } from "../../state/store";
 import { useServerMode } from "../../app/remote";
 import { t, type Key } from "../../i18n";
 import { setMicBusy, stopSpeech, voiceInfoOnce } from "./speech";
+import { startPcmCapture, type PcmCapture } from "./pcmCapture";
 import {
   allowVoice,
   blobBase64,
@@ -18,6 +23,10 @@ import {
   pickMime,
   RECORD_MAX_BYTES,
   RECORD_MAX_MS,
+  rms,
+  serial,
+  sliceDue,
+  QUIET_LEVEL,
   STT_WHERE,
   voiceAllowed,
   voiceFailure,
@@ -39,7 +48,67 @@ type Line =
   | { kind: "done"; provider: string; limit: boolean }
   | { kind: "silent"; limit: boolean }
   | { kind: "fail"; head: Key; said?: string; hint?: Key };
-type Take = { stream: MediaStream; recorder: MediaRecorder; chunks: Blob[]; bytes: number; type: string; limit: boolean; timers: ReturnType<typeof setTimeout>[] };
+/** One slice of a recording: its own MediaRecorder, so its bytes are a whole file Hermes can read alone. */
+type Slice = { recorder: MediaRecorder; chunks: Blob[] };
+type Take = {
+  my: number;
+  stream: MediaStream;
+  slice: Slice;
+  type: string;
+  /** bytes of the whole recording so far, against RECORD_MAX_BYTES */
+  bytes: number;
+  limit: boolean;
+  timers: ReturnType<typeof setTimeout>[];
+  /** the sound level, when the webview gives one (pause detection and the dot) */
+  meter: { ctx: AudioContext; analyser: AnalyserNode; buf: Float32Array<ArrayBuffer> } | null;
+  sliceAt: number;
+  quietMs: number;
+  /** when the last answer for a slice came back (0: none yet) */
+  backAt: number;
+  /** recorders started and not yet ended, slices on their way to Hermes, whether stop was asked */
+  live: number;
+  pending: number;
+  stopping: boolean;
+  /** optional live streaming STT relay (`/api/audio/transcribe-stream`) */
+  liveStt: { streamId: string; capture: PcmCapture; unsub: () => void; failed: boolean } | null;
+  /** buffered MediaRecorder clip kept until live streaming STT produces a final transcript, for error fallback */
+  liveFallbackBlob: Blob | null;
+  /** true while waiting for `voice.stt.final` or `voice.stt.error` after `voiceSttStop` */
+  liveSttStopPending: boolean;
+  /** true once live streaming STT already delivered a final result for this take */
+  liveSttDone: boolean;
+  liveSttStopTimer: ReturnType<typeof setTimeout> | null;
+  /** warm-up lease acquired for this take */
+  leased: boolean;
+  /** non-overlapping recorder handoff pending on stop (for audio/mp4 on macOS WKWebView) */
+  cutAfterStop: boolean;
+  settled: boolean;
+  heard: boolean;
+  provider: string;
+};
+
+/** One request at a time from this window to Hermes: slices of a recording (and of a recording cancelled a moment ago,
+ *  still running in Hermes) wait their turn instead of piling up there (they would slow each other down). */
+const lane = serial();
+const TICK_MS = 100;
+
+/** A sound meter on the stream, or null where the webview has no Web Audio for it (then slices are cut by time). */
+function meterOf(stream: MediaStream): Take["meter"] {
+  const AC = (globalThis as { AudioContext?: typeof AudioContext }).AudioContext;
+  if (!AC) return null;
+  let ctx: AudioContext | null = null;
+  try {
+    ctx = new AC();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    void ctx.resume().catch(() => {}); // a webview may start it suspended when the press is a moment past
+    return { ctx, analyser, buf: new Float32Array(analyser.fftSize) };
+  } catch {
+    void ctx?.close().catch(() => {});
+    return null;
+  }
+}
 
 export interface VoiceMic {
   /** The button for the composer's row, or null when this chat has no microphone. */
@@ -65,6 +134,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   const remote = useServerMode().mode === "remote";
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [line, setLine] = useState<Line | null>(null);
+  const [partial, setPartial] = useState("");
   const [ask, setAsk] = useState<VoiceInfo | null>(null);
   const [now, setNow] = useState(0);
   const take = useRef<Take | null>(null);
@@ -73,29 +143,58 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   const insertRef = useRef(insert);
   insertRef.current = insert;
   const btn = useRef<HTMLButtonElement>(null);
+  const dot = useRef<HTMLSpanElement>(null);
   // read aloud is off while this composer's microphone opens, records or waits for its transcript (speech.ts)
   const busyNow = phase.kind !== "idle";
   useEffect(() => setMicBusy(busyNow), [busyNow]);
   useEffect(() => () => setMicBusy(false), []);
 
+  /** Stop every track, timer, live STT capture and the meter of a take. */
+  const closeMic = (k: Take, cancelStream = false) => {
+    k.timers.forEach((x) => clearTimeout(x));
+    k.timers.length = 0;
+    if (k.liveSttStopTimer !== null) {
+      clearTimeout(k.liveSttStopTimer);
+      k.liveSttStopTimer = null;
+    }
+    k.liveFallbackBlob = null;
+    k.liveSttStopPending = false;
+    k.stream.getTracks().forEach((tr) => tr.stop());
+    void k.meter?.ctx.close().catch(() => {});
+    k.meter = null;
+    if (k.liveStt) {
+      k.liveStt.capture.stop();
+      if (cancelStream) {
+        k.liveStt.unsub();
+        const sid = k.liveStt.streamId;
+        k.liveStt = null;
+        if (bot) void s.voiceSttCancel(bot.name, sid).catch(() => {});
+      }
+    }
+    if (k.leased && bot) {
+      k.leased = false;
+      void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
+    }
+  };
   /** Stop every track and timer of the take and let go of it (its bytes too). */
   const release = () => {
     const k = take.current;
     take.current = null;
+    setPartial("");
     if (!k) return;
-    k.timers.forEach((x) => clearTimeout(x));
-    k.recorder.ondataavailable = null;
-    k.recorder.onstop = null;
-    k.recorder.onerror = null;
-    if (k.recorder.state !== "inactive") {
+    const r = k.slice.recorder;
+    r.ondataavailable = null;
+    r.onstop = null;
+    r.onerror = null;
+    if (r.state !== "inactive") {
       try {
-        k.recorder.stop();
+        r.stop();
       } catch {
         /* already stopped */
       }
     }
-    k.stream.getTracks().forEach((tr) => tr.stop());
-    k.chunks.length = 0;
+    k.slice.chunks.length = 0;
+    closeMic(k, true);
   };
   const cancel = () => {
     gen.current += 1;
@@ -136,38 +235,166 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   if (!bot) return { button: null, line: null, recording: false, busy: false, stop: () => {}, cancel: () => {} };
   const off: Key | null = bot.host ? "voice.offPeer" : remote ? "voice.offRemote" : !supported ? "voice.noApi" : null;
 
-  const finish = async (my: number) => {
-    const k = take.current;
-    if (!k) return;
-    const blob = new Blob(k.chunks, { type: k.recorder.mimeType || k.type || "audio/webm" });
-    const limit = k.limit;
-    release();
-    if (my !== gen.current) return;
-    if (!blob.size) {
-      setPhase({ kind: "idle" });
-      return setLine({ kind: "silent", limit });
+  /** The take is over (stopped, every slice ended and transcribed): how it went, in one line. */
+  const settle = (k: Take) => {
+    if (k.my !== gen.current || !k.stopping || k.live || k.pending || k.settled) return;
+    k.settled = true;
+    if (k.leased) {
+      k.leased = false;
+      void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
     }
-    setPhase({ kind: "transcribing" });
-    try {
+    setLine(k.heard ? { kind: "done", provider: k.provider, limit: k.limit } : { kind: "silent", limit: k.limit });
+    setPhase({ kind: "idle" });
+  };
+
+  /** Something failed: the take ends with one line, and what is still waiting for its turn is dropped. */
+  const fail = (k: Take, failure: Omit<Extract<Line, { kind: "fail" }>, "kind">) => {
+    if (k.my !== gen.current) return;
+    gen.current += 1;
+    if (take.current === k) release();
+    else closeMic(k);
+    setLine({ kind: "fail", ...failure });
+    setPhase({ kind: "idle" });
+  };
+
+  /** A slice's bytes to Hermes, in this window's one lane; its words go into the draft as they come. */
+  const send = (k: Take, blob: Blob) => {
+    k.pending += 1;
+    const stale = () => k.my !== gen.current;
+    lane(async () => {
+      if (stale()) return null; // cancelled while it waited: nothing goes out
       const data = await blobBase64(blob);
-      if (my !== gen.current) return;
-      const out = await s.voiceTranscribe(bot.name, data, blob.type);
-      if (my !== gen.current) return;
-      if (out.transcript.trim()) {
-        insertRef.current(out.transcript);
-        setLine({ kind: "done", provider: out.provider, limit });
-      } else setLine({ kind: "silent", limit });
-    } catch (e) {
-      if (my === gen.current) setLine({ kind: "fail", ...voiceFailure(e) });
+      return stale() ? null : s.voiceTranscribe(bot.name, data, blob.type);
+    }).then(
+      (out) => {
+        if (!out || stale()) return;
+        if (out.transcript.trim()) {
+          insertRef.current(out.transcript);
+          k.heard = true;
+          k.provider = out.provider;
+        }
+      },
+      (e: unknown) => fail(k, voiceFailure(e)),
+    ).finally(() => {
+      k.pending -= 1;
+      k.backAt = Date.now();
+      settle(k);
+    });
+  };
+
+  /** Finalize the pending `voiceSttStop` wait once, falling back to the buffered MediaRecorder clip on error/timeout. */
+  const finishLiveSttStop = (k: Take, useFallback: boolean) => {
+    if (k.liveSttStopTimer !== null) {
+      clearTimeout(k.liveSttStopTimer);
+      k.liveSttStopTimer = null;
     }
-    if (my === gen.current) setPhase({ kind: "idle" });
+    if (!k.liveSttStopPending) return;
+    k.liveSttStopPending = false;
+    const fb = k.liveFallbackBlob;
+    k.liveFallbackBlob = null;
+    k.pending = Math.max(0, k.pending - 1);
+    if (useFallback && fb && fb.size) send(k, fb);
+    else settle(k);
+  };
+
+  /** A new slice on the take's stream: a fresh recorder, so the slice is a file of its own. */
+  const begin = (k: Take): Slice => {
+    const recorder = new MediaRecorder(k.stream, k.type ? { mimeType: k.type } : undefined);
+    const sl: Slice = { recorder, chunks: [] };
+    recorder.ondataavailable = (ev) => {
+      if (k.my !== gen.current || !ev.data.size) return;
+      sl.chunks.push(ev.data);
+      k.bytes += ev.data.size;
+      if (k.bytes >= RECORD_MAX_BYTES) stopTake(true);
+    };
+    recorder.onstop = () => {
+      if (k.my !== gen.current) return;
+      k.live -= 1;
+      const blob = new Blob(sl.chunks, { type: recorder.mimeType || k.type || "audio/webm" });
+      sl.chunks.length = 0;
+      if (blob.size && !k.liveSttDone && (!k.liveStt || k.liveStt.failed)) send(k, blob);
+      if (k.cutAfterStop && !k.stopping && take.current === k) {
+        k.cutAfterStop = false;
+        try {
+          k.slice = begin(k);
+        } catch (e) {
+          fail(k, micFailure(e, osOf()));
+        }
+        return;
+      }
+      if (k.stopping && !k.live) {
+        // the last slice has its bytes: the microphone closes, and only what is still on its way is waited for
+        if (take.current === k) take.current = null;
+        if (k.liveStt && !k.liveStt.failed) {
+          k.liveStt.capture.stop();
+          k.timers.forEach((x) => clearTimeout(x));
+          k.timers.length = 0;
+          k.stream.getTracks().forEach((tr) => tr.stop());
+          void k.meter?.ctx.close().catch(() => {});
+          k.meter = null;
+          k.liveFallbackBlob = blob;
+          k.liveSttStopPending = true;
+          k.pending += 1;
+          setPhase({ kind: "transcribing" });
+          const sid = k.liveStt.streamId;
+          k.liveSttStopTimer = setTimeout(() => {
+            if (k.my !== gen.current || !k.liveSttStopPending) return;
+            setPartial("");
+            if (k.liveStt) {
+              k.liveStt.failed = true;
+              k.liveStt.unsub();
+              k.liveStt = null;
+            }
+            void s.voiceSttCancel(bot.name, sid).catch(() => {});
+            finishLiveSttStop(k, true);
+          }, 12_000);
+          void s.voiceSttStop(bot.name, sid).catch(() => {
+            if (k.liveStt) {
+              k.liveStt.failed = true;
+              k.liveStt.unsub();
+              k.liveStt = null;
+            }
+            finishLiveSttStop(k, true);
+          });
+          return;
+        }
+        closeMic(k);
+        if (k.pending) setPhase({ kind: "transcribing" });
+        settle(k);
+      }
+    };
+    recorder.onerror = (ev) => fail(k, micFailure((ev as Event & { error?: unknown }).error, osOf()));
+    recorder.start(1000); // a chunk a second, so the size limit is seen while it records
+    k.live += 1;
+    k.sliceAt = Date.now();
+    k.quietMs = 0;
+    return sl;
+  };
+
+  /** The running slice ends and the next starts: for audio/mp4 (macOS WKWebView) stop old first to avoid
+   *  overlapping MediaRecorders on one MediaStream; for webm/ogg start the next first so no sound falls between them. */
+  const cut = (k: Take) => {
+    if (k.stopping || take.current !== k) return;
+    const old = k.slice;
+    if (k.type.includes("mp4")) {
+      k.cutAfterStop = true;
+      if (old.recorder.state !== "inactive") old.recorder.stop();
+      return;
+    }
+    try {
+      k.slice = begin(k);
+    } catch (e) {
+      return fail(k, micFailure(e, osOf()));
+    }
+    if (old.recorder.state !== "inactive") old.recorder.stop();
   };
 
   const stopTake = (limit = false) => {
     const k = take.current;
-    if (!k) return;
+    if (!k || k.stopping) return;
     k.limit = k.limit || limit;
-    if (k.recorder.state !== "inactive") k.recorder.stop();
+    k.stopping = true;
+    if (k.slice.recorder.state !== "inactive") k.slice.recorder.stop();
   };
 
   const open = async () => {
@@ -187,45 +414,106 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     }
     if (my !== gen.current) return stream.getTracks().forEach((tr) => tr.stop());
     const type = pickMime((x) => MediaRecorder.isTypeSupported(x));
-    let recorder: MediaRecorder;
+    const k: Take = {
+      my, stream, type, slice: null as unknown as Slice, bytes: 0, limit: false, timers: [], meter: null,
+      sliceAt: 0, quietMs: 0, backAt: 0, live: 0, pending: 0, stopping: false,
+      liveStt: null, liveFallbackBlob: null, liveSttStopPending: false, liveSttDone: false, liveSttStopTimer: null,
+      leased: true, cutAfterStop: false, settled: false, heard: false, provider: "",
+    };
+    setPartial("");
+    void s.voiceLease(bot.name, "stt", "omher-dictation", true).catch(() => {});
     try {
-      recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      k.slice = begin(k);
     } catch (e) {
       stream.getTracks().forEach((tr) => tr.stop());
+      if (k.leased) {
+        k.leased = false;
+        void s.voiceLease(bot.name, "stt", "omher-dictation", false).catch(() => {});
+      }
       setLine({ kind: "fail", ...micFailure(e, osOf()) });
       return setPhase({ kind: "idle" });
     }
-    const k: Take = { stream, recorder, chunks: [], bytes: 0, type, limit: false, timers: [] };
     take.current = k;
-    recorder.ondataavailable = (ev) => {
-      if (take.current !== k || !ev.data.size) return;
-      k.chunks.push(ev.data);
-      k.bytes += ev.data.size;
-      if (k.bytes >= RECORD_MAX_BYTES) stopTake(true);
-    };
-    recorder.onstop = () => {
-      if (take.current === k) void finish(my);
-    };
-    recorder.onerror = (ev) => {
-      if (take.current !== k) return;
-      release();
-      setLine({ kind: "fail", ...micFailure((ev as Event & { error?: unknown }).error, osOf()) });
-      setPhase({ kind: "idle" });
-    };
-    try {
-      recorder.start(1000); // a chunk a second, so the size limit is seen while it records
-    } catch (e) {
-      release();
-      setLine({ kind: "fail", ...micFailure(e, osOf()) });
-      return setPhase({ kind: "idle" });
-    }
+    k.meter = meterOf(stream);
+    // Try live streaming STT (`/api/audio/transcribe-stream`) when the bot has it enabled; any refusal or error falls
+    // back seamlessly to the recorded blob without losing the take.
+    void voiceInfoOnce(bot.name, s.voiceInfo)
+      .then(async (info) => {
+        if (!info.stt.streaming || k.my !== gen.current || k.stopping || take.current !== k) return;
+        let streamId = "";
+        let ready = false;
+        const cap = await startPcmCapture(stream, (pcmBase64) => {
+          if (!ready || !streamId || k.my !== gen.current || k.stopping) return;
+          void s.voiceSttChunk(bot.name, streamId, pcmBase64).catch(() => {});
+        });
+        if (!cap || k.my !== gen.current || k.stopping || take.current !== k) {
+          cap?.stop();
+          return;
+        }
+        const unsub = s.onBridgeEvent((ev) => {
+          if (k.my !== gen.current || !streamId) return;
+          if (ev.event === "voice.stt.partial" && ev.stream_id === streamId) {
+            setPartial(ev.text);
+          } else if (ev.event === "voice.stt.final" && ev.stream_id === streamId) {
+            setPartial("");
+            unsub();
+            k.liveStt = null;
+            k.liveSttDone = true;
+            if (ev.transcript.trim()) {
+              insertRef.current(ev.transcript);
+              k.heard = true;
+              k.provider = ev.provider;
+            }
+            finishLiveSttStop(k, false);
+          } else if (ev.event === "voice.stt.error" && ev.stream_id === streamId) {
+            setPartial("");
+            unsub();
+            if (k.liveStt) {
+              k.liveStt.failed = true;
+              k.liveStt.capture.stop();
+              k.liveStt = null;
+            }
+            if (k.stopping) {
+              finishLiveSttStop(k, true);
+            }
+          }
+        });
+        try {
+          const started = await s.voiceSttStart(bot.name, cap.sampleRate);
+          if (k.my !== gen.current || k.stopping || take.current !== k) {
+            unsub();
+            cap.stop();
+            void s.voiceSttCancel(bot.name, started.stream_id).catch(() => {});
+            return;
+          }
+          streamId = started.stream_id;
+          ready = true;
+          k.liveStt = { streamId, capture: cap, unsub, failed: false };
+        } catch {
+          unsub();
+          cap.stop();
+        }
+      })
+      .catch(() => {});
     const started = Date.now();
     k.timers.push(setTimeout(() => stopTake(true), RECORD_MAX_MS));
-    const tickEvery = () => {
-      setNow(Date.now());
-      if (take.current === k) k.timers.push(setTimeout(tickEvery, 500));
+    let ticks = 0;
+    const tick = () => {
+      if (take.current !== k || k.stopping) return;
+      const m = k.meter;
+      if (m) {
+        m.analyser.getFloatTimeDomainData(m.buf);
+        const level = rms(m.buf);
+        k.quietMs = level < QUIET_LEVEL ? k.quietMs + TICK_MS : 0;
+        dot.current?.style.setProperty("--lvl", String(Math.min(1, level * 10)));
+      }
+      // a slice is cut only when not using live streaming STT and the prior request is back
+      const at = Date.now();
+      if (!k.liveStt && !k.cutAfterStop && !k.pending && k.live === 1 && sliceDue(at - k.sliceAt, m ? k.quietMs : null, k.backAt ? at - k.backAt : null)) cut(k);
+      if (ticks++ % 5 === 0) setNow(Date.now());
+      if (take.current === k) k.timers.push(setTimeout(tick, TICK_MS));
     };
-    tickEvery();
+    tick();
     setPhase({ kind: "recording", started });
   };
 
@@ -297,7 +585,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     </div>
   ) : phase.kind === "recording" ? (
     <div className="voice-line rec" data-testid="mic-recording">
-      <span className="voice-dot" aria-hidden="true" />
+      <span ref={dot} className={`voice-dot${take.current?.meter ? " lvl" : ""}`} aria-hidden="true" data-testid="mic-level" />
       {/* the live region holds the words only: the clock changes every second and is not read out each time */}
       <span role="status" data-testid="mic-recording-status">
         {t("voice.recording")}
@@ -308,6 +596,11 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       <span className="voice-by" aria-hidden="true">
         / {clock(RECORD_MAX_MS)}
       </span>
+      {partial && (
+        <span className="voice-partial" data-testid="mic-partial">
+          {partial}
+        </span>
+      )}
       <span className="voice-by">{t("voice.stopHint")}</span>
       {cancelBtn}
     </div>

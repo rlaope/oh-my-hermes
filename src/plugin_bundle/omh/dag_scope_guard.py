@@ -1,12 +1,10 @@
 """Refuse a dag-ulw node's child writing outside the write scope its node declared.
 
 `omh_dag define` refuses two nodes that share a write scope with no edge
-between them, and that is the whole of what the scope did: once the children
-ran, nothing looked at what they wrote. A child told `SCOPE: src/api.py` that
-also rewrote its sibling's `src/ui.py` was found, if at all, by the verify node
-after both had finished.
+between them. The guard checks structured writes. At settle, `dag_workspace`
+separately compares the shared workspace over the attempt's window.
 
-`pre_tool_call` therefore blocks a `write_file` or `patch` (every V4A header
+`pre_tool_call` blocks a `write_file` or `patch` (every V4A header
 and move target) from a session the delegation ledger binds to a dag-ulw node
 (`children[].dag`, from the `[dag:run/node]` marker the child's goal carries),
 when the target is inside the run's workspace and no entry of that node's
@@ -52,21 +50,20 @@ unresolvable lookup passes and warns once.
 
 from __future__ import annotations
 
-import fnmatch
 import logging
 import os
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import Any
 
 from . import dag_run
+from .dag_workspace import _comparable, _covered, _inside
 from .consistency_trigger import _edit_targets
 from .delegation_ledger import ROOT_WALK_LIMIT, read_ledger, root_session
 from .engagement_nudges import FILE_MUTATING_TOOLS
 from .kanban_board_reader import conversation_session_ids
 from .tools.lsp_nav_tool import _workspace_root
 
-_GLOB_CHARACTERS: Final = frozenset("*?")
 _LOG = logging.getLogger("omh.dag_scope_guard")
 _warned = False
 
@@ -163,12 +160,13 @@ def _bindings(session: str, omh_home: Path, hermes_home: Path
     root = root_session(session, hermes_home)
     if root == session:
         return [(*found, True) for found in _parent_lane_nodes(session, omh_home, hermes_home)]
-    bound = _bound_node(session, root, omh_home, hermes_home)
+    bound = bound_child_node(session, root, omh_home, hermes_home)
     return [] if bound is None else [bound]
 
 
-def _bound_node(session: str, root: str, omh_home: Path, hermes_home: Path
-                ) -> tuple[dict[str, Any], dict[str, Any], str, bool] | None:
+def bound_child_node(
+    session: str, root: str, omh_home: Path, hermes_home: Path, *, current_attempt: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any], str, bool] | None:
     """A child session's node, through the delegation ledger's `dag` marker; None when nothing resolves."""
     ledger = read_ledger(omh_home, root)
     if not ledger:
@@ -179,12 +177,14 @@ def _bound_node(session: str, root: str, omh_home: Path, hermes_home: Path
         # A child Hermes' rotating compaction renamed is in the ledger under an earlier segment's id.
         current = next((segment for segment in sorted(conversation_session_ids(hermes_home, session))
                         if segment in by_child), "")
+    bound_child = None
     binding: Mapping[str, Any] | None = None
     for _ in range(ROOT_WALK_LIMIT):
         entry = by_child.get(current)
         if entry is None:
             break
         if isinstance(entry.get("dag"), Mapping):
+            bound_child = entry
             binding = entry["dag"]  # keep walking: the outermost binding on the chain is the node
         current = str(entry.get("parent_session_id") or "")
     if binding is None:
@@ -204,6 +204,15 @@ def _bound_node(session: str, root: str, omh_home: Path, hermes_home: Path
         # `retry` leaves the node due again, so its child stays held, as it was before the parent lane existed.
         if attempts and attempts[-1].get("outcome") in dag_run.OUTCOMES:
             return None
+        if current_attempt:
+            if record.get("session_id") != owner or record.get("run") != run:
+                return None
+            # Evidence, unlike scope, belongs only to the child of this attempt.
+            children = dag_run.bound_children(ledger["children"], run).get(node_id, [])
+            if (not attempts or not bound_child or bound_child.get("stop") is not None
+                    or attempts[-1].get("lane") == "parent"
+                    or dag_run.attempt_child(attempts[-1], children) is not bound_child):
+                return None
         return record, node, owner, False
     return None
 
@@ -233,26 +242,6 @@ def _parent_lane_nodes(session: str, omh_home: Path, hermes_home: Path
             out = set(dag_run.parent_lane_open(record))
             found.extend((record, node, owner) for node in record["nodes"] if str(node["id"]) in out)
     return found
-
-
-def _covered(target: str, scope: Iterable[str], base: str) -> bool:
-    relative = os.path.relpath(target, base).replace(os.sep, "/")
-    for entry in scope:
-        if _inside(target, _comparable(os.path.join(base, os.path.expanduser(entry)))):
-            return True
-        if _GLOB_CHARACTERS & set(entry):
-            pattern = (entry[2:] if entry.startswith("./") else entry).replace(os.sep, "/").casefold().replace("[", "[[]")
-            if fnmatch.fnmatchcase(relative, pattern):
-                return True
-    return False
-
-
-def _inside(path: str, root: str) -> bool:
-    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
-
-
-def _comparable(path: str) -> str:
-    return os.path.normcase(os.path.realpath(path)).casefold()
 
 
 def _warn_once(exc: BaseException) -> None:

@@ -31,21 +31,26 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+try:
+    from site_faq.languages import FAQ_ONLY, LOCALES, TRANSLATIONS
+except ModuleNotFoundError:  # Imported from the repository root rather than run as a script.
+    from tools.site_faq.languages import FAQ_ONLY, LOCALES, TRANSLATIONS
+
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "site"
 SKILLS = ROOT / "skills"
 ORIGIN = "https://omher.app"
+FAQ_URLS = {f"{ORIGIN}/faq/"} | {f"{ORIGIN}/{key}/faq/" for key in TRANSLATIONS}
 
 DEFINITION = (
-    "Oh My Hermes (OMH) is an open-source (MIT) plugin for Hermes Agent by Nous Research. "
-    "It gives each kind of work its own model chain, runs subagents in parallel as a task "
-    "graph (/dag-ulw), loads the right one of its expert skills on its own, and reports work "
-    "as verified only after a test, review or CI gate passed. omher is its desktop app: your "
-    "Hermes bots and coding agents in one window, on macOS, Windows and Linux."
+    "Oh My Hermes (OMH) is an independent, MIT-licensed plugin for Hermes Agent. "
+    "Describe the result you want in a chat with Hermes. OMH helps Hermes select skills, "
+    "split work into tasks and check the results. "
+    "omher is the desktop app for your Hermes bots on macOS, Windows and Linux."
 )
 INSTALL = (
     "OMH (macOS, Linux): `curl -fsSL https://omher.app/install | sh`, then `omh setup`.",
-    "OMH (Windows PowerShell): `irm https://omher.app/install.ps1 | iex`.",
+    "OMH (Windows PowerShell): `irm https://omher.app/install.ps1 | iex`, then `omh setup`.",
     "omher desktop app (macOS, Linux): `curl -fsSL https://omher.app/omher | sh`; "
     "Windows: `irm https://omher.app/omher.ps1 | iex`.",
 )
@@ -183,6 +188,12 @@ class _Page(HTMLParser):
             self._in_main += 1
         if tag in self.BLOCK:
             self._emit("\n")
+            # Keep a direct source link with each answer, including in translated
+            # full text. Only canonical pages get a top-level URL: record.
+            if tag == "section" and not self._drop and "faq-page__item" in values.get("class", "").split():
+                anchor = values.get("id", "")
+                if re.fullmatch(r"[a-z0-9-]+", anchor) and self.canonical in FAQ_URLS:
+                    self._emit(f"<{self.canonical}#{anchor}>")
             if tag in ("h1", "h2", "h3", "h4"):
                 self._emit("#" * int(tag[1]) + " ")
             elif tag == "li":
@@ -258,8 +269,8 @@ def sitemap_urls(site: Path) -> list[str]:
 
 
 def locale_for(path: str) -> str | None:
-    match = re.match(r"^/(ko|ja|zh)/", path)
-    return match[1] if match else None
+    prefix = path.strip("/").split("/", 1)[0]
+    return prefix if prefix in TRANSLATIONS else None
 
 
 def local(site: Path, url: str) -> Path:
@@ -289,14 +300,16 @@ def section_for(path: str) -> str:
 def render_llms(site: Path) -> str:
     urls = sitemap_urls(site)
     grouped: dict[str, list[str]] = {}
+    sections = {key: LOCALES[key][2] + (" (FAQ)" if key in FAQ_ONLY else " (10 pages)") for key in TRANSLATIONS}
+    sections["zh"] = "简体中文 (10 pages)"
     for url in urls:
         page = parse(local(site, url))
         description = " ".join(page.meta.get("description", "").split())
         line = f"- [{short_title(page)}]({url}): {description}".rstrip(": ")
         locale = locale_for(url_path(url))
-        section = {"ko": "한국어 (10 pages)", "ja": "日本語 (10 pages)", "zh": "简体中文 (10 pages)"}.get(locale) if locale else section_for(url_path(url))
+        section = sections[locale] if locale else section_for(url_path(url))
         grouped.setdefault(section, []).append(line)
-    order = [name for name, _ in SECTIONS] + ["More", "한국어 (10 pages)", "日本語 (10 pages)", "简体中文 (10 pages)"]
+    order = [name for name, _ in SECTIONS] + ["More", *sections.values()]
     parts = ["# Oh My Hermes (OMH) and omher", "", f"> {DEFINITION}", ""]
     parts += [
         "OMH is an independent, unofficial project on top of Hermes Agent; it does not patch "
@@ -333,7 +346,7 @@ def render_llms_full(site: Path) -> str:
         else:
             body = page.text()
         parts += ["", "---", "", f"# {short_title(page)}", "", f"URL: {url}", "", body]
-    for locale in ["ko", "ja", "zh"]:
+    for locale in TRANSLATIONS:
         if (site / locale / "llms-full.txt").is_file():
             parts += ["", f"- [{locale}: translated full text]({ORIGIN}/{locale}/llms-full.txt)"]
     return "\n".join(parts).rstrip() + "\n"

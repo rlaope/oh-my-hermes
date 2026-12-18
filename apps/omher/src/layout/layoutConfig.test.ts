@@ -69,6 +69,15 @@ describe("layoutConfig validator & normalizer", () => {
     expect(normalizeLayoutConfig({ version: 1, sidebar: { width: 248.4 } }).config.sidebar.width).toBe(248);
   });
 
+  it("clamps zoom to 0.75..1.25 and rejects non-numeric values", () => {
+    expect(normalizeLayoutConfig({ version: 1, zoom: 0.2 }).config.zoom).toBe(0.75);
+    expect(normalizeLayoutConfig({ version: 1, zoom: 2.4 }).config.zoom).toBe(1.25);
+    expect(normalizeLayoutConfig({ version: 1, zoom: 0.854 }).config.zoom).toBe(0.85);
+    expect(normalizeLayoutConfig({ version: 1 }).config.zoom).toBeUndefined();
+    const bad = normalizeLayoutConfig({ version: 1, zoom: "85%" });
+    expect(bad.error).toContain("zoom");
+  });
+
   it("validates sidebar.mode and sidebar.rail with backward-compatible defaults", () => {
     // Existing payloads omitting mode/rail default cleanly to classic + rail: false
     const legacy = normalizeLayoutConfig({ version: 1, sidebar: { hidden: false, compact: false } });

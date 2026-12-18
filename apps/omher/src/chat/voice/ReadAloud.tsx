@@ -7,6 +7,7 @@ import { getStore } from "../../state/store";
 import { useServerMode } from "../../app/remote";
 import { t, type Key } from "../../i18n";
 import { readAloud, useMicBusy, voiceInfoOnce, type SpeechState } from "./speech";
+import { openTtsStream } from "./pcmPlayer";
 import { allowVoice, TTS_WHERE, voiceAllowed, voiceFailure } from "./voice";
 import { VoiceNotice } from "./VoiceNotice";
 import "./voice.css";
@@ -50,7 +51,15 @@ export function useReadAloud(bot: Bot | undefined, text: string): { button: Reac
   const start = () => {
     setFail(null);
     setAsk(null);
-    const r = readAloud(text, (words, part) => s.voiceSpeak(bot.name, words, part), setPlay);
+    const r = readAloud(
+      text,
+      (words, part) => s.voiceSpeak(bot.name, words, part),
+      setPlay,
+      () =>
+        openTtsStream(bot.name, s, () =>
+          setPlay({ kind: "playing", part: 0, parts: 1, cut: false, textMax: 20_000, provider: "" }),
+        ),
+    );
     run.current = r;
     r.done
       .catch((e: unknown) => {

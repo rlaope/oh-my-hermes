@@ -22,18 +22,40 @@ from pathlib import Path
 from ..system.local_store import atomic_write_json, read_json_object_result
 from .style import Line, Span
 from .theme import Theme
-from .width import truncate_line
+from .width import truncate_line, wrap_line
 
 SHOWN_SCHEMA = "omh_tui_whats_new/v1"
 HEADING = "What's new in v{version}"
 BULLET = "  · "
 SHORT_HINT = " · /whats-new lists it"
+# Below this many columns (a phone's terminal), an item that does not fit goes on under itself instead of being cut.
+WRAP_BELOW = 60
 # What an OMH TUI that ran before writes under the OMH home, relative to it: the launch card's skills, written by
 # every launch that names a Hermes profile, and by nothing but the TUI. Not `setup-profile.json`, which `omh setup`
 # writes before a new install's first launch, nor `tui/theme.json`, which `omh theme` writes from the shell.
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "5.0.7": (
+        "Hermes Desktop has three Celestials themes. Search for omh in Cmd/Ctrl+K",
+        "The Desktop Agents panel can show subagents from all chats",
+        "Alt+P remembers automatic proofreading after a successful check",
+        "Paste or drop files into an omher Room to attach them to a draft",
+    ),
+    "5.0.6": (
+        "Long text histories reopen without repeated image preview scans",
+        "Use /kanban to open a board below the composer",
+        "Enable next-prompt suggestions with omh theme suggest on",
+        "omh update --set-channel release saves the stable update channel",
+        "omher lets you preview thread answers in the main chat",
+    ),
+    "5.0.5": (
+        "omher: Multi-Bot Rooms in the sidebar, with @mentions and routing",
+        "omher adopts Hermes v1.0.0: Cloud machines, MCP panel, subagents",
+        "Code review runs two model lanes, review-deep and review-wide",
+        "Google AI Ultra models join the chains; Sign in with Google (AI Ultra)",
+        "/watches: Hermes cron watches in four states; Space w opens it",
+    ),
     "5.0.4": (
         "/model adds a 2-pane explorer with Roles, speed stats and inline keys",
         "Long-term memory gains SQLite hybrid search, entity graph & dreaming",
@@ -159,5 +181,11 @@ def whats_new_forms(version: str, theme: Theme, width: int) -> list[list[Line]]:
         return []
     heading = Span(HEADING.format(version=version), theme.heading)
     whole: list[Line] = [(heading,), *((Span(BULLET, theme.dim), Span(item, theme.text)) for item in items)]
+    if width < WRAP_BELOW and width > len(BULLET) + 8:
+        indent = Span(" " * len(BULLET), theme.dim)
+        whole = [(heading,)]
+        for item in items:
+            rows = wrap_line((Span(item, theme.text),), width - len(BULLET))
+            whole += [(Span(BULLET, theme.dim) if i == 0 else indent, *row) for i, row in enumerate(rows)]
     short: list[Line] = [(heading, Span(SHORT_HINT, theme.hint))]
     return [[truncate_line(row, width) for row in form] for form in (whole, short)]

@@ -61,7 +61,7 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                "move the menu instead"),
     ("↑", "On an empty composer with prompts queued, takes them back into the composer to edit; a queued shell line comes back on its own"),
     ("↓ / Ctrl+N", "On an empty composer while the agent view under the info line shows subagents, gives its rows the keys "
-          "as the agent list; in a DAG run, to its folding tree"),
+          "as the agent list; in a DAG run, to its folding tree; while it shows ↓ Kanban, focuses the existing ticket rows"),
     ("← / →", "Move by a character; with Ctrl or Alt, by a word (Alt+B and Alt+F too)"),
     ("Home / End, Ctrl+A / Ctrl+E", "Go to the start or the end of the line"),
     ("Backspace / Delete", "Delete a character, or a paste chip or an [Image #N] token whole; deleting a token "
@@ -103,12 +103,15 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                        "Ctrl+R edit, a motion or edit count scales or repeats, and Esc "
                        "does what it does without vim mode, except that during a turn it takes two to interrupt on an "
                        "empty composer, and two clear a draft as between turns. "
-                       "In NORMAL, Space is the leader: Space s opens sessions, Space b opens bots, Space p folds the "
-                       "plan, Space r or Space / searches history, Space m cycles the input mode, and Space t steps "
+                       "In NORMAL, Space is the leader: Space s opens sessions, Space b opens bots, Space w opens watches, Space d opens diff, "
+                       "Space u opens rewind, Space y copies the last reply to the system clipboard, Space p folds the "
+                       "plan, Space r or Space / searches history, Space m opens the model picker, Space Tab cycles the input mode, and Space t steps "
                        "reasoning effort. Space Enter submits or steers typed text, or sends the oldest eligible queued "
                        "prompt now on an empty composer; Space c interrupts a running turn, else clears the draft into "
                        "session history. Esc or an unmapped key cancels the leader; Ctrl+C, Ctrl+O, Ctrl+L and Ctrl+Z "
                        "cancel it and do what they always do. "
+                       "In NORMAL, : opens the command line to run any registered / command without losing the draft "
+                       "(Esc or Ctrl+C cancels; commands that would replace the draft or leave the session ask first). "
                        "A picker taking input also cancels pending leader and Vim commands; a session picker waiting "
                        "while you type leaves typing, leader shortcuts and Enter with the composer until ↑, ↓, Esc or "
                        "Ctrl+C or Ctrl+N / Ctrl+P takes the picker; Ctrl+J / Ctrl+K still edit a typed draft. "
@@ -158,12 +161,25 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
     ("← / →, q or Esc", "In an agent's log, show the agent before or after, or go back; the pager's keys scroll it"),
     ("Tab / n, Shift+Tab / p, Space / Enter, d", "In /dag, highlight the next or the previous box, fold or unfold "
                                                  "the highlighted one, or show or hide Node details; ↑ / ↓, "
-                                                 "PageUp / PageDown and g / G scroll, q or Esc leaves"),
-    ("↑ / ↓, Enter or →, ← or Esc or q, r", "On the bot board, move, open a profile's sessions or a session's last "
-                                            "messages, go back (on the profiles, close the board), or read it again "
-                                            "now; it reads again every 5 s by itself"),
+                                                 "PageUp / PageDown, Ctrl+D / Ctrl+U, Ctrl+F / Ctrl+B and g / G scroll, "
+                                                 "h opens Runs, q or Esc leaves"),
+    ("↑ / ↓, Enter or →, ← or Esc or q, r", "On the bot board (Bots and Watches, Tab or 1 / 2; / filters lists, "
+                                            "n opens new-watch templates), move, open a profile's sessions or a "
+                                            "session's last messages or watch details (l / h also drill in/out), "
+                                            "go back (on the top list, close the board), or read it again now; it "
+                                            "reads again every 5 s by itself"),
+    ("a / f / x", "In Watch detail, open actions, draft a fix, or draft a run-once request; the board stays read-only"),
+    ("↑ / ↓, Enter, y, Esc / q", "In watch actions, choose and select, confirm after the prompt appears, or go back"),
+    ("e", "In a watch that needs action, prepare a worktree fix draft without creating a ticket"),
+    ("↑ / ↓, a, Enter, Esc / q", "On focused Kanban rows, select a ticket, open actions beneath it, read details, "
+                                 "or go back without changing the chat draft"),
+    ("Tab / n, b, /, f, c, o, ?, r", "In /kanban, /kanban needs, or /kanban resume, cycle lenses, pin a board, "
+                                    "search, filter by status, capture triage, open board/worker ops, show help, or refresh"),
     ("j / k, Space / b, g / G, q or Esc", "In a pager (/history, /logs, an agent's log, this list), "
-                                          "move a line, a page, or to either end, or leave"),
+                                          "move a line, a page (Ctrl+D / Ctrl+U half-page, Ctrl+F / Ctrl+B full-page), "
+                                          "or to either end (g / gg top), or leave; flat pagers (diff, keys, /logs, "
+                                          "bot-board detail) also support / line search and n / N (Esc clears search "
+                                          "before closing)"),
     ("Drag, double click, triple click, wheel", "In a pager (/dag and the bot board too), select text and copy it "
                                                 "when you let go (without the rails), copy a word, copy a row, or "
                                                 "scroll three lines; the footer says what the copy did"),
@@ -194,13 +210,16 @@ VIM_SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("u, Ctrl+R", "Undo or redo edit (INSERT/change session is one undo step)"),
     )),
     ("Space leader (NORMAL)", (
-        ("Space s, b, r / /", "Open sessions, bot board, or search history"),
-        ("Space m, t, p", "Cycle input mode (normal/accept all/plan), effort, or fold/expand plan"),
+        ("Space s, b, w, d, r / /", "Open sessions, bots, watches, git diff, or search history"),
+        ("Space u, y", "Open /rewind picker, or copy last reply to system clipboard"),
+        ("Space m, Tab", "Open /model picker, or cycle input mode (normal/accept all/plan)"),
+        ("Space t, p", "Step reasoning effort, or fold/expand open plan"),
         ("Space Enter", "Send or steer typed text, or send oldest eligible queued prompt"),
         ("Space c", "Interrupt running turn, or clear draft into history"),
         ("Space Esc", "Cancel Space leader (Ctrl+C/O/L/Z also cancel and run)"),
     )),
     ("Send, focus & cancel", (
+        (": command", "Open NORMAL command line to run any / command without losing the draft (Esc/Ctrl+C cancels)"),
         ("Enter", "Send or steer in any mode; Space is not a leader in VISUAL"),
         ("Esc Esc", "Between turns clears draft or opens /rewind; 2x Esc interrupts"),
         ("Pickers & menus", "Waiting session picker keeps Vim keys until ↑/↓/Ctrl+N/P/Esc"),
@@ -235,7 +254,7 @@ OVERVIEW_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ("Ctrl+C, Ctrl+D", "Clear draft or interrupt (twice exits); Ctrl+D exits when empty"),
     )),
     ("Pagers & prompts", (
-        ("j/k, Space/b, g/G, f, q", "Line, page, ends, toggle overview/full, leave pager"),
+        ("j/k, Space/b, g/G, f, q", "Line, page (Ctrl+D/U/F/B), ends (g/gg), / search, overview/full, leave"),
         ("1-9, Space, d/n", "Pick choice, multi-select, deny approval (Vim: Space leader)"),
     )),
 )
@@ -311,6 +330,8 @@ class KeysPager(Pager):
         return shortcut_lines(cols, self._theme) if self.full else shortcut_overview_lines(cols, self._theme)
 
     def handle_key(self, event: Key | Paste, rows: int) -> bool:
+        if self.search_active:
+            return super().handle_key(event, rows)
         plain = isinstance(event, Key) and event.name == CHAR and not event.ctrl and not event.alt
         if plain and event.char in ("f", "v"):
             if event.char == "v":

@@ -216,6 +216,39 @@ class OutputCompactorTests(unittest.TestCase):
             self.assertIn("[OMH delegation]", res5)
             self.assertIn("OMH search compacted", res5)
 
+    def test_osc_stripping_preserves_visible_output_and_spill(self) -> None:
+        link = "\x1b]8;;https://example.org\x1b\\docs\x1b]8;;\x1b\\"
+        padding = "log entry\n" * 300
+        for raw, expected in (
+            (f"see {link} here\nnext\n{link}", "see docs here\nnext\ndocs"),
+            ("\x1b]0;unfinished\nkeep\nlater\x07", "\x1b]0;unfinished\nkeep\nlater\x07"),
+            ("\x1b]0;unfinished\r\nkeep\x07", "\x1b]0;unfinished\nkeep\x07"),
+            ("\x1b]0;unfinished\rupdated\x07", "updated\x07"),
+            ("a\x1b]0;one\x1b\\b\x1b]0;two\x07c", "abc"),
+            ("\x1b]0;unfinished\x1b]0;title\x07keep", "\x1b]0;unfinishedkeep"),
+            ("\x1b]0;unfinished\nkeep", "\x1b]0;unfinished\nkeep"),
+            ("a\x1b]0;title\x07b", "ab"),
+            ("a\x1b]0;title\x1b\\b", "ab"),
+        ):
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
+                result = output_compactor.compact_text(f"{raw}\n{padding}", tool_name="terminal", omh_home=tmp)
+                self.assertIsNotNone(result)
+                (spill,) = (Path(tmp) / "runtime" / "tool_outputs").glob("out-*.log")
+                self.assertEqual(spill.read_bytes(), f"{expected}\n{padding}".encode())
+                self.assertTrue(result.startswith(f"{expected}\n"))
+
+    def test_short_local_osc_link_keeps_its_label_without_a_spill(self) -> None:
+        url = "https://example.org/" + "x" * 300
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"OMH_LOCAL_PROFILE": "1"}):
+            result = result_transforms.transform_tool_result(
+                tool_name="terminal",
+                result=f"see \x1b]8;;{url}\x1b\\docs\x1b]8;;\x1b\\ here\nnext",
+                omh_home=tmp,
+                hermes_home=tmp,
+            )
+            self.assertEqual(result, "see docs here\nnext")
+            self.assertFalse((Path(tmp) / "runtime" / "tool_outputs").exists())
+
     def test_multibyte_spill_stays_valid_utf8_and_distinct_without_call_id(self) -> None:
         """H5: >512KB multi-byte output truncates on UTF-8 char boundary and avoids filename collisions."""
         with tempfile.TemporaryDirectory() as tmp:

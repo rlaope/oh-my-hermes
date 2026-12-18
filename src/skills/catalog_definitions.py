@@ -58,6 +58,7 @@ from .systematic_review_skill import DEFINITION as SYSTEMATIC_REVIEW_DEFINITION
 from .model_compression_skill import DEFINITION as MODEL_COMPRESSION_DEFINITION
 from .skill_eval_skill import DEFINITION as SKILL_EVAL_DEFINITION
 from .bot_template_skill import DEFINITION as BOT_TEMPLATE_DEFINITION
+from .heretic_skill import DEFINITION as HERETIC_DEFINITION
 from .dag_ulw_skill import DEFINITION as DAG_ULW_DEFINITION
 from .decision_prototype_skill import DEFINITION as DECISION_PROTOTYPE_DEFINITION
 from .jev_skills import JEV_DEFINITIONS
@@ -167,11 +168,44 @@ _PLAN_AMBITION_CHECK = (
     "When the plan describes code changes, it names the goal beyond the request, the raw material, and an outside judge for each verification step, or records the missing judge as an evidence gap."
 )
 
-# plan's task shape: the dependency, write-scope and done-check fields an
+_RESEARCH_PLAN_ROUTE = (
+    "When asked to plan with enough evidence, send the dossier to `plan` for ordinary work or use `ralplan` for risky tradeoffs."
+)
+_RALPLAN_RESEARCH_RULE = (
+    "For missing external facts, contested claims or unstudied implementations, run the `ulw-research` workflow "
+    "as a bounded in-plan stage. Record and use its dossier before comparing options."
+)
+_PLAN_EVIDENCE_RULE = (
+    "Check evidence for freshness and fit to the target. "
+    "When using a `ulw-research` dossier, cite decision drivers and corroborated claim IDs or study references for viable choices. "
+    "Link rejections to evidence and explain counterevidence, constraints or gaps. "
+    "Never use unresolved or refuted claims as support. For a gap that could reverse a choice, "
+    "defer only that choice and name the smallest check and outcome to settle it."
+)
+
+# Both plans share the dependency, write-scope and done-check fields an
 # executor needs for each task. The Hermes line adds the `dag-ulw` mapping,
 # which only the Hermes projection ships.
 _PLAN_TASK_SHAPE = (
-    "When the plan describes code changes, give each task a stable id (`T1`, `T2`, ...), the ids it depends on, the files it may write, and its done check (a checkable step as above; for a code task, a command with the result that counts as passing - the test's run command, a gate, or a grep for the signature - while a task that is not code may keep an observable check); when two tasks write the same file, one lists the other directly among its dependencies, since an order through a third task does not count."
+    "When the plan describes code changes, give each task a stable id (`T1`, `T2`, ...), the ids it depends on, the files it may write, and its done check (for a code task, a command with the result that counts as passing - the test's run command, a gate, or a grep for the signature - while a task that is not code may keep an observable check); when two tasks write the same file, one lists the other directly among its dependencies, since an order through a third task does not count."
+)
+_PLAN_TASK_RULE = PortableLine(
+    _PLAN_TASK_SHAPE + " These carry a `dag-ulw` node's id, depends_on and write_scope, and the done check feeds its VERIFY and STOP WHEN; converting still adds each node's label, category and full prompt, and a baseline node before a full-suite check.",
+    _PLAN_TASK_SHAPE,
+)
+_PLAN_GATE_LEAD = "For a code plan its last task is the closing gate, named as the verification task"
+_PLAN_GATE_TAIL = (
+    ". It depends on every other task, runs the real verification commands against stated pass criteria, "
+    "is run by someone other than the agent that built the work and ends with a review. "
+    "A finding adds a fix task with its own id and done check and reruns the gate instead of ending the plan. "
+    "After at most two fix rounds (fewer if the engine stops sooner), open findings are reported."
+)
+_PLAN_CLOSING_GATE = PortableLine(
+    _PLAN_GATE_LEAD + " (in `dag-ulw`, a node with `role: verify`)" + _PLAN_GATE_TAIL,
+    _PLAN_GATE_LEAD + _PLAN_GATE_TAIL,
+)
+_PLAN_TASK_CHECK = (
+    "For code plans every task has an id, its dependencies, the files it may write, and a done check, and the last task is the closing gate."
 )
 
 # Shared by ralplan's Hermes quality_bar, its portable override, and plan's
@@ -1845,7 +1879,7 @@ _DEFINITIONS = [
             "Track axes, coverage, novel evidence and open leads in `research_progress/v1`; budget exhaustion or interruption stays partial, never saturation.",
             "Mark every figure as measured, assumed, or derived, and carry retrieval dates for time-sensitive facts.",
             "Keep historical-capture evidence and live-page evidence as two typed surfaces for a point-in-time or then-versus-now question; capture time, publication time, and retrieval time are independent clocks and none substitutes for another.",
-            "Distill the dossier into a plan-feed block - decision drivers, viable options with evidence, rejected candidates with reasons, risks, and open questions - so planning consumes conclusions, not raw notes.",
+            "For adoption, compare source and target model/version, tasks and environment in the plan-feed block as relevant. Keep reported gains external until reproduced. Specify the smallest local check and its accept/reject criteria.",
             "Reserve the end of the run for synthesis; an interrupted run must still leave a partial dossier rather than lost context.",
             ENGINE_INTERJECTION_RESUME_RULE,
             ENGINE_FOLLOW_UP_AUTHORITY_RULE,
@@ -1887,7 +1921,7 @@ _DEFINITIONS = [
             "If no archive access exists or the capture provider's paid authority is exhausted, record a temporal retrieval gap with no network action and keep the as-of claim in the annex; never substitute the current page for it.",
             "If the evidence stays thin or contested, lower the stated confidence and keep the unresolved claims in the annex rather than flattening them.",
             "If leads keep expanding past the declared budget, stop, record open leads in the dossier, and ask whether to extend the budget.",
-            "If enough evidence already exists and the real request is planning, hand off to `ralplan` with the recorded dossier.",
+            _RESEARCH_PLAN_ROUTE,
             "If the audience answer arrives after retrieval started, keep the evidence and re-render rather than re-running: the dossier feeds both branches.",
         ),
         situations=(
@@ -1908,13 +1942,13 @@ _DEFINITIONS = [
                 "If no archive access exists or the capture provider's paid authority is exhausted, record a temporal retrieval gap with no network action and keep the as-of claim in the annex; never substitute the current page for it.",
                 "If the evidence stays thin or contested, lower the stated confidence and keep the unresolved claims in the annex rather than flattening them.",
                 "If leads keep expanding past the declared budget, stop, record open leads in the dossier, and ask whether to extend the budget.",
-                "If enough evidence already exists and the real request is planning, hand off to `ralplan` with the recorded dossier.",
+                _RESEARCH_PLAN_ROUTE,
                 "If the audience answer arrives after retrieval started, keep the evidence and re-render rather than re-running: the dossier feeds both branches.",
             ),
         },
         portable_override_shadows={
             "why_this_exists": "b5b9b7223118e93cf0e6c08b595b6d37cfcaa07a67bc51d418d2e1ef1e7244e5",
-            "recovery_notes": "af686ba548e9683b41416e7e28cda2b4e70e01a99e82586df6c929e3a59e02f6",
+            "recovery_notes": "9bcb689d1a0854a126be452ed697b6dbf1708dd21c9aba93cd76675007c58f29",
         },
     ),
     SkillDefinition(
@@ -2087,6 +2121,19 @@ _DEFINITIONS = [
             "OMH model routing",
             "OMH memory system",
             "where does OMH store local state",
+            # Spec-based local routing recipes (owner request 2026-12-16): the
+            # answer lives in docs/LOCAL-MODELS.md, so the question routes here
+            # and an apply request still goes to `model-setup`.
+            "local model recommendation",
+            "local model recipe",
+            "recommended local models",
+            "local models for my hardware",
+            "which local models to route categories to",
+            "ollama model recommendation",
+            "로컬 모델 추천",
+            "사양별 모델 추천",
+            "스펙별 모델 추천",
+            "로컬 추천 레시피",
         ),
         "Use for current, source-backed questions about OMH itself, including its product identity, public skill catalog, model routing, local installation state, and long-term memory.",
         category="research",
@@ -2168,6 +2215,7 @@ _DEFINITIONS = [
             "explain how omh memory works",
             "is this an omh feature or a hermes feature",
             "how omh is put together",
+            "which local models fit my machine",
         ),
     ),
     SkillDefinition(
@@ -4272,9 +4320,9 @@ _DEFINITIONS = [
             "Expose the detected `domain_key` so wrappers and users can explain why a domain-specific scene and poster archetype were selected.",
             "Adapt scene, texture, depth, lighting, camera, motifs, palette, and composition to domains such as security, commerce, sports, fashion, finance, developer work, or research.",
             "Resolve a poster archetype such as Swiss grid, cinematic key-art, editorial magazine, constructivist photomontage, data infographic, product ad, technical brutalist, museum exhibition, sports event, or luxury lookbook.",
-            "Ask image tools to render the domain-specific environment first, then place readable card modules on top; reject flat vector clipart, plain gradients, generic glass cards, color-swapped templates, and low-detail wallpaper.",
-            "Preserve a stable OMH img-summary format contract: source badge, headline, source-kind subtitle, content modules, evidence footer, and small `OMH generated` mark (on request, delete its clause from the prompt).",
-            "Use long_scroll or extended rows when the card needs a document-style vertical canvas with more sections or denser text.",
+            "Let the brief govern composition. For an open direction use `visual prompt-card --minimal` to omit inferred scenery and recipes. An explicit archetype still applies. Set exact copy separately when lettering drifts.",
+            "Preserve the headline, source labels, supporting details and evidence from supplied copy. A label may double as a source badge or footer. Keep the small `OMH generated` mark (on request, delete its clause from the prompt).",
+            "Use long_scroll or extended rows for flexible document canvases. For fixed sizes, simplify the artwork or obtain shorter approved copy before rendering.",
             "Keep visible card text readable and faithful to supplied source or structured sections; do not shrink paragraphs into tiny poster copy.",
             "Read every visible string back from an observed card and compare it with the card copy; a misspelled name, number or date, or garbled CJK, fails the attempt: regenerate with shorter copy or add the text outside the model.",
             "Separate prompt prepared, image generated, visual QA passed, and delivered states.",
@@ -4479,7 +4527,7 @@ _DEFINITIONS = [
         quality_tier="design-orchestration-gated",
         quality_bar=(
             "Make the design job, context boundary, direction, downstream lane ownership, and visual evidence requirements readable before handoff.",
-            "Reject generic default drift by naming hierarchy, palette, typography, layout, signature element, and avoid patterns deliberately — the direction vocabulary and anti-slop patterns live in the frontend skill's `omh-frontend/references/taste-foundations.md`; prepared directions inherit its named bar (technically clean but flat fails).",
+            "Judge hierarchy, palette, typography, layout and identity against the audience's task. Use `omh-frontend/references/taste-foundations.md` for possible directions. Preserve a deliberate convention or propose a different solution when the brief warrants it.",
             "Require the selected executor and fresh visual evidence separately before any implementation or quality completion claim.",
             "The options in `design_direction_set/v1` are shown as rendered images; an option described only in words is not yet an option.",
             "Running to the end without asking is for runs nobody can answer (scheduled, batch) or when the user handed the choice over.",
@@ -4584,12 +4632,12 @@ _DEFINITIONS = [
         ),
         quality_tier="design-pro-gated",
         quality_bar=(
-            "Define superior design quality with references, audience, hierarchy, style, and measurable QA gates. The bar is named, not relative: what a senior product designer at a top-tier product company (the Linear/Stripe/Supabase class) would sign off on — technically clean but flat output fails it. Load `references/design-critique-rubric.md` and judge every axis with named evidence.",
+            "Judge clear hierarchy, legible detail and a distinctive response to the brief against the audience's task. Load `references/design-critique-rubric.md` and cite evidence for each applicable axis. Keep subjective preference separate.",
             "State why the result should be better than ordinary output, including content depth, visual hierarchy, spacing, typography, and interaction or export polish.",
             "Review content accuracy and hierarchy before visual polish.",
             "Use design-system/reference rules for web, deck, PDF, and poster surfaces.",
-            "Reject generic AI slop: weak hierarchy, cramped copy, flat templates, one-note palettes, and unverified exports.",
-            "For a composed frame (promo, poster, slide, end card), run the color-harmony pass before render: list every hue family on screen with its hex values and where it appears; the surrounding composition adds at most one accent family beyond the captured product or brand palette; neutrals, semantic-state colors and data-series palettes are listed but not counted; text contrast is at least 4.5:1, or 3:1 for large type, on its actual background. A composed frame that fails is REVISE before render; details in `references/design-critique-rubric.md`.",
+            "Challenge weak hierarchy, cramped copy, unexplained repetition and unverified exports. Judge restraint or richness against the brief.",
+            "For a composed frame, map the roles of authored colors, preserve brand colors and check semantic states and data series independently. Check text contrast of at least 4.5:1, or 3:1 for large type where applicable, on the actual background. Verify the worst crop or frame before accepting it (`references/design-critique-rubric.md`).",
             "Require fresh visual QA for pages, slides, states, viewports, and CJK-heavy regions before PASS.",
         ),
         why_this_exists=(
@@ -4655,7 +4703,7 @@ _DEFINITIONS = [
             "wotd",
             "score my site",
         ),
-        "Use when a web surface must be judged against an external award bar: per-axis scores for the axes the chosen award body publishes, the weighted total against the published threshold, and the one axis holding the score down.",
+        "Use when a web surface must be judged against an external award bar: per-axis scores for the axes the chosen award body publishes, the weighted total against the published threshold, and the axis or axes holding the score down.",
         category="materials",
         phase="award-bar-score",
         hermes_role="retained-cognition",
@@ -4674,7 +4722,7 @@ _DEFINITIONS = [
             "award_bar_score/v1",
             "per-axis scores with named evidence for each axis the chosen body publishes (UI, UX and innovation for CSSDA)",
             "the weighted total and its distance from the published threshold",
-            "the binding constraint: the axis whose gain moves the total most",
+            "the binding constraint when identifiable, otherwise the competing contributions and uncertainty",
             "tradeoff_ledger/v1 when an innovation move costs accessibility or performance budget",
             "downstream route: `omh-frontend`, `accessibility-audit`, `visual-qa`, or `design-quality-gate`",
         ),
@@ -4694,12 +4742,12 @@ _DEFINITIONS = [
         quality_tier="design-orchestration-gated",
         quality_bar=(
             "Score each axis separately with named rendered evidence, then compute the weighted total; an overall impression is not a score and hides which axis is failing.",
-            "For CSSDA, reserve binding-constraint language for a total within about 0.3 of the threshold. Measured axis spread is roughly a twentieth of site spread, so further below the bar a weak axis is a symptom: report that the site needs a level change, never a one-axis fix.",
-            "Load `references/award-judging-model.md` for the published axes, weights, and thresholds, the measured per-axis score table, and the stack table that separates entry-fee craft (fluid type, real typography) from optional spend (WebGL).",
-            "Record what an innovation move costs on the accessibility and performance budgets before recommending it; half the sampled motion-heavy winners drop `prefers-reduced-motion`, and the two highest-scoring entries keep it, so never present the inaccessible path as the higher-scoring one.",
+            "Estimate how each plausible change affects the total under the stated weights. Identify coupled weaknesses or uncertainty when a single binding constraint cannot be established. Report task failures even far from the threshold.",
+            "Load `references/award-judging-model.md` for dated observations and confirm the applicable rules. Keep the sample separate from the criteria. Award no points for adopting a tool or copying an entry.",
+            "Check the proposed change with reduced motion and the performance budget before recommending it. Record any tradeoff independently of the score.",
         ),
         why_this_exists=(
-            "`award-bar-score` gives \"make it award-winning\" a measurable meaning: published axes, published weights, a published threshold, and the one axis holding the surface below it — instead of a taste argument nobody can settle."
+            "`award-bar-score` gives \"make it award-winning\" a measurable meaning: published axes, published weights, a published threshold, and the likely impact of a change on the score."
         ),
         do_not_use_when=(
             "The request is broad premium quality across decks, PDFs, or posters; use `design-quality-gate`.",
@@ -4721,7 +4769,7 @@ _DEFINITIONS = [
         final_checklist=(
             "Each axis the chosen body publishes carries its own score and the rendered evidence it was read from.",
             "The weighted total is computed from the stated weights and compared against the published threshold.",
-            "The binding constraint names one axis and what moving it requires.",
+            "The binding constraint or remaining uncertainty is grounded in evidence and the stated weights.",
             "Any innovation move that costs accessibility or performance budget is recorded as a tradeoff the user chooses.",
             "No award, jury, placement, or selection outcome is claimed.",
         ),
@@ -4886,9 +4934,9 @@ _DEFINITIONS = [
         quality_tier="frontend-design-gated",
         quality_bar=(
             "Name the product goal, audience, target surfaces, routes, states, and visual quality bar.",
-            "Hold the named bar: what a senior product designer at a top-tier product company (the Linear/Stripe/Supabase class) would sign off on — technically clean but flat output fails it. Load `references/taste-foundations.md`, name one primary taste direction, and reject the anti-slop patterns it lists.",
-            "Name the model's own default aesthetic before inheriting it — the editorial prior of cream grounds, serif display faces, and muted terracotta accents suits editorial, portfolio, and hospitality briefs and is a failure mode on dashboards, developer tools, fintech, and data-dense UIs. Treat a generic negation (\"don't make it look AI\", \"make it minimal\") as unactionable: an override counts only when it carries concrete tokens, a hex palette and a typeface stack recorded in DESIGN.md. Run the review prompts in `references/taste-foundations.md` over framework blue, glass and gradient surfaces, default UI typefaces, bounce easing, blanket shadows, eyebrow/title/description stuffing, uniform column grids, and CJK body under the 14px Korean floor.",
-            "When the target surface is a terminal UI (TUI), load `references/tui-craft.md` and hold the same bar there: default widgets are scaffolding, not finished UI; borders spent sparingly with spacing and a muted-color ladder doing the hierarchy; one named terminal aesthetic; verification rendered at 80x24 and 120x40 minimum with the pasted output as the screenshot-equivalent.",
+            "Aim for clear hierarchy, legible detail and a distinctive response to the brief. Judge the result against the audience's task. Load `references/taste-foundations.md` for copy and critique. A familiar pattern can be the best solution.",
+            "Start from the content, brand and existing system. When a design feels generic, locate the problem in the reading path, hierarchy or action. Test the smallest useful change before replacing tokens. Check actual CJK text with fallback fonts.",
+            "For a terminal UI, load `references/tui-craft.md`. Test focus, selection, keyboard use and fallback rendering at supported sizes. Start with 80x24 and 120x40 when unspecified. Keep default widgets that serve the task.",
             "Use references and domain fit to avoid generic AI-looking frontend output; when the user supplies a visual reference, load `references/reference-token-extraction.md` and extract tokens into the contract instead of eyeballing.",
             PortableLine(
                 "Design to code: when the reference is a Figma frame (a figma.com link with a node id), read it through Figma's MCP server, on Hermes the `figma` catalog entry (tools `mcp__figma__*`; when they are not in your tool list, say so and stop, naming `hermes mcp install figma`), and follow the Figma frame section of `references/reference-token-extraction.md`; the frame becomes DESIGN.md tokens and a frontend handoff to the coding owner the person chose, never a pixel copy.",
@@ -4897,8 +4945,8 @@ _DEFINITIONS = [
             "Prepare a concrete design-system contract before implementation handoff: load `references/design-system-contract.md` and write DESIGN.md before the first component — no component code before the contract exists. A new DESIGN.md is Google's DESIGN.md format (YAML token front matter, its sections in its order) plus OMH's own sections; a file in OMH's earlier numbered layout stays valid and is converted only when the user asks. When Hermes' bundled `design-md` skill is available, author, lint, diff, or export a file in the format through it, never a file in the earlier layout; lint is evidence only from a run that executed, otherwise `not_observed`.",
             "Query the local design reference data before fixing tokens: `omh design data --kind palette|font|ux --context <product context>` returns curated palettes, font stacks with CJK notes, and UX guidelines offline. Those rows inform DESIGN.md; the contract, not the query, still gates the code.",
             "Scroll-driven motion is a decision with a bill: load `references/scroll-motion-libraries.md`, take the native path (CSS `scroll-behavior`, scroll-driven animations, `IntersectionObserver`, scroll-snap) unless one interpolated scroll position feeds several consumers, and when a library is chosen (Lenis is the reviewed record) name its reduced-motion branch, anchors, nested scroll, teardown, and INP budget in the contract.",
-            "Copied component source is the project's to fix: before adopting from a shadcn-style registry, load `references/component-registry-adoption.md` (license, dependencies, reduced motion, ARIA, keyboard/touch, token mapping, one hero effect per view). Theme charts through tokens, not config literals: load `references/chart-styling.md`.",
-            "A 3D or canvas scene (WebGL, a three.js-style engine, a voxel world) is judged on its first frame: load `references/rendered-scene-craft.md`, boot on the view the scene's own title and copy promise, light it with a warm-or-cool key, a sky fill, explicit tone mapping, shadows, and fog, and make every small animated object read as what it is. A clean console is not a finished scene.",
+            "Copied component source is the project's to fix: before adopting from a shadcn-style registry, load `references/component-registry-adoption.md` (license, dependencies, reduced motion, ARIA, keyboard/touch, token mapping, effect budget). Apply chart roles through the target renderer and load `references/chart-styling.md`.",
+            "For a 3D or canvas scene, load `references/rendered-scene-craft.md`. Check the first frame against the promised view and inspect any later reveal at the intended time. Choose light, framing and materials for the scene. A clean console is not a finished scene.",
             "For first-time UI creation, name the initial generation branch, reference direction, reusable primitives, state coverage, and required visual QA path.",
             "Cover responsive layout, empty/loading/error states, hover/focus/active states, CJK text, accessibility, and performance expectations.",
             "For a new page or a redesign, load `references/editorial-layout.md` before choosing the layout.",
@@ -4909,8 +4957,8 @@ _DEFINITIONS = [
             "State performance as a budget, not an adjective: load `references/web-vitals-budgets.md`, name one metric with its published bar (LCP, INP, CLS), the device and network class it is judged on, the route and load shape, and the baseline captured under that same profile - before the change. A budget chosen after seeing the result describes what happened instead of gating it.",
             "Attribute before optimizing: name the LCP element and its dominant phase, the interaction that produced the worst INP and where the time went, or the node that shifted and what moved above it. A list of optimizations with no attribution is folklore, and a change that improved a different element than the one attributed did not fix the metric.",
             "Keep field and lab apart: a p75 claim needs field data, a lab audit is a diagnostic sample on one device profile, and a lab pass is never a statement about real users.",
-            "While building, look at each change that affects what renders: after it, capture the affected surface and read the capture before the next change, for a 3D or canvas scene the default camera and each declared preset; a change not looked at is not done (`references/screenshot-loop.md`, section `During implementation`).",
-            "After implementation lands on a web surface, load `references/screenshot-loop.md` and require the screenshot iteration loop live-environment-first: capture the running UI at 1440/768/375px, compare against the supplied target or DESIGN.md, list every difference triaged Blocker/High/Medium/Nit with its capture attached, fix, and recapture until the difference list is empty.",
+            "While building, look at each change that affects what renders as a coherent unit. Capture the affected state before moving to another problem. For a 3D scene check the default camera and declared presets (`references/screenshot-loop.md`, section `During implementation`).",
+            "Use `references/screenshot-loop.md` on the running UI at target widths and risky breakpoints. Start with 1440/768/375px if unspecified. Compare against the supplied target or DESIGN.md. Triage Blocker/High/Medium/Nit with captures. Track approved differences separately. Recapture fixes and report outstanding defects at the budget limit.",
             # OpenAI "Prompting GPT-6.2 in Codex" (read 2026-11-20): review at the size people will see it.
             "Judge each capture against the reference at the size and density people will see it (the real viewport, the real icon size such as a 24 px toolbar slot), not only a large render; exercise an interactive result with the actions it supports before calling it done.",
             "Prefer native UI controls, stable dimensions, and realistic content over decorative cards, blobs, and placeholder-heavy screens.",
@@ -5704,17 +5752,17 @@ _DEFINITIONS = [
         quality_tier="visual-qa-gated",
         quality_bar=(
             "List the exact pages, states, viewports, files, images, or TUI frames being checked.",
-            "For TUI surfaces, bind every capture to an explicit terminal size (80x24 and 120x40 at minimum); pasted rendered output at a named size is the screenshot-equivalent, and a capture without its size is not evidence.",
+            "For TUI surfaces, bind captures to the required terminal sizes. Use 80x24 and 120x40 if unspecified. Pasted rendered output at a named size is the screenshot-equivalent. A capture without its size is not evidence.",
             "When a product surface is composed into a larger frame (promo, poster, slide, end card), measure it against the frame: a look-alike of a UI that exists, in place of its real renderer's output, is BLOCK, while an unbuilt UI labeled concept or a brief-requested stylised treatment labeled as such is not; with no subtitles a product-led shot is full-bleed, the full frame minus a 46 px edge inset (at least about 988 px tall at 1080p) with platform-UI zones still clear, and with subtitles it fills at least 90% of the width and height of the body safe area with the subtitle band clear; text rows are at least 2% of the frame's shorter side; a logo or identity mark keeps at least one of its own text rows from the frame and window edges, intentional crops excepted; meta text the product does not render (window title, dimension label, invented path) is removed; every count agrees with its noun in each plural category of the content locale. Each miss is one `differences` entry.",
             "Combine objective capture/diff evidence, hotspot review, alpha/transparent-background checks, and human-readable visual findings.",
             "Capture interaction, click-path, and motion states when the UI has transitions or controls that change state.",
             # OpenAI "Prompting GPT-6.2 in Codex" (read 2026-11-20): review at the size people will see it.
             "Compare against the reference at the size and density people will see it: the real viewport, the real icon or toolbar size (a 24 px toolbar slot), the real slide or card dimensions, not only an enlarged render, where detail that reads at large size can vanish. An interactive result is exercised with the actions it supports (click, type, scroll, key) before any verdict.",
-            "For a 3D or canvas scene, capture the first frame exactly as booted, each camera preset, and every time of day the scene advertises; a claim in its own title or HUD that its first frame does not show, a small animated object that does not read as what it is, and flat light are each one `differences` entry (`omh-frontend/references/rendered-scene-craft.md`).",
+            "For a 3D or canvas scene, capture the first frame exactly as booted, each camera preset and each advertised time of day. Check a reveal at its promised moment. Record obscured details and unsupported claims in `differences`. Keep intentional crops and unlit styles when they serve the brief (`omh-frontend/references/rendered-scene-craft.md`).",
             "A game or interactive scene passes only when captures show it boots (first frame neither blank nor one flat colour), answers its declared input (the frame after a key, click or touch differs from the frame before it where the input should move something), keeps running (frames seconds apart differ while idle, background-only animation not counting) and logs zero console errors across boot and input; a missing capture is BLOCK, reading code never passes it, and a run without a WebGL context is recorded as `environment: no_webgl`, not judged blank (`references/playable-check.md`).",
             "Separate design-system consistency, functional integrity, visual fidelity, responsive behavior, accessibility visibility, and CJK/text precision.",
             "Score every round through `references/visual-verdict-contract.md`: integer 0-100 score, PASS/REVISE/BLOCK, and a differences list pairing each observed problem with the smallest fix.",
-            "For animated or simulated output, verify motion continuity through `references/motion-continuity.md`: check entry/spawn position against the declared origin, per-frame displacement against the declared speed, force direction against observed motion (knockback sign), monotonic HP/resource bars, and re-run the full deploy/travel/engage flow in an independent simulation/replay with frames sampled per phase — never infer flow from cost/clear numbers, and record frame indices/timestamps as evidence; a technical pass (build/tests/metrics) is never visual approval.",
+            "For animated or simulated output, use `references/motion-continuity.md`. Check authored transitions against intended timing. In simulations check spawn, displacement and velocity change against net force or impulse after camera correction. For games replay each relevant phase and reconcile resource bars with declared events. Record frame indices or timestamps. A technical pass is never visual approval.",
             "Hold 90 as the pass line: under it the verdict is REVISE and the named edits, a recapture of the same pages/states/viewports, and a fresh scored round are owed; rescoring the same captures is not a new round.",
             "A host-collected sub-90 baseline needs a changed revision, next round ordinal, and newer same-condition capture; plan caps only tighten.",
             f"On Hermes, when {native_tool_presence_clause('browser_vision', code=True)}, the session can take its own captures: each such render_capture_manifest/v1 entry records the `screenshot_path` it returned, the URL, the viewport width the page reported, and the target revision, and an entry missing any of the four is not evidence; captures from the wrapper, executor, or user still count.",
@@ -5772,13 +5820,13 @@ _DEFINITIONS = [
         portable_overrides={
             "quality_bar": (
                 "List the exact pages, states, viewports, files, images, or TUI frames being checked.",
-                "For TUI surfaces, bind every capture to an explicit terminal size (80x24 and 120x40 at minimum); pasted rendered output at a named size is the screenshot-equivalent, and a capture without its size is not evidence.",
+                "For TUI surfaces, bind captures to the required terminal sizes. Use 80x24 and 120x40 if unspecified. Pasted rendered output at a named size is the screenshot-equivalent. A capture without its size is not evidence.",
                 "When a product surface is composed into a larger frame (promo, poster, slide, end card), measure it against the frame: a look-alike of a UI that exists, in place of its real renderer's output, is BLOCK, while an unbuilt UI labeled concept or a brief-requested stylised treatment labeled as such is not; with no subtitles a product-led shot is full-bleed, the full frame minus a 46 px edge inset (at least about 988 px tall at 1080p) with platform-UI zones still clear, and with subtitles it fills at least 90% of the width and height of the body safe area with the subtitle band clear; text rows are at least 2% of the frame's shorter side; a logo or identity mark keeps at least one of its own text rows from the frame and window edges, intentional crops excepted; meta text the product does not render (window title, dimension label, invented path) is removed; every count agrees with its noun in each plural category of the content locale. Each miss is one `differences` entry.",
                 "Combine objective capture/diff evidence, hotspot review, alpha/transparent-background checks, and human-readable visual findings.",
                 "Capture interaction, click-path, and motion states when the UI has transitions or controls that change state.",
                 # OpenAI "Prompting GPT-6.2 in Codex" (read 2026-11-20): review at the size people will see it.
                 "Compare against the reference at the size and density people will see it: the real viewport, the real icon or toolbar size (a 24 px toolbar slot), the real slide or card dimensions, not only an enlarged render, where detail that reads at large size can vanish. An interactive result is exercised with the actions it supports (click, type, scroll, key) before any verdict.",
-                "For a 3D or canvas scene, capture the first frame exactly as booted, each camera preset, and every time of day the scene advertises; a claim in its own title or HUD that its first frame does not show, a small animated object that does not read as what it is, and flat light are each one `differences` entry (`omh-frontend/references/rendered-scene-craft.md`).",
+                "For a 3D or canvas scene, capture the first frame exactly as booted, each camera preset and each advertised time of day. Check a reveal at its promised moment. Record obscured details and unsupported claims in `differences`. Keep intentional crops and unlit styles when they serve the brief (`omh-frontend/references/rendered-scene-craft.md`).",
                 "A game or interactive scene passes only when captures show it boots (first frame neither blank nor one flat colour), answers its declared input (the frame after a key, click or touch differs from the frame before it where the input should move something), keeps running (frames seconds apart differ while idle, background-only animation not counting) and logs zero console errors across boot and input; a missing capture is BLOCK, reading code never passes it, and a run without a WebGL context is recorded as `environment: no_webgl`, not judged blank (`references/playable-check.md`).",
                 "Separate design-system consistency, functional integrity, visual fidelity, responsive behavior, accessibility visibility, and CJK/text precision.",
                 "Score every round through `references/visual-verdict-contract.md`: integer 0-100 score, PASS/REVISE/BLOCK, and a differences list pairing each observed problem with the smallest fix.",
@@ -5787,13 +5835,13 @@ _DEFINITIONS = [
                 "Bind each capture to its screenshot path, URL, the viewport width the page reported, and the target revision; an entry missing any of the four is not evidence.",
                 "Score a round from the captured image itself, never from another model's text description of it.",
                 "Set a viewport only through a tool that can, and read the width back before the capture; a width that reads back other than the one requested is not that viewport, and a width nothing could set is a named blocker unless a capture of it is supplied.",
-            "For animated or simulated output, verify motion continuity through `references/motion-continuity.md`: check entry/spawn position against the declared origin, per-frame displacement against the declared speed, force direction against observed motion (knockback sign), monotonic HP/resource bars, and re-run the full deploy/travel/engage flow in an independent simulation/replay with frames sampled per phase — never infer flow from cost/clear numbers, and record frame indices/timestamps as evidence; a technical pass (build/tests/metrics) is never visual approval.",
+                "For animated or simulated output, use `references/motion-continuity.md`. Check authored transitions against intended timing. In simulations check spawn, displacement and velocity change against net force or impulse after camera correction. For games replay each relevant phase and reconcile resource bars with declared events. Record frame indices or timestamps. A technical pass is never visual approval.",
                 "Read the browser console after every navigation and every interaction in scope; a clean console read is console evidence only, never network, accessibility, or visual evidence.",
                 "For a phone-viewport capture, record in render_capture_manifest/v1 whether touch and mobile user-agent emulation was on; a width-only capture is named as width-only and does not show `(hover: none)`, `(pointer: coarse)` or user-agent branches. Phone-used surfaces also go through `omh-frontend/references/mobile-density-gate.md`.",
             ),
         },
         portable_override_shadows={
-            "quality_bar": "4ad687fcb0a398946a0971b11a6ed189659de1b0b8bebcca08f7b3be5667f135",
+            "quality_bar": "395c7cb59539fe38f8b8656948a6ec232bf493c21e4a03dbc05a031b6eebd88d",
         },
     ),
     SkillDefinition(
@@ -6196,6 +6244,10 @@ _DEFINITIONS = [
             "When the change answers to a written spec, plan, or issue, load `references/requirement-coverage-map.md` and map requirement to task to evidence under stable ids before claiming coverage.",
             f"Give each failing check an `origin`: {FAILURE_ORIGIN_PROOF_RULE}. {FAILURE_ORIGIN_PRECEDENCE}. {FAILURE_ORIGIN_PROOF_NAMING}. {FAILURE_ORIGIN_RERUN_RULE}.",
             REGRESSION_WITNESS_RULE,
+            PortableLine(
+                "Use `toolkit/scripts/witness.py` with a trusted test command to produce the regression witness receipt (usage in `toolkit/README.md` via `skill_view(name='omh-verification-gate', file_path='toolkit/README.md')`).",
+                "Use `toolkit/scripts/witness.py` with a trusted test command to produce the regression witness receipt. Read `toolkit/README.md` in `omh-verification-gate` for usage.",
+            ),
             "Take the required set from the repository, not from what happened to run: branch protection or ruleset required status checks (a repository that uses rulesets has none: `gh api repos/{owner}/{repo}/branches/{base}/protection/required_status_checks` answers 404 there; read `gh api repos/{owner}/{repo}/rules/branches/{base}` and take the contexts of its `required_status_checks` rule), the CI workflow, and the contributor docs; name which source defined required. Then compare those contexts with the results (`gh pr view <n> --json statusCheckRollup`): a required context with no result is missing evidence, not a pass. `gh pr checks --required` lists only checks that already exist, so it can read green while a required check has not started.",
             f"Return PASS only when required checks pass and stale or missing evidence is resolved; PASS never stands beside a failing required check, whatever its origin. A required check that fails `{_PRE_EXISTING}` is HOLD worded as not charged to the change, naming the merge-base run that proves it, and only when the failing run's scope still covered the change: a failure that stopped the check before it exercised the change, such as a collection or import error, leaves that check as missing evidence. `{_UNKNOWN_ORIGIN}` is HOLD with the merge-base run named as the missing evidence (for a failing test, the failure rate at head and at the merge-base).",
             "Keep fixes, reruns, review, CI, and merge as separate observed states.",
@@ -7089,6 +7141,8 @@ _DEFINITIONS = [
             "Name cadence/timezone uncertainty, delivery target, silence/no-change rule, selected skills, and context chain.",
             "When the recurring work is saved, say it is paused and name what activation needs: explicit overlap, missed-run, retry, backfill, and failure-pause decisions, an approval reference, and an observer from the approved runtime surface.",
             "Before activation, say what the policy does when a prior run is still active, when a window is missed, and when failures repeat; after a safety pause, report the applied policy and that resuming needs a policy revision.",
+            "Opt-in `quiet_swe_watch` fills all five failure-policy postures (`overlap=skip_when_running`, `missed_run=run_once_when_late`, `retry=no_retry`, `backfill=no_backfill`, `failure_pause=pause_after_consecutive_failures` with threshold `3`) while `pause_after_consecutive_failures` holds only when someone acts on Hermes's review notice; see `references/recurring-surface-choice.md`.",
+            "When a one-off check could become an ongoing watch, offer a \"Keep watching this?\" card naming scope, cadence, and quiet-by-default (`[SILENT]` + `continuity`), and ask for one confirmation (opt-in `watch_graduation` defaults silence to `only_report_changes`); Activation is never OMH's.",
             (
                 "Project the prepared native blueprint onto Hermes' own fields: the `metadata.hermes.blueprint` block (schedule, "
                 f"deliver, prompt, no_agent) and the matching `{NATIVE_CRON_TOOL}` create call when "
@@ -7098,7 +7152,8 @@ _DEFINITIONS = [
                 f"`--provider`, or `pinned=true` only on the user's explicit request where `{NATIVE_CRON_TOOL}` offers it."
             ),
             "Map overlap, missed-run, retry, backfill, and failure-pause onto what Hermes cron does natively and say which choices it cannot honour, so nobody is asked for a policy the runtime ignores; the map is in `references/recurring-surface-choice.md`.",
-            f"After activation, read status from Hermes, not from the blueprint: `{NATIVE_CRON_TOOL}` list (state, last_status, next_run_at), `hermes cron runs`, and open `hermes cron incidents` (detected or alerted).",
+            f"After activation, read status from Hermes, not from the blueprint: `{NATIVE_CRON_TOOL}` list (state, last_status, next_run_at), `hermes cron runs`, open `hermes cron incidents` (detected or alerted), and read-only `omh hermes cron-proof`.",
+            "When a failing watch needs a code fix, use `omh watches remediate PROFILE:JOB_ID` to inspect a prepared handoff. Open `omh -w` from the intended repository only after confirming it is the right one. The packet is `prepared_not_observed`: it proves no worktree, execution, or fix. Create a Kanban triage ticket only on explicit request.",
             "Expose whether a no-agent watchdog is a candidate without claiming it exists or ran.",
             "A wait on one pull request's checks or review is a monitor job, not a recurring agent run: follow the PR watch recipe in `omh-github-event-ops` (`skill_view(name='omh-github-event-ops', file_path='references/pr-watch.md')`), whose monitor script wakes the agent only when the PR's settled state changes and whose deadline and repeat count end the job.",
             "When the person asks to be told when new mail matches a filter (Gmail), a calendar event is about to start (Google Calendar), a Notion page or database changes, a Linear or Jira issue is assigned to them, an Obsidian vault folder changes, or a Sentry issue opens, follow `references/monitor-recipes.md`: install that recipe's script from `toolkit/monitors/` as the job's monitor script, so the agent wakes only when the script's output changes, and create the job paused until the person confirms.",
@@ -7140,7 +7195,7 @@ _DEFINITIONS = [
         recovery_notes=(
             "If a stop condition is missing, retain the recurring request and cadence, mark the choice among cron, heartbeat, loop, and native goal unresolved, and hand back recurring_surface_comparison/v1 with the stop-condition question.",
             "If overlap, missed-run, retry, backfill, or failure-pause decisions remain open, retain prepared_native_blueprint/v1, mark activation unresolved, and hand back the missing policy choices and native-runtime limits before activation.",
-            "If no run reference exists for the saved intent revision, retain hermes_recurring_intent/v1, mark execution and delivery not_observed, and hand back `hermes cron runs` and `hermes cron incidents` as the next status checks.",
+            "If no run reference exists for the saved intent revision, retain hermes_recurring_intent/v1, mark execution and delivery not_observed, and hand back `hermes cron runs`, `hermes cron incidents`, and read-only `omh hermes cron-proof` as the next status checks.",
         ),
     ),
     SkillDefinition(
@@ -7709,17 +7764,13 @@ _DEFINITIONS = [
             "Keep draft plans unapproved until the user accepts; a wrapper must carry their answer.",
             "Only prepare coding handoff guidance after the plan is accepted.",
             _PLAN_CHILD_ROUTE_RULE,
+            "Start with local facts and existing evidence. Skip new research when they settle the decision. Use `web-research` for one missing current fact and `ulw-research` for contested evidence or implementation comparisons.",
+            _PLAN_EVIDENCE_RULE,
             "When the plan describes code changes, add a `Review Focus` section listing at most 5 inputs or failure modes the requirements imply that no planned test covers, likeliest first, each with its expected behavior and the id of the owning task that will add the test; an input the requirements do not mention must still leave the result intact, and when the check turns up nothing the section says it found none.",
             "When the plan describes code changes, keep each step to a single action whose outcome can be checked - a named test and what it asserts, an exact signature and its file, or a command and the output that counts as passing; a step that leaves the choice open (`TBD`, `make it robust`) is a gap.",
-            PortableLine(
-                _PLAN_TASK_SHAPE + " These carry a `dag-ulw` node's id, depends_on and write_scope, and the done check feeds its VERIFY and STOP WHEN; converting still adds each node's label, category and full prompt, and a baseline node before a full-suite check.",
-                _PLAN_TASK_SHAPE,
-            ),
+            _PLAN_TASK_RULE,
             "When the plan describes code changes, cut the code tasks as vertical slices: each delivers one behavior through every layer it needs, and its done check drives that behavior through the surface a user or caller reaches, so an integration failure shows in the task that caused it rather than first in the closing gate. Do not split by layer to keep write scopes apart: slices that write the same file are ordered, each later slice listing every earlier slice that writes it directly among its dependencies, since an order through a slice between them does not count; a file every slice only appends to (a changelog, a generated index) may instead be written by one task after the slices; when that file is generated and drift-gated (a generated index), each slice's done check excludes that file's gate and the later task runs it. A layer-only task is either a prefactor that makes the later slices easy and comes before them, or a wide mechanical change across many callers, handed to `refactor-plan` (the new form beside the old, callers moved in groups while both stay green, the old form deleted last) instead of a split by layer.",
-            PortableLine(
-                "When the plan describes code changes, its last task is the closing gate, named as the verification task (in `dag-ulw`, a node with `role: verify`): it depends on every other task, runs the real verification commands with the result that counts as passing, is run by someone other than the agent that built the work, and ends with a review. The plan states that a review that is not clean adds a fix task with its own id and done check and then reruns the gate instead of ending the plan - at most two fix rounds, or fewer when the engine running the plan stops sooner, after which the open findings are reported.",
-                "When the plan describes code changes, its last task is the closing gate, named as the verification task: it depends on every other task, runs the real verification commands with the result that counts as passing, is run by someone other than the agent that built the work, and ends with a review. The plan states that a review that is not clean adds a fix task with its own id and done check and then reruns the gate instead of ending the plan - at most two fix rounds, or fewer when the engine running the plan stops sooner, after which the open findings are reported.",
-            ),
+            _PLAN_CLOSING_GATE,
             "When the plan describes code changes, run a proportion check before acceptance: if the plan text outgrows the code it leads to, or is mostly function bodies, implementation has leaked into it; reduce bodies to test names, assertions, and signatures.",
             *_PLAN_AMBITION_BAR,
             PLAN_ACCEPTANCE_ANSWER_RULE,
@@ -7754,7 +7805,7 @@ _DEFINITIONS = [
         final_checklist=_CATEGORY_FINAL_CHECKLISTS["planning"]
         + (
             "When the plan describes code changes, it has a `Review Focus` section with at most 5 uncovered inputs and their owning task ids, or one stating the check found none.",
-            "When the plan describes code changes, every task has an id, its dependencies, the files it may write, and a done check, and the last task is the closing gate.",
+            _PLAN_TASK_CHECK,
             "When the plan describes code changes, each code task is a vertical slice whose done check exercises its behavior end to end, or a prefactor ordered before the slices, or a wide change handed to `refactor-plan`, or the one task that writes a file every slice only appends to; the closing gate and fix tasks aside.",
             _PLAN_AMBITION_CHECK,
         ),
@@ -7820,9 +7871,11 @@ _DEFINITIONS = [
             ADAPTATION_QUALITY_READ_RULE,
             *_RALPLAN_IDEAL_STATE_BAR,
             *_PLAN_AMBITION_BAR,
-            "Record unresolved tradeoffs and evidence gaps instead of flattening uncertainty.",
-            "When plan-shaping evidence is missing — current external behavior, contested claims, or unstudied reference implementations — run the `ulw-research` workflow as a bounded in-plan stage (not an exhaustive deep-research run) before comparing options, record its dossier the way the `ulw-research` artifact contract requires, and consume it instead of planning on assumptions.",
-            "Consume a recorded `ulw-research` dossier when one exists: plan options and rejected alternatives should cite its decision drivers and verified claims.",
+            "Record unresolved tradeoffs and evidence gaps.",
+            _RALPLAN_RESEARCH_RULE,
+            _PLAN_EVIDENCE_RULE,
+            _PLAN_TASK_RULE,
+            _PLAN_CLOSING_GATE,
             PLAN_ACCEPTANCE_ANSWER_RULE,
             "End with a selected executor/runtime handoff shape only after the plan is accepted.",
             ENGINE_FIT_RECOMMENDATION_RULE,
@@ -7859,6 +7912,7 @@ _DEFINITIONS = [
             "Risks, acceptance criteria, and verification commands are testable or explicitly blocked.",
             "Every target-state difference has a `Success criteria` row with a task and a verification scenario or is recorded as a user-excluded non-goal, and the `Target-state coverage` check left none unmapped: the plan states the count of target-state differences and the count of `Success criteria` rows, and the two are equal or each gap is named as a user-excluded non-goal.",
             _PLAN_AMBITION_CHECK,
+            _PLAN_TASK_CHECK,
             "The plan exists as a recorded file-backed artifact, not only as chat narration.",
             "The implementation handoff is prepared only after plan acceptance and remains prepared_not_observed.",
             "The follow-on engine or executor path was started only after the user's explicit go-ahead in this conversation, never from plan acceptance alone.",
@@ -7902,9 +7956,11 @@ _DEFINITIONS = [
                 ADAPTATION_QUALITY_READ_RULE.portable,
                 *_RALPLAN_IDEAL_STATE_BAR,
                 *_PLAN_AMBITION_BAR,
-                "Record unresolved tradeoffs and evidence gaps instead of flattening uncertainty.",
-                "When plan-shaping evidence is missing — current external behavior, contested claims, or unstudied reference implementations — run the `ulw-research` workflow as a bounded in-plan stage (not an exhaustive deep-research run) before comparing options, record its dossier the way the `ulw-research` artifact contract requires, and consume it instead of planning on assumptions.",
-                "Consume a recorded `ulw-research` dossier when one exists: plan options and rejected alternatives should cite its decision drivers and verified claims.",
+                "Record unresolved tradeoffs and evidence gaps.",
+                _RALPLAN_RESEARCH_RULE,
+                _PLAN_EVIDENCE_RULE,
+                _PLAN_TASK_RULE.portable,
+                _PLAN_CLOSING_GATE.portable,
                 PLAN_ACCEPTANCE_ANSWER_RULE,
                 "End with a selected executor/runtime handoff shape only after the plan is accepted.",
                 ENGINE_FIT_RECOMMENDATION_RULE.portable,
@@ -7918,7 +7974,7 @@ _DEFINITIONS = [
             "artifact_expectations": "1b253cc34629c9c2c939fcdcf0607474fae8ce0a6c9538c567b109788e29b75b",
             "safety_rules": "da7d45f616a86bdbcddd220ab3e4768f29770f898d106e144012d60ae5f34fa2",
             "opening_steps": "f839a5ee9ecaca2834a76d29b601f18e03ca292e0abc0b2af5c92274b5fa4c7e",
-            "quality_bar": "dc2b316ae0ec046552b60f5b2e110ca3f06b66e2149a642e8454cafcef670e83",
+            "quality_bar": "b0f80f2ae2276d8774e8edba3ab3acfe5df54b85509d16dba5a1e16284894330",
             "why_this_exists": "7c8d4e7c04114ed3e5fa532095f54cbd4f36aa5333d34f873c40d516f27c29e1",
         },
     ),
@@ -8610,6 +8666,7 @@ _DEFINITIONS = [
             "The question is whether a coding runtime/executor can run at all; use `executor-runtime-readiness`.",
             "The goal is application or system performance rather than the serving endpoint itself; use `ultraperf`.",
             "The ask is producing the smaller weights -- GPTQ or AWQ calibration, pruning, or a distilled student -- and proving they still do the task; use `model-compression`.",
+            "The ask is changing the model's behavior -- sycophancy, slop, refusals -- by editing its weights without training; use `heretic`.",
         ),
         good_example=SkillExample(
             prompt="Serve Qwen on our two A100s for the team and tell me if prefix caching is worth turning on.",
@@ -8715,6 +8772,7 @@ _DEFINITIONS = [
             "The goal is measurable performance of an application or system, not model handling; use `ultraperf`.",
             "The user wants benchmark-superiority or provider-readiness claims without measurements; decline the claim and offer the measurement plan from this skill's checklist.",
             "Making a model's weights smaller or cheaper by quantization, pruning or distillation into a student; use `model-compression`.",
+            "Changing an open-weight model's style or refusal behavior by a training-free weight edit; use `heretic`.",
             "Serving a model behind an endpoint, or benchmarking that endpoint; use `inference-serving`.",
             "Training a model on your own data with SFT, DPO or a LoRA adapter; use `model-finetuning`.",
         ),
@@ -9347,6 +9405,92 @@ _DEFINITIONS = [
         ),
     ),
     SkillDefinition(
+        "mobile-pair",
+        "Pairing the omh-mobile phone app: confirm interactive SSH access as this account, then report the host, port, user and fingerprint.",
+        (
+            "mobile-pair",
+            "omh mobile pair",
+            "pair my phone",
+            "pair the phone",
+            "pair omh mobile",
+            "connect the omh mobile app",
+            "link the omh mobile app",
+            "omh mobile pairing",
+        ),
+        (
+            "Use when the person wants the omh-mobile phone app linked to this computer: they paste the "
+            "`omh mobile pair --allow-interactive '<key>'` line the app copies, or its `ssh-ed25519 ...` public key line, and ask to "
+            "pair the phone."
+        ),
+        category="operator",
+        phase="device-pairing",
+        hermes_role="retained-operator",
+        handoff_policy=(
+            "Only after explicit approval run `omh mobile pair --allow-interactive --json '<key>'`. Leave steps needing "
+            "administrator rights or a settings window back to the person."
+        ),
+        required_inputs=("the public key line the app shows (`ssh-ed25519 ...`), pasted by the person",),
+        expected_outputs=(
+            "the pair status read from `omh_mobile_pair/v1`",
+            "host, port, user and host key fingerprint to enter in the app",
+            "the person's remaining steps",
+        ),
+        artifact_expectations=("one tagged key line with the OMH SSH dispatcher in the account's SSH login keys",),
+        safety_rules=(
+            "Explain that a paired phone can run commands as this account via the interactive terminal. Ask for explicit approval before writing, even with a pasted command.",
+            "Never write the account's SSH login keys or the SSH server's configuration by hand; `omh mobile pair` and `omh mobile unpair` are the only writers.",
+            "Never run an administrator command or switch Remote Login on yourself; give the person the step `next_steps` names.",
+            "Never ask for, read, or print the phone's secret key; the app keeps it, and only its public line is pasted.",
+        ),
+        why_this_exists=(
+            "`mobile-pair` exists because linking the phone took a hand-edited SSH key line, a forced command typed "
+            "exactly, Remote Login, and a fingerprint compared by eye; `omh mobile pair` does the computer's part in "
+            "one idempotent write and says what is left."
+        ),
+        opening_steps=(
+            "Take the key from what the person pasted: the quoted `ssh-ed25519 ...` line, alone or inside "
+            "`omh mobile pair --allow-interactive '...'`. Without one, ask them to tap Copy command in the app's setup screen and paste "
+            "it; never generate a key.",
+        ),
+        do_not_use_when=(
+            "The user is releasing an iOS or Android app through a store; use `mobile-release`.",
+            "The user wants the omh-mobile app's own code changed or debugged rather than this computer paired.",
+            "The user wants a Bluetooth device, a car, or another app's account connected to a phone.",
+        ),
+        good_example=SkillExample(
+            prompt="pair my phone: omh mobile pair 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAVq omh-mobile'",
+            expected=(
+                "Confirm interactive access, then run `omh mobile pair --allow-interactive --json` with the public key. Report status, host, port, "
+                "user and the ed25519 fingerprint, and hand Remote Login to the person if `remote_login_on` is not true."
+            ),
+            why="The key identifies the phone. Only the person can authorize terminal access.",
+        ),
+        bad_example=SkillExample(
+            prompt="pair my phone with the car over bluetooth",
+            expected="Decline the pairing workflow; this is not the omh-mobile app.",
+            why="Bluetooth pairing is a phone setting, not an SSH key for the omh-mobile app.",
+        ),
+        final_checklist=(
+            "After consent, `omh mobile pair --allow-interactive --json '<key>'` was run with the pasted key and its `status` is quoted (`paired`, `updated` or `already_paired`; `interactive_consent_required`, `conflict`, `invalid_key` or `unsafe_path` reported as refused with its `error.message`).",
+            "The host (first of `host_candidates`), `port`, `user` and the ed25519 entry of `host_key_fingerprints` are given to the person, or the fingerprint is named as not yet readable.",
+            "Every entry of `next_steps` is passed on, and any step with administrator rights or a settings window is left to the person.",
+            "No secret key was asked for or printed, and nothing but `omh mobile pair` or `unpair` changed the SSH login keys.",
+        ),
+        recovery_notes=(
+            "If `omh` is not on PATH, run it by the absolute path the install reported and pair again; the forced command records the interpreter that ran `pair`.",
+            "If the status is `conflict`, the same key is on a line the person wrote; tell them its line number and let them remove it.",
+            "To undo, run `omh mobile unpair '<key or SHA256:fingerprint>'` or `--all`; both remove only the lines pairing tagged for the app.",
+            "Use `--dry-run` first when the person asks what would change.",
+        ),
+        situations=(
+            "set up the phone app for this mac",
+            "my phone needs to reach this computer",
+            "link the phone app to my laptop",
+            "the phone app gave me a key to paste",
+            "hook up omh on my phone",
+        ),
+    ),
+    SkillDefinition(
         "running-work-board",
         "Live view of running coding units: showing which coding units are running right now, on which runtime and model, with observed tokens and elapsed time.",
         (
@@ -9614,10 +9758,10 @@ _DEFINITIONS = [
         )
         + (
             "Treat each Hermes model alias, semantic category, and external owner as an independent prerequisite/diagnose/recommend/apply unit instead of one combined change.",
-            "Explain the shipped recommendations as editable editorial defaults, not benchmarks or allowlists: ultrabrain prefers Claude Fable 5.2, GPT-6.2 Astra, then Claude Opus 5.5 at xhigh; deep prefers Claude Opus 5.5, GPT-6.2 Sol, then Kimi K3.1 Pro at high; architect prefers Claude Opus 5.5, GPT-6.2 Astra, Claude Fable 5.2, then Kimi K3.1 Pro at xhigh; unspecified-high prefers GPT-6.2 Sol, Claude Opus 5.5, then Kimi K3.1 Pro; unspecified-low prefers GLM-5.3, DeepSeek V4.1 Flash, GPT-6.2 Sol, then Claude Sonnet 5.5 at low; quick prefers GLM-5.3 Flash, GPT-6 Luna, Claude Haiku 5.5, then Kimi K3.1 Pro at low; writing prefers Claude Opus 5.5, Claude Sonnet 5.5, Kimi K3.1 Pro, then Gemini 4 Argon; visual-engineering prefers Claude Fable 5.2, Claude Opus 5.5, Gemini 4 Argon, then Kimi K3.1 Pro; artistry prefers Gemini 4 Argon, Claude Opus 5.5, Claude Fable 5.2, then Kimi K3.1 Pro; capable prefers Claude Opus 5.5, GPT-6.2 Sol, Claude Fable 5.2, then Kimi K3.1 Pro at medium; simple-work prefers GPT-6 Luna, Claude Haiku 5.5, then DeepSeek V4.1 Flash at low; deep-work prefers Claude Opus 5.5 then GPT-6.2 Sol at max; google-search prefers Gemini 4 Argon, GPT-6.2 Sol, then Claude Opus 5.5 at medium; x-search prefers Grok 4.7, Kimi K3.1 Pro, then Gemini 4 Argon at high; review prefers GPT-6.2 Sol, Claude Opus 5.5, then Kimi K3.1 Pro at xhigh; swarm prefers DeepSeek V4.1 Flash, GLM-5.3 Flash, then GPT-6 Luna at low; forensics prefers GPT-6.2 Astra, Claude Opus 5.5, then Kimi K3.1 Pro at xhigh; and synthesize prefers Claude Opus 5.5 and GPT-6.2 Sol at xhigh, then Gemini 4 Argon at high. The last six are opt-in: no role or task scale selects them. Each chain names the current generation of a model line; a superseded generation (Fable 5, Fable 5.1, Opus 5, GLM 5.2, DeepSeek V3.2, GPT-5.6 Luna, GPT-5.6 Sol, GPT-5.6 Terra, GPT-6 Sol, GPT-6 Astra, GPT-6.1 Sol, Claude Haiku 4.5, Kimi K3, Grok Code Fast, Gemini 3.1 Pro) or a retired line (Qwen3-Coder) is kept only by a machine-level chain override. Chain customization is a config edit: a category written into ~/.omh/routing/model-chains.json (mixture_chain_overrides/v1, seeded by omh setup) replaces that chain for routing, fallback, and HUD labels without touching code. The interactive omh setup (or, in chat, `omh model-chains provider set <id> <kind>` for one provider; the subscription answer comes only from interactive setup) also records which providers the machine holds and whether it has a Claude Code subscription in ~/.omh/routing/providers.json (provider_entitlements/v1); every chain is then reordered so served entries lead, nothing is removed, and the Claude Code subscription only seeds the Maestro lane's --model preference because Hermes cannot spend it.",
+            "Explain the shipped recommendations as editable editorial defaults, not benchmarks or allowlists: ultrabrain prefers Claude Fable 5.2 and GPT-6.3 Astra at xhigh, Gemini 4 Carbon at high, then Claude Opus 5.5 at xhigh; deep prefers Gemini 4 Neon, Gemini 4 Carbon, Claude Opus 5.5, GPT-6.2 Sol, then Kimi K3.1 Pro at high; architect prefers Claude Opus 5.5 and GPT-6.3 Astra at xhigh, Gemini 4 Carbon at high, then Claude Fable 5.2 and Kimi K3.1 Pro at xhigh; unspecified-high prefers GPT-6.2 Sol at medium, Gemini 4 Hydrogen at high, then Claude Opus 5.5 and Kimi K3.1 Pro at medium; unspecified-low prefers GLM-5.3, Gemini 3.5 Flash-Lite, DeepSeek V4.1 Flash, GPT-6.2 Sol, then Claude Sonnet 5.5 at low; quick prefers GLM-5.3 Flash, Gemini 3.5 Flash-Lite, GPT-6 Luna, Claude Haiku 5.5, then Kimi K3.1 Pro at low; writing prefers Claude Opus 5.5, Claude Sonnet 5.5, Kimi K3.1 Pro, then Gemini 4 Argon; visual-engineering prefers Claude Fable 5.2, Gemini 4 Hydrogen, Claude Opus 5.5, then Kimi K3.1 Pro; artistry prefers Gemini 4 Neon, Claude Opus 5.5, Claude Fable 5.2, then Kimi K3.1 Pro; capable prefers Claude Opus 5.5, Gemini 4 Hydrogen, GPT-6.2 Sol, Claude Fable 5.2, then Kimi K3.1 Pro at medium; simple-work prefers GPT-6 Luna, Gemini 3.5 Flash-Lite, Claude Haiku 5.5, then DeepSeek V4.1 Flash at low; deep-work prefers GPT-6.3 Astra and Claude Opus 5.5 at max, Gemini 4 Carbon at high, then GPT-6.2 Sol at max; google-search prefers Gemini 4 Argon, GPT-6.2 Sol, then Claude Opus 5.5 at medium (no Google AI Ultra plan model, because the plan has no Google Search grounding); x-search prefers Grok 4.7, Gemini 4 Hydrogen, then Kimi K3.1 Pro at high; review-deep (diff-level correctness; `review` is its old name) prefers GPT-6.2 Sol, then Claude Opus 5.5 at xhigh; swarm prefers DeepSeek V4.1 Flash, GLM-5.3 Flash, then GPT-6 Luna at low (no plan model: parallel workers would hit its per-minute limit and pooled 429 together); forensics prefers GPT-6.3 Astra, Claude Opus 5.5, then Kimi K3.1 Pro at xhigh; synthesize prefers Claude Opus 5.5 at xhigh, Gemini 4 Carbon at high, GPT-6.2 Sol at xhigh, then Gemini 4 Argon at high; and review-wide (reads the code around the diff in a 1M-token window) prefers Gemini 4 Neon, then Claude Opus 5.5 at high. The last seven are opt-in: no role or task scale selects them, and a code review runs review-deep and review-wide side by side. Gemini 4 Carbon, Hydrogen, Neon, and 3.5 Flash-Lite are the Google AI Ultra plan models (Gemini 4 Argon needs a Gemini API key); the plan's one monthly allowance pauses every plan model together on HTTP 429, so a non-Google entry always follows every plan model in a chain. Each chain names the current generation of a model line; a superseded generation (Fable 5, Fable 5.1, Opus 5, GLM 5.2, DeepSeek V3.2, GPT-5.6 Luna, GPT-5.6 Sol, GPT-5.6 Terra, GPT-6 Sol, GPT-6 Astra, GPT-6.1 Sol, GPT-6.2 Astra, Claude Haiku 4.5, Kimi K3, Grok Code Fast, Gemini 3.1 Pro) or a retired line (Qwen3-Coder) is kept only by a machine-level chain override. Chain customization is a config edit: a category written into ~/.omh/routing/model-chains.json (mixture_chain_overrides/v1, seeded by omh setup) replaces that chain for routing, fallback, and HUD labels without touching code. The interactive omh setup (or, in chat, `omh model-chains provider set <id> <kind>` for one provider; the subscription answer comes only from interactive setup) also records which providers the machine holds and whether it has a Claude Code subscription in ~/.omh/routing/providers.json (provider_entitlements/v1); every chain is then reordered so served entries lead, nothing is removed, and the Claude Code subscription only seeds the Maestro lane's --model preference because Hermes cannot spend it.",
             "For X/Twitter scraping or trend analysis, keep x_platform_data as a domain affinity rather than a role alias: prefer confirmed-active Grok, then Kimi K3.1 Pro, then Gemini, without removing the rest of the route or overriding an explicit model.",
             "When a recommendation head is missing, choose the first confirmed-active owner-compatible candidate in that chain. Only after every selected category, role-slot, and domain chain is exhausted, consult the shared final order Claude Opus 5.5 then GPT-6.2 Sol. If no candidate is confirmed active anywhere, keep the selector on its owner's native default model and let the rest of OMH setup finish without a model-config write.",
-            "Give provider-specific native next actions without claiming provider readiness: use installed Hermes flows for OpenAI OAuth/OpenAI Codex, Anthropic or an existing Claude provider, Qwen OAuth or Alibaba, Gemini/Google/Vertex, Grok/xAI, Kimi, GLM/Z.AI, DeepSeek, or an already-working custom provider; preserve working alternatives.",
+            "Give provider-specific native next actions without claiming provider readiness: use installed Hermes flows for OpenAI OAuth/OpenAI Codex, Anthropic or an existing Claude provider, Qwen OAuth or Alibaba, Gemini/Google/Vertex (a Gemini API key, or the Google AI Ultra plan through `hermes model` -> Google -> Sign in with Google (AI Ultra), which runs under Google's Unpaid Services terms and needs a fresh sign-in every 7 days), Grok/xAI, Kimi, GLM/Z.AI, DeepSeek, or an already-working custom provider; preserve working alternatives. When the machine links both the Google AI Ultra plan and a Gemini API key, ask which one should serve the Gemini models (the plan's pooled allowance under Unpaid Services terms, or the key's per-token Paid Services billing) and record the answer with `omh model-chains provider gemini-route plan` or `omh model-chains provider gemini-route api-key`; left unset, the plan serves them and `omh model-chains show` says so, and one model can still name its own route in ~/.omh/routing/model-providers.json.",
             "Onboarding mode: when the conversation opens with OMH's onboarding message (the person ran `omh setup` and accepted model setup), run these steps in order, one question at a time: (1) inventory Hermes' main model, configured providers, credential pools, and the provider key environment variable NAMES that are present, never values; (2) ask which of those to use and whether to add one; (3) for a provider with no key, name the exact command for another terminal (`hermes auth add <provider>`, or `hermes model` for OAuth/login), wait until the person says done, then re-check; (4) set the main model and at most one fallback with `omh setup --model-setup ... --fallback-model <provider>/<model>`, previewed and digest-bound like aliases (no fallback when only one provider exists); (5) set the category chains from the shipped recommendations, ordered to the providers present, with `omh model-chains provider set` and `omh model-chains show`; (6) show one combined preview, apply only after a yes, then re-read the configuration and show it; (7) close by saying that to change any of this later, the person can just say it in chat. The rules above still hold: no secrets in chat, diff approval, no network probes.",
             "Closing step: once model routing/chains are confirmed, ask once whether the user also wants to set up coding delegation (the `maestro` lane) for an external coding CLI -- do not ask before model setup is done and never auto-enable it. Point at `omh coding executor-skills --profile <profile>` for skill-set discovery, `~/.omh/routing/dispatch-models.json` for an optional per-owner model preference, and the `ulw-maestro` skill for the handoff itself; name Codex and Claude Code neutrally rather than favoring either.",
         ),
@@ -11857,6 +12001,7 @@ _DEFINITIONS.append(
             "The ask is building an application on top of a hosted model -- RAG, structured output, prompt versions; use `llm-app-dev`.",
             "The ask is learning from an OMH run, a missed route, or a skill improvement candidate; use `workflow-learning`.",
             "The ask is a smaller or cheaper copy of an existing network -- quantization, pruning, or distillation into a student whose goal is size; use `model-compression`.",
+            "The ask is removing a behavior such as sycophancy or refusals without a training run, by ablating a direction in the weights; use `heretic`.",
         ),
         good_example=SkillExample(
             prompt="should we fine-tune a model for our support replies or is a better prompt enough",
@@ -12604,6 +12749,7 @@ _DEFINITIONS.extend(
         MODEL_COMPRESSION_DEFINITION,
         SKILL_EVAL_DEFINITION,
         BOT_TEMPLATE_DEFINITION,
+        HERETIC_DEFINITION,
         GEOSPATIAL_ANALYSIS_DEFINITION,
         SPRITE_FORGE_DEFINITION,
         BIOMEDICAL_EVIDENCE_DEFINITION,

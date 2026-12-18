@@ -1,27 +1,30 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
-import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useStore, type TimelineItem, type Turn } from "../../state/store";
+import { answerSlot, answerSoFar, askOpen, timelineRevision, turnHasActivity, useStore, type Actions, type Chat, type TimelineItem, type Turn } from "../../state/store";
 import { slots } from "../../features";
 import { dayLabel, hhmm, sameDay } from "../../app/time";
 import { Bubble } from "./Bubble";
 import type { MessageItem } from "../../state/store";
 import { lastItem, quoteFor } from "./answers";
 import { LiveFace, TypingRow, awaitingFirstToken } from "./Typing";
-import { liveFaceRow } from "./liveFace";
+import { foldApprovalReceipts, isAnswerLog, liveFaceRow, orderTimeline, progressShowsFace } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
 import { BotAskCard, BotInBubble, BotReplyLine, ProcessDoneLine } from "../cards/BotMessages";
 import { SplitTaskCard } from "../cards/SplitTask";
 import { BriefNotice, WatchLine } from "../../routines/WatchLine";
-import { t } from "../../i18n";
+import { lang, t } from "../../i18n";
+import { timelineRows } from "./timelineRows";
 import { Avatar } from "../../ui";
 import { useBotReady } from "../connect/ready";
 import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
 import { NowLine } from "./NowLine";
+import { timelineRowRef } from "./timelineRowRef";
 import { FallbackNotice } from "./FallbackNotice";
+import { chatScrollKey, getScroll, readingId, rememberScroll, restoreScroll, type SavedScroll } from "./scrollMemory";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
@@ -34,8 +37,9 @@ function divider(prev: TimelineItem | undefined, cur: TimelineItem): string | nu
   return null;
 }
 
-/** A bot bubble right above: the next bot bubble keeps the indent but not the face (one face per run). */
-const botSpoke = (it?: TimelineItem) => it?.kind === "progress" || (it?.kind === "assistant" && !it.command);
+/** A bot bubble right above: the next bot bubble keeps the indent but not the face (one face per run).
+ *  Interim `progress` notes are muted lines rather than completed bubbles, so the final answer still carries its face. */
+const botSpoke = (it?: TimelineItem) => it?.kind === "assistant" && !it.command;
 
 /** A finished turn that ran no tool and has nothing else to show under its line (thinking, a plan, a fan-out): it
  *  leaves no row at all, never a "Worked for <1s" line. A stopped, ended or failed turn keeps its line. */
@@ -44,15 +48,7 @@ const bareTurn = (t: Turn) =>
 
 /** `face` stands in for the bot's picture beside its bubbles and the typing bubble (a SESSIONS chat: its
  *  agent's mark). Pass a stable element (useMemo): the bubbles are memoized on it. */
-export function Timeline({
-  bot,
-  face,
-  onEditLast,
-  connectionNotice = true,
-  emptyHint,
-  afterAnswer,
-  speak,
-}: {
+type TimelineProps = {
   bot: Bot;
   face?: ReactNode;
   onEditLast?: () => void;
@@ -63,34 +59,70 @@ export function Timeline({
   afterAnswer?: (it: MessageItem) => ReactNode;
   /** A bot's main chat or thread: its answers can be read aloud through this bot's own Hermes (BOUNDARY rule 54). */
   speak?: Bot;
-}) {
+};
+
+export function Timeline(props: TimelineProps) {
   const s = useStore();
-  const items = selectTimeline(s, bot.name);
-  const chat = s.chats[bot.name];
+  const current = s.chats[props.bot.name];
+  const writing = useMemo(() => current?.turn ? answerSoFar(current.turn) : "", [current?.turn]);
+  // The transcript shows whole lines. An incomplete token changes the raw turn and
+  // its heartbeat, but not any row. Keep the last rendered chat only in this view.
+  const revision = timelineRevision(current);
+  const chat = useMemo(() => current, [revision, writing]);
+  return <Transcript {...props} chat={chat} writing={writing} retryMessage={s.retryMessage} language={lang()} today={new Date().toDateString()} />;
+}
+
+const Transcript = memo(function Transcript({
+  bot,
+  face,
+  onEditLast,
+  connectionNotice = true,
+  emptyHint,
+  afterAnswer,
+  speak,
+  chat,
+  writing,
+  retryMessage,
+  language,
+  today,
+}: TimelineProps & { chat?: Chat; writing: string; retryMessage: Actions["retryMessage"]; language: string; today: string }) {
+  // Main chat and threads pass their owning bot. SESSIONS agents can send many separate text
+  // blocks per turn and keep the activity at its original position.
+  const botChat = !!speak;
+  const { items, receipts } = useMemo(() => {
+    const ordered = orderTimeline(chat?.items ?? [], botChat);
+    return botChat && slots.activity && slots.cards ? foldApprovalReceipts(ordered) : { items: ordered, receipts: undefined };
+  }, [chat?.items, botChat]);
   const notReady = useBotReady(bot.name).status === "not";
-  // the answer being written, in whole lines: never word by word, never the commentary beside a tool call
-  const writing = chat?.turn ? answerSoFar(chat.turn) : "";
-  const typing = awaitingFirstToken(chat);
+  const writingItem = useMemo(() => ({ kind: "assistant" as const, text: writing }), [writing]);
+  const typing = awaitingFirstToken(chat, writing);
   // the one row of the live run that carries the bot's ringed face
-  const faceRow = liveFaceRow(items, chat?.turn, typing);
+  const faceRow = liveFaceRow(items, chat?.turn, typing, writing);
   // an approval or a question waits on the person: the turn is blocked, not busy, so the face's ring stops
-  const asking = !!chat?.turn && items.some((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(chat.items, i));
+  const asking = chat?.turn && chat.items.find((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(chat.items, i));
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const lastTop = useRef(0);
   const lastBot = useRef<string | null>(null);
+  // a reading position still to be restored once the returned-to chat has its rows laid out
+  const pendingRestore = useRef<SavedScroll | null>(null);
+  const scrollKey = chatScrollKey(bot.name);
+  const historyReady = botChat ? !!chat?.loaded && !chat.openError : items.length > 0;
+  // the newest own message id, to tell a message the person just sent from the rows already there
+  const lastTail = useRef<string | null>(null);
   // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
   const lastUser = onEditLast ? lastItem(items, (i) => i.kind === "user") : undefined;
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
   const lastSent = lastItem(items, (i) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown)?.id;
+  const tailOwnId = items.length > 0 && items[items.length - 1].kind === "user" ? items[items.length - 1].id : null;
   // the way back: the Jump to bottom pill and the pinned own message (TimelineJump.tsx)
   const nav = useTimelineNav(ref, items, bot.name, pinned);
   const keptFiles =
     lastUserAt >= 0 && items.slice(lastUserAt + 1).some((i) => i.kind === "activity" && i.turn.steps.some((st) => st.diff?.length));
 
-  // What the person just clicked open or shut ("Worked for …", a step, a card's details, a raw/plain switch): for a
+  // What the person just clicked open or shut (the work log, a step, a card's details, a raw/plain switch): for a
   // moment the stick-to-bottom pull leaves the view alone while rows change size, and when rows ABOVE the clicked
   // control grow or shrink the view follows by that much, so the control stays under the pointer. A scroll that moves
   // nothing above it (a diff bringing itself into view: DiffView) is left as it is.
@@ -115,34 +147,120 @@ export function Timeline({
     return true;
   };
 
-  // Stick to the bottom unless the person scrolled up; jump to the bottom on bot switch.
+  // The message the person is reading while scrolled up: the first row that starts inside the view (or, when one row
+  // fills the view, the row across its top edge and how far into it the edge is), at the column width it was read at.
+  // When the width changes (the window is resized, the side panel opens or closes) every row rewraps to a new height;
+  // the browser's own scroll anchoring keeps the row across the top edge, so the row being read below it moved by
+  // that row's growth (40-100 px), and WebKit keeps nothing. holdReading puts the row back where it was.
+  const reading = useRef<{ row: HTMLElement; off: number; height: number; width: number } | null>(null);
+  const markReading = () => {
+    const el = ref.current;
+    if (!el || pinned.current || pendingRestore.current) {
+      reading.current = null;
+      return;
+    }
+    const rows = el.querySelectorAll<HTMLElement>("[data-reading-id]");
+    const box = el.getBoundingClientRect();
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (rows[mid].getBoundingClientRect().top < box.top - 1) lo = mid + 1;
+      else hi = mid;
+    }
+    const inView = rows[lo] && rows[lo].getBoundingClientRect().top < box.bottom ? rows[lo] : undefined;
+    const row = inView ?? rows[lo - 1];
+    if (!row) {
+      reading.current = null;
+      return;
+    }
+    const r = row.getBoundingClientRect();
+    reading.current = { row, off: r.top - box.top, height: r.height, width: el.clientWidth };
+  };
+  const holdReading = () => {
+    const el = ref.current;
+    const r = reading.current;
+    if (!el || !r || pinned.current || pendingRestore.current || !r.row.isConnected || el.clientWidth === r.width) return false;
+    const now = r.row.getBoundingClientRect();
+    // a row across the top edge keeps the same share of it above the edge
+    const off = r.off < 0 && r.height > 0 ? (r.off * now.height) / r.height : r.off;
+    el.scrollTop += now.top - el.getBoundingClientRect().top - off;
+    lastTop.current = el.scrollTop;
+    markReading();
+    return true;
+  };
+
+  // Stick to the bottom unless the person scrolled up; jump to the bottom on bot switch. A chat left while the
+  // person was reading older messages (not pinned) comes back at that reading position instead (scrollMemory.ts).
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (lastBot.current !== bot.name) {
       held.current = null;
-      el.scrollTop = el.scrollHeight;
+      const saved = getScroll(scrollKey);
+      pendingRestore.current = saved && !saved.pinned ? saved : null;
+      pinned.current = !pendingRestore.current;
+      lastTail.current = tailOwnId;
+    }
+    // Cold opens may draw a live event or an error before chat.open supplies the
+    // transcript. A user row at the end of that transcript is not a fresh send.
+    // Sending before the open reply clears the bookmark, even across a remount.
+    if (pendingRestore.current && !getScroll(scrollKey)) {
+      pendingRestore.current = null;
+      pinned.current = true;
+    }
+    const pending = pendingRestore.current;
+    if (pending) {
+      if (historyReady) {
+        pendingRestore.current = null;
+        restoreScroll(el, pending);
+        lastTop.current = el.scrollTop;
+        pinned.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
+        nav.letGo(!pinned.current);
+        rememberScroll(scrollKey, el, pinned.current);
+      }
     } else if (keepHeld()) held.current!.missed = true;
-    else if (pinned.current) el.scrollTop = el.scrollHeight;
+    else {
+      if (!pinned.current && tailOwnId && tailOwnId !== lastTail.current) {
+        held.current = null;
+        pinned.current = true;
+        nav.letGo(false);
+      }
+      if (pinned.current) {
+        el.scrollTop = el.scrollHeight;
+        lastTop.current = el.scrollTop;
+        if (historyReady) rememberScroll(scrollKey, el, true);
+      }
+    }
+    lastTail.current = tailOwnId;
     lastBot.current = bot.name;
+    markReading();
     nav.measure();
-  }, [bot.name, items, writing, typing, nav.measure]);
+  }, [bot.name, items, writing, typing, nav.measure, tailOwnId, historyReady, scrollKey]);
 
-  // Files the bot sent load after the row is drawn and make it taller: stay at the bottom if pinned.
-  useEffect(() => {
+  // the column changed width: the rows rewrapped, put the message being read back where it was (before paint)
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((rows) => {
+    const ro = new ResizeObserver(() => {
+      if (holdReading()) nav.measure();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [nav.measure]);
+
+  // Files and fan-out cards can grow after a row is drawn. Keep observing those rows across streamed chunks.
+  const watchRow = useMemo(
+    () => timelineRowRef((rows) => {
+      const el = ref.current;
+      if (!el) return;
       const h = held.current;
       if (keepHeld()) {
         // a row other than the clicked one grew (the answer, a file loading): the pull it missed comes at the hold's end
         if (rows.some((r) => !r.target.contains(h!.el))) h!.missed = true;
       } else if (pinned.current) el.scrollTop = el.scrollHeight;
-    });
-    // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back
-    for (const row of el.querySelectorAll(".row-assistant, .row-activity")) ro.observe(row);
-    return () => ro.disconnect();
-  }, [bot.name, items]);
+    }),
+    [],
+  );
 
   // a quote's click: the message it answers, brought into view and lit for a moment
   // Stable: the bubbles are memoized on `onQuote`, so a new function on every render made every answer bubble (and
@@ -156,23 +274,32 @@ export function Timeline({
     el.classList.add("lit");
   }, []);
 
-  const render = (it: TimelineItem, prev?: TimelineItem, at = -1): ReactNode => {
+  const render = (it: TimelineItem, prev?: TimelineItem, at = -1, approvalAdjacent = false): ReactNode => {
     switch (it.kind) {
       case "user": {
         return (
           <Bubble
             item={it}
+            chatKey={bot.name}
             onEdit={it === lastUser && !it.error && !it.wait && !it.held ? onEditLast : undefined}
             editKeepsFiles={it === lastUser && keptFiles}
             heldWhy={it.held && chat?.stale ? t("sq.heldReread") : undefined}
-            onRetry={speak && (it.error || it.steerUnknown) && !it.files?.length ? () => void s.retryMessage(bot.name, it.id) : undefined}
+            onRetry={speak && (it.error || it.steerUnknown) && !it.files?.length ? () => void retryMessage(bot.name, it.id) : undefined}
             last={it.id === lastSent}
             paused={!!chat?.lost?.length}
           />
         );
       }
       case "progress":
-        return <Bubble item={{ kind: "assistant", text: it.text }} bot={bot.name} face={!botSpoke(prev)} faceEl={face} progress />;
+        // Keep the original note so the memoized bubble can skip later chunks of this answer.
+        return (
+          <Bubble
+            item={it}
+            bot={bot.name}
+            face={progressShowsFace(items, at, chat?.turn?.id, faceRow)}
+            faceEl={face}
+          />
+        );
       case "assistant":
         // the face shows on the first bot bubble after something else (the user, a day line, a card); an automation's
         // answer has its "Watch · <name>" line above it
@@ -202,8 +329,14 @@ export function Timeline({
         );
       case "activity": {
         const C = slots.activity ?? ActivityFallback;
-        return <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} />;
+        const Card = slots.cards;
+        return (
+          <C bot={bot.name} item={it} live={chat?.turn?.id === it.turn.id} botChat={botChat} approvalAdjacent={approvalAdjacent}
+            receipts={Card && receipts?.get(it.turn.id)?.map((approval) => <Card key={approval.id} bot={bot.name} item={approval} />)}
+          />
+        );
       }
+      case "receipt":
       case "approval":
       case "clarify": {
         const C = slots.cards ?? CardFallback;
@@ -261,13 +394,20 @@ export function Timeline({
   // then takes: never word by word, never the bot's commentary beside its tool calls. It sits where the answer will
   // land (answerSlot): above a message the person sent while it was being written, which is answered next.
   const slotId = chat?.turn ? chat.items[answerSlot(chat)]?.id : undefined;
+  // Reuse settled rows while the live activity streams. Every non-item input to the settled
+  // rows can invalidate them, including the day labels and the actions under an answer.
+  const turnId = chat?.turn?.id;
+  const rows = useMemo(() => timelineRows(turnId, slotId), [
+    turnId, slotId, bot, face, speak, afterAnswer, showMessage, watchRow, retryMessage,
+    lastSent, lastUser, onEditLast, keptFiles, chat?.stale, chat?.lost?.length, faceRow, language, today,
+  ]);
   // The live rows (the answer being written, the typing dots) are siblings of the timeline rows in ONE keyed list, so
   // when their anchor changes (the first status line shows, a message is steered in) React moves them instead of
   // making them again: a remade typing row restarted its dots and ring and redrew the face (a blink).
   const writingRow = writing ? (
-    <div key="live-writing" className="row row-assistant" data-kind="streaming">
+    <div key="live-writing" ref={watchRow} className="row row-assistant" data-kind="streaming">
       <Bubble
-        item={{ kind: "assistant", text: writing }}
+        item={writingItem}
         streaming
         bot={bot.name}
         face={!botSpoke(slotId ? items[items.findIndex((i) => i.id === slotId) - 1] : items[items.length - 1])}
@@ -284,7 +424,7 @@ export function Timeline({
   const liveId = chat?.turn && turnHasActivity(chat.turn) ? chat.turn.id : undefined;
   const aboveLine = !!liveId && items.some((i) => i.kind === "activity" && i.id === liveId);
   const typingRow = typing ? (
-    <div key="live-typing" className={`row row-assistant row-typing${aboveLine ? " above-line" : ""}`} data-kind="typing">
+    <div key="live-typing" ref={watchRow} className={`row row-assistant row-typing${aboveLine ? " above-line" : ""}`} data-kind="typing">
       <TypingRow bot={bot.name} name={bot.display_name} face={face} />
     </div>
   ) : null;
@@ -299,7 +439,9 @@ export function Timeline({
       tabIndex={-1}
       onClickCapture={(e) => {
         const el = ref.current;
-        const x = (e.target as HTMLElement).closest<HTMLElement>("[aria-expanded], [aria-pressed]");
+        // A jump may open a long log before focusing a step. Give its explicit scroll
+        // the same hold as a disclosure so the row observer cannot pull it back down.
+        const x = (e.target as HTMLElement).closest<HTMLElement>("[aria-expanded], [aria-pressed], [data-timeline-anchor]");
         if (!el || !x || !el.contains(x)) return;
         const top = x.getBoundingClientRect().top - el.getBoundingClientRect().top;
         const hold = { el: x, top, off: top + el.scrollTop, until: performance.now() + HOLD_MS, missed: false };
@@ -342,6 +484,8 @@ export function Timeline({
       }}
       onScroll={(e) => {
         const el = e.currentTarget;
+        // The empty loading view can emit a scroll when switching conversations.
+        if (pendingRestore.current) return;
         // the person (or a scroll of the page's own) moved the view while a click holds: that move is theirs, so the
         // hold measures from here on
         const h = held.current;
@@ -349,6 +493,8 @@ export function Timeline({
           h.top = h.el.getBoundingClientRect().top - el.getBoundingClientRect().top;
           h.off = h.top + el.scrollTop;
         }
+        // a width change can deliver its scroll before the resize observer: hold the reading row first
+        holdReading();
         const was = pinned.current;
         // only the person scrolling up lets go of the bottom: a reflow (the side panel opening narrows the column)
         // also fires scroll, with the bottom moved away but the position not moved up
@@ -356,11 +502,13 @@ export function Timeline({
         else if (el.scrollTop < lastTop.current) pinned.current = false;
         lastTop.current = el.scrollTop;
         if (was !== pinned.current) nav.letGo(!pinned.current);
+        if (historyReady) rememberScroll(scrollKey, el, pinned.current);
+        markReading();
         nav.measure();
       }}
     >
       {/* what the bot is doing while the live line is out of view; it stacks above the pinned own message (nowline.css) */}
-      <NowLine chatKey={bot.name} scroller={ref} onJump={nav.jump} />
+      <NowLine chatKey={bot.name} scroller={ref} onJump={nav.jump} rows={items} />
       <PinnedOwn nav={nav} />
       {!chat?.loaded && items.length === 0 && <div className="day">{t("tl.loading")}</div>}
       {chat?.openError && (
@@ -390,14 +538,21 @@ export function Timeline({
             <span>{t("tl.sayHi", { bot: bot.display_name })}</span>
           </div>
         ))}
-      {items.flatMap((it, i) => {
+      {rows(items, (it, i) => {
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
         if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return [];
-        const label = divider(items[i - 1], it);
+        const log = botChat && isAnswerLog(items, i);
+        const previous = botChat && isAnswerLog(items, i - 1) ? items[i - 2] : items[i - 1];
+        const label = log ? null : divider(previous, it);
         // the live activity line holds the face between the typing bubble and the answer, and keeps the typing
         // bubble's height until the turn ends, so neither hand-over moves it
         const liveLine = it.kind === "activity" && chat?.turn?.id === it.turn.id && (faceRow === "activity" || faceRow === "streaming");
         const liveFace = liveLine && faceRow === "activity";
+        // Only an adjacent, open command card can stand in for the live waiting line.
+        const awaitingApproval = botChat && liveFace && !!slots.cards && asking?.kind === "approval" &&
+          !asking.plan && !!asking.command?.trim() && items[i + 1] === asking;
+        const rowKind = it.kind === "progress" ? "assistant" : it.kind === "receipt" ? "approval" : it.kind;
+        const rowClass = `row row-${rowKind}${liveLine ? " live-line" : ""}${log ? " after-answer" : ""}${awaitingApproval ? " awaiting-approval" : ""}`;
         const out: ReactNode[] = [];
         if (it.id === slotId && writingRow) out.push(writingRow);
         if (it.id === slotId && !aboveLine && typingRow) out.push(typingRow);
@@ -410,9 +565,10 @@ export function Timeline({
           );
         if (aboveLine && it.id === liveId && typingRow) out.push(typingRow);
         out.push(
-          <div key={it.id} className={`row row-${it.kind === "progress" ? "assistant" : it.kind}${liveLine ? " live-line" : ""}`} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
+          <div key={it.id} ref={it.kind === "assistant" || it.kind === "progress" || it.kind === "activity" ? watchRow : undefined}
+            className={rowClass} data-reading-id={readingId(it.id)} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
             {liveFace && <LiveFace bot={bot.name} face={face} on={!asking} />}
-            {render(it, label ? undefined : items[i - 1], i)}
+            {render(it, label ? undefined : items[i - 1], i, awaitingApproval)}
           </div>,
         );
         return out;
@@ -420,4 +576,4 @@ export function Timeline({
       <JumpPill nav={nav} />
     </div>
   );
-}
+});

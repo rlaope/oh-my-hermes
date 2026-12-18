@@ -91,7 +91,10 @@ LOCK_POLL_SECONDS = 0.05
 BOOT_TOLERANCE_SECONDS = 60
 
 TERMINAL_KEY_ENV = (
-    "OMHER_TERMINAL_LINK", "CMUX_SURFACE_ID", "HERDR_PANE_ID", "ITERM_SESSION_ID", "TERM_SESSION_ID",
+    # HC_TERMINAL_ID: herdr-core's (the Herdr app's) terminal address, which a terminal lost to a core restart or a
+    # reboot keeps when Herdr gives it a new shell. Ahead of the outer terminals' ids, which herdr-core panes can
+    # inherit, all alike, from the terminal that started the core.
+    "OMHER_TERMINAL_LINK", "CMUX_SURFACE_ID", "HERDR_PANE_ID", "HC_TERMINAL_ID", "ITERM_SESSION_ID", "TERM_SESSION_ID",
     "KITTY_WINDOW_ID", "WEZTERM_PANE", "WT_SESSION", "OTTY_PANE_ID", "TMUX_PANE",
 )
 TERMINAL_KEY_MAX_CHARS = 200

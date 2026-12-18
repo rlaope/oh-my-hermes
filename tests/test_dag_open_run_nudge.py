@@ -175,6 +175,22 @@ class OutWithNoChildTests(NudgeTestCase):
             "[OMH dag] Run feat: node api is out with no child (a restart ended it or none took it) and no node of "
             "this run is running. Call omh_dag action=ready run=feat and dispatch the calls it returns."))
 
+    def test_restart_with_a_report_prompts_review_instead_of_redispatch(self) -> None:
+        moment = time.time() - 30
+        with homes() as home:
+            self.out(home, moment)
+            handoff(home, "feat", "api", "Report ready for review")
+            with patch_modules(hermes_process(5000)):
+                pending = dag_open_run_nudge.waiting_run(
+                    session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes), now=moment + 60)
+                self.assertEqual(pending, ("lost", "feat", ["api"]))
+                message = line(home, moment + 60)
+                self.assertIn("api", message)
+                self.assertIn("settle", message)
+                self.assertNotIn("failed or blocked", message)
+                self.assertNotIn("action=ready", message)
+                self.assertEqual(line(home, moment + 65), "")
+
     def test_a_second_restart_after_a_fresh_attempt_is_named_again(self) -> None:
         """Mutation: key a situation on its reason and nodes only (the second restart then says nothing)."""
         moment = time.time()
@@ -329,7 +345,8 @@ class RepairTests(NudgeTestCase):
             texts = [line(home, moment + 60), line(home, moment + 2 * HOUR), line(home, moment + 24 * HOUR)]
         self.assertEqual(texts, [
             "[OMH dag] Run feat: node a failed or blocked with a repair cycle left, and no node of this run is "
-            "running. Call omh_dag action=repair run=feat node=a, or report what is open and cancel the run.", "", ""])
+            "running. Call omh_dag action=repair run=feat node=a, using a changed approach if safe. "
+            "Otherwise report the blocker.", "", ""])
 
     def test_only_failures_with_a_cycle_left_are_named(self) -> None:
         """Mutation: name every open failure, including one whose repair cycles are spent."""

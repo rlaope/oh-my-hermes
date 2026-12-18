@@ -13,6 +13,8 @@ metadata:
 
 # Data Analysis
 
+For charts, test whether a reader can recover a value and its uncertainty. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `data-analysis` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

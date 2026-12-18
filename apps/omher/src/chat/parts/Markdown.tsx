@@ -11,7 +11,15 @@ import { parseTermLink } from "../../sessions/termLink";
 import { CopyButton } from "./Copy";
 import { HighlightedCode, hlLang } from "./highlight";
 
-const plain = [remarkGfm, remarkTermLinks, remarkObsidianLinks];
+// One `~` is text, only `~~two~~` strike, as on GitHub: remark-gfm's default `singleTilde: true` struck everything
+// between two ranges in one paragraph ("85~95 % ... 5~15 %", common in Korean and Japanese) and hid both tildes.
+const gfm: [typeof remarkGfm, { singleTilde: boolean }] = [remarkGfm, { singleTilde: false }];
+const plain = [gfm, remarkTermLinks, remarkObsidianLinks];
+
+// GFM autolinks and our link and mention plugins need a scheme, www or @. A table
+// delimiter needs | or : (even for a single column). Footnotes and tasks use [, strike
+// uses ~. Keep escapes, HTML and entities on the extended path as they can hide syntax.
+const EXTENDED = /[:|@~\\&<\[]|www\./i;
 
 const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/;
 
@@ -32,13 +40,26 @@ function fenced(children: ReactNode): { text: string; className?: string; lang?:
   return { text: props.children, className, lang: className ? /(?:^|\s)language-(\S+)/.exec(className)?.[1] : undefined };
 }
 
+/** A full remark processor per bubble dominates opening a long history. Limit the shortcut
+ *  to a literal paragraph, optionally with one unambiguous, space-delimited strong span.
+ *  Keep block starts, whitespace normalization, inline syntax and every link/mention with remark. */
+function simpleParagraph(text: string) {
+  if (!text || /^\s|\s$|^[#>+-]|^\d{1,9}[.)](?: |$)/.test(text)) return null;
+  if (/[\u0000-\u001f\\`_~&<@\[\]]|www\.|:\/\//i.test(text)) return null;
+  if (!text.includes("*")) return <p>{text}</p>;
+  const strong = /^([^*]* )?\*\*([^\s*](?:[^*]*[^\s*])?)\*\*( [^*]*)?$/.exec(text);
+  return strong ? <p>{strong[1]}<strong>{strong[2]}</strong>{strong[3]}</p> : null;
+}
+
 /** Bot markdown. Inside a MentionContext (the app), `@name` of a known bot opens that bot's chat. */
 export const Markdown = memo(function Markdown({ text, allowImages = true }: { text: string; allowImages?: boolean }) {
   const resolve = useMentions()?.resolve;
-  const plugins = useMemo(() => (resolve ? [remarkGfm, remarkTermLinks, remarkObsidianLinks, [remarkMentions, { resolve }] as const] : plain), [resolve]);
+  const plugins = useMemo(() => (resolve ? [gfm, remarkTermLinks, remarkObsidianLinks, [remarkMentions, { resolve }] as const] : plain), [resolve]);
+  const simple = simpleParagraph(text);
+  if (simple) return simple;
   return (
     <ReactMarkdown
-      remarkPlugins={plugins as typeof plain}
+      remarkPlugins={EXTENDED.test(text) ? plugins as typeof plain : undefined}
       disallowedElements={allowImages ? undefined : ["img"]}
       urlTransform={keepTermLinks}
       components={{

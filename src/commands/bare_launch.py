@@ -3,9 +3,9 @@
 `omh.cli.main` reads an argv with only top-level options (`bare_launch_args`)
 and runs the launch from here, so opening the terminal imports this module and
 what the launch itself needs, not every subcommand module, and builds one
-small parser instead of the whole command tree. Anything else, `--help` and
-`--version` included, goes to `omh.commands.main`, whose parser takes the same
-top-level options from `add_top_level_options`.
+small parser instead of the whole command tree. The command parsers use the same top-level
+options from `add_top_level_options`. Standalone help and version requests
+are handled by the entry point before the launch parser runs.
 """
 
 from __future__ import annotations
@@ -104,6 +104,15 @@ def add_top_level_options(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Bare launch only: open a new session even when this terminal dropped one that would reopen by itself.",
     )
+    parser.add_argument(
+        "-w",
+        "--worktree",
+        dest="tui_worktree",
+        action="store_const",
+        const=True,
+        default=None,
+        help="Bare launch only: open the terminal in an isolated git worktree.",
+    )
 
 
 _TUI_PASSTHROUGH_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -112,6 +121,7 @@ _TUI_PASSTHROUGH_OPTIONS: tuple[tuple[str, str], ...] = (
     ("tui_profile", "--profile"),
     ("tui_onboard", "--onboard"),
     ("tui_new", "--new"),
+    ("tui_worktree", "--worktree"),
 )
 
 
@@ -165,6 +175,12 @@ def run_bare_launch(args: argparse.Namespace) -> int:
         print("omh: --new opens a new session and cannot be combined with --resume, --continue or --onboard.",
               file=sys.stderr)
         return 2
+    if getattr(args, "tui_worktree", None) and (
+        getattr(args, "tui_resume", None) is not None or getattr(args, "tui_continue", None) is not None
+    ):
+        print("omh: --worktree opens a new worktree session and cannot be combined with --resume or --continue.",
+              file=sys.stderr)
+        return 2
     launched = _launch_hermes_tui(args)
     if launched is not None:
         return launched
@@ -189,7 +205,7 @@ Need help? Run `omh doctor` to check setup or `omh --help` for all commands."""
 
 
 def _run_startup_update_check(args: argparse.Namespace) -> None:
-    """Compare the local install against `origin/main` and act per `omh update-check`.
+    """Compare the local install against upstream `main` and act per `omh update-check`.
 
     Opt-in only: `update_check.mode` defaults to `off`, which returns before
     any network attempt. Runs synchronously, right before exec'ing `hermes`,
@@ -360,6 +376,8 @@ def _hermes_passthrough_argv(args: argparse.Namespace, *, tui: bool = False) -> 
         argv += ["--profile", profile]
     if tui:
         argv.append("--tui")
+    if getattr(args, "tui_worktree", None):
+        argv.append("--worktree")
     resume = getattr(args, "tui_resume", None)
     if resume:
         argv += ["--resume", resume]
@@ -500,12 +518,13 @@ def _launch_hermes_tui(args: argparse.Namespace) -> int | None:
 def _auto_resume_applies(args: argparse.Namespace, paths) -> bool:
     """Whether this launch may reopen the session this terminal dropped (path A).
 
-    Only a bare launch that names no session of its own (no `--resume`, `--continue`, `--onboard` or `--new`),
-    with `auto_resume.mode` on and `OMH_AUTO_RESUME` not `0`. Both terminal ends are already settled by the caller.
+    Only a bare launch that names no session of its own (no `--resume`, `--continue`, `--onboard`, `--new` or
+    `--worktree`), with `auto_resume.mode` on and `OMH_AUTO_RESUME` not `0`. Both terminal ends are already settled by
+    the caller.
     """
     if any(getattr(args, name, None) is not None for name in ("tui_resume", "tui_continue")):
         return False
-    if getattr(args, "tui_onboard", None) or getattr(args, "tui_new", None):
+    if getattr(args, "tui_onboard", None) or getattr(args, "tui_new", None) or getattr(args, "tui_worktree", None):
         return False
     from ..maintenance.auto_resume_state import auto_resume_enabled
 
@@ -617,6 +636,8 @@ def _claim_dropped_session(args: argparse.Namespace, paths, environ=None, *, str
     naming the session (its title, else its folder) and the way to a new one. `strict_keys` (the unattended shell
     hook) refuses the folder fallback for a session another terminal's key holds.
     """
+    if getattr(args, "tui_worktree", None):
+        return ""
     from ..maintenance.hermes_resume import _session_card_row
     from ..tui.live_sessions import claim_resumable, pending, resumable
 
@@ -786,7 +807,9 @@ def _installer_generation() -> Path | None:
 def _relaunch_argv(args: argparse.Namespace, closed: tuple[str, str, tuple[str, ...]]) -> list[str]:
     """The bare launch that reopens the session the TUI left for an update: this launch's homes, scope and profile,
     then `--resume <id>`; no `--resume` when nothing was said in it (Hermes keeps no such session to reopen) or the
-    TUI recorded none, so a new session opens as at the first launch. `--continue` is not carried: the id is."""
+    TUI recorded none, so a new session opens as at the first launch. `--continue` is not carried, and `--worktree`
+    only when no `--resume` is: `--resume <id>` already points to the session and its recorded worktree cwd, while a
+    new session from `omh -w` must open in a new worktree again, not in the checkout `omh` was started from."""
     argv: list[str] = []
     for value, flag in ((args.omh_home, "--omh-home"), (args.hermes_home, "--hermes-home"),
                         (getattr(args, "scope", None), "--scope"), (getattr(args, "tui_profile", None), "--profile")):
@@ -795,6 +818,8 @@ def _relaunch_argv(args: argparse.Namespace, closed: tuple[str, str, tuple[str, 
     session_id, hermes_home, _earlier = closed
     if session_id and not _nothing_said(Path(hermes_home) / "state.db", session_id, args):
         argv += ["--resume", session_id]
+    elif getattr(args, "tui_worktree", None):
+        argv.append("--worktree")
     return argv
 
 
@@ -921,6 +946,7 @@ def _run_terminal(
     """
     from ..tui.launch import (
         CLOSED_EXIT,
+        RELAUNCH_MODE_NEVER,
         closed_session,
         exit_on_signals,
         fallback_reason,
@@ -928,6 +954,7 @@ def _run_terminal(
         fallback_sentinel,
         omh_import_root,
         omh_tui_environment,
+        relaunch_mode,
         relaunch_requested,
         relaunch_updated_value,
     )
@@ -953,23 +980,26 @@ def _run_terminal(
                 from ..tui.own_runtime import scrub_environment
 
                 base, _ = scrub_environment(base)
+            tui_omh_home = _tui_omh_home(args, paths)
+            allow_relaunch = generation is not None and relaunch_mode(base, tui_omh_home) != RELAUNCH_MODE_NEVER
             environment = omh_tui_environment(
                 {**base, "HERMES_HOME": str(launch_home)},
                 python=sys.executable,
                 site=omh_import_root(),
-                omh_home=_tui_omh_home(args, paths),
+                omh_home=tui_omh_home,
                 fallback_sentinel=sentinel,
                 session_file=sentinel.with_name("session"),
                 pick_session=getattr(args, "tui_resume", None) == "",
-                relaunch_file=marker if generation is not None else None,
+                relaunch_file=marker if allow_relaunch else None,
                 bots_home=Path(paths.hermes_home) if hermes_home is not None else None,
                 onboard=getattr(args, "tui_onboard", None) or "",
                 onboard_language=_onboard_language(),
+                worktree=bool(getattr(args, "tui_worktree", None)),
             )
             child = subprocess.Popen([hermes, *_hermes_passthrough_argv(args, tui=True)], env=environment)
             returncode = int(child.wait())
             fell_back = fallback_requested(returncode, sentinel)
-            if generation is not None and relaunch is not None and relaunch_requested(returncode, marker):
+            if allow_relaunch and relaunch is not None and relaunch_requested(returncode, marker):
                 relaunch.append((generation, relaunch_updated_value(marker)))
             said = fallback_reason(sentinel) if fell_back else []
             if closed is not None and not fell_back:

@@ -12,9 +12,11 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from typing import Any, NamedTuple
 
-from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, observe_plugin_tool_call
+from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, host_session_id, observe_plugin_tool_call
 
 OMH_EVIDENCE_SCHEMA = {
     "name": "omh_gather_evidence",
@@ -75,7 +77,7 @@ _UNITTEST_FLAGS = frozenset({
 _UNITTEST_VALUE_FLAGS = frozenset({"-k"})
 _UNITTEST_DOTTED_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 # The runner's own summary line; the last one in the output is the runner's.
-_UNITTEST_RAN_RE = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
+_UNITTEST_RAN_RE = re.compile(r"^Ran ([0-9]{1,12}) tests?(?: in [^\n]*)?\s*$", re.MULTILINE)
 # Python 3.12+ unittest and pytest both exit 5 when no test ran.
 _NO_TESTS_RAN_EXIT_CODE = 5
 # `git diff` options that write a file, run a configured external program, or
@@ -139,6 +141,9 @@ _OMH_GRAMMARS = (
         paths=frozenset({"--repo-root", "--artifact", "--notes-file"}),
         refused=(("--write", "writes the bundle into the OMH home"),),
     )),
+    (("omh", "hermes", "kanban-dag-verdict"), _OptionGrammar(
+        values=frozenset({"--board", "--task", "--kanban-run", "--dag-run"}),
+    )),
 )
 _DEFAULT_ALLOWLIST = (
     "omh --help",
@@ -146,6 +151,7 @@ _DEFAULT_ALLOWLIST = (
     "omh probe",
     "omh harness validate",
     "omh docs workflows --check",
+    "omh hermes kanban-dag-verdict",
     "omh release checklist",
     "omh release product-readiness",
     "omh release evidence-bundle",
@@ -198,27 +204,33 @@ def omh_evidence_handler(args: dict, **kwargs) -> str:
     rejected = []
     for command in commands:
         command_text = str(command or "").strip()
-        if not command_text:
-            rejected.append({"command": command_text, "reason": "empty command"})
-            continue
-        if _SHELL_METACHAR_RE.search(command_text):
-            rejected.append({"command": command_text, "reason": "shell metacharacters are not allowed"})
-            continue
-        try:
-            tokens = shlex.split(command_text)
-        except ValueError as exc:
-            rejected.append({"command": command_text, "reason": f"parse failed: {exc}"})
-            continue
-        reason = _allowlist_rejection(tokens, allowlist, workdir)
+        tokens, reason = parse_probe(command_text, allowlist, workdir)
         if reason is not None:
             rejected.append({"command": command_text, "reason": reason})
             continue
-        parsed.append((command_text, _limit_compileall_symlinks(tokens)))
+        parsed.append((command_text, tokens))
 
     results = [_rejected_result(item["command"], item["reason"]) for item in rejected]
+    dispatch = _kanban_dag_guard.worker_binding()
+    session_id = host_session_id(kwargs)
     try:
         for command_text, tokens in parsed:
-            results.append(_run_command(command_text, tokens, workdir=workdir, timeout=timeout, truncate=truncate))
+            targets = []
+            if session_id:
+                omh_home, hermes_home = runtime_paths.resolve_homes()
+                targets = _kanban_dag_evidence.probe_targets(
+                    omh_home, hermes_home, session_id, dispatch, tokens, workdir, allowlist)
+            before = _kanban_dag_evidence.workspace_tree_digest(workdir) if targets else ""
+            res = _run_command(command_text, _limit_compileall_symlinks(tokens), workdir=workdir,
+                               timeout=timeout)
+            if targets and before:
+                _kanban_dag_evidence.record_from_evidence_probe(
+                    omh_home, targets, res, before, _kanban_dag_evidence.workspace_tree_digest(workdir))
+            # A display limit must never remove evidence before receipt classification.
+            output = str(res["output_tail"])
+            if res["evidence_type"] == "observed_local_command" and len(output) > truncate:
+                res.update(output_tail=output[-truncate:], truncated=True)
+            results.append(res)
     except runtime_paths.RuntimeBindingError:
         return _json(_with_observation({"error": "OMH evidence runtime home binding is unavailable"}, observation))
 
@@ -319,6 +331,19 @@ def _unquote(value: str) -> str:
     if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
         return value[1:-1]
     return value
+
+
+def parse_probe(command: str, allowlist: tuple[str, ...], workdir: Path) -> tuple[list[str], str | None]:
+    """The same admission check for declarations and explicit probes. Executes nothing."""
+    if not command:
+        return [], "empty command"
+    if _SHELL_METACHAR_RE.search(command):
+        return [], "shell metacharacters are not allowed"
+    try:
+        tokens = shlex.split(command)
+    except ValueError as exc:
+        return [], f"parse failed: {exc}"
+    return tokens, _allowlist_rejection(tokens, allowlist, workdir)
 
 
 def _allowlist_rejection(tokens: list[str], allowlist: tuple[str, ...], workdir: Path) -> str | None:
@@ -555,7 +580,55 @@ def _has_pair(tokens: list[str], first: str, second: str) -> bool:
     return any(tokens[index : index + 2] == [first, second] for index in range(len(tokens) - 1))
 
 
-def run_verification_command(tokens: list[str], *, workdir: Path, timeout: int) -> dict[str, object]:
+def _bounded_output(tokens: list[str], workdir: Path, env: dict[str, str], timeout: float,
+                    limit: int) -> dict[str, object]:
+    """Drain both pipes concurrently under one byte budget and one deadline."""
+    if limit < 0:
+        raise ValueError("negative output limit")
+    deadline = time.monotonic() + timeout
+    stdout, stderr = bytearray(), bytearray()
+    lock = threading.Lock()
+    failure = None
+    with subprocess.Popen(tokens, cwd=str(workdir), shell=False, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, env=env) as proc:
+        def drain(stream, buffer):
+            nonlocal failure
+            try:
+                while chunk := stream.read(min(65536, limit + 1)):
+                    with lock:
+                        if failure:
+                            return
+                        if len(stdout) + len(stderr) + len(chunk) > limit:
+                            failure = "output_limit"
+                            proc.kill()
+                            return
+                        buffer.extend(chunk)
+            except (OSError, ValueError):
+                with lock:
+                    failure = failure or "read_failed"
+                proc.kill()
+
+        readers = [threading.Thread(target=drain, args=(pipe, buffer), daemon=True)
+                   for pipe, buffer in ((proc.stdout, stdout), (proc.stderr, stderr))]
+        try:
+            for reader in readers:
+                reader.start()
+            proc.wait(timeout=max(0, deadline - time.monotonic()))
+            for reader in readers:
+                reader.join(max(0, deadline - time.monotonic()))
+                if reader.is_alive():
+                    raise subprocess.TimeoutExpired(tokens, timeout)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    if failure:
+        return {"outcome": failure, "exit_code": None, "output": ""}
+    return {"outcome": "exited", "exit_code": proc.returncode, "output": os.fsdecode(bytes(stdout)) + os.fsdecode(bytes(stderr))}
+
+
+def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float,
+                             max_output_bytes: int | None = None) -> dict[str, object]:
     """Run one already-approved argv and say what happened, without judging it.
 
     The runner only: no allowlist, no metacharacter check, no pass/fail
@@ -566,7 +639,9 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: int) 
     `tools/team_tool.py` -- and each needs to tell a command that ran and
     exited non-zero apart from one that never ran, which a bare
     `passed: False` cannot. So the outcome is ``exited`` (with
-    ``exit_code``), ``not_found`` or ``timeout``.
+    ``exit_code``), ``not_found`` or ``timeout``. The DAG workspace reader
+    sets a joint stdout and stderr byte cap. Overflow or a pipe error returns
+    ``output_limit`` or ``read_failed`` without exposing partial output.
 
     ``shell=False``, no stdin, the minimal child environment, and a private
     pycache are the same for both callers. A `-m compileall` run also gets
@@ -579,6 +654,8 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: int) 
             env = _minimal_child_environment(pycache_dir)
             if _has_pair(tokens, "-m", "compileall"):
                 env["PYTHONSAFEPATH"] = "1"
+            if max_output_bytes is not None:
+                return _bounded_output(tokens, workdir, env, timeout, max_output_bytes)
             proc = subprocess.run(
                 tokens,
                 cwd=str(workdir),
@@ -594,29 +671,79 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: int) 
         return {"outcome": "not_found", "exit_code": None, "output": ""}
     except subprocess.TimeoutExpired:
         return {"outcome": "timeout", "exit_code": None, "output": ""}
-    return {"outcome": "exited", "exit_code": proc.returncode, "output": (proc.stdout or "") + (proc.stderr or "")}
+    # unittest writes progress to stderr. Application stdout must not extend its marker line.
+    stdout, stderr = proc.stdout or "", proc.stderr or ""
+    if _has_pair(tokens, "-m", "unittest") and stdout and stderr:
+        stdout += "\n[unittest stderr]\n"
+    return {"outcome": "exited", "exit_code": proc.returncode, "output": stdout + stderr}
 
 
-def _run_command(command_text: str, tokens: list[str], *, workdir: Path, timeout: int, truncate: int) -> dict[str, object]:
+def _run_command(command_text: str, tokens: list[str], *, workdir: Path, timeout: int) -> dict[str, object]:
     run = run_verification_command(tokens, workdir=workdir, timeout=timeout)
     if run["outcome"] == "not_found":
         return _rejected_result(command_text, f"command not found: {tokens[0] if tokens else command_text}")
     if run["outcome"] == "timeout":
         return _rejected_result(command_text, f"timeout after {timeout}s")
     output = str(run["output"])
-    truncated = len(output) > truncate
     no_tests_ran = _no_tests_ran(tokens, run["exit_code"], output)
     result = {
         "command": command_text,
         "exit_code": run["exit_code"],
-        "output_tail": output[-truncate:] if truncated else output,
-        "truncated": truncated,
+        "output_tail": output,
+        "truncated": False,
         "passed": run["exit_code"] == 0 and not no_tests_ran,
         "evidence_type": "observed_local_command",
     }
     if no_tests_ran:
         result["reason"] = "no tests ran"
     return result
+
+
+def unittest_none_executed(output: str) -> bool:
+    """Compare the last unittest run count with skips in its own OK summary."""
+    runs = list(_UNITTEST_RAN_RE.finditer(output))
+    if not runs:
+        return False
+    last = runs[-1]
+    total = int(last[1])
+    summary = re.match(r"\s*OK \(([^)\n]*)\)", output[last.end():])
+    skipped = summary and re.search(r"\bskipped=([0-9]{1,12})\b", summary[1])
+    if total == 0:
+        return True
+    if not skipped or int(skipped[1]) < total:
+        return False
+
+    # A skipped setUpClass adds a skip without incrementing testsRun.
+    # Require positive progress from this run when the counts are ambiguous.
+    start = runs[-2].end() if len(runs) > 1 else 0
+    progress = output[start:last.start()].rstrip().removesuffix("-" * 70).rstrip()
+    markers = progress.rpartition("\n")[2]
+    if re.fullmatch(r"[.sx]+", markers):
+        return "." not in markers or markers.count("s") != int(skipped[1])
+
+    # Only the trailing verbose result block belongs to this summary.
+    passed = False
+    skips = 0
+    for line in reversed(progress.splitlines()):
+        result = re.fullmatch(r"\S+ \([^)]+\) \.\.\. (ok|skipped .*|expected failure)", line)
+        if not result:
+            break
+        if result[1] == "ok":
+            passed = True
+        elif result[1].startswith("skipped "):
+            skips += 1
+    return not passed or skips != int(skipped[1])
+
+
+def pytest_none_executed(output: str) -> bool:
+    """Use the last pytest result line so earlier logged counts cannot mask a skip."""
+    for line in reversed(output.splitlines()):
+        if re.search(r"\b[1-9]\d*\s+passed\b", line, re.IGNORECASE):
+            return False
+        if re.search(r"\b(?:no tests ran|0 passed|collected 0 items|\d+\s+(?:skipped|deselected|xfailed))\b",
+                     line, re.IGNORECASE):
+            return True
+    return False
 
 
 def _no_tests_ran(tokens: list[str], exit_code: object, output: str) -> bool:
@@ -629,10 +756,9 @@ def _no_tests_ran(tokens: list[str], exit_code: object, output: str) -> bool:
     if _has_pair(tokens, "-m", "unittest"):
         if exit_code == _NO_TESTS_RAN_EXIT_CODE:
             return True
-        counts = _UNITTEST_RAN_RE.findall(output)
-        return exit_code == 0 and bool(counts) and int(counts[-1]) == 0
+        return exit_code == 0 and unittest_none_executed(output)
     if _has_pair(tokens, "-m", "pytest") or (tokens[:1] == ["pytest"]):
-        return exit_code == _NO_TESTS_RAN_EXIT_CODE
+        return exit_code == _NO_TESTS_RAN_EXIT_CODE or (exit_code == 0 and pytest_none_executed(output))
     return False
 
 
@@ -665,3 +791,11 @@ def _rejected_result(command: str, reason: str) -> dict[str, object]:
 
 def _json(payload: dict[str, object]) -> str:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+
+# Bound at module scope, after this module's own definitions: `kanban_dag_evidence`
+# imports `run_verification_command` from here, so the cycle finds every name it
+# needs. Read at call time, so Hermes evicting the bundle from sys.modules (#1979)
+# leaves the handler working.
+from .. import kanban_dag_evidence as _kanban_dag_evidence  # noqa: E402
+from .. import kanban_dag_guard as _kanban_dag_guard  # noqa: E402

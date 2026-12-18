@@ -3,6 +3,7 @@
 // Settings switch, stand still under reduced motion, and act out a node failing, being retried and finishing as the
 // mock's plan steps through those states.
 import { expect, test, type Page } from "@playwright/test";
+import { dockPanel } from "./panel-dock";
 import { blobPlan, BLOB_BOT, BLOB_RUN, type PlanNode } from "./blob-plan";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -36,6 +37,7 @@ async function openPlans(page: Page) {
   await page.getByTestId(`bot-${BLOB_BOT}`).click();
   await page.keyboard.press(`${await mod(page)}+Period`);
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+  await dockPanel(page);
   await page.getByTestId("panel-tab-runs").click();
   await expect(page.locator(`[data-testid="run-graph-box"][data-run="${BLOB_RUN}"]`)).toBeVisible();
 }
@@ -133,6 +135,7 @@ test("Settings › General › Blobs in Plans turns it off, remembered with the 
   await page.goto("/");
   await page.getByTestId(`bot-${BLOB_BOT}`).click();
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.keyboard.press(`${await mod(page)}+Period`);
+  await dockPanel(page);
   await page.getByTestId("panel-tab-runs").click();
   await expect(page.locator(`[data-testid="run-graph-box"][data-run="${BLOB_RUN}"]`)).toBeVisible();
   await expect(scene(page)).toHaveCount(0);
@@ -331,20 +334,21 @@ test("lights: one per done node, resting at once on a plan opened half done; one
   ]);
   await reread(page);
   await expect(scene(page)).toHaveAttribute("data-lights", "3", { timeout: 6000 });
-  // every light rests in the upper room, inside the scene
-  const at = await page.evaluate(() => {
-    const box = document.querySelector('[data-testid="panel-blobs"]')!.getBoundingClientRect();
-    return [...document.querySelectorAll(".bl-light")].map((e) => {
-      const r = e.getBoundingClientRect();
-      return { top: r.top - box.top, bottom: r.bottom - box.top, left: r.left - box.left, right: r.right - box.left, h: box.height, w: box.width };
-    });
-  });
-  for (const l of at) {
-    expect(l.top).toBeGreaterThanOrEqual(-1);
-    expect(l.bottom).toBeLessThanOrEqual(l.h * 0.75);
-    expect(l.left).toBeGreaterThanOrEqual(-1);
-    expect(l.right).toBeLessThanOrEqual(l.w + 1);
-  }
+  // every light rests in the upper room, inside the scene (wait for the newly finished node's LIGHT_RISE to complete)
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const box = document.querySelector('[data-testid="panel-blobs"]')!.getBoundingClientRect();
+          const lights = [...document.querySelectorAll(".bl-light")].map((e) => {
+            const r = e.getBoundingClientRect();
+            return { top: r.top - box.top, bottom: r.bottom - box.top, left: r.left - box.left, right: r.right - box.left, h: box.height, w: box.width };
+          });
+          return lights.length === 3 && lights.every((l) => l.top >= -1 && l.bottom <= l.h * 0.75 && l.left >= -1 && l.right <= l.w + 1);
+        }),
+      { timeout: 6000 },
+    )
+    .toBe(true);
   // a node that runs again loses its light
   await setPlan([
     ["write", "done"],

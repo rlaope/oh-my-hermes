@@ -181,6 +181,14 @@ test("New adds through cron.manage; Hermes' refusal shows as its own words", asy
   await openAutomations(page);
   await page.getByTestId("auto-new").click();
   const form = page.getByTestId("auto-form");
+  const scheduleHint = form.getByTestId("form-schedule-hint");
+  await expect(scheduleHint).toHaveCount(1);
+  await expect(scheduleHint).toBeVisible();
+  const hintText = (await scheduleHint.innerText()).trim();
+  expect(hintText).toBe('Hermes reads the schedule. A cron line, "every 2h" or "30m" all work.');
+  const scheduleInput = form.getByTestId("form-schedule");
+  await expect(scheduleInput).toHaveAccessibleName("When");
+  await expect(scheduleInput).toHaveAccessibleDescription(hintText);
   await form.getByTestId("form-name").fill("Standup notes");
   await form.getByTestId("form-schedule").fill("whenever");
   await form.getByTestId("form-prompt").fill("Collect yesterday's merged PRs into standup notes.");

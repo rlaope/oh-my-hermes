@@ -5,7 +5,7 @@
 // words on screen say "plan". Nothing here retries, settles or cancels.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Bot } from "../lib/protocol";
-import { cliName, lengthOf, sortRuns, span, type AgentRunSummary, type NodePr, type RunDetail, type RunOrigin } from "../lib/runs";
+import { cliName, lengthOf, originKind, sortRuns, span, type AgentRunSummary, type NodePr, type RunDetail, type RunOrigin } from "../lib/runs";
 import { getStore, useStore } from "../state/store";
 import { ExpandIcon, ModelIcon, Spinner } from "../ui";
 import { isMac } from "../app/shortcuts";
@@ -75,12 +75,16 @@ export function scopeRuns<T extends { origin?: RunOrigin }>(runs: T[], scope: Ru
   });
 }
 
-/** The origin chip's words: "Main chat", the thread's title, "Automation", or the other channel's name. */
+/** The origin chip's words: "Main chat", the thread's title, "Room", "Automation", "Subagent", or the other
+ *  channel's name. */
 export function originLabel(o: RunOrigin): string {
   if (o.kind === "main") return t("origin.main");
   if (o.kind === "thread") return o.title || t("origin.thread");
-  if (o.kind === "auto") return t("origin.auto");
-  return platformName(o.source ?? "");
+  const kind = originKind(o);
+  if (kind === "room") return t("origin.room");
+  if (kind === "cron") return t("origin.auto");
+  if (kind === "subagent") return t("origin.subagent");
+  return platformName(o.source ?? "") || t("origin.other");  // a kind this app does not know: never an empty chip
 }
 
 /** The bot's own runs come from the shared reader (live.ts), which re-reads them while one is live; the CLI

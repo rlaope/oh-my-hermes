@@ -117,6 +117,10 @@ export function useQuery(options) {
     globalThis.__omh.statsQuery = options
     return globalThis.__omh.stats
   }
+  if (options.queryKey[1] === 'hud-all') {
+    globalThis.__omh.allQuery = options
+    return globalThis.__omh.all
+  }
   globalThis.__omh.lastQuery = options
   return globalThis.__omh.query
 }
@@ -149,7 +153,7 @@ const [pluginPath, scenariosPath, formatterCasesPath] = process.argv.slice(2)
 globalThis.__omh = {
   gateway: 'open', stored: null, model: '', usage: null, focused: '', breakdown: undefined, requests: [],
   query: { data: undefined, error: null }, lastQuery: null, context: { data: undefined, error: null }, contextQuery: null,
-  stats: { data: undefined, error: null }, statsQuery: null,
+  stats: { data: undefined, error: null }, statsQuery: null, all: { data: undefined, error: null }, allQuery: null,
   revealed: [], notified: [], tips: [], dots: [], badges: []
 }
 const styleEvents = []
@@ -234,7 +238,7 @@ const replay = scenario => {
     Date.now = realNow
   }
 }
-const koreanScenarios = ['catches_and_lanes', 'settled_lanes', 'maestro_and_board', 'maestro_unnamed', 'gateway_closed', 'open_with_payload', 'failed_lane', 'dag_cards', 'fanout_cards', 'usage_board']
+const koreanScenarios = ['catches_and_lanes', 'settled_lanes', 'all_in_dag_settled', 'maestro_and_board', 'maestro_unnamed', 'gateway_closed', 'open_with_payload', 'failed_lane', 'dag_cards', 'fanout_cards', 'usage_board']
 const renders = {}
 for (const [name, scenario] of Object.entries(scenarios)) {
   globalThis.__omh.gateway = scenario.gateway
@@ -250,6 +254,13 @@ for (const [name, scenario] of Object.entries(scenarios)) {
   }
   globalThis.__omh.context = { data: scenario.breakdown, error: null }
   globalThis.__omh.stats = { data: scenario.stats, error: null }
+  // Every chat's read, for a scenario that picks it; the pane's local storage, for one that names what it kept.
+  globalThis.__omh.all = { data: scenario.allData, error: scenario.allError ? new Error(scenario.allError) : null }
+  globalThis.__omh.allQuery = null
+  if (scenario.storage) {
+    const kept = { ...scenario.storage }
+    globalThis.localStorage = { getItem: key => (key in kept ? kept[key] : null), setItem: (key, value) => { kept[key] = String(value) } }
+  } else delete globalThis.localStorage
   globalThis.__omh.lastQuery = null
   globalThis.__omh.contextQuery = null
   globalThis.__omh.statsQuery = null
@@ -284,6 +295,9 @@ for (const [name, scenario] of Object.entries(scenarios)) {
   const asked = globalThis.__omh.contextQuery
   if (asked) await asked.queryFn()
   const counted = globalThis.__omh.statsQuery
+  const everyChat = globalThis.__omh.allQuery
+  const restBeforeAll = restCalls.length
+  if (everyChat && everyChat.enabled) await everyChat.queryFn()
   const sentinel = { previous: true }
   renders[name] = {
     byId,
@@ -302,6 +316,7 @@ for (const [name, scenario] of Object.entries(scenarios)) {
         }
       : null,
     stats: counted ? { enabled: counted.enabled, queryKey: counted.queryKey } : null,
+    allChats: everyChat ? { enabled: everyChat.enabled, queryKey: everyChat.queryKey, asked: restCalls.slice(restBeforeAll) } : null,
     restCalls: [...restCalls],
     revealed: clicked,
     tips: [...globalThis.__omh.tips],
@@ -776,6 +791,26 @@ for _name, _data in {
     },
     "catches_and_lanes": {**MAESTRO_PAYLOAD, "catches": CATCHES, "delegation_graph": NATIVE_GRAPH},
     "settled_lanes": {**ESTABLISHED_PAYLOAD, "delegation_graph": SETTLED_GRAPH},
+    "all_in_dag_single": {**ESTABLISHED_PAYLOAD, "delegation_graph": NATIVE_GRAPH, "subagents": {"rows": [RUNNING_ROW]}},
+    "all_in_dag_settled": {
+        **ESTABLISHED_PAYLOAD, "active": False, "delegation_graph": SETTLED_GRAPH, "subagents": {"rows": []},
+    },
+    "unstarted_native_dag": {
+        **ESTABLISHED_PAYLOAD, "active": False, "subagents": {"rows": []},
+        "delegation_graph": {
+            "status": "active", "source": "native", "name": "planned run", "scope": "session", "dag_run": "run-wait",
+            "nodes": [
+                {"id": "root", "kind": "root", "title": "main", "state": "running"},
+                {"id": "d:run-wait:a", "kind": "lane", "title": "Plan A", "state": "waiting"},
+                {"id": "d:run-wait:b", "kind": "lane", "title": "Plan B", "state": "prepared"},
+            ],
+            "edges": [{"from": "root", "to": "d:run-wait:a", "kind": "dispatch"}],
+        },
+    },
+    "cut_settled_no_rows": {
+        **ESTABLISHED_PAYLOAD, "active": False, "subagents": {"rows": []},
+        "delegation_graph": {**SETTLED_GRAPH, "hidden_nodes": 4, "hidden_by_state": {"done": 4}},
+    },
     "inactive_lanes": {**ESTABLISHED_PAYLOAD, "delegation_graph": {**NATIVE_GRAPH, "status": "inactive"}},
     "two_edges": {**MAESTRO_PAYLOAD, "graph": {**MAESTRO_PAYLOAD["graph"], "edges": [["a", "b"], ["b", "c"]], "edge_count": 2}},
 }.items():
@@ -989,6 +1024,7 @@ for _name, _data in {
     "dag_outside_cards": {**ESTABLISHED_PAYLOAD, "delegation_graph": OUTSIDE_DAG_GRAPH},
     "dag_cut_cards": {**ESTABLISHED_PAYLOAD, "delegation_graph": CUT_DAG_GRAPH},
     "dag_counts_only": {**ESTABLISHED_PAYLOAD, "delegation_graph": COUNTS_ONLY_GRAPH},
+    "counts_only_no_rows": {**ESTABLISHED_PAYLOAD, "active": False, "delegation_graph": COUNTS_ONLY_GRAPH, "subagents": {"rows": []}},
 }.items():
     SCENARIOS[_name] = {**SCENARIOS["open_with_payload"], "data": _data}
 SCENARIOS["busy"] = {**SCENARIOS["open_with_payload"], "busy": True}
@@ -1059,6 +1095,71 @@ SCENARIOS["runtime_only"] = {
     "data": {"active": True, "runtime": {"recent": True, "workflow": "fanout"}, "subagents": {"rows": []}, "todo": {"status": "absent"}},
 }
 SCENARIOS["global_idle"] = {**SCENARIOS["no_todo_declared"], "stored": None}
+
+# A dag run as the reader really draws it (a ledger graph is `native`), beside a running child no node of it binds:
+# the child is drawn under Outside DAG, and its own native row is all this chat's read lists.
+OUTSIDE_RUNNING_ROW = {**RUNNING_ROW, "task_id": "a3f9c1e2", "action": "Fix the typo"}
+SCENARIOS["dag_outside_running_native"] = {
+    **SCENARIOS["open_with_payload"],
+    "data": {
+        **ESTABLISHED_PAYLOAD,
+        "subagents": {**ESTABLISHED_PAYLOAD["subagents"], "active": 1, "running": 1, "completed": 0,
+                      "rows": [OUTSIDE_RUNNING_ROW]},
+        "delegation_graph": {
+            **OUTSIDE_DAG_GRAPH,
+            "source": "native",
+            "nodes": [
+                {**node, "state": "running", "status": "running"} if node.get("outside_dag") else node
+                for node in OUTSIDE_DAG_GRAPH["nodes"]
+            ],
+        },
+    },
+}
+# AGENTS switched to every chat (kept in the pane's local storage): this chat's own row, another chat's titled row,
+# and one an older backend could not name.
+EVERY_CHAT_PAYLOAD = {
+    **ESTABLISHED_PAYLOAD,
+    "subagents": {
+        **ESTABLISHED_PAYLOAD["subagents"], "scope": "global", "active": 3, "running": 2, "completed": 1,
+        "rows": [
+            {**RUNNING_ROW, "scope": "global", "parent_session": "20260924_101010_abc123", "parent_title": "Pane work"},
+            {**RUNNING_ROW, "scope": "global", "task_id": "f0e1d2c3", "action": "Summarise the release",
+             "parent_session": "20260924_090000_other", "parent_title": "Release notes"},
+            {**DONE_ROW, "scope": "global", "task_id": "0a0b0c0d", "action": "Old backend row"},
+        ],
+    },
+    "delegation_graph": OUTSIDE_DAG_GRAPH,
+}
+SCENARIOS["agents_every_chat"] = {
+    **SCENARIOS["open_with_payload"],
+    "storage": {"omh-pane-agents-scope": json.dumps({"all": True})},
+    "allData": EVERY_CHAT_PAYLOAD,
+}
+SCENARIOS["agents_every_chat_pending"] = {**SCENARIOS["agents_every_chat"], "allData": None}
+SCENARIOS["agents_every_chat_failed"] = {**SCENARIOS["agents_every_chat"], "allData": None, "allError": "HTTP 500"}
+SCENARIOS["agents_every_chat_failed_with_routes"] = {
+    **SCENARIOS["agents_every_chat_failed"],
+    "data": {
+        **ESTABLISHED_PAYLOAD,
+        "maestro": {"active": 1, "running": 1, "rows": [
+            {"task_id": "run-42", "role": "maestro", "action": "Refactor the router", "state": "running",
+             "model": "gpt-5.6", "executor": "codex", "elapsed_seconds": 30},
+        ]},
+    },
+}
+SCENARIOS["agents_every_chat_no_focus"] = {
+    **SCENARIOS["agents_every_chat"],
+    "stored": None,
+    "data": EVERY_CHAT_PAYLOAD,
+}
+SCENARIOS["dag_outside_capped_native"] = {
+    **SCENARIOS["dag_outside_running_native"],
+    "data": {
+        **SCENARIOS["dag_outside_running_native"]["data"],
+        "subagents": {**ESTABLISHED_PAYLOAD["subagents"], "active": 1, "running": 1, "completed": 0, "rows": [],
+                      "hidden_rows": 1, "hidden_in_graph": 1},
+    },
+}
 
 # A session's dag runs as the backend lists them, newest first.
 DAG_RUNS = [
@@ -1933,7 +2034,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(sections["CATCHES"], ["Nothing caught in this session"])
         self.assertEqual(sections["DAG"], ["No DAG in this session", "A delegated workflow draws its graph here."])
         self.assertEqual(sections["AGENTS"], [
-            "2 subagents · ● 1", "2",
+            "2 subagents · ● 1", "2", "This session", "All sessions",
             "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "12.3k tok",
             "✓", "Write tests for parse_duration", "e5f6a7b8", "category:architect(claude-fable-5-1:xhigh)", "2h 01m",
         ])
@@ -1985,7 +2086,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         ])
         self.assertEqual(sections["PLAN"], ["Ship the pane", "✓ 1/2 (1 skipped)", "✓", "Build it", "–", "Benchmark it", "↳ no bench harness"])
         self.assertEqual(sections["AGENTS"], [
-            "2", "⠋", "Refactor the router", "run-42", "(codex/maestro gpt-5.6)", "30s",
+            "2", "This session", "All sessions", "⠋", "Refactor the router", "run-42", "(codex/maestro gpt-5.6)", "30s",
             "▲", "Triage the flaky suite", "kb-7", "kanban/unassigned(gpt-5.6:medium)", "review", "1m 1s", "+2 more",
         ])
         # A pane naming its chat never draws the home's runtime graph: it may be another session's.
@@ -2049,10 +2150,10 @@ class DesktopPluginNodeTests(unittest.TestCase):
     def test_an_undeclared_todo_is_said_rather_than_invented(self) -> None:
         sections = self._sections("no_todo_declared")
         self.assertEqual(sections["head"], ["OMH", "idle", "this session"])
-        self.assertEqual(sections["PLAN"], ["No plan yet", "A workflow adds one when it starts."])
+        self.assertEqual(sections["PLAN"], ["No plan yet", "Starts when an OMH workflow runs or a todo checklist is created."])
         self.assertEqual(sections["CATCHES"], ["Nothing caught in this session"])
         self.assertEqual(sections["DAG"], ["No DAG in this session", "A delegated workflow draws its graph here."])
-        self.assertEqual(sections["AGENTS"], ["No subagents or routes in this session"])
+        self.assertEqual(sections["AGENTS"], ["This session", "All sessions", "No subagents or routes in this session"])
 
     def test_a_reader_error_record_is_shown_as_a_quiet_notice(self) -> None:
         render = self._drive()["renders"]["reader_error"]
@@ -2205,6 +2306,55 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(drawn["tally"]["hidden"], 0)
         self.assertEqual(plain["tally"]["hidden"], 2)
         self.assertEqual(self._drive()["formatters"]["agentTally"][0]["hidden"], 0)
+
+    def test_agents_section_points_to_dag_when_every_subagent_is_in_the_graph(self) -> None:
+        # When every native subagent is already drawn in DAG above, Agents must say so
+        # instead of contradicting DAG with "No subagents or routes in this session/chat".
+        single = self._sections("all_in_dag_single")
+        self.assertEqual(single["AGENTS"], [
+            "This session", "All sessions",
+            "1 subagent shown in DAG above",
+            "Subagents outside the DAG and OMH routes appear here.",
+        ])
+        settled = self._sections("all_in_dag_settled")
+        self.assertEqual(settled["AGENTS"], [
+            "This session", "All sessions",
+            "2 subagents shown in DAG above",
+            "Subagents outside the DAG and OMH routes appear here.",
+        ])
+        failed = self._sections("failed_without_running")
+        self.assertEqual(failed["AGENTS"], [
+            "This session", "All sessions",
+            "2 subagents shown in DAG above",
+            "Subagents outside the DAG and OMH routes appear here.",
+        ])
+        ko_settled = self._sections("all_in_dag_settled", korean=True)
+        self.assertEqual(ko_settled["에이전트"], [
+            "이 세션", "모든 세션",
+            "하위 에이전트 2개가 위 DAG에 표시됨",
+            "DAG 밖의 하위 에이전트와 OMH 경로가 여기에 표시됩니다.",
+        ])
+        # Unstarted dag-ulw/team waiting/prepared nodes (no session_tail) are not subagents yet.
+        self.assertEqual(
+            self._sections("unstarted_native_dag")["AGENTS"],
+            ["This session", "All sessions", "No subagents or routes in this session"],
+        )
+        # Counts-only and layered-cut native DAG graphs include executed hidden lanes in inGraph.
+        self.assertEqual(self._sections("counts_only_no_rows")["AGENTS"], [
+            "This session", "All sessions",
+            "500 subagents shown in DAG above",
+            "Subagents outside the DAG and OMH routes appear here.",
+        ])
+        self.assertEqual(self._sections("cut_settled_no_rows")["AGENTS"], [
+            "This session", "All sessions",
+            "6 subagents shown in DAG above",
+            "Subagents outside the DAG and OMH routes appear here.",
+        ])
+        self.assertEqual(self._sections("inactive_lanes")["AGENTS"], [
+            "2 subagents · ● 1", "2", "This session", "All sessions",
+            "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "12.3k tok",
+            "✓", "Write tests for parse_duration", "e5f6a7b8", "category:architect(claude-fable-5-1:xhigh)", "2h 01m",
+        ])
 
     def test_skipped_steps_have_their_own_glyph_state_and_worked_progress(self) -> None:
         report = self._drive()
@@ -2579,6 +2729,55 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual((model["seconds"], model["timed"]), (87, 3))
         self.assertEqual(model["models"], [["glm-5.3-flash", 1, 940], ["claude-haiku-5-5", 2, 0]])
 
+    def test_agents_lists_a_running_child_the_drawn_run_does_not_bind(self) -> None:
+        """Seen live: DAG drew `Outside DAG 1 ●` while AGENTS said it had no subagents. The child is AGENTS' row."""
+        sections = self._sections("dag_outside_running_native")
+        self.assertIn("Outside DAG", sections["DAG"])
+        self.assertNotIn("No subagents or routes in this session", sections["AGENTS"])
+        self.assertIn("Fix the typo", sections["AGENTS"])
+        self.assertEqual(sections["AGENTS"][0], "1 subagent · ● 1")
+        # Counted once each: the child by its row, the run's running lane by the graph (1 + 1).
+        self.assertEqual(self._drive()["renders"]["dag_outside_running_native"]["tally"]["running"], 2)
+
+    def test_agents_can_list_every_chat_each_row_naming_its_chat(self) -> None:
+        """The choice is read from the pane's local storage; every chat is one unscoped read, polled only then."""
+        render = self._drive()["renders"]["agents_every_chat"]
+        self.assertEqual(render["allChats"]["enabled"], True)
+        self.assertEqual(render["allChats"]["queryKey"], ["omh", "hud-all"])
+        self.assertEqual(render["allChats"]["asked"], ["/hud"])
+        # The pane's own read stays this chat's.
+        self.assertEqual(render["queryKey"][2], "20260924_101010_abc123")
+        agents = self._sections("agents_every_chat")["AGENTS"]
+        self.assertEqual(agents[:4], ["3 subagents · ● 2", "3", "This session", "All sessions"])
+        self.assertEqual(self._classed(render, "omh-agent-chat"), ["in this session", "in Release notes", "in another session"])
+        self.assertIn("Summarise the release", agents)
+        pressed = [cell for cell in render["structure"] if cell["className"] == "omh-pane-seg-b"]
+        self.assertEqual([cell["text"] for cell in pressed][-2:], ["This session", "All sessions"])
+
+    def test_agents_for_this_chat_reads_no_other_chat(self) -> None:
+        """Mutation: poll every chat while AGENTS shows this one, or label this chat's rows with a chat."""
+        render = self._drive()["renders"]["open_with_payload"]
+        self.assertEqual(render["allChats"]["enabled"], False)
+        self.assertEqual(render["allChats"]["asked"], [])
+        self.assertEqual(self._classed(render, "omh-agent-chat"), [])
+
+    def test_every_chat_says_pending_or_unavailable_rather_than_none(self) -> None:
+        self.assertEqual(self._sections("agents_every_chat_pending")["AGENTS"], ["This session", "All sessions", "Reading every session…"])
+        self.assertEqual(
+            self._sections("agents_every_chat_failed")["AGENTS"],
+            ["This session", "All sessions", "Not available: the OMH backend did not answer for every session"],
+        )
+        failed_with_routes = self._sections("agents_every_chat_failed_with_routes")["AGENTS"]
+        self.assertIn("Not available: the OMH backend did not answer for every session", failed_with_routes)
+        self.assertIn("Refactor the router", failed_with_routes)
+
+    def test_every_chat_without_focused_session_keeps_parent_chat_labels(self) -> None:
+        render = self._drive()["renders"]["agents_every_chat_no_focus"]
+        self.assertEqual(self._classed(render, "omh-agent-chat"), ["in Pane work", "in Release notes", "in another session"])
+
+    def test_capped_outside_dag_lane_stays_counted_in_header_tally(self) -> None:
+        self.assertEqual(self._drive()["renders"]["dag_outside_capped_native"]["tally"]["running"], 2)
+
     def test_a_large_run_is_cards_folded_past_its_frontier(self) -> None:
         """Mutation: fall back to text past a lane count, or draw every far-off layer open by default."""
         render = self._drive()["renders"]["dag_beyond_cards"]
@@ -2594,7 +2793,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(self._classed(render, "omh-pane-fig-v"), [])
         self.assertIn("Step 0 (blocks 16)", self._classed(render, "omh-pane-dv-chip-t"))
         # The fold modes are buttons in the graph's heading, not entries in the View menu.
-        self.assertEqual(self._classed(render, "omh-pane-seg-b"), ["Auto", "Focus", "Unfold all", "Fold all"])
+        self.assertEqual(self._classed(render, "omh-pane-seg-b"), ["Auto", "Focus", "Unfold all", "Fold all", "This session", "All sessions"])
 
     def test_the_view_menu_is_drawn_opaque(self) -> None:
         """Mutation: draw the menu in the card token, which is nearly clear and lets the pane show through."""
@@ -3406,6 +3605,15 @@ globalThis.__omh.query = { data: { error: 'unknown run', schema_version: 'omh_de
 report.main.backendError = (await mainOf()).report
 globalThis.__omh.query = { data: cases.detail, error: null, dataUpdatedAt: 1000 }
 report.main.noNode = (await mainOf()).report
+// The aggregate waiting count also carries ready and held steps. Only
+// a complete response can split that count into their precise states.
+const mixed = { ...cases.detail, nodes: cases.detail.nodes.map(n =>
+  n.id === 'b' ? { ...n, state: 'ready' } : n.id === 'v' ? { ...n, state: 'held' } : n) }
+globalThis.__omh.query.data = mixed
+report.main.pendingLabels = (await mainOf()).report.meta
+globalThis.__omh.query.data = { ...mixed, truncated: true }
+report.main.partialLabels = (await mainOf()).report.meta
+globalThis.__omh.query.data = cases.detail
 for (const id of cases.nodeIds) {
   mod.setPagePick({ ...cases.pick, node: id })
   const drawn = await mainOf()
@@ -3416,12 +3624,12 @@ for (const id of cases.nodeIds) {
     classed(drawn.tree, 'omh-pane-page-link').filter(node => typeof node.props.onClick === 'function').forEach(press)
     report.opened = [...external]
     globalThis.__omh.sessions = []
-    classed(drawn.tree, 'omh-pane-page-act').forEach(press)
+    classed(classed(drawn.tree, 'omh-pane-page-node')[0], 'omh-pane-page-act').forEach(press)
     await flush()
     report.childOpened = { sessions: [...globalThis.__omh.sessions], notified: [...globalThis.__omh.notified] }
     // An open the host refuses is said, not dropped.
     globalThis.__omh.refuseOpen = true
-    classed(drawn.tree, 'omh-pane-page-act').forEach(press)
+    classed(classed(drawn.tree, 'omh-pane-page-node')[0], 'omh-pane-page-act').forEach(press)
     await flush()
     globalThis.__omh.refuseOpen = false
     report.childRefused = [...globalThis.__omh.notified]
@@ -3436,6 +3644,20 @@ for (const id of cases.nodeIds) {
     }
     report.afterEnter = !!(await key('Enter'))
     report.afterEscape = await key('Escape')
+    // Header shortcuts keep focus on the shortcut. Dependency jumps keep
+    // focus in the inspector when the previous step's controls unmount.
+    mod.setPagePick({ ...cases.pick, node: id })
+    const jumpTree = (await mainOf()).tree
+    const sheet = { scrollTop: 350, focus() { report.focusKept = true } }
+    classed(classed(jumpTree, 'omh-pane-relations')[0], 'omh-pane-dv-links')[0].props.onClickCapture({
+      target: { closest: selector => selector === 'button' },
+      currentTarget: { closest: selector => selector === '.omh-pane-page-node' && sheet }
+    })
+    report.scrollAfterJump = sheet.scrollTop
+    classed(jumpTree, 'omh-pane-page-main')[0].props.onKeyDown({
+      key: 'Escape', stopPropagation() {}, target: { closest: selector => selector.includes('.omh-pane-change') }
+    })
+    report.afterHeaderEscape = nodeOf((await mainOf()).tree)
   }
 }
 // A picked run that is not moving is read at the floor.
@@ -3660,6 +3882,7 @@ PAGE_DETAIL = {
             "c", "accepted", label="Write C", category="quick", model="openai/gpt-x", provider="openrouter",
             child_session="20261202_100500_child001", route="quick", route_why="head",
             attempts=[{"n": 1, "state": "accepted", "started": 1_000.0, "ended": 1_500.0,
+                       "workspace": "Workspace changed (writer unknown): outside.txt",
                        "summary": "opened https://github.com/acme/app/pull/42"}],
             handoff={"text": "Done.\n  the PR and docs\n", "truncated": False, "present": True},
             links=[
@@ -3793,12 +4016,12 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual([row["run"] for row in listed["rows"] if row["current"]], ["feat"])
         self.assertEqual(model["when"], ["12m", "3h ago", "2d ago"])
 
-    def test_an_ask_lands_on_its_run_and_an_unlisted_one_on_the_first(self) -> None:
+    def test_an_ask_lands_only_on_its_own_run(self) -> None:
         picks = self._drive()["model"]["picks"]
         self.assertEqual(
             picks,
             {"default": "feat", "by_key": "stopped-one", "by_session_and_run": "old-done", "by_session": "paused-one",
-             "unlisted": "feat"},
+             "unlisted": None},
         )
         self.assertIsNone(self._drive()["model"]["none"])
 
@@ -3839,6 +4062,8 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual((main["name"], main["state"], main["goal"]), (["Run feat"], ["● running"], ["Ship the feature"]))
         self.assertEqual(main["meta"][:4], ["done 1/4", "1 parked", "2 waiting", "this session"])
         self.assertEqual(main["meta"][4:], ["Started 1/1 00:16:40"])
+        self.assertEqual(self._drive()["main"]["pendingLabels"][:4], ["done 1/4", "1 parked", "1 ready", "1 held"])
+        self.assertEqual(self._drive()["main"]["partialLabels"][:3], ["done 1/4", "1 parked", "2 waiting"])
         self.assertEqual(main["verdict"], ["Verdict", "unverified", "criteria unmet: docs", "verification open: v"])
         self.assertEqual(
             main["criteria"],
@@ -3852,8 +4077,9 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual(main["foldBar"], 1, "the fold modes are the pane's")
         # `/run` carries no usage, and the page has its own head and detail: the view draws none of its own.
         self.assertEqual((main["runHead"], main["stats"], main["paneDetail"]), (0, 0, 0))
-        self.assertEqual(main["work"], ["false"])
-        self.assertEqual(main["notes"], ["1 superseded node not drawn", "Pick a node to read its attempts, handoff and links."])
+        self.assertEqual(main["work"], ["true"])
+        self.assertEqual([card["lane"] for card in main["cards"] if card["picked"]], ["a"])
+        self.assertEqual(main["notes"], ["1 superseded node not drawn", "Cut: the handoff is longer than the part shown."])
 
     def test_a_reason_does_not_repeat_the_verdict_s_own_word(self) -> None:
         # Beside "verify failed", the reason read "verify failed: contract" (seen in the app); it says "contract".
@@ -3874,10 +4100,17 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertIn("position:sticky;bottom:0", node)
         self.assertIn("overflow-y:auto", node)
         self.assertIn("background:var(--background)", node)
-        wide = css[css.index("@container (min-width:880px){.omh-pane-page-work[data-node=true]") :]
+        wide = css[css.index("@container (min-width:660px){.omh-pane-page-work[data-node=true]") :]
         self.assertIn("top:0;bottom:auto", wide[: wide.index("\n")])
         self.assertIn(".omh-pane-controls .omh-pane-pick~.omh-pane-pick{flex:none}", css)
         self.assertIn(".omh-pane-dag-open{flex:none;", css)
+        # Wrapped dependency names need more than the single-line chip's fixed height.
+        link = re.search(r"\n\.omh-pane-relations \.omh-pane-dv-link\{([^}]*)\}", css).group(1)
+        self.assertIn("height:auto;", link)
+        self.assertIn("max-width:100%;", link)
+        self.assertIn("text-align:left;", link)
+        self.assertIn(".omh-pane-relations .omh-pane-dv-chip-t{white-space:normal;overflow-wrap:anywhere}", css)
+        self.assertIn(".omh-pane-relations .omh-pane-dv-link{min-height:32px}", css)
 
     def test_a_run_that_cannot_be_read_says_so_under_its_head(self) -> None:
         main = self._drive()["main"]
@@ -3897,7 +4130,9 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         # the model's own name, as the pane's rows write it; the provider has its own cell
         self.assertEqual(node["facts"], [["Role", "build"], ["Model", "gpt-x"], ["Provider", "openrouter"], ["Route", "quick · head"]])
         self.assertEqual(node["captions"], [["Attempts", "1"], ["Handoff"], ["Pull requests", "5"]])
-        self.assertEqual(node["attempts"], [["#1", "accepted", "1/1 00:16:40–1/1 00:25:00", "opened https://github.com/acme/app/pull/42"]])
+        self.assertEqual(node["attempts"], [["#1", "accepted", "1/1 00:16:40–1/1 00:25:00",
+                                            "Workspace changed (writer unknown): outside.txt",
+                                            "opened https://github.com/acme/app/pull/42"]])
         # the handoff is preformatted text, its lines and indentation as written
         self.assertEqual(node["handoff"], [{"type": "pre", "text": "Done.\n  the PR and docs\n"}])
         self.assertEqual(node["notes"], [])
@@ -3915,6 +4150,9 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         # Mutation: leave Esc to the graph alone: the sheet's close tip names a key that does nothing inside it.
         self.assertTrue(report["afterEnter"], "a key that is not Esc leaves the sheet open")
         self.assertIsNone(report["afterEscape"], "Esc inside the sheet closes it")
+        self.assertIsNone(report["afterHeaderEscape"])
+        self.assertTrue(report["focusKept"])
+        self.assertEqual(report["scrollAfterJump"], 0)
 
     def test_only_an_https_address_is_a_link_and_it_opens_through_the_host_s_door(self) -> None:
         """Mutation: make every recorded address a link, or open one with `window.open`: text a child wrote would
@@ -3943,15 +4181,15 @@ class DesktopDagPageNodeTests(unittest.TestCase):
     def test_a_parked_node_shows_its_handle_its_wake_and_every_attempt(self) -> None:
         node = self._drive()["nodes"]["a"]
         self.assertEqual(node["badge"], ["○ waiting · parked"])
-        self.assertEqual(node["captions"], [["Attempts", "2"], ["Parked"], ["Handoff"]])
+        self.assertEqual(node["captions"], [["Parked"], ["Attempts", "2"], ["Handoff"]])
         self.assertEqual(
             node["attempts"],
             [
+                ["#2", "parked", "1/1 00:16:50–1/1 00:16:50"],
                 ["#1", "parked", "1/1 00:16:40–1/1 00:16:40", "Waits on ci:run-1 · Wake 1/1 00:16:50 · Wake asked for 1/1 00:17:40"],
-                ["#2", "parked", "1/1 00:16:50–1/1 00:16:50", "Waits on ci:run-2 · Wake 1/1 01:16:40"],
             ],
         )
-        self.assertEqual(node["facts"][-3:], [["Waits on", "ci:run-2"], ["Wake", "1/1 01:16:40"], ["Parks left", "1"]])
+        self.assertEqual(node["facts"][:3], [["Waits on", "ci:run-2"], ["Wake", "1/1 01:16:40"], ["Parks left", "1"]])
         self.assertEqual(node["handoff"], [{"type": "pre", "text": "partial report"}])
         self.assertEqual(node["notes"], ["Cut: the handoff is longer than the part shown."])
         self.assertEqual(node["actions"], [], "no child, so no way into one")

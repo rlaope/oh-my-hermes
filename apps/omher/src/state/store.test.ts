@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { answerSlot, answerSoFar, activityText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
+import { describe, expect, it, vi } from "vitest";
+import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
+import { chatScrollKey, getScroll, saveScroll } from "../chat/parts/scrollMemory";
 import { setDraft } from "../app/drafts";
 import type { BridgeStatus } from "../lib/bridge";
 
@@ -123,6 +124,44 @@ describe("reducer: a full turn", () => {
     expect(s.chats.kami.turn!.streaming).toBe("abcd");
   });
 
+  it("masks terminal labels and command previews from an older bridge before storing or showing them", () => {
+    const bot = "kami";
+    const s = run(initialState(), [
+      { event: "turn.start", bot },
+      { event: "tool.start", bot, tool_id: "t1", name: "terminal", label: " Check token=sample-label ", detail: "export GH_TOKEN=sample-command" },
+    ]);
+    const turn = s.chats[bot].turn!;
+    expect(turn.status).toBe("Check token=••••");
+    expect(turn.steps[0]).toMatchObject({ label: "Check token=••••", detail: "export GH_TOKEN=••••" });
+    expect(JSON.stringify(s.chats[bot])).not.toContain("sample-");
+  });
+
+  it("strips terminal colour sequences before recognizing assignments in older previews", () => {
+    const bot = "kami";
+    const s = run(initialState(), [
+      { event: "turn.start", bot },
+      { event: "tool.start", bot, tool_id: "ansi", name: "terminal", label: "Verify to\x1b[31mken=sample-label\x1b[0m",
+        detail: "echo pass\x1b[31mword=sample-password\x1b[0m" },
+    ]);
+    expect(s.chats[bot].turn!.steps[0]).toMatchObject({ label: "Verify token=••••", detail: "echo password=••••" });
+    expect(JSON.stringify(s.chats[bot])).not.toContain("sample-");
+  });
+
+  it("clips only after masking a multiline token and does not split a final Unicode character", () => {
+    const bot = "kami";
+    const s = run(initialState(), [
+      { event: "turn.start", bot },
+      { event: "tool.start", bot, tool_id: "long", name: "terminal", label: "가".repeat(58) + "📂ABC",
+        detail: "x".repeat(146) + "\n ghp_" + "A".repeat(36) + " --check-output" },
+    ]);
+    const { detail, label } = s.chats[bot].turn!.steps[0];
+    expect(label).toBe("가".repeat(58) + "📂…");
+    expect(detail).toContain(" •••• --check");
+    expect(detail).not.toContain("ghp_");
+    expect(detail).toHaveLength(160);
+    expect(detail.endsWith("…")).toBe(true);
+  });
+
   it("the answer being written shows a whole line at a time, never the commentary beside a tool call", () => {
     const d = (text: string) => ({ event: "delta" as const, bot: "kami", text });
     let s = run(initialState(), [{ event: "turn.start", bot: "kami" }, d("Now I'll run the tests.\n\n")]);
@@ -195,6 +234,14 @@ describe("reducer: a full turn", () => {
     s = run(s, [{ event: "turn.end", bot: key, outcome: "interrupted" }, { event: "status", bot: key, text: "(😺 OmO Native)" }], T0 + 5_000);
     expect(s.chats[key].turn).toBeNull();
     expect(s.chats[key].lastTurn!.outcome).toBe("interrupted");
+  });
+
+  it("keeps a supplied approval directory intact except for secrets and ignores malformed input", () => {
+    for (const cwd of ["/work/a  b/token=example", "", "  ", 123, undefined]) {
+      const ev = { event: "approval.request", bot: "kami", request_id: "r1", title: "Run?", command: "test", choices: ["once"], cwd } as BridgeEvent;
+      const item = run(initialState(), [ev]).chats.kami.items.find((i) => i.kind === "approval");
+      expect(item?.cwd).toBe(typeof cwd === "string" && cwd.trim() ? "/work/a  b/token=••••" : undefined);
+    }
   });
 
   it("an answered card puts the live line back to the turn's work, not \"Waiting for approval\"", () => {
@@ -340,6 +387,18 @@ describe("reducer: approvals and clarifications", () => {
     expect(s.chats.kami.turn!.status).toBe("Waiting for approval");
     s = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "ap1", choice: "deny" });
     expect(s.chats.kami.items.find((i) => i.kind === "approval")).toMatchObject({ resolved: "deny" });
+  });
+
+  it("names only exact plugin tool targets in Needs you, leaving the stored request intact", () => {
+    const command = "<read_file> (plugin approval rule)";
+    const state = run(initialState(), [{ ...approval, command }]);
+    const card = state.chats.kami.items.find((i) => i.kind === "approval")!;
+    expect(askText(card)).toBe("Allow “read_file” to run?");
+    expect(card.command).toBe(command);
+    for (const other of [command + "\n", " " + command, "<read file> (plugin approval rule)", "ls"]) {
+      expect(askText({ ...card, command: other })).toBe(`Allow \`${other}\`?`);
+    }
+    expect(askText({ ...card, plan: "A plan" })).toBe(`Allow \`${command}\`?`);
   });
 
   it("clarify card records the answer", () => {
@@ -650,6 +709,8 @@ function fakeBridge() {
           return { sessions: [away("e1", T0 / 1000 - 5)] };
         case "routines.list":
           return { routines: [] };
+        case "rooms.list":
+          return { rooms: [], seatable: ["kami", "friren"] };
         case "models.options":
           return { providers: [], current: { model: "Opus 5.5", provider: "claude-proxy", reasoning: "high" }, reasoning_levels: ["low"] };
         case "chat.send":
@@ -679,6 +740,51 @@ function fakeBridge() {
 }
 
 describe("store", () => {
+  it.each(["uncommitted", "last commit"])("rejects an older bridge's %s diff only when Branch was requested", async (scope) => {
+    const diff = { path: "/work", branch: "topic", repo: "repo", scope, files: [], patch: "+old", truncated: false };
+    const request = vi.fn().mockResolvedValue(diff);
+    const { panelDiff } = createStore({ ...fakeBridge().bridge, request }).actions;
+    await expect(panelDiff("kami", "/work", "branch")).rejects.toThrow(/branch diff/i);
+    expect(request).toHaveBeenCalledWith("panel.diff", { bot: "kami", path: "/work", scope: "branch" });
+    await expect(panelDiff("kami", "/work")).resolves.toEqual(diff);
+    expect(request).toHaveBeenLastCalledWith("panel.diff", { bot: "kami", path: "/work" });
+  });
+
+  it("keeps an unavailable Branch result so the Diff tab can show the reason", async () => {
+    const diff = { path: "/work", branch: "topic", repo: "repo", scope: "branch", files: [], patch: "", truncated: false, unavailable: "no_ref" };
+    const request = vi.fn().mockResolvedValue(diff);
+    const { panelDiff } = createStore({ ...fakeBridge().bridge, request }).actions;
+    await expect(panelDiff("kami", "/work", "branch")).resolves.toEqual(diff);
+  });
+
+  it("delivers targeted room pushes without broadcasting an app snapshot, and refreshes the list on broad changes", async () => {
+    const f = fakeBridge();
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    try {
+      const seen: BridgeEvent[] = [];
+      const off = store.actions.onBridgeEvent((ev) => seen.push(ev));
+      const listCalls = () => f.calls.filter(({ op }) => op === "rooms.list").length;
+      const before = listCalls();
+      let updates = 0;
+      const unsub = store.subscribe(() => updates++);
+      const first: BridgeEvent = { event: "rooms.changed", bot: "kami", room_ids: ["a"] };
+      const second: BridgeEvent = { event: "rooms.changed", bot: "kami", room_ids: ["b"] };
+      f.emit(first);
+      f.emit(second);
+      expect(seen).toEqual([first, second]);
+      expect(updates).toBe(0);
+      expect(listCalls()).toBe(before);
+      unsub();
+      off();
+      f.emit({ event: "rooms.changed", bot: "kami", room_ids: [] });
+      expect(listCalls()).toBe(before + 1);
+      expect(seen).toHaveLength(2);
+    } finally {
+      store.dispose();
+    }
+  });
+
   it("dispose stops the sleep sampler that init started (a dropped store leaves no timer)", async () => {
     const started: unknown[] = [];
     const cleared: unknown[] = [];
@@ -826,6 +932,19 @@ describe("store", () => {
     expect(s.ui).toMatchObject({ automationsBot: null, automation: "kami:j1" });
   });
 
+  it("an explicit send supersedes a pending restore, but replaying a held row preserves it", () => {
+    const store = createStore(fakeBridge().bridge, { now: () => T0 });
+    const key = chatScrollKey("kami");
+    saveScroll(key, { top: 600, pinned: false });
+    const row = { type: "local.user" as const, bot: "kami", text: "send", now: T0 };
+    store.dispatch({ ...row, id: "replay", held: true, silent: true });
+    expect(getScroll(key)?.top).toBe(600);
+    store.dispatch({ ...row, id: "new" });
+    expect(getScroll(key)).toBeUndefined();
+    store.dispatch({ type: "chat.opened", bot: "kami", res: opened(), now: T0 + 1 });
+    expect(getScroll(key)).toBeUndefined();
+  });
+
   it("send adds the user row and calls chat.send with bot + text only", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0 });
@@ -953,13 +1072,12 @@ describe("store", () => {
       attachment_ids: ["att-2"],
     });
 
-    // held while a turn is running: flushed sendHeld attaches and forwards attachment_ids + reply_to too
+    // while a turn is running: attached and sent into Hermes' own queue at once (`queued`), before the turn ends,
+    // with attachment_ids + reply_to too; never held in the app
     store.actions.setReplyTo({ session_id: "away-1", source: "discord", place: "#eng", kind: "channel" });
     f.emit({ event: "turn.start", bot: "kami" });
     await store.actions.sendWithFiles("follow up", [file("second.png", "image")]);
     expect(store.getState().replyTo.kami).toBeNull();
-    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
-    await new Promise((r) => setTimeout(r, 0));
     const send3 = f.calls.filter((c) => c.op === "chat.send").at(-1)!;
     expect(send3.params).toEqual({
       bot: "kami",
@@ -968,6 +1086,60 @@ describe("store", () => {
       attachment_ids: ["att-3"],
       queued: true,
     });
+    expect(store.getState().chats.kami.queue ?? []).toEqual([]);
+    const row = store.getState().chats.kami.items.find((i) => i.kind === "user" && i.text === "follow up") as MessageItem;
+    expect(row).toMatchObject({ waiting: true });
+    expect(row.held).toBeUndefined();
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await new Promise((r) => setTimeout(r, 0));
+    // nothing goes out a second time when the turn ends
+    expect(f.calls.filter((c) => c.op === "chat.send").length).toBe(3);
+  });
+
+  it("a picture sent mid-turn goes to Hermes' queue before turn.end; held text ahead of it keeps it held", async () => {
+    const f = fakeBridge();
+    f.bridge.request = ((orig) =>
+      (async (op: string, params: Record<string, unknown>) => {
+        if (op === "chat.attach") {
+          f.calls.push({ op, params });
+          return { kind: "image", name: params.name, text: `[User attached image: ${params.name}]`, ref_text: "", attachment_id: `att-${params.name}` };
+        }
+        return orig(op as never, params as never);
+      }) as typeof f.bridge.request)(f.bridge.request);
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    const pic = (name: string) => ({ name, size: 3, kind: "image" as const, url: null, attach: "image" as const, read: async () => "QUJD" });
+    const sends = () => f.calls.filter((c) => c.op === "chat.send");
+    f.emit({ event: "turn.start", bot: "kami" });
+    await store.actions.sendWithFiles("", [pic("shot.png")]);
+    // out at once, while the turn still runs
+    expect(sends().at(-1)!.params).toEqual({ bot: "kami", text: "[User attached image: shot.png]", attachment_ids: ["att-shot.png"], queued: true });
+    expect(store.getState().chats.kami.turn).toBeTruthy();
+
+    // a `/` command typed mid-turn is held by the app (not steered): a picture after it waits behind it, in order
+    const before = sends().length;
+    await store.actions.send("/help");
+    await store.actions.sendWithFiles("after it", [pic("later.png")]);
+    expect(sends().length).toBe(before);
+    expect(store.getState().chats.kami.queue?.length).toBe(2);
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sends().at(-1)!.params).toMatchObject({ text: "/help", queued: true });
+  });
+
+  it("a reopened chat shows the pictures Hermes saved with a user row (Msg.files), read by path", async () => {
+    const f = fakeBridge();
+    f.setHistory([
+      { id: "h1", role: "user", text: "여기 잘림", ts: T0 / 1000 - 10, files: [{ name: "upload_7f.png", kind: "image", path: "C:\\h\\cache\\upload_7f.png" }] },
+      { id: "h2", role: "user", text: "", ts: T0 / 1000 - 5, files: [{ name: "only.png", kind: "image", path: "/h/cache/only.png" }] },
+    ] as never);
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    const items = store.getState().chats.kami.items.filter((i) => i.kind === "user") as MessageItem[];
+    expect(items.map((i) => [i.text, i.files])).toEqual([
+      ["여기 잘림", [{ name: "upload_7f.png", size: 0, kind: "image", url: null, path: "C:\\h\\cache\\upload_7f.png" }]],
+      ["", [{ name: "only.png", size: 0, kind: "image", url: null, path: "/h/cache/only.png" }]],
+    ]);
   });
 
   it("reconnect keeps state and re-reads the chat without duplicating it", async () => {
@@ -1055,6 +1227,26 @@ describe("store", () => {
     store.actions.openSession("s1");
     store.actions.openSession(null);
     expect(store.getState().ui).toMatchObject({ view: "chat", session: null });
+  });
+
+  it("only a room opened from its Kanban card keeps the board return bar", () => {
+    const store = createStore(fakeBridge().bridge);
+    store.actions.openRooms("r", { fromKanban: true });
+    expect(store.getState().ui).toMatchObject({ view: "rooms", roomId: "r", roomFromKanban: true });
+    const room = { room_id: "r", name: "Ops", members: ["kami", "friren"], disbanded: false };
+    const refreshed = reduce(store.getState(), { type: "rooms.loaded", rooms: [room] });
+    expect(refreshed.ui.roomFromKanban).toBe(true);
+    const fallback = reduce(refreshed, { type: "rooms.loaded", rooms: [{ ...room, room_id: "other" }] });
+    expect(fallback.ui).toMatchObject({ roomId: "other", roomFromKanban: false });
+
+    // The sidebar can select even the same room again, or open the create form.
+    store.actions.openRooms("r", { create: false });
+    expect(store.getState().ui.roomFromKanban).toBe(false);
+    store.actions.openRooms("r", { fromKanban: true });
+    store.actions.openRooms(undefined, { create: true });
+    expect(store.getState().ui).toMatchObject({ roomsCreating: true, roomFromKanban: false });
+    store.actions.closeSettings();
+    expect(store.getState().ui.view).toBe("chat");
   });
 
   it("a page's back returns where it was opened from: a session, through another page, else the chat", () => {
@@ -1187,6 +1379,14 @@ describe("subagent events: one fan-out per delegate_task, one row per subagent",
     sub("sa-0", 0, g0, "done", { ...d, summary: "2026-11-11", seconds: 8.8 }),
   ];
   const fanouts = (s: AppState) => s.chats[bot].items.flatMap((i) => (i.kind === "activity" ? i.turn.fanouts ?? [] : []));
+
+  it("masks command previews before displaying or remembering a child step", () => {
+    const ev = sub("sa-1", 1, g1, "running", { ...d, tool: "terminal", step: "token=example " + "a".repeat(160) });
+    const child = fanouts(run(initialState(), [...turn.slice(0, 6), ev]))[0].subs[1];
+    expect(child.step).toMatch(/^token=•••• a+…$/);
+    expect(child.step).toHaveLength(120);
+    expect(child.steps?.[0].text).toBe(child.step);
+  });
 
   it("groups the children into one fan-out of the turn that started them, also after that turn ended", () => {
     const s = run(initialState(), turn);

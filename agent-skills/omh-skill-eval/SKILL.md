@@ -14,6 +14,8 @@ metadata:
 
 # Skill Eval
 
+For design evaluations, isolate brief families and reverse blinded presentation order. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 This is an OMH `skill-eval` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 
 ## Why This Exists

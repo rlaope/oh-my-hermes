@@ -24,7 +24,10 @@ class HermesStore:
     def __init__(self):
         self.rows: dict[str, dict] = {}   # stored id -> {id, title, started_at, message_count, archived}
         self.keys: dict[str, str] = {}    # retry key (request_id, or idempotency_key on the legacy gateway) -> stored id
+        self.requests: dict[str, dict] = {}  # canonical create fields frozen by request_id
+        self.routes: dict[str, dict] = {}  # stored id -> the session route, independent of later Bot Chat picks
         self.n = 0
+        self.omher: dict[str, bytes] = {}  # omher's own record files (~/.omher/*.json): a restart keeps them too
 
 
 class ThreadClient(FakeClient):
@@ -35,7 +38,8 @@ class ThreadClient(FakeClient):
         self.store = store
         self.running: set[str] = set()   # runtime ids whose turn runs
         self.pending_prompts: dict[str, list] = {}
-        self.thread_info: dict[str, dict] = {}   # stored id -> the model a session-level pick left that thread on
+        self.profile_info = dict(self.model_info)
+        self.thread_info = store.routes
 
     def _rename(self, sid: str, title: str) -> dict:
         if any(r["title"] == title and r["id"] != sid for r in self.store.rows.values()):
@@ -49,10 +53,26 @@ class ThreadClient(FakeClient):
 
     async def rpc(self, method, *, _timeout=None, **params):
         st = self.store
+        if method == "session.info" and method not in self.answers and method not in self.lacks:
+            self.calls.append((method, params))
+            if params["session_id"] != test_bridge.MAIN_RUNTIME:
+                raise GatewayRPCError("not_found")
+            return dict(self.model_info)
+        if (method == "session.mutate" and params["session_id"] == test_bridge.MAIN_RUNTIME
+                and params["operation"] == "model"):
+            result = await super().rpc(method, _timeout=_timeout, **params)
+            if result.get("status") not in ("confirmation_required", "deferred"):
+                self.model_info.update({k: v for k, v in params["payload"].items() if k in ("model", "provider")})
+            return result
         if method == "session.create" and str(params.get("title", "")).startswith(ob.THREAD_PREFIX):
             self.calls.append((method, params))
             self.refuse(method, params)
             key = params.get("idempotency_key") if self.legacy else params.get("request_id")
+            if key and not self.legacy:
+                # Hermes strips the placeholder title before comparing frozen launch fields (same_create_retry).
+                request = {k: v for k, v in params.items() if k not in ("title", "request_id")}
+                if st.requests.setdefault(key, request) != request:
+                    raise GatewayRPCError("invalid_params", {"field": "request_id"})
             if key and key in st.keys:
                 sid = st.keys[key]
             else:
@@ -61,16 +81,22 @@ class ThreadClient(FakeClient):
                 # a row only after the first prompt, as Hermes does (no "Untitled" litter)
                 st.rows[sid] = {"id": sid, "title": params["title"], "started_at": 1000.0 + st.n, "message_count": 0,
                                 "archived": False, "saved": False}
+                self.thread_info[sid] = {**self.profile_info,
+                                         **{k: params[k] for k in ("model", "provider") if k in params}}
                 if key:
                     st.keys[key] = sid
             return {"session_id": f"rt-{sid}", "stored_session_id": sid, "messages": [], "subscription_id": f"sub-{sid}",
-                    "info": {**self.model_info, "cwd": params.get("cwd") or "/home/me"}, "revision": 0,
+                    "info": {**self.thread_info[sid], "cwd": params.get("cwd") or "/home/me"}, "revision": 0,
                     "execution_generation": 0}
         if method == "session.list" and params.get("title") is None:
             self.calls.append((method, params))
             rows = [{k: r[k] for k in ("id", "title", "started_at", "message_count")} | {"source": "tui", "preview": ""}
+                    | ({"cwd": r["cwd"]} if r.get("cwd") else {})
                     for r in st.rows.values() if r["saved"] and not r["archived"]]
             rows.append({"id": MAIN_STORED, "title": "omher · not a thread really", "source": "tui"})  # never listed
+            q = params.get("query")
+            if isinstance(q, str) and q:  # Hermes' stored search: only titles or ids containing it
+                rows = [r for r in rows if q in str(r.get("title") or "") or q in str(r["id"])]
             return {"sessions": sorted(rows, key=lambda r: -float(r.get("started_at") or 0))}
         if method == "prompt.submit" and params["session_id"].startswith("rt-stored-th-"):
             self.calls.append((method, params))
@@ -93,11 +119,21 @@ class ThreadClient(FakeClient):
                 out = {"archived": payload["archived"]}
             elif op == "model" and "model" in payload and set(payload) <= {"model", "provider"}:
                 # a session-level pick: that session's own route, the profile's default and the main chat untouched
-                self.thread_info[sid] = {**self.thread_info.get(sid, self.model_info), **payload}
+                if self.model_replies:
+                    return self.model_replies.pop(0)
+                self.thread_info[sid] = {**self.thread_info.get(sid, self.profile_info), **payload}
                 out = {}
             elif op == "reasoning" and set(payload) == {"effort"}:
-                self.thread_info[sid] = {**self.thread_info.get(sid, self.model_info), "reasoning_effort": payload["effort"]}
+                self.thread_info[sid] = {**self.thread_info.get(sid, self.profile_info), "reasoning_effort": payload["effort"]}
                 out = {}
+            elif op == "reset" and not payload:
+                row["messages"] = []
+                row["generation"] = row.get("generation", 0) + 1
+                out = {
+                    "target_session_id": f"{sid}-reset-{row['generation']}",
+                    "previous_target_session_id": sid,
+                    "execution_generation": row["generation"],
+                }
             else:
                 raise GatewayRPCError("invalid_params")
             row["revision"] = row.get("revision", 0) + 1
@@ -113,9 +149,11 @@ class ThreadClient(FakeClient):
             self.calls.append((method, params))
             sid = params["session_id"]
             return {"session_id": f"rt-{sid}", "stored_session_id": sid, "running": f"rt-{sid}" in self.running,
-                    "messages": [{"role": "user", "text": "first", "timestamp": 1.0, "row_id": 1},
-                                 {"role": "assistant", "text": "answer", "timestamp": 2.0, "row_id": 2}],
-                    "info": dict(self.thread_info.get(sid, self.model_info)), "execution_generation": 5,
+                    "messages": st.rows.get(sid, {}).get("messages", [
+                        {"role": "user", "text": "first", "timestamp": 1.0, "row_id": 1},
+                        {"role": "assistant", "text": "answer", "timestamp": 2.0, "row_id": 2},
+                    ]),
+                    "info": dict(self.thread_info.get(sid, self.profile_info)), "execution_generation": 5,
                     "prompts": self.pending_prompts.get(sid, [])}
         if method == "session.resume" and str(params.get("session_id", "")).startswith("rt-stored-th-"):
             # by its runtime id, as chat.set_model reads a thread before and after it mutates it
@@ -123,7 +161,7 @@ class ThreadClient(FakeClient):
             sid = params["session_id"][3:]
             return {"session_id": params["session_id"], "stored_session_id": sid,
                     "running": params["session_id"] in self.running, "messages": [],
-                    "info": dict(self.thread_info.get(sid, self.model_info)),
+                    "info": dict(self.thread_info.get(sid, self.profile_info)),
                     "revision": st.rows[sid].get("revision", 0), "execution_generation": 5, "prompts": []}
         if method == "session.archive":
             self.calls.append((method, params))
@@ -137,6 +175,16 @@ class ThreadEnv(Env):
     def __init__(self, store: HermesStore | None = None, **kw):
         super().__init__(**kw)
         self.store = store or HermesStore()
+        for name, data in self.store.omher.items():  # the record files the bridge before this one left
+            self.bridge.omher_home.mkdir(parents=True, exist_ok=True)
+            (self.bridge.omher_home / name).write_bytes(data)
+
+    async def __aexit__(self, *exc):
+        await self.bridge.close()
+        home = self.bridge.omher_home
+        for p in (home.glob("*.json") if home.is_dir() else ()):
+            self.store.omher[p.name] = p.read_bytes()
+        self.tmp.cleanup()
 
     async def factory(self, stack, path: Path):
         name = "default" if path == self.home else path.name
@@ -400,6 +448,309 @@ class Threads(BridgeCase):
             self.assertEqual(len(c.find("session.steer")), 1)
             self.assertEqual([x["session_id"] for x in c.find("prompt.submit")], ["rt-" + tid])
 
+    async def test_new_thread_takes_the_main_pick_once_and_only_from_that_bot(self):
+        async with ThreadEnv(profiles=("kami", "other")) as env:
+            profile = env.home / "profiles" / "kami" / "config.yaml"
+            original = "model:\n  default: gemini-4-neon\n  provider: google-ai-ultra\n"
+            profile.write_text(original)
+            s = await self.open(env)
+            c = env.clients["kami"]
+            c.profile_info = {"model": "gemini-4-neon", "provider": "google-ai-ultra"}
+            c.model_info = {**c.profile_info, "reasoning_effort": "high", "base_url": "https://unused.invalid"}
+            main = {"model": "openai/gpt-6.3-astra", "provider": "nous-portal"}
+            ok(await s.req("chat.set_model", bot="kami", **main))
+            made = ok(await s.req("thread.create", bot="kami", key="first", model="ignored", provider="ignored"))
+            tid = made["thread"]
+            self.assertEqual({k: made[k] for k in main}, main)
+            [create] = c.find("session.create")
+            self.assertEqual(set(create), {"title", "follow_profile_config", "request_id", "model", "provider"})
+            self.assertIs(create["follow_profile_config"], True)
+            self.assertEqual({k: create[k] for k in main}, main)
+            self.assertEqual(c.find("session.info"), [{"session_id": test_bridge.MAIN_RUNTIME}])
+            # A retry cannot reapply the parent choice over a child's own picked route.
+            own = {"model": "gpt-6-sol", "provider": "openai-codex"}
+            ok(await s.req("chat.set_model", bot="kami", session=tid, **own))
+            retry = ok(await s.req("thread.create", bot="kami", key="first"))
+            self.assertEqual(retry["thread"], tid)
+            self.assertEqual({k: retry[k] for k in own}, own)
+            sibling = ok(await s.req("thread.create", bot="kami", key="second"))
+            self.assertEqual({k: sibling[k] for k in main}, main)
+            ok(await s.req("chat.set_model", bot="kami", **c.profile_info))
+            latest = ok(await s.req("thread.create", bot="kami", key="third"))
+            self.assertEqual({k: latest[k] for k in main}, c.profile_info)
+            self.assertFalse(set(main) & c.find("session.create")[-1].keys())
+            for thread, route in ((tid, own), (sibling["thread"], main)):
+                reopened = ok(await s.req("thread.open", bot="kami", thread=thread))
+                self.assertEqual({k: reopened[k] for k in main}, route)
+            self.assertEqual(len(c.find("session.mutate")), 3)  # only the explicit picks
+            self.assertEqual(profile.read_text(), original)
+            ok(await s.req("thread.create", bot="other"))
+            self.assertFalse(set(main) & env.clients["other"].find("session.create")[-1].keys())
+
+    async def test_same_key_racing_or_retried_after_a_pick_is_one_thread(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            args = dict(bot="kami", key="same", title="Leave my title alone")
+            a, b = await asyncio.gather(s.req("thread.create", **args), s.req("thread.create", **args))
+            tid = ok(a)["thread"]
+            self.assertEqual(ok(b)["thread"], tid)
+            ok(await s.req("chat.set_model", bot="kami", model="astra", provider="nous-portal"))
+            self.assertEqual(ok(await s.req("thread.create", **args))["thread"], tid)
+            self.assertEqual(len(c.find("session.create")), 1)
+            self.assertEqual(len(c.find("session.info")), 1)
+            self.assertEqual(len([e for e in s.events if e["event"] == "thread.added"]), 1)
+            self.assertEqual(env.store.rows[tid]["title"], ob.THREAD_PREFIX + args["title"])
+            self.assertFalse((await s.req("thread.create", cwd=str(HERE), **args))["ok"])
+
+    async def test_retry_after_lost_reply_freezes_the_original_route_even_if_empty(self):
+        for pinned in (True, False):
+            async with ThreadEnv() as env:
+                s = await self.open(env)
+                c = env.clients["kami"]
+                if pinned:
+                    ok(await s.req("chat.set_model", bot="kami", model="astra", provider="nous-portal"))
+                first = c.rpc
+
+                async def lose_reply(method, **params):
+                    reply = await first(method, **params)
+                    if method == "session.create":
+                        raise TimeoutError("response lost after acceptance")
+                    return reply
+
+                c.rpc = lose_reply
+                self.assertFalse((await s.req("thread.create", bot="kami", key="lost"))["ok"])
+                c.rpc = first
+                ok(await s.req("chat.set_model", bot="kami", model="sol", provider="openai-codex"))
+                made = ok(await s.req("thread.create", bot="kami", key="lost"))
+                self.assertEqual(made["model"], "astra" if pinned else c.profile_info["model"])
+                self.assertEqual(len(env.store.rows), 1)
+                original, retry = c.find("session.create")
+                self.assertNotEqual(original["title"], retry["title"])
+                self.assertEqual({**original, "title": retry["title"]}, retry)
+
+    async def test_restart_cannot_turn_a_frozen_route_conflict_into_a_legacy_create(self):
+        store = HermesStore()
+        async with ThreadEnv(store) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.set_model", bot="kami", model="astra", provider="nous-portal"))
+            ok(await s.req("thread.create", bot="kami", key="frozen"))
+        async with ThreadEnv(store) as env:
+            s = await self.open(env)
+            self.assertFalse((await s.req("thread.create", bot="kami", key="frozen"))["ok"])
+            [refused] = env.clients["kami"].find("session.create")
+            self.assertIn("request_id", refused)
+            self.assertEqual(len(store.rows), 1)
+
+    async def test_deferred_refusal_matches_only_the_latest_pick_despite_a_metadata_refresh(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            sid = test_bridge.MAIN_RUNTIME
+            c.push("message.start")
+            c.model_replies.extend([{"status": "deferred", "revision": 7, "execution_generation": 3}] * 2)
+            old = ok(await s.req("chat.set_model", bot="kami", model="old", provider="nous-portal"))
+            picked = ok(await s.req("chat.set_model", bot="kami", model="sol", provider="openai-codex"))
+            self.assertEqual((picked["status"], picked["target_model"], picked["target_provider"]),
+                             ("deferred", "sol", "openai-codex"))
+            self.assertEqual(picked["model"], c.model_info["model"])
+            self.assertNotEqual(old["request_id"], picked["request_id"])
+            refused = {"operation": "model", "session_id": sid, "status": "refused", "reason": "model_resolution_failed",
+                       "target_model": "sol", "model": c.model_info["model"], "provider": c.model_info["provider"]}
+            c.push("session.updated", dict(refused, target_model="old"))
+            c.push("session.updated", dict(refused, revision=6))
+            c.push("session.updated", dict(refused, execution_generation=2))
+            c.push("session.updated", dict(refused, session_id="unrelated"))
+            c.push("session.updated", {"operation": "rename", "session_id": sid, "revision": 11})
+            c.push("status.update", {"text": "before refusal"})
+            await s.until(lambda ev: any(e.get("text") == "before refusal" for e in ev))
+            self.assertNotIn("model.outcome", s.kinds())
+            c.push("session.updated", refused)  # Hermes' refusals need not carry a revision
+            c.push("session.updated", refused)
+            c.push("status.update", {"text": "after refusal"})
+            await s.until(lambda ev: any(e.get("text") == "after refusal" for e in ev))
+            [out] = [e for e in s.events if e["event"] == "model.outcome"]
+            self.assertNotIn("session", out)
+            self.assertEqual((out["bot"], out["request_id"], out["status"], out["target_model"]),
+                             ("kami", picked["request_id"], "refused", "sol"))
+            self.assertEqual((out["model"], out["provider"], out["message"]),
+                             (picked["model"], picked["provider"], "model_resolution_failed"))
+            self.assertEqual(len(c.find("session.mutate")), 2)
+            self.assertEqual(env.bridge.conns["kami"].revision, 11)
+
+    async def test_deferred_confirmation_is_reported_only_for_the_thread_without_replaying_or_confirming(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            tid = ok(await s.req("thread.create", bot="kami"))["thread"]
+            sid = "rt-" + tid
+            c.push("message.start", sid=sid)
+            c.model_replies.append({"status": "deferred"})
+            picked = ok(await s.req("chat.set_model", bot="kami", session=tid, model="astra", provider="nous-portal"))
+            self.assertEqual(picked["status"], "deferred")
+            ask = {"operation": "model", "session_id": sid, "status": "confirmation_required",
+                   "target_model": "astra", "target_provider": "nous-portal", "confirm_message": "Check cost first",
+                   "confirm": "private-token", "payload": {"model": "astra", "provider": "nous-portal"},
+                   "committed_model": "previous", "committed_provider": "my-provider"}
+            c.push("session.updated", ask, sid=test_bridge.MAIN_RUNTIME)
+            c.push("session.updated", dict(ask, target_provider="another-provider", payload={}), sid=sid)
+            c.push("status.update", {"text": "before confirmation"}, sid=sid)
+            await s.until(lambda ev: any(e.get("text") == "before confirmation" for e in ev))
+            self.assertNotIn("model.outcome", s.kinds())
+            c.push("session.updated", ask, sid=sid)
+            c.push("status.update", {"text": "after confirmation"}, sid=sid)
+            await s.until(lambda ev: any(e.get("text") == "after confirmation" for e in ev))
+            [out] = [e for e in s.events if e["event"] == "model.outcome"]
+            self.assertEqual((out["session"], out["request_id"], out["target_model"], out["status"]),
+                             (tid, picked["request_id"], "astra", "confirmation_required"))
+            self.assertEqual((out["message"], out["model"], out["provider"]),
+                             ("Check cost first", "previous", "my-provider"))
+            self.assertNotIn("private-token", str(out))
+            self.assertNotIn("payload", out)
+            [mutation] = [m for m in c.find("session.mutate") if m["operation"] == "model"]
+            self.assertEqual(mutation["session_id"], sid)
+            self.assertIsNone(env.bridge.conns["kami"].main_pick)
+
+    async def test_deferred_outcome_can_race_the_mutation_reply_and_an_immediate_pick_supersedes_it(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            rpc = c.rpc
+            refused = {"operation": "model", "session_id": test_bridge.MAIN_RUNTIME, "status": "refused",
+                       "target_model": "sol", "reason": "model_resolution_failed", **c.model_info}
+
+            async def early(method, **params):
+                if method == "session.mutate" and params["operation"] == "model":
+                    c.push("session.updated", refused)
+                    await asyncio.sleep(0)  # let the pump take the decision before the RPC answers
+                return await rpc(method, **params)
+
+            c.model_replies.extend([{"status": "deferred"}] * 2)
+            c.rpc = early
+            queued = ok(await s.req("chat.set_model", bot="kami", model="sol", provider="openai-codex"))
+            c.rpc = rpc
+            ok(await s.req("chat.set_model", bot="kami", model="sol", provider="openai-codex"))
+            ok(await s.req("chat.set_model", bot="kami", model="astra", provider="nous-portal"))
+            c.push("session.updated", refused)
+            c.push("status.update", {"text": "after stale refusal"})
+            await s.until(lambda ev: any(e.get("text") == "after stale refusal" for e in ev))
+            [out] = [e for e in s.events if e["event"] == "model.outcome"]
+            self.assertEqual(out["request_id"], queued["request_id"])
+            ok(await s.req("thread.create", bot="kami"))
+            self.assertEqual(c.find("session.create")[-1]["model"], "astra")
+
+    async def test_deferred_commit_overtaking_readback_keeps_its_fences(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            rpc = c.rpc
+            route = {"model": "sol", "provider": "openai-codex"}
+
+            async def delayed_readback(method, **params):
+                snap = await rpc(method, **params)
+                if method == "session.resume":
+                    c.push("session.updated", {"operation": "model", "session_id": test_bridge.MAIN_RUNTIME,
+                                               "revision": 8, "execution_generation": 4, **route})
+                    await s.until(lambda ev: any(e["event"] == "model.outcome" for e in ev))
+                return snap
+
+            c.model_replies.append({"status": "deferred"})
+            c.rpc = delayed_readback
+            queued = ok(await s.req("chat.set_model", bot="kami", **route))
+            c.rpc = rpc
+            [out] = [e for e in s.events if e["event"] == "model.outcome"]
+            self.assertEqual((out["request_id"], out["status"]), (queued["request_id"], "applied"))
+            ok(await s.req("models.options", bot="kami"))  # another stale readback must not undo the decision
+            ok(await s.req("chat.set_model", bot="kami", reasoning="low"))
+            mutation = c.find("session.mutate")[-1]
+            self.assertEqual((mutation["expected_revision"], mutation["expected_generation"]), (8, 4))
+
+    async def test_resident_default_stale_profile_and_deferred_pick_are_not_inherited(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            c.model_info.update(model="old-default", provider="old-provider", lazy=False)
+            ok(await s.req("thread.create", bot="kami"))
+            self.assertNotIn("model", c.find("session.create")[-1])
+            ok(await s.req("chat.set_model", bot="kami", model="astra", provider="nous-portal"))
+            c.model_replies.append({"status": "deferred"})
+            queued = ok(await s.req("chat.set_model", bot="kami", model="sol", provider="openai-codex"))
+            ok(await s.req("thread.create", bot="kami"))
+            self.assertEqual(c.find("session.create")[-1]["model"], "astra")  # previous committed pick
+            receipt = {"operation": "model", "model": "sol", "provider": "openai-codex",
+                       "session_id": test_bridge.MAIN_RUNTIME, "revision": 8, "execution_generation": 4}
+            c.push("session.updated", dict(receipt, model="old"))
+            c.push("session.updated", dict(receipt, revision=7, execution_generation=3))
+            c.push("session.updated", {"operation": "rename", "revision": 10})
+            c.push("status.update", {"text": "before commit"})
+            await s.until(lambda ev: any(e.get("text") == "before commit" for e in ev))
+            self.assertNotIn("model.outcome", s.kinds())
+            c.push("session.updated", receipt)
+            c.push("status.update", {"text": "pick committed"})
+            await s.until(lambda ev: any(e.get("text") == "pick committed" for e in ev))
+            [out] = [e for e in s.events if e["event"] == "model.outcome"]
+            self.assertEqual((out["status"], out["request_id"], out["model"], out["provider"]),
+                             ("applied", queued["request_id"], "sol", "openai-codex"))
+            self.assertEqual(env.bridge.conns["kami"].revision, 10)
+            c.model_info.update(model="sol", provider="openai-codex")
+            ok(await s.req("thread.create", bot="kami"))
+            self.assertEqual(c.find("session.create")[-1]["model"], "sol")
+            (env.home / "profiles" / "kami" / "config.yaml").write_text(
+                "model:\n  default: gemini-4-neon\n  provider: google-ai-ultra\n")
+            ok(await s.req("thread.create", bot="kami"))
+            self.assertNotIn("model", c.find("session.create")[-1])
+            self.assertNotIn("provider", c.find("session.create")[-1])
+
+    async def test_split_uses_main_route_before_submitting_first_task(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            route = {"model": "openai/gpt-6.3-astra", "provider": "nous-portal"}
+            ok(await s.req("chat.set_model", bot="kami", **route))
+            ok(await s.req("chat.send", bot="kami", text="Open a thread to check the build."))
+            c.push("message.start")
+            c.push("message.complete", {"text": '```omher-thread\n{"title":"Build","task":"Check the build"}\n```',
+                                        "status": "complete", "persisted_turn": {"final_assistant_row_id": 77}})
+            await s.until(lambda ev: any(e["event"] == "thread.split" for e in ev))
+            [create] = c.find("session.create")
+            self.assertEqual({k: create[k] for k in route}, route)
+            tid = next(e["thread"] for e in s.events if e["event"] == "thread.split")
+            self.assertEqual(c.find("prompt.submit")[-1]["session_id"], "rt-" + tid)
+            self.assertEqual([m["operation"] for m in c.find("session.mutate")], ["model", "rename"])
+
+    async def test_cold_thread_create_uses_only_an_existing_bot_chat(self):
+        for exists in (True, False):
+            with self.subTest(exists=exists):
+                async with ThreadEnv(bot_chat=exists) as env:
+                    s = await super().open(env)  # no chat.open yet
+                    route = {"model": "openai/gpt-6.3-astra", "provider": "nous-portal"}
+                    env.client_kw["answers"] = {"session.resume": {"session_id": test_bridge.MAIN_RUNTIME,
+                                                                 "info": {**route, "lazy": True}}}
+                    ok(await s.req("thread.create", bot="kami"))
+                    c = env.clients["kami"]
+                    [create] = c.find("session.create")
+                    self.assertTrue(create["title"].startswith(ob.THREAD_PREFIX))
+                    self.assertEqual({k: create[k] for k in route if k in create}, route if exists else {})
+                    self.assertEqual(c.find("session.resume"), [{"session_id": MAIN_STORED}] if exists else [])
+
+    async def test_no_partial_or_guessed_route_when_main_info_is_unavailable(self):
+        missing = GatewayRPCError("method not found")
+        missing.code = -32601
+        for info in ({"model": "astra"}, {"provider": "nous-portal"}, {"model": "x", "provider": "auto"},
+                     {"model": 42, "provider": "other"}, GatewayRPCError("unknown_method"), missing):
+            with self.subTest(info=info):
+                async with ThreadEnv(answers={"session.info": info}) as env:
+                    s = await self.open(env)
+                    ok(await s.req("thread.create", bot="kami"))
+                    [create] = env.clients["kami"].find("session.create")
+                    self.assertFalse({"model", "provider"} & create.keys())
+
+    async def test_refused_main_route_read_does_not_create_on_a_different_route(self):
+        async with ThreadEnv(answers={"session.info": GatewayRPCError("permission_denied")}) as env:
+            s = await self.open(env)
+            self.assertFalse((await s.req("thread.create", bot="kami"))["ok"])
+            self.assertEqual(env.clients["kami"].find("session.create"), [])
+
     async def test_a_thread_takes_its_own_model_and_the_main_chat_keeps_its_own(self):
         """A thread starts on the bot's model (`thread.create`, `thread.open` say it with the level its route sends
         and that route's levels). `chat.set_model {session: thread}` is Hermes' own `session.mutate` on that thread's
@@ -592,6 +943,7 @@ class Threads(BridgeCase):
 
     def test_thread_name(self):
         self.assertEqual(ob.thread_name("omher · new thread 1a2b3c"), "")
+        self.assertEqual(ob.thread_name("omher · new thread " + "1a2b" * 8), "")
         self.assertEqual(ob.thread_name("omher · OG 대시보드 502 원인 찾기"), "OG 대시보드 502 원인 찾기")
 
     async def test_reboot_retired_stored_threads_list_and_resume_excluding_archived(self):
@@ -648,6 +1000,8 @@ class Threads(BridgeCase):
                 return await real(method, **params)
 
             c.rpc = reboot_rpc
+            for sid in ("stored-th-p1", "stored-th-p2", "stored-th-archived"):  # threads omher made before the reboot
+                ob.record_thread(env.bridge.omher_home, "kami", sid)
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["title"], t["cwd"], t["preview"], t["message_count"]) for t in listed], [
                 ("stored-th-p1", "Rebooted task one", "/work/proj1", "first user message", 4),
@@ -700,6 +1054,8 @@ class Threads(BridgeCase):
                 return await real(method, **params)
 
             c.rpc = overlap_rpc
+            for sid in ("stored-th-both", "stored-th-only", "stored-th-live"):
+                ob.record_thread(env.bridge.omher_home, "kami", sid)
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([t["thread"] for t in listed], ["stored-th-live", "stored-th-both", "stored-th-only"])
             both = next(t for t in listed if t["thread"] == "stored-th-both")
@@ -731,6 +1087,7 @@ class Threads(BridgeCase):
                 return await real(method, **params)
 
             c.rpc = no_picker_rpc
+            ob.record_thread(env.bridge.omher_home, "kami", "stored-th-fb")
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["title"]) for t in listed], [("stored-th-fb", "Fallback stored")])
 
@@ -752,6 +1109,7 @@ class Threads(BridgeCase):
                 return await real(method, **params)
 
             c.rpc = no_scope_rpc
+            ob.record_thread(env.bridge.omher_home, "kami", "stored-th-legacy")
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([(t["thread"], t["title"]) for t in listed], [("stored-th-legacy", "Legacy live")])
 
@@ -848,6 +1206,8 @@ class Threads(BridgeCase):
                 return await real(method, **params)
 
             c.rpc = rpc
+            for sid in ("stored-th-ext", "stored-th-int-arch"):
+                ob.record_thread(env.bridge.omher_home, "kami", sid)
             first = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual([t["thread"] for t in first], ["stored-th-ext"])
             self.assertIn("stored-th-ext", env.bridge.conns["kami"].threads)
@@ -860,6 +1220,42 @@ class Threads(BridgeCase):
             self.assertNotIn("stored-th-ext", env.bridge.conns["kami"].threads)
             bad = await s.req("thread.open", bot="kami", thread="stored-th-ext")
             self.assertEqual(bad["error"]["code"], "not_found")
+
+
+class OmherClientLabel(BridgeCase):
+    """A thread's turn goes over a connection that named itself omher (`client.capabilities`), so Hermes stamps the
+    turn and OMH's plugin tells the bot that MEDIA lines render here (`omher_surface.py`)."""
+
+    async def test_a_thread_turn_runs_on_a_connection_named_omher(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            tid = ok(await s.req("thread.create", bot="kami"))["thread"]
+            ok(await s.req("chat.send", bot="kami", session=tid, text="draw the chart"))
+            c = env.clients["kami"]
+            names = [i for i, (m, _p) in enumerate(c.calls) if m == "client.capabilities"]
+            sends = [i for i, (m, p) in enumerate(c.calls) if m == "prompt.submit" and p["session_id"] == f"rt-{tid}"]
+            self.assertEqual(c.find("client.capabilities"), [{"client": {"name": "omher", "version": ob.VERSION}}])
+            self.assertTrue(sends and names and names[0] < sends[0], c.calls)
+
+    async def test_a_gateway_that_refuses_the_label_is_asked_again_without_it(self):
+        def caps(params):
+            if "client" in params:
+                raise GatewayRPCError("invalid_params", {"reason": "invalid_params"})
+            return {"canonical_clarify_batch": True}
+        async with ThreadEnv(answers={"client.capabilities": caps}) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.send", bot="kami", text="hi"))
+            c = env.clients["kami"]
+            self.assertEqual(c.find("client.capabilities"), [{"client": ob.OMHER_CLIENT}, {}])
+            self.assertIs(env.bridge.conns["kami"].clarify_batch, True)
+            self.assertEqual(c.find("prompt.submit")[-1].get("clarify_batch"), True)
+
+    async def test_an_older_gateway_without_the_method_is_asked_once(self):
+        async with ThreadEnv(lacks=("client.capabilities",)) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.send", bot="kami", text="hi"))
+            self.assertEqual(env.clients["kami"].find("client.capabilities"), [{"client": ob.OMHER_CLIENT}])
 
 
 if __name__ == "__main__":

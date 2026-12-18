@@ -12,6 +12,7 @@ sibling routing boundaries, and expanded input/output/artifact lists.
 - The goal is measurable performance of an application or system, not model handling; use `ulw-perf`.
 - The user wants benchmark-superiority or provider-readiness claims without measurements; decline the claim and offer the measurement plan from this skill's checklist.
 - Making a model's weights smaller or cheaper by quantization, pruning or distillation into a student; use `omh-model-compression`.
+- Changing an open-weight model's style or refusal behavior by a training-free weight edit; use `omh-heretic`.
 - Serving a model behind an endpoint, or benchmarking that endpoint; use `omh-inference-serving`.
 - Training a model on your own data with SFT, DPO or a LoRA adapter; use `omh-model-finetuning`.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createResizeHold, RESIZE_SETTLE_MS, sizeSender, type Timers } from "./resizeHold";
+import { createResizeHold, panelSizeSender, RESIZE_SETTLE_MS, sizeSender, type Timers } from "./resizeHold";
 
 /** Timers moved by hand. */
 function clock() {
@@ -37,6 +37,59 @@ function setup() {
   const s = sizeSender(() => sent++, hold, RESIZE_SETTLE_MS, c.timers);
   return { w, hold, c, s, sent: () => sent };
 }
+
+describe("the bottom panel's shell starting during a resize", () => {
+  function panel() {
+    const hold = createResizeHold(undefined);
+    const c = clock();
+    const sizes: number[][] = [];
+    const sender = panelSizeSender((cols, rows) => sizes.push([cols, rows]), hold, c.timers);
+    return { hold, c, sizes, sender };
+  }
+
+  it.each([0, 149, 151, 180])("sends exactly the final fit when start returns after %d ms", (delay) => {
+    const { c, sizes, sender } = panel();
+    sender.resized(120, 30);
+    sender.resized(80, 24);
+    c.run(delay);
+    expect(sizes).toEqual([]);
+    sender.started(120, 30);
+    c.run(500);
+    expect(sizes).toEqual([[80, 24]]);
+    expect(sender.pending()).toBe(false);
+    sender.resized(80, 24);
+    c.run(500);
+    expect(sizes).toHaveLength(1);
+  });
+
+  it("sends only the latest split size after the drag ends, even after a previous settle", () => {
+    const { c, hold, sizes, sender } = panel();
+    sender.resized(110, 28);
+    c.run(180);
+    const release = hold.begin();
+    sender.started(120, 30);
+    sender.resized(90, 27);
+    sender.resized(75, 22);
+    c.run(500);
+    expect(sizes).toEqual([]);
+    release();
+    expect(sizes).toEqual([[75, 22]]);
+  });
+
+  it("skips a fit already used to start the shell and drops a disposed pane's pending resize", () => {
+    const { c, sizes, sender } = panel();
+    sender.resized(120, 30);
+    sender.started(120, 30);
+    c.run(500);
+    expect(sizes).toEqual([]);
+    const closed = panel();
+    closed.sender.resized(80, 24);
+    closed.sender.cancel();
+    closed.sender.started(120, 30);
+    closed.c.run(500);
+    expect(closed.sizes).toEqual([]);
+  });
+});
 
 describe("a terminal's size to its program", () => {
   it("outside a drag: a burst of changes goes out once, when the size has held RESIZE_SETTLE_MS", () => {

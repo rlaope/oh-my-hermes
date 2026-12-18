@@ -128,7 +128,7 @@ section[id]{scroll-margin-top:40px}
 h2{margin:0 0 22px;font:500 clamp(36px,4.6vw,62px)/1.06 var(--sans);letter-spacing:-.04em;text-wrap:balance}
 h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-repeat;padding-bottom:4px}
 .body{color:var(--ink-2);font-size:19px;font-weight:300;line-height:1.65;max-width:720px;margin:0 0 36px;text-wrap:pretty}
-.body code,.g-card p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
+.body code,.g-card p code,.g-step p code,.g-mlist p code,.g-note code,.g-tip code{font:400 .9em var(--mono);color:var(--ink);padding:1px 7px;border-radius:6px;background:rgba(242,238,248,.07);border:1px solid var(--line)}
 .rv{opacity:0;transform:translateY(26px);filter:blur(10px);transition:opacity var(--scene) var(--ease),transform var(--scene) var(--ease),filter var(--scene) var(--ease)}
 .rv.in{opacity:1;transform:none;filter:none}
 :lang(ko) .body,:lang(ko) h1,:lang(ko) h2,:lang(ko) h3,:lang(ko) p{word-break:keep-all}
@@ -190,6 +190,9 @@ h2 code{font:500 .9em var(--mono);background:var(--spectrum) bottom/100% 3px no-
 .g-step p{margin:0 0 24px;color:var(--ink-2);font-size:16.5px;font-weight:300;min-height:3.2em}
 .g-step .cmd{width:100%}
 .g-step .cmd > div{flex:1;padding:14px 16px;font-size:14px}
+.install-help{display:flex;flex-wrap:wrap;gap:8px 26px;margin:24px 0 0}
+.install-help a{color:var(--ink-2);font:500 14px/1.6 var(--sans);text-decoration:underline;text-decoration-color:var(--pink);text-underline-offset:4px;padding:4px 0}
+.install-help a:is(:hover,:focus-visible){color:var(--pink)}
 details.g-det{margin-top:28px;border:1px solid var(--line);border-radius:18px;padding:0 26px;background:rgba(17,14,24,.5)}
 details.g-det summary{cursor:pointer;list-style:none;padding:22px 0;font:500 16px var(--sans);color:var(--ink-2)}
 details.g-det summary::-webkit-details-marker{display:none}
@@ -442,6 +445,12 @@ kbd{margin:0 2px}
 .g-four .g-card{display:flex;flex-direction:column}
 .g-four .g-card .g-more{margin-top:auto;padding-top:22px}
 
+/* 08 omh-mobile: commands sit at the bottom of each step and wrap instead of scrolling */
+#mobile .g-step{display:flex;flex-direction:column}
+#mobile .g-step .cmd{margin-top:auto}
+#mobile .g-step .cmd > div{white-space:normal;-webkit-mask-image:none;mask-image:none}
+#mobile .g-step .cmd code{white-space:normal}
+
 </style>
 <title>Oh My Hermes 시작 가이드 · 설치, model과 dag-ulw</title><link rel="canonical" href="https://omher.app/ko/guide/"><meta property="og:title" content="Oh My Hermes 시작 가이드 · 설치, model과 dag-ulw"><meta name="twitter:title" content="Oh My Hermes 시작 가이드 · 설치, model과 dag-ulw"><meta name="description" content="Oh My Hermes의 역할과 설치 방법을 안내합니다. 작업별 category와 model 선택, plan과 dag-ulw의 차이, 업데이트와 호환성 검사, omh TUI와 omher 데스크톱 앱을 한국어로 설명합니다."><meta property="og:description" content="Oh My Hermes의 역할과 설치 방법을 안내합니다. 작업별 category와 model 선택, plan과 dag-ulw의 차이, 업데이트와 호환성 검사, omh TUI와 omher 데스크톱 앱을 한국어로 설명합니다."><meta name="twitter:description" content="Oh My Hermes의 역할과 설치 방법을 안내합니다. 작업별 category와 model 선택, plan과 dag-ulw의 차이, 업데이트와 호환성 검사, omh TUI와 omher 데스크톱 앱을 한국어로 설명합니다."><meta property="og:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta name="twitter:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta property="og:url" content="https://omher.app/ko/guide/"><meta property="og:locale" content="ko_KR"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"홈","item":"https://omher.app/ko/"},{"@type":"ListItem","position":2,"name":"시작 가이드","item":"https://omher.app/ko/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
 <body class="guide-page">
@@ -455,7 +464,7 @@ kbd{margin:0 2px}
       <a class="nav__guide" href="/ko/guide/" aria-current="page" data-i18n="nav.guide">시작 가이드</a>
       <nav class="locale-picker" data-locale-picker aria-label="언어 선택"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">한국어</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/guide/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/guide/" aria-current="page">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/guide/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/guide/">中文</a></li></ul></nav>
       <a class="pill" href="https://discord.gg/SuwJxE84j" aria-label="Discord: Oh-My-Hermes 커뮤니티"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
-      <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="GitHub에서 oh-my-hermes에 Star 주기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><b data-stars="5311">5.3k</b></a>
+      <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="GitHub에서 oh-my-hermes에 Star 주기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><b data-stars="6773">6.8k</b></a>
     </nav>
   </div>
 </header>
@@ -468,7 +477,8 @@ kbd{margin:0 2px}
   <a href="#fresh">05<i data-i18n="guide.toc.fresh">늘 최신</i></a>
   <a href="#tui">06<i data-i18n="guide.toc.tui">omh TUI</i></a>
   <a href="#omher">07<i data-i18n="guide.toc.omher">omher desktop</i></a>
-  <a href="#more">08<i data-i18n="guide.toc.more">더 보기</i></a>
+  <a href="#mobile">08<i data-i18n="guide.toc.mobile">omh-mobile</i></a>
+  <a href="#more">09<i data-i18n="guide.toc.more">더 보기</i></a>
 </nav>
 
 <main id="content">
@@ -506,6 +516,11 @@ kbd{margin:0 2px}
     <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.install.s2.t">Hermes에 연결</h3><p data-i18n="guide.install.s2.d">skill을 설치하고 OMH를 Hermes에 등록합니다.</p><div class="cmd"><div><span class="p">$</span><code>omh setup</code></div><button class="copy" type="button" data-copy-text="omh setup" data-i18n="hero.copy">복사</button></div></div>
     <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.install.s3.t">model 고르기</h3><p data-i18n="guide.install.s3.d">category마다 한 줄씩 나오는 피커가 열립니다. 화살표 키로 model과 effort를 바꿉니다.</p><div class="cmd"><div><span class="p">$</span><code>omh model</code></div><button class="copy" type="button" data-copy-text="omh model" data-i18n="hero.copy">복사</button></div></div>
   </div>
+  <p class="install-help">
+    <a href="/ko/faq/#first-task" data-locale-fixed="">Hermes에게 처음에는 무엇을 요청하면 좋을까요?</a>
+    <a href="/ko/faq/#setup-check" data-locale-fixed="">Hermes에서 OMH가 보이지 않나요?</a>
+    <a href="/ko/faq/#model-usage" data-locale-fixed="">다른 모델이 표시되는 이유는 무엇인가요?</a>
+  </p>
   <details class="g-det rv">
     <summary data-i18n="guide.install.more">Windows, 또는 Hermes·OMH·데스크톱 앱 한 번에</summary>
     <div class="g-det__body">
@@ -524,34 +539,37 @@ kbd{margin:0 2px}
     <header><code>quick</code><span data-i18n="guide.route.cat.quick">짧은 일</span></header>
     <ol class="g-chain">
       <li><b>1</b><span class="g-model"><img src="/assets/models/zhipu-color.svg" alt="" width="20" height="20"><span>GLM 5.3 Flash</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>2</b><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6 Luna</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>3</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Haiku 5.5</span><em class="g-eff g-eff--low">low</em></span></li>
-      <li><b>4</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>2</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 3.5 Flash-Lite</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>3</b><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6 Luna</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>4</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Haiku 5.5</span><em class="g-eff g-eff--low">low</em></span></li>
+      <li><b>5</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--low">low</em></span></li>
     </ol>
   </article>
   <article class="g-cat rv">
     <header><code>deep</code><span data-i18n="guide.route.cat.deep">기본 주력</span></header>
     <ol class="g-chain">
-      <li><b>1</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>2</b><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6.2 Sol</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>3</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>1</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Neon</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>2</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Carbon</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>3</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>4</b><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6.2 Sol</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>5</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--high">high</em></span></li>
     </ol>
   </article>
   <article class="g-cat rv">
     <header><code>visual-engineering</code><span data-i18n="guide.route.cat.visual">화면·프론트엔드</span></header>
     <ol class="g-chain">
       <li><b>1</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Fable 5.2</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>2</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
-      <li><b>3</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Argon</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>2</b><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Hydrogen</span><em class="g-eff g-eff--high">high</em></span></li>
+      <li><b>3</b><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span></li>
       <li><b>4</b><span class="g-model"><img src="/assets/models/moonshot.svg" alt="" width="20" height="20"><span>Kimi K3.1 Pro</span><em class="g-eff g-eff--high">high</em></span></li>
     </ol>
   </article>
 </div>
 <div class="g-fall rv" aria-label="fallback 예시" data-fall>
   <span class="g-fall__lab caps"><code>deep</code></span>
-  <div class="g-fall__step g-fall__step--no"><span class="g-model"><img src="/assets/models/claude-color.svg" alt="" width="20" height="20"><span>Claude Opus 5.5</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.no">provider가 거절</small></div>
+  <div class="g-fall__step g-fall__step--no"><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Neon</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.no">provider가 거절</small></div>
   <span class="g-fall__arrow" aria-hidden="true"></span>
-  <div class="g-fall__step g-fall__step--go"><span class="g-model"><img src="/assets/models/openai.svg" alt="" width="20" height="20"><span>GPT-6.2 Sol</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.runs">다음 순위가 실행</small></div>
+  <div class="g-fall__step g-fall__step--go"><span class="g-model"><img src="/assets/models/gemini-color.svg" alt="" width="20" height="20"><span>Gemini 4 Carbon</span><em class="g-eff g-eff--high">high</em></span><small data-i18n="guide.route.runs">다음 순위가 실행</small></div>
 </div>
 <!-- omh:guide-chains:end -->
   <p class="body rv" data-i18n="guide.route.rule" style="margin-top:30px">provider가 model을 거절하면 목록의 다음 model이 이어받습니다. 몰래 더 약한 model로 바꾸지 않습니다.</p>
@@ -654,8 +672,23 @@ kbd{margin:0 2px}
   </div>
 </section>
 
+<section class="s" id="mobile" aria-labelledby="mobile-t">
+  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="mobile-t" data-i18n="guide.mobile.title">폰에서 쓰는 omh-mobile</h2><p class="body" data-i18n="guide.mobile.body">내 컴퓨터 한 대와 SSH로 연결하는 Android 앱입니다. 컴퓨터와 OMH의 상태를 보여 주고, 폰의 터미널에서 OMH TUI를 열며, 상태는 홈 화면 위젯에도 띄웁니다. 모델이나 API는 호출하지 않습니다.</p></div>
+  <div class="g-steps">
+    <div class="g-step rv"><span class="g-step__n">1</span><h3 data-i18n="guide.mobile.s1.t">앱 빌드와 설치</h3><p data-i18n-html="guide.mobile.s1.d">아직 스토어 등록이나 미리 빌드된 APK는 없습니다. <code>apps/omh-mobile</code>에서 <code>pnpm install</code>과 이 빌드를 실행하고(Android SDK, NDK, JDK 17 필요), APK는 <code>adb install</code>로 설치합니다.</p><div class="cmd"><div><span class="p">$</span><code>pnpm tauri android build <span class="nw">--debug</span> <span class="nw">--apk</span> <span class="nw">--target aarch64</span></code></div><button class="copy" type="button" data-copy-text="pnpm tauri android build --debug --apk --target aarch64" data-i18n="hero.copy">복사</button></div></div>
+    <div class="g-step rv"><span class="g-step__n">2</span><h3 data-i18n="guide.mobile.s2.t">컴퓨터와 페어링</h3><p data-i18n="guide.mobile.s2.d">페어링한 휴대폰에서는 내 컴퓨터 계정으로 명령을 실행할 수 있습니다. 신뢰하는 휴대폰인 경우에만 앱 설정 화면에서 공개 키가 포함된 명령을 복사해 컴퓨터에서 실행하세요.</p><div class="cmd"><div><span class="p">$</span><code>omh mobile pair --allow-interactive '&lt;key&gt;'</code></div></div></div>
+    <div class="g-step rv"><span class="g-step__n">3</span><h3 data-i18n="guide.mobile.s3.t">호스트 키 고정 후 열기</h3><p data-i18n-html="guide.mobile.s3.d">명령이 출력한 호스트, 포트, 사용자를 입력하고 지문을 비교한 뒤 고정합니다. 터미널은 tmux 세션 <code>omh-mobile</code>에 붙고, 폰이 떠나 있어도 세션은 계속 돕니다.</p><div class="cmd"><div><span class="p">$</span><code>omh mobile session</code></div></div></div>
+  </div>
+  <div class="g-mlist g-mlist--3 rv" style="margin-top:56px">
+    <div><h3 data-i18n="guide.mobile.widgets.t">홈 화면 위젯</h3><p data-i18n-html="guide.mobile.widgets">Android 위젯 18개: 상태, todo, DAG 실행, 세션, 게이지, ASCII 아트. 금색 Hermes 위젯 네 개는 <code>hermes-mobile</code>에서 Hermes Agent TUI를 엽니다.</p></div>
+    <div><h3 data-i18n="guide.mobile.away.t">집 밖에서</h3><p data-i18n="guide.mobile.away">컴퓨터까지 가는 경로는 Tailscale처럼 직접 준비합니다. 앱은 포트를 열지 않고 중계 서버도 두지 않습니다.</p></div>
+    <div><h3 data-i18n="guide.mobile.not.t">아직 안 되는 것</h3><p data-i18n="guide.mobile.not">iOS는 아직 없고, Windows 컴퓨터에는 연결하지 못합니다. 컴퓨터에는 macOS나 Linux, OMH, SSH 서버, tmux가 필요합니다.</p></div>
+  </div>
+  <a class="g-link rv" style="margin-top:30px" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMH-MOBILE.md#install-and-set-up"><span data-i18n="guide.mobile.docs">설치 가이드와 문제 해결</span> ↗</a>
+</section>
+
 <section class="s" id="more" aria-labelledby="more-t">
-  <div class="rv"><div class="kicker caps"><b>08</b></div><h2 id="more-t" data-i18n="guide.more.title">그 밖의 기능</h2></div>
+  <div class="rv"><div class="kicker caps"><b>09</b></div><h2 id="more-t" data-i18n="guide.more.title">그 밖의 기능</h2></div>
   <div class="g-mlist g-mlist--3 rv">
     <div><h3 data-i18n="guide.more.maestro.t">ulw-maestro</h3><p data-i18n="guide.more.maestro">코딩 작업을 Claude Code나 Codex에 넘기고, 도는 동안 방향을 바꿀 수 있습니다.</p></div>
     <div><h3 data-i18n="guide.more.evidence.t">검증 상태 표시</h3><p data-i18n="guide.more.evidence">테스트·리뷰·CI가 실제로 통과해야 verified가 됩니다.</p></div>
@@ -676,7 +709,7 @@ kbd{margin:0 2px}
 
 <script src="/i18n.js"></script>
 <script src="/guide/guide-i18n.js"></script>
-<script>Object.entries({"chain.head.category":"category","chain.head.effort":"reasoning effort","chain.note":"그 결과물은 준비된 routing 설정일 뿐이며, 제공자 가용성·자격 증명·디스패치·실행의 증거가 아닙니다.","chain.review":"다른 model이 diff를 깨뜨려 보는 검토","chain.unspecified-high":"기본 작업 model","footer.definition":"Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 일의 종류마다 model chain을 두고, 서브에이전트를 병렬로 돌리고, 전문 skill을 쓰고, 검증된 결과만 완료로 보고합니다. omher는 그 데스크톱 앱입니다.","guide.fresh.body":"새 model이나 새 Hermes가 나오면 그냥 따라가지 않습니다. 돌아가는지 확인한 다음에 바꿉니다.","guide.fresh.c1.d":"먼저 router가 그 model을 알아보는지, provider가 어떤 effort 단계를 받아 주는지 확인합니다. 그다음에야 category 목록에 들어갑니다.","guide.fresh.c1.t":"새 model","guide.fresh.c3.d":"외부 작업을 참고한 skill은 어느 커밋을 보고 검토했는지 기록합니다. 원본이 바뀌면 반영하거나 거절하고 그 결정을 남기며, 결정 기록이 빠지면 CI가 막습니다.","guide.fresh.c3.t":"skill 출처","guide.install.s2.d":"skill을 설치하고 OMH를 Hermes에 등록합니다.","guide.install.s3.d":"category마다 한 줄씩 나오는 피커가 열립니다. 화살표 키로 model과 effort를 바꿉니다.","guide.install.s3.t":"model 고르기","guide.lede":"OMH는 \u003ca href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent\u003c/a> 위에 얹는 운영층입니다. 대화는 그대로 Hermes와 하고, OMH가 일을 여러 줄(lane)로 나눠 줄마다 맞는 model로 동시에 돌립니다.","guide.route.body":"category는 일의 종류입니다. category마다 model 순서가 정해져 있습니다. 1순위, 그다음 2순위.","guide.route.docs":"model routing 자세히","guide.route.note":"보이는 model은 지금 기본값입니다. 내 설정은 \u003ccode>omh model\u003c/code>에서 확인하고, 목록은 모두 직접 바꿀 수 있습니다.","guide.route.rule":"provider가 model을 거절하면 목록의 다음 model이 이어받습니다. 몰래 더 약한 model로 바꾸지 않습니다.","guide.route.title":"category와 model routing","guide.toc.routing":"category","guide.tui.body":"\u003ccode>omh\u003c/code>만 치면 내 Hermes 위에서 OMH 전용 터미널이 열립니다. model 호출과 승인은 그대로 Hermes가 하고, 화면만 OMH 것입니다. \u003ccode>/dag-ulw\u003c/code>는 그래프를 그린 뒤 lane마다 model·effort·토큰이 보이는 실시간 트리를 띄웁니다.","guide.what.c1.d":"lane마다 \u003ccode>quick\u003c/code>, \u003ccode>deep\u003c/code> 같은 category가 붙고, category가 model과 생각의 깊이(effort)를 정합니다.","guide.what.c1.t":"category별 model","guide.what.c3.d":"프론트엔드, 백엔드, Rust, 보안 리뷰 등 100개가 넘는 전문 skill. 부를 필요 없이 router가 맞는 skill을 붙입니다.","guide.what.c3.t":"전문 skill","install.doctor.note":"나중에 \u003ccode>omh update\u003c/code>로 갱신합니다. 명령을 설치한 installer로 업그레이드한 뒤, 관리 skill과 플러그인 번들, Hermes 등록을 새로 고칩니다.","route.state.choice":"직접 지정한 model을 쓸 수 없습니다. 임의로 대체하지 않습니다.","route.state.owner_default":"적합한 후보가 없습니다. 선택한 owner의 기본 model을 유지합니다.","route.state.resolved":"확인된 model이 선택되었습니다.","ulw.lead":"10개의 장기 레인. 평범한 말로 트리거만 말하면 나머지는 Hermes가 routing합니다."}).forEach(function(e){window.OMH_I18N.strings[e[0]]["ko"]=e[1];});</script><script src="/app.js"></script>
+<script>Object.entries({"chain.head.category":"category","chain.head.effort":"reasoning effort","chain.note":"그 결과물은 준비된 routing 설정일 뿐이며, 제공자 가용성·자격 증명·디스패치·실행의 증거가 아닙니다.","chain.review-deep":"다른 model이 diff를 깨뜨려 보는 검토","chain.unspecified-high":"기본 작업 model","footer.definition":"Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 일의 종류마다 model chain을 두고, 서브에이전트를 병렬로 돌리고, 전문 skill을 쓰고, 검증된 결과만 완료로 보고합니다. omher는 그 데스크톱 앱입니다.","guide.fresh.body":"새 model이나 새 Hermes가 나오면 그냥 따라가지 않습니다. 돌아가는지 확인한 다음에 바꿉니다.","guide.fresh.c1.d":"먼저 router가 그 model을 알아보는지, provider가 어떤 effort 단계를 받아 주는지 확인합니다. 그다음에야 category 목록에 들어갑니다.","guide.fresh.c1.t":"새 model","guide.fresh.c3.d":"외부 작업을 참고한 skill은 어느 커밋을 보고 검토했는지 기록합니다. 원본이 바뀌면 반영하거나 거절하고 그 결정을 남기며, 결정 기록이 빠지면 CI가 막습니다.","guide.fresh.c3.t":"skill 출처","guide.install.s2.d":"skill을 설치하고 OMH를 Hermes에 등록합니다.","guide.install.s3.d":"category마다 한 줄씩 나오는 피커가 열립니다. 화살표 키로 model과 effort를 바꿉니다.","guide.install.s3.t":"model 고르기","guide.lede":"OMH는 \u003ca href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent\u003c/a> 위에 얹는 운영층입니다. 대화는 그대로 Hermes와 하고, OMH가 일을 여러 줄(lane)로 나눠 줄마다 맞는 model로 동시에 돌립니다.","guide.route.body":"category는 일의 종류입니다. category마다 model 순서가 정해져 있습니다. 1순위, 그다음 2순위.","guide.route.docs":"model routing 자세히","guide.route.note":"보이는 model은 지금 기본값입니다. 내 설정은 \u003ccode>omh model\u003c/code>에서 확인하고, 목록은 모두 직접 바꿀 수 있습니다.","guide.route.rule":"provider가 model을 거절하면 목록의 다음 model이 이어받습니다. 몰래 더 약한 model로 바꾸지 않습니다.","guide.route.title":"category와 model routing","guide.toc.routing":"category","guide.tui.body":"\u003ccode>omh\u003c/code>만 치면 내 Hermes 위에서 OMH 전용 터미널이 열립니다. model 호출과 승인은 그대로 Hermes가 하고, 화면만 OMH 것입니다. \u003ccode>/dag-ulw\u003c/code>는 그래프를 그린 뒤 lane마다 model·effort·토큰이 보이는 실시간 트리를 띄웁니다.","guide.what.c1.d":"lane마다 \u003ccode>quick\u003c/code>, \u003ccode>deep\u003c/code> 같은 category가 붙고, category가 model과 생각의 깊이(effort)를 정합니다.","guide.what.c1.t":"category별 model","guide.what.c3.d":"프론트엔드, 백엔드, Rust, 보안 리뷰 등 100개가 넘는 전문 skill. 부를 필요 없이 router가 맞는 skill을 붙입니다.","guide.what.c3.t":"전문 skill","install.doctor.note":"나중에 \u003ccode>omh update\u003c/code>로 갱신합니다. 명령을 설치한 installer로 업그레이드한 뒤, 관리 skill과 플러그인 번들, Hermes 등록을 새로 고칩니다.","route.state.choice":"직접 지정한 model을 쓸 수 없습니다. 임의로 대체하지 않습니다.","route.state.owner_default":"적합한 후보가 없습니다. 선택한 owner의 기본 model을 유지합니다.","route.state.resolved":"확인된 model이 선택되었습니다.","ulw.lead":"10개의 장기 레인. 평범한 말로 트리거만 말하면 나머지는 Hermes가 routing합니다."}).forEach(function(e){window.OMH_I18N.strings[e[0]]["ko"]=e[1];});</script><script src="/app.js"></script>
 <script src="/guide/guide.js"></script>
 </body>
 </html>

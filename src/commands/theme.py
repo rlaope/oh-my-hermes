@@ -13,7 +13,8 @@ the report only, because the TUI falls back to an OMH palette it names
 `omh theme use <name>` is the one writer of the theme, and running it is the
 consent; `omh theme wallpaper on|off` writes the OMH TUI's living wallpaper
 choice in the same record, as `/wallpaper` inside the TUI does, and `omh theme
-update-check on|off` whether the TUI asks npm once a day for a newer release.
+update-check on|off` whether the TUI asks npm once a day for a newer release,
+and `omh theme suggest on|off|hermes|state` the opt-in next-prompt suggestion.
 The TUI reads the choice when it opens, so a change lands on the next
 `omh`; `/theme` inside the TUI switches the open session only.
 
@@ -42,7 +43,9 @@ from ..skin_pack import (
     SkinTheme,
     default_theme,
     effective_theme,
+    SUGGEST_CHOICES,
     read_runtime_choice,
+    read_suggest_choice,
     read_theme_choice,
     read_update_check_choice,
     read_wallpaper_choice,
@@ -50,6 +53,7 @@ from ..skin_pack import (
     theme_names,
     theme_store_path,
     write_runtime_choice,
+    write_suggest_choice,
     write_theme_choice,
     write_update_check_choice,
     write_wallpaper_choice,
@@ -69,6 +73,7 @@ THEME_REPAIR_SCHEMA_VERSION = "omh_theme_repair/v2"
 THEME_WALLPAPER_SCHEMA_VERSION = "omh_theme_wallpaper/v1"
 THEME_UPDATE_CHECK_SCHEMA_VERSION = "omh_theme_update_check/v1"
 THEME_RUNTIME_SCHEMA_VERSION = "omh_theme_runtime/v1"
+THEME_SUGGEST_SCHEMA_VERSION = "omh_theme_suggest/v1"
 
 
 def _language(args: argparse.Namespace) -> str:
@@ -285,6 +290,77 @@ def cmd_theme_runtime(args: argparse.Namespace) -> int:
         print("  Bare `omh` opens the TUI on the Hermes gateway that also serves the bots; a whole-gateway restart "
               "with a bot turn running pauses it until Hermes is back. `omh theme runtime own` (the default) gives "
               "the TUI a runtime of its own.")
+    return 0
+
+
+def cmd_theme_suggest(args: argparse.Namespace) -> int:
+    """`omh theme suggest on|off|hermes|state` saves the next-prompt suggestion's mode; alone, reports it.
+
+    Off by default. `hermes` (what `on` saves) asks Hermes, in one instruction
+    on each OMH TUI turn, to end its reply with a fenced `omh-next` block
+    holding one next prompt, stripped before the reply is kept or shown, with
+    OMH's own state as the fallback; `state` builds it from OMH's state only,
+    with no instruction and no token: the mode for a sensitive or local-only
+    setup. Tab fills the empty composer with it; nothing is ever sent for the
+    person.
+    """
+    from ..plugin_bundle.omh.next_prompt import SUGGEST_ENV, suggest_mode
+
+    _reject_list_flag(args)
+    requested = str(getattr(args, "value", "") or "").strip().lower()
+    requested = {"on": "hermes"}.get(requested, requested)
+    if requested not in ("", *SUGGEST_CHOICES):
+        print(f"omh: the next-prompt suggestion is on, off, hermes or state, not {requested!r}: "
+              "`omh theme suggest on` or `omh theme suggest off`.")
+        return 2
+    paths = _paths(args)
+    saved = read_suggest_choice(paths.omh_home)
+    payload: dict[str, object] = {
+        "schema_version": THEME_SUGGEST_SCHEMA_VERSION,
+        "suggest": saved or "off",
+        "source": "default" if saved is None else "saved",
+        "changed": False,
+        "store_path": str(theme_store_path(paths.omh_home)),
+    }
+    if requested:
+        payload.update({"previous": saved or "off", "suggest": requested, "source": "saved"})
+        if saved != requested:
+            try:
+                write_suggest_choice(paths.omh_home, requested)
+            except OSError as exc:
+                raise OmhError(
+                    f"could not save the suggestion mode to {theme_store_path(paths.omh_home)}: {exc}") from exc
+            payload["changed"] = True
+    effective = suggest_mode(os.environ, paths.omh_home) or "off"
+    payload["effective"] = effective
+    if _wants_json(args):
+        _print_json(payload)
+        return 0
+    use_color = _use_color()
+    print(_color(f"OMH next-prompt suggestion: {payload['suggest']}", "1;36", use_color))
+    if not requested:
+        print(f"  {'Saved' if saved is not None else 'Nothing saved; off by default'} in {payload['store_path']}.")
+    elif payload["changed"]:
+        print(f"  Saved {requested} in {payload['store_path']}.")
+    else:
+        print(f"  No change: {requested} is already saved.")
+    if effective != payload["suggest"]:
+        if effective == "off":
+            print(f"  {SUGGEST_ENV} holds the OMH TUI in this terminal off; Hermes is still asked for the block "
+                  "while hermes is saved.")
+        elif payload["suggest"] == "hermes":
+            print(f"  {SUGGEST_ENV} makes the OMH TUI in this terminal show state suggestions; Hermes is still "
+                  "asked for the block because hermes is saved.")
+        else:
+            print(f"  {SUGGEST_ENV} turns the OMH TUI on in this terminal with state suggestions only: Hermes is "
+                  "asked for the block only when `omh theme suggest hermes` is saved.")
+    print(_color("Next", "1;32", use_color))
+    print("  The OMH TUI reads it when it opens, and the OMH plugin inside Hermes on each turn. With it on, the "
+          "TUI shows one suggested next prompt as ghost text in the empty composer after a reply: Tab (or Right) "
+          "fills the composer, Esc or any key drops it, and Enter stays yours. `hermes` asks Hermes for it in the "
+          "same turn (a few output tokens); `state` builds it from OMH's own state with no token, the mode for a "
+          f"sensitive or local-only setup. {SUGGEST_ENV}=1|state|0 changes the TUI in one terminal only; Hermes is "
+          "asked for the block only when the saved choice is hermes.")
     return 0
 
 
@@ -519,6 +595,15 @@ def _add_theme_commands(sub) -> None:
     theme_runtime.add_argument("value", nargs="?", help="own or shared; omit to show the saved choice.")
     _add_shared_theme_arguments(theme_runtime, "Print the machine-readable runtime payload.")
     theme_runtime.set_defaults(func=cmd_theme_runtime)
+
+    theme_suggest = theme_sub.add_parser(
+        "suggest",
+        help="The opt-in next-prompt suggestion in the OMH TUI (Tab fills it, nothing is sent for you): on (= hermes), "
+             "off (the default), hermes or state; alone, show it.",
+    )
+    theme_suggest.add_argument("value", nargs="?", help="on, off, hermes or state; omit to show the saved choice.")
+    _add_shared_theme_arguments(theme_suggest, "Print the machine-readable suggestion payload.")
+    theme_suggest.set_defaults(func=cmd_theme_suggest)
 
     theme_repair = theme_sub.add_parser("repair", help="Retired: OMH installs no skin files into Hermes. Does nothing.")
     theme_repair.add_argument("name", nargs="?", help="Accepted for compatibility and ignored.")

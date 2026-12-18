@@ -1,8 +1,8 @@
 /* Side panel tabs (Terminal, Schedule, Worktrees, Diff). Same tokens and small radii as the rest of the app;
    selected tab is gray, never the brand gradient. */
 .pn-tabs {
-  gap: 2px;
-  padding: 0 8px 0 8px;
+  gap: 1px;
+  padding: 0 6px;
   justify-content: flex-start;
   border-bottom: 1px solid var(--line-soft);
 }
@@ -16,30 +16,42 @@
 .pn-tabs > .pn-max + :last-child {
   margin-left: 0;
 }
+.pn-tabs > .ui-ib {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
 .pn-tab {
   height: 26px;
-  padding: 0 7px;
-  border-radius: var(--r-sm);
+  padding: 0 5px;
+  border-radius: var(--r);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
+  gap: 4px;
+  color: var(--quiet);
+  font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
+  flex: none;
+  transition:
+    background var(--dur-focus) var(--ease-out-quint),
+    color var(--dur-focus) var(--ease-out-quint);
 }
 .pn-tab svg {
   width: 14px;
   height: 14px;
   flex: none;
+  opacity: 0.76;
 }
-/* hover lights the icon only: the fill is the selected tab's. Leaving Details widens the panel by 100px, which
-   slides another tab under the pointer that just clicked; with a fill it read as a second selected tab. */
 .pn-tab:hover {
   color: var(--ink);
 }
+.pn-tab:hover svg,
+.pn-tab.on svg {
+  opacity: 1;
+}
 .pn-tab.on {
-  background: var(--raise2);
+  background: var(--active-row);
   color: var(--ink);
   font-weight: 600;
 }
@@ -62,8 +74,9 @@
   align-items: center;
   gap: 6px;
   margin: 2px 4px 8px;
-  font-size: 10.5px;
-  letter-spacing: 0.06em;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--quiet);
 }
@@ -246,11 +259,8 @@
   color: var(--danger);
 }
 .pn-st.warn {
-  color: #d39b2a;
+  color: var(--needs-text);
   font-weight: 600;
-}
-[data-theme="light"] .pn-st.warn {
-  color: #a36d0c;
 }
 
 /* Diff */
@@ -270,6 +280,74 @@
   background: var(--raise);
   color: var(--ink);
   font-size: 12px;
+}
+.pn-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 2px 10px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-soft);
+  background: var(--bg);
+}
+.pn-scope-tab {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: calc(var(--r-sm) - 1px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--quiet);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--dur-focus) var(--ease-out-quint),
+    color var(--dur-focus) var(--ease-out-quint),
+    border-color var(--dur-focus) var(--ease-out-quint);
+}
+.pn-scope-tab:hover {
+  color: var(--ink);
+}
+.pn-scope-tab.on {
+  background: var(--active-row);
+  border-color: var(--line);
+  color: var(--ink);
+  font-weight: 600;
+}
+.pn-scope-tab:focus-visible {
+  outline: 2px solid var(--focus, var(--ink));
+  outline-offset: 1px;
+}
+.pn-branch-meta {
+  margin: -4px 4px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+.pn-branch-dirty {
+  margin: 0 4px 8px;
+  font-size: 11.5px;
+  color: var(--quiet);
+  line-height: 1.45;
+}
+.pn-branch-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.pn-branch-link:focus-visible {
+  outline: 2px solid var(--focus, var(--ink));
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 .pn-diff,
 .pn-new {
@@ -372,7 +450,7 @@
   height: 16px;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   background: var(--accent);
   color: var(--bg);
   font: 600 11px/16px var(--mono);
@@ -390,7 +468,7 @@
   border: 1px solid var(--line);
   border-radius: var(--r);
   background: var(--raise);
-  font-family: var(--sans, inherit);
+  font-family: var(--font);
 }
 .dc-box {
   padding: 6px;
@@ -403,7 +481,7 @@
   resize: vertical;
   padding: 6px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--r);
   background: var(--bg);
   color: var(--ink);
   font: inherit;
@@ -421,7 +499,7 @@
   height: 24px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--r);
   background: var(--bg);
   color: var(--ink);
   font-size: 12px;
@@ -503,7 +581,7 @@
   width: 100%;
   padding: 6px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r);
   background: none;
   color: var(--ink);
   text-align: left;
@@ -553,10 +631,36 @@
 .pn-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pn-btn { font: inherit; font-size: 11.5px; padding: 4px 9px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; transition: background 0.12s, border-color 0.12s, color 0.12s; }
 .pn-btn:hover:not(:disabled) { background: var(--raise2); }
-.pn-btn.on { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); border-color: color-mix(in srgb, var(--accent) 48%, var(--line)); color: var(--ink); }
+.pn-btn.on { background: var(--active-row); border-color: var(--line); color: var(--ink); font-weight: 500; }
 .pn-btn:disabled { opacity: 0.5; cursor: default; }
 .pn-btn-danger { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); color: var(--danger); }
 .pn-steer-row { display: flex; gap: 6px; }
 .pn-input { flex: 1; min-width: 0; font: inherit; font-size: 11.5px; padding: 4px 8px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .pn-pre { margin: 0; padding: 8px; border-radius: var(--r-sm); background: var(--bg); border: 1px solid var(--line); font: 11px/1.4 var(--mono); color: var(--body); max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 .pn-note { font-size: 11.5px; color: var(--muted); padding: 4px 8px; border-radius: var(--r-sm); background: var(--raise2); }
+
+/* Diff tab ship row (rule 93): small type, semantic radii, solid matte states, no gradient or glow */
+.sh-row { margin: 10px 0 0; padding: 8px; border: 1px solid var(--line-soft); border-radius: var(--r); background: var(--raise); display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.sh-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sh-br { font-size: 11.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sh-ab { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.sh-files { margin-left: auto; font: inherit; font-size: 11px; color: var(--muted); background: none; border: 0; padding: 2px 4px; border-radius: var(--r-sm); cursor: pointer; white-space: nowrap; }
+.sh-files:hover, .sh-files[aria-expanded="true"] { background: var(--raise2); color: var(--ink); }
+.sh-files:focus-visible { outline: 1px solid var(--quiet); outline-offset: 1px; }
+.sh-list { display: flex; flex-direction: column; gap: 2px; max-height: 140px; overflow: auto; }
+.sh-file { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink); min-width: 0; }
+.sh-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-msg { font: inherit; font-size: 12px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 5px 7px; resize: vertical; min-height: 38px; }
+.sh-msg:focus { outline: none; border-color: var(--quiet); }
+.sh-msg:focus-visible { outline: 1px solid var(--quiet); outline-offset: 1px; }
+.sh-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.sh-b { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.sh-b:hover:not(:disabled) { background: var(--raise2); }
+.sh-b:focus-visible { outline: 1px solid var(--quiet); outline-offset: 1px; }
+.sh-b:disabled { color: var(--quiet); cursor: default; }
+.sh-note { font-size: 11px; color: var(--muted); }
+.sh-said { padding: 6px 8px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--ok) 12%, var(--bg)); }
+.sh-said pre { margin: 0; font-family: var(--mono); font-size: 11px; white-space: pre-wrap; word-break: break-word; color: var(--ink); }
+.sh-bad { background: color-mix(in srgb, var(--danger) 12%, var(--bg)); }
+.sh-url { display: block; margin-top: 4px; padding: 0; font-size: 11px; color: var(--link); background: none; border: 0; text-align: left; cursor: pointer; word-break: break-all; }
+.sh-url:focus-visible { outline: 1px solid var(--quiet); outline-offset: 1px; }

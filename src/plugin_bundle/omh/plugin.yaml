@@ -1,6 +1,6 @@
 name: omh
 kind: standalone
-version: "5.0.4"
+version: "5.0.7"
 requires_hermes: ">=0.21.1"
 description: "Oh My Hermes native bridge for metadata-only runtime status, HUD, role context, bounded evidence probes, evidence-boundary context, a deterministic file-backed memory provider, and one opt-in tool (omh_jev_ask) that sends typed questions to Jev with the user's own key only when the user asks for Jev."
 author: oh-my-hermes maintainers
@@ -39,12 +39,18 @@ provides_tools:
 capabilities:
   - llm.session_fork
   - conversation.cards
+provides_middleware:
+  - llm_execution
+  - llm_request
+  - tool_request
 provides_hooks:
   - kanban_task_blocked
   - kanban_task_claimed
   - kanban_task_completed
   - on_human_input_request
   - on_session_end
+  - on_session_finalize
+  - on_session_reset
   - on_session_start
   - on_skill_lifecycle
   - post_api_request

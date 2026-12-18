@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _tui_lines import lines_text
 from omh.tui.gateway import Event
 from omh.tui.app import _copied_part
-from omh.tui.markdown import MarkdownState, TableColumns, fit_columns, render_lines, render_markdown
+from omh.tui.markdown import MarkdownState, TableColumns, fit_columns, render_lines, render_markdown, split_table_row
 from omh.tui.style import Line
 from omh.tui.theme import DEFAULT_THEME as THEME, without_colour
 from omh.tui.transcript import Transcript, _stable_lines
@@ -107,6 +107,16 @@ def box_rows(texts: list[str]) -> list[list[str]]:
 
 
 class WideTableLayoutTests(unittest.TestCase):
+    def test_escaped_pipe_at_the_end_of_the_last_cell(self) -> None:
+        for end in ("", " |"):
+            source = "| Region | Path |\n|---|---|\n| Seoul | A\\|" + end
+            for width in (40, 80, 120):
+                with self.subTest(width=width, end=end):
+                    row = next(line for line in lines_text(self.render(source, width)) if "Seoul" in line)
+                    self.assertIn("A|", row)
+        self.assertEqual(split_table_row(r"| A\\| B\\|"), [r"A\\", r"B\\"])
+        self.assertEqual(split_table_row(r"| A\\\| B\\\|"), [r"A\\| B\\|"])
+
     def render(self, source: str, width: int, theme=THEME) -> list[Line]:
         return render_lines(source.split("\n"), MarkdownState(), width, theme)[0]
 

@@ -17,6 +17,8 @@ metadata:
 
 Required: source/image, create/edit, format, ratio, headline or source text, audience, language mode, card sections, source excerpts, or preserve/remove constraints. Output: visual_prompt_card/v1, image_generation_setup/v1 when generator capability is missing, source-specific visual format, detected domain_key, domain-aware visual theme, poster_archetype/v1, poster archetype visual grammar, background, texture, camera, and lighting direction, image-safe card copy, generation prompt, image transformation brief when editing a supplied image, negative prompt, quality checks, visual evidence boundary, visual_generation_receipt/v1 when a producer reports an image attempt, requested route separate from observed route.
 
+Separate exact copy from art direction and protect unchanged areas in photo edits. Use `references/design-study.md` for relevant checks. Techniques are optional.
+
 **Do Not Use When:** The user wants a general-purpose stylized infographic generated directly from a layout-by-style preset rather than an OMH evidence-bounded PR/meeting card brief; load Hermes' bundled `baoyu-infographic` skill instead of this one.
 
 ## Why This Exists
@@ -52,9 +54,9 @@ Quality bar:
 - Expose the detected `domain_key` so wrappers and users can explain why a domain-specific scene and poster archetype were selected.
 - Adapt scene, texture, depth, lighting, camera, motifs, palette, and composition to domains such as security, commerce, sports, fashion, finance, developer work, or research.
 - Resolve a poster archetype such as Swiss grid, cinematic key-art, editorial magazine, constructivist photomontage, data infographic, product ad, technical brutalist, museum exhibition, sports event, or luxury lookbook.
-- Ask image tools to render the domain-specific environment first, then place readable card modules on top; reject flat vector clipart, plain gradients, generic glass cards, color-swapped templates, and low-detail wallpaper.
-- Preserve a stable OMH img-summary format contract: source badge, headline, source-kind subtitle, content modules, evidence footer, and small `OMH generated` mark (on request, delete its clause from the prompt).
-- Use long_scroll or extended rows when the card needs a document-style vertical canvas with more sections or denser text.
+- Let the brief govern composition. For an open direction use `visual prompt-card --minimal` to omit inferred scenery and recipes. An explicit archetype still applies. Set exact copy separately when lettering drifts.
+- Preserve the headline, source labels, supporting details and evidence from supplied copy. A label may double as a source badge or footer. Keep the small `OMH generated` mark (on request, delete its clause from the prompt).
+- Use long_scroll or extended rows for flexible document canvases. For fixed sizes, simplify the artwork or obtain shorter approved copy before rendering.
 - Keep visible card text readable and faithful to supplied source or structured sections; do not shrink paragraphs into tiny poster copy.
 - Read every visible string back from an observed card and compare it with the card copy; a misspelled name, number or date, or garbled CJK, fails the attempt: regenerate with shorter copy or add the text outside the model.
 - Separate prompt prepared, image generated, visual QA passed, and delivered states.

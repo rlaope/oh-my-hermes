@@ -10,8 +10,8 @@
   border-radius: 50%;
   object-fit: cover;
 }
-/* Brand mark (OmherMark.tsx): white Hermes silhouette over the active palette's diagonal gradient tile.
-   Under Amethyst, draws the unboxed silhouette tinted with --g-mark via CSS mask-image. */
+/* Brand mark (OmherMark.tsx): white Hermes silhouette over the active theme & colour set's diagonal gradient tile
+   (--g-mark, falling back to --g-accent). Under Amethyst, draws the unboxed silhouette tinted with --g-mark. */
 .ui-omh-mark {
   position: relative;
   display: inline-flex;
@@ -19,9 +19,10 @@
   justify-content: center;
   flex: none;
   border-radius: 25%;
-  background: var(--g-accent);
+  background: var(--g-mark, var(--g-accent));
   overflow: hidden;
   line-height: 0;
+  transition: background var(--dur-focus) var(--ease-out-quint);
 }
 .ui-omh-mark img {
   display: block;
@@ -102,7 +103,7 @@ button.ui-pill:hover {
   z-index: 20;
   background: var(--pop);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--r);
   padding: 6px;
   box-shadow: var(--pop-shadow);
   animation: pop 0.16s ease both;
@@ -134,7 +135,7 @@ button.ui-pill:hover {
   /* arc length and thickness; the tail fades in from transparent over the first 25% of the arc */
   --ring-arc: 140deg;
   --ring-w: 2.5px;
-  --ring-c: var(--term-run, var(--w1));
+  --ring-c: var(--term-run);
   --ring1: color-mix(in srgb, var(--l1) 80%, #fff);
   --ring2: var(--ring-c);
   --ring3: color-mix(in srgb, var(--ring-c) 85%, #fff);
@@ -182,7 +183,7 @@ button.ui-pill:hover {
 /* on light the stops go a shade deeper and the track lighter, so the arc, not the circle, is what you see;
    no glow (a halo on white reads as blur), and the head is the undarkened accent */
 [data-theme="light"] .ui-ring {
-  --ring-c: var(--term-run, var(--l1));
+  --ring-c: var(--term-run);
   --ring1: color-mix(in srgb, var(--ring-c) 60%, #fff);
   --ring2: var(--ring-c);
   --ring3: color-mix(in srgb, var(--ring-c) 86%, #000);
@@ -289,28 +290,16 @@ button.ui-pill:hover {
   color: var(--muted);
 }
 .pr-ic[data-state="open"] {
-  color: #3fb950;
+  color: var(--pr-open);
 }
 .pr-ic[data-state="merged"] {
-  color: #a371f7;
+  color: var(--pr-merged);
 }
 .pr-ic[data-state="closed"] {
-  color: #f85149;
+  color: var(--pr-closed);
 }
 .pr-ic[data-state="draft"] {
-  color: #9198a1;
-}
-[data-theme="light"] .pr-ic[data-state="open"] {
-  color: #1a7f37;
-}
-[data-theme="light"] .pr-ic[data-state="merged"] {
-  color: #8250df;
-}
-[data-theme="light"] .pr-ic[data-state="closed"] {
-  color: #d1242f;
-}
-[data-theme="light"] .pr-ic[data-state="draft"] {
-  color: #59636e;
+  color: var(--pr-draft);
 }
 
 /* OMH memory recall line: crisp open-book line-art mark beside "OMH — recalled …" across activity, NowLine and sidebar. */

@@ -33,11 +33,13 @@ def exercise_workflow(root: Path, scenario: str) -> tuple[int, list[list[str]], 
     if scenario != 'missing':
         (root / 'remote-body.md').write_bytes(notes.read_bytes() + (b'drift' if scenario == 'drift' else b''))
     (root / 'wheel.whl').write_bytes(b'fixture wheel')
+    (root / 'omh-celestials.zip').write_bytes(b'fixture theme archive')
     (root / 'evidence.json').write_text('{}')
     environment = dict(os.environ, PATH=str(binary) + os.pathsep + os.environ['PATH'],
                        QA_ROOT=str(root), QA_SCENARIO=scenario,
                        QA_PYTHON=Path(sys.executable).as_posix(), QA_GH_FIXTURE=Path(__file__).resolve().as_posix(),
                        OMH_WHEEL=str(root / 'wheel.whl'), OMH_EVIDENCE_ASSET=str(root / 'evidence.json'),
+                       OMH_CELESTIALS=str(root / 'omh-celestials.zip'),
                        OMH_NOTES_FILE=str(notes), RELEASE_TAG='v2.0.4', RELEASE_CHANNEL='stable',
                        GITHUB_REPOSITORY='fixture/repo', RUNNER_TEMP=str(root),
                        OMH_HOME=str(root / 'omh'), HERMES_HOME=str(root / 'hermes'))
@@ -74,7 +76,10 @@ def gh_fixture() -> int:
             if field == 'body':
                 print(json.dumps({'body': (root / 'remote-body.md').read_text()}))
             elif field == 'assets':
-                print('0')
+                if 'select(.name == "omh-celestials.zip")' in args[-1]:
+                    print({'theme_present': 1, 'theme_duplicate': 2}.get(scenario, 0))
+                else:
+                    print('0')
             else:
                 return 2
         return 0

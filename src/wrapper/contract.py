@@ -322,6 +322,8 @@ VISIBLE_ACTIONS = (
     "show_promotion_gate",
     "prepare_compression_plan",
     "show_compression_quality_gate",
+    "prepare_steering_plan",
+    "show_steering_damage_gate",
     "prepare_mobile_release_plan",
     "show_rollout_halt",
     "prepare_control_test_plan",
@@ -520,6 +522,7 @@ VISIBLE_ACTIONS = (
     "prepare_review_or_followup_handoff",
     "run_local_operator_check",
     "apply_capability_toggle",
+    "run_mobile_pair",
     "show_running_work_board",
     "declare_plan_checklist",
     "show_achievements_summary",
@@ -725,6 +728,7 @@ _DIRECT_WORKFLOW_SKILLS = {
     # `omh-plan` because it needs a safe plan first", so asking to turn memory
     # off got a planning card instead of the toggle.
     "capability-toggle",
+    "mobile-pair",
     "running-work-board",
     "todo-checklist",
     *_RETAINED_DELEGATION_SKILLS,
@@ -1109,6 +1113,7 @@ _ACK_PRIMARY_ACTIONS_BY_NEXT_ACTION = {
     "prepare_review_or_followup_handoff": ("prepare_review_or_followup_handoff", "Prepare review"),
     "run_local_operator_check": ("run_local_operator_check", "Show local check"),
     "apply_capability_toggle": ("apply_capability_toggle", "Show capability policy"),
+    "run_mobile_pair": ("run_mobile_pair", "Pair the phone"),
     "show_running_work_board": ("show_running_work_board", "Show running work"),
     "declare_plan_checklist": ("declare_plan_checklist", "Declare checklist"),
     "show_achievements_summary": ("show_achievements_summary", "Show achievements"),
@@ -1206,6 +1211,8 @@ _ACK_PRIMARY_ACTIONS_BY_NEXT_ACTION = {
     "show_promotion_gate": ("show_promotion_gate", "Show the promotion gate"),
     "prepare_compression_plan": ("prepare_compression_plan", "Plan the compression"),
     "show_compression_quality_gate": ("show_compression_quality_gate", "Show the quality gate"),
+    "prepare_steering_plan": ("prepare_steering_plan", "Plan the steering"),
+    "show_steering_damage_gate": ("show_steering_damage_gate", "Show the damage gate"),
     "prepare_mobile_release_plan": ("prepare_mobile_release_plan", "Plan the store release"),
     "show_rollout_halt": ("show_rollout_halt", "Show the halt thresholds"),
     "prepare_control_test_plan": ("prepare_control_test_plan", "Plan the control test"),
@@ -3112,6 +3119,38 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
             "with/without lift",
         ],
     },
+    "heretic": {
+        "kind": "steering_plan",
+        "headline": "I can plan a training-free edit of this model's behavior, and keep it only if it beats the baseline without damage.",
+        "body": (
+            "I will name the lane (a style behavior or refusals) and how it is scored, take your contrast prompt sets "
+            "with a held-out split, score the unmodified model and your held-out task first, and keep a trial only when "
+            "the behavior improves by your margin while KL and the task score stay inside budget. The weight edit runs "
+            "in your own tool on your hardware; I edit no weights and run no model."
+        ),
+        "phase": "steering_plan_prepared",
+        "next_action": "prepare_steering_plan",
+        "artifact_schema": "steering_target/v1",
+        "claim_boundary_suffix": "It is not an edited model, a behavior or refusal rate, a KL value, or a task score until the output is observed.",
+        "actions": [
+            {"id": "prepare_steering_plan", "label": "Plan the steering", "style": "primary"},
+            {"id": "show_steering_damage_gate", "label": "Show the damage gate", "style": "secondary"},
+            {"id": "show_status", "label": "Show status", "style": "secondary"},
+        ],
+        "recommended_flow": [
+            "name_the_lane_scorer_and_margin",
+            "take_contrast_prompt_sets_with_a_held_out_split",
+            "score_the_unmodified_baseline_and_task",
+            "run_trials_in_the_persons_tool",
+            "keep_only_a_trial_inside_the_damage_gate",
+        ],
+        "evidence_not_observed": [
+            "edited model",
+            "behavior or refusal rate",
+            "kl divergence",
+            "task score",
+        ],
+    },
     "bot-template": {
         "kind": "bot_template",
         "headline": "I can apply a bot template to this bot, with every schedule created paused.",
@@ -4576,6 +4615,31 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS.update(
                 {"id": "apply_capability_toggle", "label": "Show capability policy", "style": "primary"},
             ],
         },
+        "mobile-pair": {
+            "kind": "mobile_pair",
+            "headline": "I can pair the omh-mobile app on your phone with this computer.",
+            "body": (
+                "Pairing lets this phone run commands in a terminal as your account. Only pair a phone you trust. "
+                "With your explicit approval I can run `omh mobile pair --allow-interactive --json` with its public "
+                "key and give you the host, port, user and fingerprint. You control Remote Login."
+            ),
+            "phase": "mobile_pair_prepared",
+            "next_action": "run_mobile_pair",
+            "artifact_schema": "omh_mobile_pair/v1",
+            "evidence_not_observed": [
+                "SSH key line write",
+                "SSH server running",
+                "the phone connecting",
+                "host key pinned in the app",
+            ],
+            "claim_boundary_suffix": (
+                "It prepares the computer's side of the link; it is not evidence that the phone connected, that "
+                "Remote Login is on, or that the host key was pinned."
+            ),
+            "actions": [
+                {"id": "run_mobile_pair", "label": "Pair the phone", "style": "primary"},
+            ],
+        },
         "running-work-board": {
             "kind": "running_work_board",
             "headline": "I can show what coding work is running right now.",
@@ -5777,7 +5841,7 @@ def _copy_messenger_rendering_payload(value: dict[str, object]) -> dict[str, obj
     return copied
 
 
-@lru_cache(maxsize=2048)
+@lru_cache(maxsize=8192)
 def _build_chat_interaction_payload_cached(
     message: str,
     source: str,

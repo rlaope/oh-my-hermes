@@ -36,6 +36,8 @@ STORE_TARGETS = {
     "todos/": f"runtime/todos/{KEY}.json",
     "todo.json": "runtime/todo.json",
     "pr_delivery/": "runtime/pr_delivery/grant-0123456789abcdef.json",
+    "kanban_lifecycle/": "runtime/kanban_lifecycle/0123456789abcdef01234567/receipts/t_1a2b3c4d.json",
+    "kanban_dag_evidence/": "runtime/kanban_dag_evidence/" + ("a" * 64) + "/obs/suite.json",
 }
 
 
@@ -108,6 +110,39 @@ class EvidenceStoreWritesAreBlockedTest(_Home):
             "*** End Patch\n"
         )
         self.assertBlocked(self.call("patch", {"mode": "patch", "patch": body}), "todo.json")
+
+    def test_a_modeless_v4a_patch_and_mismatched_mode_hints_into_a_store_are_blocked(self) -> None:
+        body = (
+            "*** Begin Patch\n"
+            f"*** Add File: {self.home / STORE_TARGETS['delegation/']}\n+{{}}\n"
+            "*** End Patch\n"
+        )
+        # Hermes' advertised V4A shape omits `mode` (and models may send empty/null replace fields).
+        self.assertBlocked(self.call("patch", {"patch": body}, session=f"{SESSION}-v4a-bare"), "delegation/")
+        self.assertBlocked(
+            self.call("patch", {"patch": body, "path": "", "old_string": None}, session=f"{SESSION}-v4a-empty"),
+            "delegation/",
+        )
+        # Hermes ignores `mode="replace"` when only `patch` is populated.
+        self.assertBlocked(
+            self.call("patch", {"mode": "replace", "patch": body}, session=f"{SESSION}-v4a-hint"),
+            "delegation/",
+        )
+        # Hermes ignores `mode="patch"` when `patch` is absent/blank and `path` is populated.
+        target = str(self.home / STORE_TARGETS["todo.json"])
+        self.assertBlocked(
+            self.call("patch", {"mode": "patch", "path": target, "old_string": "a", "new_string": "b"},
+                      session=f"{SESSION}-replace-hint"),
+            "todo.json",
+        )
+        # Negative case: when both shapes are populated, `mode="replace"` selects `path` only.
+        self.assertIsNone(
+            self.call(
+                "patch",
+                {"mode": "replace", "path": "notes.txt", "old_string": "a", "new_string": "b", "patch": body},
+                session=f"{SESSION}-tie-replace",
+            )
+        )
 
     def test_dot_dot_tilde_and_symlink_routes_into_a_store_are_blocked(self) -> None:
         dotted = str(self.home / "runtime" / "dag" / ".." / "journal" / "decision_gates.jsonl")

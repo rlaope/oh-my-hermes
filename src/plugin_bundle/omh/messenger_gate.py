@@ -31,6 +31,7 @@ there, streaming is off and the profile does not run Codex's app-server) the
 model is the judge instead: steps 1 and R2 are off, the message opens a turn,
 and the turn is told to answer ``[SHUTUP]`` to be quiet or, on a message not
 known to be addressed to the bot, ``[SILENT]`` when it is not for the bot.
+A bare call asks for a visible acknowledgement and cannot re-mute the thread.
 Steps 2, 3 and R1 stand.
 
 Only senders Hermes authorizes are gated. Every skip is appended to a bounded
@@ -112,6 +113,7 @@ class Message(NamedTuple):
     reply_to_own: bool = False
     reply_expected: bool | None = None
     in_thread: bool = False
+    has_attachments: bool = False
 
 
 # --- text folding -------------------------------------------------------------
@@ -241,6 +243,26 @@ def _says_you(folded: str) -> bool:
 class Decision(NamedTuple):
     action: str  # "allow", "unmute", "mute", "skip"
     reason: str = ""
+    bare_call: bool = False
+
+
+def _bare_call(message: Message, names: tuple[str, ...]) -> bool:
+    """Only the bot's name or mention, possibly with punctuation.
+
+    Hermes can strip its own mention. Check both forms so a second addressee
+    or a quiet request in the raw message never becomes a bare call.
+    """
+    if message.has_attachments:
+        return False
+    for text in (message.text, message.raw_text):
+        if not text:
+            continue
+        if any(uid not in message.self_ids for uid in _MENTION.findall(text)):
+            return False
+        folded = _fold(_MENTION.sub(" ", text)).strip()
+        if folded[leading_call(folded, names):].strip(" .,!?。、"):
+            return False
+    return True
 
 
 _QUIET_DISALLOWED_CHARS = _QUOTE_OPENERS | _QUESTION_MARKS | frozenset("~`")
@@ -315,7 +337,8 @@ def decide(message: Message, *, muted: bool, mode: str = DEFAULT_GATE_MODE, judg
     ):
         return Decision("mute", REASON_QUIET)
     if addressed:
-        return Decision("unmute")
+        bare_call = judged and (self_mentioned or called) and _bare_call(message, self_names)
+        return Decision("unmute", bare_call=bare_call)
     if muted:
         return Decision("skip", REASON_MUTED)
     if mode != "on":
@@ -655,6 +678,11 @@ def message_from_event(event: object, adapter: object, settings: dict[str, Any])
         reply_to_own = reply_to_own or _discord_reply_to_own(raw, self_ids)
         self_mentioned = _discord_self_mentioned(raw, self_ids)
     reply_expected = getattr(event, "reply_expected", None)
+    # Hermes can include media from the thread root. Only this message's attachments count.
+    if isinstance(raw, dict):
+        attachments = raw.get("files") or raw.get("attachments")
+    else:
+        attachments = getattr(raw, "attachments", None) or getattr(event, "media_urls", None)
     return Message(
         text=_text(getattr(event, "text", None)),
         raw_text=_raw_text(platform, raw),
@@ -665,6 +693,7 @@ def message_from_event(event: object, adapter: object, settings: dict[str, Any])
         reply_to_own=reply_to_own,
         reply_expected=reply_expected if isinstance(reply_expected, bool) else None,
         in_thread=_in_thread(platform, event, source),
+        has_attachments=bool(attachments),
     )
 
 
@@ -722,7 +751,7 @@ def ack_call(adapter: object, event: object, platform: str, *, muted: bool = Fal
 
 
 def _judged_room_record(omh_home: Path, key: str, adapter: object, event: object, platform: str, mode: str,
-                        tick: float, loop: object, *, addressed: bool) -> Room:
+                        tick: float, loop: object, *, decision: Decision) -> Room:
     """What a turn in a judged room needs if it answers ``[SHUTUP]``: the same mute and 🫡 a quiet word gets.
 
     Both markers leave one line in the skip log, so a wrong silence can be found.
@@ -735,7 +764,8 @@ def _judged_room_record(omh_home: Path, key: str, adapter: object, event: object
         mute=lambda muted_ts: write_mute(omh_home, key, {"muted_ts": muted_ts, "by": by, "judged": True}),
         react=lambda: ack_call(adapter, event, platform),
         loop=loop,
-        addressed=addressed,
+        addressed=decision.action == "unmute",
+        bare_call=decision.bare_call,
         log=lambda marker, ts: append_skip(omh_home, {
             "ts": ts, "reason": REASON_JUDGED_SILENT, "marker": marker, "key": key, "text": text, "user_id": by,
         }),
@@ -788,7 +818,7 @@ def gate_event(event: object, gateway: object, *, hermes_home: Path | None = Non
             note_silence_room(key, tick)
         if judged:
             note_room(key, _judged_room_record(omh_home, key, adapter, event, platform, settings["mode"], tick,
-                                               gateway_loop(gateway), addressed=decision.action == "unmute"))
+                                               gateway_loop(gateway), decision=decision))
         return None, None
     entry = {
         "ts": tick, "reason": decision.reason, "key": key,

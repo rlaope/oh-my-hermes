@@ -33,6 +33,7 @@ from . import runtime_paths
 from .awareness_delivery import _with_windows_retry
 from .hermes_delegation import (
     HERMES_MIXTURE_CATEGORY_CHAINS,
+    MIXTURE_CATEGORY_ALIASES,
     MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION,
     _CHAIN_TOKEN_RE,
     _strict_json_loads,
@@ -420,6 +421,10 @@ def compose_override_document(
         default_chain = HERMES_MIXTURE_CATEGORY_CHAINS.get(name)
         if default_chain is None:
             raise ValueError(f"unknown category {name!r}")
+        # An older name of this category (`review`, split on 2026-12-10) goes with the change, or it would keep
+        # applying under the name the person just set.
+        for alias in [key for key, target in MIXTURE_CATEGORY_ALIASES.items() if target == name]:
+            categories.pop(alias, None)
         if chain == default_chain:
             categories.pop(name, None)
         else:

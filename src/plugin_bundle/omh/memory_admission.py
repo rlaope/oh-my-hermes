@@ -685,7 +685,8 @@ def _project_memory_review_card_projection(candidate: dict[str, Any]) -> dict[st
 
     Static scaffolding -- schema version, the action list, the redaction and
     claim-boundary labels, and `recommended_action`, which is a pure function
-    of the safety status already here -- is excluded on purpose: those cannot
+    of the safety status here and the stored status the revision already
+    binds (a decided candidate offers no decision, #3554) -- is excluded on purpose: those cannot
     differ between two cards for the same candidate, so binding them would
     add noise to the fingerprint without adding any guarantee.
     """

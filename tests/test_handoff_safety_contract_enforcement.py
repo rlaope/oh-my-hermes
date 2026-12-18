@@ -48,6 +48,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import itertools
 import json
@@ -108,6 +109,43 @@ def _source_modules() -> list[tuple[str, ast.Module]]:
     return _SOURCE_MODULES
 
 
+@dataclass(frozen=True, slots=True)
+class _AstImportIndex:
+    """Single-pass AST import summary for one parsed module."""
+
+    imported_modules: tuple[tuple[str, tuple[str, ...], int], ...]
+    all_stems: frozenset[str]
+    all_dotted_parts: tuple[tuple[tuple[str, ...], str, int], ...]
+
+
+@lru_cache(maxsize=None)
+def _ast_import_index(tree: ast.Module) -> _AstImportIndex:
+    imported_modules: list[tuple[str, tuple[str, ...], int]] = []
+    stems: set[str] = set()
+    dotted_parts: list[tuple[tuple[str, ...], str, int]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported_modules.append((alias.name, (), node.lineno))
+                parts = tuple(alias.name.split("."))
+                stems.add(parts[-1])
+                dotted_parts.append((parts, alias.name, node.lineno))
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            stems.add(module.split(".")[-1])
+            dotted_parts.append((tuple(module.split(".")), module, node.lineno))
+            for alias in node.names:
+                stems.add(alias.name)
+                dotted = f"{module}.{alias.name}"
+                dotted_parts.append((tuple(dotted.split(".")), dotted, node.lineno))
+            # A relative import (`from .foo import bar`) has level > 0 and is
+            # always in-repo, never a stdlib or third-party capability.
+            if node.level:
+                continue
+            imported_modules.append((module, tuple(alias.name for alias in node.names), node.lineno))
+    return _AstImportIndex(tuple(imported_modules), frozenset(stems), tuple(dotted_parts))
+
+
 def _imported_modules(tree: ast.Module) -> list[tuple[str, tuple[str, ...], int]]:
     """(module, imported names, lineno) for every import at every scope.
 
@@ -116,19 +154,7 @@ def _imported_modules(tree: ast.Module) -> list[tuple[str, tuple[str, ...], int]
     inside `cmd_coding_fanout_dispatch`, and a gate that only read module level
     would have missed it.
     """
-    found: list[tuple[str, tuple[str, ...], int]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                found.append((alias.name, (), node.lineno))
-        elif isinstance(node, ast.ImportFrom):
-            # A relative import (`from .foo import bar`) has level > 0 and is
-            # always in-repo, never a stdlib or third-party capability.
-            if node.level:
-                continue
-            module = node.module or ""
-            found.append((module, tuple(alias.name for alias in node.names), node.lineno))
-    return found
+    return list(_ast_import_index(tree).imported_modules)
 
 
 # --------------------------------------------------------------------------
@@ -191,6 +217,11 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "data, never imported by core, routing, preparation, or install; companion nonexecution "
         "and built-wheel parity tests guard it."
     ),
+    "src/skills/verification_gate_toolkit/scripts/witness.py": (
+        "Inert verification-gate companion run explicitly by the operator. Local Git argv with fsmonitor "
+        "disabled manage detached worktrees and read test files. Only the trusted caller's --cmd uses "
+        "a shell, with closed stdin and a timeout. See docs/IMPLEMENTATION-BOUNDARIES.md."
+    ),
     "src/skills/pr_watch_toolkit/scripts/pr_watch.py": (
         "the PR watch monitor -- inert package data that only a Hermes cron job runs, as the "
         "`--monitor-script` of a copy the person installed into `<profile>/scripts/`, on Hermes' "
@@ -250,10 +281,16 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "pyright/basedpyright/ruff command map, fenced to the snapshot with network denied, with bounded "
         "output, time, and environment."
     ),
+    "src/quality/opencode_skill_probe.py": (
+        "only `omh quality-evidence agent-skills` with --probe-opencode or --probe-codex for repo scope; "
+        "only opencode debug skill, codex --version or codex app-server --listen stdio:// in a disposable project, "
+        "with a mandatory network-denied write fence, bounded output and timeout, "
+        "no credentials, stdin only for initialize, initialized and skills/list, and the owned lifecycle below."
+    ),
     "src/coding/local_diagnostic_process_owner.py": (
-        "private lifecycle boundary reached only by the explicit `omh coding fanout dispatch "
-        "--diagnostics` provider bridge; starts the same closed provider argv suspended on "
-        "Windows, binds it to a kill-on-close Job Object, then resumes it."
+        "private lifecycle boundary for `omh coding fanout dispatch --diagnostics` and "
+        "`omh quality-evidence agent-skills` (--probe-opencode or --probe-codex) only; starts the same closed "
+        "provider argv suspended on Windows, binds it to a kill-on-close Job Object, then resumes it."
     ),
     "src/coding/final_review_worktree.py": (
         "explicit `omh coding fanout dispatch --final-review`; creates/removes disposable "
@@ -355,6 +392,28 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "in the session's explicitly reported workspace with `core.fsmonitor=false`, sanitized `GIT_*` env, "
         "a shared 3-second deadline, and output byte/line caps on a single reader thread; never reached "
         "from a prepared-handoff path."
+    ),
+    "src/tui/kanban_actions.py": (
+        "The operator TUI and explicit `omh watches remediate --create-ticket` invoke the local "
+        "Hermes Kanban CLI on a pinned board/ticket; fixed action verbs, explicit input, no shell, "
+        "bounded timeout, worker contexts refused."
+    ),
+    "src/tui/watch_actions.py": (
+        "Bounded operator watch actions (`hermes -p <profile> cron ...`): fixed fast verbs "
+        "(`pause`, `resume`, `cancel`, `incidents ack`, `doctor`) with explicit `-p <profile>` "
+        "(including `default`), root `HERMES_HOME`, stripped `GATEWAY_MARKERS`, no shell, stdin closed, "
+        "30s timeout, fenced worker/cron envs refused, and `run` refused without explicit CLI "
+        "`foreground=True` (never under a 30s cap or from inside the TUI)."
+    ),
+    "src/tui/kanban_guards.py": (
+        "The operator TUI invokes the local stock Hermes Kanban CLI on a pinned board/ticket "
+        "after read-only SQLite snapshot verification, with no shell, DEVNULL stdin, "
+        "bounded timeout, and worker contexts refused; never reached from a prepared-handoff path."
+    ),
+    "src/tui/kanban_ticket.py": (
+        "Imports `subprocess` only to catch `SubprocessError` / `TimeoutExpired` from `GuardedHermesClient` "
+        "when reading diagnostics or running guarded ticket shaping/triage writes in the operator TUI; "
+        "never spawns processes directly or from a prepared-handoff path."
     ),
     "src/tui/herdr.py": (
         "the OMH TUI's state report to herdr: `herdr pane report-agent` / `release-agent` with fixed "
@@ -492,6 +551,27 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
     "src/surfaces/hermes_processes.py": (
         "explicit `omh menubar status --observe-local-processes` (also invoked by the opted-in "
         "native helper); reads local process status, spawns no agent."
+    ),
+    "src/surfaces/mobile_status.py": (
+        "explicit `omh mobile status`, which the omh-mobile phone app runs over SSH: fixed read-only "
+        "host probes only (`sysctl -n kern.boottime`, `sysctl -n hw.memsize`, `vm_stat`, `pmset -g batt`, "
+        "`tmux list-sessions -F <format>`), no shell, stdin closed, a two-second timeout each; spawns no "
+        "agent and makes no network call. Its `run_probe` also runs the fixed read-only probes of explicit "
+        "`omh mobile pair` (`src/surfaces/mobile_pair.py`: `launchctl print-disabled system`, `systemctl is-active "
+        "ssh.service sshd.service ssh.socket`, `scutil --get LocalHostName`, `ifconfig`, `ip -o -4 addr show`). "
+        "Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
+    ),
+    "src/commands/mobile.py": (
+        "explicit `omh mobile session`, which the omh-mobile phone app runs over SSH on a terminal: one "
+        "foreground `tmux new-session -A -s omh-mobile <python> -P -m omh.cli [homes] ; set-option -t omh-mobile "
+        "status off` (that session's status line only), or without tmux "
+        "that same OMH TUI launch alone, the same launch as typing `omh` there; explicit `omh mobile session "
+        "--hermes`: one foreground `tmux new-session -A -s hermes-mobile [-e HERMES_HOME=<home>] <hermes> --tui ; "
+        "set-option -t hermes-mobile status off`, or without tmux `<hermes> --tui` alone (Hermes Agent's own "
+        "TUI, nothing patched); `omh mobile ssh-command`, the "
+        "forced command of a key `omh mobile pair` wrote, reaches those sessions (or `status`) and nothing "
+        "else. Never reached from a "
+        "prepared-handoff path. Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
     ),
     "src/quality/evidence_records.py": (
         "compatibility `current_git_tree_hash()` retains one bounded local `git rev-parse --short "
@@ -752,6 +832,17 @@ class NoHiddenProcessSpawn(unittest.TestCase):
     check came to fire on nothing at all (#1637).
     """
 
+    def test_skill_listings_and_owned_process_have_only_their_declared_callers(self) -> None:
+        owners = {
+            "opencode_skill_probe": {"src/quality/agent_skills_discovery.py"},
+            "local_diagnostic_process_owner": {
+                "src/coding/local_diagnostic_process.py", "src/quality/opencode_skill_probe.py",
+            },
+        }
+        for module, allowed in owners.items():
+            actual = {path for path, tree in _source_modules() if _imports_module_named(tree, module)}
+            self.assertEqual(actual, allowed, module)
+
     def test_core_never_imports_the_exact_optional_companion_process_owners(self) -> None:
         companion = "src/skills/show_reel_toolkit/"
         owners = {companion + "scripts/" + name for name in (
@@ -772,15 +863,21 @@ class NoHiddenProcessSpawn(unittest.TestCase):
             # The stem check reads only the last dotted part, so a path through the kit
             # (`from omh.skills.show_reel_toolkit.scripts import preflight`, relative or
             # absolute) is caught here instead, `preflight` included.
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    paths = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    paths = [node.module or "", *(f"{node.module or ''}.{alias.name}" for alias in node.names)]
-                else:
-                    continue
-                for dotted in paths:
-                    self.assertNotIn("show_reel_toolkit", dotted.split("."), (relative_path, node.lineno, dotted))
+            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+                self.assertNotIn("show_reel_toolkit", parts, (relative_path, lineno, dotted))
+
+    def test_core_never_imports_the_verification_gate_toolkit(self) -> None:
+        companion = "src/skills/verification_gate_toolkit/"
+        self.assertEqual(
+            {p for p in PROCESS_SPAWN_ALLOWLIST if p.startswith(companion)},
+            {companion + "scripts/witness.py"},
+        )
+        for relative_path, tree in _source_modules():
+            if relative_path.startswith(companion):
+                continue
+            self.assertFalse(_imports_module_named(tree, "witness"), relative_path)
+            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+                self.assertNotIn("verification_gate_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_core_never_imports_the_pr_watch_toolkit(self) -> None:
         """The PR watch scripts are run by the person's Hermes, never by omh."""
@@ -794,15 +891,8 @@ class NoHiddenProcessSpawn(unittest.TestCase):
                 continue
             for stem in ("pr_watch", "pr_event_guard", "verify_landed", "pr_watch_toolkit"):
                 self.assertFalse(_imports_module_named(tree, stem), (relative_path, stem))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    paths = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    paths = [node.module or "", *(f"{node.module or ''}.{alias.name}" for alias in node.names)]
-                else:
-                    continue
-                for dotted in paths:
-                    self.assertNotIn("pr_watch_toolkit", dotted.split("."), (relative_path, node.lineno, dotted))
+            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+                self.assertNotIn("pr_watch_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_core_never_imports_the_monitor_watch_toolkit(self) -> None:
         """The monitor-recipe scripts are run by the person's Hermes, never by omh."""
@@ -816,15 +906,8 @@ class NoHiddenProcessSpawn(unittest.TestCase):
                 continue
             for stem in ("api_watch", "google_watch", "vault_watch", "monitor_watch_toolkit"):
                 self.assertFalse(_imports_module_named(tree, stem), (relative_path, stem))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    paths = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    paths = [node.module or "", *(f"{node.module or ''}.{alias.name}" for alias in node.names)]
-                else:
-                    continue
-                for dotted in paths:
-                    self.assertNotIn("monitor_watch_toolkit", dotted.split("."), (relative_path, node.lineno, dotted))
+            for parts, dotted, lineno in _ast_import_index(tree).all_dotted_parts:
+                self.assertNotIn("monitor_watch_toolkit", parts, (relative_path, lineno, dotted))
 
     def test_the_monitor_watch_scripts_are_stdlib_only_and_write_nothing(self) -> None:
         """Each script reaches only what its kind needs, and its only output is stdout and stderr.
@@ -1056,9 +1139,16 @@ NETWORK_CLIENT_BRIDGES: dict[str, str] = {
         "`<omh_home>/tui/update-check.json`); HTTPS only, a 3 s socket timeout, redirects off that host refused, the "
         "reply bounded and only its version kept; sends nothing about the person; off with "
         "OMH_TUI_UPDATE_CHECK=0, `omh theme update-check off`, or `omh update-check` stored as off. Its one other "
-        "caller is the explicit `omh update` on an installer-managed stable install, which calls `fetch_latest` "
+        "caller is the explicit installer-managed `omh update` targeting latest stable, which calls `fetch_latest` "
         "once to pick the release wheel it is about to download (`commands/setup.py:_installer_self_update_release`); "
         "documented as a scoped exception in CLAUDE.md and AGENTS.md."
+    ),
+    "src/commands/local_runtime_probe.py": (
+        "the `omh local-setup` local LLM runtime probe -- GETs (and Ollama's `/api/show` POST) to Ollama, "
+        "llama.cpp, LM Studio, vLLM or MLX on this machine, reached only from the explicit `omh local-setup` "
+        "command; plain HTTP to a loopback host (127.0.0.1, localhost, ::1) only, any other host or scheme "
+        "refused before a connection opens; redirects refused, proxies disabled, a 256 KB reply cap and a "
+        "short socket timeout; sends nothing about the person; documented as a scoped exception in AGENTS.md."
     ),
     "src/skills/channel_watch_toolkit/scripts/channel_watch.py": (
         "the channel watch collector -- inert package data that only a Hermes cron job runs, from a copy the person "
@@ -1089,6 +1179,7 @@ NETWORK_CLIENT_BRIDGE_URLLIB_NAMES = frozenset(
 NETWORK_CLIENT_BRIDGE_IMPORTERS: dict[str, frozenset[str]] = {
     "src/plugin_bundle/omh/jev_ask_client.py": frozenset({"src/plugin_bundle/omh/tools/jev_ask_tool.py"}),
     "src/tui/update_notice.py": frozenset({"src/tui/app.py", "src/commands/setup.py"}),
+    "src/commands/local_runtime_probe.py": frozenset({"src/commands/local_setup.py"}),
     "src/skills/channel_watch_toolkit/scripts/channel_watch.py": frozenset(),
     "src/skills/monitor_watch_toolkit/scripts/api_watch.py": frozenset(),
 }
@@ -1561,17 +1652,7 @@ def _module_stem(relative_path: str) -> str:
 
 def _imports_module_named(tree: ast.Module, stem: str) -> bool:
     """Whether a tree imports a module whose last dotted part is *stem*, at any scope and level."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            if any(alias.name.split(".")[-1] == stem for alias in node.names):
-                return True
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if module.split(".")[-1] == stem:
-                return True
-            if any(alias.name == stem for alias in node.names):
-                return True
-    return False
+    return stem in _ast_import_index(tree).all_stems
 
 
 class NoNetworkClientInSource(unittest.TestCase):
@@ -1620,6 +1701,46 @@ class NoNetworkClientInSource(unittest.TestCase):
         self.assertEqual(imports, {"http.client", "socket"})
         self.assertEqual({p for p, tree in modules.items()
                           if p != path and _imports_module_named(tree, _module_stem(path))}, {"src/tui/app.py"})
+
+    def test_next_prompt_suggestion_is_stdlib_only_and_never_submits(self) -> None:
+        """The opt-in next-prompt suggestion (`docs/IMPLEMENTATION-BOUNDARIES.md`): its contract opens no
+        connection and imports nothing beyond its own stdlib list, and the TUI's fill puts the text in the composer
+        only; sending it stays the person's Enter."""
+        modules = dict(_source_modules())
+        path = "src/plugin_bundle/omh/next_prompt.py"
+        imports = {module for module, _names, _lineno in _imported_modules(modules[path]) if module}
+        self.assertEqual(imports, {"__future__", "collections.abc", "json", "pathlib", "unicodedata"})
+        app = modules["src/tui/app.py"]
+        fill = next(node for node in ast.walk(app) if isinstance(node, ast.FunctionDef)
+                    and node.name == "_fill_suggestion")
+        called = {node.func.attr for node in ast.walk(fill)
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
+        self.assertEqual(called, {"_live_suggestion", "replace"}, "the fill only fills the composer")
+        # Right's fill (`_edit`), the turn end that arms it and the state read behind it send nothing either.
+        for name in ("_edit", "_arm_suggestion", "_state_suggestion"):
+            function = next(node for node in ast.walk(app) if isinstance(node, ast.FunctionDef) and node.name == name)
+            calls = {node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+                     for node in ast.walk(function) if isinstance(node, ast.Call)}
+            self.assertEqual({call for call in calls if "submit" in call or "send" in call}, set(), name)
+        # Only `llm_hooks` takes the instruction, and its one reader gates it on the saved mode, never a terminal's env.
+        takers = {p for p, tree in modules.items() for node in ast.walk(tree)
+                  if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "next_prompt"
+                  and any(alias.name == "INSTRUCTION" for alias in node.names)}
+        self.assertEqual(takers, {"src/plugin_bundle/omh/hooks/llm_hooks.py"})
+        hooks = modules["src/plugin_bundle/omh/hooks/llm_hooks.py"]
+        readers = {node.name for node in ast.walk(hooks) if isinstance(node, ast.FunctionDef)
+                   and any(isinstance(n, ast.Name) and n.id == "INSTRUCTION" for n in ast.walk(node))}
+        self.assertEqual(readers, {"_next_prompt_instruction"})
+        reader = next(node for node in ast.walk(hooks)
+                      if isinstance(node, ast.FunctionDef) and node.name == "_next_prompt_instruction")
+        names = {n.id for n in ast.walk(reader) if isinstance(n, ast.Name)}
+        self.assertIn("saved_mode", names)
+        self.assertNotIn("suggest_mode", names)
+        # omher's bridge (phase 2) reads the same contract, never the instruction, and still submits from one place.
+        bridge = (REPO_ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
+        self.assertIn("from omh.plugin_bundle.omh import next_prompt", bridge)
+        self.assertNotIn(".INSTRUCTION", bridge)
+        self.assertEqual(bridge.count("prompt.submit"), 1)
 
     def test_desktop_dag_event_import_surface_and_owner(self) -> None:
         """The `dag.changed` event: one in-process call into Hermes' plugin event API, owned by `omh_dag` alone.
@@ -1990,6 +2111,24 @@ FORGE_PROGRAMS = frozenset({"gh", "hub", "glab", "tea"})
 # The complete set of git argv literals in `src/`, keyed by file and by the run
 # of literal words that follow `git`. Every one is local; none names a remote.
 GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "worktree", "remove")): (
+        "Regression witness: remove only the invocation’s disposable local checkout"
+    ),
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "worktree", "add")): (
+        "Regression witness: create a temporary detached checkout at a local SHA"
+    ),
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "show")): (
+        "Regression witness: read local test blob bytes"
+    ),
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "ls-tree")): (
+        "Regression witness: verify regular file modes in the local fix tree"
+    ),
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "diff")): (
+        "Regression witness: list local added and modified files"
+    ),
+    ("src/skills/verification_gate_toolkit/scripts/witness.py", ("core.fsmonitor=false", "rev-parse")): (
+        "Regression witness: resolve local commits and find the common Git directory"
+    ),
     ("src/skills/pr_watch_toolkit/scripts/verify_landed.py", ("core.fsmonitor=false", "status")): (
         "`git -c core.fsmonitor=false --no-optional-locks status --porcelain` in the checkout the person named, "
         "to report whether the claimed work is all committed; read-only, local, names no remote"
@@ -2384,6 +2523,69 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "worktree after a symlink is created, to decide whether an allowlisted artifact directory "
         "may be shared; read-only, names no remote, and never runs against anything but the "
         "dispatching repo or the unit worktree it just created"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("ls-tree",)): (
+        "Local, read-only git ls-tree -l verifies the mode, size and blob id of one literal deliverable "
+        "path at the recorded commit. No replacement objects, working tree writes or remote operation."
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "rev-parse", "HEAD")): (
+        "`git -c core.fsmonitor=false --no-optional-locks rev-parse HEAD` in the Kanban lifecycle "
+        "verifier and completion gate, run through the minimal-environment `run_verification_command` "
+        "runner: reads the exact commit SHA of the task worktree to bind receipts and enforce "
+        "fail-closed commit freshness. Read-only local object lookup, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "status")): (
+        "`git -c core.fsmonitor=false --no-optional-locks status --porcelain=v1 --untracked-files=all` "
+        "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
+        "requires a clean worktree before and after verification and before completion/review. "
+        "Read-only status check, names no remote, writes nothing"
+    ),
+    ("src/plugin_bundle/omh/kanban_lifecycle.py", ("core.fsmonitor=false", "merge-base")): (
+        "`git -c core.fsmonitor=false --no-optional-locks merge-base --is-ancestor <parent_sha> HEAD` "
+        "in the Kanban lifecycle verifier and completion gate, run through `run_verification_command`: "
+        "verifies that every parent task's committed SHA is an ancestor of the child worktree HEAD "
+        "on stock Hermes. Read-only local ancestry query, not the forbidden `merge` verb; names no "
+        "remote, writes nothing, and OMH never merges branches itself"
+    ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "config")): (
+        "Local read-only filter name lookup before DAG status, lazy fetch and fsmonitor disabled"
+    ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "ls-files")): (
+        "Read-only local attribute lookup to refuse bound filter helpers, no lazy fetch or fsmonitor"
+    ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "rev-parse")): (
+        "Read-only workspace prefix for repository-relative paths, no lazy fetch or fsmonitor"
+    ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "status", ".")): (
+        "Local porcelain v2 branch, index and worktree metadata, no optional locks, fsmonitor or lazy fetch"
+    ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "ls-tree")): (
+        "Read-only local names in an initial commit, no lazy fetch or fsmonitor"
+    ),
+    ("src/plugin_bundle/omh/dag_workspace.py", ("core.fsmonitor=false", "diff")): (
+        "Local names between two validated object IDs, no external diff, textconv, fsmonitor or lazy fetch"
+    ),
+    ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("rev-parse",)): (
+        "`git rev-parse --is-inside-work-tree` / `--show-toplevel` in the Kanban DAG observed-criteria "
+        "evidence binder, run through `run_verification_command`: finds whether the probed workspace is "
+        "a git checkout and where its root is. Read-only, local, names no remote"
+    ),
+    ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("rev-parse", "HEAD")): (
+        "`git rev-parse HEAD` in the Kanban DAG evidence binder: reads the commit the observed test "
+        "result is bound to. Read-only local object lookup, names no remote"
+    ),
+    ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("diff",)): (
+        "`git diff [--cached] --binary --no-ext-diff --no-textconv` in the Kanban DAG evidence binder: "
+        "hashes staged and unstaged changes so a test result is bound to the exact tree it ran on. "
+        "Read-only, external diff and textconv drivers disabled, names no remote"
+    ),
+    ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("ls-files",)): (
+        "`git ls-files --others --exclude-standard` in the Kanban DAG evidence binder: lists untracked "
+        "files to include in the tree digest. Read-only index/worktree listing, names no remote"
+    ),
+    ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("status",)): (
+        "`git status --porcelain` in the Kanban DAG evidence binder: reuses a lifecycle receipt only "
+        "when the worktree is clean. Read-only status check, names no remote, writes nothing"
     ),
 }
 

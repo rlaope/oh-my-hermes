@@ -149,7 +149,7 @@ test("an approval card in a session: Deny first, answered with Allow for session
   await expect(card).toContainText("Run this command?");
   await expect(card.locator(".card-cmd")).toHaveText("rm -rf ./build");
   await expect(card.getByTestId("card-risk")).toContainText("Deletes files");
-  expect(await card.locator(".card-btn").allInnerTexts()).toEqual(["Deny", "Allow once", "Allow for session"]);
+  expect(await card.locator(".card-btn").allInnerTexts()).toEqual(["Deny", "Allow once"]);
   const row = page.locator("[data-testid=session-list] .ss-row").first();
   await expect(row).toHaveAttribute("data-needs-you", "true");
   // one amber signal pair in the row ("waiting" and the dot): the line under the name stays the gray agent name
@@ -162,7 +162,8 @@ test("an approval card in a session: Deny first, answered with Allow for session
   // the activity line waits with the card
   await expect(page.getByTestId("activity-text")).toContainText("Waiting for approval");
 
-  await card.getByRole("button", { name: "Allow for session" }).click();
+  await card.getByRole("button", { name: "More approval options" }).click();
+  await page.getByRole("dialog", { name: "More approval options" }).getByRole("button", { name: "Allow for session" }).click();
   await expect(page.getByTestId("card-line")).toContainText("Allowed for session");
   await expect(page.getByTestId("bubble-bot").last()).toHaveText("Cleaned the build folder (allowed for this session).");
   await expect(row).not.toHaveAttribute("data-needs-you", "true");
@@ -364,8 +365,10 @@ test("the approval card says which folder the command runs in", async ({ page })
   await page.keyboard.press("Enter");
   const card = page.getByTestId("card-approval");
   await expect(card.locator(".card-cmd")).toHaveText("rm -rf ./build");
-  await expect(card.getByTestId("card-cwd")).toHaveText("in /home/you/code/web-app");
-  await expect(card.getByRole("button")).toHaveText(["Deny", "Allow once", "Allow for session"]);
+  await expect(card.getByTestId("card-cwd")).toHaveText("/home/you/code/web-app");
+  await expect(card.getByTestId("card-cwd")).toHaveAttribute("title", "in /home/you/code/web-app");
+  await expect(card.locator(".card-btn")).toHaveText(["Deny", "Allow once"]);
+  await expect(card.getByRole("button", { name: "More approval options" })).toBeVisible();
 });
 
 test("screenshots: a chat session with an approval, dark and light", async ({ page }) => {

@@ -14,9 +14,11 @@ oh-my-hermes (OMH) is a Hermes-native wrapper orchestration layer: a
 deterministic skill catalog, router, and prepared-handoff generator installed
 next to Hermes Agent. Pure Python 3.11+, zero runtime dependencies. Core `omh`
 makes no LLM, API, or network call and never patches Hermes. Every scoped
-exception (fanout dispatch, `omh_jev_ask`, the TUI update notice and gateway
+exception (fanout dispatch, opt-in Codex and opencode repo discovery, `omh_jev_ask`, `omh local-setup`'s loopback
+runtime probe, the TUI update notice and gateway
 child, the local proofreader, the show-reel, channel-watch, PR-watch and
-monitor-recipe scripts, `omh_dag`'s Desktop run event, omher)
+monitor-recipe scripts, `omh_dag`'s Desktop run event, omher, omh-mobile, the
+opt-in next-prompt suggestion)
 is stated in `docs/IMPLEMENTATION-BOUNDARIES.md`, summarized in `AGENTS.md`,
 and held by the invariants in `tests/test_handoff_safety_contract_enforcement.py`.
 omher (`apps/omher/`) has its own toolchain, CI, design contract, and rules:
@@ -41,6 +43,7 @@ uv run python -m omh.cli docs chain-table --check                 # byte gate
 uv run python -m omh.cli docs navigation --check                  # docs structure gate
 uv run python -m omh.cli docs skill-sources --check               # watch-closure gate
 uv run python -m omh.cli docs claims --check --json               # selected claims (local only)
+uv run python tools/render_site_faq.py --check                   # FAQ answers and source links
 uv run python tools/render_skill_pack.py --check                  # tap pack (unit tests in CI)
 uv run --group lint ruff check src tests tools packaging          # static analysis, as CI runs it
 git diff --check origin/main...HEAD                               # whitespace, as CI runs it
@@ -62,8 +65,10 @@ changed source.
 
 | Source | Generated | Regenerate | Gate |
 | --- | --- | --- | --- |
+| `examples/desktop-plugins/omh-celestials/src/` and `assets/omh-logo.png` | `src/install/desktop/omh-celestials/plugin.js` | `node examples/desktop-plugins/omh-celestials/build.mjs` | same command with `--check` and `tests/test_celestials_release.py` |
 | `src/skills/skill_record.py` (`SkillRecord` over the catalog/render producers) plus the closed `builtin_skill_support_templates()` inventory and canonical toolkit resources | `skills/*/SKILL.md`, `skills/*/references/*.md`, declared `skills/omh-*/toolkit/**` | `uv run python tools/render_skill_pack.py --write` | `tools/render_skill_pack.py --check`; tap-skills byte gate in `docs workflows --check` |
 | Canonical show-reel toolkit resources + `provenance_manifest()` | `src/skills/show_reel_toolkit/upstream-manifest.json` (self-hash excluded) | `uv run python tools/render_skill_pack.py --write --refresh-provenance` (show-reel only; the domain toolkits' provenance is producer-validated) | producer digest validation and the support/distribution tests |
+| Authored sections in `site/faq/index.html`, `tools/site_faq/{navigation.py,sources.json}` and `tools/render_site_faq.py` | Marked `faq:nav` and `faq:schema` regions in the English FAQ | `uv run python tools/render_site_faq.py --write` before pinning the reviewed English commit for translations | `uv run python tools/render_site_faq.py --check`, `tests/test_site_faq.py` |
 | Same catalog data | `docs/WORKFLOWS.md` | `uv run python -m omh.cli docs workflows --output docs/WORKFLOWS.md` | `docs workflows --check` |
 | `roles_reference_markdown()` in `src/catalogs/roles.py` | `docs/ROLES.md` | `uv run python -m omh.cli docs roles --output docs/ROLES.md` | `docs roles --check` |
 | `agent_skill_files()` / `agent_skills_manifest()` over the catalog, portable and reviewed support producers | `agent-skills/**`, `agent-skills/.omh-agent-skills-manifest.json`, the host adapters (`manifest.json` and installers under `.claude/`, `.codex/`, `.cursor/` and the other host directories) | `uv run python -m omh.cli docs agent-skills` | `docs agent-skills --check`; never copy digest maps into an adapter |
@@ -75,15 +80,14 @@ changed source.
 | `skills/*/SKILL.md` (minus `ulw-*` and `dag-ulw`) via `tools/render_site_skills.py` | `site/docs/skills/index.html` (the public skill guide) and `site/docs/skills/<lane-slug>/index.html` (one page per workflow lane); Pages re-renders them on every deploy | `uv run python tools/render_site_skills.py --write` | `tools/render_site_skills.py --check`; `tests/test_site_skills_guide.py` |
 | `skills/*/SKILL.md` and `skills/*/references/full-contract.md` (lane, category, Good example prompts) plus the `USE_CASES` table in `tools/render_site_use_cases.py` | `site/use-cases/index.html` and `site/use-cases/<case>/index.html` (Pages re-renders them on every deploy) | `uv run python tools/render_site_use_cases.py --write` | `tools/render_site_use_cases.py --check`; `tests/test_site_category_hubs.py` |
 | `skills/*/SKILL.md` (count, ULW excluded) via `tools/render_site_geo.py` | stamped skill counts in `site/index.html` and `site/docs/index.html`; at Pages build time `_site/llms.txt`, `_site/llms-full.txt`, sitemap `<lastmod>`, page breadcrumbs | `uv run python tools/render_site_geo.py --write` (Pages runs it, then `--build _site`) | `tests/test_site_geo.py` |
-| `tools/site_locales/{ko,ja,zh}/catalog.json` + eight `pages/**/main.html` partials each, current English producers and existing i18n dictionaries, via `tools/render_site_locales.py` | `site/{ko,ja,zh}/**`, English alternate/picker regions, sitemap alternates; locale llms files (Pages re-renders after star stamping) | Refresh English producers first, then `uv run python tools/render_site_locales.py --write`; Pages: `--build _site` before GEO `--build _site` | `--check` validates source hashes/semantic contracts (not a generated-byte gate); `--verify-build _site` after GEO; `tests/test_site_locales.py` uses temporary catalogs only |
+| `tools/site_locales/*/catalog.json` and their page partials (ten FAQ languages, four on other translated paths), current English producers and existing i18n dictionaries, via `tools/render_site_locales.py` | `site/{ko,ja,zh,de,es,fr,it,pt-br,ru}/**`, English alternate/picker regions, sitemap alternates; locale llms files (Pages re-renders after star stamping) | Refresh English producers first, then `uv run python tools/render_site_locales.py --write`; Pages: `--build _site` before GEO `--build _site` | `--check` validates source hashes/semantic contracts (not a generated-byte gate); `--verify-build _site` after GEO; `tests/test_site_locales.py` exercises temporary and published catalogs |
 | `src/coding/model_recommendations.py` (three categories) via `tools/render_site_guide.py` | `site/guide/index.html` region `omh:guide-chains` (the Start Guide's model lists; Pages re-renders it on every deploy) | `uv run python tools/render_site_guide.py --write` | `tools/render_site_guide.py --check`; `tests/test_site_guide.py` |
 | `chain_table_rows()` / `MODEL_DISPLAY_LABELS` in `src/catalogs/model_chain_table.py` and `SHIPPED_MODEL_RECOMMENDATIONS` via `tools/render_site_model_chains.py` | `site/docs/model-routing/index.html` region `omh:site-model-chains` (Pages re-renders it on every deploy) | `uv run python tools/render_site_model_chains.py --write` | local `tools/render_site_model_chains.py --check`; renderer/catalog invariants in `tests/test_site_model_chains.py` (no committed-byte CI gate) |
 | `SHIPPED_MODEL_RECOMMENDATIONS` in `src/coding/model_recommendations.py` via `src/catalogs/model_chain_table.py` | marked chain-table region of `docs/INSTALLATION.md` (the public chain table; the READMEs link to it) | `uv run python -m omh.cli docs chain-table` | `docs chain-table --check`; round-trip equality in `tests/test_model_chain_table.py` |
 
 - Static locale catalogs are all-or-nothing: missing/invalid inputs are errors,
-  not an English-body fallback. During phase A, `render_site_locales.py --check`
-  is expected to fail until the three reviewed catalogs are integrated. Do not
-  commit placeholder catalogs or publish fixture translations. `--root` and
+  and block publication. Keep all nine catalogs in sync with the published
+  language registry. Never publish fixture translations. `--root` and
   `--build` accept temporary fixture roots/site copies for unit tests.
 - Locale source hashes authenticate pinned git blobs, separately from current
   English semantic drift. Own SEO/picker regions and closed producer-owned

@@ -52,6 +52,7 @@ import os
 import re
 import shlex
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Final
 
 from . import pr_delivery
@@ -179,10 +180,20 @@ _GIT_LOCAL: Final = frozenset({
     "stripspace", "switch", "symbolic-ref", "tag", "unpack-file", "update-index", "update-ref", "var",
     "verify-commit", "verify-pack", "verify-tag", "version", "whatchanged", "worktree", "write-tree",
 })
-_GIT_CONFIG_READS: Final = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "get",
-                                      "list"})
+_GIT_CONFIG_READ_SUBCOMMANDS: Final = frozenset({"get", "list"})
+_GIT_CONFIG_WRITE_SUBCOMMANDS: Final = frozenset({"set", "unset"})
+_GIT_CONFIG_READ_FLAGS: Final = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list",
+                                           "--get-color", "--get-colorbool"})
+_GIT_CONFIG_WRITE_FLAGS: Final = frozenset({"--add", "--replace-all", "--unset", "--unset-all", "--all"})
+_GIT_CONFIG_BOOL_FLAGS: Final = frozenset({
+    "--local", "--global", "--worktree", "--system", "--name-only", "--show-origin", "--show-scope",
+    "--includes", "--no-includes", "-z", "--null", "--bool", "--int", "--bool-or-int", "--bool-or-str",
+    "--path", "--expiry-date", "--fixed-value", "--no-type", "--append",
+})
+_GIT_CONFIG_VALUE_FLAGS: Final = frozenset({"-t", "--type", "--default", "--value", "--comment"})
+_GIT_CONFIG_FILE_FLAGS: Final = frozenset({"-f", "--file", "--blob"})
 _GIT_CONFIG_SAFE_KEYS: Final = frozenset({"user.name", "user.email"})
-_GIT_REMOTE_READS: Final = frozenset({"", "-v", "--verbose", "show", "get-url"})
+_GIT_REMOTE_READ_VERBS: Final = frozenset({"show", "get-url"})
 _PUSH_LONG_BOOL: Final = frozenset({
     "--set-upstream", "--quiet", "--verbose", "--progress", "--no-progress", "--no-verify", "--verify",
     "--atomic", "--no-atomic", "--porcelain", "--thin", "--no-thin", "--ipv4", "--ipv6", "--no-signed",
@@ -246,6 +257,8 @@ _BOT_COMMAND_LINE: Final = re.compile(r"^\W*(?:[/!]|@\S+\s+\S|bors\b)|\b(?:merge
 _PR_NUMBER: Final = re.compile(r"^#?([1-9][0-9]{0,9})$")
 _REPO_NAME: Final = re.compile(r"^(?:([A-Za-z0-9.-]+)/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$")
 _DEFAULT_HOST: Final = "github.com"
+_GH_LOGIN: Final = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+_MAX_HOSTS_YML_BYTES: Final = 65_536
 
 # MCP tools that write to a forge, by the verbs in their names.
 _MCP_FORGE_WRITE: Final = re.compile(
@@ -309,15 +322,95 @@ _BLOCK_SUFFIX: Final = "A blocked call did not run."
 
 
 class _Context:
-    """What one classification reads besides the command: the grant's prefix and the bot's PRs."""
+    """What one classification reads besides the command: the grant's prefix, the bot's PRs, and gh login."""
 
-    def __init__(self, prefix: str, opened: frozenset[tuple[str, int]]) -> None:
+    def __init__(self, prefix: str, opened: frozenset[tuple[str, int]], gh_login: str = "",
+                 upstreams: frozenset[str] = frozenset()) -> None:
         self.prefix = prefix
         self.opened = opened
+        self.gh_login = gh_login.strip().lower()
+        # `github.com/<owner>/<name>` the person recorded with `on --upstream`: the only `--repo` a fork PR may name.
+        self.upstreams = upstreams
         self.pr_head = ""
         self.pr_creates = 0
         self.segments = 0
         self.line = ""
+
+
+def _gh_hosts_path() -> Path:
+    config_dir = os.environ.get("GH_CONFIG_DIR", "").strip()
+    if config_dir:
+        return Path(config_dir).expanduser() / "hosts.yml"
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA", "").strip()
+        if appdata:
+            return Path(appdata) / "GitHub CLI" / "hosts.yml"
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
+    return base / "gh" / "hosts.yml"
+
+
+def _gh_authenticated_login(host: str = _DEFAULT_HOST) -> str:
+    """Read the active `user:` for ``host`` from gh's local hosts.yml. Never raises; never reads tokens."""
+    try:
+        path = _gh_hosts_path()
+        if path.stat().st_size > _MAX_HOSTS_YML_BYTES:
+            return ""
+        text = path.read_text(encoding="utf-8")
+    except (OSError, RuntimeError, ValueError, UnicodeDecodeError):
+        return ""
+    target = host.strip().lower()
+    in_host = False
+    child_indent: int | None = None
+    for raw_line in text.splitlines():
+        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        stripped = raw_line.strip()
+        if indent == 0:
+            key = stripped.split(":", 1)[0].strip().strip("'\"").lower()
+            in_host = key == target and ":" in stripped
+            child_indent = None
+            continue
+        if not in_host:
+            continue
+        if child_indent is None:
+            child_indent = indent
+        if indent == child_indent and stripped.startswith("user:"):
+            value = stripped.split(":", 1)[1].split("#", 1)[0].strip().strip("'\"")
+            return value.lower() if _GH_LOGIN.match(value) else ""
+    return ""
+
+
+def _has_expandable_dollar(command: str) -> bool:
+    """Whether ``command`` contains a ``$`` outside single-quoted literals (where shells expand variables)."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for ch in command:
+        if escaped:
+            escaped = False
+            continue
+        if in_single:
+            if ch == "'":
+                in_single = False
+            continue
+        if ch == "\\":
+            escaped = True
+            continue
+        if in_double:
+            if ch == '"':
+                in_double = False
+            elif ch == "$":
+                return True
+            continue
+        if ch == "'":
+            in_single = True
+        elif ch == '"':
+            in_double = True
+        elif ch == "$":
+            return True
+    return False
 
 
 def nobody_can_answer(session_id: object) -> bool:
@@ -369,9 +462,16 @@ def _worst(classes: list[str]) -> str:
     return min(classes, key=_SEVERITY.index) if classes else LOCAL
 
 
-def classify_command(command: object, *, prefix: str, opened: frozenset[tuple[str, int]] = frozenset()) -> str:
+def classify_command(
+    command: object,
+    *,
+    prefix: str,
+    opened: frozenset[tuple[str, int]] = frozenset(),
+    gh_login: str = "",
+    upstreams: frozenset[str] = frozenset(),
+) -> str:
     """The forge class of one command line. Pure; reads no file."""
-    context = _Context(prefix, opened)
+    context = _Context(prefix, opened, gh_login=gh_login, upstreams=upstreams)
     result = _classify(command, context, 0)
     if result == OPEN_PR and (context.pr_creates != 1 or context.segments != 1):
         # One PR, as a command of its own: nothing else in the line can print
@@ -589,7 +689,14 @@ def _classify_segment(segment: list[str], context: _Context, depth: int) -> str:
     if any(mark in head for mark in _HIDING_MARKS) and _FORGE_VERB.search(text):
         return UNCLASSIFIED
     if _FORGE_CLI.match(name):
-        carried = (any("$" in word or _EXEC_URL.search(word) for word in words[1:])
+        # Single-quoted `$` inside `gh api` (GraphQL variable syntax like `$owner`) is never shell-expanded.
+        dollar_carried = (
+            _has_expandable_dollar(context.line)
+            if name == "gh" and len(words) > 1 and words[1] == "api"
+            else any("$" in word for word in words[1:])
+        )
+        carried = (dollar_carried
+                   or any(_EXEC_URL.search(word) for word in words[1:])
                    or any(word.split("=", 1)[0] in _EXEC_CARRIERS for word in words[1:]))
         if carried:
             return UNCLASSIFIED
@@ -647,7 +754,7 @@ def _classify_git(args: list[str], context: _Context, depth: int) -> str:
     if subcommand == "config":
         return _classify_git_config(rest)
     if subcommand == "remote":
-        return LOCAL if (rest[0] if rest else "") in _GIT_REMOTE_READS else UNCLASSIFIED
+        return _classify_git_remote(rest)
     if subcommand == "submodule" and "foreach" in rest:
         return _nested(rest[rest.index("foreach") + 1:], context, depth)
     if subcommand == "bisect" and rest[:1] == ["run"]:
@@ -661,11 +768,48 @@ def _classify_git(args: list[str], context: _Context, depth: int) -> str:
     return LOCAL if subcommand in _GIT_LOCAL else UNCLASSIFIED
 
 
+def _classify_git_remote(rest: list[str]) -> str:
+    index = 0
+    while index < len(rest) and (rest[index] == "--verbose" or (rest[index].startswith("-") and set(rest[index][1:]) == {"v"})):
+        index += 1
+    return LOCAL if index >= len(rest) or rest[index] in _GIT_REMOTE_READ_VERBS else UNCLASSIFIED
+
+
 def _classify_git_config(rest: list[str]) -> str:
-    if any(word in _GIT_CONFIG_READS for word in rest):
-        return LOCAL
-    keys = [word for word in rest if not word.startswith("-") and word != "set"]
-    if keys and keys[0].lower() in _GIT_CONFIG_SAFE_KEYS:
+    if not rest or rest[0] in _GIT_CONFIG_READ_SUBCOMMANDS:
+        return LOCAL if rest else UNCLASSIFIED
+    index = 1 if rest[0] in _GIT_CONFIG_WRITE_SUBCOMMANDS else 0
+    saw_read, saw_write, saw_file = False, index == 1, False
+    positionals: list[str] = []
+    while index < len(rest):
+        token = rest[index]
+        index += 1
+        if token == "--":
+            positionals.extend(rest[index:])
+            break
+        if not token.startswith("-") or token == "-":
+            positionals.append(token)
+            continue
+        if token.startswith(("-f", "-t")):
+            option, has_value = token[:2], token[2:]  # short options also accept attached values
+        else:
+            option, has_value, _ = token.partition("=")
+        if option in _GIT_CONFIG_READ_FLAGS and not has_value:
+            # Git can treat a flag after a legacy key as its value. Only a leading
+            # flag establishes a read, even on versions that reorder options.
+            if not positionals:
+                saw_read = True
+        elif option in _GIT_CONFIG_WRITE_FLAGS and not has_value:
+            saw_write = True
+        elif option in _GIT_CONFIG_BOOL_FLAGS and not has_value:
+            continue
+        elif option in _GIT_CONFIG_VALUE_FLAGS or option in _GIT_CONFIG_FILE_FLAGS:
+            saw_file = saw_file or option in _GIT_CONFIG_FILE_FLAGS
+            if not has_value:
+                index += 1
+        else:
+            return UNCLASSIFIED
+    if (saw_read and not saw_write) or (not saw_file and positionals and positionals[0].lower() in _GIT_CONFIG_SAFE_KEYS):
         return LOCAL
     # A write to any other key can run a program or redirect a remote
     # (`core.sshCommand`, `core.hooksPath`, `url.*.pushInsteadOf`, `alias.*`).
@@ -850,8 +994,8 @@ def _classify_gh_pr(verb: str, args: list[str], context: _Context) -> str:
             return UNCLASSIFIED  # a body file is read off disk into a public PR
         if "--dry-run" in options:
             return LOCAL
-        if options.keys() & {"--repo", "--label", "--milestone", "--project"}:
-            # Another repository; a label, milestone or project can be an auto-merge rule's condition.
+        if options.keys() & {"--label", "--milestone", "--project"}:
+            # A label, milestone or project can be an auto-merge rule's condition.
             return OTHER_PR_OR_REPO
         if _asks_a_bot(options.get("--title", "") + "\n" + options.get("--body", "")):
             return FORGE_MERGE
@@ -859,9 +1003,23 @@ def _classify_gh_pr(verb: str, args: list[str], context: _Context) -> str:
         if not head:
             return UNQUALIFIED
         if ":" in head:
-            return OTHER_PR_OR_REPO
-        if not _under_prefix(head, context.prefix):
-            return PUSH_OUTSIDE
+            head_owner, _, head_branch = head.partition(":")
+            if not context.gh_login or head_owner.lower() != context.gh_login:
+                return OTHER_PR_OR_REPO
+            if ":" in head_branch or not _under_prefix(head_branch, context.prefix):
+                return PUSH_OUTSIDE
+            if "--repo" in options:
+                # Only an upstream the person recorded with `on --upstream`, and only on github.com, the host
+                # the login was read for: any other repository or host is not this grant's.
+                target = pr_delivery.normalize_upstream(options["--repo"])
+                if not target or target not in context.upstreams:
+                    return OTHER_PR_OR_REPO
+        else:
+            if "--repo" in options:
+                # Without `<bot-login>:` on `--head`, `--repo` targets a branch in another repository.
+                return OTHER_PR_OR_REPO
+            if not _under_prefix(head, context.prefix):
+                return PUSH_OUTSIDE
         context.pr_head = head
         context.pr_creates += 1
         return OPEN_PR
@@ -896,13 +1054,151 @@ def _selected_pr(selector: str, repository: str) -> tuple[str, int] | None:
     return f"{host or _DEFAULT_HOST}/{owner}/{name}".lower(), int(number.group(1))
 
 
+def _api_options(args: list[str]):
+    """Like `_options`, but also collects every repeated `-f`/`-F` field entry in order."""
+    options: dict[str, str] = {}
+    fields: list[tuple[str, str]] = []
+    positionals: list[str] = []
+    index = 0
+    while index < len(args):
+        token = args[index]
+        index += 1
+        if not token.startswith("-") or token == "-":
+            positionals.append(token)
+            continue
+        option, has_value, value = token.partition("=")
+        if option in _GH_API_VALUE:
+            if not has_value:
+                value = args[index] if index < len(args) else ""
+                index += 1
+            canonical = _GH_API_VALUE[option]
+            options[canonical] = value
+            if canonical in ("--raw-field", "--field"):
+                fields.append((canonical, value))
+        elif option in _GH_API_BOOL and not has_value:
+            options[_GH_API_BOOL[option]] = ""
+        else:
+            return options, fields, positionals, False
+    return options, fields, positionals, True
+
+
+def _is_readonly_graphql(query: str) -> bool:
+    """True only when ``query`` is a balanced GraphQL document with no mutation or subscription operation."""
+    length = len(query)
+    index = 0
+    brace_depth = 0
+    paren_depth = 0
+    saw_selection = False
+    first_top_token = ""
+    while index < length:
+        ch = query[index]
+        if ch in " \t\r\n,":
+            index += 1
+            continue
+        if ch == "#":
+            while index < length and query[index] not in "\r\n":
+                index += 1
+            continue
+        if query[index:index + 3] == '"""':
+            index += 3
+            closed = False
+            while index < length:
+                if query[index:index + 4] == '\\"""':
+                    index += 4
+                    continue
+                if query[index:index + 3] == '"""':
+                    index += 3
+                    closed = True
+                    break
+                index += 1
+            if not closed:
+                return False
+            continue
+        if ch == '"':
+            index += 1
+            closed = False
+            while index < length:
+                c = query[index]
+                if c == "\\":
+                    index += 2
+                    continue
+                if c in "\r\n":
+                    return False
+                if c == '"':
+                    index += 1
+                    closed = True
+                    break
+                index += 1
+            if not closed:
+                return False
+            continue
+        if ch == "{":
+            if brace_depth == 0 and paren_depth == 0 and not first_top_token:
+                first_top_token = "{"
+            saw_selection = True
+            brace_depth += 1
+            index += 1
+            continue
+        if ch == "}":
+            brace_depth -= 1
+            if brace_depth < 0:
+                return False
+            index += 1
+            continue
+        if ch == "(":
+            paren_depth += 1
+            index += 1
+            continue
+        if ch == ")":
+            paren_depth -= 1
+            if paren_depth < 0:
+                return False
+            index += 1
+            continue
+        if ch.isalpha() or ch == "_":
+            start = index
+            while index < length and (query[index].isalnum() or query[index] == "_"):
+                index += 1
+            word = query[start:index]
+            if brace_depth == 0 and paren_depth == 0:
+                if word in ("mutation", "subscription"):
+                    return False
+                if not first_top_token:
+                    first_top_token = word
+            continue
+        index += 1
+    return brace_depth == 0 and paren_depth == 0 and saw_selection and first_top_token in ("{", "query", "fragment")
+
+
 def _classify_gh_api(args: list[str]) -> str:
-    options, positionals, known = _options(args, _GH_API_VALUE, _GH_API_BOOL)
+    options, fields, positionals, known = _api_options(args)
     if not known or len(positionals) != 1:
         return UNCLASSIFIED
     endpoint = positionals[0].split("?", 1)[0]
     if endpoint.strip("/").lower() == "graphql":
-        return LOCAL if not options.keys() & (_GH_API_BODY | {"--method"}) else OTHER_PR_OR_REPO
+        if "--input" in options:
+            return OTHER_PR_OR_REPO
+        method = options.get("--method", "").upper()
+        if method and method not in ("GET", "POST"):
+            return OTHER_PR_OR_REPO
+        if not fields and not method:
+            return LOCAL
+        queries = [
+            (flag, rhs)
+            for flag, raw in fields
+            for key, sep, rhs in (raw.partition("="),)
+            if sep == "=" and key == "query"
+        ]
+        if len(queries) != 1:
+            return OTHER_PR_OR_REPO
+        if "--hostname" in options:
+            return OTHER_PR_OR_REPO  # another host than the one gh is set up for, as on main
+        if any(flag == "--field" and raw.partition("=")[2].startswith("@") for flag, raw in fields):
+            return OTHER_PR_OR_REPO  # `-F <name>=@file` reads a variable's value off disk
+        flag, query_text = queries[0]
+        if flag == "--field" and query_text.startswith("@"):
+            return OTHER_PR_OR_REPO  # `-F query=@file.graphql` reads off disk
+        return LOCAL if _is_readonly_graphql(query_text) else OTHER_PR_OR_REPO
     method = options.get("--method", "").upper() or ("POST" if _GH_API_BODY & options.keys() else "GET")
     if method == "GET":
         return LOCAL
@@ -1078,6 +1374,67 @@ def grant_change_directive(*, tool_name: object, tool_input: object) -> dict[str
     }
 
 
+# The standing default dag-ulw build owner (`omh capability-policy default-build-owner`, #3289) is the person's
+# alone, like the grant: it sends every later unnamed build node, and the quota it spends, to that owner. Its
+# command and its key in `<omh_home>/setup-profile.json`, which the bot reads through `omh capability-policy status`.
+_OWNER_COMMAND: Final = "default-build-owner"
+_OWNER_KEY: Final = "default_build_owner"
+_SETUP_PROFILE: Final = "setup-profile"
+_OWNER_WRITER: Final = "write_default_build_owner"
+
+
+def _names_owner_change(command: str, depth: int = 0) -> bool:
+    """Whether a command line would run the default-build-owner command or write its key into setup-profile.json."""
+    command = _join_continuations(command)
+    folded = _LEXER_MARKS.sub("", command.lower())
+    if _OWNER_COMMAND not in folded and _OWNER_KEY not in folded:
+        return False
+    if (_SETUP_PROFILE in folded and _OWNER_KEY in folded) or _OWNER_WRITER in folded:
+        # `jq '.default_build_owner_policy=…' setup-profile.json`, or a one-liner calling the writer itself.
+        return True
+    tokens = _tokens(command)
+    if not tokens:
+        return _GRANT_GROUP in folded and _OWNER_COMMAND in folded
+    for segment in _segments(tokens):
+        lowered = [token.lower() for token in segment]
+        if _GRANT_GROUP in lowered and _OWNER_COMMAND in lowered and "--dry-run" not in lowered:
+            return True  # a `--dry-run` in the same command writes nothing, so it stays the bot's to preview
+        if depth < _MAX_DEPTH and any(" " in token and _names_owner_change(token, depth + 1) for token in segment):
+            return True
+    return False
+
+
+def default_build_owner_change_directive(*, tool_name: object, tool_input: object) -> dict[str, str] | None:
+    """Refuse, in every session, a tool call that would set or clear the standing default build owner."""
+    tool = str(tool_name or "")
+    if tool == TERMINAL_TOOL:
+        named = _names_owner_change(_text_arg(tool_input, "command"))
+    elif tool == PROCESS_TOOL:
+        data = _process_data(tool_input)
+        named = data is not None and _names_owner_change(data)
+    elif tool == CODE_TOOL:
+        code = _LEXER_MARKS.sub("", _text_arg(tool_input, "code").lower())
+        named = _OWNER_COMMAND in code or _OWNER_WRITER in code or (_SETUP_PROFILE in code and _OWNER_KEY in code)
+    elif tool in FILE_TOOLS:
+        arguments = dict(tool_input) if isinstance(tool_input, Mapping) else {}
+        targets = _edit_targets(tool, arguments)
+        named = any(Path(target.replace("\\", "/")).name.casefold() == "setup-profile.json" for target in targets) and (
+            _OWNER_KEY in json.dumps(arguments, default=str).lower())
+    else:
+        return None
+    if not named:
+        return None
+    return {
+        "action": "block",
+        "message": (
+            "[OMH capability policy] Only the person sets or clears the standing default dag-ulw build owner, at "
+            "their own terminal; a bot never does. Tell them the exact command: "
+            "`omh capability-policy default-build-owner <owner>` or `omh capability-policy default-build-owner off`. "
+            f"Read the current owner with `omh capability-policy status`. {_BLOCK_SUFFIX}"
+        ),
+    }
+
+
 def _resolved(target: str, task_id: object) -> str:
     """The real path a file tool would write: relative to the session's workspace, every link followed."""
     base = _workspace_root(task_id) or os.getcwd()
@@ -1088,9 +1445,10 @@ def _resolved(target: str, task_id: object) -> str:
 
 
 def _tool_class(tool: str, tool_input: object, prefix: str, opened: frozenset[tuple[str, int]],
-                task_id: object = None) -> str:
+                task_id: object = None, gh_login: str = "", upstreams: frozenset[str] = frozenset()) -> str:
     if tool == TERMINAL_TOOL:
-        return classify_command(_text_arg(tool_input, "command"), prefix=prefix, opened=opened)
+        return classify_command(_text_arg(tool_input, "command"), prefix=prefix, opened=opened, gh_login=gh_login,
+                                upstreams=upstreams)
     if tool == PROCESS_TOOL:
         data = _process_data(tool_input)
         if data is None:
@@ -1101,7 +1459,7 @@ def _tool_class(tool: str, tool_input: object, prefix: str, opened: frozenset[tu
             # A partial line is joined with the next write by the program
             # reading it, so no single write can be judged.
             return UNCLASSIFIED
-        return classify_command(data, prefix=prefix, opened=opened)
+        return classify_command(data, prefix=prefix, opened=opened, gh_login=gh_login, upstreams=upstreams)
     if tool == CODE_TOOL:
         code = _text_arg(tool_input, "code")
         return UNCLASSIFIED if _FORGE_WORD.search(code) and _FORGE_VERB.search(code) else LOCAL
@@ -1149,7 +1507,9 @@ def delivery_directive(
     grant = pr_delivery.read_grant(omh_home, hermes_home)
     prefix = pr_delivery.branch_prefix(grant)
     opened = pr_delivery.opened_prs(omh_home, hermes_home) if tool in (TERMINAL_TOOL, PROCESS_TOOL) else frozenset()
-    forge_class = _tool_class(tool, tool_input, prefix, opened, task_id)
+    gh_login = _gh_authenticated_login() if tool in (TERMINAL_TOOL, PROCESS_TOOL) else ""
+    upstreams = pr_delivery.upstream_repos(grant)
+    forge_class = _tool_class(tool, tool_input, prefix, opened, task_id, gh_login=gh_login, upstreams=upstreams)
     if forge_class in (LOCAL, NOT_GOVERNED):
         return None
     delegated = _delegated(session_id)
@@ -1203,9 +1563,12 @@ def observe_opened_pr(
     if grant.get("state") != "on":
         return False
     command = _text_arg(tool_input, "command")
-    if classify_command(command, prefix=pr_delivery.branch_prefix(grant)) != OPEN_PR:
+    gh_login = _gh_authenticated_login()
+    upstreams = pr_delivery.upstream_repos(grant)
+    if classify_command(command, prefix=pr_delivery.branch_prefix(grant), gh_login=gh_login,
+                        upstreams=upstreams) != OPEN_PR:
         return False
-    context = _Context(pr_delivery.branch_prefix(grant), frozenset())
+    context = _Context(pr_delivery.branch_prefix(grant), frozenset(), gh_login=gh_login, upstreams=upstreams)
     _ = _classify(command, context, 0)
     url = _last_output_line(result)
     if not url:

@@ -29,7 +29,7 @@
 }
 .pg-scroll {
   overflow-y: auto;
-  padding: 18px 22px 28px;
+  padding: 20px 28px 34px;
   min-width: 0;
 }
 
@@ -40,9 +40,11 @@
   gap: 10px;
   border: 1px solid var(--line);
   background: var(--raise);
-  border-radius: 10px;
-  padding: 7px 8px 7px 8px;
-  margin-bottom: 10px;
+  border-radius: 14px;
+  padding: 8px 10px 8px 12px;
+  margin-bottom: 12px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  transition: border-color var(--dur-focus) var(--ease-out-quint);
 }
 .pg-ask:focus-within {
   border-color: var(--line-strong);
@@ -72,7 +74,7 @@
   transition: background 0.2s, color 0.2s;
 }
 .pg-ask.has .pg-send {
-  background: var(--g-accent);
+  background: var(--accent-fill);
   color: var(--on-accent);
 }
 .pg-chipwrap {
@@ -151,9 +153,11 @@
   white-space: nowrap;
   font-size: 12px;
   color: var(--muted);
+  background: var(--raise);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 3px 10px;
+  border-radius: 999px;
+  padding: 4px 12px;
+  transition: background var(--dur-focus) var(--ease-out-quint), border-color var(--dur-focus) var(--ease-out-quint), color var(--dur-focus) var(--ease-out-quint);
 }
 .pg-sug button:hover {
   color: var(--ink);
@@ -806,8 +810,8 @@
   padding: 1px 6px;
 }
 .pl-adds span.need {
-  color: var(--usage-amber, #e3a54a);
-  background: color-mix(in srgb, #e3a54a 13%, transparent);
+  color: var(--usage-amber);
+  background: color-mix(in srgb, var(--usage-amber) 13%, transparent);
 }
 /* a warning is a sentence that names what to set ("asks for GITHUB_TOKEN, …"): it wraps, never cut */
 .pl-adds span.need:not(.ap-state) {
@@ -815,8 +819,8 @@
   overflow-wrap: anywhere;
 }
 [data-theme="light"] .pl-adds span.need {
-  color: #9a5f00;
-  background: color-mix(in srgb, #c4801c 13%, transparent);
+  color: var(--usage-amber);
+  background: color-mix(in srgb, var(--usage-amber) 13%, transparent);
 }
 .pl-ctl {
   grid-column: 2;
@@ -1240,6 +1244,100 @@
   margin-top: 8px;
   font-size: 12px;
 }
+.ap-head-r {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pl-adds span.ap-live {
+  font-weight: 500;
+}
+.pl-adds span.ap-live.ok {
+  color: var(--ok-text);
+  background: color-mix(in srgb, var(--ok) 13%, transparent);
+}
+.pl-adds span.ap-live.warn {
+  color: var(--w4);
+  background: color-mix(in srgb, var(--w4) 13%, transparent);
+}
+[data-theme="light"] .pl-adds span.ap-live.warn {
+  color: var(--usage-amber);
+  background: color-mix(in srgb, var(--usage-amber) 13%, transparent);
+}
+.pl-adds span.ap-live.err {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 13%, transparent);
+}
+.pl-adds span.ap-live.muted {
+  color: var(--muted);
+  background: var(--raise2);
+}
+.pl-adds span.ap-meta-chip {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--quiet);
+  background: var(--raise2);
+}
+.ap-probe {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.ap-probe-err {
+  font-size: 11.5px;
+  color: var(--danger);
+}
+.ap-probe-empty {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.ap-probe-tools {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ap-probe-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ap-probe-th {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ap-probe-th code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink);
+}
+.ap-probe-td {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.ap-ann {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 500;
+}
+.ap-ann.ro {
+  color: var(--ok-text);
+  background: color-mix(in srgb, var(--ok) 13%, transparent);
+}
+.ap-ann.dest {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 13%, transparent);
+}
 
 /* light theme: the same --raise2 track as Settings, so the white selected segment shows (the automation form) */
 [data-theme="light"] .pg .mseg {
@@ -1299,6 +1397,7 @@
   font-variant-numeric: tabular-nums;
 }
 .rm-main {
+  position: relative; /* anchors the .att-drop drag-and-drop overlay (chat/parts/attach.css) */
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -1513,6 +1612,32 @@
   flex-direction: column;
   gap: 16px;
 }
+.rm-history {
+  flex: none;
+  gap: inherit;
+}
+.rm-history-bar {
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: 1;
+  text-align: center;
+}
+.rm-history-pages,
+.rm-history-page {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  flex: none;
+}
+.rm-show-all:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .rm-timeline-empty {
   margin: auto;
   font-size: 13px;
@@ -1698,8 +1823,12 @@
   background: var(--bub-me-grad, var(--bub-me));
 }
 [data-bubbles="solid"] .rm-msg.u .rm-bubble {
-  background: var(--g-accent);
+  background: var(--accent-fill);
   color: var(--on-accent);
+}
+[data-bubbles="solid"] .rm-msg.u .rm-bubble code {
+  background: var(--accent-code);
+  color: inherit;
 }
 [data-bubbles="open"] .rm-msg.b .rm-bubble {
   background: none;
@@ -2017,6 +2146,9 @@
   flex-direction: column;
   gap: 12px;
   z-index: 40;
+  /* This popover lives inside .rm-top, the window's drag region; without this, dragging over its inputs and
+     textareas moves the window instead of selecting text. Buttons are already no-drag, text boxes are not. */
+  -webkit-app-region: no-drag;
 }
 .rm-set-sec {
   display: flex;

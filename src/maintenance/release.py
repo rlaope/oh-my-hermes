@@ -80,14 +80,12 @@ from ..use_cases import (
 REPOSITORY_ARCHIVE_ROOT = "https://github.com/rlaope/oh-my-hermes/archive/refs"
 RELEASE_ASSET_ROOT = "https://github.com/rlaope/oh-my-hermes/releases/download"
 RELEASE_CHANNELS = ("stable", "preview", "local")
-# `preview` is the channel that tracks branch `main`, so `--channel main` names
-# it in the words people use for it. Only the CLI flag reads the alias; every
-# record and URL keeps the canonical `preview`.
-RELEASE_CHANNEL_ALIASES = {"main": "preview"}
+# CLI spellings only: every record and URL keeps the canonical channel.
+RELEASE_CHANNEL_ALIASES = {"main": "preview", "release": "stable"}
 
 
 def normalize_release_channel(value: str) -> str:
-    """The canonical channel for a `--channel` value (`main` -> `preview`)."""
+    """The canonical channel for a `--channel` or `--set-channel` value."""
     return RELEASE_CHANNEL_ALIASES.get(value, value)
 
 
@@ -212,7 +210,12 @@ CONCEPTUAL_AWARENESS_SURFACES = ("request-to-handoff", "executor selection", "co
 # skill), measured from the producer; no headroom.
 # 13141 -> 13223: one `bot-template` index line plus newline (+82), measured
 # from the producer; no headroom.
-SKILL_INDEX_CHAR_LIMIT = 13223
+# 13223 -> 13293: one `heretic` index line plus newline (+70), measured from
+# the producer after its situation was cut to fit the Hermes listing window;
+# no headroom.
+# 13293 -> 13367: one `mobile-pair` index line plus newline (+74), measured
+# from the producer; no headroom.
+SKILL_INDEX_CHAR_LIMIT = 13367
 # The longest single skill line in that index. Every description is already cut
 # to 60 characters, so what moves this is a longer skill name.
 # 100 -> 99: same word-boundary cut as above, measured from the producer.
@@ -513,7 +516,18 @@ SKILL_INDEX_LINE_CHAR_LIMIT = 99
 # local; no second tool or action schema. Measured by per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
 # 65537 -> 64892: omh_memory adds verbatim/source_label/wing/room while tightening existing omh_memory descriptions (-645).
 # Measured by per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
-PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 64892
+# 64892 -> 64932: the category `review` splits into `review-deep` and `review-wide` (2026-12-10). Both tools whose
+# `category` enum is the closed mixture vocabulary grow by the rename (+5) and the new value (+15): omh_dag
+# 5045 -> 5065 (+20) and omh_delegate_route 4414 -> 4434 (+20). An enum value cannot be shortened without renaming
+# the category; `review` stays accepted at runtime as an alias and is not listed. Measured by
+# per_turn_context.plugin_tool_schema_chars_by_tool() against the schema before this change. No headroom.
+# 64932 -> 65077: omh_dag nodes[].local explains the inference constraint before a worker defines a
+# verifier that cannot run (#3602). The description alone adds 145 characters (5065 -> 5210), measured
+# by per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
+# 65077 -> 65295: omh_dag adds opt-in `max_repair_cycles` (define) and `strategy` (repair) for bounded
+# per-run repair budgets and strategy changes on stall (#3783): 5210 -> 5428 (+218), measured by
+# per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
+PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65295
 # PRE_LLM_CALL_CONTEXT_CHAR_LIMIT, PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT: moved with
 # their history to src/plugin_bundle/omh/turn_budget.py; imported at the top of this file.
 # 340000 -> 349637: three capability-skill sections were added by the domain
@@ -1160,7 +1174,20 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 64892
 # 554104 -> 558514: merged with the bot-template branch, one `bot-template` capability row (4408)
 # plus its separator (+4410); dropping only that row reproduces 554104. Measured from the producer.
 # No headroom.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 558514
+# 558514 -> 558609 (2026-12-10): the review split; the dag-ulw row's routing quality bar says a review is two
+# `role=review` nodes side by side, `review-deep` on the diff and `review-wide` on the code around it, where it
+# said one node on `review` (+95, only that row). Measured from the producer. No headroom.
+# 558609 -> 563034: one `heretic` capability row plus its separator, and the one line each of
+# model-finetuning, model-compression, inference-serving and model-optimization gains pointing
+# back to it (+4425 in all). Measured from the producer. No headroom.
+# 563034 -> 561782: scope design guidance to the brief, with shorter quality
+# bars and no blanket styling or concept quotas. Measured with no headroom.
+# 561782 -> 561783 (2026-12-16): omh-docs routes spec-based local model recipe
+# questions to docs/LOCAL-MODELS.md (+1 in the product-docs row). Measured from
+# the producer. No headroom.
+# 561783 -> 564614: one `mobile-pair` capability row plus its separator (+2831), measured from the
+# producer. No headroom.
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 564614
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three
@@ -1278,7 +1305,11 @@ FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # separator (+952); its three recipes stay in on-demand references.
 # 148307 -> 149250: one 941-character standalone `bot-template` row plus
 # separator (+943); the templates stay in its on-demand reference.
-STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 149250
+# 149250 -> 150167: one standalone `heretic` row plus separator (+917); the
+# scoring scripts stay in its bundled toolkit.
+# 150167 -> 151107: one 938-character standalone `mobile-pair` row plus
+# separator (+940), measured from the producer.
+STANDALONE_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 151107
 STANDALONE_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 2200
 # ULW fold context ceiling (issue #954, PR D). The limit is the pre-D measured
 # value of the full profile's `skill_body` chars on `main` @ acb9a060, in the

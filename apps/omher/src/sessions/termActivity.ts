@@ -42,6 +42,10 @@ const NONE: TermAct = Object.freeze({});
 export function createTermActivity() {
   const acts = new Map<string, TermAct>();
   const subs = new Map<string, Set<() => void>>();
+  const notify = (id: string) => {
+    const listeners = subs.get(id);
+    if (listeners) for (const fn of [...listeners]) fn();
+  };
   return {
     get: (id: string): TermAct => acts.get(id) ?? NONE,
     /** Set fields of session `id`; its readers hear of it only when a value changed, and not at all when `quiet` (a
@@ -50,8 +54,10 @@ export function createTermActivity() {
       const cur = acts.get(id) ?? NONE;
       if (!(Object.keys(p) as (keyof TermAct)[]).some((k) => cur[k] !== p[k])) return;
       acts.set(id, { ...cur, ...p });
-      if (quiet) return;
-      for (const fn of [...(subs.get(id) ?? [])]) fn();
+      if (!quiet) notify(id);
+    },
+    forget(id: string) {
+      if (acts.delete(id)) notify(id);
     },
     subscribe(id: string, fn: () => void): () => void {
       let set = subs.get(id);
@@ -138,33 +144,69 @@ export function useTermFace(id: string, startedAt: number, ticking: boolean, sto
   return { act: store.get(id), now: Date.now() };
 }
 
+/** Notify the inbox and group spinners on setup and when membership changes. The map is live:
+ *  read it in the callback. Only a new beat or progress report can make an idle session active. */
+export function watchFlowing(ids: readonly string[], store: TermActivityStore, notify: (active: ReadonlyMap<string, number>) => void): () => void {
+  const active = new Map<string, number>(); // session -> next possible change by the clock
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let wake = Infinity;
+
+  function check(id: string, now: number): boolean {
+    const a = store.get(id);
+    if (!flowingShown(a, now)) return active.delete(id);
+    const added = !active.has(id);
+    active.set(id, flowChangeAt(a, now));
+    return added;
+  }
+
+  function schedule(at: number, now: number) {
+    // Keep an earlier wake when output extends a hold. It rechecks the deadlines once.
+    if (at >= wake && (active.size || timer === undefined)) return;
+    clearTimeout(timer);
+    wake = at;
+    timer = at === Infinity ? undefined : setTimeout(refresh, at - now + 5);
+  }
+
+  function refresh() {
+    timer = undefined;
+    wake = Infinity;
+    const now = Date.now();
+    let changed = false;
+    let next = Infinity;
+    for (const [id, at] of active) {
+      // Steady output can extend a hold without notifying us. Read it again at its old deadline.
+      if (at <= now && check(id, now)) changed = true;
+      next = Math.min(next, active.get(id) ?? Infinity);
+    }
+    schedule(next, now);
+    if (changed) notify(active);
+  }
+
+  const now = Date.now();
+  let next = Infinity;
+  const offs = ids.map((id) => {
+    check(id, now);
+    next = Math.min(next, active.get(id) ?? Infinity);
+    return store.subscribe(id, () => {
+      const now = Date.now();
+      const changed = check(id, now);
+      schedule(active.get(id) ?? Infinity, now);
+      if (changed) notify(active);
+    });
+  });
+  schedule(next, now);
+  notify(active);
+  return () => {
+    for (const off of offs) off();
+    clearTimeout(timer);
+  };
+}
+
 /** Any of sessions `ids` works (a collapsed folder's spinner). Re-renders only when that flips. */
 export function useAnyFlowing(ids: readonly string[], store: TermActivityStore = termActs): boolean {
   const key = ids.join("\n");
   const [on, setOn] = useState(() => ids.some((id) => flowingShown(store.get(id), Date.now())));
-  useEffect(() => {
-    const list = key ? key.split("\n") : [];
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const check = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
-      const now = Date.now();
-      let until = 0;
-      for (const id of list) {
-        const a = store.get(id);
-        if (flowingShown(a, now)) until = Math.min(until || Infinity, flowChangeAt(a, now));
-      }
-      setOn(until > 0);
-      // looked at again when one of them can stop by the clock; a store change looks at once
-      if (until && until !== Infinity) timer = setTimeout(check, until - now + 5);
-    };
-    check();
-    const offs = list.map((id) => store.subscribe(id, check));
-    return () => {
-      for (const off of offs) off();
-      if (timer !== null) clearTimeout(timer);
-    };
-  }, [key, store]);
+  useEffect(() => watchFlowing(key ? key.split("\n") : [], store, (active) => setOn(active.size > 0)), [key, store]);
   return on;
 }
 

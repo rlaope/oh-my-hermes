@@ -1,17 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { OpMap } from "../lib/protocol";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { Bot, OpMap } from "../lib/protocol";
 import { composing } from "../lib/ime";
-import { getStore, pickRoomHost, selectSidebarBots, useStore } from "../state/store";
-import { t } from "../i18n";
+import { getStore, pickRoomHost, selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
+import { t, type Lang } from "../i18n";
 import { Avatar, GearIcon, LiveRing, PlusIcon } from "../ui";
 import { PageBack } from "../app/PageBack";
 import { Markdown } from "../chat/parts/Markdown";
-import { resolveRoomBot } from "../sidebar/RoomsSection";
+import { filesFromTransfer, useDropZone } from "../chat/parts/Attach";
+import "../chat/parts/attach.css";
+import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } from "../sidebar/RoomsSection";
+import { cancelRoomDraftRestore, getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
+import { forgetScroll, getScroll, readingId, rememberScroll, restoreScroll, roomScrollKey, type SavedScroll } from "../chat/parts/scrollMemory";
 import { errorLine } from "./kit";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
+import { RoomHistory } from "./RoomHistory";
 import { RoomSettingsPopover } from "./RoomSettingsPopover";
+import {
+  affectsRoom, createRoomRefresh, emptyRoomTimeline, isTurnOutcomeEvent, isUserEvent,
+  mergeRoomTimeline, readRoomDetail, sameMembers, type RoomEvent,
+} from "./roomLog";
 
-type RoomEvent = OpMap["rooms.log"]["result"]["events"][number];
 type MemberActivity = NonNullable<OpMap["rooms.state"]["result"]["member_activity"]>[number];
 type RoomMemberMeta = NonNullable<OpMap["rooms.state"]["result"]["room_members"]>[number];
 type RoomContext = NonNullable<OpMap["rooms.state"]["result"]["context"]>;
@@ -21,54 +29,7 @@ type RoomAttachment = NonNullable<OpMap["rooms.send"]["params"]["attachments"]>[
 const DEFAULT_CONTEXT: RoomContext = { purpose: "", notes: "", routing: "everyone", lead_member_id: "" };
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
-function isCronPost(ev: RoomEvent): boolean {
-  const aid = ev.actor_id || "";
-  return aid.startsWith("cron:") || aid.startsWith("cron-notice:");
-}
-
-function isUserEvent(ev: RoomEvent): boolean {
-  if (isCronPost(ev)) return false;
-  return ev.kind === "message.user" || ev.sender === "user" || ev.profile === "user";
-}
-
-function isBotMessage(ev: RoomEvent): boolean {
-  if (isCronPost(ev)) return !!ev.text.trim();
-  return ev.kind === "message.member" || (ev.kind === "message" && !isUserEvent(ev) && !!ev.text.trim());
-}
-
-function isTurnOutcomeEvent(ev: RoomEvent): boolean {
-  return (
-    isBotMessage(ev) ||
-    ev.kind === "turn.settled" ||
-    ev.kind === "turn.failed" ||
-    ev.kind === "member.unavailable" ||
-    (ev.kind === "room.activity" && ev.status === "bounded")
-  );
-}
-
-function maxEventSeq(list: RoomEvent[]): number {
-  let m = 0;
-  for (const e of list) {
-    if (e.seq > m) m = e.seq;
-  }
-  return m;
-}
-
-function mergeEventsBySeq(prev: RoomEvent[], incoming: RoomEvent[]): RoomEvent[] {
-  if (incoming.length === 0) return prev;
-  const bySeq = new Map<number, RoomEvent>();
-  const unsequenced: RoomEvent[] = [];
-  for (const e of prev) {
-    if (e.seq > 0) bySeq.set(e.seq, e);
-    else unsequenced.push(e);
-  }
-  for (const e of incoming) {
-    if (e.seq > 0) bySeq.set(e.seq, e);
-    else unsequenced.push(e);
-  }
-  const sequenced = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-  return unsequenced.length > 0 ? [...sequenced, ...unsequenced] : sequenced;
-}
+const roomRowId = (ev: RoomEvent) => readingId(ev.event_id || String(ev.seq));
 
 function formatElapsed(startedAt: number | undefined, nowSec: number): string {
   if (!startedAt || startedAt <= 0) return "";
@@ -130,12 +91,108 @@ function triggerBase64Download(name: string, mime: string, b64: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+// Incremental pages keep old event objects. Only new or amended messages need new bubbles,
+// unless a visible input (language, mention handles, member identity or copy state) changed.
+const RoomMessage = memo(function RoomMessage({
+  ev, localBots, knownHandles, language, copied, copyText, startReplyTo, downloadAttachment,
+}: {
+  ev: RoomEvent;
+  localBots: readonly Bot[];
+  knownHandles: ReadonlySet<string>;
+  language: Lang;
+  copied: boolean;
+  copyText: (seq: number, text: string) => void;
+  startReplyTo: (ev: RoomEvent) => void;
+  downloadAttachment: (eventId: string, att: RoomAttachment) => Promise<void>;
+}) {
+  const user = isUserEvent(ev);
+  const botKey = user ? "" : resolveRoomBot(ev.profile || ev.sender, localBots);
+  const subThread = !!ev.thread_id && ev.thread_id !== "main";
+  return (
+    <div className={`rm-msg${user ? " u" : " b"}`} data-reading-id={roomRowId(ev)} data-testid={`room-msg-${ev.seq}`}>
+      {!user && <Avatar bot={botKey} size={26} />}
+      <div className="rm-bubble-wrap">
+        <div className={`rm-sender-row${user ? " u" : ""}`}>
+          {!user && <span className="rm-sender">{ev.sender}</span>}
+          {typeof ev.round_index === "number" && ev.round_index > 0 && (
+            <span className="rm-round-tag">R{ev.round_index + 1}</span>
+          )}
+          {subThread && <span className="rm-round-tag">{t("rooms.threadTag", undefined, language)}</span>}
+          <span className="rm-msg-acts">
+            <button
+              type="button"
+              className="rm-copy-btn"
+              onClick={() => startReplyTo(ev)}
+              data-testid={`room-reply-${ev.seq}`}
+            >
+              {t("rooms.reply", undefined, language)}
+            </button>
+            {!user && (
+              <button
+                type="button"
+                className="rm-copy-btn"
+                onClick={() => copyText(ev.seq, ev.text)}
+                aria-label={t("rooms.copyLabel", undefined, language)}
+              >
+                {copied ? "✓" : t("rooms.copy", undefined, language)}
+              </button>
+            )}
+          </span>
+        </div>
+        <div className={`rm-bubble${user ? "" : " md"}`}>
+          {user ? (
+            splitMentions(ev.text, knownHandles).map((seg, i) =>
+              seg.mention ? (
+                <span key={i} className="rm-mention-hi">
+                  {seg.text}
+                </span>
+              ) : (
+                <span key={i}>{seg.text}</span>
+              ),
+            )
+          ) : (
+            <Markdown text={ev.text} allowImages={false} />
+          )}
+          {ev.attachments && ev.attachments.length > 0 && (
+            <div className="rm-att-list">
+              {ev.attachments.map((att) => (
+                <button
+                  key={att.attachment_id}
+                  type="button"
+                  className="rm-att-chip"
+                  onClick={() => ev.event_id && void downloadAttachment(ev.event_id, att)}
+                >
+                  <span>{att.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+});
+
 /** Single-pane hosted Multi-Bot Rooms workspace backed by Hermes `groups.*` RPCs (rule 87).
  *  Room switching lives in the main left sidebar (`RoomsSection`), eliminating double sidebars. */
 export function RoomsPage() {
   const s = useStore();
+  return <RoomWorkspace
+    bots={s.bots} sidebarBots={selectSidebarBots(s)} ui={s.ui} openRooms={s.openRooms}
+    rooms={s.rooms} roomsSeatable={s.roomsSeatable} roomsLoaded={s.roomsLoaded}
+    roomsCanEditMembers={s.roomsCanEditMembers}
+  />;
+}
+
+// Background bot tokens update the global store. The room subscribes to its
+// own bridge events below and only needs these stable parts of that snapshot.
+type RoomProps = Pick<AppState, "bots" | "ui" | "rooms" | "roomsSeatable" | "roomsLoaded" | "roomsCanEditMembers">
+  & Pick<Actions, "openRooms"> & { sidebarBots: Bot[] };
+
+const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const localBots = useMemo(() => s.bots.filter((b) => !b.host), [s.bots]);
-  const sidebarNames = useMemo(() => new Set(selectSidebarBots(s).map((b) => b.name)), [s]);
+  const sidebarBots = s.sidebarBots;
+  const sidebarNames = useMemo(() => new Set(sidebarBots.map((b) => b.name)), [sidebarBots]);
   const hostBot = useMemo(() => pickRoomHost(s.bots), [s.bots]);
   const hostName = hostBot?.name ?? null;
   const hostLabel = hostBot?.display_name ?? hostBot?.name ?? "Hermes";
@@ -144,13 +201,31 @@ export function RoomsPage() {
   const seatable = s.roomsSeatable;
   const selectedId = s.ui.roomId;
   const creating = s.ui.roomsCreating;
+  const scrollKey = !creating && selectedId ? roomScrollKey(hostName, selectedId) : null;
 
   const [showAllBots, setShowAllBots] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [events, setEvents] = useState<RoomEvent[]>([]);
+  const pendingSettingsRoomRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const onOpenSettings = (e: Event) => {
+      const rid = (e as CustomEvent<string>).detail;
+      if (!rid) return;
+      if (rid === selectedId) {
+        takePendingRoomSettings(rid);
+        setSettingsOpen(true);
+      } else {
+        pendingSettingsRoomRef.current = rid;
+      }
+    };
+    window.addEventListener(OPEN_ROOM_SETTINGS_EVENT, onOpenSettings);
+    return () => window.removeEventListener(OPEN_ROOM_SETTINGS_EVENT, onOpenSettings);
+  }, [selectedId]);
+  const [{ items: timelineItems, continued: continuedLatestSeqByDiscussion }, setTimeline] = useState(emptyRoomTimeline);
   const [driverStatus, setDriverStatus] = useState<string>("idle");
   const [memberActivity, setMemberActivity] = useState<MemberActivity[]>([]);
   const [roomMembers, setRoomMembers] = useState<RoomMemberMeta[]>([]);
+  const [roomRevision, setRoomRevision] = useState<number | null>(null);
   const [roomContext, setRoomContext] = useState<RoomContext>(DEFAULT_CONTEXT);
   const [routingModes, setRoutingModes] = useState<string[]>(["everyone", "auto", "lead"]);
   const [maxRounds, setMaxRounds] = useState<number | null>(null);
@@ -162,7 +237,12 @@ export function RoomsPage() {
   const [nameDraft, setNameDraft] = useState("");
   const [pickedMembers, setPickedMembers] = useState<string[]>([]);
   const [firstMsgDraft, setFirstMsgDraft] = useState("");
-  const [msgDraft, setMsgDraft] = useState("");
+  // Read the selected room's text during render. There is no frame with the previous room's draft.
+  const draftKey = !creating && selectedId ? roomDraftKey(selectedId) : null;
+  const msgDraft = useSyncExternalStore(onDraftChange, () => draftKey ? getDraft(draftKey) : "");
+  const setMsgDraft = useCallback((value: string | ((prev: string) => string)) => {
+    if (draftKey) setDraft(draftKey, typeof value === "function" ? value(getDraft(draftKey)) : value);
+  }, [draftKey]);
   const [replyTarget, setReplyTarget] = useState<{
     seq: number;
     sender: string;
@@ -178,31 +258,40 @@ export function RoomsPage() {
   const [creatingBusy, setCreatingBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [actionBusyKey, setActionBusyKey] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
   const [continuingId, setContinuingId] = useState<string | null>(null);
   const [copiedSeq, setCopiedSeq] = useState<number | null>(null);
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
+  // bumped whenever the selected room changes, so the scroll layout effect runs again for the reset timeline
+  const [roomEpoch, setRoomEpoch] = useState(0);
 
   const timelineRef = useRef<HTMLDivElement>(null);
-  const logEndRef = useRef<HTMLDivElement>(null);
+  const copyRef = useRef<symbol | null>(null);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+  const lastScrollTop = useRef(0);
+  const lastPull = useRef(0);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadRef = useRef<symbol | null>(null);
+  const sendRef = useRef<symbol | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
   const stickyBottomRef = useRef(true);
   const initialScrolledRef = useRef(false);
+  // a reading position still to be restored once the returned-to room's timeline has its rows laid out
+  const pendingRestoreRef = useRef<(SavedScroll & { key: string }) | null>(null);
+  // the room-reset effect has run for this mount; before that the saved entry must not be overwritten by a first paint
+  const roomReadyRef = useRef<string | null>(null);
 
-  // Generation + active-target + delta-seq + in-flight refs prevent stale overwrites, 50-event freezes, and overlapping polls.
-  const detailSeqRef = useRef(0);
+  // Only the active room advances this cursor. A send remembers where to look for its reply.
   const latestSeqRef = useRef(0);
-  const inFlightRef = useRef(false);
   const preSendSeqRef = useRef(0);
   const optimisticTextRef = useRef<string | null>(null);
   const awaitingSinceRef = useRef(0);
   const autoSeededRef = useRef(false);
-  const lastSeenChangedSeqRef = useRef(s.roomsChangedSeq);
   const pendingFirstMsgRef = useRef<{ roomId: string; text: string } | null>(null);
-  const failedFirstByRoomRef = useRef<Map<string, { text: string; error: string }>>(new Map());
+  const failedFirstByRoomRef = useRef(new Map<string, string>());
   const activeRef = useRef<{ host: string | null; roomId: string | null; creating: boolean }>({
     host: hostName,
     roomId: selectedId,
@@ -274,45 +363,27 @@ export function RoomsPage() {
     }
   }, [hostName, hostLabel]);
 
-  const loadRoomDetail = useCallback(
-    async (opts?: { showBusy?: boolean; full?: boolean; keepErr?: boolean }) => {
+  const { load: loadRoomDetail, cancel: cancelRoomDetail } = useMemo(
+    () => createRoomRefresh(async (opts, current) => {
       const targetHost = hostName;
       const targetRoom = selectedId;
-      if (!targetHost || !targetRoom) return;
-      if (!opts?.full && !opts?.showBusy && inFlightRef.current) return;
-      const seq = ++detailSeqRef.current;
-      inFlightRef.current = true;
-      if (opts?.showBusy) setLoading(true);
+      const here = () => current() && activeRef.current.host === targetHost &&
+        activeRef.current.roomId === targetRoom && !activeRef.current.creating;
+      if (!targetHost || !targetRoom || !here()) return;
+      if (opts.showBusy) setLoading(true);
       try {
-        const since = opts?.full ? 0 : latestSeqRef.current;
-        const [st, lg] = await Promise.all([
-          getStore().actions.roomsState(targetHost, targetRoom),
-          getStore().actions.roomsLog(targetHost, targetRoom, since > 0 ? since : undefined, 200),
-        ]);
-        if (seq !== detailSeqRef.current) return;
-        if (activeRef.current.host !== targetHost || activeRef.current.roomId !== targetRoom) return;
-
-        let allIncoming = lg.events;
-        let cursor = Math.max(lg.cursor ?? 0, maxEventSeq(lg.events));
-        let hasMore = lg.has_more;
-        let pages = 0;
-        while (hasMore && pages < 50 && seq === detailSeqRef.current) {
-          const nextPage = await getStore().actions.roomsLog(targetHost, targetRoom, cursor, 200);
-          if (seq !== detailSeqRef.current) return;
-          if (!nextPage.events.length) break;
-          allIncoming = [...allIncoming, ...nextPage.events];
-          const nextCursor = Math.max(nextPage.cursor ?? 0, maxEventSeq(nextPage.events));
-          if (nextCursor <= cursor) break;
-          cursor = nextCursor;
-          hasMore = nextPage.has_more;
-          pages += 1;
-        }
-
-        if (cursor > latestSeqRef.current) latestSeqRef.current = cursor;
-        if (!opts?.keepErr) setErr(null);
+        const since = opts.full ? 0 : latestSeqRef.current;
+        const detail = await readRoomDetail(getStore().actions, targetHost, targetRoom, since, here);
+        if (!detail || !here()) return;
+        const { state: st, events: allIncoming, cursor } = detail;
+        // A full reload replaces the log, including its cursor if the room was reset.
+        latestSeqRef.current = cursor;
+        if (!opts.keepErr) setErr(null);
         setDriverStatus(st.driver_status);
         setMemberActivity(st.member_activity ?? []);
-        if (st.room_members) setRoomMembers(st.room_members);
+        if (typeof st.revision === "number") setRoomRevision(st.revision);
+        const members = st.room_members;
+        if (members) setRoomMembers((prev) => sameMembers(prev, members) ? prev : members);
         if (st.context) setRoomContext(st.context);
         if (st.routing_modes && st.routing_modes.length > 0) setRoutingModes(st.routing_modes);
         setMaxRounds(st.max_rounds ?? null);
@@ -320,10 +391,15 @@ export function RoomsPage() {
         setPendingActions(st.pending_actions ?? []);
         setChangeEvents(!!st.change_events);
 
-        if (opts?.full) {
-          setEvents(mergeEventsBySeq([], allIncoming));
+        if (opts.full) {
+          setTimeline(mergeRoomTimeline(emptyRoomTimeline(), allIncoming));
+          if (allIncoming.length === 0 && pendingRestoreRef.current?.key === roomScrollKey(targetHost, targetRoom)) {
+            // an empty room has no reading position to put back: follow the bottom when messages arrive
+            pendingRestoreRef.current = null;
+            stickyBottomRef.current = true;
+          }
         } else if (allIncoming.length > 0) {
-          setEvents((prev) => mergeEventsBySeq(prev, allIncoming));
+          setTimeline((prev) => mergeRoomTimeline(prev, allIncoming));
         }
 
         const pendingOpt = optimisticTextRef.current;
@@ -348,16 +424,12 @@ export function RoomsPage() {
           setAwaitingStart(false);
         }
       } catch (e) {
-        if (seq !== detailSeqRef.current) return;
-        if (activeRef.current.host !== targetHost || activeRef.current.roomId !== targetRoom) return;
+        if (!here()) return;
         setErr(errorLine(e, hostLabel));
       } finally {
-        if (seq === detailSeqRef.current) {
-          inFlightRef.current = false;
-          if (opts?.showBusy) setLoading(false);
-        }
+        if (opts.showBusy && here()) setLoading(false);
       }
-    },
+    }),
     [hostName, hostLabel, selectedId],
   );
 
@@ -366,15 +438,45 @@ export function RoomsPage() {
     if (!s.roomsLoaded) void refreshRooms();
   }, [s.roomsLoaded, refreshRooms]);
 
+  // Observe each push directly: React may batch a change to this room and one to a different room.
   useEffect(() => {
-    detailSeqRef.current += 1;
-    latestSeqRef.current = 0;
-    inFlightRef.current = false;
-    initialScrolledRef.current = false;
-    stickyBottomRef.current = true;
-    setSettingsOpen(false);
-    setReplyTarget(null);
+    if (!hostName || !selectedId || creating) return;
+    const store = getStore();
+    return store.actions.onBridgeEvent((ev) => {
+      if (ev.event === "rooms.changed" && affectsRoom(ev, selectedId, store.getState().bots)) void loadRoomDetail();
+    });
+  }, [hostName, selectedId, creating, loadRoomDetail]);
+
+  // Leaving the room invalidates pending actions even if we return before they finish.
+  useLayoutEffect(() => {
+    setCopiedSeq(null);
     setStagedAtts([]);
+    setUploading(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    return () => {
+      copyRef.current = null;
+      window.clearTimeout(copyTimerRef.current);
+      uploadRef.current = null;
+      sendRef.current = null;
+    };
+  }, [hostName, selectedId, creating]);
+
+  useEffect(() => {
+    latestSeqRef.current = 0;
+    const saved = scrollKey ? getScroll(scrollKey) : undefined;
+    pendingRestoreRef.current = scrollKey && saved && !saved.pinned ? { ...saved, key: scrollKey } : null;
+    initialScrolledRef.current = false;
+    lastScrollTop.current = lastPull.current = 0;
+    stickyBottomRef.current = !pendingRestoreRef.current;
+    roomReadyRef.current = scrollKey;
+    setRoomEpoch((n) => n + 1);
+    if ((pendingSettingsRoomRef.current && pendingSettingsRoomRef.current === selectedId) || takePendingRoomSettings(selectedId)) {
+      pendingSettingsRoomRef.current = null;
+      setSettingsOpen(true);
+    } else {
+      setSettingsOpen(false);
+    }
+    setReplyTarget(null);
     setMentionAnchor(null);
 
     const pendingFirst =
@@ -386,22 +488,24 @@ export function RoomsPage() {
     const stashedFail = !creating && selectedId ? failedFirstByRoomRef.current.get(selectedId) ?? null : null;
     if (stashedFail && selectedId) failedFirstByRoomRef.current.delete(selectedId);
 
-    setEvents([]);
+    setTimeline(emptyRoomTimeline());
     setMemberActivity([]);
     setRoomMembers([]);
+    setRoomRevision(null);
     setRoomContext(DEFAULT_CONTEXT);
     setMaxRounds(null);
     setLastError(null);
     setPendingActions([]);
     setChangeEvents(false);
     preSendSeqRef.current = 0;
-    setErr(stashedFail ? stashedFail.error : null);
-    if (stashedFail) setMsgDraft(stashedFail.text);
+    setErr(stashedFail);
     setLoading(false);
 
     if (pendingFirst && hostName) {
       const targetHost = hostName;
       const targetRoom = pendingFirst.roomId;
+      const request = Symbol();
+      sendRef.current = request;
       optimisticTextRef.current = pendingFirst.text;
       awaitingSinceRef.current = Date.now();
       setOptimisticText(pendingFirst.text);
@@ -411,9 +515,8 @@ export function RoomsPage() {
       void (async () => {
         try {
           const res = await getStore().actions.roomsSend(targetHost, targetRoom, pendingFirst.text);
-          if (activeRef.current.creating || activeRef.current.host !== targetHost || activeRef.current.roomId !== targetRoom) {
-            return;
-          }
+          if (!res.accepted) throw new Error(t("botmsg.notSent"));
+          if (sendRef.current !== request) return;
           if (!res.driver_started) {
             awaitingSinceRef.current = 0;
             setAwaitingStart(false);
@@ -421,20 +524,20 @@ export function RoomsPage() {
           await loadRoomDetail({ full: true });
         } catch (e) {
           const errText = errorLine(e, hostLabel);
-          if (!activeRef.current.creating && activeRef.current.host === targetHost && activeRef.current.roomId === targetRoom) {
+          if (sendRef.current === request) {
             optimisticTextRef.current = null;
             awaitingSinceRef.current = 0;
             setOptimisticText(null);
             setAwaitingStart(false);
             setDriverStatus("idle");
-            setMsgDraft(pendingFirst.text);
             setErr(errText);
             void loadRoomDetail({ full: true, keepErr: true });
           } else {
-            failedFirstByRoomRef.current.set(targetRoom, { text: pendingFirst.text, error: errText });
+            failedFirstByRoomRef.current.set(targetRoom, errText);
           }
         } finally {
-          if (!activeRef.current.creating && activeRef.current.host === targetHost && activeRef.current.roomId === targetRoom) {
+          if (sendRef.current === request) {
+            sendRef.current = null;
             setSending(false);
           }
         }
@@ -450,20 +553,8 @@ export function RoomsPage() {
         void loadRoomDetail({ full: true, keepErr: !!stashedFail });
       }
     }
-    return () => {
-      detailSeqRef.current += 1;
-      inFlightRef.current = false;
-    };
-  }, [loadRoomDetail, creating, selectedId, hostName, hostLabel]);
-
-  // Real-time push refresh ONLY when `roomsChangedSeq` actually increments (never spuriously on room switch).
-  useEffect(() => {
-    if (s.roomsChangedSeq === lastSeenChangedSeqRef.current) return;
-    lastSeenChangedSeqRef.current = s.roomsChangedSeq;
-    if (!hostName || !selectedId || creating) return;
-    if (s.roomsChangedIds.length > 0 && !s.roomsChangedIds.includes(selectedId)) return;
-    void loadRoomDetail();
-  }, [s.roomsChangedSeq, s.roomsChangedIds, hostName, selectedId, creating, loadRoomDetail]);
+    return cancelRoomDetail;
+  }, [loadRoomDetail, cancelRoomDetail, creating, selectedId, hostName, hostLabel, scrollKey]);
 
   const driverAlive =
     driverStatus === "working" || driverStatus === "blocked" || memberActivity.length > 0 || awaitingStart;
@@ -473,7 +564,7 @@ export function RoomsPage() {
     // When gateway pushes live `groups.changed` events, keep a gentle 5s backstop; otherwise poll every 1s.
     const pollMs = changeEvents ? 5000 : 1000;
     const poll = window.setInterval(() => {
-      void loadRoomDetail();
+      void loadRoomDetail({ poll: true });
     }, pollMs);
     const tick = window.setInterval(() => {
       setNowSec(Date.now() / 1000);
@@ -571,47 +662,59 @@ export function RoomsPage() {
     setMentionIndex((i) => (mentionOptions.length === 0 ? 0 : Math.min(i, mentionOptions.length - 1)));
   }, [mentionOptions.length]);
 
-  const continuedLatestSeqByDiscussion = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const ev of events) {
-      if (ev.kind === "room.continued" && ev.discussion_event_id) {
-        const prev = map.get(ev.discussion_event_id) ?? 0;
-        if (ev.seq > prev) map.set(ev.discussion_event_id, ev.seq);
+  // A smooth pull also fires scroll events while still far from the bottom. Only a
+  // move back up releases the tail. During a burst, settle before the next paint
+  // instead of continually restarting an unfinished animation.
+  useLayoutEffect(() => {
+    const el = timelineRef.current;
+    if (!el || !scrollKey || roomReadyRef.current !== scrollKey) return;
+    const pending = pendingRestoreRef.current;
+    if (scrollKey && pending?.key === scrollKey) {
+      // a room left while reading older messages: put the view back there once its rows exist, and stay off the tail
+      if (timelineItems.length > 0) {
+        restoreScroll(el, pending);
+        lastScrollTop.current = el.scrollTop;
+        stickyBottomRef.current = el.scrollHeight - el.clientHeight - el.scrollTop < 80;
+        initialScrolledRef.current = true;
+        pendingRestoreRef.current = null;
+        rememberScroll(scrollKey, el, stickyBottomRef.current);
       }
-    }
-    return map;
-  }, [events]);
-
-  const timelineItems = useMemo(() => {
-    return events.filter((ev) => {
-      if (isUserEvent(ev) || isBotMessage(ev)) return true;
-      if (ev.kind === "room.routed" || ev.kind === "room.assignment") return (ev.member_ids?.length ?? 0) > 0;
-      if (ev.kind === "turn.settled" && ev.passed) return true;
-      if (ev.kind === "turn.failed" || ev.kind === "member.unavailable") return true;
-      if (ev.kind === "room.activity" && ev.status === "bounded") return true;
-      if (ev.kind === "room.continued") return true;
-      return false;
-    });
-  }, [events]);
-
-  // Sticky auto-scroll: instant on initial load, smooth only if user is near bottom.
-  useEffect(() => {
-    if (!timelineRef.current) return;
-    if (!initialScrolledRef.current && timelineItems.length > 0) {
-      initialScrolledRef.current = true;
-      logEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
       return;
     }
-    if (stickyBottomRef.current) {
-      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      logEndRef.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "end" });
+    if (!stickyBottomRef.current) return;
+    const initial = !initialScrolledRef.current;
+    if (timelineItems.length) initialScrolledRef.current = true;
+    const top = el.scrollHeight;
+    const gap = top - el.scrollTop - el.clientHeight;
+    if (gap < 1) {
+      if (timelineItems.length) rememberScroll(scrollKey, el, true);
+      return;
     }
-  }, [timelineItems.length, memberActivity.length, awaitingStart, optimisticText]);
+    const now = performance.now();
+    const instant = initial || gap > el.clientHeight || now - lastPull.current < 250 ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    lastPull.current = now;
+    el.scrollTo({ top, behavior: instant ? "instant" : "smooth" });
+    lastScrollTop.current = el.scrollTop;
+    if (timelineItems.length) rememberScroll(scrollKey, el, true);
+  }, [timelineItems.length, memberActivity.length, awaitingStart, optimisticText, roomEpoch]);
+
+  // Mount the saved page immediately, including when old pages would otherwise be spacers.
+  const initialRoomRow = useCallback(() => {
+    const anchor = pendingRestoreRef.current?.anchor;
+    return anchor ? timelineItems.findIndex((ev) => roomRowId(ev) === anchor) : -1;
+  }, [timelineItems]);
 
   const onTimelineScroll = () => {
     const el = timelineRef.current;
-    if (!el) return;
-    stickyBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (!el || !scrollKey || roomReadyRef.current !== scrollKey) return;
+    // the pending restore has not been laid out yet: scrolls from the room reset are not the person's reading
+    if (scrollKey && pendingRestoreRef.current?.key === scrollKey) return;
+    const top = el.scrollTop;
+    if (el.scrollHeight - top - el.clientHeight < 80) stickyBottomRef.current = true;
+    else if (top < lastScrollTop.current) stickyBottomRef.current = false;
+    lastScrollTop.current = top;
+    if (timelineItems.length) rememberScroll(scrollKey, el, stickyBottomRef.current);
   };
 
   // Auto-grow textarea composer up to 160px.
@@ -733,10 +836,14 @@ export function RoomsPage() {
     const replySnapshot = replyTarget;
     const targetThread = replySnapshot?.threadId;
     if (!targetHost || !targetRoom || (!body && atts.length === 0) || sending || uploading) return;
+    const request = Symbol();
+    sendRef.current = request;
     setSending(true);
     setErr(null);
+    // A send made before rooms.log returns supersedes the saved reading position.
+    pendingRestoreRef.current = null;
+    forgetScroll(roomScrollKey(targetHost, targetRoom));
     stickyBottomRef.current = true;
-    setMsgDraft("");
     setStagedAtts([]);
     setReplyTarget(null);
     setMentionAnchor(null);
@@ -749,8 +856,14 @@ export function RoomsPage() {
       const res = await getStore().actions.roomsSend(targetHost, targetRoom, body, {
         ...(targetThread ? { threadId: targetThread } : {}),
         ...(atts.length > 0 ? { attachments: atts } : {}),
+        onRestore: () => {
+          if (sendRef.current !== request) return;
+          setStagedAtts(atts);
+          setReplyTarget(replySnapshot);
+        },
       });
-      if (activeRef.current.host !== targetHost || activeRef.current.roomId !== targetRoom) return;
+      if (sendRef.current !== request) return;
+      if (!res.accepted) throw new Error(t("botmsg.notSent"));
       if (res.driver_started) {
         setDriverStatus("working");
       } else {
@@ -759,18 +872,18 @@ export function RoomsPage() {
       }
       await loadRoomDetail();
     } catch (e) {
-      if (activeRef.current.host === targetHost && activeRef.current.roomId === targetRoom) {
+      if (sendRef.current === request) {
         optimisticTextRef.current = null;
         awaitingSinceRef.current = 0;
         setOptimisticText(null);
         setAwaitingStart(false);
-        setMsgDraft(body);
-        setStagedAtts(atts);
-        setReplyTarget(replySnapshot);
         setErr(errorLine(e, hostLabel));
       }
     } finally {
-      setSending(false);
+      if (sendRef.current === request) {
+        sendRef.current = null;
+        setSending(false);
+      }
     }
   };
 
@@ -793,7 +906,7 @@ export function RoomsPage() {
     }
   };
 
-  const continueDiscussion = async (discussionEventId: string) => {
+  const continueDiscussion = useCallback(async (discussionEventId: string) => {
     if (!hostName || !selectedId || continuingId) return;
     setContinuingId(discussionEventId);
     setErr(null);
@@ -808,12 +921,11 @@ export function RoomsPage() {
     } finally {
       setContinuingId(null);
     }
-  };
+  }, [hostName, selectedId, continuingId, hostLabel, loadRoomDetail]);
 
   const resolvePendingApproval = async (pa: PendingAction, choice: "once" | "deny") => {
-    if (!hostName || !selectedId || !pa.request_id || actionBusyKey) return;
-    const key = `${pa.task_id}:${pa.request_id}`;
-    setActionBusyKey(key);
+    if (!hostName || !selectedId || !pa.request_id || actionBusy) return;
+    setActionBusy(true);
     setErr(null);
     try {
       await getStore().actions.roomsApprove(hostName, selectedId, {
@@ -827,14 +939,13 @@ export function RoomsPage() {
     } catch (e) {
       setErr(errorLine(e, hostLabel));
     } finally {
-      setActionBusyKey(null);
+      setActionBusy(false);
     }
   };
 
   const resolvePendingTask = async (pa: PendingAction, verb: "retry" | "discard") => {
-    if (!hostName || !selectedId || actionBusyKey) return;
-    const key = `${pa.task_id}:${verb}`;
-    setActionBusyKey(key);
+    if (!hostName || !selectedId || actionBusy) return;
+    setActionBusy(true);
     setErr(null);
     try {
       const payload = {
@@ -852,12 +963,15 @@ export function RoomsPage() {
     } catch (e) {
       setErr(errorLine(e, hostLabel));
     } finally {
-      setActionBusyKey(null);
+      setActionBusy(false);
     }
   };
 
-  const onFilesPicked = async (files: FileList | null) => {
-    if (!files || files.length === 0 || !hostName || !selectedId) return;
+  const onFilesPicked = async (files: FileList | File[] | null) => {
+    if (!files || files.length === 0 || !hostName || !selectedId || creating || uploadRef.current) return;
+    cancelRoomDraftRestore(selectedId);
+    const batch = Symbol();
+    uploadRef.current = batch;
     setUploading(true);
     setErr(null);
     try {
@@ -868,24 +982,37 @@ export function RoomsPage() {
           continue;
         }
         const b64 = await fileToBase64(f);
+        if (uploadRef.current !== batch) return;
         const res = await getStore().actions.roomsAttachUpload(hostName, selectedId, {
           name: f.name,
           mime: f.type || "application/octet-stream",
           kind: f.type.startsWith("image/") ? "image" : f.type === "application/pdf" ? "pdf" : "file",
           data_base64: b64,
         });
+        if (uploadRef.current !== batch) return;
         if (res.attachment_id) uploaded.push(res);
       }
       if (uploaded.length > 0) setStagedAtts((prev) => [...prev, ...uploaded]);
     } catch (e) {
-      setErr(errorLine(e, hostLabel));
+      if (uploadRef.current === batch) setErr(errorLine(e, hostLabel));
     } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (uploadRef.current === batch) {
+        uploadRef.current = null;
+        setUploading(false);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
     }
   };
 
-  const downloadAttachment = async (eventId: string, att: RoomAttachment) => {
+  // Dragging files anywhere over the room shows the same "Drop to attach" overlay as a 1:1 chat; dropping stages
+  // them through the same upload path as the + button.
+  const dropOverlay = useDropZone(
+    mainRef,
+    !!hostName && !!selectedId && !showCreate && !uploading,
+    (files) => void onFilesPicked(files),
+  );
+
+  const downloadAttachment = useCallback(async (eventId: string, att: RoomAttachment) => {
     if (!hostName || !selectedId || !eventId) return;
     try {
       const res = await getStore().actions.roomsAttachDownload(hostName, selectedId, eventId, att.attachment_id);
@@ -893,18 +1020,17 @@ export function RoomsPage() {
     } catch (e) {
       setErr(errorLine(e, hostLabel));
     }
-  };
+  }, [hostName, selectedId, hostLabel]);
 
-  const startReplyTo = (ev: RoomEvent) => {
+  const startReplyTo = useCallback((ev: RoomEvent) => {
     const user = isUserEvent(ev);
     const handle = !user ? memberHandleMap.get(ev.profile || "") || memberHandleMap.get(ev.member_id || "") : undefined;
     const threadId = ev.thread_id && ev.thread_id !== "main" ? ev.thread_id : `t-${ev.seq}`;
     setReplyTarget({ seq: ev.seq, sender: ev.sender, handle, threadId });
-    if (handle) {
-      setMsgDraft((prev) => (prev.trim().startsWith(`@${handle}`) ? prev : `@${handle} ${prev}`));
-    }
+    // A reply without a mention also supersedes a pending send's draft.
+    setMsgDraft((prev) => handle && !prev.trim().startsWith(`@${handle}`) ? `@${handle} ${prev}` : prev);
     composerRef.current?.focus();
-  };
+  }, [memberHandleMap, setMsgDraft]);
 
   const toggleMember = (botName: string) =>
     setPickedMembers((prev) =>
@@ -919,11 +1045,111 @@ export function RoomsPage() {
     composerRef.current?.focus();
   };
 
-  const copyText = (seq: number, text: string) => {
-    void navigator.clipboard?.writeText(text);
-    setCopiedSeq(seq);
-    window.setTimeout(() => setCopiedSeq((cur) => (cur === seq ? null : cur)), 1400);
-  };
+  const copyText = useCallback((seq: number, text: string) => {
+    const request = Symbol();
+    copyRef.current = request;
+    window.clearTimeout(copyTimerRef.current);
+    setCopiedSeq(null);
+    let write: Promise<void> | undefined;
+    try {
+      write = navigator.clipboard?.writeText(text);
+    } catch {
+      return;
+    }
+    if (!write || typeof write.then !== "function") return;
+    void write.then(
+      () => {
+        if (copyRef.current !== request) return;
+        setCopiedSeq(seq);
+        copyTimerRef.current = window.setTimeout(() => setCopiedSeq(null), 1400);
+      },
+      () => {},
+    );
+  }, []);
+
+  // The draft, live elapsed time and unrelated chat updates leave the settled transcript alone.
+  // Include the UI language because row labels read the current translation when they render.
+  const renderRow = useCallback((idx: number) => {
+    const ev = timelineItems[idx];
+    const key = ev.seq > 0 ? `seq-${ev.seq}` : `idx-${idx}`;
+    if (ev.kind === "room.routed" || ev.kind === "room.assignment") {
+      const names = (ev.member_ids ?? []).map((id) => memberNameMap.get(id) || id).join(", ");
+      return (
+        <div key={key} className="rm-sys-pill" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
+          <span>
+            {ev.kind === "room.assignment"
+              ? t("rooms.assignedTo", { names })
+              : t("rooms.routedTo", { names })}
+          </span>
+        </div>
+      );
+    }
+    if (ev.kind === "room.continued") {
+      return (
+        <div key={key} className="rm-sys-pill muted" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
+          <span>{t("rooms.continued")}</span>
+        </div>
+      );
+    }
+    if (ev.kind === "members.updated" || ev.kind === "room.members_updated" || ev.kind === "members.changed") {
+      const names = (ev.member_ids ?? []).map((id) => memberNameMap.get(id) || id).join(", ");
+      return (
+        <div key={key} className="rm-sys-pill muted" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
+          <span>{ev.text.trim() || (names ? t("rooms.membersUpdated", { names }) : t("rooms.membersUpdatedPlain"))}</span>
+        </div>
+      );
+    }
+    if (ev.kind === "turn.settled" && ev.passed) {
+      const who = memberNameMap.get(ev.member_id || ev.profile || "") || ev.sender;
+      return (
+        <div key={key} className="rm-sys-pill muted" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
+          <span>{t("rooms.passed", { who })}</span>
+        </div>
+      );
+    }
+    if (ev.kind === "turn.failed" || ev.kind === "member.unavailable") {
+      const who = memberNameMap.get(ev.member_id || ev.profile || "") || ev.sender;
+      return (
+        <div key={key} className="rm-sys-pill err" role="alert" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
+          <span>{who}: {ev.error || ev.reason || t("rooms.turnFailed")}</span>
+        </div>
+      );
+    }
+    if (ev.kind === "room.activity" && ev.status === "bounded") {
+      const did = ev.discussion_event_id || "";
+      const alreadyContinued = !!did && (continuedLatestSeqByDiscussion.get(did) ?? 0) > ev.seq;
+      return (
+        <div key={key} className="rm-sys-pill warn" data-reading-id={roomRowId(ev)} data-testid={`room-sys-${ev.seq}`}>
+          <span>{t("rooms.bounded")}</span>
+          {did && !alreadyContinued && !driverAlive && (
+            <button
+              type="button"
+              className="rm-continue-btn"
+              disabled={continuingId === did}
+              onClick={() => void continueDiscussion(did)}
+              data-testid="room-continue-btn"
+            >
+              {t("rooms.continue")}
+            </button>
+          )}
+        </div>
+      );
+    }
+    return (
+      <RoomMessage
+        key={key}
+        ev={ev}
+        localBots={localBots}
+        knownHandles={knownHandles}
+        language={s.ui.lang}
+        copied={copiedSeq === ev.seq}
+        copyText={copyText}
+        startReplyTo={startReplyTo}
+        downloadAttachment={downloadAttachment}
+      />
+    );
+  }, [timelineItems, memberNameMap, continuedLatestSeqByDiscussion, driverAlive, continuingId, continueDiscussion,
+    localBots, startReplyTo, copyText, copiedSeq, knownHandles, downloadAttachment, s.ui.lang]);
 
   const runningActs = memberActivity.filter((a) => a.status === "running" || a.status === "stopping");
   const queuedActs = memberActivity.filter((a) => a.status === "queued");
@@ -989,6 +1215,11 @@ export function RoomsPage() {
                 <div className="rm-chat-title-row">
                   <span className="rm-chat-title">{selectedRoom.name}</span>
                   {routingBadge && <span className="rm-mode-tag">{routingBadge}</span>}
+                  {selectedRoom.origin === "elsewhere" && (
+                    <span className="rm-mode-tag" data-testid="room-elsewhere-badge">
+                      {t("rooms.elsewhereBadge")}
+                    </span>
+                  )}
                 </div>
                 <div className="rm-chat-sub">
                   {roomContext.purpose || t("rooms.members", { list: selectedRoom.members.join(" · ") || "-" })}
@@ -1028,12 +1259,43 @@ export function RoomsPage() {
                 {settingsOpen && hostName && (
                   <RoomSettingsPopover
                     roomName={selectedRoom.name}
-                    roomMembers={roomMembers}
+                    roomMembers={
+                      roomMembers.length > 0
+                        ? roomMembers
+                        : selectedRoom.members.map((m) => ({
+                            member_id: m,
+                            profile: m,
+                            handle: m,
+                            display_name: localBots.find((b) => b.name === m)?.display_name ?? m,
+                          }))
+                    }
                     localBots={localBots}
+                    eligibleBots={eligibleBots}
+                    canEditMembers={s.roomsCanEditMembers}
+                    driverBusy={driverAlive}
                     context={roomContext}
                     routingModes={routingModes}
                     triggerRef={settingsBtnRef}
                     onError={(e) => setErr(errorLine(e, hostLabel))}
+                    onUpdateMembers={async (nextMembers) => {
+                      const expectedRev = roomRevision ?? selectedRoom.revision ?? 0;
+                      try {
+                        const updated = await getStore().actions.roomsUpdateMembers(
+                          hostName,
+                          selectedRoom.room_id,
+                          expectedRev,
+                          nextMembers,
+                        );
+                        setRoomRevision(updated.revision);
+                        setRoomMembers(updated.room_members);
+                        await getStore().actions.loadRooms(hostName, { quiet: true });
+                        await loadRoomDetail({ keepErr: false });
+                      } catch (e) {
+                        await getStore().actions.loadRooms(hostName, { quiet: true });
+                        await loadRoomDetail({ keepErr: true });
+                        throw e;
+                      }
+                    }}
                     onRename={async (nextName) => {
                       await getStore().actions.roomsRename(hostName, selectedRoom.room_id, nextName);
                       await getStore().actions.loadRooms(hostName, { quiet: true });
@@ -1074,7 +1336,8 @@ export function RoomsPage() {
         </div>
       </header>
 
-      <section className="rm-main">
+      {dropOverlay}
+      <section className="rm-main" ref={mainRef}>
         {(err || lastError) && (
           <div className="pn-err rm-err" role="alert">
             {err || lastError}
@@ -1239,130 +1502,7 @@ export function RoomsPage() {
                     )}
                   </div>
                 ) : (
-                  timelineItems.map((ev, idx) => {
-                    const key = ev.seq > 0 ? `seq-${ev.seq}` : `idx-${idx}`;
-                    if (ev.kind === "room.routed" || ev.kind === "room.assignment") {
-                      const names = (ev.member_ids ?? []).map((id) => memberNameMap.get(id) || id).join(", ");
-                      return (
-                        <div key={key} className="rm-sys-pill" data-testid={`room-sys-${ev.seq}`}>
-                          <span>
-                            {ev.kind === "room.assignment"
-                              ? t("rooms.assignedTo", { names })
-                              : t("rooms.routedTo", { names })}
-                          </span>
-                        </div>
-                      );
-                    }
-                    if (ev.kind === "room.continued") {
-                      return (
-                        <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
-                          <span>{t("rooms.continued")}</span>
-                        </div>
-                      );
-                    }
-                    if (ev.kind === "turn.settled" && ev.passed) {
-                      const who = memberNameMap.get(ev.member_id || ev.profile || "") || ev.sender;
-                      return (
-                        <div key={key} className="rm-sys-pill muted" data-testid={`room-sys-${ev.seq}`}>
-                          <span>{t("rooms.passed", { who })}</span>
-                        </div>
-                      );
-                    }
-                    if (ev.kind === "turn.failed" || ev.kind === "member.unavailable") {
-                      const who = memberNameMap.get(ev.member_id || ev.profile || "") || ev.sender;
-                      return (
-                        <div key={key} className="rm-sys-pill err" role="alert" data-testid={`room-sys-${ev.seq}`}>
-                          <span>{who}: {ev.error || ev.reason || t("rooms.turnFailed")}</span>
-                        </div>
-                      );
-                    }
-                    if (ev.kind === "room.activity" && ev.status === "bounded") {
-                      const did = ev.discussion_event_id || "";
-                      const alreadyContinued = !!did && (continuedLatestSeqByDiscussion.get(did) ?? 0) > ev.seq;
-                      return (
-                        <div key={key} className="rm-sys-pill warn" data-testid={`room-sys-${ev.seq}`}>
-                          <span>{t("rooms.bounded")}</span>
-                          {did && !alreadyContinued && !driverAlive && (
-                            <button
-                              type="button"
-                              className="rm-continue-btn"
-                              disabled={continuingId === did}
-                              onClick={() => void continueDiscussion(did)}
-                              data-testid="room-continue-btn"
-                            >
-                              {t("rooms.continue")}
-                            </button>
-                          )}
-                        </div>
-                      );
-                    }
-                    const user = isUserEvent(ev);
-                    const botKey = resolveRoomBot(ev.profile || ev.sender, localBots);
-                    const subThread = !!ev.thread_id && ev.thread_id !== "main";
-                    return (
-                      <div key={key} className={`rm-msg${user ? " u" : " b"}`} data-testid={`room-msg-${ev.seq}`}>
-                        {!user && <Avatar bot={botKey} size={26} />}
-                        <div className="rm-bubble-wrap">
-                          <div className={`rm-sender-row${user ? " u" : ""}`}>
-                            {!user && <span className="rm-sender">{ev.sender}</span>}
-                            {typeof ev.round_index === "number" && ev.round_index > 0 && (
-                              <span className="rm-round-tag">R{ev.round_index + 1}</span>
-                            )}
-                            {subThread && <span className="rm-round-tag">{t("rooms.threadTag")}</span>}
-                            <span className="rm-msg-acts">
-                              <button
-                                type="button"
-                                className="rm-copy-btn"
-                                onClick={() => startReplyTo(ev)}
-                                data-testid={`room-reply-${ev.seq}`}
-                              >
-                                {t("rooms.reply")}
-                              </button>
-                              {!user && (
-                                <button
-                                  type="button"
-                                  className="rm-copy-btn"
-                                  onClick={() => copyText(ev.seq, ev.text)}
-                                  aria-label={t("rooms.copyLabel")}
-                                >
-                                  {copiedSeq === ev.seq ? "✓" : t("rooms.copy")}
-                                </button>
-                              )}
-                            </span>
-                          </div>
-                          <div className={`rm-bubble${user ? "" : " md"}`}>
-                            {user ? (
-                              splitMentions(ev.text, knownHandles).map((seg, i) =>
-                                seg.mention ? (
-                                  <span key={i} className="rm-mention-hi">
-                                    {seg.text}
-                                  </span>
-                                ) : (
-                                  <span key={i}>{seg.text}</span>
-                                ),
-                              )
-                            ) : (
-                              <Markdown text={ev.text} allowImages={false} />
-                            )}
-                            {ev.attachments && ev.attachments.length > 0 && (
-                              <div className="rm-att-list">
-                                {ev.attachments.map((att) => (
-                                  <button
-                                    key={att.attachment_id}
-                                    type="button"
-                                    className="rm-att-chip"
-                                    onClick={() => ev.event_id && void downloadAttachment(ev.event_id, att)}
-                                  >
-                                    <span>{att.name}</span>
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
+                  timelineItems.length > 0 && <RoomHistory key={selectedId} count={timelineItems.length} renderRow={renderRow} initialRow={initialRoomRow} />
                 )}
 
                 {optimisticText && (
@@ -1454,7 +1594,7 @@ export function RoomsPage() {
                     )}
                   </div>
                 )}
-                <div ref={logEndRef} />
+                <div aria-hidden="true" />
               </div>
             </div>
 
@@ -1462,7 +1602,6 @@ export function RoomsPage() {
               <div className="rm-pending-stack" data-testid="room-pending-actions">
                 {pendingActions.map((pa, i) => {
                   const isApproval = !!pa.request_id;
-                  const busy = !!actionBusyKey && actionBusyKey.startsWith(`${pa.task_id}:`);
                   return (
                     <div key={`${pa.task_id}-${pa.request_id || i}`} className="rm-pending-card">
                       <Avatar bot={resolveRoomBot(pa.member_id || pa.display_name, localBots)} size={22} />
@@ -1476,7 +1615,7 @@ export function RoomsPage() {
                             <button
                               type="button"
                               className="pg-btn pri"
-                              disabled={busy}
+                              disabled={actionBusy}
                               onClick={() => void resolvePendingApproval(pa, "once")}
                               data-testid="room-approve-once"
                             >
@@ -1485,7 +1624,7 @@ export function RoomsPage() {
                             <button
                               type="button"
                               className="pg-btn danger"
-                              disabled={busy}
+                              disabled={actionBusy}
                               onClick={() => void resolvePendingApproval(pa, "deny")}
                               data-testid="room-approve-deny"
                             >
@@ -1497,7 +1636,7 @@ export function RoomsPage() {
                             <button
                               type="button"
                               className="pg-btn pri"
-                              disabled={busy}
+                              disabled={actionBusy}
                               onClick={() => void resolvePendingTask(pa, "retry")}
                               data-testid="room-retry-btn"
                             >
@@ -1507,7 +1646,7 @@ export function RoomsPage() {
                               <button
                                 type="button"
                                 className="pg-btn"
-                                disabled={busy}
+                                disabled={actionBusy}
                                 onClick={() => void resolvePendingTask(pa, "discard")}
                                 data-testid="room-discard-btn"
                               >
@@ -1595,6 +1734,12 @@ export function RoomsPage() {
                         }
                       }}
                       onKeyDown={(e) => handleComposerKeyDown(e, false, () => void send())}
+                      onPaste={(e) => {
+                        const files = filesFromTransfer(e.clipboardData);
+                        if (!files.length || uploading) return;
+                        e.preventDefault();
+                        void onFilesPicked(files);
+                      }}
                       placeholder={t("rooms.sendPh")}
                       aria-label={t("rooms.sendPh")}
                       data-testid="room-msg-input"
@@ -1617,4 +1762,4 @@ export function RoomsPage() {
       </section>
     </div>
   );
-}
+});

@@ -25,7 +25,7 @@ import stat
 import time
 from typing import Any, Final
 
-from . import dag_core
+from . import dag_core, dag_workspace
 from .dag_run import (
     CRITERION_STATUSES,
     DAG_DIRNAME,
@@ -380,7 +380,7 @@ def _park(attempt: Mapping[str, Any]) -> dict[str, Any]:
             "wake_asked": _valid_timestamp(attempt.get("wake_asked"))}
 
 
-def _attempt(attempt: Mapping[str, Any], index: int) -> dict[str, Any]:
+def _attempt(attempt: Mapping[str, Any], index: int, *, native: bool) -> dict[str, Any]:
     number = attempt.get("n")
     outcome = _text(attempt.get("outcome"), 40)
     entry: dict[str, Any] = {
@@ -391,6 +391,8 @@ def _attempt(attempt: Mapping[str, Any], index: int) -> dict[str, Any]:
         "ended": _valid_timestamp(attempt.get("settled_at")),
         "summary": _text(attempt.get("reason"), SUMMARY_CHARS),
     }
+    if native and outcome and outcome != "carried" and attempt.get("lane") != "fanout":
+        entry["workspace"] = dag_workspace.describe(dag_workspace.view(attempt))
     if outcome == "parked":
         entry["parked"] = _park(attempt)
     return entry
@@ -400,7 +402,8 @@ def _node(root: Path, key: str, record: Mapping[str, Any], node: Mapping[str, An
           layer: int | None, bound: list[Mapping[str, Any]]) -> dict[str, Any]:
     node_id = str(node["id"])
     raw_attempts = [attempt for attempt in node.get("attempts") or [] if isinstance(attempt, Mapping)]
-    attempts = [_attempt(attempt, index) for index, attempt in enumerate(raw_attempts)]
+    attempts = [_attempt(attempt, index, native=not record.get("kanban_dispatch"))
+                for index, attempt in enumerate(raw_attempts)]
     child = info.get("child") if isinstance(info.get("child"), Mapping) else (bound[-1] if bound else None)
     handoff, handoff_text = _handoff(root, key, str(record["run"]), node_id, bool(record.get("handoff_root")))
     entry: dict[str, Any] = {
@@ -455,6 +458,8 @@ def run_detail(omh_home: Path, hermes_home: Path, key: str, run: str, *, now: fl
         criterion = {"id": item["id"], "text": _text(item["text"], GOAL_CHARS)}
         if item["status"] in CRITERION_STATUSES:
             criterion["verdict"] = item["status"]
+            if "evidence" in item:
+                criterion["evidence"] = item["evidence"]
         criteria.append(criterion)
     ids = [str(node["id"]) for node in record["nodes"]]
     layers, _stuck = dag_core.layer_of(ids, {str(node["id"]): node["depends_on"] for node in record["nodes"]})

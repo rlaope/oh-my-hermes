@@ -1788,14 +1788,15 @@ class ModelChainPickerTests(unittest.TestCase):
         self.assertEqual(list(root.iterdir()), [])
 
     def test_a_refused_enter_keeps_the_picker_open_and_the_fix_saves_both_rows(self) -> None:
-        # deep is the second row, and + takes its Opus head to xhigh. The ring then
-        # walks onto Gemini 4 Argon, whose list stops at high.
+        # deep is the second row, and + takes its Gemini 4 Neon head (since
+        # 2026-12-10) to xhigh. The ring then walks left onto Gemini 4 Argon,
+        # whose list stops at high.
         from omh.plugin_bundle.omh.model_chain_picker import known_model_aliases
 
         root = Path(self.enterContext(make_test_tempdir("omh-tui-picker-")))
         environ = {"OMH_HOME": str(root / "omh"), "HERMES_HOME": str(root / "hermes"), "NO_COLOR": "1"}
         aliases = known_model_aliases()
-        walk = ["right"] * (aliases.index("gemini-4-argon") - aliases.index("claude-opus-5-5"))
+        walk = ["left"] * (aliases.index("gemini-4-neon") - aliases.index("gemini-4-argon"))
         keys = iter(["down", "plus", *walk, "up", "plus", "enter", "minus", "enter"])
         written: list[str] = []
         message = run_model_chain_picker(

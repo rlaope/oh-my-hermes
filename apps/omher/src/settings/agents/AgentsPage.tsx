@@ -13,6 +13,8 @@ import { agentsPageModel, cardCommand, EMPTY_FORM, whyText, type CustomForm, typ
 import { t, tx, type Key } from "../../i18n";
 import { holdImeEnter } from "../../lib/ime";
 import { getStore } from "../../state/store";
+import { RegistryBrowser } from "../../sessions/RegistryBrowser";
+import { formOf, onRegistryHand, takeRegistry } from "../../sessions/acpRegistry";
 
 const TIER: Record<Tier, Key> = { main: "ag.tierMain", acp: "ag.tierAcp", builtin: "ag.tierBuiltin" };
 
@@ -24,6 +26,8 @@ export function AgentsPage() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null);
+  // the official ACP registry (rule 94): open with the + menu's search when it handed one over
+  const [registry, setRegistry] = useState<{ query: string } | null>(() => takeRegistry());
 
   const reload = async () => {
     try {
@@ -35,6 +39,10 @@ export function AgentsPage() {
   useEffect(() => {
     if (ss.agents === null) void getSessions().loadAgents();
     void reload();
+    return onRegistryHand(() => {
+      const h = takeRegistry();
+      if (h) setRegistry({ query: h.query });
+    });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const m = agentsPageModel(ss.agents, custom);
@@ -176,9 +184,32 @@ export function AgentsPage() {
             <button type="button" className="st-btn" title={t("graph.prefill")} onClick={() => getStore().actions.prefill(t("ag.askText"))} data-testid="agents-ask-bot">
               {t("ag.ask")}
             </button>
+            {!registry && (
+              <button type="button" className="st-btn" onClick={() => setRegistry({ query: "" })} data-testid="agents-registry">
+                {t("ag.reg.browse")}
+              </button>
+            )}
           </div>
         )}
       </div>
+
+      {registry && (
+        <>
+          <div className="st-gh">{t("ag.reg.title")}</div>
+          {/* an installed registry agent fills the Add agent form; Save then opens the same confirm card */}
+          <RegistryBrowser
+            initialQuery={registry.query}
+            onClose={() => setRegistry(null)}
+            onAdd={(r) => {
+              const f = formOf(r);
+              if (!f) return;
+              setForm(f);
+              setErr("");
+              requestAnimationFrame(() => document.querySelector('[data-testid="agent-form"]')?.scrollIntoView({ block: "nearest" }));
+            }}
+          />
+        </>
+      )}
 
       {removing && (
         <div className="ag-confirm" role="alertdialog" aria-label={t("ag.removeTitle")} data-testid="agents-remove-confirm">

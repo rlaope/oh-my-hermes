@@ -17,6 +17,7 @@ import { canRetry, probeWebgl, recordLoss } from "./engine-policy";
 import { hideRows, showRows } from "./engine-hidden";
 import { markRestored, restoredEnd } from "./engine-restored";
 import { cannotPark, carriedOf, dueToPark, extras, innerOf, limits, putCarried, type Carried } from "./park";
+import { parkSnapshot } from "./park-snapshot";
 import { onTermSettings, type TermSettings } from "./settings";
 import { attachLinks } from "./engine-links";
 import { attachFileLinks } from "./engine-file-links";
@@ -494,25 +495,31 @@ export function live(term: Terminal): Terminal {
   const s = states.get(next);
   // the snapshot is not the program's output: it neither counts as output nor waits for an ack. It is pending, though:
   // parked again before xterm has taken all of it, the next snapshot would miss the rest
-  if (!s)
-    next.write(p.snapshot, () => {
-      putCarried(next, p.carried);
-      if (p.restored >= 0) markRestored(next, p.restored);
-      restoring.delete(next);
-    });
-  else {
-    s.pending++;
-    // the write callback runs before xterm parses the next write, so the program's next bytes see it all
-    const took = () => {
-      putCarried(next, p.carried);
-      if (p.restored >= 0) markRestored(next, p.restored);
-      restoring.delete(next);
-      s.pending--;
-    };
-    if (s.held) s.held.push(() => next.write(p.snapshot, took));
-    else next.write(p.snapshot, took); // xterm decodes UTF-8 bytes itself
-  }
+  if (s) s.pending++;
+  const restore = () => writeSnapshot(next, p.snapshot, () => {
+    putCarried(next, p.carried);
+    if (p.restored >= 0) markRestored(next, p.restored);
+    restoring.delete(next);
+    if (s) s.pending--;
+  });
+  if (s?.held) s.held.push(restore);
+  else restore();
   return next;
+}
+
+/** Replay a parked snapshot (bytes) or saved history (text). xterm 6 keeps its largest Uint32 parser
+ *  buffer, up to 512 KiB, even after reset and disposal. Consecutive chunks reuse 64 KiB of scratch.
+ *  xterm carries split UTF-8, surrogate pairs and escapes. Only the final chunk marks the divider or
+ *  restores cursor and modes, before any later program output is parsed. */
+export function writeSnapshot(term: Terminal, snapshot: Uint8Array | string, taken?: () => void): void {
+  const size = 16 * 1024;
+  // Hidden WebKit windows can delay each continuation by seconds. Keep a single write there.
+  if (snapshot.length <= size || globalThis.document?.hidden) return term.write(snapshot, taken);
+  for (let start = 0; start < snapshot.length; start += size) {
+    const end = start + size;
+    const part = typeof snapshot === "string" ? snapshot.slice(start, end) : snapshot.subarray(start, end);
+    term.write(part, end >= snapshot.length ? taken : undefined);
+  }
 }
 
 /** Whether `term` is parked: it has no xterm (nothing to dispose) until `live` makes it again. */
@@ -528,7 +535,6 @@ export function bracketedPaste(term: Terminal): boolean {
   return restoring.get(term) ?? term.modes.bracketedPasteMode;
 }
 
-const utf8 = new TextEncoder();
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 let serializeLoad: Promise<typeof import("@xterm/addon-serialize").SerializeAddon> | null = null;
 const loadSerialize = () =>
@@ -558,24 +564,38 @@ let sweeping = false;
 function sweep(): void {
   if (sweeping) return;
   const now = Date.now();
-  if (![...states.values()].some((s) => due(s, now))) return;
+  const queue = [...states.values()].filter((s) => due(s, now)).reverse();
+  if (!queue.length) return;
   sweeping = true;
   void loadSerialize().then(
-    (Ctor) => {
-      // One park per task. A park serializes a whole scrollback (about 18 ms for 2 MiB); run back to back in one task,
-      // twenty terminals hidden together held the page for about half a second in WebKit, which paints only between
-      // tasks. Each terminal is asked again right before its turn: it may have come back on the page, printed, or gone.
-      const queue = [...states.values()];
-      const next = () => {
-        const s = queue.shift();
-        if (!s) {
-          sweeping = false;
-          return;
+    async (Ctor) => {
+      // WebKit can throttle a chain of zero-delay timers in a hidden window. Post one local task at
+      // a time instead, so a large scrollback never holds up the next paint for the whole sweep.
+      let channel: MessageChannel | undefined;
+      try {
+        if (queue.length > 1 && typeof MessageChannel !== "undefined") {
+          try {
+            channel = new MessageChannel();
+          } catch {
+            // The runtime exposes the API but does not allow creating a channel.
+          }
         }
-        if (due(s, Date.now())) park(s, Ctor);
-        setTimeout(next, 0);
-      };
-      next();
+        while (queue.length) {
+          const s = queue.pop()!;
+          if (!due(s, Date.now())) continue; // shown, printed or closed while another terminal parked
+          park(s, Ctor);
+          if (!queue.length) break;
+          await new Promise<void>((resume) => {
+            if (!channel) return void setTimeout(resume, 0);
+            channel.port1.onmessage = () => resume();
+            channel.port2.postMessage(null);
+          });
+        }
+      } finally {
+        channel?.port1.close();
+        channel?.port2.close();
+        sweeping = false;
+      }
     },
     () => {
       sweeping = false; // the chunk would not load: nothing is parked
@@ -590,7 +610,7 @@ function park(s: State, Serialize: typeof import("@xterm/addon-serialize").Seria
   const carried = carriedOf(term);
   if (!carried) return;
   s.el.dispatchEvent(new Event(PARKING_EVENT));
-  let snapshot: string;
+  let snapshot: Uint8Array;
   const ser = new Serialize();
   try {
     term.loadAddon(ser);
@@ -598,15 +618,16 @@ function park(s: State, Serialize: typeof import("@xterm/addon-serialize").Seria
     // row is full width (the end is a pending wrap, not a column): a full-width status bar on a vim or htop screen.
     // An absolute move after it puts the cursor where the program had it (a pending wrap is not kept: nothing relies on one).
     const at = term.buffer.active;
-    snapshot = ser.serialize() + `\x1b[${at.cursorY + 1};${Math.min(at.cursorX, term.cols - 1) + 1}H` + extras(inner);
+    let suffix = `\x1b[${at.cursorY + 1};${Math.min(at.cursorX, term.cols - 1) + 1}H` + extras(inner);
+    const title = (term as unknown as { _core?: { _inputHandler?: { _windowTitle?: unknown } } })._core?._inputHandler?._windowTitle;
+    if (typeof title === "string" && title) suffix += `\x1b]2;${title}\x07`;
+    snapshot = parkSnapshot(term, ser, suffix);
   } catch {
     return;
   } finally {
     ser.dispose();
   }
-  const title = (term as unknown as { _core?: { _inputHandler?: { _windowTitle?: unknown } } })._core?._inputHandler?._windowTitle;
-  if (typeof title === "string" && title) snapshot += `\x1b]2;${title}\x07`;
-  parked.set(term, { snapshot: utf8.encode(snapshot), carried, cols: term.cols, rows: term.rows, remake: s.remake!, hiddenAt: s.hiddenAt, lastOut: s.lastOut, gpuLast: s.gpuLast, gaveUp: s.gaveUp, losses: s.losses, paste: inner.modes.bracketedPasteMode, placeholders: virtualImages(term)?.seen ?? false, restored: restoredEnd(term) });
+  parked.set(term, { snapshot, carried, cols: term.cols, rows: term.rows, remake: s.remake!, hiddenAt: s.hiddenAt, lastOut: s.lastOut, gpuLast: s.gpuLast, gaveUp: s.gaveUp, losses: s.losses, paste: inner.modes.bracketedPasteMode, placeholders: virtualImages(term)?.seen ?? false, restored: restoredEnd(term) });
   // a find bar left open on it (the bottom panel keeps one while hidden) closes: its terminal is going
   s.el.dispatchEvent(new CustomEvent(FIND_EVENT, { bubbles: true, detail: null }));
   s.undo();
@@ -621,19 +642,25 @@ function park(s: State, Serialize: typeof import("@xterm/addon-serialize").Seria
   term.dispose();
 }
 
+/** Live PTY messages are already bounded by the shell. The page supplies text, including saved history. */
+function writeOutput(term: Terminal, data: string | Uint8Array, done?: () => void): void {
+  if (typeof data === "string") writeSnapshot(term, data, done);
+  else term.write(data, done);
+}
+
 /** Output from the program into the terminal. `done` runs once the terminal has taken these bytes. */
 export function feed(term: Terminal, data: string | Uint8Array, done?: () => void): void {
   term = live(term);
   const s = states.get(term);
-  if (!s) return void term.write(data, done);
+  if (!s) return writeOutput(term, data, done);
   s.lastOut = Date.now();
   s.pending++;
   const cb = () => {
     s.pending--;
     done?.();
   };
-  if (s.held) s.held.push(() => term.write(data, cb));
-  else term.write(data, cb);
+  if (s.held) s.held.push(() => writeOutput(term, data, cb));
+  else writeOutput(term, data, cb);
 }
 
 /** What draws the terminals now: the GPU renderer, the standard one, or null while no terminal is open.
@@ -683,6 +710,7 @@ if (import.meta.env?.DEV && typeof window !== "undefined") {
       sweepWhenHidden();
     },
     parked: () => parked.size,
+    restoring: (term: Terminal) => restoring.has(term),
     /** the parked (disposed) xterm objects, so a bench can count what they still hold */
     held: () => [...parked.keys()],
     /** what the snapshots take (bytes) */

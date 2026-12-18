@@ -4,6 +4,7 @@
 // dialog, no second header. Set OMHER_SHOTS=<dir> to also write the panelmax-*.png shots.
 import { expect, test, type Page } from "@playwright/test";
 import { motionDone } from "./motion";
+import { dockPanel } from "./panel-dock";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -49,6 +50,7 @@ async function openPanel(page: Page, tab: "details" | "runs" | "terminal" = "run
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+  await dockPanel(page);
   // the tabs slide in with the panel: a press on one still moving can be released off it
   await motionDone(page);
   await page.getByTestId(`panel-tab-${tab}`).click();
@@ -218,6 +220,7 @@ async function maxForRound(page: Page) {
   await expect(page.getByTestId("model-pop")).toBeHidden();
   if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+  await dockPanel(page);
   await motionDone(page);
   await page.getByTestId("panel-tab-runs").click();
   if (!(await isMaxed(page))) await page.getByTestId("panel-max").click();
@@ -233,7 +236,7 @@ const recordPresses = (page: Page) =>
     w.__presses = [];
     const ctl = 'button, a[href], input, textarea, select, [role="button"], [role="menuitem"], [role="tab"], [role="combobox"], [role="link"], [contenteditable], [tabindex]:not([tabindex="-1"])';
     const where = (t: Element) => ({
-      model: !!t.closest('[data-testid="model-pill"]'),
+      panelBtn: !!t.closest('[data-testid="panel-button"]'),
       places: !!t.closest('[data-testid="places"]'),
     });
     window.addEventListener(
@@ -263,7 +266,7 @@ const recordPresses = (page: Page) =>
       true,
     );
   });
-type Spot = { model: boolean; places: boolean };
+type Spot = { panelBtn: boolean; places: boolean };
 type Press = Spot & { id: string | null; row: boolean; control: boolean; sliding: boolean; aim: number | null; at: number; up?: Spot };
 const presses = (page: Page) => page.evaluate(() => (window as unknown as { __presses: Press[] }).__presses.splice(0));
 /** Watches (x, y), free tab-row space now, every frame until the next press: a press that lands on what slid in
@@ -312,7 +315,7 @@ const slideStarted = (page: Page) =>
 // delay (a loaded runner starts the slide late), the round clicks at the first moment after the delay the control
 // shows: the earliest press the slide could steal. A press that landed or was released elsewhere is sampled again:
 // 20 actual hits, 0 lost.
-for (const control of ["model-pill", "places"] as const)
+for (const control of ["panel-button", "places"] as const)
   for (const delay of [120, 180, 220, 280, 350, 450])
     test(`a real click on the header's ${control} ${delay}ms after Esc is never stolen by the slide, 20 actual hits`, async ({ page }) => {
       // 20 actual hits; a round only misses when the press lands elsewhere, so 60 rounds is plenty
@@ -320,7 +323,7 @@ for (const control of ["model-pill", "places"] as const)
       await page.setViewportSize({ width: 1440, height: 900 });
       await openPanel(page, "runs");
       await recordPresses(page);
-      const own = (h: Spot) => (control === "model-pill" ? h.model : h.places);
+      const own = (h: Spot) => (control === "panel-button" ? h.panelBtn : h.places);
       const hits: { round: number; after: number; worked: boolean }[] = [];
       const left: { round: number; why: string }[] = [];
       for (let round = 0; hits.length < 20 && round < 60; round++) {
@@ -360,10 +363,7 @@ for (const control of ["model-pill", "places"] as const)
         }
         const after = Math.round(hit.at - (await page.evaluate(() => (window as unknown as { __esc: number }).__esc)));
         await page.waitForTimeout(450);
-        const worked =
-          control === "model-pill"
-            ? await page.getByTestId("model-pop").isVisible()
-            : !/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "");
+        const worked = !/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "");
         hits.push({ round, after, worked });
       }
       const summary = JSON.stringify({ control, delay, hits, left });
@@ -420,13 +420,13 @@ test("restore-slide double-click whose second press lands on bare header backgro
   expect(maxed).toBe(10);
 });
 
-test("trade-off: where the model pill slid over the row's old free space, the pill wins and the double-click does not toggle", async ({ page }) => {
+test("trade-off: where the places chip sits under the row's old free space, the chip wins and the double-click does not toggle", async ({ page }) => {
   test.setTimeout(90_000); // 10 slide rounds on a slow runner
   await page.setViewportSize({ width: 1440, height: 900 });
   await openPanel(page, "runs");
   await recordPresses(page);
-  // the pill's place once restored: free tab-row space while maximised
-  const p = await page.getByTestId("model-pill").evaluate((e) => {
+  // the places chip's place once restored: free tab-row space while maximised
+  const p = await page.getByTestId("places").evaluate((e) => {
     const b = e.getBoundingClientRect();
     return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   });
@@ -438,8 +438,8 @@ test("trade-off: where the model pill slid over the row's old free space, the pi
     await page.mouse.dblclick(p.x, p.y, { delay: 45 });
     const [first] = await presses(page);
     await page.waitForTimeout(400);
-    expect(first.model, `round ${i}: ${JSON.stringify(first)}`).toBe(true);
-    expect(await isMaxed(page), `round ${i}: the pill won, no toggle`).toBe(false);
+    expect(first.places, `round ${i}: ${JSON.stringify(first)}`).toBe(true);
+    expect(await isMaxed(page), `round ${i}: the chip won, no toggle`).toBe(false);
     await settled(page);
   }
 });

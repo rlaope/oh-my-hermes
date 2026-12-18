@@ -332,7 +332,7 @@ class CliEntryAndRecoveryTests(unittest.TestCase):
         cap = self._run_omh(["capability-policy"])
         self.assertEqual(cap.returncode, 2)
         self.assertIn("missing subcommand", cap.stderr)
-        self.assertIn("status, disable, enable, pr-delivery", cap.stderr)
+        self.assertIn("status, disable, enable, default-build-owner, pr-delivery", cap.stderr)
 
         conf = self._run_omh(["conformance"])
         self.assertEqual(conf.returncode, 2)

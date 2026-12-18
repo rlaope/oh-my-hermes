@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from unittest.mock import patch
 from pathlib import Path
 import subprocess
@@ -305,6 +306,33 @@ class HermesCompatibilityGateTests(unittest.TestCase):
         self.assertTrue(receipt["probe"]["hook"]["ok"])
         self.assertTrue(receipt["probe"]["deferral"]["ok"])
 
+    def test_a_host_without_persistence_cannot_pass_the_session_check(self) -> None:
+        done = self.run_gate("--resume-check", "stable")
+        receipt = json.loads(done.stdout)
+        self.assertEqual(done.returncode, 1)
+        self.assertFalse(receipt["ok"])
+        self.assertEqual(receipt["probe"]["direct_resume"], {"ok": False, "stage": "host_store_error"})
+        self.assertNotIn("comparison_failed", receipt)
+
+    def test_historical_comparison_still_records_the_failure_and_keeps_isolation_required(self) -> None:
+        import runpy
+        check = runpy.run_path(str(HELPER))["_resume_failure"]
+        for arm in ("stable", "candidate"):
+            for stage in ("missing_plan", "resume_error", "isolation", "archive"):
+                with self.subTest(arm=arm, stage=stage):
+                    probe = {"direct_resume": {"ok": True},
+                             "normalized_resume": {"ok": False, "stage": stage, "automation_excluded": True}}
+                    failure = check(probe, arm)
+                    if stage == "missing_plan" and arm == "stable":
+                        self.assertIsNone(failure)
+                        self.assertIn("missing_plan", probe["comparison_failure"])
+                        self.assertFalse(probe["normalized_resume"]["ok"])
+                    else:
+                        self.assertIn(stage, failure)
+                        self.assertNotIn("comparison_failure", probe)
+            self.assertIn("unobserved", check({"direct_resume": {"ok": True}}, arm))
+            self.assertIsNone(check({"direct_resume": {"ok": True}, "normalized_resume": {"ok": True}}, arm))
+
     def test_dirty_bundle_provenance_never_claims_an_immutable_source_sha(self) -> None:
         source = self.host / "src" / "plugin_bundle" / "omh"
         import shutil
@@ -541,6 +569,12 @@ class CompatibilityWorkflowContractTests(unittest.TestCase):
         self.assertIn("omh: [stable, candidate]", self.text)
         self.assertIn("github.event_name != 'pull_request'", self.text)
 
+    def test_each_arm_probes_session_recovery_without_uploading_its_store(self) -> None:
+        self.assertEqual(self.text.count('--resume-check "${{ matrix.omh }}"'), 2)
+        self.assertIn("fail-fast: false", self.text.split("  matrix-host:", 1)[1])
+        self.assertEqual(self.text.count('--home "$RUNNER_TEMP/probe-home"'), 2)
+        self.assertNotIn("ci-evidence/home", self.text)
+
     def test_every_leg_binds_an_immutable_sha_and_uploads_a_receipt(self) -> None:
         self.assertIn("rev-parse HEAD", self.text)
         self.assertIn("github.sha", self.text)
@@ -580,6 +614,13 @@ class CompatibilityWorkflowContractTests(unittest.TestCase):
         self.assertIn("--runtime-only", self.text)
         for old in (".venv/bin/python", "pip install -e ."):
             self.assertNotIn(old, self.text)
+
+    def test_stable_host_targets_hermes_v1_0_0_or_newer(self) -> None:
+        m = re.search(r"(?m)^\s*HERMES_STABLE_TAG:\s*v(\d+)\.(\d+)\.(\d+)\s*$", self.text)
+        self.assertIsNotNone(m, "HERMES_STABLE_TAG must pin a semver tag")
+        assert m is not None
+        ver = tuple(int(part) for part in m.groups())
+        self.assertGreaterEqual(ver, (1, 0, 0), f"expected Hermes >= v1.0.0, got v{'.'.join(m.groups())}")
 
 
 if __name__ == "__main__":

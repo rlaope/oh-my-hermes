@@ -39,6 +39,7 @@ from dataclasses import dataclass
 import json
 from typing import Any
 
+from .gateway_contract import DAG_CONTINUATION_AVAILABLE
 from .style import Line, Span
 from .theme import Theme
 from .width import truncate_line
@@ -77,6 +78,38 @@ def saved_title(graph: Mapping[str, Any], run_id: str = "") -> str:
 
 def _header_label(block: DagBlock) -> str:
     return f"{INDENT}{block.title}" if block.saved else f"{INDENT}dag-ulw {block.title}"
+
+
+def settled_run(payload: Mapping[str, Any], previous: str) -> str:
+    """The last successful main-turn settlement. A status read can confirm it but cannot create it."""
+    result = payload.get("result")
+    if (payload.get("name") != DAG_TOOL or not isinstance(result, Mapping)
+            or result.get("schema_version") != "omh_dag_result/v1" or result.get("status") != "ok"
+            or result.get("state") not in ("running", "needs_repair", "stopped", "done")
+            or (result.get("state") == "done" and result.get("verdict") != "unverified")
+            or any(result.get(k) for k in ("next_refused", "calls", "exports", "held_for_slots", "stuck"))
+            # An extension can queue a second check behind the one already issued to this parent.
+            # A queue alone is not a hand-out. dag_followup rechecks the current assignment on disk.
+            or (result.get("held_for_parent") and not result.get("for_parent"))
+            or (result.get("for_parent") and result.get("fast") is not True)):
+        return ""
+    if result.get("state") == "stopped":
+        continuation = result.get("continuation")
+        if not isinstance(continuation, Mapping) or continuation.get(DAG_CONTINUATION_AVAILABLE) is not True:
+            return ""
+    run = result.get("run")
+    if not isinstance(run, str) or not run:
+        return ""
+    if result.get("action") == "status":
+        return previous if previous == run else ""
+    settled = result.get("settled")
+    rows = settled if isinstance(settled, list) else [settled]
+    if result.get("action") != "settle" or not rows or not all(
+        isinstance(row, Mapping) and row.get("node") and row.get("outcome") in ("accepted", "failed", "blocked")
+        for row in rows
+    ):
+        return ""
+    return run
 
 
 def moment(payload: Mapping[str, Any], ended: set[tuple[str, int]]) -> tuple[str, str, list[str]] | None:
@@ -122,7 +155,9 @@ def _criteria_count(result: Mapping[str, Any]) -> list[str]:
     met, total = view.get("met"), view.get("total")
     if isinstance(met, bool) or isinstance(total, bool) or not isinstance(met, int) or not isinstance(total, int):
         return []
-    return [f"{met}/{total} criteria met"]
+    from ..plugin_bundle.omh.dag_run import criteria_count
+
+    return [criteria_count(view)]
 
 
 def read_graph(omh_home: str | None, hermes_home: str | None, session: str) -> Mapping[str, Any] | None:

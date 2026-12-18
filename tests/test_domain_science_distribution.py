@@ -28,6 +28,9 @@ from omh.skills.support_files import builtin_skill_support_templates
 
 ROOT = Path(__file__).resolve().parents[1]
 DOMAINS = ("geospatial-analysis", "biomedical-evidence", "molecular-docking")
+# A whole-pack install.sh forks mkdir/cp per file; Windows runners take close to
+# a minute for the full pack, so allow three.
+INSTALL_SCRIPT_TIMEOUT = 180
 
 
 def expected_support():
@@ -183,13 +186,13 @@ class DomainDistributionTests(unittest.TestCase):
                 sample = target / "omh-geospatial-analysis/toolkit/README.md"
                 sample.parent.mkdir(parents=True)
                 sample.write_text("foreign")
-                result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=60)
+                result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(sample.read_text(), "foreign")
                 self.assertFalse((target / "omh-biomedical-evidence/SKILL.md").exists())
                 sample.unlink()
                 for _ in range(2):
-                    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=60)
+                    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                     self.assertEqual(result.returncode, 0, result.stderr)
                 for (owner, relative), content in expected.items():
                     self.assertEqual((target / omh_skill_display_name(owner) / relative).read_bytes(), content.encode())
@@ -199,7 +202,7 @@ class DomainDistributionTests(unittest.TestCase):
                     sample.write_text("edited owned")
                     manifest = target / ".omh-agent-skills-manifest.json"
                     before = manifest.read_bytes()
-                    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=60)
+                    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(sample.read_text(), "edited owned")
                     self.assertEqual(manifest.read_bytes(), before)
@@ -213,7 +216,7 @@ class DomainDistributionTests(unittest.TestCase):
                         document["files"][rel] = sha256_text("old")
                     (target / prefix / "retired-edited.py").write_text("user edit")
                 manifest.write_text(json.dumps(document))
-                result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=60)
+                result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=INSTALL_SCRIPT_TIMEOUT)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 for owner in DOMAINS:
                     base = target / omh_skill_display_name(owner) / "toolkit"

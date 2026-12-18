@@ -255,8 +255,16 @@
 .row-away + .row-away,
 .row-away + .row-assistant,
 .row-assistant + .row-away,
-.row-activity + .row-assistant {
+.row-activity + .row-assistant,
+.thread > .row-activity.after-answer {
   margin-top: -12px;
+}
+
+/* Opening the latest log holds its heading under the pointer. Leave room for
+   the first few rows above the composer, filled by the details as they open.
+   The next message takes that space back. */
+.thread > .row-activity.after-answer:has(+ .tl-anchor-bottom):has(.act-h[aria-expanded]) {
+  min-height: clamp(72px, 14vh, 112px);
 }
 
 /* the activity line and approval/question cards start at the bot bubbles' text column, not at the
@@ -266,16 +274,44 @@
 .thread > .row-clarify {
   padding-left: calc(28px + 10px);
 }
+.thread > .row-activity {
+  --act-trail-row: 29px;
+}
 /* while the bot works, the live line has the typing bubble's height (26px line + 2px margins inside), so its text
    takes the dots' place and nothing moves; until the answer starts it carries the ringed face in that column */
 .thread > .row-activity.live-line {
   position: relative;
-  padding-block: calc((var(--fs-msg) * var(--lh-msg) + 18px - 30px) / 2);
+  padding-block: calc((var(--fs-msg) * var(--lh-msg) + 20px - 30px) / 2);
+}
+/* The face follows the current action. A worker summary can occupy the last of the two trail rows. */
+.thread > .row-activity.live-line:has(> .act > :is(.act-recent, .act-agents) + .act-head) {
+  --act-trail-count: 1;
+}
+.thread > .row-activity.live-line:has(> .act > .act-recent + :is(.act-recent, .act-agents) + .act-head) {
+  --act-trail-count: 2;
 }
 .thread > .row-activity.live-line > .ui-ring-w {
   position: absolute;
   left: 0;
-  top: calc((var(--fs-msg) * var(--lh-msg) + 18px - 28px) / 2);
+  top: calc((var(--fs-msg) * var(--lh-msg) + 20px - 28px) / 2 + var(--act-trail-count, 0) * var(--act-trail-row));
+}
+
+/* An adjacent command card owns the waiting state. Keep the log accessible
+   if tools have already run, or just align the face with the card title. */
+.thread > .row-activity.awaiting-approval {
+  padding-block: 0;
+  margin-bottom: -12px;
+}
+.thread > .row-activity.awaiting-approval > .ui-ring-w { top: 1px; }
+.thread > .row-activity.awaiting-approval:has(.act:empty) {
+  height: 0;
+  margin-bottom: -18px;
+}
+.thread > .row-activity.awaiting-approval:has(.act:empty) > .ui-ring-w { top: 0; }
+/* Keep the last decision clear of the composer's raised edge even when a
+   newly expanded file list scrolls this request to the viewport bottom. */
+.thread > .row-approval:has(+ .tl-anchor-bottom) .card-approval {
+  padding-bottom: 20px;
 }
 
 /* bubbles: filled both sides, no border, 10px radius */
@@ -340,6 +376,7 @@
 .msg.u .b {
   background: var(--bub-me);
   color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
   /* 70% of the column, up to 640px; in a narrow column (a side panel open) it may use all but 40px of it */
   max-width: min(100% - 40px, max(70%, 380px), 640px);
   white-space: pre-wrap;
@@ -356,19 +393,38 @@
 
 /* bubble styles (Settings > Appearance) */
 [data-bubbles="solid"] .msg.u .b {
-  background: var(--g-accent);
+  background: var(--accent-fill);
+  border-color: transparent;
   color: var(--on-accent);
 }
 [data-bubbles="solid"] .msg.u .b code {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--accent-code);
   color: inherit;
 }
 [data-bubbles="open"] .msg.a .b {
   background: none;
-  padding-left: 0;
-  padding-right: 0;
+  padding: 2px 0 4px;
   max-width: 100%;
   border-radius: 0;
+}
+/* Interim progress notes: lightweight muted text with a subtle left accent bar and no bubble fill,
+   clearly separated from the final completed assistant answer bubble. */
+.msg.a.progress .b,
+[data-bubbles="open"] .msg.a.progress .b {
+  background: transparent;
+  border: 0;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 44%, var(--line-strong));
+  border-radius: 0;
+  padding: 2px 0 2px 11px;
+  color: var(--muted);
+  font-size: calc(var(--fs-msg) - 1px);
+  line-height: 1.5;
+}
+.msg.a.progress .b :is(strong, b, code) {
+  color: var(--body);
+}
+.row[data-kind="progress"] {
+  margin-top: -6px;
 }
 .msg-retry {
   display: block;
@@ -523,8 +579,8 @@
 .md pre {
   background: color-mix(in srgb, var(--ink) 5%, var(--page));
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 9px 11px;
+  border-radius: var(--r);
+  padding: 10px 12px;
   overflow-x: auto;
   font-size: 11.5px;
   line-height: 1.55;
@@ -734,7 +790,7 @@
 .msg.a.typing .b {
   display: flex;
   align-items: center;
-  height: calc(var(--fs-msg) * var(--lh-msg) + 18px);
+  height: calc(var(--fs-msg) * var(--lh-msg) + 20px);
   padding: 0 14px;
 }
 /* the live activity line right under the dots: a small gap, so the two read as one live block */
@@ -947,7 +1003,7 @@
   gap: 4px;
   max-width: min(540px, 86%);
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-bubble);
   border: 1px solid var(--line);
   background: var(--raise);
   text-align: left;
@@ -999,32 +1055,158 @@
   border-radius: 50%;
 }
 
-/* composer */
+/* composer: Antigravity-inspired 2-row rounded card with falling snow/stardust pink-violet aurora above the top edge */
 .cw {
   position: relative;
-  width: min(var(--thread-w), calc(100% - 56px));
-  margin: 0 auto 22px;
+  width: min(var(--thread-w), calc(100% - 48px));
+  margin: 0 auto 18px;
   flex: none;
 }
+.composer-stage {
+  position: relative;
+  isolation: isolate;
+}
+.composer-aura {
+  position: absolute;
+  left: -20px;
+  right: -20px;
+  top: -66px;
+  width: calc(100% + 40px);
+  /* 66px of snowfall and 54px for the longest crystal at the top corners. */
+  height: 120px;
+  pointer-events: none;
+  z-index: 2;
+}
+.composer-aura-hide {
+  position: absolute;
+  top: -48px;
+  right: 12px;
+  z-index: 3;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--pop);
+  color: var(--body);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.34);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(2px);
+  transition: opacity 0.14s ease, transform 0.14s ease, background 0.12s, color 0.12s;
+}
+.composer-aura-hide::after {
+  content: "";
+  position: absolute;
+  inset: -8px -8px -32px;
+}
+.composer-stage:hover .composer-aura-hide,
+.composer-aura-hide:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+.composer-aura-hide:hover {
+  background: var(--raise2);
+  color: var(--ink);
+}
+[data-theme="light"] .composer-aura-hide {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+}
 .composer {
-  min-height: 46px;
-  border-radius: var(--r-bubble);
+  position: relative;
+  z-index: 1;
+  min-height: 76px;
+  border-radius: 16px;
   border: 1px solid var(--line);
-  background: var(--side);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  background: var(--raise);
+  box-shadow:
+    0 6px 24px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 7px;
-  transition: border-color 0.2s, background 0.2s;
+  padding: 10px 12px 8px;
+  transition:
+    border-color var(--dur-focus) var(--ease-out-quint),
+    background var(--dur-focus) var(--ease-out-quint),
+    box-shadow 220ms var(--ease-out-quint);
 }
-.composer-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
+[data-theme="light"] .composer {
+  background: var(--bg);
+  box-shadow:
+    0 3px 14px rgba(17, 19, 24, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
-.composer:focus-within {
+.composer:focus-within,
+.composer.has {
   border-color: var(--line-strong);
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+[data-theme="light"] .composer:focus-within,
+[data-theme="light"] .composer.has {
+  border-color: var(--line-strong);
+  box-shadow:
+    0 4px 18px rgba(17, 19, 24, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+.composer-input {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+}
+.composer-left,
+.composer-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.composer-left {
+  flex: 1 1 auto;
+}
+.composer-left .mp-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+.composer-left .mp {
+  max-width: 100%;
+  opacity: 1;
+}
+.composer-left .mp:hover,
+.composer-left .mp.on {
+  background: var(--hover);
+  color: var(--ink);
+  opacity: 1;
+}
+.composer-left .mp-l {
+  color: var(--body);
+  font-weight: 500;
+}
+.composer-left .mp-d {
+  box-shadow: 0 0 0 1.5px var(--raise);
+}
+[data-theme="light"] .composer-left .mp-d {
+  box-shadow: 0 0 0 1.5px var(--bg);
+}
+.composer-right {
+  flex: none;
 }
 .composer textarea {
   flex: 1;
@@ -1035,8 +1217,8 @@
   outline: 0;
   color: var(--ink);
   font-size: var(--fs-msg);
-  line-height: 20px;
-  padding: 5px 0;
+  line-height: 21px;
+  padding: 2px 4px;
   max-height: 200px;
 }
 .composer textarea::placeholder {
@@ -1045,13 +1227,20 @@
 .send {
   width: 30px;
   height: 30px;
-  border-radius: var(--r);
-  background: var(--g-accent);
-  color: #fff;
+  border-radius: 9999px;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   display: grid;
   place-items: center;
   flex: none;
-  transition: background 0.2s, color 0.2s;
+  transition:
+    background var(--dur-focus) var(--ease-out-quint),
+    color var(--dur-focus) var(--ease-out-quint),
+    box-shadow var(--dur-focus) var(--ease-out-quint),
+    transform var(--dur-focus) var(--ease-snappy);
+}
+.composer.has .send:not(.stop):not(:disabled) {
+  box-shadow: 0 0 14px -2px color-mix(in srgb, var(--a2) 55%, transparent);
 }
 .composer:not(.has) .send:not(.stop) {
   background: var(--raise2);
@@ -1059,6 +1248,10 @@
 }
 .send:not(:disabled):hover {
   filter: brightness(1.08);
+  box-shadow: 0 0 18px -1px color-mix(in srgb, var(--a2) 70%, transparent);
+}
+.send:not(:disabled):active {
+  transform: scale(0.95);
 }
 .send.stop {
   background: var(--raise2);
@@ -1066,6 +1259,13 @@
 }
 .send.stop:hover {
   background: var(--line-strong);
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer.running::after,
+  .composer.spark::after {
+    animation: none;
+  }
 }
 .hint {
   position: absolute;
@@ -1165,7 +1365,7 @@
   overflow: hidden;
   padding: 5px 11px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--r-bubble);
   background: color-mix(in srgb, var(--bub-me) 40%, transparent);
   color: var(--muted);
   opacity: 0.75;
@@ -1429,8 +1629,10 @@
 .sess-cache-tag { font-size: 10px; color: var(--accent); font-weight: 600; }
 .sess-popover { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 280px; padding: 10px; border-radius: var(--r); border: 1px solid var(--line); background: var(--pop); box-shadow: var(--pop-shadow); display: flex; flex-direction: column; gap: 8px; }
 .sess-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink); }
+.sess-bar { height: 4px; border-radius: 999px; background: var(--raise2); overflow: hidden; }
+.sess-bar-fill { height: 100%; border-radius: 999px; background: var(--g-accent); transition: width 180ms var(--ease-out-quint); }
 .sess-pop-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--muted); }
 .sess-cats { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--body); }
 .sess-cat-row { display: flex; justify-content: space-between; gap: 8px; }
-.sess-pop-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sess-pop-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .sess-btw-box { display: flex; gap: 6px; }
