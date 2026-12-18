@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Opt-in Antigravity CLI (`agy`) executor preset (#3801, #3802).**
+  `omh coding executors add agy` enables an unvalidated local coding preset
+  (`agy -p {prompt}`, optional `--model {model}` and `--effort {effort}`)
+  without pinning `--mode` or bypassing operator approvals. Because `agy` is
+  now a reserved executor id, rename any custom `[executors.agy]` table in
+  `<omh_home>/routing/executors.toml` to an unused id (such as
+  `[executors.my-agy]`) and update owner references; even `add agy --force`
+  will not overwrite a custom entry.
+
 - **Codegraph now reads Python files with a UTF-8 byte order mark.**
   `omh codegraph tests --changed` keeps tests that import a changed module
   even when the test file starts with a BOM.
