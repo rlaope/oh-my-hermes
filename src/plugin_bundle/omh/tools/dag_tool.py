@@ -269,6 +269,14 @@ OMH_DAG_SCHEMA = {
                         "description": "settle: several nodes at once, all applied together or none."},
             "fast": {"type": "boolean",
                      "description": "define, opt-in: a small graph whose verify node you run yourself."},
+            "max_repair_cycles": {
+                "type": "integer",
+                "minimum": dag_run.MAX_REPAIR_CYCLES,
+                "maximum": dag_run.MAX_REPAIR_CYCLES_LIMIT,
+                "description": "define, opt-in: per-run repair cycle cap.",
+            },
+            "strategy": {"type": "string",
+                         "description": "repair: what changed from the failed approach."},
             "reason": {"type": "string"},
             "handle": {"type": "string", "maxLength": dag_run.MAX_HANDLE_CHARS,
                        "description": "settle parked: the still-running background process or CI run handle."},
@@ -385,8 +393,20 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                     say = (WORKTREE_ISOLATION_CHILDREN_HELD if dag_run.parent_lane_open(record)
                            else WORKTREE_ISOLATION_HELD)
                 say = " ".join(part for part in (say, _export_say(exports), owner_say) if part)
+                status_oneshot: int | None = None
+                status_spend_block = ""
+                if dag_run.run_state(record, derived) == "stopped":
+                    try:
+                        status_budget = oneshot_budget(hermes_home, segments)
+                    except dag_run.DagRefusal as refusal:
+                        status_spend_block = refusal.reason
+                    else:
+                        status_oneshot = _wave_budget(record, derived, status_budget, now, limits=limits)
+                    if not status_spend_block:
+                        status_spend_block = _spend_blocked_reason(hermes_home, record, children)
                 return _result(action, record, derived, shown, say=say, extra=_export_fields(exports), unavailable=unavailable,
-                               now=now, limits=limits, ignored=ignored, spent=(hermes_home, children))
+                               now=now, limits=limits, ignored=ignored, spent=(hermes_home, children),
+                               oneshot_remaining=status_oneshot, spend_blocked_reason=status_spend_block)
             if action == "cancel":
                 # Derive reports a cancelled run's running nodes as `cancelled`, so the live children are
                 # read with the mark lifted: a repeated cancel names the same children the first one did.
@@ -499,30 +519,46 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                 node = dag_run.valid_id(args.get("node"), "invalid_node_id", "Name the failed node to repair.")
                 added = dag_run.repair(record, derived, node, args.get("nodes"), now,
                                        oneshot_remaining=_wave_budget(record, derived, budget, now, limits=limits),
-                                       owners=_admitted_owners(record))
+                                       owners=_admitted_owners(record), strategy=args.get("strategy"))
                 _apply_run_default_build_owner(record, added)
                 dag_run.write_run(path, record)
                 derived = derive_for_dispatch(record, children, now, omh_home)
                 group_node = next(item for item in record["nodes"] if item["id"] == added[0])
-                replan = (f"This is {group_node['repairs']}'s last repair cycle; its nodes are briefed to re-plan "
-                          "from the earlier failures."
-                          if group_node["cycle"] == dag_run.REPLAN_CYCLE else "")
+                cap = dag_run.repair_limit(record)
+                cycle = int(group_node.get("cycle") or 0)
+                if cycle == cap:
+                    replan = (f"This is {group_node['repairs']}'s last repair cycle; its nodes are briefed to re-plan "
+                              "from the earlier failures.")
+                elif cycle >= dag_run.REPLAN_CYCLE:
+                    replan = (f"This is repair cycle {cycle} of {cap} for {group_node['repairs']}; its nodes are "
+                              "briefed to re-plan with a changed strategy from the earlier failures.")
+                else:
+                    replan = ""
                 return _ready(action, record, path, derived, children, omh_home, hermes_home, now, shown, task=task, live=live,
                               settled={"node": node, "repair_nodes": added}, budget=budget, limits=limits,
                               ignored=ignored, note=replan)
             if action == "extend":
+                was_stopped = dag_run.run_state(record, derived) == "stopped"
+                spend_block = _spend_blocked_reason(hermes_home, record, children) if was_stopped else ""
                 added = dag_run.extend(record, derived, args.get("nodes"), args.get("node"), now,
                                        oneshot_remaining=_wave_budget(record, derived, budget, now, limits=limits),
-                                       criteria=args.get("criteria"), owners=_admitted_owners(record))
+                                       criteria=args.get("criteria"), owners=_admitted_owners(record),
+                                       spend_blocked_reason=spend_block)
                 _apply_run_default_build_owner(record, added)
                 if (not record.get("workspace_root") and not record.get("backend")
                         and any(item.get("check") for item in dag_run.run_criteria(record))):
                     record["workspace_root"] = os.path.realpath(_workspace_root(task) or os.getcwd())
                 dag_run.write_run(path, record)
                 derived = derive_for_dispatch(record, children, now, omh_home)
+                settled_info = (
+                    {"continuation_round": len(record.get("continuations") or []), "extend_nodes": added,
+                     "found_by": record["nodes"][-1]["found_by"]}
+                    if was_stopped else
+                    {"extend_round": len(record["extends"]), "extend_nodes": added,
+                     "found_by": record["nodes"][-1]["found_by"]}
+                )
                 return _ready(action, record, path, derived, children, omh_home, hermes_home, now, shown, task=task, live=live,
-                              settled={"extend_round": len(record["extends"]), "extend_nodes": added,
-                                       "found_by": record["nodes"][-1]["found_by"]}, budget=budget, limits=limits, ignored=ignored)
+                              settled=settled_info, budget=budget, limits=limits, ignored=ignored)
             if record.get("paused_at") is not None and record.get("cancelled_at") is None:
                 raise dag_run.DagRefusal(
                     "run_paused", f"The person paused this run, so nothing is exported: they resume it with "
@@ -648,7 +684,8 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
     record = dag_run.new_record(durable, run, args.get("name"), args.get("goal"), args.get("nodes"), now,
                                 oneshot_limit=budget["limit"] if budget else None,
                                 oneshot_spent=budget["spent"] if budget else 0, named_roles=False,
-                                criteria=args.get("criteria"), fast=args.get("fast"), owners=admitted)
+                                criteria=args.get("criteria"), fast=args.get("fast"),
+                                max_repair_cycles=args.get("max_repair_cycles"), owners=admitted)
     # A define that asked for `fast` and did not get it is defined as usual; the reason is in the record's lint.
     ineligible = next((finding for finding in record["lint"] if finding.startswith("fast_ineligible:")), "")
     fast_note = dag_run.fast_say(ineligible.split(":", 1)[1].split(",")) if ineligible else ""
@@ -1560,8 +1597,13 @@ def _ready(
         say = " ".join(part for part in (
             say, WORKTREE_ISOLATION_CHILDREN_HELD if on_parent else WORKTREE_ISOLATION_HELD) if part)
     say = " ".join(part for part in (say, note) if part)
+    ready_spend_block = (
+        _spend_blocked_reason(hermes_home, record, children)
+        if dag_run.run_state(record, derived) == "stopped" else ""
+    )
     return _result(action, record, derived, shown, say=say, extra=extra, now=now, limits=limits, ignored=ignored,
-                   unavailable=unavailable, spent=(hermes_home, children))
+                   unavailable=unavailable, spent=(hermes_home, children),
+                   oneshot_remaining=task_budget, spend_blocked_reason=ready_spend_block)
 
 
 def _batch_settle(args: Mapping[str, object], record: dict[str, Any], path: Path,
@@ -1858,15 +1900,46 @@ def dag_limits(hermes_home: Path) -> tuple[dag_run.Limits, tuple[str, ...]]:
     return dag_run.Limits(**values), tuple(ignored)
 
 
+def dag_spend_limit_usd(hermes_home: Path) -> float | None:
+    """Optional USD spend cap for post-exhaustion continuation (`plugins.entries.omh.settings.dag_max_spend_usd`)."""
+    try:
+        text = (Path(hermes_home) / "config.yaml").read_text(encoding="utf-8")
+        raw = runtime_paths.plugin_setting_text(text, "dag_max_spend_usd")
+    except (FileNotFoundError, OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
+        return None
+    if raw is None:
+        return None
+    try:
+        number = float(raw.strip())
+    except ValueError:
+        return None
+    if number != number or number in (float("inf"), float("-inf")) or number <= 0:
+        return None
+    return number
+
+
+def _spend_blocked_reason(hermes_home: Path, record: Mapping[str, Any], children: list[dict[str, Any]]) -> str:
+    cap_usd = dag_spend_limit_usd(hermes_home)
+    if cap_usd is None:
+        return ""
+    usage = closing_usage(hermes_home, record, children)
+    cost = usage.get("cost_usd") if isinstance(usage, Mapping) else None
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= cap_usd:
+        return "spend_limit_reached"
+    return ""
+
+
 def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],
             shown: set[str] | None, *, say: str = "", extra: Mapping[str, Any] | None = None,
             now: float | None = None, limits: dag_run.Limits = dag_run.DEFAULT_LIMITS,
             unavailable: Mapping[str, str] | None = None, ignored: tuple[str, ...] = (),
-            spent: tuple[Path, list[dict[str, Any]]] | None = None) -> str:
+            spent: tuple[Path, list[dict[str, Any]]] | None = None,
+            oneshot_remaining: int | None = None, spend_blocked_reason: str = "") -> str:
     """``spent`` is the Hermes home and the ledger children: with it, a finished run carries what its children
     used (`closing_usage`)."""
     now = time.time() if now is None else now
     state = dag_run.run_state(record, derived)
+    cap = dag_run.repair_limit(record)
     payload: dict[str, Any] = {
         "schema_version": dag_run.DAG_RESULT_SCHEMA_VERSION,
         "action": action,
@@ -1885,6 +1958,8 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
     if record.get("fast"):
         # The run's fast mark (`dag_run.fast_ineligible` decided it at define): its verify node is the parent's.
         payload["fast"] = True
+    if cap != dag_run.MAX_REPAIR_CYCLES:
+        payload["max_repair_cycles"] = cap
     for row in payload["nodes"]:
         if unavailable and row["id"] in unavailable:
             row["reason"] = unavailable[row["id"]]
@@ -1894,13 +1969,40 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
     carried = dag_run.carried_nodes(record, derived)
     if carried:
         payload["carried"] = carried  # every view lists them, with the run each came from and why
+    stall = dag_run.unresolved_diagnostics(record, derived) if state in ("needs_repair", "stopped") else None
+    if stall is not None:
+        payload["stall"] = stall
     if state == "needs_repair":
         payload["open"] = dag_run.open_failures(record, derived)
-        say = say or ("A node failed: repair it (two cycles per node at most), or report what is open and cancel "
-                      "the run.")
+        if not say:
+            say = (
+                "A node failed: repair it (two cycles per node at most), or report what is open and cancel the run."
+                if cap == dag_run.MAX_REPAIR_CYCLES else
+                f"A node failed: repair it (at most {cap} cycles per node), or report what is open and cancel the run."
+            )
     elif state == "stopped":
         payload["open"] = dag_run.open_failures(record, derived)
-        say = say or "The repair cycles are spent: report what is still open, and do not repair again."
+        cont = dag_run.continuation_status(
+            record, derived, oneshot_remaining=oneshot_remaining, spend_blocked_reason=spend_blocked_reason,
+        )
+        payload["continuation"] = cont
+        if not say:
+            if cont["available"]:
+                say = (
+                    "The repair cycles are spent: report what is still open, and do not repair again. "
+                    "One independent continuation round for previously unattempted work is available via extend."
+                )
+            else:
+                say = (
+                    f"The repair cycles are spent: report what is still open, and do not repair again. "
+                    f"No further continuation is admissible ({cont['reason']})."
+                )
+    elif record.get("continuations") or (
+        state in (dag_run.PAUSED, "cancelled") and dag_run.unresolved_diagnostics(record, derived)["exhausted_roots"]
+    ):
+        payload["continuation"] = dag_run.continuation_status(
+            record, derived, oneshot_remaining=oneshot_remaining, spend_blocked_reason=spend_blocked_reason,
+        )
     if state in ("needs_repair", "stopped") and criteria is not None and any(
             item["status"] != "unchecked" for item in criteria["items"]):
         # A failed or blocked check read some criteria: the parent reports how far the goal got, not only the state.

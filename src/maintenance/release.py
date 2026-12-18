@@ -522,7 +522,10 @@ SKILL_INDEX_LINE_CHAR_LIMIT = 99
 # 64932 -> 65077: omh_dag nodes[].local explains the inference constraint before a worker defines a
 # verifier that cannot run (#3602). The description alone adds 145 characters (5065 -> 5210), measured
 # by per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
-PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65077
+# 65077 -> 65305: omh_dag adds opt-in `max_repair_cycles` (define) and `strategy` (repair) for bounded
+# per-run repair budgets and strategy changes on stall (#3783): 5210 -> 5438 (+228), measured by
+# per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
+PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65305
 # PRE_LLM_CALL_CONTEXT_CHAR_LIMIT, PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT: moved with
 # their history to src/plugin_bundle/omh/turn_budget.py; imported at the top of this file.
 # 340000 -> 349637: three capability-skill sections were added by the domain

@@ -165,7 +165,10 @@ SCOPE_MAP_CHARS: Final = 600
 LEFTOVER_PATHS_CHARS: Final = 300
 MAX_REPAIR_CYCLES: Final = 2
 REPLAN_CYCLE: Final = MAX_REPAIR_CYCLES
+MAX_REPAIR_CYCLES_LIMIT: Final = 10
 MAX_EXTEND_ROUNDS: Final = 2
+MAX_STOPPED_CONTINUATIONS: Final = 1
+MAX_STRATEGY_CHARS: Final = 240
 MAX_PROVIDER_RETRIES: Final = 1
 MAX_PARKS: Final = 3
 # A child cannot be woken (Hermes arms no completion notice for a delegated child), so a wait it sits through is a
@@ -455,6 +458,12 @@ def _record_shape_ok(raw: object) -> bool:
     # The fast mark `define` decided once (`fast_ineligible`); a run defined without it has no key.
     if "fast" in raw and not isinstance(raw["fast"], bool):
         return False
+    if "max_repair_cycles" in raw and (
+        isinstance(raw["max_repair_cycles"], bool)
+        or not isinstance(raw["max_repair_cycles"], int)
+        or not MAX_REPAIR_CYCLES <= raw["max_repair_cycles"] <= MAX_REPAIR_CYCLES_LIMIT
+    ):
+        return False
     if "kanban_dispatch" in raw and not (
         isinstance(raw["kanban_dispatch"], str) and re.fullmatch(r"[0-9a-f]{64}", raw["kanban_dispatch"])
     ):
@@ -505,14 +514,25 @@ def _record_shape_ok(raw: object) -> bool:
         for key in ("forbidden", "stop"):
             if key in node and (not isinstance(node[key], list) or not all(isinstance(i, str) for i in node[key])):
                 return False
+        if "strategy" in node and (not isinstance(node["strategy"], str) or len(node["strategy"]) > MAX_STRATEGY_CHARS):
+            return False
+        if "strategy_fingerprint" in node and (
+            not isinstance(node["strategy_fingerprint"], str) or not node["strategy_fingerprint"]
+        ):
+            return False
     if dag_core.layers(ids, {node["id"]: node["depends_on"] for node in nodes}) is None:
         return False
     repairs = raw.get("repairs")
     extends = raw.get("extends", [])
+    continuations = raw.get("continuations", [])
     return isinstance(repairs, dict) and all(
         isinstance(groups, list) and all(isinstance(group, list) and set(group) <= known for group in groups)
         for groups in repairs.values()
-    ) and isinstance(extends, list) and all(isinstance(group, list) and set(group) <= known for group in extends)
+    ) and isinstance(extends, list) and all(
+        isinstance(group, list) and set(group) <= known for group in extends
+    ) and isinstance(continuations, list) and len(continuations) <= MAX_STOPPED_CONTINUATIONS and all(
+        isinstance(group, list) and bool(group) and set(group) <= known for group in continuations
+    )
 
 
 def write_run(path: Path, record: dict[str, Any]) -> None:
@@ -1487,8 +1507,27 @@ def topology(nodes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def repair_limit(record: Mapping[str, Any]) -> int:
+    """This run's validated repair-cycle cap, defaulting to `MAX_REPAIR_CYCLES`."""
+    raw = record.get("max_repair_cycles")
+    if isinstance(raw, int) and not isinstance(raw, bool) and MAX_REPAIR_CYCLES <= raw <= MAX_REPAIR_CYCLES_LIMIT:
+        return raw
+    return MAX_REPAIR_CYCLES
+
+
+def _validated_max_repair_cycles(value: object) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not MAX_REPAIR_CYCLES <= value <= MAX_REPAIR_CYCLES_LIMIT:
+        raise DagRefusal(
+            "invalid_max_repair_cycles",
+            f"max_repair_cycles must be an integer between {MAX_REPAIR_CYCLES} and {MAX_REPAIR_CYCLES_LIMIT}.",
+        )
+    return None if value == MAX_REPAIR_CYCLES else value
+
+
 def definition_digest(nodes: Sequence[Mapping[str, Any]], criteria: Sequence[Mapping[str, str]] = (),
-                      *, fast: bool = False) -> str:
+                      *, fast: bool = False, max_repair_cycles: int | None = None) -> str:
     # A build role is left out, so a run stored before nodes carried a role, defined again unchanged, is the same run.
     shape: object = [{key: node[key] for key in sorted(NODE_FIELDS)
                       if key in node and (key != "role" or node[key] != DEFAULT_ROLE)}
@@ -1500,12 +1539,16 @@ def definition_digest(nodes: Sequence[Mapping[str, Any]], criteria: Sequence[Map
         # A fast run of the same nodes is a different run (the parent checks it itself), and only then: a run defined
         # without `fast` keeps the digest it always had.
         shape = {"fast": True, "nodes": shape}
+    if max_repair_cycles is not None and max_repair_cycles != MAX_REPAIR_CYCLES:
+        # An opt-in extended repair budget changes the run's contract; default runs keep the digest they always had.
+        shape = {"max_repair_cycles": max_repair_cycles, "nodes": shape}
     return hashlib.sha256(json.dumps(shape, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
 def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes: object, now: float, *,
                oneshot_limit: int | None = None, oneshot_spent: int = 0,
                named_roles: bool = True, criteria: object = None, fast: object = False,
+               max_repair_cycles: object = None,
                owners: Collection[str] = EXTERNAL_OWNERS) -> dict[str, Any]:
     """A validated run record. ``oneshot_limit`` and ``oneshot_spent``: the one-shot child budget and the children
     this process already started against it; a graph over what is left is refused. ``named_roles=False`` leaves
@@ -1513,11 +1556,14 @@ def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes:
     before nodes carried a role, defined again unchanged, is the same run). ``criteria``: the goal's separately
     checkable outcomes (`_validated_criteria`); ``None`` keeps the record as it was before criteria existed.
     ``fast``: the parent asked for the fast path. The record gets ``fast: true`` only when `fast_ineligible` passes;
-    a graph that does not qualify is defined as it always was, with ``fast_ineligible:<reasons>`` in its lint."""
+    a graph that does not qualify is defined as it always was, with ``fast_ineligible:<reasons>`` in its lint.
+    ``max_repair_cycles``: optional per-run repair cap in ``[MAX_REPAIR_CYCLES, MAX_REPAIR_CYCLES_LIMIT]``; omitted
+    when absent or equal to the default."""
     if not isinstance(raw_nodes, list) or not raw_nodes:
         raise DagRefusal("empty_graph", "A run needs at least one node.")
     if fast is not None and not isinstance(fast, bool):
         raise DagRefusal("invalid_fast", "fast is true or false.")
+    repair_cap = _validated_max_repair_cycles(max_repair_cycles)
     if len(raw_nodes) > MAX_NODES:
         raise DagRefusal("too_many_nodes", f"A run holds at most {MAX_NODES} nodes; split the goal into phases.")
     remaining = None if oneshot_limit is None else max(0, oneshot_limit - oneshot_spent)
@@ -1548,7 +1594,7 @@ def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes:
         "run": run,
         "name": title,
         "goal": stated,
-        "digest": definition_digest(nodes, checks, fast=adopt_fast),
+        "digest": definition_digest(nodes, checks, fast=adopt_fast, max_repair_cycles=repair_cap),
         "defined_at": now,
         "updated_at": now,
         "cancelled_at": None,
@@ -1559,6 +1605,8 @@ def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes:
     }
     if adopt_fast:
         record["fast"] = True
+    if repair_cap is not None:
+        record["max_repair_cycles"] = repair_cap
     record["lint"] = run_lint(record)
     if fast is True and ineligible:
         record["lint"].append(f"fast_ineligible:{','.join(ineligible)}")
@@ -1733,7 +1781,98 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
 def cycles_left(record: Mapping[str, Any], node_id: str) -> int:
     nodes = {str(node["id"]): node for node in record["nodes"]}
     root = _root(nodes[node_id]) if node_id in nodes else node_id
-    return MAX_REPAIR_CYCLES - len((record.get("repairs") or {}).get(root, []))
+    return max(0, repair_limit(record) - len((record.get("repairs") or {}).get(root, [])))
+
+
+def unresolved_diagnostics(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Leak-free stall diagnostics: unresolved criteria, actual producer dependencies, and per-root repair counts.
+
+    Carries only node ids, criterion ids/status words, and integer counts — never raw prompts or handoff text.
+    """
+    failures = open_failures(record, derived)
+    nodes_by_id = {str(node["id"]): node for node in record["nodes"]}
+    parents = {str(node["id"]): list(node.get("depends_on") or []) for node in record["nodes"]}
+    groups: Mapping[str, list[list[str]]] = record.get("repairs") or {}
+    cap = repair_limit(record)
+    exhausted_roots: list[str] = []
+    open_roots: list[str] = []
+    seen_roots: set[str] = set()
+    for node_id in failures:
+        root = _root(nodes_by_id[node_id]) if node_id in nodes_by_id else node_id
+        if root in seen_roots:
+            continue
+        seen_roots.add(root)
+        if cycles_left(record, node_id) <= 0:
+            exhausted_roots.append(root)
+        else:
+            open_roots.append(root)
+    exhausted_roots.sort()
+    open_roots.sort()
+
+    cview = criteria_view(record, derived)
+    unresolved_criteria = (
+        [{"id": str(item["id"]), "status": str(item["status"])}
+         for item in cview["items"] if item["status"] in ("unmet", "unobserved")]
+        if cview is not None else []
+    )
+
+    ancestor_ids: set[str] = set()
+    for node_id in failures:
+        ancestor_ids.add(node_id)
+        ancestor_ids.update(ancestors(node_id, parents))
+        if node_id in nodes_by_id:
+            root = _root(nodes_by_id[node_id])
+            ancestor_ids.add(root)
+            ancestor_ids.update(ancestors(root, parents))
+    producer_dependencies = [
+        str(node["id"]) for node in record["nodes"]
+        if derived[str(node["id"])]["state"] != "superseded"
+        and is_producer(node)
+        and (str(node["id"]) in ancestor_ids or str(node.get("repairs") or "") in ancestor_ids)
+    ]
+
+    budget_roots = {
+        root: {"used": len(groups.get(root, [])), "left": max(0, cap - len(groups.get(root, [])))}
+        for root in sorted(seen_roots)
+    }
+    return {
+        "exhausted_roots": exhausted_roots,
+        "open_roots": open_roots,
+        "unresolved_criteria": unresolved_criteria,
+        "producer_dependencies": producer_dependencies,
+        "repair_budget": {"cap": cap, "roots": budget_roots},
+    }
+
+
+def continuation_status(
+    record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], *,
+    oneshot_remaining: int | None = None, spend_blocked_reason: str = "",
+) -> dict[str, Any]:
+    """Whether one bounded post-exhaustion continuation round is admissible, and the actionable reason otherwise."""
+    state = run_state(record, derived)
+    used = len(record.get("continuations") or [])
+    remaining = max(0, MAX_STOPPED_CONTINUATIONS - used)
+    exhausted = unresolved_diagnostics(record, derived)["exhausted_roots"]
+    if record.get("cancelled_at") is not None:
+        return {"available": False, "reason": "run_cancelled", "remaining": 0, "exhausted_roots": exhausted}
+    if record.get("paused_at") is not None:
+        return {"available": False, "reason": "run_paused", "remaining": 0, "exhausted_roots": exhausted}
+    if state != "stopped":
+        return {"available": False, "reason": f"run_{state}", "remaining": remaining, "exhausted_roots": exhausted}
+    if remaining <= 0:
+        return {"available": False, "reason": "continuation_limit_reached", "remaining": 0, "exhausted_roots": exhausted}
+    if spend_blocked_reason:
+        return {"available": False, "reason": spend_blocked_reason, "remaining": 0, "exhausted_roots": exhausted}
+    if oneshot_remaining is not None and oneshot_remaining <= 0:
+        return {"available": False, "reason": "oneshot_budget_exhausted", "remaining": 0, "exhausted_roots": exhausted}
+    if len(record["nodes"]) >= MAX_NODES:
+        return {"available": False, "reason": "max_nodes_reached", "remaining": 0, "exhausted_roots": exhausted}
+    return {
+        "available": True,
+        "reason": "unattempted_independent_work_allowed",
+        "remaining": remaining,
+        "exhausted_roots": exhausted,
+    }
 
 
 def open_failures(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> list[str]:
@@ -2557,10 +2696,12 @@ def task_for(
                       f"previous attempt stopped on this question: {question}{stop} Read its handoff at "
                       f"{node_handoff(record, omh_home, str(node['id']))} for what it found, decide the question, "
                       "then do the task.", ""])
-    if node.get("cycle") == REPLAN_CYCLE:
+    cycle = int(node.get("cycle") or 0)
+    if cycle >= REPLAN_CYCLE:
         root = _root(node)
+        cap = repair_limit(record)
         earlier = {root}
-        for group in (record.get("repairs") or {}).get(root, [])[:REPLAN_CYCLE - 1]:
+        for group in (record.get("repairs") or {}).get(root, [])[:max(0, cycle - 1)]:
             earlier.update(group)
         failures = [
             (str(item["id"]), attempt)
@@ -2574,7 +2715,12 @@ def task_for(
              " (provider error)" if attempt.get("provider_error") else "")
             for node_id, attempt in failures[-6:]
         ]
-        intro = f"Re-plan: last repair cycle for {root}. Earlier failures (newest last):"
+        intro = (
+            f"Re-plan: last repair cycle for {root}. Earlier failures (newest last):"
+            if cycle == cap else
+            f"Re-plan: repair cycle {cycle} of {cap} for {root}. Earlier failures (newest last):"
+        )
+        strategy_note = f"Changed strategy: {node['strategy']}" if node.get("strategy") else ""
         guidance = (
             "Do not retry the same approach; before editing, write two or three approaches that differ in kind "
             "into the handoff, rule out what the failures refute, and take the one that remains. "
@@ -2583,11 +2729,12 @@ def task_for(
             "retrying the same approach is right; say so in the handoff."
         )
         # Keep all six identities and provider flags; share the remaining space between settle reasons.
-        reason_limit = max(0, (1180 - len(intro) - len(guidance)
+        strategy_len = len(strategy_note) + 1 if strategy_note else 0
+        reason_limit = max(0, (1180 - len(intro) - len(guidance) - strategy_len
                               - sum(len(prefix) + len(flag) + 1 for prefix, _, flag in recent)) // max(1, len(recent)))
         evidence = [prefix + (reason if len(reason) <= reason_limit else reason[:max(0, reason_limit - 1)] + "…") + flag
                     for prefix, reason, flag in recent]
-        lines.extend([intro, *evidence, guidance, ""])
+        lines.extend([intro, *evidence, *([strategy_note] if strategy_note else []), guidance, ""])
     lines.extend([
         f"Handoff: before you stop, write your report to {node_handoff(record, omh_home, str(node['id']))}: "
         "what you did, the files you changed, what VERIFY showed, and anything still open. The parent reads that "
@@ -3364,13 +3511,114 @@ def _require_fast_verify(record: Mapping[str, Any], added: Sequence[Mapping[str,
             )
 
 
+def _node_approach_signature(node: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Canonical approach signature of a node, independent of its node id."""
+    return (
+        node_role(node),
+        str(node["category"]),
+        str(node.get("owner") or ""),
+        tuple(sorted(str(path) for path in (node.get("write_scope") or ()))),
+        tuple(sorted(str(dep) for dep in (node.get("depends_on") or ()))),
+        " ".join(str(node.get("prompt") or "").lower().split()),
+    )
+
+
+def _group_strategy_fingerprint(group_nodes: Sequence[Mapping[str, Any]]) -> str:
+    """Canonical fingerprint of a repair group, invariant to node order and ids."""
+    sigs = sorted(_node_approach_signature(node) for node in group_nodes)
+    return hashlib.sha256(json.dumps(sigs, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def _is_infra_failure_attempt(attempt: Mapping[str, Any]) -> bool:
+    if attempt.get("provider_error"):
+        return True
+    child_exit = attempt.get("child_exit")
+    if isinstance(child_exit, Mapping) and child_exit.get("stop") == "interrupted":
+        return True
+    return False
+
+
+def _latest_cycle_is_infra_only(
+    record: Mapping[str, Any], root: str, groups: Sequence[Sequence[str]],
+) -> bool:
+    nodes = {str(node["id"]): node for node in record["nodes"]}
+    candidates = [root]
+    if groups:
+        candidates.extend(groups[-1])
+    failures = [
+        attempt
+        for nid in candidates if nid in nodes
+        for attempt in (nodes[nid].get("attempts") or [])
+        if attempt.get("outcome") in ("failed", "blocked")
+    ]
+    if not failures:
+        return False
+    latest_time = max(_number(attempt.get("settled_at")) or 0.0 for attempt in failures)
+    latest = [attempt for attempt in failures if (_number(attempt.get("settled_at")) or 0.0) == latest_time]
+    return bool(latest) and all(_is_infra_failure_attempt(attempt) for attempt in latest)
+
+
+def _repair_made_progress(
+    record: Mapping[str, Any], root: str, groups: Sequence[Sequence[str]],
+) -> bool:
+    """True when the most recent failure shows measurable progress over the prior failure cycle."""
+    if not groups:
+        return True
+    nodes = {str(node["id"]): node for node in record["nodes"]}
+    root_node = nodes.get(root)
+    if root_node is not None:
+        root_failures = [
+            attempt for attempt in (root_node.get("attempts") or [])
+            if attempt.get("outcome") in ("failed", "blocked")
+        ]
+        if len(root_failures) >= 2:
+            prev, curr = root_failures[-2], root_failures[-1]
+            prev_crit = prev.get("criteria") if isinstance(prev.get("criteria"), Mapping) else None
+            curr_crit = curr.get("criteria") if isinstance(curr.get("criteria"), Mapping) else None
+            if prev_crit and curr_crit:
+                prev_met = {k for k, v in prev_crit.items() if v == "met"}
+                curr_met = {k for k, v in curr_crit.items() if v == "met"}
+                prev_bad = {k for k, v in prev_crit.items() if v in ("unmet", "unobserved")}
+                curr_bad = {k for k, v in curr_crit.items() if v in ("unmet", "unobserved")}
+                if (curr_met - prev_met) or len(curr_bad) < len(prev_bad):
+                    return True
+                return False
+            prev_reason = " ".join(str(prev.get("reason") or "").lower().split())
+            curr_reason = " ".join(str(curr.get("reason") or "").lower().split())
+            if prev_reason and curr_reason and prev_reason != curr_reason:
+                return True
+            return False
+
+    # Non-verify root repaired by a previous group whose member(s) failed.
+    prev_ids = {root} if len(groups) == 1 else set(groups[-2])
+    curr_ids = set(groups[-1])
+    prev_reasons = {
+        " ".join(str(attempt.get("reason") or "").lower().split())
+        for nid in prev_ids if nid in nodes
+        for attempt in (nodes[nid].get("attempts") or [])
+        if attempt.get("outcome") in ("failed", "blocked") and str(attempt.get("reason") or "").strip()
+    }
+    curr_reasons = {
+        " ".join(str(attempt.get("reason") or "").lower().split())
+        for nid in curr_ids if nid in nodes
+        for attempt in (nodes[nid].get("attempts") or [])
+        if attempt.get("outcome") in ("failed", "blocked") and str(attempt.get("reason") or "").strip()
+    }
+    if prev_reasons and curr_reasons and prev_reasons != curr_reasons:
+        return True
+    return False
+
+
 def repair(
     record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], node_id: str, raw_nodes: object, now: float,
     *, oneshot_remaining: int | None = None, owners: Collection[str] = EXTERNAL_OWNERS,
+    strategy: object = None,
 ) -> list[str]:
     """Add a group of repair nodes for a failed or blocked node. Returns the new ids.
 
     ``oneshot_remaining``: the children a one-shot session can still start; a group larger than that is refused.
+    ``strategy``: optional short summary of what changed from the failed approach; required to avoid unchanged
+    retry loops on extended budgets or repeated failures without progress.
     """
     nodes = {str(node["id"]): node for node in record["nodes"]}
     if node_id not in nodes:
@@ -3384,12 +3632,18 @@ def repair(
     if derived[node_id]["state"] not in ("failed", "blocked"):
         raise DagRefusal("not_failed", f"Node {node_id} is {derived[node_id]['state']}; only a failed or blocked node is repaired.")
     root = _root(nodes[node_id])
+    cap = repair_limit(record)
     groups = record.setdefault("repairs", {}).setdefault(root, [])
-    if len(groups) >= MAX_REPAIR_CYCLES:
+    if len(groups) >= cap:
         raise DagRefusal(
             "repair_limit_reached",
-            f"{root} has had {MAX_REPAIR_CYCLES} repair cycles; report what is still open instead of repairing again.",
+            f"{root} has had {cap} repair cycles; report what is still open instead of repairing again.",
         )
+    strategy_text = (
+        _plain(strategy, MAX_STRATEGY_CHARS, "invalid_strategy",
+               "strategy is one short line explaining what changed from the failed approach.")
+        if strategy is not None else ""
+    )
     if not isinstance(raw_nodes, list) or not raw_nodes:
         raise DagRefusal("empty_graph", "A repair needs at least one node.")
     added = [_validated_node(raw, owners) for raw in raw_nodes]
@@ -3398,6 +3652,48 @@ def repair(
     _require_fast_verify(record, added)
     if len(nodes) + len(added) > MAX_NODES:
         raise DagRefusal("too_many_nodes", f"A run holds at most {MAX_NODES} nodes.")
+    next_cycle = len(groups) + 1
+    new_fp = _group_strategy_fingerprint(added)
+    if groups and not _latest_cycle_is_infra_only(record, root, groups):
+        progressed = _repair_made_progress(record, root, groups)
+        prior_fps: set[str] = set()
+        prior_strategies: set[str] = set()
+        for prev_group in groups:
+            prev_nodes = [nodes[nid] for nid in prev_group if nid in nodes]
+            if not prev_nodes:
+                continue
+            stored_fp = str(prev_nodes[0].get("strategy_fingerprint") or "")
+            prior_fps.add(stored_fp or _group_strategy_fingerprint(prev_nodes))
+            for pn in prev_nodes:
+                prev_strat = " ".join(str(pn.get("strategy") or "").lower().split())
+                if prev_strat:
+                    prior_strategies.add(prev_strat)
+        norm_strategy = " ".join(strategy_text.lower().split())
+        if norm_strategy and (norm_strategy in prior_strategies or (new_fp in prior_fps and not progressed)):
+            raise DagRefusal(
+                "unchanged_repair_strategy",
+                "That repair repeats an earlier failed strategy without progress; provide a distinct strategy and "
+                "changed approach.",
+            )
+        if cap > MAX_REPAIR_CYCLES and next_cycle >= REPLAN_CYCLE:
+            if new_fp in prior_fps or (norm_strategy and norm_strategy in prior_strategies):
+                raise DagRefusal(
+                    "unchanged_repair_strategy",
+                    "Repeating an unchanged repair approach without progress is refused; change the repair nodes and "
+                    "state what changed in `strategy`.",
+                )
+            if not strategy_text and (not progressed or next_cycle > MAX_REPAIR_CYCLES):
+                raise DagRefusal(
+                    "unchanged_repair_strategy",
+                    "Progress stalled on the prior failure: state what changed in `strategy` before spending another "
+                    "repair cycle.",
+                )
+        elif cap == MAX_REPAIR_CYCLES and strategy is None and run_criteria(record) and not progressed and new_fp in prior_fps:
+            raise DagRefusal(
+                "unchanged_repair_strategy",
+                "Unresolved criteria did not advance and the repair nodes repeat the prior failed attempt; change "
+                "approach before retrying.",
+            )
     group = {str(node["id"]) for node in added}
     accepted = {key for key, info in derived.items() if info["state"] in SATISFIED}
     for node in added:
@@ -3408,7 +3704,10 @@ def repair(
                 f"Repair node {node['id']} may depend only on accepted nodes or its own group, not {', '.join(outside)}.",
             )
         # ``answers``: the root's failure this group answers (`_group_answers_last_failure`); not in the digest.
-        node.update(repairs=root, cycle=len(groups) + 1, origin=f"repair:{root}", answers=_root_failures(nodes[root]))
+        node.update(repairs=root, cycle=next_cycle, origin=f"repair:{root}", answers=_root_failures(nodes[root]),
+                    strategy_fingerprint=new_fp)
+        if strategy_text:
+            node["strategy"] = strategy_text
         if nodes[root].get("role_guess") == "verify":
             node["reruns_root"] = True  # `derive` runs the root again once this group is accepted; not in the digest
     runnable = {key for key, info in derived.items() if info["state"] in LIVE | {"ready", "waiting", "held"}}
@@ -3430,11 +3729,26 @@ def extend_rounds_left(record: Mapping[str, Any]) -> int:
     return MAX_EXTEND_ROUNDS - len(record.get("extends") or [])
 
 
+def _continuation_refusal_say(reason: str) -> str:
+    messages = {
+        "continuation_limit_reached": (
+            f"This stopped run already used its {MAX_STOPPED_CONTINUATIONS} post-exhaustion continuation round; "
+            "report what is still open instead of extending again."
+        ),
+        "spend_limit_reached": "The run reached its configured spend limit, so post-exhaustion continuation is refused.",
+        "oneshot_budget_exhausted": "The one-shot child budget is exhausted, so post-exhaustion continuation is refused.",
+        "max_nodes_reached": f"This run already holds the maximum {MAX_NODES} nodes; no further continuation is admissible.",
+    }
+    return messages.get(reason, f"Post-exhaustion continuation is not admissible ({reason}); report what is still open.")
+
+
 def extend(
     record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], raw_nodes: object, found_by: object, now: float,
     *, oneshot_remaining: int | None = None, criteria: object = None, owners: Collection[str] = EXTERNAL_OWNERS,
+    spend_blocked_reason: str = "",
 ) -> list[str]:
-    """Add a round of nodes to a run whose every node passed but whose goal check found work missing.
+    """Add a round of nodes to a run whose every node passed (`done`), or one bounded round of previously
+    unattempted independent work after repair exhaustion (`stopped`).
 
     ``criteria`` adds goal criteria the run does not have yet (new ids only,
     `MAX_CRITERIA` in all); nothing rewrites or removes one.
@@ -3444,7 +3758,8 @@ def extend(
     cycle, `MAX_NODES` over every round, and a write scope a new node shares
     without an edge with any node of the run, finished ones included (a
     superseded repair node excepted). ``found_by`` names the node whose check
-    found the gap; without it, the run's last accepted verification node.
+    found the gap; without it, the run's last accepted verification node (or
+    last exhausted/failed verification node on a stopped continuation).
     ``oneshot_remaining``: the children a one-shot session can still start;
     a round larger than that is refused. Returns the new ids.
     """
@@ -3456,6 +3771,76 @@ def extend(
             "run_paused", f"The person paused this run, so no node is added to it now: they resume it with "
                           f"{RESUME_HOW}.")
     state = run_state(record, derived)
+    if state == "stopped":
+        cont = continuation_status(
+            record, derived, oneshot_remaining=oneshot_remaining, spend_blocked_reason=spend_blocked_reason,
+        )
+        if not cont["available"]:
+            raise DagRefusal(cont["reason"], _continuation_refusal_say(cont["reason"]))
+        continuations = record.setdefault("continuations", [])
+        if found_by not in (None, ""):
+            origin = valid_id(found_by, "invalid_node_id", "Name the node whose check found the missing work.")
+            if origin not in nodes:
+                raise DagRefusal("unknown_node", f"Node {origin} is not in run {record['run']}.")
+        else:
+            checks = [key for key, node in nodes.items()
+                      if is_verification(node) and derived[key]["state"] in ("failed", "blocked", *SATISFIED)]
+            origin = checks[-1] if checks else ""
+        if not isinstance(raw_nodes, list) or not raw_nodes:
+            raise DagRefusal("empty_graph", "An extend round needs at least one node.")
+        added = [_validated_node(raw, owners) for raw in raw_nodes]
+        require_named_roles(raw_nodes)
+        require_prompt_markers(added)
+        _require_fast_verify(record, added)
+        if len(nodes) + len(added) > MAX_NODES:
+            raise DagRefusal(
+                "too_many_nodes", f"A run holds at most {MAX_NODES} nodes, extend rounds included; report what is open.")
+        group = {str(node["id"]) for node in added}
+        live = {key for key, info in derived.items() if info["state"] != "superseded"}
+        for node in added:
+            outside = [parent for parent in node["depends_on"]
+                       if parent not in group and derived[parent]["state"] not in SATISFIED]
+            if outside:
+                raise DagRefusal(
+                    "extend_depends_on_open_node",
+                    f"Node {node['id']} may depend only on accepted nodes or on this round's own, not {', '.join(outside)}.",
+                )
+        # Reject any write-scope overlap against all non-superseded nodes (including failed/blocked/exhausted subtrees)
+        # and also explicitly against superseded repair nodes of exhausted roots so blocked work stays isolated.
+        exhausted_roots = set(cont["exhausted_roots"])
+        exhausted_related = {
+            str(n["id"]) for n in record["nodes"]
+            if str(n["id"]) in exhausted_roots
+            or str(n.get("repairs") or "") in exhausted_roots
+            or derived[str(n["id"])]["state"] in ("failed", "blocked", "waiting", "held")
+        }
+        _require_graph(list(record["nodes"]) + added, editable=live | exhausted_related | group, involving=group)
+        attempted_sigs = {
+            _node_approach_signature(n) for n in record["nodes"]
+            if str(n["id"]) in exhausted_related
+        }
+        for node in added:
+            if _node_approach_signature(node) in attempted_sigs:
+                raise DagRefusal(
+                    "continuation_repeats_attempted_work",
+                    f"Node {node['id']} repeats already-attempted failed or blocked work; continuation after exhaustion "
+                    "only admits previously unattempted independent work.",
+                )
+        _require_oneshot_room(record, added, oneshot_remaining, "extend round")
+        more = (_validated_criteria(criteria, [item["id"] for item in run_criteria(record)])
+                if criteria is not None and criteria != [] else [])
+        round_num = len(continuations) + 1
+        for node in added:
+            node.update(origin=f"extend:stopped:{round_num}", found_by=origin)
+        record["nodes"].extend(added)
+        continuations.append([str(node["id"]) for node in added])
+        if more:
+            record["criteria"] = [*run_criteria(record), *more]
+        record["topology"] = topology(record["nodes"])
+        record["lint"] = run_lint(record, defining=False)
+        record["updated_at"] = now
+        return [str(node["id"]) for node in added]
+
     if state != "done":
         raise DagRefusal(
             "run_not_done",
