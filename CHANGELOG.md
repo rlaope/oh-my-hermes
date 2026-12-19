@@ -48,6 +48,10 @@ All notable changes will be documented here.
   The session list retains a blank status row when loading finishes. The filter stays
   between the composer rules when space permits.
 
+- **Confine DAG glob write-scope matching to the workspace root and normalize Windows separators (#3843 by @RobinALG87).**
+  Glob entries like `*.py` no longer match paths outside the workspace via `../`, cross-drive Windows targets
+  no longer raise `ValueError`, and `.\src\*.py` patterns match cleanly.
+
 - **Opt-in Agent Skills discovery for opencode's repo scope (#1525, #3697).**
   `omh quality-evidence agent-skills --probe-opencode` checks whether
   `opencode debug skill` lists the matching pack's skill definitions in an
