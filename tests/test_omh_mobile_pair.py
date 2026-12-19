@@ -442,6 +442,12 @@ class HostFactTests(unittest.TestCase):
                 mobile_pair.host_candidates(platform="darwin", run=run, node_name="studio.lan"),
                 [{"host": "studio.local", "kind": "local_name"}, {"host": "100.83.1.2", "kind": "tailscale_range"}],
             )
+        # A MagicDNS name that is not a host name (a space or a shell character) is not offered as a candidate.
+        weird = json.dumps({"BackendState": "Running", "Self": {"DNSName": "studio; rm -rf /.", "TailscaleIPs": []}})
+        run = self._run({**base, ("tailscale", "status", "--json"): (0, weird, "")})
+        info = mobile_pair.tailscale_status(platform="darwin", run=run)
+        self.assertIsNotNone(info)
+        self.assertIsNone(info.dns_name)
         # Not installed: run returns None (as the injected runner does for a missing command).
         run = self._run(base)
         self.assertEqual(

@@ -370,6 +370,7 @@ _LAUNCHCTL_SSHD_RE = re.compile(r'"com\.openssh\.sshd"\s*=>\s*(\w+)')
 _IFCONFIG_INET_RE = re.compile(r"^\s*inet\s+(\d+\.\d+\.\d+\.\d+)\b", re.MULTILINE)
 _IP_ADDR_INET_RE = re.compile(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/\d+")
 _SSHD_PORT_RE = re.compile(r"^\s*Port\s+(\d+)\s*$", re.MULTILINE | re.IGNORECASE)
+_HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$")
 _TAILSCALE_RANGE = ipaddress.ip_network("100.64.0.0/10")
 # macOS installs the CLI inside the app bundle; the standalone command is not always on PATH.
 _TAILSCALE_MAC_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
@@ -436,14 +437,17 @@ def parse_tailscale_status(text: str) -> TailscaleInfo | None:
     dns_name = None
     if isinstance(dns, str):
         name = dns.strip().rstrip(".").lower()
-        if name:
+        if name and len(name) <= 253 and _HOSTNAME_RE.match(name):
             dns_name = name
     raw_ips = self_row.get("TailscaleIPs")
     ips: set[str] = set()
     if isinstance(raw_ips, list):
         for value in raw_ips:
-            if isinstance(value, str) and value.strip():
-                ips.add(value.strip())
+            if isinstance(value, str):
+                try:
+                    ips.add(str(ipaddress.ip_address(value.strip())))
+                except ValueError:
+                    continue
     return TailscaleInfo(backend_state=data["BackendState"], dns_name=dns_name, ips=frozenset(ips))
 
 
