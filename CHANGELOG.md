@@ -115,6 +115,10 @@ All notable changes will be documented here.
   LSP edits supplied through multiple URIs for one real path are planned together.
   Conflicting edits are rejected before writing.
 
+- **Parse quoted, spaced, and multiline-string-safe Codex TOML headers in `omh mcp install` (#3847 by @RobinALG87).**
+  Uses stdlib `tomllib` and multiline-string tracking so `[mcp_servers."omh"]`, spaced headers, nested arrays,
+  and example headers inside multiline strings no longer duplicate or corrupt Codex `config.toml`.
+
 - **Verification gate.** Run `toolkit/scripts/witness.py` to check a regression
   test against a fix and its base in temporary worktrees and save a JSON receipt.
 
