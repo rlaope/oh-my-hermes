@@ -52,6 +52,10 @@ All notable changes will be documented here.
   Generated diagram aliases skip names already in use, including names with literal
   numeric suffixes. Repeated collisions resume at the next candidate.
 
+- **Isolate JSON decoder limit errors to individual routing answer records (#3842 by @forgoneops).**
+  Oversized integers or deeply nested payloads in one answer file or JSONL row now record a bounded
+  malformed error instead of aborting the whole routing report.
+
 - **Codegraph now reads Python files with a UTF-8 byte order mark.**
   `omh codegraph tests --changed` keeps tests that import a changed module
   even when the test file starts with a BOM.
