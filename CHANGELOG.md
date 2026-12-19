@@ -83,6 +83,10 @@ All notable changes will be documented here.
   Saved terminal output containing CRLF or carriage returns can be recovered without
   newline conversion.
 
+- **Accept Windows home-relative `~\` paths in `expand_input_path` (#3846 by @RobinALG87).**
+  Windows `Path('~') / 'subdir'` inputs now expand to the current user's home while POSIX stays strict on
+  `~/` and named-user `~other` expansion stays refused on every platform.
+
 - **Per-dispatch worker usage in the cost receipt (#3648).** `omh_run_summary`
   and `omh quality-evidence cost-receipt` now add `kanban_dispatches`: one read-only row per
   worker run (board, task, run, `kanban_dispatch` digest) with its own priced and
