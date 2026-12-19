@@ -48,17 +48,23 @@ class FileDiffStats:
     categories: list[str] = field(default_factory=list)
 
 
+_HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
 def parse_unified_diff(diff_text: str) -> list[FileDiffStats]:
     files: list[FileDiffStats] = []
     current: FileDiffStats | None = None
+    old_left = new_left = 0
     for line in diff_text.splitlines():
+        in_hunk = old_left > 0 or new_left > 0
         if line.startswith("diff --git "):
+            old_left = new_left = 0
             parts = line.split()
             path = parts[3][2:] if len(parts) >= 4 and parts[3].startswith("b/") else parts[-1]
             current = FileDiffStats(path=path)
             files.append(current)
             continue
-        if line.startswith("+++ ") and current is None:
+        if line.startswith("+++ ") and not in_hunk and current is None:
             raw_path = line[4:].strip()
             path = raw_path[2:] if raw_path.startswith("b/") else raw_path
             current = FileDiffStats(path=path)
@@ -66,11 +72,23 @@ def parse_unified_diff(diff_text: str) -> list[FileDiffStats]:
             continue
         if current is None:
             continue
-        if line.startswith("+++ ") or line.startswith("--- "):
+        if not in_hunk and (line.startswith("+++ ") or line.startswith("--- ")):
             continue
-        if line.startswith("@@ "):
+        if not in_hunk and line.startswith("@@ "):
             current.hunks += 1
+            match = _HUNK_HEADER_RE.match(line)
+            if match:
+                old_left = int(match.group(1) or 1)
+                new_left = int(match.group(2) or 1)
             continue
+        if in_hunk:
+            if line.startswith("+"):
+                new_left -= 1
+            elif line.startswith("-"):
+                old_left -= 1
+            elif not line.startswith("\\"):
+                old_left -= 1
+                new_left -= 1
         if line.startswith("+"):
             current.additions += 1
             if _SECRET_ADDED_RE.search(line[1:]):

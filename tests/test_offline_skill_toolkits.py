@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -162,6 +163,41 @@ class OfflineSkillToolkitsTests(unittest.TestCase):
                 }.issubset(categories)
             )
             self.assertNotIn(leaked, proc.stdout + proc.stderr)
+
+    def test_merge_danger_scan_counts_hunk_lines_that_look_like_file_headers(self) -> None:
+        spec = importlib.util.spec_from_file_location("merge_danger_scan_under_test", MERGE_DANGER_SCAN)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        self.addCleanup(sys.modules.pop, spec.name, None)
+        spec.loader.exec_module(module)
+        leaked = "ghp_ExampleTokenNeverEcho1234567890abcd"
+        diff = "\n".join(
+            [
+                "diff --git a/q.sql b/q.sql",
+                "index 1..2 100644",
+                "--- a/q.sql",
+                "+++ b/q.sql",
+                "@@ -1,2 +1,3 @@",
+                "--- old comment",
+                "+++ new",
+                f"+++ {leaked}",
+                " ctx",
+                "diff --git a/b.txt b/b.txt",
+                "--- a/b.txt",
+                "+++ b/b.txt",
+                "@@ -1 +1 @@",
+                "-x",
+                "+y",
+            ]
+        )
+        first, second = module.parse_unified_diff(diff)
+        self.assertEqual((first.additions, first.deletions, first.hunks), (2, 1, 1))
+        self.assertEqual(first.added_secret_hits, 1)
+        self.assertEqual((second.additions, second.deletions), (1, 1))
+        plain = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n"
+        (only,) = module.parse_unified_diff(plain)
+        self.assertEqual((only.additions, only.deletions, only.hunks), (2, 2, 2))
 
     def test_vram_kv_calc_handles_fit_oom_and_invalid_tp(self) -> None:
         # 70B FP8 on 2x80GB H100 (tp=2): fits cleanly.
