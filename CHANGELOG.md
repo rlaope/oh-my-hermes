@@ -72,6 +72,10 @@ All notable changes will be documented here.
   The command classifier accounts for clustered wrapper flags and directory changes before
   deciding whether a PR operation is covered.
 
+- **Keep the best-effort context-budget ledger resilient to corrupt JSON and bad field types (#3845 by @RobinALG87).**
+  Damaged `context-budget.json` files, invalid UTF-8, deep nesting, or non-integer fields degrade cleanly
+  to a fresh budget instead of crashing observe/show commands.
+
 - **Kanban DAG guard holds the final review handoff too (#3649).** With
   `OMH_KANBAN_DAG_GUARD=on`, a dispatched worker whose own DAG still has an
   unsettled verify node is now refused at `kanban_request_review` as well as at
