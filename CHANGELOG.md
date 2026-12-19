@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Preserve Unicode line/paragraph separators across runtime, plugin, skill-toolkit, and benchmark JSONL readers (#3838 by @forgoneops).**
+  Follow-up to #3815 so literal `U+0085`, `U+2028`, and `U+2029` inside JSON strings are never split as
+  record boundaries across progress/telemetry streams, memory journals, receipt/history tails, bridge Codex
+  titles, skill toolkits, and evaluation loaders.
+
 - **Keep reports readable after a routing record fails to decode (#3813 by @forgoneops).**
   Unreadable records count against coverage without hiding the surrounding decisions or
   changing the source files.
