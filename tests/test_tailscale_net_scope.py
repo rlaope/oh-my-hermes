@@ -23,7 +23,7 @@ TAILSCALE_IPV6 = ("fd7a:115c:a1e0::1", "fd7a:115c:a1e0:ab12::42", "FD7A:115C:A1E
 NOT_TAILSCALE_IPV6 = ("fd7a:115c:a1e1::1", "fd7b:115c:a1e0::1", "fc00::1", "::1")
 TAILSCALE_NAMES = ("gpu.tail1234.ts.net", "GPU.Tail1234.TS.NET", "gpu.tail1234.ts.net.")
 NOT_TAILSCALE_NAMES = ("evil.ts.net.example.com", "ts.net", ".ts.net", "notts.net", "gpu.ts.net.evil", "",
-                       "a..ts.net", "user@gpu.ts.net", "gpu.ts.net/path")
+                       "a..ts.net", "user" + "@" + "gpu.ts.net", "gpu.ts.net/path", "bad host.ts.net", "gpu.ts.net:8000")
 
 
 class NetScopeHelperTests(unittest.TestCase):

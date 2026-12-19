@@ -12,10 +12,12 @@ drifting apart (``local_runtime.is_local_base_url``, ``delegation_backend_mode._
 from __future__ import annotations
 
 import ipaddress
+import re
 
 TAILSCALE_IPV4: ipaddress.IPv4Network = ipaddress.IPv4Network("100.64.0.0/10")
 TAILSCALE_IPV6: ipaddress.IPv6Network = ipaddress.IPv6Network("fd7a:115c:a1e0::/48")
 TAILSCALE_DOMAIN = ".ts.net"
+_HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$")
 
 _IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -58,4 +60,4 @@ def is_tailscale_hostname(value: object) -> bool:
     if not name.endswith(TAILSCALE_DOMAIN) or len(name) <= len(TAILSCALE_DOMAIN):
         return False
     label = name[: -len(TAILSCALE_DOMAIN)]
-    return bool(label) and not label.startswith(".") and ".." not in name and "@" not in name and "/" not in name
+    return bool(label) and len(name) <= 253 and bool(_HOSTNAME_RE.match(name))
