@@ -2020,19 +2020,20 @@ def _work_over_many_targets(text: str, links: tuple[str, ...]) -> bool:
     """Whether ``text`` asks, in request form, for an offer-list verb on a breadth object that names independent units
     (`_KOREAN_OFFER`, `_EN_OFFER`), or for two named parts in parallel, and nothing excludes it."""
     folded, whole = _closed(_folded(text))
-    if _hard_excluded(whole, links, folded):
-        return False
-    if _NO_WORK_ASKED.search(folded):
-        return False
+    # Only an offer can pass the exclusions. On pasted logs the negative
+    # checks scan every clause, even when there is no work to offer.
     if _EN_PARTS_IN_PARALLEL.search(folded):
-        return True
-    if _EN_OFFER.search(folded):
+        offered = True
+    elif _EN_OFFER.search(folded):
         # Every clause after the first is a change or a review too, not a report ("… and send me a list").
-        return all(re.fullmatch(_EN_OFFER_VERB, verb) for verb in _EN_LATER_CLAUSE_VERB.findall(folded))
-    # The request is the change or the review, not a summary, in the message or in one clause of it.
-    return any(
-        _KOREAN_OFFER.search(clause) and _asks_for(clause, _KOREAN_OFFER_VERB) for clause in _korean_clauses(folded)
-    )
+        offered = all(re.fullmatch(_EN_OFFER_VERB, verb) for verb in _EN_LATER_CLAUSE_VERB.findall(folded))
+    else:
+        # Every Korean breadth object contains Hangul.
+        offered = not folded.isascii() and any(
+            _KOREAN_OFFER.search(clause) and _asks_for(clause, _KOREAN_OFFER_VERB)
+            for clause in _korean_clauses(folded)
+        )
+    return offered and not _hard_excluded(whole, links, folded) and not _NO_WORK_ASKED.search(folded)
 
 
 # Work asked to split into parallel parts, with the work named: the split itself (`work_is_split`), asked for, and a

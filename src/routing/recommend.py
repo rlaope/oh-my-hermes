@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 import re
 
+from ..plugin_bundle.omh.text_fold import message_cache, routing_text_scope
 from ..plugin_bundle.omh.data_share_cues import DATA_SHARE_REVIEW_KOREAN_PHRASES, data_share_request_admitted
 from ..coding.pi_family_interop import PI_DISTRIBUTION_HOST, RUNTIME_SHORT_NAME, RUNTIME_USER_PHRASE, SCORING_ONLY_TRIGGERS
 from ..plugin_bundle.omh.korean_request import SOFTENERS, korean_request, without_particle
@@ -2801,6 +2802,7 @@ class Recommendation:
         }
 
 
+@routing_text_scope()
 def recommend_skills(
     query: str | RoutingQuery, *, limit: int = 5, apply_guardrails: bool = True
 ) -> list[dict[str, object]]:
@@ -2910,7 +2912,7 @@ def recommendation_for_definition(
     ).to_dict()
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192, text_size=lambda key, apply_guardrails: max(len(key.raw), len(key.original)))
 def _recommend_skills_cached(key: _RawMessageKey, apply_guardrails: bool) -> tuple[Recommendation, ...]:
     q = key.query or RoutingQuery.from_message(key.raw)
     prepared_definitions = _prepared_routable_definitions()

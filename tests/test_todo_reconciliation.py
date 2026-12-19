@@ -20,7 +20,9 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
+from omh.plugin_bundle.omh import runtime_reader, todo_reconciliation
 from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call
 from omh.plugin_bundle.omh.hooks.nudge_budget import reset_nudge_budget
 from omh.plugin_bundle.omh.todo_reconciliation import (
@@ -33,6 +35,7 @@ from omh.plugin_bundle.omh.todo_reconciliation import (
     TODO_UNCHANGED_RULE,
     continuation_claim_without_resume,
     open_todo_reminder,
+    plan_continuation_reading,
 )
 from omh.plugin_bundle.omh.todo_store import build_todo_record, todo_path, write_todo
 from omh.plugin_bundle.omh.tool_bursts import record_tool_call, record_tool_call_close
@@ -113,6 +116,50 @@ class TodoReconciliationReminderTest(unittest.TestCase):
             self.assertIsNotNone(payload)
             self.assertIn("[OMH plan todo] 1/3 done", str(payload.get("context", "")))
             self.assertIn("reconcile the checklist", str(payload.get("context", "")))
+
+    def test_one_todo_read_per_turn_even_if_the_plan_changes_mid_hook(self):
+        # Replacing the plan between reads used to let the dispatch scan see
+        # one plan and the answer-first and continuation guards see another.
+        homes = {"omh_home": self.home, "hermes_home": str(Path(self._tmp.name) / "hermes")}
+        original = runtime_reader._todo_summary
+
+        def replace_after_read(*args, **kwargs):
+            todo = original(*args, **kwargs)
+            self._write_plan(["done", "active"], session_ref="first")
+            return todo
+
+        def context(session, **overrides):
+            payload = pre_llm_call(**{**homes, **overrides}, session_id=session, user_message="Status?")
+            return (payload or {}).get("context", "")
+
+        with patch.object(runtime_reader, "_todo_summary", side_effect=replace_after_read) as reader:
+            self.assertNotIn("[OMH plan todo]", context("first"))
+            self.assertEqual(reader.call_count, 1)
+
+        with patch.object(runtime_reader, "_todo_summary", wraps=original) as reader:
+            self.assertIn("[OMH plan todo] 1/2 done", context("first"))
+            self.assertNotIn("[OMH plan todo]", context("second"))
+            self.assertNotIn("[OMH plan todo]", context("first", omh_home=str(Path(self._tmp.name) / "other")))
+            self.assertEqual(reader.call_count, 3)
+
+    def test_plan_and_dispatch_faults_are_local_to_the_current_read(self):
+        self._write_plan(["active", "pending"], session_ref="first")
+        homes = {"omh_home": self.home, "session_id": "first"}
+        with patch.object(runtime_reader, "_todo_summary", side_effect=OSError("busy")) as reader:
+            payload = pre_llm_call(**homes)
+            self.assertNotIn("[OMH plan todo]", str((payload or {}).get("context", "")))
+            self.assertEqual(reader.call_count, 1)
+        with patch.object(todo_reconciliation, "unacknowledged_outcomes", side_effect=OSError("busy")):
+            self.assertIn("[OMH plan todo] 0/2 done", pre_llm_call(**homes)["context"])
+
+    def test_turn_end_reads_a_fresh_plan_once(self):
+        self._write_plan(["active", "pending"], session_ref="first")
+        homes = {"omh_home": self.home, "session_ref": "first"}
+        with patch.object(runtime_reader, "_todo_summary", wraps=runtime_reader._todo_summary) as reader:
+            self.assertIn("0/2 done", plan_continuation_reading(**homes)[0])
+            self._write_plan(["done", "done"], session_ref="first")
+            self.assertEqual("", plan_continuation_reading(**homes)[0])
+            self.assertEqual(reader.call_count, 2)
 
     def test_a_checklist_left_behind_for_hours_says_so_on_the_turn(self):
         # The observed failure: one item active, three behind it, untouched

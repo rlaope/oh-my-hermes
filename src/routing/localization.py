@@ -6,6 +6,7 @@ from functools import lru_cache
 # The fold and tokenizers live in the bundle, so the plugin's route hint runs
 # the same ones on a host without the `omh` package; re-exported here for the
 # router's callers.
+from ..plugin_bundle.omh.text_fold import message_cache
 from ..plugin_bundle.omh.text_fold import fold_for_match as _fold_for_match
 from ..plugin_bundle.omh.text_fold import normalized_phrase as normalized_phrase
 from ..plugin_bundle.omh.text_fold import routing_terms as routing_terms
@@ -645,7 +646,7 @@ def prepare_routing_text(value: str) -> RoutingText:
     return _prepare_routing_text_cached(value)
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _prepare_routing_text_cached(value: str) -> RoutingText:
     original = value.strip()
     folded = _fold_for_match(original)

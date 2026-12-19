@@ -40,9 +40,9 @@ downstream as `not_compound` -- a visible gap rather than a wrong composition.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
 import re
 
+from ..plugin_bundle.omh.text_fold import message_cache
 from .domain_signals import DomainRouteSignal, specialist_domain_route_signals
 from .localization import normalized_phrase, routing_tokens
 
@@ -128,7 +128,7 @@ def distinct_complete_domain_signals(message: str) -> tuple[DomainRouteSignal, .
     return tuple(signals)
 
 
-@lru_cache(maxsize=2048)
+@message_cache(maxsize=2048)
 def _compound_request_segments_cached(text: str) -> CompoundRequestSegments:
     if not text:
         return CompoundRequestSegments((), ())

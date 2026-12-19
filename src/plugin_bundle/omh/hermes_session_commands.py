@@ -127,6 +127,7 @@ from functools import lru_cache
 import re
 import unicodedata
 
+from .text_fold import message_cache
 from .jev_consent import BACKFILL_SEPARATOR, HOST_BLOCK_END, HOST_BLOCK_OPENERS, SENDER_PREFIX
 from .memory_query_sanitizer import GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENING
 from .reference_regions import executable_routing_text
@@ -924,7 +925,7 @@ def _carries_goal(folded: str) -> bool:
     return ((repeated or outcome) and (product or north_star)) or (north_star and product)
 
 
-@lru_cache(maxsize=1024)
+@message_cache(maxsize=1024)
 def _loop_timer_reading(text: str) -> tuple[str, bool, str]:
     """The verdict on `text`, whether a typed `/loop` overrode a goal-loop verdict to reach it, and the loop's prompt."""
     text = text.strip()

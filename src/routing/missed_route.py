@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from ..plugin_bundle.omh.text_fold import message_cache
 from .localization import normalized_phrase
 
 
@@ -209,12 +210,12 @@ def is_missed_omh_workflow_feedback(message: str) -> bool:
     return is_missed_route_feedback(normalized)
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def _contains_phrase(text: str, phrases: tuple[str, ...]) -> bool:
     return any(phrase in text for phrase in _normalized_phrases(phrases))
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def _contains_compact_phrase(text: str, phrases: tuple[str, ...]) -> bool:
     compact = text.replace(" ", "")
     return any(phrase in compact for phrase in _normalized_compact_phrases(phrases))

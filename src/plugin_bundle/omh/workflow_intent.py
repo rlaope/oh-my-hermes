@@ -30,7 +30,7 @@ from .command_verb import (
 from . import skill_shortlist as _skill_shortlist
 from .display_names import canonical_display_mentions
 from .reference_regions import executable_routing_text, reference_regions
-from .text_fold import contains_cue_phrase, normalized_phrase, routing_terms, routing_tokens
+from .text_fold import message_cache, contains_cue_phrase, normalized_phrase, routing_terms, routing_tokens
 
 
 WORKFLOW_VOCABULARY = (
@@ -410,7 +410,7 @@ class OmhQualityIntent:
         )
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def classify_workflow_intent(message: str) -> WorkflowIntent:
     """Classify whether workflow vocabulary is a reference or execution intent."""
     matching_message = executable_routing_text(message)
@@ -637,7 +637,7 @@ _CUSTOMER_FEEDBACK_CUES = (
 )
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def classify_omh_quality_intent(message: str) -> OmhQualityIntent:
     """Classify deterministic OMH self-improvement loop intent.
 
@@ -708,6 +708,9 @@ def _contains_non_ascii(value: str) -> bool:
 
 
 def _contains_bounded_english_cue(normalized: str, normalized_cue: str) -> bool:
+    first = normalized_cue.partition(" ")[0]
+    if first.isascii() and first.isalnum() and first == first.lower() and first not in normalized:
+        return False
     pattern = _bounded_english_cue_pattern(normalized_cue)
     return pattern is not None and pattern.search(normalized) is not None
 
@@ -1167,7 +1170,7 @@ def _diagnostic_block_payload_line(stripped: str, diagnostic_line_markers: tuple
     return stripped.startswith(diagnostic_prefixes)
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def scrub_diagnostic_status_text(message: str) -> str:
     """Remove pasted/generated OMH status fragments while preserving user text."""
     normalized = normalized_phrase(message)

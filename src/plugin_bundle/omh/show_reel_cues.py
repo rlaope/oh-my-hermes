@@ -53,6 +53,7 @@ import unicodedata
 
 from .reference_regions import reference_regions
 from .request_lead import after_courtesy
+from .text_fold import message_cache
 
 # main's reel nouns. One names an authored film whatever follows it, reads
 # only its first sentence, and these are the only nouns `cut` and `edit` may
@@ -213,6 +214,8 @@ def _fold(text: str) -> str:
     # The router's normalized_phrase uses NFKD without combining marks.
     # Apply that same fold here, then recompose Hangul, so the raw plugin
     # input and its router-normalized form read the same.
+    if text.isascii():
+        return text.casefold()
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     return unicodedata.normalize("NFKC", "".join(c for c in decomposed if not unicodedata.combining(c)))
 
@@ -830,27 +833,28 @@ _LOOP_STEMS = re.compile(_fold(
 _LIBRARY_NAMES = re.compile(r"\b(three|p5|d3|anime|pixi|babylon|paper|matter)\.js\b")
 
 
+@message_cache(maxsize=0)
 def _admission(message: str, shielded: bool) -> str:
     regions = reference_regions(message)
-    folded = _LIBRARY_NAMES.sub(r"\1js", _fold(regions.executable_text).strip())
-    if _LOOP_STEMS.search(_fold(message)):
+    executable = _fold(regions.executable_text)
+    folded = _LIBRARY_NAMES.sub(r"\1js", executable.strip())
+    if _LOOP_STEMS.search(executable if regions.executable_text == message else _fold(message)):
         return ""
     shielded = shielded or bool(regions.references or regions.masked_spans or regions.quoted_lines)
-    # Folding drops a modifier symbol ("˜" decomposes to a space and a
-    # combining mark) and every other character that is only marks once
-    # decomposed, so these are read before it: an emoji, another symbol or a
-    # character the fold drops anywhere in the message leaves a closed form
-    # unproven.
-    symbol = any(
-        unicodedata.category(char) in ("So", "Sk") or _dropped_by_fold(char) for char in regions.executable_text
-    )
     text = after_courtesy(folded)
     sentence, *ending = re.split(r"([.!?;。！？])(?:\s|$)", text, maxsplit=1)
     # A first sentence asked, not told ("make a show reel? no, just send the
     # old one", "make a launch film, right?") is a question about one, unless
     # a courtesy opener put it as a request ("can you make a show reel?").
     asked = bool(ending) and ending[0] in "?？" and text == folded
-    whole_message = not shielded and not symbol and (not ending or not ending[1].strip())
+    # Folding drops a modifier symbol ("˜" decomposes to a space and a
+    # combining mark) and every other character that is only marks once
+    # decomposed, so these are read before it: an emoji, another symbol or a
+    # character the fold drops anywhere in the message leaves a closed form
+    # unproven.
+    whole_message = not shielded and (not ending or not ending[1].strip()) and not any(
+        unicodedata.category(char) in ("So", "Sk") or _dropped_by_fold(char) for char in regions.executable_text
+    )
     lead = "" if asked else _english_production_lead(sentence, whole_message=whole_message)
     if not lead and not asked and whole_message and _CLOSED_SENTENCE.fullmatch(sentence) and _native_authored(sentence):
         lead = "closed"

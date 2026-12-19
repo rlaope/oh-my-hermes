@@ -7,6 +7,7 @@ import re
 import unicodedata
 from typing import Any, Mapping
 
+from ..plugin_bundle.omh.text_fold import message_cache, routing_text_scope
 from ..workflows.loop_command import explicit_loop_invocation_signal
 from ..ingress import CHAT_SOURCES, MESSAGING_CHAT_SOURCES, extract_message_text
 from ..system.tracker_content import normalize_tracker_content
@@ -1835,6 +1836,7 @@ def _render_routing_prompt_from_turn(route: dict[str, object], request: str, tur
     route["routing_prompt"] = prompt[: len(prompt) - len(request)] + turn
 
 
+@routing_text_scope()
 def _enriched_route(
     message: str,
     source: str,
@@ -2255,7 +2257,10 @@ def _with_canonical_display_names(routing_message: str) -> str:
     return canonical
 
 
-@lru_cache(maxsize=8192)
+@message_cache(
+    maxsize=8192,
+    text_size=lambda message, source, limit, min_confidence, original="": max(len(message), len(original)),
+)
 def _route_chat_message_cached(
     message: str,
     source: str,
@@ -2973,7 +2978,7 @@ def _route_chat_message_cached(
     return decision.to_dict()
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _public_chat_route_payload_cached(
     message: str,
     source: str,
@@ -7225,7 +7230,7 @@ def _bounded_direct_blocker_scope(routing_message: str, query: RoutingQuery) -> 
     return scoped
 
 
-@lru_cache(maxsize=1)
+@message_cache(maxsize=1)
 def _invoked_status_word(routing_message: str, skill: str) -> bool:
     """Whether a sigil invokes ``skill`` and the words after it ask how its run stands (`invoked_instruction`)."""
     text = routing_message.strip()
@@ -7632,22 +7637,24 @@ def _verb_invoked_public_display_name(message: str, names: set[str]) -> str | No
         for display_name, canonical_name in _canonical_skill_by_display_name().items()
         if canonical_name in names and display_name != canonical_name
     }
-    words = [_invocation_token(word) for word in message.strip().split()]
-    for index, word in enumerate(words[:-1]):
-        if word in _VERB_INVOCATION_LEADING_FILLERS:
-            continue
-        if word not in _VERB_INVOCATION_CUES:
-            return None
-        display_name = words[index + 1]
-        canonical_name = public_names.get(display_name)
-        if (
-            canonical_name is not None
-            and _verb_invocation_name_is_distinctive(display_name)
-            and not _explicit_skill_candidate_is_negated(message, display_name, canonical_name)
-        ):
-            return canonical_name
-        return None
+    display_name = _verb_invocation_candidate(message)
+    canonical_name = public_names.get(display_name)
+    if (
+        canonical_name is not None
+        and _verb_invocation_name_is_distinctive(display_name)
+        and not _explicit_skill_candidate_is_negated(message, display_name, canonical_name)
+    ):
+        return canonical_name
     return None
+
+
+def _verb_invocation_candidate(message: str) -> str:
+    """Only the first non-filler and its next word can invoke a skill."""
+    words = (_invocation_token(match.group()) for match in re.finditer(r"\S+", message))
+    for word in words:
+        if word not in _VERB_INVOCATION_LEADING_FILLERS:
+            return next(words, "") if word in _VERB_INVOCATION_CUES else ""
+    return ""
 
 
 def _verb_invoked_skill_name(message: str, names: set[str]) -> str | None:
@@ -7665,22 +7672,15 @@ def _verb_invoked_skill_name(message: str, names: set[str]) -> str | None:
       (`_verb_invocation_name_is_distinctive`), so "use plan b for the
       rollout" never promotes `plan`.
     """
-    words = [_invocation_token(word) for word in message.strip().split()]
-    for index, word in enumerate(words[:-1]):
-        if word in _VERB_INVOCATION_LEADING_FILLERS:
-            continue
-        if word not in _VERB_INVOCATION_CUES:
-            return None
-        candidate = words[index + 1]
-        if (
-            candidate in names
-            and _verb_invocation_name_is_distinctive(candidate)
-            and candidate not in SKILL_INVOCATION_MARKERS
-            and candidate not in OMH_INVOCATION_MARKERS
-            and not _explicit_skill_candidate_is_negated(message, candidate)
-        ):
-            return candidate
-        return None
+    candidate = _verb_invocation_candidate(message)
+    if (
+        candidate in names
+        and _verb_invocation_name_is_distinctive(candidate)
+        and candidate not in SKILL_INVOCATION_MARKERS
+        and candidate not in OMH_INVOCATION_MARKERS
+        and not _explicit_skill_candidate_is_negated(message, candidate)
+    ):
+        return candidate
     return None
 
 
@@ -7879,7 +7879,7 @@ def _is_eligible_specific_capability_recommendation(recommendation: dict[str, ob
     return bool(next_action and next_action != "clarify_or_route")
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _is_broad_capability_catalog_question(message: str) -> bool:
     text = message.strip().lower()
     if any(phrase in text for phrase in _BROAD_CAPABILITY_CATALOG_PHRASES):
@@ -7923,7 +7923,7 @@ def _specific_capability_phrase_map() -> tuple[_SpecificCapabilityPhrase, ...]:
     return tuple(entries)
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _specific_capability_named_hits(message: str) -> tuple[str, ...]:
     text = message.strip().lower()
     matches: list[tuple[int, int, int, str]] = []
@@ -7942,7 +7942,7 @@ def _specific_capability_named_hits(message: str) -> tuple[str, ...]:
     return tuple(selected)
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _specific_capability_alias_hit(message: str) -> tuple[str, str]:
     text = message.strip().lower()
     if not _is_specific_capability_question_shape(text):
@@ -7984,7 +7984,7 @@ def _specific_capability_alias_phrase_map() -> tuple[_SpecificCapabilityPhrase, 
     return tuple(entries)
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _specific_capability_exact_id_hit(message: str) -> str | None:
     text = message.strip().lower()
     hits: list[str] = []
@@ -8790,8 +8790,13 @@ def _contains_direct_answer_blocker(text: str) -> bool:
     return _contains_marker(text, _DIRECT_ANSWER_BLOCKERS)
 
 
+@message_cache(maxsize=0)
+def _marker_words(text: str) -> str:
+    return f" {' '.join(''.join(character if character.isalnum() else ' ' for character in text).split())} "
+
+
 def _contains_marker(text: str, markers: tuple[str, ...]) -> bool:
-    word_text = f" {' '.join(''.join(character if character.isalnum() else ' ' for character in text).split())} "
+    word_text = _marker_words(text)
     for marker in markers:
         if marker.isascii() and marker.replace("-", "").replace(" ", "").isalnum():
             if f" {marker} " in word_text:
