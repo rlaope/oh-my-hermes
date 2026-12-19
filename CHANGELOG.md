@@ -8,6 +8,10 @@ All notable changes will be documented here.
   Unreadable records count against coverage without hiding the surrounding decisions or
   changing the source files.
 
+- **Keep the site preview composer model and effort readable at minimum chat width (#3840 by @forgoneops).**
+  Tightens narrow-toolbar spacing in the preview composer and updates the preview E2E spec to check the
+  composer's model and effort labels without clipping at the 360px minimum chat width.
+
 - **Hermes can validate the middleware OMH already registers (#3807 by @AnthonyFrancis).**
   The manifest now lists all three middleware kinds, so Hermes 1.0.7 no longer
   rejects the bundle for missing declarations during an upgrade. No new middleware
