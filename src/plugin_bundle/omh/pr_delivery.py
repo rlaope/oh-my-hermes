@@ -82,14 +82,14 @@ NEVER_ALLOWED_ACTIONS: Final[tuple[str, ...]] = (
 DEFAULT_BRANCH_PREFIX: Final = "bot/"
 # One path segment and a slash: `bot/`, `omh-bot/`. A prefix is the bot's
 # branch namespace, so it must never be able to name a whole branch.
-_BRANCH_PREFIX: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}/$")
+_BRANCH_PREFIX: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}/\Z")
 _RESERVED_PREFIXES: Final = frozenset({"refs/", "heads/", "tags/", "remotes/", "head/"})
 # An upstream a fork PR may target, as the person names it with `on --upstream`: `[github.com/]<owner>/<name>`.
 UPSTREAM_HOST: Final = "github.com"
-_UPSTREAM: Final = re.compile(r"^(?:([A-Za-z0-9.-]+)/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9_.-]{1,100})$")
+_UPSTREAM: Final = re.compile(r"^(?:([A-Za-z0-9.-]+)/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9_.-]{1,100})\Z")
 
 # A PR URL exactly as `gh pr create` prints it on success.
-PR_URL: Final = re.compile(r"^https://([A-Za-z0-9.-]+)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]{0,9})$")
+PR_URL: Final = re.compile(r"^https://([A-Za-z0-9.-]+)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]{0,9})\Z")
 MAX_GRANT_BYTES: Final = 16_384
 # POSIX owner and mode bits. On Windows they say nothing, so the file is read
 # as recorded there (`docs/PR-DELIVERY-GRANT.md`, Windows).
@@ -112,8 +112,9 @@ REDACTED: Final = "[redacted]"
 
 
 def valid_branch_prefix(value: object) -> bool:
-    text = str(value or "")
-    return bool(_BRANCH_PREFIX.match(text)) and text.lower() not in _RESERVED_PREFIXES
+    if not isinstance(value, str):
+        return False
+    return bool(_BRANCH_PREFIX.match(value)) and value.lower() not in _RESERVED_PREFIXES
 
 
 def normalize_upstream(value: object) -> str:
@@ -197,9 +198,11 @@ def evaluate_grant(document: Mapping[str, object] | None, hermes_home: str | Pat
         return False, "grant_schema_unknown"
     if document.get("hermes_home") != profile_key(hermes_home):
         return False, "grant_names_another_profile"
-    if list(document.get("allowed_actions") or ()) != list(ALLOWED_ACTIONS):
+    allowed = document.get("allowed_actions")
+    if not isinstance(allowed, (list, tuple)) or list(allowed) != list(ALLOWED_ACTIONS):
         return False, "grant_scope_changed"
-    if list(document.get("never_allowed_actions") or ()) != list(NEVER_ALLOWED_ACTIONS):
+    never_allowed = document.get("never_allowed_actions")
+    if not isinstance(never_allowed, (list, tuple)) or list(never_allowed) != list(NEVER_ALLOWED_ACTIONS):
         return False, "grant_scope_changed"
     if not valid_branch_prefix(document.get("branch_prefix")):
         return False, "grant_branch_prefix_invalid"
