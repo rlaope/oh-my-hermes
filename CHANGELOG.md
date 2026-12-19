@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh mobile pair` reads this computer's Tailscale MagicDNS name and IPs (#3866 by @bellman-sionic).**
+  Uses read-only `tailscale status --json` (with macOS app-bundle fallback) to suggest the node's
+  `Self.DNSName`, distinguish real `Self.TailscaleIPs` from carrier-grade NAT in `100.64.0.0/10`, and
+  report `tailscale_running`.
+
+- **Shared Tailscale scope helper with IPv6 and `.ts.net` MagicDNS support (#3865 by @bellman-sionic).**
+  Unifies Tailscale detection in standalone `src/plugin_bundle/omh/net_scope.py` across local-model
+  routing and mobile pairing, recognizing `fd7a:115c:a1e0::/48` and `.ts.net` endpoints.
+
 - **omher: suggest online Tailscale peers as SSH host candidates (#3867 by @bellman-sionic, rule 107).**
   The SSH host field now lists online macOS and Linux Tailscale peers by MagicDNS name after `~/.ssh/config`
   aliases, skipping duplicates already reached by an alias and falling back quietly when Tailscale is absent.
