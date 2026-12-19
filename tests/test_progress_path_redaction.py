@@ -43,6 +43,35 @@ class ProgressPathRedactionTest(unittest.TestCase):
         self.assertNotIn("someone", redacted)
         self.assertIn(r"src\main.py", redacted)
 
+    def test_multiple_windows_paths_in_one_sentence_are_both_redacted(self) -> None:
+        line = (
+            r"Edited C:\Users\demo.user@example.com\work\repo\a.py "
+            r"and C:\Users\demo.user@example.com\work\repo\b.py"
+        )
+        redacted = redact_absolute_paths(line)
+        self.assertNotIn("demo.user@example.com", redacted)
+        self.assertNotIn(r"C:\Users", redacted)
+        self.assertEqual(redacted, r"Edited ...\work\repo\a.py and ...\work\repo\b.py")
+
+    def test_windows_path_does_not_bridge_prose_into_relative_backslash_path(self) -> None:
+        line = r"Edited C:\Users\alice\work\repo\a.py and src\b.py"
+        redacted = redact_absolute_paths(line)
+        self.assertNotIn("demo", redacted)
+        self.assertEqual(redacted, r"Edited ...\work\repo\a.py and src\b.py")
+
+    def test_windows_path_with_spaced_intermediate_directory_is_redacted(self) -> None:
+        line = r"Ran C:\Users\demo@example.com\Program Files\repo\app.py"
+        redacted = redact_absolute_paths(line)
+        self.assertNotIn("demo@example.com", redacted)
+        self.assertNotIn(r"C:\Users", redacted)
+        self.assertEqual(redacted, r"Ran ...\Program Files\repo\app.py")
+
+    def test_windows_path_preserves_trailing_prose(self) -> None:
+        line = r"Edited C:\Users\demo@example.com\work\repo\a.py while running tests"
+        redacted = redact_absolute_paths(line)
+        self.assertNotIn("demo@example.com", redacted)
+        self.assertEqual(redacted, r"Edited ...\work\repo\a.py while running tests")
+
     def test_relative_paths_are_left_alone(self) -> None:
         # The readable form already; rewriting it would be pure churn.
         for line in ("edited src/skills/render.py", "see tests/test_cli.py hunk 2"):
