@@ -55,4 +55,7 @@ def is_tailscale_hostname(value: object) -> bool:
     such as ``evil.ts.net.example.com`` is not.
     """
     name = str(value or "").strip().lower().rstrip(".")
-    return name.endswith(TAILSCALE_DOMAIN) and len(name) > len(TAILSCALE_DOMAIN) and not name.startswith(".")
+    if not name.endswith(TAILSCALE_DOMAIN) or len(name) <= len(TAILSCALE_DOMAIN):
+        return False
+    label = name[: -len(TAILSCALE_DOMAIN)]
+    return bool(label) and not label.startswith(".") and ".." not in name and "@" not in name and "/" not in name
