@@ -146,6 +146,9 @@ All notable changes will be documented here.
   Diagnostic requests reject bare drive letters and drive paths hidden behind current-
   directory components.
 
+- **Require non-boolean integer `attempt` and `max_retries` in `decide_failure` (#3849 by @RobinALG87).**
+  Aligns `decide_failure()` with `validate_failure_decision()` so float and string inputs raise `ValueError`.
+
 - **omher: let bots run commands on a remote machine (Hermes 1.0.5).** Each
   SSH computer in Settings › Remote machines has a "Let bots run commands
   here" switch. omher verifies the SSH destination before granting or
