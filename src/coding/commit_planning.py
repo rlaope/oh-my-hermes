@@ -86,7 +86,7 @@ def parse_status_porcelain_z(payload: str) -> list[ChangedFile]:
         status = _collapse_status(xy)
         renamed_from = None
         if "R" in xy or "C" in xy:
-            if index >= len(fields):
+            if index >= len(fields) or not fields[index]:
                 raise CommitPlanError(f"rename entry missing original path: {field!r}")
             renamed_from = fields[index]
             index += 1
@@ -288,7 +288,7 @@ def _suggested_title(category: str, key: str, files: list[str], entries: dict[st
     else:
         source_kind = ""
     kind = {
-        "deps": "chore(deps)",
+        "deps": "chore",
         "source": source_kind,
         "tests": "test",
         "docs": "docs",

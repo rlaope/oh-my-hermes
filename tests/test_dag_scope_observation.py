@@ -556,3 +556,27 @@ class WorkspaceTests(unittest.TestCase):
                 result = evidence_tool.run_verification_command(
                     argv, workdir=home.omh.parent, timeout=3, max_output_bytes=cap)
                 self.assertEqual((result["outcome"], result["output"]), (outcome, output))
+
+    def test_covered_confines_glob_scope_to_workspace_and_handles_windows_paths(self):
+        from omh.plugin_bundle.omh import dag_workspace
+        with homes() as home:
+            root = home.omh.parent / "workspace"
+            base = dag_workspace._lexical(str(root))
+            outside = dag_workspace._lexical(str(home.omh.parent / "outside.py"))
+            inside = dag_workspace._lexical(str(root / "src" / "app.py"))
+            other = dag_workspace._lexical(str(root / "other" / "app.py"))
+
+            # Glob patterns must never match a target outside the workspace root via "../".
+            self.assertFalse(dag_workspace._covered(outside, ["*.py"], base, resolve=False))
+            self.assertTrue(dag_workspace._covered(inside, ["*.py"], base, resolve=False))
+
+            # Cross-drive targets are outside base and must not call os.path.relpath (which raises ValueError on Windows).
+            base_c = dag_workspace._lexical("C:\\workspace")
+            target_d = dag_workspace._lexical("D:\\outside.py")
+            with patch.object(os.path, "relpath", side_effect=ValueError("different drives")):
+                self.assertFalse(dag_workspace._covered(target_d, ["*.py"], base_c, resolve=False))
+            self.assertFalse(dag_workspace._covered(target_d, ["*.py"], base_c, resolve=False))
+
+            # Windows-style leading .\ and backslash separators in glob entries must match workspace-relative paths.
+            self.assertTrue(dag_workspace._covered(inside, [r".\src\*.py"], base, resolve=False))
+            self.assertFalse(dag_workspace._covered(other, [r".\src\*.py"], base, resolve=False))

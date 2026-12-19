@@ -387,11 +387,18 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
         if found is None:
             return _refused(action, "run_not_found", "No dag run by that id in this conversation; define it first.")
         record, path = found
-        watched.append((path, str(record.get("run") or ""), str(record.get("session_id") or ""), _stamp(path)))
+        session_id = _validated_run_session(record)
+        if session_id not in segments or path != dag_run.record_path(omh_home, session_id, record["run"]):
+            return _refused(action, "dag_store_unreadable", "The dag run record does not match its location.")
+        watched.append((path, record["run"], session_id, _stamp(path)))
         # Read before anything changes: a detector that cannot answer refuses the call with the record untouched.
         budget = oneshot_budget(hermes_home, segments) if action in ("ready", "settle", "repair", "extend") else None
         with dag_run.locked(path):
-            record = dag_run.read_run(path) or record
+            # Retention can prune the run and another define can reuse its id after _find.
+            current = _definition_record(path, session_id)
+            if current is None or current["defined_at"] != record["defined_at"]:
+                return _refused(action, "run_not_found", "The selected dag run was removed or replaced.")
+            record = current
             children = _children(omh_home, segments, hermes_home)
             derived = derive_for_dispatch(record, children, now, omh_home)
             if (record.get("continuations") and action in ("status", "export", "ready", "repair")
@@ -697,6 +704,48 @@ def _wave_budget(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, A
     return max(0, budget["remaining"] - len(_awaiting_dispatch(record, derived, now, limits=limits)))
 
 
+def _validated_run_session(record: Mapping[str, object]) -> str:
+    """Check both identity fields that read_run leaves optional."""
+    session_id = record.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        raise dag_run.DagRefusal("dag_store_unreadable", "Restore a run record with a valid session_id.")
+    try:
+        defined_at = dag_run._number(record.get("defined_at"))
+    except OverflowError:
+        defined_at = None
+    if defined_at is None:
+        raise dag_run.DagRefusal("dag_store_unreadable", "Restore a run record with a finite defined_at timestamp.")
+    return session_id
+
+
+def _definition_record(path: Path, session_id: str) -> dict[str, Any] | None:
+    """Only a missing directory entry frees a run id. read_run also skips unreadable records."""
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    except OSError:
+        pass
+    else:
+        if stat.S_ISREG(mode):
+            try:
+                record = dag_run.read_run(path)
+            except (TypeError, KeyError):
+                # Malformed node ids or dependencies can fail the reader's shape checks.
+                record = None
+            if record is not None and record["run"] == path.stem and _validated_run_session(record) == session_id:
+                return record
+    raise dag_run.DagRefusal(
+        "dag_store_unreadable",
+        "OMH could not read or recognize the existing run record. Preserve it and restore a valid copy, "
+        "or check prior work before deliberately choosing a fresh run id.")
+
+
+def _require_unused_destination(path: Path, session_id: str) -> None:
+    if _definition_record(path, session_id) is not None:
+        raise dag_run.DagRefusal("run_exists", f"Run {path.stem} was just defined by another call.")
+
+
 def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durable: str, segments: list[str],
             now: float, shown: set[str] | None, task: str, *, limits: dag_run.Limits = dag_run.DEFAULT_LIMITS,
             ignored: tuple[str, ...] = (), chosen: tuple[str, ...] = (), live: Collection[str]) -> str:
@@ -730,9 +779,16 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
             "carry_forward_requires_verify",
             "carry_forward needs a node with role verify in the graph: carried nodes are not run again, so a verify "
             "node must check them in this run. Add one, or define the run without carry_forward.")
+    # _find skips unreadable files but also finds runs by embedded id under a different filename.
+    destinations = {dag_run.record_path(omh_home, segment, run): segment for segment in segments}
+    for path, segment in destinations.items():
+        _definition_record(path, segment)
     found = _find(omh_home, segments, run)
     if found is not None:
         existing, path = found
+        if path not in destinations or existing.get("session_id") != destinations[path]:
+            raise dag_run.DagRefusal(
+                "dag_store_unreadable", "The run does not match its stored location. Preserve it and restore a valid copy.")
         if existing.get("cancelled_at") is not None:
             # Reusing it would hand back a run every later call refuses as cancelled, and keep its old owners.
             raise dag_run.DagRefusal(
@@ -756,14 +812,13 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
                        spend_blocked_reason=_spend_blocked_reason(hermes_home, existing, children) if stopped else "",
                        spent=(hermes_home, children))
     dag_run.require_named_roles(args["nodes"])  # a new definition names the role of a node that reads like a check
-    if not dag_run.make_room(omh_home, durable, _children(omh_home, segments, hermes_home), now):
-        raise dag_run.DagRefusal(
-            "too_many_runs", "This conversation already keeps the most dag runs it can; cancel one that is not needed.")
     path = dag_run.record_path(omh_home, durable, run)
     with dag_run.locked(path):
-        if dag_run.read_run(path) is not None:
-            raise dag_run.DagRefusal("run_exists", f"Run {run} was just defined by another call.")
-        (path.parent / run).mkdir(parents=True, exist_ok=True, mode=0o700)
+        _require_unused_destination(path, durable)
+        if not dag_run.make_room(omh_home, durable, _children(omh_home, segments, hermes_home), now):
+            raise dag_run.DagRefusal(
+                "too_many_runs", "This conversation already keeps the most dag runs it can; cancel one that is not needed.")
+        _require_unused_destination(path, durable)
         backend = terminal_backend()
         if backend:
             record["backend"] = backend  # where the children's handoff files land; `settle` reads them there
@@ -796,6 +851,8 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
                 [prior for prior, _path in dag_run.every_run(omh_home) if prior.get("run") != run or
                  prior.get("session_id") != durable],
                 handoff_of=lambda prior, node: _prior_handoff(omh_home, prior, node), now=now, remote=bool(backend))
+        _require_unused_destination(path, durable)
+        (path.parent / run).mkdir(parents=True, exist_ok=True, mode=0o700)
         dag_run.write_run(path, record)
         derived = dag_run.derive(record, [], now)
         return _ready("define", record, path, derived, [], omh_home, hermes_home, now, shown, task=task, live=live, budget=budget,
@@ -840,7 +897,12 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
     for segment in segments:
         ledger = read_ledger(omh_home, segment)
         if ledger:
-            children.extend(ledger["children"])
+            # A synchronous exit lives on the child, its observation time on the matching call.
+            returned = {call["call_id"]: call["observed_at"] for call in ledger["calls"] if call["mode"] == "sync"}
+            for child in ledger["children"]:
+                if "exit" in child and child.get("call_id") in returned:
+                    child = {**child, "exit_observed_at": returned[child["call_id"]]}
+                children.append(child)
             stops.extend(ledger["unjoined_stops"])
     if stops:
         children = [with_unjoined_stop(child, stops) for child in children]
@@ -2063,7 +2125,7 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
     if state == "needs_repair":
         payload["open"] = dag_run.open_failures(record, derived)
         if not say:
-            target = next(node for node in payload["open"] if dag_run.cycles_left(record, node))
+            target = dag_run.repair_targets(record, derived)[0]
             hold = spend_blocked_reason
             if oneshot_remaining == 0:
                 hold = "oneshot_budget_exhausted"

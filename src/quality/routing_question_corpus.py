@@ -617,6 +617,12 @@ def _failed(record: AnswerRecord, reason: str) -> AnswerRecord:
     )
 
 
+def _answer_json_error_detail(exc: ValueError | RecursionError) -> str:
+    if isinstance(exc, json.JSONDecodeError):
+        return report_safe_text(exc.msg)
+    return "decoder limit exceeded"
+
+
 def read_answer_rows_from_jsonl(path: Path) -> list[AnswerRecord]:
     """Read a JSONL answer file, naming every line that could not be read."""
     records: list[AnswerRecord] = []
@@ -629,7 +635,7 @@ def read_answer_rows_from_jsonl(path: Path) -> list[AnswerRecord]:
         ref = f"{name}:{number}"
         try:
             row = json.loads(stripped)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             records.append(
                 AnswerRecord(
                     ref=ref,
@@ -637,7 +643,7 @@ def read_answer_rows_from_jsonl(path: Path) -> list[AnswerRecord]:
                     case_id="",
                     question_digest="",
                     answers={},
-                    error=f"line is not JSON: {report_safe_text(exc.msg)}",
+                    error=f"line is not JSON: {_answer_json_error_detail(exc)}",
                 )
             )
             continue
@@ -695,7 +701,7 @@ def read_route_answer_documents(path: Path) -> list[tuple[AnswerRecord, Mapping[
         budget -= len(text.encode("utf-8"))
         try:
             document = json.loads(text)
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             records.append(
                 (
                     AnswerRecord(
@@ -704,7 +710,7 @@ def read_route_answer_documents(path: Path) -> list[tuple[AnswerRecord, Mapping[
                         case_id="",
                         question_digest="",
                         answers={},
-                        error=f"record is not readable JSON: {report_safe_text(exc.msg)}",
+                        error=f"record is not readable JSON: {_answer_json_error_detail(exc)}",
                     ),
                     {},
                 )

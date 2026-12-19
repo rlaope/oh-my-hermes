@@ -26,7 +26,20 @@ html .window.panel-open:has(.pn-wide[data-tab="runs"]) {
 html .window.panel-open:has(.ss-view):has(.pn-wide[data-tab="runs"]) {
   --panel-w: 400px;
 }
-/* A chat dragged under 470px: the places chip gives way to the model name by the app's own rule (elsewhere.css). */
+/* At the 360px chat minimum the composer has 286px for both groups. Keep the
+   model and effort readable without shrinking the voice and send buttons. */
+.main-primary .composer-bar {
+  container: previewbar / inline-size;
+}
+@container previewbar (max-width: 320px) {
+  .composer-left .mp {
+    gap: 3px;
+    padding-inline: 3px;
+  }
+  .composer-right {
+    gap: 3px;
+  }
+}
 /* In the narrowest chat (360px) the subagent card's head keeps a running card's line ("Running · 1 of 2 done
    · 2m 48s") and its run name side by side with a slightly tighter gap. */
 .sa-head {

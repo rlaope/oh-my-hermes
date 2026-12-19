@@ -224,7 +224,9 @@ from .layout import Budget, choice_cap, is_tiny, slot_cap, tall_cap
 from .markdown import clean_text
 from .modes import (
     COMPACT_MODEL_CELLS,
+    BADGE_GAP,
     HERMES_OWN_CYCLE,
+    INFO_GAP,
     INFO_SEPARATOR,
     LABEL_SEPARATOR,
     NEXT_MODE,
@@ -7031,45 +7033,8 @@ class App(ModesMixin, AgentViewMixin):
         items.append(("Esc", "cancel"))
         return tuple(items)
 
-    def _leader_below_lines(self, cols: int) -> list[Line]:
-        """One armed-only Space follower row above the info line at 80+ columns."""
-        followers = self._leader_followers()
-        budget = max(cols - INFO_INSET - 5, 1)  # `SPC: ` is 5 cells
-        full_width = sum(cell_width(f"{k} {d}") for k, d in followers) + 3 * max(len(followers) - 1, 0)
-        shown: Sequence[tuple[str, str]]
-        omitted = 0
-        if full_width <= budget:
-            shown = followers
-        else:
-            esc = followers[-1]
-            head = followers[:-1]
-            chosen: list[tuple[str, str]] = [esc]
-            omitted = len(head)
-            for k in range(len(head), -1, -1):
-                cand = [*head[:k], esc]
-                rem = len(head) - k
-                suffix = f"+{rem} in Vim help" if rem else ""
-                width = sum(cell_width(f"{key} {desc}") for key, desc in cand) + 3 * max(len(cand) - 1, 0)
-                if suffix:
-                    width += 3 + cell_width(suffix)
-                if width <= budget:
-                    chosen = cand
-                    omitted = rem
-                    break
-            shown = chosen
-        spans: list[Span] = [Span(" " * INFO_INSET), Span("SPC:", self.theme.label), Span(" ")]
-        for index, (key, desc) in enumerate(shown):
-            if index:
-                spans.append(Span(" · ", self.theme.dim))
-            spans.append(Span(key, self.theme.user))
-            spans.append(Span(f" {desc}", self.theme.hint))
-        if omitted:
-            spans.append(Span(" · ", self.theme.dim))
-            spans.append(Span(f"+{omitted} in Vim help", self.theme.hint))
-        return [truncate_line(tuple(spans), cols)]
-
     def _leader_inline_forms(self) -> tuple[str, ...]:
-        """Compact Space follower forms for narrow widths or tiny terminals, longest first."""
+        """Space follower hints for the info line at every width, longest first."""
         followers = self._leader_followers()
         head = followers[:-1]
         esc = followers[-1]
@@ -13869,22 +13834,7 @@ class App(ModesMixin, AgentViewMixin):
         if self.slot is not None:
             self.slot.approval_readable = False  # even a contained layout failure must disarm a previous frame
         slot_lines = self._drawn("the rows above the composer", lambda: self._slot_lines(cols, rows), cols)
-        below_lines = (
-            [colon_line, *self.menu_under]
-            if colon_active
-            else (
-                self._leader_below_lines(cols)
-                if (
-                    not self.menu_under
-                    and not self._menu_rows()
-                    and self._leader_armed()
-                    and cols >= 80
-                    and not is_tiny(rows, cols)
-                    and not self._composer_hidden()
-                )
-                else self.menu_under  # read after `_slot_lines` made it
-            )
-        )
+        below_lines = [colon_line, *self.menu_under] if colon_active else self.menu_under
         agent_lines = self._drawn("the agent view", lambda: self._agent_view(cols, rows), cols)
         build = partial(
             build_frame,
@@ -14195,7 +14145,8 @@ class App(ModesMixin, AgentViewMixin):
                 say = proofread.HINT_CORRECT
             else:
                 say = proofread.HINT_REMOVE if spelling.word in self.proofread_words else proofread.HINT_ADD
-        if not say and self._leader_armed() and (cols < 80 or is_tiny(self.size[1], cols)):
+        leader_hint = not say and self._leader_armed()
+        if leader_hint:
             say = self._leader_inline_forms()
         if not say and self._busy() and self._composer_open():
             say = self._busy_send_keys()
@@ -14211,6 +14162,12 @@ class App(ModesMixin, AgentViewMixin):
         pending = mode != MODE_SHELL and bool(self.mode_pending)
         mode = self.mode_pending if pending else mode
         room = cols - inset - chip_column(mode, self.theme, editing, pending)
+        if leader_hint and cols >= 80 and self.model and isinstance(say, tuple):
+            # Choose a shorter hint before the full first form crowds the model off the line.
+            names = model_forms(self.model)
+            badge_width = line_width(badge[0]) + BADGE_GAP if badge else 0
+            budget = room - badge_width - INFO_GAP - (cell_width(names[-1]) if names else 0)
+            say = tuple(form for form in say if cell_width(form) <= budget) or say
         if isinstance(say, tuple) and say:
             room -= cell_width(LABEL_SEPARATOR + say[max(len(say) - 2, 0)])
         listing = self.list_selected is not None or self.tree_selected is not None

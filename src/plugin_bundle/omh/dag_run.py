@@ -124,7 +124,7 @@ import unicodedata
 
 from . import dag_core, dag_workspace
 from .awareness_delivery import _awareness_delivery_lock, _with_windows_retry
-from .delegation_ledger import ledger_key
+from .delegation_ledger import exit_of, ledger_key
 from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS, MIXTURE_CATEGORY_ALIASES
 from .iso_datetime import strict_fromisoformat
 from .omh_identities import IDENTITY_REFERENCE_RE, resolve_identity
@@ -601,22 +601,29 @@ def make_room(omh_home: Path, session_id: str, children: Sequence[Mapping[str, A
     """Drop one session's oldest finished runs until a new run fits under `MAX_RUNS_PER_SESSION`.
 
     A finished run is done, cancelled or out of repair cycles; its record and
-    its handoff folder go together. False when the session is full of runs
-    that can still move, which a new run must not push out.
+    its handoff folder go together. Return False if too few finished runs
+    remain unchanged by the time we lock them.
     """
     runs = session_runs(omh_home, session_id)  # newest first
-    while len(runs) >= MAX_RUNS_PER_SESSION:
-        finished = [item for item in runs if run_state(item[0], derive(item[0], children, now)) in FINISHED_STATES]
-        if not finished:
-            return False
-        _record, path = finished[-1]
+    needed = len(runs) - MAX_RUNS_PER_SESSION + 1
+    # Visit each candidate at most once. An extend can reopen it while we wait for its lock.
+    for record, path in reversed(runs):
+        if needed <= 0:
+            break
+        if run_state(record, derive(record, children, now)) not in FINISHED_STATES:
+            continue
         with locked(path):
-            path.unlink(missing_ok=True)
-        folder = path.with_suffix("")
-        if folder.is_dir() and not folder.is_symlink():
-            shutil.rmtree(folder)
-        runs = [item for item in runs if item[1] != path]
-    return True
+            current = read_run(path)
+            if current is None or current["run"] != path.stem or current.get("session_id") != session_id:
+                raise DagRefusal("dag_store_unreadable", "OMH could not verify the stored run. Check it before retrying.")
+            if current != record:
+                continue
+            path.unlink()
+            folder = path.with_suffix("")
+            if folder.is_dir() and not folder.is_symlink():
+                shutil.rmtree(folder)
+            needed -= 1
+    return needed <= 0
 
 
 # ── validation ───────────────────────────────────────────────────────────
@@ -1862,13 +1869,18 @@ def continuation_status(
     state = run_state(record, derived)
     used = len(record.get("continuations") or [])
     remaining = max(0, MAX_STOPPED_CONTINUATIONS - used)
-    exhausted = unresolved_diagnostics(record, derived)["exhausted_roots"]
+    stall = unresolved_diagnostics(record, derived)
+    exhausted = stall["exhausted_roots"]
     if record.get("cancelled_at") is not None:
         return {"available": False, "reason": "run_cancelled", "remaining": 0, "exhausted_roots": exhausted}
     if record.get("paused_at") is not None:
         return {"available": False, "reason": "run_paused", "remaining": 0, "exhausted_roots": exhausted}
     if state != "stopped":
         return {"available": False, "reason": f"run_{state}", "remaining": remaining, "exhausted_roots": exhausted}
+    if stall["open_roots"]:
+        # Stopped for lack of evidence. Continuation requires exhaustion.
+        return {"available": False, "reason": "repair_evidence_missing", "remaining": remaining,
+                "exhausted_roots": exhausted}
     if remaining <= 0:
         return {"available": False, "reason": "continuation_limit_reached", "remaining": 0, "exhausted_roots": exhausted}
     if spend_blocked_reason:
@@ -1891,8 +1903,8 @@ def open_failures(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
 
 
 def run_state(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> str:
-    """``done``, ``cancelled``, ``paused`` (the person holds it), ``running``, ``needs_repair`` (failures, a cycle
-    left) or ``stopped`` (none left). A node the person stopped keeps an unpaused run ``running``: it is not over and
+    """``done``, ``cancelled``, ``paused`` (the person holds it), ``running``, ``needs_repair`` (eligible failure)
+    or ``stopped`` (no eligible repair). A node the person stopped keeps an unpaused run ``running``: it is not over and
     not failed, and it waits for them."""
     if record.get("cancelled_at") is not None:
         return "cancelled"
@@ -1903,8 +1915,7 @@ def run_state(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]
         return PAUSED
     if any(info["state"] in LIVE or info["state"] == "ready" for info in live):
         return "running"
-    failures = open_failures(record, derived)
-    if any(cycles_left(record, node_id) > 0 for node_id in failures):
+    if repair_targets(record, derived):
         return "needs_repair"
     return "running" if any(info["state"] == STOPPED for info in live) else "stopped"
 
@@ -3327,6 +3338,12 @@ def settle(
         attempt["outcome"] = "retry"
         return "retry"
     attempt["outcome"] = outcome
+    if outcome in ("failed", "blocked") and attempt.get("lane") not in ("fanout", "parent"):
+        root = _root(nodes[node_id])
+        used = len((record.get("repairs") or {}).get(root, []))
+        if (MAX_REPAIR_CYCLES <= used < repair_limit(record) and is_producer(nodes[root])
+                and _observed_return(attempt, child)):
+            attempt["return_observed"] = True
     if outcome == "parked":
         attempt.update(handle=handle, wake_at=wake_at)
     if outcome == "accepted" and unread:
@@ -3586,6 +3603,53 @@ def _repair_made_progress(record: Mapping[str, Any], root: Mapping[str, Any]) ->
     return met(failures[-2]) < met(failures[-1])
 
 
+def _observed_return(attempt: Mapping[str, Any], child: Mapping[str, Any] | None) -> bool:
+    """Check the bound child once at settlement, without the normal binding slack."""
+    if not child or child.get("lost"):
+        return False
+    offered = _number(attempt.get("handed_out_at"))
+    started = _number(child.get("started_at"))
+    settled = _number(attempt.get("settled_at"))
+    if offered is None or started is None or settled is None or not offered <= started <= settled:
+        return False
+    stop = child.get("stop")
+    if isinstance(stop, Mapping):
+        returned = _number(stop.get("observed_at"))
+    elif exit_of(child.get("exit")):
+        returned = _number(child.get("exit_observed_at"))
+    else:
+        return False
+    return returned is not None and started <= returned <= settled
+
+
+def _extended_repair_block(
+    nodes: Mapping[str, Mapping[str, Any]], root: str, groups: Sequence[Sequence[str]], node_id: str,
+) -> str:
+    """Only the failure still unanswered by the latest group can spend an extended scoped cycle."""
+    if len(groups) < MAX_REPAIR_CYCLES or not is_producer(nodes[root]):
+        return ""
+    latest = [nodes[key] for key in groups[-1]]
+    answered = _group_answers_last_failure(nodes[root], latest, len(groups))
+    if node_id not in (groups[-1] if answered else [root]):
+        return "stale_repair_target"
+    attempt = nodes[node_id]["attempts"][-1]
+    if attempt.get("lane") not in ("fanout", "parent") and attempt.get("return_observed") is not True:
+        return "repair_evidence_missing"
+    return ""
+
+
+def repair_targets(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Open failures eligible for another cycle, in record order."""
+    nodes = {str(node["id"]): node for node in record["nodes"]}
+    targets = []
+    for node_id in open_failures(record, derived):
+        root = _root(nodes[node_id])
+        groups = (record.get("repairs") or {}).get(root, [])
+        if len(groups) < repair_limit(record) and not _extended_repair_block(nodes, root, groups, node_id):
+            targets.append(node_id)
+    return targets
+
+
 def repair(
     record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], node_id: str, raw_nodes: object, now: float,
     *, oneshot_remaining: int | None = None, owners: Collection[str] = EXTERNAL_OWNERS,
@@ -3624,7 +3688,29 @@ def repair(
     )
     if not isinstance(raw_nodes, list) or not raw_nodes:
         raise DagRefusal("empty_graph", "A repair needs at least one node.")
+    block = _extended_repair_block(nodes, root, groups, node_id)
+    if block == "stale_repair_target":
+        raise DagRefusal(block, f"That failure of {node_id} is already covered. Check action=status for eligible work.")
+    if block:
+        raise DagRefusal(block, f"No child return was observed for {node_id}'s settled attempt. Check action=status "
+                         "and report the missing result. An offer or a failure reason cannot authorize another cycle.")
+    scope = None
+    if len(groups) >= MAX_REPAIR_CYCLES and is_producer(nodes[root]):
+        scope = nodes[root]["write_scope"]
+        # Apply the effective scope before role, owner, overlap and strategy checks.
+        raw_nodes = [
+            {**raw, "write_scope": scope}
+            if isinstance(raw, Mapping) and not raw.get("read_only") and raw.get("write_scope", []) == []
+            else raw for raw in raw_nodes
+        ]
     added = [_validated_node(raw, owners) for raw in raw_nodes]
+    if scope:
+        # A path is also a directory grant and globs can cross separators. Only reuse declared entries.
+        for node in added:
+            if not set(node["write_scope"]).issubset(scope):
+                raise DagRefusal("repair_scope_expanded",
+                                 f"Repair node {node['id']} must use only write_scope entries declared by {root}. "
+                                 "Omit write_scope to inherit them or set read_only=true for a check.")
     require_named_roles(raw_nodes)
     require_prompt_markers(added)
     _require_fast_verify(record, added)
@@ -3723,6 +3809,10 @@ def continuation_guidance(run: str) -> str:
 
 def continuation_refusal_say(reason: str) -> str:
     messages = {
+        "repair_evidence_missing": (
+            "No child return was observed for the latest failed or blocked attempt by settlement. "
+            "Report the missing evidence. Unspent repair cycles cannot authorize continuation."
+        ),
         "continuation_limit_reached": (
             f"This stopped run already used its {MAX_STOPPED_CONTINUATIONS} post-exhaustion continuation round; "
             "report what is still open instead of extending again."
