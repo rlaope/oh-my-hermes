@@ -175,10 +175,10 @@ def _reviewed_records(
         return _direct_reviewed_records(home, reviews, unreadable=unreadable)
     records: list[dict[str, Any]] = []
     for data in cached:
-        if not isinstance(data, dict) or data.get("schema_version") not in {
+        if not isinstance(data, dict) or data.get("schema_version") not in (
             PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
             PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
-        }:
+        ):
             continue
         admission = data.get("admission") if isinstance(data.get("admission"), dict) else {}
         review_id = admission.get("review_id") if isinstance(admission, dict) else None
@@ -859,7 +859,7 @@ def _read_json_object(path: Path) -> dict[str, Any] | None:
         if path.is_symlink() or not path.is_file():
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
 

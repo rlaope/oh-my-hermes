@@ -1013,14 +1013,22 @@ def build_project_memory_status(paths: OmhPaths) -> dict[str, object]:
     records, unreadable_records = scan_project_memory_records(paths)
     reviews = _read_project_memory_reviews(paths)
     now = datetime.now(timezone.utc)
-    evaluations = [_evaluate_memory_artifact(record, paths=paths, now=now, review_resolver=_project_memory_review_resolver(paths)) for record in records]
-    # `unresolved_expired` is the evaluator's other expiry -- a question that
-    # died past its open ceiling -- and counts here exactly like `expired_*`.
-    expired_records = sum(
-        1
-        for evaluation in evaluations
-        if str(evaluation["reason_code"]).startswith("expired_") or str(evaluation["reason_code"]) == "unresolved_expired"
-    )
+    # Count and evaluate the same review snapshot. Rereading the directory
+    # per record made status quadratic and could mix different review states.
+    resolver = _store.index_project_memory_reviews(reviews)
+    operations = _recall_operation_states(paths, records)
+    expired_records = eligible_records = legacy_reviews = 0
+    for record in records:
+        evaluation = _shared_evaluate_memory_artifact(
+            record, operation_states=operations, now=now, review_resolver=resolver,
+        )
+        reason = str(evaluation["reason_code"])
+        if reason.startswith("expired_") or reason == "unresolved_expired":
+            expired_records += 1
+        if evaluation["eligible"]:
+            eligible_records += 1
+        if reason == "review_required_legacy":
+            legacy_reviews += 1
     candidate_status_counts: dict[str, int] = {}
     for candidate in candidates:
         status = _redact_admitted_text(str(candidate.get("status", "unknown")))
@@ -1045,9 +1053,9 @@ def build_project_memory_status(paths: OmhPaths) -> dict[str, object]:
             "principal_bound_records": sum(1 for record in records if record.get("schema_version") == PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION),
             "legacy_identity_unbound_records": sum(1 for record in records if record.get("schema_version") != PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION),
             "expired_records": expired_records,
-            "eligible_records": sum(1 for evaluation in evaluations if evaluation["eligible"]),
-            "ineligible_records": sum(1 for evaluation in evaluations if not evaluation["eligible"]),
-            "review_required_legacy": sum(1 for evaluation in evaluations if evaluation["reason_code"] == "review_required_legacy"),
+            "eligible_records": eligible_records,
+            "ineligible_records": len(records) - eligible_records,
+            "review_required_legacy": legacy_reviews,
             # Record files on disk that this build cannot admit. They used to be
             # dropped by the reader with no count anywhere, so a store that had
             # silently shrunk looked exactly like a smaller store.

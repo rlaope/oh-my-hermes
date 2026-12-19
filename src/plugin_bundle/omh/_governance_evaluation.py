@@ -23,9 +23,9 @@ def stable_artifact_identity(artifact: dict[str, object]) -> dict[str, object]:
     
     schema_version = artifact.get("schema_version")
     
-    if schema_version in {PROJECT_MEMORY_RECORD_SCHEMA_VERSION, PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION}:
+    if schema_version in (PROJECT_MEMORY_RECORD_SCHEMA_VERSION, PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION):
         id_key = "record_id"
-    elif schema_version in {MEMORY_SCOPE_SCHEMA_VERSION, PRINCIPAL_MEMORY_SCOPE_SCHEMA_VERSION}:
+    elif schema_version in (MEMORY_SCOPE_SCHEMA_VERSION, PRINCIPAL_MEMORY_SCOPE_SCHEMA_VERSION):
         id_key = "item_id"
     elif schema_version == MEMORY_BLOCK_SCHEMA_VERSION:
         id_key = "block_id"
@@ -104,9 +104,9 @@ def evaluate_memory_replay(
     # 1. Check schema version
     schema_version = artifact.get("schema_version")
     
-    if schema_version in {PROJECT_MEMORY_RECORD_SCHEMA_VERSION, PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION}:
+    if schema_version in (PROJECT_MEMORY_RECORD_SCHEMA_VERSION, PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION):
         pass
-    elif schema_version in {MEMORY_SCOPE_SCHEMA_VERSION, PRINCIPAL_MEMORY_SCOPE_SCHEMA_VERSION}:
+    elif schema_version in (MEMORY_SCOPE_SCHEMA_VERSION, PRINCIPAL_MEMORY_SCOPE_SCHEMA_VERSION):
         pass
     elif schema_version == MEMORY_BLOCK_SCHEMA_VERSION:
         pass
@@ -154,7 +154,7 @@ def evaluate_memory_replay(
     admission_state = admission.get("state")
 
     ADMISSION_STATES = _memory_governance.ADMISSION_STATES
-    if admission_state not in ADMISSION_STATES:
+    if not isinstance(admission_state, str) or admission_state not in ADMISSION_STATES:
         result["reason_code"] = "admission_state_invalid"
         return result
     result["admission_state"] = admission_state
@@ -181,6 +181,9 @@ def evaluate_memory_replay(
             result["reason_code"] = "payload_digest_mismatch"
             return result
         
+        if review_id is not None and not isinstance(review_id, str):
+            result["reason_code"] = "review_not_found"
+            return result
         if review_id:
             if not review_resolver:
                 # An approved artifact asserting review linkage fails closed
