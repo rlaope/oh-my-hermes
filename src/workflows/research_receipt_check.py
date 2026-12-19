@@ -175,7 +175,10 @@ def request_normalized_url(url: str) -> str:
         except UnicodeError:
             ascii_host = hostname
         if ascii_host != hostname:
-            netloc = netloc.replace(hostname, ascii_host, 1)
+            userinfo, at, hostport = netloc.rpartition("@")
+            if not hostport.startswith("["):
+                _host_raw, colon, port_raw = hostport.partition(":")
+                netloc = f"{userinfo}{at}{ascii_host}{colon}{port_raw}"
     return urlunsplit((
         parsed.scheme,
         netloc,
