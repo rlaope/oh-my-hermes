@@ -1113,7 +1113,7 @@ def _executor_config_error(exc: Exception) -> OmhError:
 def cmd_coding_executors_list(args: argparse.Namespace) -> int:
     from ..coding.executor_presets import get_preset, preset_ids
     from ..coding.executors import EXECUTOR_PROFILES
-    from ..coding.user_executors import load_user_executors
+    from ..coding.user_executors import USER_EXECUTOR_LAUNCH_SUPPORTED, load_user_executors
 
     registry_home = _executor_registry_home(args)
     registry = load_user_executors(registry_home)
@@ -1169,7 +1169,10 @@ def cmd_coding_executors_list(args: argparse.Namespace) -> int:
         print("Rejected entries:")
         for entry in rejected:
             print(f"  {entry['id'] or '(file)'}  {entry['field']}: {entry['reason']}")
-    print("No executor was probed; run `omh coding executors check` to probe enabled entries.")
+    if USER_EXECUTOR_LAUNCH_SUPPORTED:
+        print("No executor was probed; run `omh coding executors check` to probe enabled entries.")
+    else:
+        print("No executor was probed. You can configure user executors and presets but cannot run them on this platform.")
     return 0
 
 
