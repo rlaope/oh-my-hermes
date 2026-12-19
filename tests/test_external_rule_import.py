@@ -122,6 +122,51 @@ class PlanAndApplyTest(unittest.TestCase):
             self.assertIn("Prefer guard clauses", item.description)
             self.assertNotIn("globs:", item.body)
 
+    def test_mdc_delimiter_must_occupy_a_line(self):
+        with _Workspace() as ws:
+            (ws.repo / ".cursor" / "rules").mkdir(parents=True)
+            text = "---\ndescription: keep this text\n---not a delimiter\nbody\n"
+            (ws.repo / ".cursor" / "rules" / "plain.mdc").write_text(text, encoding="utf-8", newline="\n")
+            self.assertEqual(ws.plan()["_items"][0].body, text)
+
+    def test_mdc_body_preserves_content_after_horizontal_rule(self):
+        with _Workspace() as ws:
+            (ws.repo / ".cursor" / "rules").mkdir(parents=True)
+            body = (
+                "First section.\n\n"
+                "---\n\n"
+                "Second section after horizontal rule.\n\n"
+                "---\n\n"
+                "Third section after second horizontal rule.\n"
+            )
+            (ws.repo / ".cursor" / "rules" / "sections.mdc").write_text(
+                f"---\ndescription: Sectioned rules\nglobs: src/**\n---\n{body}",
+                encoding="utf-8",
+                newline="\n",
+            )
+            plan = ws.plan()
+            item = plan["_items"][0]
+            self.assertIn("Sectioned rules", item.description)
+            self.assertNotIn("globs:", item.body)
+            self.assertEqual(item.body, body)
+            ws.apply(plan)
+            rendered = (ws.skills_dir / "imported" / "sections" / "SKILL.md").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("Second section after horizontal rule.", rendered)
+            self.assertIn("Third section after second horizontal rule.", rendered)
+
+    def test_mdc_body_preserves_content_after_horizontal_rule_crlf(self):
+        with _Workspace() as ws:
+            (ws.repo / ".cursor" / "rules").mkdir(parents=True)
+            body = "First section.\r\n\r\n---\r\n\r\nSecond section.\r\n"
+            (ws.repo / ".cursor" / "rules" / "crlf.mdc").write_bytes(
+                f"---\r\ndescription: CRLF rules\r\n---\r\n{body}".encode("utf-8")
+            )
+            item = ws.plan()["_items"][0]
+            self.assertIn("CRLF rules", item.description)
+            self.assertEqual(item.body, body)
+
     def test_reimport_is_idempotent(self):
         with _Workspace() as ws:
             (ws.repo / ".cursorrules").write_text("v1\n", encoding="utf-8")

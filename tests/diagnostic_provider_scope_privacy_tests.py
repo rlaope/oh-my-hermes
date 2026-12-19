@@ -114,6 +114,20 @@ class ChangedFileScopeTests(unittest.TestCase):
         with self.assertRaises(DiagnosticProviderError):
             _request("C:/Users/dev/a.py")
 
+    def test_dot_prefixed_and_bare_windows_drive_paths_are_refused(self) -> None:
+        for path in (
+            "./C:/Windows/System32/cmd.exe",
+            r".\C:\foo.py",
+            "C:",
+            "./C:",
+            "././d:relative.py",
+            r".\.\z:\folder\file.py",
+        ):
+            with self.subTest(path=path):
+                with self.assertRaises(DiagnosticProviderError) as caught:
+                    _request(path)
+                self.assertIn("workspace-relative", str(caught.exception))
+
 
 class MetadataOnlyShapeTests(unittest.TestCase):
     """Everything persistable is metadata; a body has nowhere to ride in."""
