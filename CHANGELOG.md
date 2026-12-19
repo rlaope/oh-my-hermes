@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 5.0.8 - 2026-12-19
+
 - **Preserve Unicode line/paragraph separators across runtime, plugin, skill-toolkit, and benchmark JSONL readers (#3838 by @forgoneops).**
   Follow-up to #3815 so literal `U+0085`, `U+2028`, and `U+2029` inside JSON strings are never split as
   record boundaries across progress/telemetry streams, memory journals, receipt/history tails, bridge Codex
