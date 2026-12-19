@@ -259,6 +259,29 @@ pub fn ssh_config_hosts(text: &str) -> Vec<String> {
     out
 }
 
+/// The host field's suggestions: the `~/.ssh/config` `Host` aliases (rule 31), then the MagicDNS names of online
+/// Tailscale peers (rule 107) that no alias already reaches (the same name, or an alias whose `HostName` resolves to
+/// it). A Tailscale name already in the list, or one [`valid_host`] refuses, is left out.
+pub fn host_suggestions(config: &str, tailscale_peers: &[String]) -> Vec<String> {
+    host_suggestions_for(config, tailscale_peers, &local_user())
+}
+
+/// [`host_suggestions`] with the local user ssh would default to (`local_user()`), injectable for tests.
+pub fn host_suggestions_for(config: &str, tailscale_peers: &[String], user: &str) -> Vec<String> {
+    let mut out = ssh_config_hosts(config);
+    for name in tailscale_peers {
+        let name = name.as_str();
+        if !valid_host(name) || out.iter().any(|o| o.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        if out.iter().any(|alias| same_target(config, user, (alias, None), (name, None))) {
+            continue;
+        }
+        out.push(name.to_string());
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------------------------
 // The same computer under another name
 // ---------------------------------------------------------------------------------------------
@@ -1420,6 +1443,20 @@ mod tests {
         assert_eq!(id_for("fold", &[]), "peer");
         assert_eq!(id_for("  GPU box #2 ", &[]), "gpu-box-2");
         assert!(valid_id(&id_for(&"long name ".repeat(9), &[])));
+    }
+
+    #[test]
+    fn host_suggestions_add_tailscale_peers_not_reached_by_an_ssh_alias() {
+        let cfg = "Host gpu\n  HostName gpu-box.tail1234.ts.net\nHost old\n  HostName 192.168.1.5\n";
+        let peers = ["gpu-box.tail1234.ts.net".to_string(), "mac-mini.tail1234.ts.net".to_string(),
+                     "GPU-BOX.tail1234.ts.net".to_string()];
+        assert_eq!(host_suggestions_for(cfg, &peers, "me"), ["gpu", "old", "mac-mini.tail1234.ts.net"]);
+        assert_eq!(host_suggestions_for("", &["a.ts.net".into(), "a.ts.net".into()], "me"), ["a.ts.net"]);
+        assert_eq!(host_suggestions_for("", &["-bad".into(), "bad host".into(), "".into()], "me"), Vec::<String>::new());
+        // an alias with a route-changing key cannot prove it reaches the same name: the name is still suggested
+        let proxied = "Host gpu\n  HostName gpu-box.tail1234.ts.net\n  ProxyJump gw\n";
+        assert_eq!(host_suggestions_for(proxied, &["gpu-box.tail1234.ts.net".into()], "me"),
+                   ["gpu", "gpu-box.tail1234.ts.net"]);
     }
 
     #[test]
