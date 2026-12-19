@@ -4811,6 +4811,14 @@ class CliRunsCodex(unittest.TestCase):
         self.homes = _cli_home(self.root)
         self.day = self.root / "cli" / "codex" / "sessions" / "2026" / "11" / "02"
 
+    def test_codex_titles_keep_unicode_separators_inside_json_strings(self):
+        index = self.homes["codex"] / "session_index.jsonl"
+        index.write_bytes(
+            '{"id":"a","thread_name":"one\u0085two\u2028three\u2029four"}\r'
+            'bad\n{"id":"b","thread_name":"next"}\r\n'.encode("utf-8")
+        )
+        self.assertEqual(ob.CliRuns(self.homes)._codex_titles(), {"a": "one two three four", "b": "next"})
+
     def test_children_are_nodes_with_their_own_model_effort_and_last_message(self):
         before = _mtimes(self.root / "cli")
         cli = ob.CliRuns(self.homes, clock=lambda: FIXED_NOW)

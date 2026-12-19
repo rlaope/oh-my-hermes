@@ -49,6 +49,7 @@ YAML flow list; a block list is not read).
 from __future__ import annotations
 
 import inspect
+import io
 import json
 import re
 import time
@@ -480,9 +481,9 @@ def append_skip(omh_home: Path, entry: dict[str, Any]) -> bool:
             with path.open("a", encoding="utf-8", newline="\n") as handle:
                 handle.write(line)
             if path.stat().st_size > SKIP_LOG_TRIM_BYTES:
-                kept = path.read_text(encoding="utf-8").splitlines()[-SKIP_LOG_LIMIT:]
+                kept = io.StringIO(path.read_text(encoding="utf-8")).readlines()[-SKIP_LOG_LIMIT:]
                 tmp = path.with_name(f".{path.name}.tmp")
-                tmp.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
+                tmp.write_text("".join(kept), encoding="utf-8", newline="\n")
                 tmp.replace(path)
     except (OSError, ValueError, TypeError):
         return False
@@ -491,7 +492,7 @@ def append_skip(omh_home: Path, entry: dict[str, Any]) -> bool:
 
 def read_skips(omh_home: Path) -> list[dict[str, Any]]:
     try:
-        lines = skip_log_path(omh_home).read_text(encoding="utf-8").splitlines()
+        lines = io.StringIO(skip_log_path(omh_home).read_text(encoding="utf-8")).readlines()
     except OSError:
         return []
     entries = []

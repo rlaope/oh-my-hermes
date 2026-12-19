@@ -231,7 +231,7 @@ def read_session_receipts(omh_home: Path, session_id: str) -> list[dict[str, str
         return []
     raw = _read_text(path, label="receipt file", limit=RECEIPT_BYTE_LIMIT)
     receipts: list[dict[str, str]] = []
-    for line in raw.splitlines():
+    for line in raw.split("\n"):
         try:
             row = json.loads(line)
         except ValueError:

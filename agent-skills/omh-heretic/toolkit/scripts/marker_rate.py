@@ -139,7 +139,7 @@ def reject_constant(name: str) -> float:
 def load_jsonl(path: str) -> dict[str, str]:
     records: dict[str, str] = {}
     text = Path(path).read_text(encoding="utf-8")
-    for lineno, line in enumerate(text.splitlines(), 1):
+    for lineno, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import re
 from pathlib import Path
@@ -80,7 +81,7 @@ def summarize_codex_jsonl_text(
 ) -> dict[str, object]:
     parsed_events: list[dict[str, Any]] = []
     malformed_count = 0
-    for raw_line in text.splitlines():
+    for raw_line in io.StringIO(text, newline=None):
         line = raw_line.strip()
         if not line:
             continue

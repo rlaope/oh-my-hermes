@@ -6,6 +6,7 @@ import codecs
 import errno
 import hashlib
 import heapq
+import io
 import json
 import math
 import os
@@ -531,7 +532,7 @@ def _read_hud_coding_projection(path: Path, *, root: Path | None = None) -> dict
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").split("\n")
     except OSError:
         return []
     records: list[dict[str, Any]] = []
@@ -719,7 +720,7 @@ def _read_hud_jsonl(path: Path, *, root: Path | None = None) -> list[dict[str, A
     if text is None:
         return []
     records: list[dict[str, Any]] = []
-    for line in text.splitlines():
+    for line in io.StringIO(text, newline=None):
         if not line.strip():
             continue
         try:

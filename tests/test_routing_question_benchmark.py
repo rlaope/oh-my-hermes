@@ -396,6 +396,15 @@ class RoutingQuestionLaneExternalAnswerTests(unittest.TestCase):
         self.assertTrue(written.endswith("\n"))
         self.assertEqual(json.loads(written.strip())["case_id"], "case-a")
 
+    def test_jsonl_keeps_unicode_separators_and_physical_line_numbers(self) -> None:
+        row = dict(self._rows()[0], case_id="a\u0085b\u2028c\u2029d")
+        text = json.dumps(row, ensure_ascii=False) + "\r\n\rbroken\n"
+        with _lane_import_scope():
+            external = _load(LANE_LIB / "external_answers.py", "external_answers")
+            rows, problems = external._rows_from_text(text, name="answers.jsonl")
+        self.assertEqual(rows, [row])
+        self.assertEqual([problem["ref"] for problem in problems], ["answers.jsonl:3"])
+
     def test_a_broken_file_names_every_row_it_could_not_read(self) -> None:
         with _lane_import_scope():
             external = _load(LANE_LIB / "external_answers.py", "external_answers")
