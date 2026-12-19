@@ -24,6 +24,7 @@ from urllib.parse import urlparse
 
 from . import runtime_paths
 from .hermes_delegation import DECLARED_MODEL_ALIAS_PROJECTIONS, LOCAL_SERVICE_TIER, _unqualified_model_alias
+from .net_scope import is_tailscale_address, is_tailscale_hostname
 
 LOCAL_PROFILE_ENV: Final = "OMH_LOCAL_PROFILE"
 LOCAL_PROFILE_SETTING: Final = "local_profile"
@@ -82,7 +83,6 @@ _CONTAINER_LOCAL_SUFFIXES: Final[tuple[str, ...]] = (
     ".lima.internal",
     ".local",
 )
-_TAILSCALE_CGNAT: Final = ipaddress.IPv4Network("100.64.0.0/10")
 
 # Core OMH tools kept visible under `local-lean` so local models avoid the
 # 24-tool (~56KB / 14k-24k token) eager schema cliff while retaining planning,
@@ -146,7 +146,7 @@ _LOCAL_QUANT_SUFFIX_RE: Final = re.compile(
 
 
 def is_local_base_url(url: object) -> bool:
-    """True when ``url`` names a loopback, container, LAN, link-local, or Tailscale host."""
+    """True when ``url`` names a loopback, container, LAN, link-local, or Tailscale host (Tailscale IP or MagicDNS name)."""
     raw = str(url or "").strip()
     if not raw:
         return False
@@ -157,7 +157,7 @@ def is_local_base_url(url: object) -> bool:
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
         return False
-    if host in _LOCAL_HOSTS or host.endswith(_CONTAINER_LOCAL_SUFFIXES):
+    if host in _LOCAL_HOSTS or host.endswith(_CONTAINER_LOCAL_SUFFIXES) or is_tailscale_hostname(host):
         return True
     try:
         addr = ipaddress.ip_address(host)
@@ -167,7 +167,7 @@ def is_local_base_url(url: object) -> bool:
         addr.is_loopback
         or addr.is_private
         or addr.is_link_local
-        or (isinstance(addr, ipaddress.IPv4Address) and addr in _TAILSCALE_CGNAT)
+        or is_tailscale_address(addr)
     )
 
 

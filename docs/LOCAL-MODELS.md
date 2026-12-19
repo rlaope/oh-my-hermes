@@ -11,7 +11,9 @@ results behind our tier recommendations.
 ## What OMH Changes Automatically on Local Sessions
 
 When your active Hermes session targets a local provider (`ollama`, `llamacpp`,
-`lmstudio`, `vllm`, `sglang`, `mlx`), a loopback/LAN/Tailscale `base_url`, or a
+`lmstudio`, `vllm`, `sglang`, `mlx`), a loopback/LAN/Tailscale `base_url` (a
+Tailscale IP in `100.64.0.0/10` or `fd7a:115c:a1e0::/48`, or a MagicDNS name
+under `.ts.net`), or a
 local model spelling (`name:tag`, `-gguf`, `-mlx`, `-q4_K_M`, etc.), OMH
 activates its local posture automatically (override with `OMH_LOCAL_PROFILE=on|off`
 or `plugins.entries.omh.settings.local_profile`):
