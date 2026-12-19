@@ -18,6 +18,10 @@ All notable changes will be documented here.
   the original scope or use a subset. A refused mixed scope leaves the next valid attempt
   available.
 
+- **Preserve unreadable DAG run records on define and recheck retention under lock (#3839 by @forgoneops).**
+  `omh_dag` now refuses with `dag_store_unreadable` instead of overwriting damaged run files, and rechecks
+  retention victims and active runs under their locks to prevent extend/prune races.
+
 - **Opt-in Antigravity CLI (`agy`) executor preset (#3801, #3802).**
   `omh coding executors add agy` enables an unvalidated local coding preset
   (`agy -p {prompt}`, optional `--model {model}` and `--effort {effort}`)
