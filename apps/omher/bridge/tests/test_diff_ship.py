@@ -254,6 +254,24 @@ class ShipFlow(unittest.TestCase):
         self.assertEqual(out, {"url": "https://github.com/acme/widget/pull/12345678", "via": "gh"})
 
 
+class ParseDiffFiles(unittest.TestCase):
+    def test_counts_hunk_lines_that_look_like_file_headers(self):
+        patch = (
+            "diff --git a/q.sql b/q.sql\nindex 1..2 100644\n--- a/q.sql\n+++ b/q.sql\n"
+            "@@ -1,2 +1,2 @@\n--- old comment\n+++ new\n ctx\n"
+            "diff --git a/b.txt b/b.txt\nindex 3..4 100644\n--- a/b.txt\n+++ b/b.txt\n"
+            "@@ -1 +1,2 @@\n-x\n+y\n+z\n"
+        )
+        self.assertEqual(
+            ob._parse_diff_files(patch),
+            [{"path": "q.sql", "add": 1, "del": 1}, {"path": "b.txt", "add": 2, "del": 1}],
+        )
+
+    def test_ignores_header_lines_for_new_and_deleted_files(self):
+        patch = "diff --git a/n b/n\nnew file mode 100644\n--- /dev/null\n+++ b/n\n@@ -0,0 +1 @@\n+hi\n"
+        self.assertEqual(ob._parse_diff_files(patch), [{"path": "n", "add": 1, "del": 0}])
+
+
 class ShipGuards(unittest.TestCase):
     def test_git_ship_runs_only_the_four_shapes_and_never_a_bypass(self):
         for bad in ([], ["push", "--force", "origin", "x"], ["push", "--force-with-lease", "origin", "x"],
