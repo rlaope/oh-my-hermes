@@ -70,7 +70,19 @@ export function Timeline(props: TimelineProps) {
   // its heartbeat, but not any row. Keep the last rendered chat only in this view.
   const revision = timelineRevision(current);
   const chat = useMemo(() => current, [revision, writing]);
-  return <Transcript {...props} chat={chat} writing={writing} retryMessage={s.retryMessage} language={lang()} today={new Date().toDateString()} />;
+  return (
+    <Transcript
+      {...props}
+      chat={chat}
+      writing={writing}
+      retryMessage={s.retryMessage}
+      queueSteer={s.queueSteer}
+      queueEdit={s.queueEdit}
+      queueDrop={s.queueDrop}
+      language={lang()}
+      today={new Date().toDateString()}
+    />
+  );
 }
 
 const Transcript = memo(function Transcript({
@@ -84,9 +96,21 @@ const Transcript = memo(function Transcript({
   chat,
   writing,
   retryMessage,
+  queueSteer,
+  queueEdit,
+  queueDrop,
   language,
   today,
-}: TimelineProps & { chat?: Chat; writing: string; retryMessage: Actions["retryMessage"]; language: string; today: string }) {
+}: TimelineProps & {
+  chat?: Chat;
+  writing: string;
+  retryMessage: Actions["retryMessage"];
+  queueSteer: Actions["queueSteer"];
+  queueEdit: Actions["queueEdit"];
+  queueDrop: Actions["queueDrop"];
+  language: string;
+  today: string;
+}) {
   // Main chat and threads pass their owning bot. SESSIONS agents can send many separate text
   // blocks per turn and keep the activity at its original position.
   const botChat = !!speak;
@@ -278,6 +302,7 @@ const Transcript = memo(function Transcript({
   const render = (it: TimelineItem, prev?: TimelineItem, at = -1, approvalAdjacent = false): ReactNode => {
     switch (it.kind) {
       case "user": {
+        const queuedControls = !!speak && !!it.held && !it.autoSteer && !it.steerUnknown && chat?.steering !== it.id;
         return (
           <Bubble
             item={it}
@@ -286,6 +311,9 @@ const Transcript = memo(function Transcript({
             editKeepsFiles={it === lastUser && keptFiles}
             heldWhy={it.held && chat?.stale ? t("sq.heldReread") : undefined}
             onRetry={speak && (it.error || it.steerUnknown) && !it.files?.length ? () => void retryMessage(bot.name, it.id) : undefined}
+            onQueueSend={queuedControls ? () => void queueSteer(it.id, bot.name) : undefined}
+            onQueueEdit={queuedControls ? () => queueEdit(it.id, bot.name) : undefined}
+            onQueueDrop={queuedControls ? () => queueDrop(it.id, bot.name) : undefined}
             last={it.id === lastSent}
             paused={!!chat?.lost?.length}
           />

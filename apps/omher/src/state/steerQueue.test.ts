@@ -595,6 +595,48 @@ describe("steer queue: review fixes", () => {
     expect(drafts).toEqual({ kami: "first held\nsecond held\nmaybe steered\ntyping this", friren: "other" });
     expect(heldDrafts(store.getState(), {})).toEqual({ kami: "first held\nsecond held\nmaybe steered" });
   });
+
+  it("explicit queue option holds plain text without steering, preserves FIFO, and supports drop/edit/send-now", async () => {
+    const { f, a, chat, store } = await busy();
+    f.setSteer("queued");
+    await a.send("queued first", { queue: true });
+    expect(f.count("chat.steer")).toBe(0);
+    expect(heldIds(chat())).toHaveLength(1);
+    // A plain send behind a queued row does not jump ahead of it.
+    await a.send("queued second");
+    expect(f.count("chat.steer")).toBe(0);
+    expect(heldIds(chat())).toHaveLength(2);
+    const [firstId, secondId] = heldIds(chat());
+
+    // Edit pulls the text back into composer draft and removes it from the queue.
+    a.queueEdit(secondId);
+    expect(heldIds(chat())).toEqual([firstId]);
+    expect(store.getState().ui.draft).toMatchObject({ bot: "kami", text: "queued second" });
+
+    // Queue another item and drop it before it goes out.
+    await a.send("drop me", { queue: true });
+    const [, dropId] = heldIds(chat());
+    a.queueDrop(dropId);
+    expect(heldIds(chat())).toEqual([firstId]);
+
+    // Explicit Send now on a plain-text queued row steers it into the running turn.
+    await a.queueSteer(firstId);
+    expect(f.calls.filter((c) => c.op === "chat.steer").map((c) => c.params)).toEqual([{ bot: "kami", text: "queued first" }]);
+    expect(heldIds(chat())).toEqual([]);
+  });
+
+  it("queueSteer never steers a slash command; it moves it to the front instead", async () => {
+    const { f, a, chat } = await busy();
+    f.setSteer("queued");
+    await a.send("first queued", { queue: true });
+    await a.send("/compress", { queue: true });
+    const [, slashId] = heldIds(chat());
+    await a.queueSteer(slashId);
+    expect(f.count("chat.steer")).toBe(0);
+    expect(chat().queue![0]).toBe(slashId);
+    await turn(f);
+    expect(f.sends()).toEqual(["/compress"]);
+  });
 });
 
 function stubSessionStorage() {

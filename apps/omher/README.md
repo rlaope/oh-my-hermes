@@ -179,11 +179,14 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   The desktop keeps up to 100 positions in `~/.omher/reading-positions.json`, with a local WebView backup.
   These records contain hashed lookup keys and scroll positions. They contain no message text. If neither store
   is available, positions last only until you close the app.
-- **While it answers**: a message sent while a bot is answering is steered into the running answer at once, and the
-  bot keeps working; a `/` command, attached files, a Reply there target or a refused steer wait as a plain muted
-  bubble, with no buttons, and go out after the turn in order (`e2e/steer-queue.spec.ts`). A CLI turn's unread steer
-  is recovered from its committed receipt and sent after that turn; a failed or uncertain plain-text delivery shows
-  Send again in the same chat. No unconfirmed message is re-sent automatically (`e2e/leftover-steer.spec.ts`).
+- **While it answers**: in a bot's main chat and threads, `Enter` or Send steers a plain-text follow-up into the
+  running answer at once, while `Ctrl+Enter` queues it locally for the next turn without interrupting (when idle,
+  both send normally; unlike the OMH TUI, where `Ctrl+Enter` sends the oldest queued prompt now). A queued message
+  appears muted with a clock mark and send-now, edit, and delete controls, and goes out after the turn in FIFO order;
+  `/` commands, attached files, a Reply there target, or a refused steer also wait in FIFO order and never steer
+  (`e2e/steer-queue.spec.ts`, `e2e/thread-steer-queue.spec.ts`). A CLI turn's unread steer is recovered from its
+  committed receipt and sent after that turn; a failed or uncertain plain-text delivery shows Send again in the same
+  chat. No unconfirmed message is re-sent automatically (`e2e/leftover-steer.spec.ts`).
 - **Work log** in Bot Chat and threads reopens under the answer after a restart. It uses the tool calls and
   results already in the visible Hermes history, up to 500 completed steps. Open a filename to see the full
   available path. Same-name files include a folder hint. Each step keeps its elapsed time when omher saw

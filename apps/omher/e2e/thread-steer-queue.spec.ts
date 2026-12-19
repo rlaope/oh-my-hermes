@@ -45,13 +45,13 @@ async function say(page: Page, text: string) {
   await page.getByTestId("composer").press("Enter");
 }
 
-test("a follow-up whose steer the thread refuses is held with no buttons and goes out after turn.end, never an error", async ({ page }) => {
+test("a follow-up whose steer the thread refuses is held with queue actions and goes out after turn.end, never an error", async ({ page }) => {
   const id = await runningThread(page); // resets the mock: refuse steers after it
   await mock("mock.steerMode", { bot: "kami", mode: "reject" });
   await say(page, "keep the old timeout");
   const b = page.locator("[data-testid=bubble-user][data-held]", { hasText: "keep the old timeout" });
   await expect(b).toBeVisible();
-  await expect(b.getByTestId("queue-acts")).toHaveCount(0);
+  await expect(b.getByTestId("queue-acts")).toBeVisible();
   await expect(b.locator(".msg-wait")).toHaveCount(0);
   await expect(b.locator(".msg-err")).toHaveCount(0);
   // held in omher: only the first message went to the thread
@@ -65,6 +65,30 @@ test("a follow-up whose steer the thread refuses is held with no buttons and goe
   await expect(row).not.toHaveAttribute("data-held", /.*/);
   await expect(row.locator(".msg-err")).toHaveCount(0);
   expect((await calls("chat.steer")).map((c) => c.params)).toEqual([{ bot: "kami", session: id, text: "keep the old timeout" }]);
+});
+
+test("Ctrl+Enter in a running thread queues without steering and supports edit/delete/send-now", async ({ page }) => {
+  const id = await runningThread(page);
+  await page.getByTestId("composer").fill("thread follow-up");
+  await page.getByTestId("composer").press("Control+Enter");
+  const q = page.locator("[data-testid=bubble-user][data-held]", { hasText: "thread follow-up" });
+  await expect(q).toBeVisible();
+  await expect(q.getByTestId("queue-acts")).toBeVisible();
+  expect((await calls("chat.steer")).length).toBe(0);
+
+  await q.getByTestId("queue-edit").click();
+  await expect(q).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toHaveValue("thread follow-up");
+  await page.getByTestId("composer").fill("edited thread follow-up");
+  await page.getByTestId("composer").press("Control+Enter");
+  const qEdited = page.locator("[data-testid=bubble-user][data-held]", { hasText: "edited thread follow-up" });
+  await expect(qEdited).toBeVisible();
+
+  await mock("mock.emit", { events: [{ event: "turn.end", bot: "kami", session: id, outcome: "done" }] });
+  await expect.poll(async () => (await calls("chat.send")).map((c) => c.params)).toEqual([
+    { bot: "kami", session: id, text: "first running task" },
+    { bot: "kami", session: id, text: "edited thread follow-up", queued: true },
+  ]);
 });
 
 test("typed during a thread's turn it is steered into that turn at once (chat.steer with its session)", async ({ page }) => {

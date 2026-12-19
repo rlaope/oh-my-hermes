@@ -85,12 +85,12 @@ test("a bare /model mid-answer opens the model picker, which says the pick appli
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "model-mid-turn.png") });
 });
 
-test("/compress mid-answer waits with no queue buttons, and goes out after the turn", async ({ page }) => {
+test("/compress mid-answer waits in the queue and goes out after the turn", async ({ page }) => {
   await running(page);
   await say(page, "/compress");
   const row = page.locator("[data-testid=bubble-user][data-held]", { hasText: "/compress" });
   await expect(row).toBeVisible();
-  await expect(row.getByTestId("queue-acts")).toHaveCount(0);
+  await expect(row.getByTestId("queue-acts")).toBeVisible();
   expect(await calls("chat.command")).toEqual([]);
   await mock("mock.endTurn", { bot: "kami", outcome: "done" });
   await expect.poll(async () => (await calls("chat.send")).map((c) => c.params.text).slice(-1)).toEqual(["/compress"]);
