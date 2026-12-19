@@ -51,6 +51,8 @@ CLOUD_PROXY_PROVIDERS: Final[frozenset[str]] = frozenset(
         "claude-proxy",
         "cliproxy",
         "cliproxyapi-direct",
+        # Hermes' DirectSDK Claude subscription provider (base_url process://<id>).
+        "claude-subscription-directsdk-experimental",
     }
 )
 
