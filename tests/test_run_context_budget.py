@@ -94,6 +94,80 @@ class RunContextBudgetTests(unittest.TestCase):
         self.assertEqual(degraded["full_history_command"], "omh runtime show run-1 --full")
         self.assertIn("not execution, review, CI", degraded["claim_boundary"])
 
+    def test_corrupt_non_object_and_invalid_utf8_ledger_degrade_to_fresh_budget(self) -> None:
+        cases: list[tuple[str, bytes]] = [
+            ("corrupt_json", b"{"),
+            ("non_object_json", b"[]"),
+            ("invalid_utf8", b"\xff\xfe"),
+            ("deeply_nested_json", (b"[" * 5000) + (b"]" * 5000)),
+        ]
+        for label, payload in cases:
+            with self.subTest(case=label), TemporaryDirectory() as tmp:
+                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+                ledger_path = context_budget_ledger_path(paths)
+                ledger_path.parent.mkdir(parents=True, exist_ok=True)
+                ledger_path.write_bytes(payload)
+
+                budget = run_context_budget(paths, "run-1", surface="runtime_show")
+                self.assertFalse(budget["exhausted"])
+                self.assertEqual(budget["emitted_bytes"], 0)
+                self.assertEqual(budget["remaining_bytes"], RUN_CONTEXT_BUDGET_BYTES)
+                self.assertEqual(budget["observe_call_count"], 0)
+                self.assertEqual(budget["surfaces"], {})
+
+                updated = record_context_emission(paths, "run-1", surface="runtime_show", byte_count=42)
+                self.assertEqual(updated["emitted_bytes"], 42)
+                self.assertEqual(updated["observe_call_count"], 1)
+                self.assertEqual(updated["surfaces"], {"runtime_show": 1})
+
+    def test_malformed_entry_field_types_do_not_crash_budget_reads_or_writes(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            ledger_path = context_budget_ledger_path(paths)
+            ledger_path.parent.mkdir(parents=True, exist_ok=True)
+            ledger_path.write_text(
+                json.dumps(
+                    {
+                        "runs": {
+                            "run-1": {
+                                "emitted_bytes": "not-a-number",
+                                "call_count": True,
+                                "surfaces": {
+                                    "runtime_show": "bad",
+                                    "bool_surface": True,
+                                    "nested_surface": {"count": 1},
+                                    "negative_surface": -5,
+                                    "valid_surface": 2,
+                                },
+                                "payload_fingerprints": "not-a-dict",
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            budget = run_context_budget(paths, "run-1", surface="runtime_show")
+            self.assertEqual(budget["emitted_bytes"], 0)
+            self.assertEqual(budget["observe_call_count"], 0)
+            self.assertEqual(
+                budget["surfaces"],
+                {
+                    "runtime_show": 0,
+                    "bool_surface": 0,
+                    "nested_surface": 0,
+                    "negative_surface": 0,
+                    "valid_surface": 2,
+                },
+            )
+            self.assertEqual(budget["last_payload_fingerprint"], "")
+
+            updated = record_context_emission(paths, "run-1", surface="runtime_show", byte_count=15)
+            self.assertEqual(updated["emitted_bytes"], 15)
+            self.assertEqual(updated["observe_call_count"], 1)
+            self.assertEqual(updated["surfaces"]["runtime_show"], 1)
+            self.assertEqual(updated["surfaces"]["valid_surface"], 2)
+
 
 class RunContextBudgetCliTests(unittest.TestCase):
     def _recorded_run(self, base: list[str]) -> str:

@@ -16,6 +16,7 @@ timeout kills the process group it started (its own child, never anything else).
 from __future__ import annotations
 
 from collections import Counter
+import io
 import json
 import os
 from pathlib import Path
@@ -246,10 +247,10 @@ def run_omp_trial(
         except ProcessLookupError:
             pass
         stdout, stderr = process.communicate()
-        summary = summarize_omp_events(stdout.splitlines())
+        summary = summarize_omp_events(io.StringIO(stdout, newline=None))
         return _failed(prompt, route, condition, "timeout", "timeout", summary, None, time.time() - started)
     wall = time.time() - started
-    summary = summarize_omp_events(stdout.splitlines())
+    summary = summarize_omp_events(io.StringIO(stdout, newline=None))
     if process.returncode != 0:
         return _failed(prompt, route, condition, "process_exit", _classify(summary, process.returncode, stderr),
                        summary, process.returncode, wall)

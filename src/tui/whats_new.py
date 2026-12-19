@@ -36,6 +36,13 @@ WRAP_BELOW = 60
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "5.0.8": (
+        "Opt-in Antigravity CLI executor preset: omh coding executors add agy",
+        "Hermes 1.0.7 validates all OMH middleware declared in plugin.yaml",
+        "omher 1.3.6: mid-turn photos, floating Details, and Kanban Rooms",
+        "DAG guard holds Kanban review handoffs and keeps damaged run files",
+        "Hardened JSONL framing, Codex TOML install, and Windows paths",
+    ),
     "5.0.7": (
         "Hermes Desktop has three Celestials themes. Search for omh in Cmd/Ctrl+K",
         "The Desktop Agents panel can show subagents from all chats",

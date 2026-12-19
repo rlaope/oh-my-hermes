@@ -10156,7 +10156,7 @@ class CliRuns:
         def read(path: Path) -> dict[str, str]:
             names: dict[str, str] = {}
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                lines = path.read_text(encoding="utf-8").split("\n")
             except (OSError, UnicodeDecodeError):
                 return names
             for line in lines:

@@ -4,9 +4,20 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 5.0.8 - 2026-12-19
+
+- **Preserve Unicode line/paragraph separators across runtime, plugin, skill-toolkit, and benchmark JSONL readers (#3838 by @forgoneops).**
+  Follow-up to #3815 so literal `U+0085`, `U+2028`, and `U+2029` inside JSON strings are never split as
+  record boundaries across progress/telemetry streams, memory journals, receipt/history tails, bridge Codex
+  titles, skill toolkits, and evaluation loaders.
+
 - **Keep reports readable after a routing record fails to decode (#3813 by @forgoneops).**
   Unreadable records count against coverage without hiding the surrounding decisions or
   changing the source files.
+
+- **Keep the site preview composer model and effort readable at minimum chat width (#3840 by @forgoneops).**
+  Tightens narrow-toolbar spacing in the preview composer and updates the preview E2E spec to check the
+  composer's model and effort labels without clipping at the 360px minimum chat width.
 
 - **Hermes can validate the middleware OMH already registers (#3807 by @AnthonyFrancis).**
   The manifest now lists all three middleware kinds, so Hermes 1.0.7 no longer
@@ -17,6 +28,10 @@ All notable changes will be documented here.
   From the third scoped repair, native attempts need an observed return. Writers inherit
   the original scope or use a subset. A refused mixed scope leaves the next valid attempt
   available.
+
+- **Preserve unreadable DAG run records on define and recheck retention under lock (#3839 by @forgoneops).**
+  `omh_dag` now refuses with `dag_store_unreadable` instead of overwriting damaged run files, and rechecks
+  retention victims and active runs under their locks to prevent extend/prune races.
 
 - **Opt-in Antigravity CLI (`agy`) executor preset (#3801, #3802).**
   `omh coding executors add agy` enables an unvalidated local coding preset
@@ -31,6 +46,10 @@ All notable changes will be documented here.
   Space shortcuts now share the info line at every width. Arming and cancelling the leader
   no longer move the input.
 
+- **Reject non-string and blank external-effect receipt IDs before rendering success (#3841 by @forgoneops).**
+  Missing, null, or blank `receipt_id` values no longer render as observed review/CI/merge citations and keep
+  the bundled runtime reader aligned with the full verifier.
+
 - **Fast DAGs can resume a parent verification after the build settles (#3806, #3808 by @chaneegyu1892).**
   The foreground terminal can prompt the parent to finish its own check when
   no worker is running, even with no free delegate slots or another check queued
@@ -40,6 +59,10 @@ All notable changes will be documented here.
   Generated diagram aliases skip names already in use, including names with literal
   numeric suffixes. Repeated collisions resume at the next candidate.
 
+- **Isolate JSON decoder limit errors to individual routing answer records (#3842 by @forgoneops).**
+  Oversized integers or deeply nested payloads in one answer file or JSONL row now record a bounded
+  malformed error instead of aborting the whole routing report.
+
 - **Codegraph now reads Python files with a UTF-8 byte order mark.**
   `omh codegraph tests --changed` keeps tests that import a changed module
   even when the test file starts with a BOM.
@@ -47,6 +70,10 @@ All notable changes will be documented here.
 - **Keep the session selection still as the gateway replies (#3814 by @DanRioDev).**
   The session list retains a blank status row when loading finishes. The filter stays
   between the composer rules when space permits.
+
+- **Confine DAG glob write-scope matching to the workspace root and normalize Windows separators (#3843 by @RobinALG87).**
+  Glob entries like `*.py` no longer match paths outside the workspace via `../`, cross-drive Windows targets
+  no longer raise `ValueError`, and `.\src\*.py` patterns match cleanly.
 
 - **Opt-in Agent Skills discovery for opencode's repo scope (#1525, #3697).**
   `omh quality-evidence agent-skills --probe-opencode` checks whether
@@ -61,6 +88,10 @@ All notable changes will be documented here.
   Local JSONL readers keep Unicode separators inside values and count malformed records by
   physical line.
 
+- **Reject truncated porcelain rename entries and fix duplicated `deps` commit titles (#3844 by @RobinALG87).**
+  `omh coding commit-plan` now raises `CommitPlanError` when a `-z` rename/copy entry has an empty original path
+  and suggests `chore(deps): ...` instead of `chore(deps)(deps): ...`.
+
 - **omher 1.3.6.** Pictures sent while a bot works reach Hermes at once and survive a reload, the Details panel opens as a floating Overview, and Multi-Bot Rooms show on the Kanban board.
   - A picture sent mid-turn goes to Hermes' own queue right away instead of waiting in the app, and after a reload the bubble shows what was typed plus its pictures, without the `[Image attached at: …]`, `[screenshot]` or injected-context text the model saw (#3661).
   - Details opens as a floating Overview window at the top right that morphs into the docked sidebar on `Details ›` or any tool row, and back with `‹` (#3641).
@@ -72,6 +103,10 @@ All notable changes will be documented here.
   The command classifier accounts for clustered wrapper flags and directory changes before
   deciding whether a PR operation is covered.
 
+- **Keep the best-effort context-budget ledger resilient to corrupt JSON and bad field types (#3845 by @RobinALG87).**
+  Damaged `context-budget.json` files, invalid UTF-8, deep nesting, or non-integer fields degrade cleanly
+  to a fresh budget instead of crashing observe/show commands.
+
 - **Kanban DAG guard holds the final review handoff too (#3649).** With
   `OMH_KANBAN_DAG_GUARD=on`, a dispatched worker whose own DAG still has an
   unsettled verify node is now refused at `kanban_request_review` as well as at
@@ -82,6 +117,10 @@ All notable changes will be documented here.
 - **Verify saved output against the original bytes (#3819 by @RobinALG87).**
   Saved terminal output containing CRLF or carriage returns can be recovered without
   newline conversion.
+
+- **Accept Windows home-relative `~\` paths in `expand_input_path` (#3846 by @RobinALG87).**
+  Windows `Path('~') / 'subdir'` inputs now expand to the current user's home while POSIX stays strict on
+  `~/` and named-user `~other` expansion stays refused on every platform.
 
 - **Per-dispatch worker usage in the cost receipt (#3648).** `omh_run_summary`
   and `omh quality-evidence cost-receipt` now add `kanban_dispatches`: one read-only row per
@@ -95,12 +134,20 @@ All notable changes will be documented here.
   LSP edits supplied through multiple URIs for one real path are planned together.
   Conflicting edits are rejected before writing.
 
+- **Parse quoted, spaced, and multiline-string-safe Codex TOML headers in `omh mcp install` (#3847 by @RobinALG87).**
+  Uses stdlib `tomllib` and multiline-string tracking so `[mcp_servers."omh"]`, spaced headers, nested arrays,
+  and example headers inside multiline strings no longer duplicate or corrupt Codex `config.toml`.
+
 - **Verification gate.** Run `toolkit/scripts/witness.py` to check a regression
   test against a fix and its base in temporary worktrees and save a JSON receipt.
 
 - **Ignore YAML comments when reading compression defaults (#3821 by @RobinALG87).**
   A standalone comment no longer ends a configuration block. Inline comments no longer
   change the selected provider, and quoted hashes remain part of the value.
+
+- **Resolve relative imports from top-level modules and root `__init__.py` in codegraph (#3848 by @RobinALG87).**
+  Fixes `from .helper import ...` resolution so `omh codegraph` records internal import edges instead of
+  prefixing `app.` or `__init__.`.
 
 - **Spec-based local routing recipes.** `docs/LOCAL-MODELS.md` now maps machine
   memory (16 GB, 24–32 GB, 64 GB, 96–128 GB, server) to one `omh model-chains
@@ -113,6 +160,9 @@ All notable changes will be documented here.
 - **Reject drive-qualified diagnostic paths after normalization (#3822 by @RobinALG87).**
   Diagnostic requests reject bare drive letters and drive paths hidden behind current-
   directory components.
+
+- **Require non-boolean integer `attempt` and `max_retries` in `decide_failure` (#3849 by @RobinALG87).**
+  Aligns `decide_failure()` with `validate_failure_decision()` so float and string inputs raise `ValueError`.
 
 - **omher: let bots run commands on a remote machine (Hermes 1.0.5).** Each
   SSH computer in Settings › Remote machines has a "Let bots run commands
@@ -127,6 +177,10 @@ All notable changes will be documented here.
 - **Preserve dotfiles and recognize Windows path separators (#3823 by @RobinALG87).**
   Path-based recommendations keep leading dots and compare Windows paths with slash-based
   globs. Standalone escape tokens do not become edit targets.
+
+- **Validate host-session `activity` timestamps with `_tick()` in `approval_bypass` (#3850 by @RobinALG87).**
+  Rejects `NaN`, `Inf`, overflowing integers, and booleans in host session rows and clamps negative timestamps
+  to the Unix epoch so HUD approval-bypass projection never crashes.
 
 - **Credit for three omher fixes reported by @hajeu.** These omher bugs were
   found and reported by @hajeu on the Windows app (omher 1.3.5) and fixed

@@ -1,5 +1,5 @@
 {
-  "catalog_revision": "a23d84b6911e5d9c2f7407a4edb57d79142d93447fa7b5c99f35407733be1b69",
+  "catalog_revision": "e3ca953a1ca1afe0ed4c1fe299b516a840eb0a9acf5d3d238776dc1e844120d8",
   "files": {
     "omh-accessibility-audit/SKILL.md": "e3e15e3d5fed827e6643aa5739a1ebabaea1cf1b2f5a4e27fc6776129a74997a",
     "omh-accessibility-audit/references/a11y-rules.md": "615cc9eaa24ee36089d395b215cc25b2d9b0d2549f228a5f81df0553f45d2f75",
@@ -91,7 +91,7 @@
     "omh-data-share-review/SKILL.md": "0cfd65635f18b43433a38175015f7913514e75e9a956c130bce36f9360fb5c21",
     "omh-data-share-review/references/data-share-method.md": "04318244ccf5f1735ca9961319e84919349f304907b72cd13279baedca3d1b7f",
     "omh-data-share-review/toolkit/README.md": "9483ee1f217de33e580456c0e7e52e3329275e732afcfc613a37ab692bb6a912",
-    "omh-data-share-review/toolkit/scripts/residual_scan.py": "d283caa20f78319ac80ff769bd0d77458f11bb0f052d6c21c716091aa7d61379",
+    "omh-data-share-review/toolkit/scripts/residual_scan.py": "812ca46f3bfb4da03c381fb7acbafda4fae136e0fdc16e030d4ffa9075d31b92",
     "omh-decide/SKILL.md": "3f2cb6b1161ff41654a94aa4635f8e5e02b07b1a1c265eebe1f01e1fbac5a2ee",
     "omh-decide/references/capacity-planning.md": "7fb0ec958db4a6b5e70b4786e1856e32ab429513443324f00522ecfe86522674",
     "omh-decide/references/decision-records.md": "6413bf186506a95d37b6fc520b74b8ea5fdbb27996a8c5c74ffcbb3d6e8eac7f",
@@ -166,7 +166,7 @@
     "omh-harness-session-inventory/SKILL.md": "816805878e9e944396119e33c27c2f8cae0aa55221d1444f1a2029988234a86f",
     "omh-heretic/SKILL.md": "9c31015462739c72d40b565c62935ec33594eaef8b262075bf4337b344ae31ff",
     "omh-heretic/toolkit/README.md": "ca66092f5737b02d43cb06009e8c8f8e6c5881d7ae9f924ce81607733a43128e",
-    "omh-heretic/toolkit/scripts/marker_rate.py": "5c8c4b21a769050f7f6bae454834ee61f25b2779a7ca574fb79c5be6af0bd1a9",
+    "omh-heretic/toolkit/scripts/marker_rate.py": "74b89d62a367e75b71a63e941a672e9b1c116d1725e02f95ad391616423a580e",
     "omh-heretic/toolkit/scripts/pareto_pick.py": "b5b25736d999f47daa3f2c526cc251461debe7ffbfb2b5e5e9f01bc9670eb3ae",
     "omh-iac-change/SKILL.md": "40e31a867a780129cf84475d2c64e0e7c1a73dd1c7b1b4b131dc7f107b1fd5ef",
     "omh-iac-change/references/iac-change-method.md": "aab5dacb221b238982fc4b5486a448eda3ae8dcb8a22a841ce37c3d099368237",

@@ -276,7 +276,8 @@ def _json_objects(stdout_text: str) -> list[dict[str, Any]]:
     single-object case for `claude -p --output-format json`.
     """
     objects: list[dict[str, Any]] = []
-    for index, raw_line in enumerate(stdout_text.splitlines()):
+    lines = stdout_text.replace("\r\n", "\n").replace("\r", "\n").split("\n", MAX_STDOUT_LINES)
+    for index, raw_line in enumerate(lines):
         if index >= MAX_STDOUT_LINES:
             break
         line = raw_line.strip()
