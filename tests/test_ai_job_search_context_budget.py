@@ -327,7 +327,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 1130 -> 1406: the one reply line takes back the turn-ending rule.
         # 1406 -> 1180: the tail drops its second skill-common-rail pointer; the
         # Workflow Lane line already names the rail (measured).
-        self.assertEqual(len(sections['Runtime Evidence']), 1180)
+        # 1180 -> 1159: the dynamic reply-language tail replaces the longer
+        # SOUL-first reply-language wording (-21, measured).
+        self.assertEqual(len(sections['Runtime Evidence']), 1159)
         self.assertLessEqual(len(feature[0].content.encode()), 5735)
         legacy_templates = [t for t in templates if t.name != FEATURE]
         legacy_hashes = {}
@@ -684,7 +686,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # #3786 added mobile-pair alone (4adc2a62...7b5e -> d1a9b569...3c33).
         # Only dag-ulw changed for opt-in repair limits and bounded continuation (#3783).
         # Only dag-ulw changed for same-turn continuation and the profile repair cap (#3783, #3793).
-        self.assertEqual(_digest(legacy_hashes), '3996255e8424a4a9737f3d8a55f6324b198c99abdf7643a1aa6809b2eb2f9819')
+        # Re-derived for dynamic reply-language guidance across skill tails and show-reel
+        # (2026-12-19, 3996255e...9819 -> 888b9c1a...11ea); repeated bytes fall from 89388 to 88737.
+        self.assertEqual(_digest(legacy_hashes), '888b9c1a7bdec6ba71a0b3b21855f22fe37a5d352c1f679b807569285ac511ea')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
@@ -721,7 +725,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 87913 -> 87866: the shorter shared search opening saves 47 repeated bytes.
         # 87866 -> 89388: mobile-pair's Workflow Lane (342) and Runtime Evidence (1180) rails; dropping only
         # that body reproduces 87866.
-        self.assertEqual(legacy['repeated']['bytes'], 89388)
+        # 89388 -> 88737: the tighter dynamic reply-language tail saves 651 repeated bytes.
+        self.assertEqual(legacy['repeated']['bytes'], 88737)
         delta = current['repeated']['bytes'] - legacy['repeated']['bytes']
         self.assertEqual(delta, len(sections['Workflow Lane']) + len(sections['Runtime Evidence']))
         self.assertLessEqual(delta, REPEATED_DELTA_CAP)
@@ -748,7 +753,7 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             'skill_index_line_max_chars': 99,  # Word-boundary cut matching Hermes' clip_skill_description (-1).
             'plugin_tool_schema_chars': 65295,  # dag node contract forbidden/stop (+134), Parked DAG waits (+429), delegation backends (+245), six routing-recipe categories (+213), opt-in omh-lsp tools (+2187), opt-in lsp_diagnostics (+396), identity argument (+143), dag node role (+85), dag node owner (+70), dag node local (+37) less the route fallback sentence (-1), then the ultrabrain head in the route example (+5), then omh_dag goal criteria (+226), then the criteria parameter's keep-the-condition description (+95), said in the positive form (+8), then dag node read_only (+45), then the observation parameter's field descriptions and the home-override wording trimmed (-9616), then four tool descriptions said in fewer words (-1225), then unified identities: the omh_dag identity reference (+122), omh_delegate_route `attempt` and identity description (+303), omh_role directory and `identity` argument (+220), then omh_dag escalation (+224), then omh_dag carry_forward (+188), then omh_omher_terminal (+668), then the omh_dag node review_focus (+130), then omh_dag owner accepts a configured executor id (+65: pattern in place of the closed enum, on node and export owner), then the dag-ulw fast path: omh_dag define `fast` (+215) and batched settle `settles` (+379), then omh_memory consolidation `resolve` (+130). omh_ui (+531). Then omh_dag ready `node` for a parked node whose wait ended (+39). Then omh_memory verbatim/wing/room + tightened descriptions (-645). Then the review split: review-deep and review-wide in both category enums (+40). Then omh_dag local inference description (+145). Then omh_dag max_repair_cycles and strategy (+218).
             'pre_llm_call_context_chars_max': 6001,  # The pi-family runtime rename (+6), the route-hint dedup (-154), then the console choices line (+409), then its ask-shape rule (+53), then tightened skill_candidate_line (-29).
-            'pre_llm_call_context_fallback_chars_max': 7674,  # The same rename (+6), the human-voice primer sentence (+116), the route-hint dedup (-154), then the console choices line (+409), then the mid-turn steer sentence (+117), then the ask-shape rule (+53), then tightened candidate line (-29) and primer scope (+4).
+            'pre_llm_call_context_fallback_chars_max': 7637,  # The same rename (+6), the human-voice primer sentence (+116), the route-hint dedup (-154), then the console choices line (+409), then the mid-turn steer sentence (+117), then the ask-shape rule (+53), then tightened candidate line (-29) and primer scope (+4), then dynamic reply-language rule (-37).
             'awareness_primer_markdown_chars': 4170,  # Human-voice reply sentence (+110), full skill names in the checkpoint (+55), then loadable labels there (+49), on the card and cue lines (+239) and in the lane keys (+78), then the mid-turn steer line (+117).
             'awareness_primer_context_chars': 1677,  # The same sentence (+120), then the mid-turn steer line (+117).
             'awareness_workflow_context_chars_max': 1500,

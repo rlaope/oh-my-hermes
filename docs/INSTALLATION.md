@@ -2732,6 +2732,8 @@ omh quickstart --json
 
 Use `omh quickstart --language en` or `omh quickstart --language ko` to select
 English or Korean starter examples in the terminal. You can also set `OMH_LANG`.
+Both control OMH's terminal CLI output only, never chat reply language: in chat,
+reply language follows the active user or channel dynamically.
 The JSON card is not localized. `omh quickstart` exits 0 when it prints a card,
 even if setup needs attention. Run `omh doctor` for a diagnostic exit status:
 it exits 1 when a blocking check fails.
