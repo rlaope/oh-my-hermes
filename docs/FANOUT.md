@@ -1345,6 +1345,14 @@ the unit fails and says so; OMH does not retry in a looser permission mode.
   soft-denies an action it cannot get approval for, prints a notice to stderr
   and still exits 0. Without a clean descendant commit the unit fails. Review
   your own scoped `permissions.allow` rules rather than switching to a looser mode.
+- On macOS, a fenced `agy` unit (`sandbox-exec`) cannot run shell commands or
+  commit today: `agy` allocates a PTY (`/dev/ptmx` and a runtime-assigned
+  `/dev/ttys*` slave device) for every shell command, and the fence denies PTY
+  allocation rather than allowing `/dev/ttys*` across the operator's other
+  terminal sessions (upstream:
+  [google-antigravity/antigravity-cli#2679](https://github.com/google-antigravity/antigravity-cli/issues/2679)).
+  On macOS, pick another executor for fenced writing units until `agy` can run
+  commands without a PTY.
 - `agy` is a reserved id. Rename any custom `[executors.agy]` table to an unused
   id such as `[executors.my-agy]` and update its owner references. The program
   in `argv` can stay `agy`. Even `add agy --force` cannot overwrite the table.

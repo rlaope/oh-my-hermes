@@ -138,6 +138,12 @@ class ExecutorsCliTests(unittest.TestCase):
         self.assertEqual(probe.call_args.args[0], [str(binary), "--version"])
         self.assertFalse(result["checked"][0]["validated"])
 
+    def test_fanout_docs_record_agy_macos_fence_pty_boundary(self) -> None:
+        doc = (Path(__file__).resolve().parents[1] / "docs" / "FANOUT.md").read_text(encoding="utf-8")
+        self.assertIn("google-antigravity/antigravity-cli/issues/2679", doc)
+        self.assertIn("cannot run shell commands", doc)
+        self.assertIn("/dev/ttys*", doc)
+
     def test_custom_agy_is_reserved_and_never_overwritten(self) -> None:
         original = 'schema_version = 1\n[executors.agy]\nargv = ["agy", "-p", "{prompt}"]\n'
         self.write_config(original)
