@@ -44,6 +44,7 @@ from urllib.parse import urlparse
 
 from .delegation_routing import _config_path, _read_config_snapshot, read_delegation_settings
 from .local_runtime import is_known_cloud_proxy_provider_id
+from .net_scope import is_tailscale_address, is_tailscale_hostname
 from .route_endpoint_guard import BOM
 
 DEFAULT_BACKEND = "default"
@@ -166,7 +167,6 @@ _LOCAL_PROVIDERS = frozenset(
 )
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 _CONTAINER_LOCAL_SUFFIXES = (".docker.internal", ".containers.internal", ".lima.internal", ".local")
-_TAILSCALE_CGNAT = ipaddress.IPv4Network("100.64.0.0/10")
 
 
 class _Unsupported(ValueError):
@@ -447,7 +447,7 @@ def option_chain(
 
 
 def _local_host(base_url: str) -> bool:
-    """Hermes' `is_local_endpoint`: loopback, container DNS, unqualified or `.local` hosts, private and Tailscale IPs."""
+    """Hermes' `is_local_endpoint`: loopback, container DNS, unqualified or `.local` hosts, private and Tailscale IPs (and MagicDNS names)."""
     raw = base_url.strip()
     try:
         host = (urlparse(raw if "://" in raw else f"//{raw}").hostname or "").lower().rstrip(".")
@@ -455,14 +455,15 @@ def _local_host(base_url: str) -> bool:
         return False
     if not host:
         return False
-    if host in _LOCAL_HOSTS or host.endswith(_CONTAINER_LOCAL_SUFFIXES) or ("." not in host and ":" not in host):
+    if (host in _LOCAL_HOSTS or host.endswith(_CONTAINER_LOCAL_SUFFIXES) or is_tailscale_hostname(host)
+            or ("." not in host and ":" not in host)):
         return True
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
         return False
     return bool(address.is_private or address.is_loopback or address.is_link_local
-                or (isinstance(address, ipaddress.IPv4Address) and address in _TAILSCALE_CGNAT))
+                or is_tailscale_address(address))
 
 
 def is_local_option(option: Mapping[str, str]) -> bool:

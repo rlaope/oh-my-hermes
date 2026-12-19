@@ -49,9 +49,9 @@ def decide_failure(
     source: str = "",
 ) -> dict[str, Any]:
     """Build an actionable decision without echoing the failure text."""
-    if isinstance(attempt, bool) or attempt < 0:
+    if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 0:
         raise ValueError("attempt must be a non-negative integer")
-    if isinstance(max_retries, bool) or max_retries < 0:
+    if not isinstance(max_retries, int) or isinstance(max_retries, bool) or max_retries < 0:
         raise ValueError("max_retries must be a non-negative integer")
     kind, reason_code = classify_failure(error)
     action = {

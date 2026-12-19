@@ -277,8 +277,8 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   she is folded, another tab is open, the panel is closed or the window is hidden; at rest she is drawn 15 times a
   second, 60 while something moves (pointer tracking, turns, or TTS lip-sync), at no more than 1.5 device pixels a CSS pixel; and the system's "reduce motion"
   is her default. Her choices live in this computer's `localStorage` (`omher.her`) (`e2e/her.spec.ts`).
-- **Remote machines over SSH** (`src-tauri/src/peers.rs`, `src/peers/`): the sidebar `+` › Connect over SSH (or the
-  chip under a bot's `omher-peer` reply, or Settings › Remote machines) takes a host from `~/.ssh/config` or
+- **Remote machines over SSH** (`src-tauri/src/peers.rs`, `src/peers/`, `src-tauri/src/tailscale.rs`): the sidebar `+` › Connect over SSH (or the
+  chip under a bot's `omher-peer` reply, or Settings › Remote machines) takes a host from `~/.ssh/config`, an online Tailscale peer's MagicDNS name (`tailscale status --json`, rule 107), or
   `user@host`, checks it and shows the exact `ssh` command, the Hermes found there and its bots; only Connect saves it
   to `~/.omher/peers.json`. The shell runs the person's own `ssh` with a fixed argv (`BatchMode=yes`, so a key or the
   ssh agent only; a host that wants a password is told to run `ssh-copy-id`), copies omher's bridge to the other

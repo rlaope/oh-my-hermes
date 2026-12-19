@@ -32,12 +32,13 @@ def _covered(target: str, scope: Iterable[str], base: str, *, resolve: bool = Tr
     # Structured writes follow links. A snapshot names directory entries, including
     # the link itself, so a link created after hand-out must never expand a scope.
     normalize = _comparable if resolve else _lexical
-    relative = os.path.relpath(target, base).replace(os.sep, "/")
+    relative = os.path.relpath(target, base).replace(os.sep, "/") if _inside(target, base) else None
     for entry in scope:
         if _inside(target, normalize(os.path.join(base, os.path.expanduser(entry)))):
             return True
-        if "*" in entry or "?" in entry:
-            pattern = (entry[2:] if entry.startswith("./") else entry).replace(os.sep, "/").casefold().replace("[", "[[]")
+        if relative is not None and ("*" in entry or "?" in entry):
+            normalized = entry.replace("\\", "/").replace(os.sep, "/")
+            pattern = normalized.removeprefix("./").casefold().replace("[", "[[]")
             if fnmatch.fnmatchcase(relative, pattern):
                 return True
     return False

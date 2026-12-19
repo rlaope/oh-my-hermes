@@ -10,15 +10,26 @@ import unittest
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "lib"))
 
-from common import CONDITIONS, artifact_is_safe  # noqa: E402
+from common import CONDITIONS, SCHEMA, artifact_is_safe  # noqa: E402
 from common import append_jsonl, tree_digest, write_json  # noqa: E402
 from runner import doctor, execute_one  # noqa: E402
-from statistics import analyze  # noqa: E402
+from statistics import analyze, read_jsonl  # noqa: E402
 from auditing import audit  # noqa: E402
 from validation import validate  # noqa: E402
 
 
 class OmhBenchmarkFrameworkTests(unittest.TestCase):
+    def test_jsonl_keeps_unicode_separators_and_rejects_blank_records(self) -> None:
+        row = {"schema_version": SCHEMA, "task_id": "a\u0085b\u2028c\u2029d"}
+        with TemporaryDirectory() as root:
+            path = Path(root) / "runs.jsonl"
+            data = json.dumps(row, ensure_ascii=False).encode() + b"\r\n"
+            path.write_bytes(data)
+            self.assertEqual(read_jsonl(path), [row])
+            path.write_bytes(data + b"\n")
+            with self.assertRaises(json.JSONDecodeError):
+                read_jsonl(path)
+
     def test_doctor_reports_omh_hermes_child_contract(self) -> None:
         result = doctor(BASE, BASE / "manifest.json")
         self.assertTrue(result["ok"])

@@ -14,6 +14,7 @@ than the scorer does.
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 from typing import Any
@@ -63,7 +64,7 @@ def _rows_from_text(text: str, *, name: str) -> tuple[list[Any], list[dict[str, 
         return list(document), []
     rows: list[Any] = []
     problems: list[dict[str, str]] = []
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(io.StringIO(text, newline=None), start=1):
         candidate = line.strip()
         if not candidate:
             continue

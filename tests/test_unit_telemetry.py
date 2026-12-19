@@ -173,6 +173,14 @@ class ClaudeCodeOwnerTests(unittest.TestCase):
         self.assertEqual(payload["input_tokens"], 7)
         self.assertEqual(payload["output_tokens"], 3)
 
+    def test_claude_stream_keeps_unicode_line_separator_in_final_result(self) -> None:
+        first = '{"type":"assistant","message":{"usage":{"input_tokens":2}}}'
+        last = '{"type":"result","result":"a\u2028b","usage":{"input_tokens":17}}'
+        for newline in ("\n", "\r\n", "\r"):
+            with self.subTest(newline=newline):
+                payload = parse_unit_telemetry("claude-code", first + newline + last)
+                self.assertEqual(payload["input_tokens"], 17)
+
     def test_claude_result_total_cost_usd_is_read_as_the_reported_cost(self) -> None:
         event = {**CLAUDE_RESULT_EVENT, "total_cost_usd": 0.4213}
         payload = parse_unit_telemetry("claude-code", jsonl(event))

@@ -2,12 +2,11 @@
 // disk over a local server as a visitor sees them.
 // 1. The home page's hero mounts the live interactive omher preview (site/app-preview) cleanly over the pixel-matched
 //    still image on desktop screens in every site language (1280x900), with no competing video.
-// 2. The preview page itself, at the 1320x800 width the hero lays it out at: the chat header keeps the bot name,
-//    the whole model name, the effort word and the panel button, and nothing in it overlaps, through the story loop in
-//    which Kami's places chip goes from none to "1 other place" to "2 other places", whatever the site language and
-//    the browser's (the preview stays English). Below a 470px chat the places chip is what gives way.
+// 2. At 1200x720 the chat header keeps the bot name and panel button without overlap as Kami's chip goes from
+//    no other places to one and then two. The composer shows the whole model name and effort throughout the story.
+//    The preview stays English in every site and browser language tested.
 // 3. The bot chat is the widest column (the Plans panel starts at 352px), and the panel's own handle resizes it: a drag
-//    and the arrow keys, both ways, between the app's limits, with the model name still whole in the narrowest chat.
+//    and the arrow keys, both ways, between the app's limits, with both composer labels still whole in the narrowest chat.
 import { expect, test, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -43,20 +42,22 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
+type Label = { text: string; clientWidth: number; scrollWidth: number };
+
 type Sample = {
   kids: { cls: string; l: number; r: number }[];
   inner: number;
-  model: [string, number, number] | null;
+  model: Label | null;
   name: [number, number] | null;
-  eff: [number, number] | null;
+  eff: Label | null;
   places: string | null;
   panelButton: boolean;
   dot: boolean;
 };
 
-/** One reading of the chat header inside the preview iframe. The story also passes through a terminal session
+/** Read the active chat header and its adjacent composer pane. The story also passes through a terminal session
     (`ss-head-*`) and pages (`pg-head`), whose headers share the test id; only the chat header is read. */
-function readHeader(): Sample | null {
+function readChat(): Sample | null {
   const h = [...document.querySelectorAll('[data-testid="header"]')].find(
     (el) => !el.querySelector(".ss-head-mark") && !el.classList.contains("pg-head"),
   );
@@ -66,7 +67,14 @@ function readHeader(): Sample | null {
     const el = h.querySelector(sel);
     return el ? [el.clientWidth, el.scrollWidth] : null;
   };
-  const ml = h.querySelector('[data-testid="model-label"]');
+  const pill = h.nextElementSibling?.matches(".pane[data-pane]")
+    ? h.nextElementSibling.querySelector('[data-testid="composer-box"] [data-testid="model-pill"]')
+    : null;
+  const label = (id: string): Label | null => {
+    const el = pill?.querySelector(`[data-testid="${id}"]`);
+    if (!el || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || !el.clientHeight) return null;
+    return { text: el.textContent ?? "", clientWidth: el.clientWidth, scrollWidth: el.scrollWidth };
+  };
   const shown = (el: Element | null) => !!el && el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility !== "hidden";
   return {
     kids: [...h.children].map((c) => {
@@ -74,13 +82,17 @@ function readHeader(): Sample | null {
       return { cls: String(c.className).split(" ")[0], l: b.left, r: b.right };
     }),
     inner: hr.right - parseFloat(getComputedStyle(h).paddingRight),
-    model: ml ? [ml.textContent ?? "", ml.clientWidth, ml.scrollWidth] : null,
+    model: label("model-label"),
     name: wh(".head-title"),
-    eff: wh('[data-testid="reasoning-label"]'),
+    eff: label("reasoning-label"),
     places: h.querySelector('[data-testid="places-label"]')?.textContent ?? null,
     panelButton: shown(h.querySelector('[data-testid="panel-button"]')),
     dot: shown(h.querySelector('[data-testid="panel-button-live"]')),
   };
+}
+
+function whole(label: Label | null, text: string): boolean {
+  return label?.text === text && label.clientWidth > 0 && label.scrollWidth <= label.clientWidth;
 }
 
 /** The preview page on its own, at the 1200x720 the hero's iframe used, once its story has drawn the run graph. */
@@ -89,6 +101,8 @@ async function openPreview(page: Page, lang = "en") {
   await page.goto(`${base}/app-preview/?lang=${lang}`, { waitUntil: "load" });
   await page.waitForFunction(() => !!(window as unknown as { __omherPreview?: unknown }).__omherPreview, null, { timeout: 45_000 });
   await expect(page.locator('[data-testid="run-node"]').first()).toBeVisible({ timeout: 45_000 });
+  // The graph can render before the composer has finished mounting.
+  await expect.poll(async () => (await page.evaluate(readChat))?.model?.text).toBe("Opus 5.5");
 }
 
 async function watch(page: Page, lang: string): Promise<{ samples: Sample[]; problems: string[] }> {
@@ -102,13 +116,13 @@ async function watch(page: Page, lang: string): Promise<{ samples: Sample[]; pro
   // the story lands the second place ~40-46 s into a loop; watch until it has been on screen a while, at most 70 s
   let twoAt = 0;
   while (Date.now() - t0 < 70_000 && !(twoAt && Date.now() - twoAt > 4000)) {
-    const s = await frame!.evaluate(readHeader);
+    const s = await frame!.evaluate(readChat);
     if (s) {
       samples.push(s);
       const at = `${lang} @${((Date.now() - t0) / 1000).toFixed(1)}s (places: ${s.places ?? "none"})`;
-      if (!s.model || s.model[0] !== "Opus 5.5" || s.model[2] > s.model[1]) problems.push(`${at}: model label ${JSON.stringify(s.model)}`);
+      if (!whole(s.model, "Opus 5.5")) problems.push(`${at}: model label ${JSON.stringify(s.model)}`);
       if (!s.name || s.name[1] > s.name[0]) problems.push(`${at}: bot name cut ${JSON.stringify(s.name)}`);
-      if (!s.eff || s.eff[1] > s.eff[0]) problems.push(`${at}: effort cut ${JSON.stringify(s.eff)}`);
+      if (!whole(s.eff, "high")) problems.push(`${at}: effort label ${JSON.stringify(s.eff)}`);
       if (!s.panelButton) problems.push(`${at}: no panel button`);
       for (let i = 0; i + 1 < s.kids.length; i++)
         if (s.kids[i].r > s.kids[i + 1].l + 0.5) problems.push(`${at}: ${s.kids[i].cls} overlaps ${s.kids[i + 1].cls}`);
@@ -147,7 +161,7 @@ test("the hero mounts the interactive live omher preview on desktop in every sit
   }
 });
 
-test("the preview page's chat header shows the whole model name through the story loop, whatever the language", async ({ browser }) => {
+test("the preview keeps the chat header and composer model and effort readable through the story in every site language", async ({ browser }) => {
   test.setTimeout(180_000);
   const ctxs = await Promise.all(["en", "ko", "ja", "zh"].map((lang) => browser.newContext({ viewport: { width: 1200, height: 720 }, locale: LOCALE[lang] })));
   const runs = await Promise.all(["en", "ko", "ja", "zh"].map(async (lang, i) => watch(await ctxs[i].newPage(), lang)));
@@ -174,12 +188,10 @@ test("the preview page's Plans panel starts narrow and resizes by drag and arrow
   const cols = () =>
     frame.evaluate(() => {
       const w = (s: string) => Math.round(document.querySelector(s)!.getBoundingClientRect().width);
-      const ml = document.querySelector('[data-testid="header"] [data-testid="model-label"]');
       return {
         side: w('[data-testid="sidebar"]'),
         chat: w(".main"),
         panel: w('[data-testid="details"]'),
-        model: ml ? [ml.clientWidth, ml.scrollWidth] : null,
         notes: ((window as unknown as { __omherPreviewToasts?: string[] }).__omherPreviewToasts ?? []).length,
       };
     });
@@ -212,7 +224,9 @@ test("the preview page's Plans panel starts narrow and resizes by drag and arrow
   expect(left.chat).toBeLessThan(start.chat - 100);
   const widest = await drag(-600);
   expect(widest.chat, "the chat stops at the app's 360px minimum").toBe(360);
-  expect(widest.model && widest.model[1] >= widest.model[0] && widest.model[0] > 0, "model name whole in a 360px chat").toBe(true);
+  const chat = await frame.evaluate(readChat);
+  expect(whole(chat?.model ?? null, "Opus 5.5"), "model name whole in a 360px chat").toBe(true);
+  expect(whole(chat?.eff ?? null, "high"), "effort whole in a 360px chat").toBe(true);
   const narrowest = await drag(700);
   expect(narrowest.panel, "the panel stops at the app's 260px minimum").toBe(260);
   expect(narrowest.chat).toBeGreaterThan(start.chat);

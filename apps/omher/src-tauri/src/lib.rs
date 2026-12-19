@@ -49,6 +49,7 @@ mod setup;
 mod shell_init;
 #[cfg(all(test, unix))]
 mod ssh_bench;
+mod tailscale;
 mod tasks;
 mod term_history;
 mod term_import;
@@ -1497,11 +1498,20 @@ fn no_peer_links_in_remote_mode(remote: &remote::Remote) -> Result<(), String> {
 }
 
 /// The host field's suggestions: `Host` aliases from `~/.ssh/config` (read only, bounded, a regular file only:
-/// `peers::read_ssh_config`; patterns skipped).
+/// `peers::read_ssh_config`; patterns skipped), then online Tailscale peers' MagicDNS names (rule 107: one read-only
+/// `tailscale status --json`, none when Tailscale is absent or fails).
 #[tauri::command]
 async fn peers_hosts() -> Result<Vec<String>, String> {
     let home = user_home()?;
-    Ok(peers::ssh_config_hosts(&peers::read_ssh_config(&home)))
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = peers::read_ssh_config(&home);
+        let tailscale = tailscale::status_json()
+            .map(|text| tailscale::online_peer_hosts(&text))
+            .unwrap_or_default();
+        peers::host_suggestions(&config, &tailscale)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Check a host for the confirm card: the fixed `ssh` link comes up, and the card reads the remote's bots through

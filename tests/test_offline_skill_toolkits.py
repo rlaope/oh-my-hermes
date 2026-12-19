@@ -47,6 +47,21 @@ class OfflineSkillToolkitsTests(unittest.TestCase):
             self.assertIn((canonical, rel), builtin_keys)
             self.assertIn((label, rel), portable_keys)
 
+    def test_residual_scan_unicode_separators_in_jsonl_fields(self) -> None:
+        with TemporaryDirectory() as tmp:
+            for suffix in ("jsonl", "ndjson"):
+                path = Path(tmp) / f"rows.{suffix}"
+                path.write_bytes('{"note":"a\u0085b\u2028c\u2029user@example.org"}\r{}\r\n{}\n'.encode("utf-8"))
+                output = subprocess.run(
+                    [sys.executable, str(RESIDUAL_SCAN), "--input", str(path), "--json"],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(output.returncode, 1, output.stderr)
+                payload = json.loads(output.stdout)
+                self.assertEqual(payload["format"], suffix)
+                self.assertEqual(payload["line_count"], 3)
+                self.assertEqual(payload["fields_with_hits"]["note"]["email"], 1)
+
     def test_residual_scan_detects_pii_and_secrets_without_echoing_values(self) -> None:
         secret_email = "alice.secret@example.org"
         secret_key = "sk-proj-TestValueNeverEcho1234567890"

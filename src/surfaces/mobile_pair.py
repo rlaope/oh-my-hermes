@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..plugin_bundle.omh.net_scope import is_tailscale_address
 from .mobile_status import Reader, Runner
 
 PAIR_SCHEMA_VERSION = "omh_mobile_pair/v1"
@@ -371,7 +372,6 @@ _IFCONFIG_INET_RE = re.compile(r"^\s*inet\s+(\d+\.\d+\.\d+\.\d+)\b", re.MULTILIN
 _IP_ADDR_INET_RE = re.compile(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/\d+")
 _SSHD_PORT_RE = re.compile(r"^\s*Port\s+(\d+)\s*$", re.MULTILINE | re.IGNORECASE)
 _HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$")
-_TAILSCALE_RANGE = ipaddress.ip_network("100.64.0.0/10")
 # macOS installs the CLI inside the app bundle; the standalone command is not always on PATH.
 _TAILSCALE_MAC_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
@@ -499,7 +499,7 @@ def host_candidates(*, platform: str, run: Runner, node_name: str,
         if text in seen or address.is_loopback or address.is_link_local or address.is_unspecified:
             continue
         seen.add(text)
-        if address in _TAILSCALE_RANGE:
+        if is_tailscale_address(address):
             # Shared with carrier-grade NAT: only Tailscale's own report makes this a Tailscale address.
             if tailscale is not None and text not in tailscale.ips:
                 ranked.append((3, {"host": text, "kind": "other"}))

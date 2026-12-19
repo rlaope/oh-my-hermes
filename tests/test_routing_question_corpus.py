@@ -4,12 +4,15 @@ import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from _local_package import load_local_package
 
 load_local_package()
 
+from omh.quality import routing_question_corpus as corpus_reader  # noqa: E402
 from omh.quality.reported_rate import reported_rate_shape_errors  # noqa: E402
 from omh.quality.routing_precision import (  # noqa: E402
     ROUTING_INTERVENTION_CASES,
@@ -605,6 +608,14 @@ class RoutingQuestionScoringTests(unittest.TestCase):
         self.assertEqual(corpus_shape_errors("not a corpus"), ("corpus is not an object",))
 
 
+def _loads_with_limits(text: str) -> object:
+    if text == '"integer-limit"':
+        raise ValueError("private integer detail")
+    if text == '"nesting-limit"':
+        raise RecursionError("private nesting detail")
+    return json.loads(text)
+
+
 class RoutingQuestionAnswerSourceTests(unittest.TestCase):
     """Both answer sources: a JSONL file, and a directory of recorded answers."""
 
@@ -615,6 +626,16 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
                 _synthetic_item("int-dispatch", INTERVENTION_CORPUS, "dispatch", "plan"),
             ]
         )
+
+    def test_jsonl_keeps_unicode_separators_inside_answers(self) -> None:
+        row = _answer_row("neg-1", "model", "a\u0085b\u2028c\u2029d", {})
+        with TemporaryDirectory() as root:
+            path = Path(root) / "answers.jsonl"
+            path.write_bytes((json.dumps(row, ensure_ascii=False) + "\r\n\rbroken\n").encode())
+            valid, broken = read_answer_source(path)
+        self.assertEqual(valid.answers, row["answers"])
+        self.assertEqual(broken.ref, "answers.jsonl:3")
+        self.assertIn("line is not JSON", broken.error)
 
     def test_a_jsonl_file_names_the_line_that_could_not_be_read(self) -> None:
         with TemporaryDirectory() as root:
@@ -638,6 +659,45 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
         self.assertEqual(arm["missed"], 0)
         self.assertEqual(score["arms"]["unknown"]["malformed"], 1)
         self.assertEqual(score["malformed"][0]["ref"], "answers.jsonl:3")
+
+    def test_jsonl_decoder_limits_preserve_neighbors_and_line_numbers(self) -> None:
+        before = _answer_row("neg-1", "model", NO_WORKFLOW_OPTION, {})
+        after = _answer_row("int-dispatch", "model", "plan", {})
+        decoder = SimpleNamespace(loads=_loads_with_limits, JSONDecodeError=json.JSONDecodeError)
+        with TemporaryDirectory() as root:
+            path = Path(root) / "answers.jsonl"
+            lines = [json.dumps(before), "", '"integer-limit"', "?", '"nesting-limit"', json.dumps(after)]
+            path.write_text("\n".join(lines), encoding="utf-8")
+            with patch.object(corpus_reader, "json", decoder):
+                rows = corpus_reader.read_answer_rows_from_jsonl(path)
+        self.assertEqual([r.ref for r in rows], [f"answers.jsonl:{n}" for n in (1, 3, 4, 5, 6)])
+        self.assertEqual([r.case_id for r in rows], ["neg-1", "", "", "", "int-dispatch"])
+        limit = "line is not JSON: decoder limit exceeded"
+        self.assertEqual([r.error for r in rows], ["", limit, "line is not JSON: Expecting value", limit, ""])
+        self.assertNotIn("private", repr(rows))
+
+    def test_directory_decoder_limits_preserve_neighbors_and_empty_failed_documents(self) -> None:
+        before = {
+            "schema_version": ROUTE_QUESTION_ANSWER_SCHEMA_VERSION,
+            "answer": _answer_row("neg-1", "model", NO_WORKFLOW_OPTION, {}),
+        }
+        after = dict(before, answer=_answer_row("int-dispatch", "model", "plan", {}))
+        decoder = SimpleNamespace(loads=_loads_with_limits, JSONDecodeError=json.JSONDecodeError)
+        with TemporaryDirectory() as root:
+            files = [json.dumps(before), '"nesting-limit"', "?", '"integer-limit"', json.dumps(after)]
+            for index, content in enumerate(files):
+                (Path(root) / f"{index}.json").write_text(content, encoding="utf-8")
+            with patch.object(corpus_reader, "json", decoder):
+                pairs = corpus_reader.read_route_answer_documents(Path(root))
+        self.assertEqual([doc for _, doc in pairs], [before, {}, {}, {}, after])
+        self.assertEqual([r.ref for r, _ in pairs], [f"{i}.json" for i in range(5)])
+        self.assertEqual([r.case_id for r, _ in pairs], ["neg-1", "", "", "", "int-dispatch"])
+        limit = "record is not readable JSON: decoder limit exceeded"
+        self.assertEqual(
+            [r.error for r, _ in pairs],
+            ["", limit, "record is not readable JSON: Expecting value", limit, ""],
+        )
+        self.assertNotIn("private", repr(pairs))
 
     def test_a_directory_of_recorded_answers_joins_by_question_digest(self) -> None:
         row = _answer_row("", "", "plan", {"plan": 0.9})

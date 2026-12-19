@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -88,7 +89,7 @@ def _append_journal(rows: list[dict[str, object]], path: Path, bucket: str) -> N
         rows.append(_row(bucket, "journal", None, problem="symlink_or_path_escape"))
         return
     try:
-        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        lines = io.StringIO(path.read_text(encoding="utf-8")) if path.is_file() else []
     except OSError:
         rows.append(_row(bucket, "journal", None, problem="corrupt_journal"))
         return

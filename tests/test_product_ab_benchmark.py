@@ -1855,6 +1855,17 @@ class ReportTests(unittest.TestCase):
         )
         return path
 
+    def test_jsonl_keeps_unicode_separators_and_physical_line_numbers(self) -> None:
+        row = dict(self.records[0], task_id="a\u0085b\u2028c\u2029d")
+        with TemporaryDirectory() as root:
+            path = Path(root) / "runs.jsonl"
+            data = json.dumps(row, ensure_ascii=False).encode() + b"\r\n\r"
+            path.write_bytes(data)
+            self.assertEqual(report.read_records(path), [row])
+            path.write_bytes(data + b"{}")
+            with self.assertRaisesRegex(ValueError, "invalid run record at line 3"):
+                report.read_records(path)
+
     def test_the_four_numbers_come_out_of_one_arm_summary(self) -> None:
         summary = report.arm_summary({str(row["task_id"]): row for row in self.records[:3]})
         self.assertEqual(summary["passed"], 1)

@@ -537,7 +537,7 @@ def _latest_plugin_observation(home: Path) -> dict[str, Any] | None:
         return None
     latest: dict[str, Any] | None = None
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8").split("\n")
     except OSError:
         return None
     for line in lines:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -261,14 +260,16 @@ def _ensure_codex_toml_server(
         ]
     )
     lines = config_text.splitlines()
+    header_paths = _toml_line_header_paths(lines)
     output: list[str] = []
     index = 0
     removed = False
     while index < len(lines):
-        if _codex_omh_table_header(lines[index]):
+        path = header_paths[index]
+        if path is not None and path[:2] == ("mcp_servers", "omh"):
             removed = True
             index += 1
-            while index < len(lines) and not _toml_table_header(lines[index]):
+            while index < len(lines) and header_paths[index] is None:
                 index += 1
             continue
         output.append(lines[index])
@@ -297,22 +298,95 @@ def _json_server_present(server: object, *, command_as_list: bool) -> bool:
     return isinstance(command, str) and bool(command.strip()) and isinstance(args, list) and args[-2:] == ["mcp", "serve"]
 
 
-def _toml_table_header(line: str) -> bool:
-    return _toml_header_name(line) is not None
+def _toml_line_header_paths(lines: list[str]) -> list[tuple[str, ...] | None]:
+    paths: list[tuple[str, ...] | None] = []
+    multiline_delim: str | None = None
+    for line in lines:
+        if multiline_delim is None:
+            paths.append(_toml_header_path(line))
+        else:
+            paths.append(None)
+        multiline_delim = _scan_toml_multiline_state(line, multiline_delim)
+    return paths
 
 
-def _codex_omh_table_header(line: str) -> bool:
-    name = _toml_header_name(line)
-    return bool(name == "mcp_servers.omh" or (name and name.startswith("mcp_servers.omh.")))
+def _scan_toml_multiline_state(line: str, multiline_delim: str | None) -> str | None:
+    index = 0
+    length = len(line)
+    while index < length:
+        if multiline_delim is not None:
+            if multiline_delim == '"""' and line[index] == "\\":
+                index += 2
+                continue
+            if line.startswith(multiline_delim, index):
+                quote = multiline_delim[0]
+                end = index + 3
+                # TOML allows up to two extra quotes immediately before closing """ / '''.
+                while end < length and end - index < 5 and line[end] == quote:
+                    end += 1
+                multiline_delim = None
+                index = end
+                continue
+            index += 1
+            continue
+
+        ch = line[index]
+        if ch == "#":
+            break
+        if line.startswith('"""', index):
+            multiline_delim = '"""'
+            index += 3
+            continue
+        if line.startswith("'''", index):
+            multiline_delim = "'''"
+            index += 3
+            continue
+        if ch == '"':
+            index += 1
+            while index < length:
+                if line[index] == "\\":
+                    index += 2
+                    continue
+                if line[index] == '"':
+                    index += 1
+                    break
+                index += 1
+            continue
+        if ch == "'":
+            index += 1
+            while index < length:
+                if line[index] == "'":
+                    index += 1
+                    break
+                index += 1
+            continue
+        index += 1
+    return multiline_delim
 
 
-def _toml_header_name(line: str) -> str | None:
+def _toml_header_path(line: str) -> tuple[str, ...] | None:
     stripped = line.strip()
-    if stripped.startswith("[["):
-        match = re.match(r"^\s*\[\[([^\]]+)\]\]", line)
-        return match.group(1).strip() if match else None
-    match = re.match(r"^\s*\[([^\]]+)\]", line)
-    return match.group(1).strip() if match else None
+    if not stripped.startswith("["):
+        return None
+    try:
+        parsed = tomllib.loads(f"{line}\n")
+    except tomllib.TOMLDecodeError:
+        return None
+    segments: list[str] = []
+    current: object = parsed
+    while isinstance(current, dict) and len(current) == 1:
+        key, value = next(iter(current.items()))
+        segments.append(key)
+        if isinstance(value, list):
+            if len(value) == 1 and isinstance(value[0], dict):
+                current = value[0]
+            else:
+                return None
+        else:
+            current = value
+    if not segments or current != {}:
+        return None
+    return tuple(segments)
 
 
 def _toml_string(value: str) -> str:

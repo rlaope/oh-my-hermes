@@ -269,19 +269,17 @@ def _session_yolo_row(
     """
     current = float(now if now is not None else time.time())
     for row in live_tui_session_rows(hermes_home):
-        activity = row["activity"]
+        tick = _tick(row.get("activity"))
         config = row["model_config"]
-        if not isinstance(activity, (int, float)) or (
-            current - float(activity) > APPROVAL_BYPASS_FRESH_SECONDS
-        ):
-            # The freshest live TUI row is already too old to describe a
-            # session anyone is looking at; nothing below it is fresher.
+        if tick is None or current - tick > APPROVAL_BYPASS_FRESH_SECONDS:
+            # The freshest live TUI row is already too old (or unreadable) to
+            # describe a session anyone is looking at; nothing below it is fresher.
             return None
         # A row without the key means the host never persisted a toggle
         # for this session; only the hook ledger can speak for it.
         if "yolo_mode" not in config:
             return None
-        return bool(config.get("yolo_mode")), float(activity)
+        return bool(config.get("yolo_mode")), tick
     return None
 
 
@@ -360,7 +358,7 @@ def effective_approval_bypass(
         # read time: the projection must not restamp old state as fresh.
         observed_ts = row[1] if row is not None and not config_off else current
         observed_at = (
-            datetime.fromtimestamp(float(observed_ts), tz=timezone.utc)
+            datetime.fromtimestamp(max(0.0, float(observed_ts)), tz=timezone.utc)
             .isoformat()
             .replace("+00:00", "Z")
         )
@@ -382,15 +380,13 @@ def _named_session_yolo_row(
     for row in live_tui_session_rows(hermes_home):
         if row.get("id") != session_id:
             continue
-        activity = row.get("activity")
-        if not isinstance(activity, (int, float)) or (
-            current - float(activity) > APPROVAL_BYPASS_FRESH_SECONDS
-        ):
+        tick = _tick(row.get("activity"))
+        if tick is None or current - tick > APPROVAL_BYPASS_FRESH_SECONDS:
             return None
         config = row.get("model_config")
         if not isinstance(config, dict) or "yolo_mode" not in config:
             return None
-        return bool(config.get("yolo_mode")), float(activity)
+        return bool(config.get("yolo_mode")), tick
     return None
 
 

@@ -20,6 +20,7 @@ Two things are pinned here:
 
 from __future__ import annotations
 
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -184,6 +185,30 @@ class VendoredReaderReceiptRuleTests(unittest.TestCase):
 
 
 class VendoredReaderParityTests(unittest.TestCase):
+    def test_only_the_latest_nonblank_string_id_can_back_each_claim(self) -> None:
+        claims = {"review": "review_observed", "ci": "ci_observed", "merge": "merged"}
+        for kind, claim in claims.items():
+            with TemporaryDirectory() as tmp:
+                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+                run_id = _executed_run(paths)
+                _pass_ci_and_merge(paths, run_id)
+                store = paths.runtime_external_effect_receipts_path
+                history = store.read_text(encoding="utf-8")
+                rows = map(json.loads, history.splitlines())
+                original = next(row for row in rows if row["effect_id"] == f"{kind}:{run_id}")
+                for value in (None, False, 42, ["marker"], {}, "", " \t ", "opaque-42"):
+                    with self.subTest(kind=kind, receipt_id=value):
+                        latest = {**original, "receipt_id": value, "supersedes_receipt_ref": original["receipt_id"]}
+                        store.write_text(history + json.dumps(latest) + "\n", encoding="utf-8")
+                        summary = _run_summary(paths, run_id)
+                        allowed = check_runtime_run(paths, run_id)["allowed_claims"]
+                        valid = value == "opaque-42"
+                        self.assertEqual(claim in allowed, valid)
+                        for section in (summary, summary["lifecycle"]):
+                            self.assertEqual(section[f"{kind}_observed"], valid)
+                        backed = set(claims) if valid else set(claims) - {kind}
+                        self.assertEqual(summary["external_effect_claims"]["receipt_backed"], sorted(backed))
+
     def test_vendored_status_order_covers_every_claim_it_demotes(self) -> None:
         for status in runtime_reader.RECEIPT_BACKED_RUN_CLAIMS:
             with self.subTest(status=status):
