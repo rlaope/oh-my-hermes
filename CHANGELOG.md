@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Keep reports readable after a routing record fails to decode (#3813 by @forgoneops).**
+  Unreadable records count against coverage without hiding the surrounding decisions or
+  changing the source files.
+
 - **Hermes can validate the middleware OMH already registers (#3807 by @AnthonyFrancis).**
   The manifest now lists all three middleware kinds, so Hermes 1.0.7 no longer
   rejects the bundle for missing declarations during an upgrade. No new middleware
@@ -22,6 +26,10 @@ All notable changes will be documented here.
   `<omh_home>/routing/executors.toml` to an unused id (such as
   `[executors.my-agy]`) and update owner references; even `add agy --force`
   will not overwrite a custom entry.
+
+- **Keep the composer still while Vim Space hints are active (#3816 by @DanRioDev).**
+  Space shortcuts now share the info line at every width. Arming and cancelling the leader
+  no longer move the input.
 
 - **Fast DAGs can resume a parent verification after the build settles (#3806, #3808 by @chaneegyu1892).**
   The foreground terminal can prompt the parent to finish its own check when
@@ -60,6 +68,10 @@ All notable changes will be documented here.
   - Each room keeps its unsent composer text as a draft across switches and reloads (#3657).
   - The room settings popover no longer sits inside the window drag region, so its controls take clicks (#3656).
   - A thread the bot opens inherits the model pick confirmed in the main chat (#3640).
+- **Respect wrapper flags and working directory changes (#3817 by @brixtonpham).**
+  The command classifier accounts for clustered wrapper flags and directory changes before
+  deciding whether a PR operation is covered.
+
 - **Kanban DAG guard holds the final review handoff too (#3649).** With
   `OMH_KANBAN_DAG_GUARD=on`, a dispatched worker whose own DAG still has an
   unsettled verify node is now refused at `kanban_request_review` as well as at
@@ -86,6 +98,10 @@ All notable changes will be documented here.
 - **Verification gate.** Run `toolkit/scripts/witness.py` to check a regression
   test against a fix and its base in temporary worktrees and save a JSON receipt.
 
+- **Ignore YAML comments when reading compression defaults (#3821 by @RobinALG87).**
+  A standalone comment no longer ends a configuration block. Inline comments no longer
+  change the selected provider, and quoted hashes remain part of the value.
+
 - **Spec-based local routing recipes.** `docs/LOCAL-MODELS.md` now maps machine
   memory (16 GB, 24–32 GB, 64 GB, 96–128 GB, server) to one `omh model-chains
   preset` command each, with the measured basis per row, and `omh-docs` routes
@@ -93,6 +109,10 @@ All notable changes will be documented here.
   section. `model-chains preset` now clamps an unsupported effort to the nearest
   allowed rung below it, so Nemotron 3 Super heavy lanes get `medium` instead of
   `none` (reasoning off).
+
+- **Reject drive-qualified diagnostic paths after normalization (#3822 by @RobinALG87).**
+  Diagnostic requests reject bare drive letters and drive paths hidden behind current-
+  directory components.
 
 - **omher: let bots run commands on a remote machine (Hermes 1.0.5).** Each
   SSH computer in Settings › Remote machines has a "Let bots run commands
@@ -114,6 +134,10 @@ All notable changes will be documented here.
   queue and survives a reload (#3661), switching a bot's model no longer
   stalls for five seconds or more (#3634), and adding a backup model no
   longer fails on a stale entry that matches the bot's own model (#3633).
+
+- **Keep rule text after Markdown dividers (#3824 by @RobinALG87).**
+  Importing an MDC file now preserves later sections and CRLF text. A delimiter must be on
+  a line of its own.
 
 - **omher: sound volume, hover cards off, and a steady reading position on resize.**
   - Settings › General › Sounds has a 0-100% volume slider. 100% (the default)

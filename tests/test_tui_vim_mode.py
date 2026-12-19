@@ -1332,26 +1332,14 @@ class LeaderHintTests(unittest.TestCase):
                         "Esc": "cancel",
                     },
                 )
-                if cols >= 80:
-                    below = app._leader_below_lines(cols)
-                    self.assertEqual(len(below), 1)
-                    below_text = line_text(below[0])
-                    self.assertIn("SPC:", below_text)
-                    self.assertIn("s sessions", below_text)
-                    self.assertIn("m model", below_text)
-                    if cols >= 120:
-                        self.assertIn("w watches", below_text)
-                    if cols >= 130:
-                        self.assertIn("Tab accept (no approvals)", below_text)
-                    self.assertIn("Esc cancel", below_text)
-                    self.assertLessEqual(len(below_text), cols)
-                else:
-                    info_str = line_text(app._info_line(cols))
-                    self.assertIn("NORMAL · SPC", info_str)
-                    self.assertIn("Esc cancel", info_str)
-                    if cols >= 60:
-                        self.assertIn("s sessions", info_str)
-                    self.assertLessEqual(len(info_str), cols)
+                info_str = line_text(app._info_line(cols))
+                self.assertIn("NORMAL · SPC", info_str)
+                self.assertIn("Esc cancel", info_str)
+                if cols >= 60:
+                    self.assertIn("s sessions", info_str)
+                self.assertLessEqual(len(info_str), cols)
+                # The followers ride the info line at every width: no row under the composer for them.
+                self.assertEqual(app.menu_under, [])
 
                 # Esc clears armed leader and hints cleanly.
                 app._on_input(ESC)
@@ -1470,7 +1458,7 @@ class LeaderHintTests(unittest.TestCase):
         app80._render()
         assert app80.frame_budget is not None
         self.assertGreaterEqual(app80.frame_budget.composer, 1)
-        self.assertEqual(app80.frame_budget.below, 1)
+        self.assertEqual(app80.frame_budget.below, 0)  # the followers take no row of their own
 
         # 10. Approval slot cancels armed leader and hides hints.
         app80._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
@@ -1558,20 +1546,25 @@ class LeaderHintTests(unittest.TestCase):
         app_rewind._on_input(Key(CHAR, " "))
         self.assertIn("esc again", line_text(app_rewind._info_line(40)))
 
-        # 80x24 telemetry and below-row Space followers remain intact
+        # 80x24: the model stays on the info line next to the Space followers
         app80, _client, _clock = vim_app(cols=80, rows=24)
         app80.model = "gpt-5.4"
         app80.effort = "high"
         app80._on_input(ESC)
         app80._on_input(Key(CHAR, " "))
         info80 = line_text(app80._info_line(80))
-        self.assertIn("gpt-5.4", info80)
-        self.assertIn("high", info80)
-        below80 = line_text(app80._leader_below_lines(80)[0])
-        self.assertIn("SPC:", below80)
-        self.assertIn("m model", below80)
-        self.assertIn("Esc cancel", below80)
-        self.assertLessEqual(len(below80), 80)
+        self.assertIn("gpt-5.4", info80)  # the effort label yields to the followers while armed
+        self.assertIn("NORMAL · SPC", info80)
+        self.assertIn("Esc cancel", info80)
+
+        # The largest follower set at 80 columns shortens by its omission ladder; Esc stays and the width holds.
+        for cols in (80, 90, 100):
+            app, _client, _clock = vim_app(cols=cols, rows=24)
+            app._on_input(ESC)
+            app._on_input(Key(CHAR, " "))
+            armed = line_text(app._info_line(cols))
+            self.assertIn("Esc cancel", armed)
+            self.assertLessEqual(len(armed), cols)
 
     def test_space_w_opens_watches_tab_without_gateway_calls(self) -> None:
         from omh.tui.bot_board import BotBoard

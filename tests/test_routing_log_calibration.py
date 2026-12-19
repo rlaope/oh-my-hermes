@@ -4,6 +4,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
@@ -51,6 +52,42 @@ def _write_runs(runs_dir: Path, records: dict[str, dict]) -> None:
 
 class ParseCoverageTests(unittest.TestCase):
     """A format skew that silently drops records would bias everything below it."""
+
+    def test_unreadable_json_preserves_surrounding_records(self) -> None:
+        valid = {
+            name: _record(name, updated_at="2026-08-01T01:00:00Z", margin=5, stage="rule", action="dispatch")
+            for name in ("a", "c")
+        }
+
+        def decode(data: str) -> object:
+            if data == '"deep nesting"':
+                raise RecursionError
+            if data == '"oversized integer"':
+                raise ValueError
+            return json.loads(data)
+
+        with TemporaryDirectory() as tmp:
+            runs = Path(tmp)
+            _write_runs(runs, valid)
+            (runs / "b").mkdir()
+            for case, data in (
+                ("invalid UTF-8", b'{"source":"\xff"}'),
+                ("deep nesting", b'"deep nesting"'),
+                ("oversized integer", b'"oversized integer"'),
+            ):
+                with self.subTest(case=case):
+                    (runs / "b" / "routing.json").write_bytes(data)
+                    with patch("omh.quality.routing_log_calibration.json") as decoder:
+                        decoder.loads.side_effect = decode
+                        records, coverage = collect_routing_records(runs)
+                    self.assertEqual(records, list(valid.values()))
+                    self.assertEqual(coverage.run_dirs_seen, 3)
+                    self.assertEqual(coverage.routing_records_found, 3)
+                    self.assertEqual(coverage.parsed, 2)
+                    self.assertEqual(coverage.skipped, {"unreadable_json": 1})
+                    self.assertEqual(coverage.to_payload()["skipped_total"], 1)
+                    self.assertEqual(coverage.to_payload()["parse_coverage_percent"], 66.7)
+                    self.assertEqual((runs / "b" / "routing.json").read_bytes(), data)
 
     def test_every_skipped_record_is_counted_under_a_named_reason(self) -> None:
         with TemporaryDirectory() as tmp:

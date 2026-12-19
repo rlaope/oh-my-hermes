@@ -99,13 +99,17 @@ def _normalized_workspace_path(value: object, *, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise DiagnosticProviderError(f"diagnostic_providers {field} must be a nonblank path")
     text = value.strip().replace("\\", "/")
-    if text.startswith("/") or (len(text) > 2 and text[1] == ":" and text[0].isalpha()):
+    if text.startswith("/") or (len(text) >= 2 and text[1] == ":" and text[0].isalpha()):
         raise DiagnosticProviderError(
             f"diagnostic_providers {field} must be workspace-relative, not absolute: {value!r}"
         )
     parts = [part for part in text.split("/") if part not in ("", ".")]
     if not parts or any(part == ".." for part in parts):
         raise DiagnosticProviderError(f"diagnostic_providers {field} must stay inside the workspace: {value!r}")
+    if len(parts[0]) >= 2 and parts[0][1] == ":" and parts[0][0].isalpha():
+        raise DiagnosticProviderError(
+            f"diagnostic_providers {field} must be workspace-relative, not absolute: {value!r}"
+        )
     return _checked_ref("/".join(parts), field=f"diagnostic_providers {field}", required=True)
 
 
