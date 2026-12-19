@@ -136,9 +136,9 @@ test("a held prompt has no copy control; one whose steer never answered has it, 
   await box.press("Enter");
   const waiting = page.getByTestId("bubble-user").filter({ hasText: "and write the notes" });
   await expect(waiting).toHaveAttribute("data-held", "true");
-  // not sent yet: there is nothing to copy
+  // not sent yet: there is nothing to copy (it has queue controls instead)
   await expect(waiting.getByTestId("copy-prompt")).toHaveCount(0);
-  await expect(waiting.getByTestId("queue-acts")).toHaveCount(0);
+  await expect(waiting.getByTestId("queue-acts")).toBeVisible();
 
   await expect(row.getByTestId("queue-acts")).toHaveCount(0);
   const copy = row.getByTestId("copy-prompt");

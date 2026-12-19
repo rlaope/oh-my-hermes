@@ -2912,6 +2912,7 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "queue.front":
     case "queue.steering":
     case "queue.steered":
+    case "queue.drop":
     case "queue.idle":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
     case "event":
@@ -3183,6 +3184,8 @@ export type QueueAction =
   /** Hermes' answer to a steer: taken (`ok`), the row joins the running turn; refused, it goes out next instead;
    *  no answer (`unknown`: Hermes may have taken it), it leaves the queue and is never sent again on its own. */
   | { type: "queue.steered"; bot: string; id: string; ok: boolean; now: number; unknown?: boolean }
+  /** Drop a message waiting in omher's local queue before it goes out. */
+  | { type: "queue.drop"; bot: string; id: string }
   /** A send whose turn never started (Hermes ran no turn for it): stop waiting on it. */
   | { type: "queue.idle"; bot: string; id: string };
 
@@ -3324,6 +3327,12 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
       const placed = liveBeside(withItems(moved, items), a.id, 1);
       const joined = placed.turn?.before === a.id ? patchTurn(placed, (t) => ({ ...t, before: without[0] })) : placed;
       return { ...joined, queue: without, steering: null, steeredUnread: [...(c.steeredUnread ?? []), a.id] };
+    }
+    case "queue.drop": {
+      if (!queue.includes(a.id)) return c;
+      const base = withItems(c, c.items.filter((i) => i.id !== a.id));
+      const patched = c.turn?.before === a.id ? patchTurn(base, (t) => ({ ...t, before: without[0] })) : base;
+      return { ...patched, queue: without, ...(c.steering === a.id ? { steering: null } : {}) };
     }
     case "queue.idle":
       return c.pendingTurn === a.id ? { ...c, pendingTurn: null } : c;
@@ -3668,7 +3677,7 @@ export interface Actions {
   selectBot(bot: string): Promise<void>;
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. */
-  send(text: string, voice?: VoiceSendOptions): Promise<void>;
+  send(text: string, opts?: VoiceSendOptions & { queue?: boolean }): Promise<void>;
   /** Explicit retry of a failed/uncertain plain-text message, in that same chat only. */
   retryMessage(key: string, id: string): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
@@ -3685,6 +3694,10 @@ export interface Actions {
   discardLost(bot: string, session?: string | null): Promise<void>;
   /** Steer queue, on a held row of `bot`'s main chat (the selected bot's by default): steer it into the running turn (`chat.steer`); when Hermes refuses or no turn runs, it goes out next instead. */
   queueSteer(id: string, bot?: string): Promise<void>;
+  /** Drop a held message from omher's local queue before it goes out. */
+  queueDrop(id: string, bot?: string): void;
+  /** Pull a held message out of omher's local queue and back into its composer draft. */
+  queueEdit(id: string, bot?: string): void;
   respondApproval(requestId: string, choice: ApprovalChoice, bot?: string): Promise<void>;
   /** A text answer for one question, or every answer of an interview at once (one `clarify.respond`). */
   respondClarify(requestId: string, answer: string | ClarifyAnswers, bot?: string): Promise<void>;
@@ -3913,7 +3926,7 @@ export interface Actions {
   /** Load `thread`'s messages into the store without switching away from the main chat (inline preview and link reply). */
   peekThread(bot: string, thread: string): Promise<ThreadPeekResult>;
   /** Send in a thread; the first message names it. Returns the observed outcome instead of resolving silently on error. */
-  threadSend(bot: string, thread: string, text: string, voice?: VoiceSendOptions): Promise<ThreadSendResult>;
+  threadSend(bot: string, thread: string, text: string, opts?: VoiceSendOptions & { queue?: boolean }): Promise<ThreadSendResult>;
   /** Open or resume `bot`'s dedicated separate oh-my-her KakaoTalk companion chat. */
   openHer(bot: string): Promise<string | null>;
   /** Send a message in oh-my-her's separate KakaoTalk chat (never touches the bot's main chat). Returns false if open failed. */
@@ -4510,14 +4523,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     void bridge.request("chat.command", session ? { bot, session, text: text.trim() } : { bot, text: text.trim() }).catch(fail);
     return true;
   };
-  const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[] }, row: Extract<Action, { type: "local.user" }>) => {
+  const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[] }, row: Extract<Action, { type: "local.user" }>, forceQueue = false) => {
     if (!mustHold(state, key)) return false;
     held.set(id, { bot: key, ...p });
     const c = state.chats[key];
     // only behind rows that are themselves being steered in: never ahead of one that waits
     const ahead = (c?.queue ?? []).every((q) => c?.items.some((i) => i.kind === "user" && i.id === q && i.autoSteer));
     // a thread the bot just opened: its task's turn is on its way (SPLIT_WAIT), so this is steered into that turn too
-    const steer = !!(c?.turn || c?.pendingTurn?.startsWith(SPLIT_WAIT)) && !c?.stale && !p.files?.length && !p.reply_to && !p.wire.trimStart().startsWith("/") && ahead;
+    const steer = !forceQueue && !!(c?.turn || c?.pendingTurn?.startsWith(SPLIT_WAIT)) && !c?.stale && !p.files?.length && !p.reply_to && !p.wire.trimStart().startsWith("/") && ahead;
     dispatch({ ...row, held: true, ...(steer ? { steer } : {}) });
     steerNext(key);
     rereadStale(key);
@@ -5451,18 +5464,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       opts.onSettled?.();
     },
     selectBot,
-    async send(text, voice) {
+    async send(text, opts) {
       const bot = state.selectedBot;
       const t = text.trim();
       if (!bot || !t) return;
+      const { queue: forceQueue, ...voiceFields } = opts ?? {};
+      const voice = Object.keys(voiceFields).length ? (voiceFields as VoiceSendOptions) : undefined;
       const id = `local-${++localSeq}`;
       const chip = state.replyTo[bot] ?? null;
       const reply = chip ? { source: chip.source, label: chip.place } : undefined;
       const wire = toWire(t, skillNames.get(bot) ?? []);
-      // /usage, /status and /model during a turn: at once, nothing queued (runNow)
-      if (!chip && !voice && runNow(bot, bot, t)) return;
+      // /usage, /status and /model during a turn: at once, nothing queued (runNow) unless explicitly queued
+      if (!forceQueue && !chip && !voice && runNow(bot, bot, t)) return;
       // a turn runs: omher holds it (steer queue) and sends it when the turn ends
-      if (!voice && holdIfBusy(bot, id, { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) }, { type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) })) {
+      if (!voice && holdIfBusy(bot, id, { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) }, { type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) }, !!forceQueue)) {
         if (chip) dispatch({ type: "reply.set", bot, chip: null });
         return;
       }
@@ -5513,9 +5528,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const bot = botArg(which);
       const p = bot ? heldRow(bot, id) : null;
       if (!bot || !p || state.chats[bot]?.steering) return;
-      // no turn to steer (it ended), or a message Hermes cannot take as a steer (files, a Reply there target):
-      // it goes out next as a normal message
-      if (!state.chats[bot]?.turn || p.files?.length || p.reply_to) {
+      // no turn to steer (it ended), or a message Hermes cannot take as a steer (slash command, files, a Reply there
+      // target): it goes out next as a normal message
+      if (!state.chats[bot]?.turn || p.files?.length || p.reply_to || p.wire.trimStart().startsWith("/")) {
         dispatch({ type: "queue.front", bot, id });
         return;
       }
@@ -5553,6 +5568,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "queue.steered", bot, id, ok, now: now(), ...(unknown ? { unknown } : {}) });
       // a message typed while this one was steering: steered next, in order
       if (ok) steerNext(bot);
+    },
+    queueDrop(id, which) {
+      const bot = botArg(which);
+      if (!bot || state.chats[bot]?.steering === id || !heldRow(bot, id)) return;
+      held.delete(id);
+      dispatch({ type: "queue.drop", bot, id });
+      persistHeldQueues();
+    },
+    queueEdit(id, which) {
+      const bot = botArg(which);
+      const p = bot ? heldRow(bot, id) : null;
+      if (!bot || !p || state.chats[bot]?.steering === id) return;
+      held.delete(id);
+      dispatch({ type: "queue.drop", bot, id });
+      dispatch({ type: "ui.draft", bot, text: p.text });
+      persistHeldQueues();
     },
     async interrupt() {
       const bot = state.selectedBot;
@@ -6025,17 +6056,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!c?.loaded || c.openError) await openOnce(bot, thread);
       return done();
     },
-    async threadSend(bot, thread, text, voice) {
+    async threadSend(bot, thread, text, opts) {
       const key = threadRoute(bot, thread);
       const id = `local-${++localSeq}`;
       const t = text.trim();
+      const { queue: forceQueue, ...voiceFields } = opts ?? {};
+      const voice = Object.keys(voiceFields).length ? (voiceFields as VoiceSendOptions) : undefined;
       // a `$skill` token goes out as `/skill`, as in the main chat; the bubble keeps the text as typed
       const wire = toWire(t, skillNames.get(bot) ?? []);
       const skills = tokenNames(t, bot);
-      // /usage and /status during the thread's turn: at once, nothing queued (runNow)
-      if (!voice && runNow(key, bot, t, thread)) return { status: "ran" };
+      // /usage and /status during the thread's turn: at once, nothing queued (runNow) unless explicitly queued
+      if (!forceQueue && !voice && runNow(key, bot, t, thread)) return { status: "ran" };
       // typed while the thread's turn runs: the same steer queue as the main chat (held, sent in order)
-      if (!voice && holdIfBusy(key, id, { text: t, wire }, { type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills })) return { status: "queued" };
+      if (!voice && holdIfBusy(key, id, { text: t, wire }, { type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills }, !!forceQueue)) return { status: "queued" };
       dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills });
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       // the row reads the first words at once; Hermes' own title replaces them when it lands (never for /new or /undo)

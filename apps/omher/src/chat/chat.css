@@ -494,6 +494,31 @@
   color: var(--quiet);
   cursor: default;
 }
+.msg-qacts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 4px;
+  margin-bottom: 1px;
+}
+.msg-qact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--quiet);
+  cursor: pointer;
+}
+.msg-qact:hover,
+.msg-qact:focus-visible {
+  color: var(--ink);
+  background: var(--hover);
+}
 .msg-read {
   font-size: 11px;
   line-height: 1;

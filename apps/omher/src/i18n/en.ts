@@ -2517,6 +2517,9 @@ export const en = {
   "sq.unused": "Not used · the answer stopped first",
   "sq.heldReread": "Waiting · reading the chat again after the connection came back",
   "sq.filesLost": "files were not kept across the reload, attach them again",
+  "sq.sendNow": "Send now",
+  "sq.edit": "Edit",
+  "sq.drop": "Delete",
   // threads under a bot (src/threads)
   "thread.new": "New thread · {name}",
   "thread.untitled": "New thread",

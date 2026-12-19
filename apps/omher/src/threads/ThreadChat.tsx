@@ -105,6 +105,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}
           onSend={(text) => void s.threadSend(bot.name, thread, text)}
+          onQueue={(text) => void s.threadSend(bot.name, thread, text, { queue: true })}
           onVoiceSend={async (text, opts) => {
             await s.threadSend(bot.name, thread, text, opts);
           }}
