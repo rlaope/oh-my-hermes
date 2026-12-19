@@ -144,6 +144,36 @@ class GrantStoreTests(_Home):
         for bad in ("", "bot", "main", "a/b/", "refs/", "/", "-bot/", "bot /", "x" * 41 + "/"):
             self.assertFalse(pr_delivery.valid_branch_prefix(bad), bad)
 
+    def test_branch_prefix_and_regexes_reject_trailing_newline_and_non_str(self):
+        class _FakePrefix:
+            def __str__(self) -> str:
+                return "bot/"
+
+        for bad in ("refs/\n", "bot/\n", "heads/\n", None, 123, True, ["bot/"], _FakePrefix()):
+            with self.subTest(bad=bad):
+                self.assertIs(pr_delivery.valid_branch_prefix(bad), False)
+        self.assertIsNone(pr_delivery._UPSTREAM.match("acme/widgets\n"))
+        self.assertIsNone(pr_delivery.PR_URL.match(f"{URL}\n"))
+
+    def test_non_list_grant_scope_fails_closed(self):
+        self.grant_on()
+        path = pr_delivery.grant_path(self.home, self.hermes)
+        good = json.loads(path.read_text(encoding="utf-8"))
+        for field in ("allowed_actions", "never_allowed_actions"):
+            for bad_value in (123, True, "all", {"merge": True}):
+                with self.subTest(field=field, bad_value=bad_value):
+                    malformed = {**good, field: bad_value}
+                    self.assertEqual(
+                        pr_delivery.evaluate_grant(malformed, self.hermes),
+                        (False, "grant_scope_changed"),
+                    )
+                    path.write_text(json.dumps(malformed), encoding="utf-8")
+                    status = self.state()
+                    self.assertEqual((status["state"], status["reason"]), ("off", "grant_scope_changed"))
+                    rows = pr_delivery.recorded_grants(self.home)
+                    self.assertEqual(len(rows), 1)
+                    self.assertEqual((rows[0]["state"], rows[0]["reason"]), ("off", "grant_scope_changed"))
+
 
 class CliTests(_Home):
     def test_on_records_a_schema_versioned_artifact_with_its_fixed_scope(self):

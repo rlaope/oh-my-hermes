@@ -6,8 +6,9 @@
 // the bot click: its chat opens and its row slides to the top of BOTS (revealBotTop), and the tiles follow. Tiles
 // are one roving-tabindex group (arrow keys move, Enter opens).
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { botNames, chatTarget, selectAsks, selectSidebarBots, useStore } from "../state/store";
-import { Avatar } from "../ui";
+import { botNames, chatTarget, selectSidebarBots, useStore } from "../state/store";
+import { LiveAvatar } from "../ui/LiveAvatar";
+import type { BotWork } from "../state/avatarScene";
 import { t } from "../i18n";
 import { DOCK_MAX } from "./dockState";
 import { revealBotTop } from "./revealBot";
@@ -43,7 +44,7 @@ function useShortWindow(): boolean {
 }
 
 /** `above`: the bots scrolled out of view at the top of BOTS, in list order. */
-export function Dock({ above }: { above: string[] }) {
+export function Dock({ above, work }: { above: string[]; work: Map<string, BotWork> }) {
   const s = useStore();
   const [focus, setFocus] = useState(0);
   const box = useRef<HTMLDivElement>(null);
@@ -69,7 +70,6 @@ export function Dock({ above }: { above: string[] }) {
     return () => clearTimeout(h);
   }, [above]);
   const bots = selectSidebarBots(s);
-  const asks = selectAsks(s);
   const names = (above.length ? above : kept).filter((n) => bots.some((b) => b.name === n)).slice(0, short ? 3 : DOCK_MAX);
   const n = names.length;
   useEffect(() => {
@@ -82,9 +82,9 @@ export function Dock({ above }: { above: string[] }) {
     const b = bots.find((x) => x.name === name)!;
     // an SSH bot's thread `fold:<peer>:<name>:<thread>` is that bot's, never a local bot named <peer>
     const mine = (k: string) => chatTarget(k, known).bot === name;
-    const needs = asks.some((a) => mine(a.bot));
+    const needs = work.get(name)?.waiting;
     const chats = Object.entries(s.chats).filter(([k]) => mine(k));
-    const running = b.running || chats.some(([, c]) => !!c.turn);
+    const running = s.conn === "open" && ((b.running && !s.chats[name]?.stale) || chats.some(([, c]) => !!c.turn && !c.stale));
     // red = failed only: the newest ended turn among the bot's main chat and threads failed, and nothing runs now
     // (an old failed thread under a bot that answered since leaves no dot)
     const ended = chats.map(([, c]) => c.lastTurn).filter((x): x is NonNullable<typeof x> => !!x);
@@ -126,7 +126,7 @@ export function Dock({ above }: { above: string[] }) {
             onKeyDown={(e) => onKey(e, i)}
           >
             <span className="dk-f">
-              <Avatar bot={tile.name} size={24} />
+              <LiveAvatar bot={tile.name} size={24} chat={work.get(tile.name)?.chat} />
             </span>
             {(tile.state === "needs" || tile.state === "failed") && <span className={`dk-dot ${tile.state}`} data-testid="dock-dot" data-dot={tile.state} aria-hidden="true" />}
           </button>

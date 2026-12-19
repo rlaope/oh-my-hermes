@@ -1584,6 +1584,7 @@ export const ko: Record<Key, string> = {
   "row.edit": "봇 편집",
   "row.actions": "{name} 메뉴",
   "row.answering": "답하는 중",
+  "row.threadWork": "스레드에서 작업 중",
   "row.pinned": "고정됨",
   "row.waiting": "대기 중",
   "row.needsAnswer": "답이 필요해요",
@@ -2513,6 +2514,9 @@ export const ko: Record<Key, string> = {
   "sq.unused": "쓰이지 않음 · 답이 먼저 멈췄어요",
   "sq.heldReread": "대기 중 · 연결이 돌아와 대화를 다시 읽는 중이에요",
   "sq.filesLost": "새로고침으로 첨부 파일이 사라졌어요. 다시 첨부해 주세요",
+  "sq.sendNow": "지금 보내기",
+  "sq.edit": "수정",
+  "sq.drop": "삭제",
   // threads under a bot (src/threads)
   "thread.new": "새 스레드 · {name}",
   "thread.untitled": "새 스레드",

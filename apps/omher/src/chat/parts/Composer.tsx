@@ -67,6 +67,7 @@ export function Composer({
   asking = false,
   offline,
   onSend,
+  onQueue,
   onSendFiles,
   onStop,
   reply,
@@ -92,6 +93,8 @@ export function Composer({
   asking?: boolean;
   offline: boolean;
   onSend: (text: string) => void;
+  /** Queue the follow-up for after the running turn instead of steering it (Ctrl+Enter while a turn runs). */
+  onQueue?: (text: string) => void;
   /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. */
   onSendFiles?: (text: string, files: OutFile[]) => Promise<void>;
   onStop: () => void;
@@ -447,7 +450,7 @@ export function Composer({
     dropSuggestion(bot.name);
   };
 
-  const send = async () => {
+  const send = async (forceQueue = false) => {
     if (!has || offline || sending) return;
     triggerSpark();
     const sentDesign = designElements;
@@ -476,7 +479,8 @@ export function Composer({
     if (!good.length || !onSendFiles) {
       setErr(null);
       if (sentDesign.length > 0) clearDesignElements(bot.name);
-      onSend(outText);
+      if (forceQueue && onQueue) onQueue(outText);
+      else onSend(outText);
       edit("");
       return;
     }
@@ -760,7 +764,12 @@ export function Composer({
                   mic.stop();
                   return;
                 }
-                if (e.key === "Enter" && !e.shiftKey && !composing) {
+                if (e.key === "Enter" && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && !composing) {
+                  // Ctrl+Enter queues a follow-up instead of steering into the running turn (ChatGPT desktop mapping).
+                  // When idle, it sends as a normal message.
+                  e.preventDefault();
+                  void send(true);
+                } else if (e.key === "Enter" && !e.shiftKey && !composing) {
                   e.preventDefault();
                   void send();
                 } else if (e.key === "Backspace" && !text && designElements.length > 0) {

@@ -276,6 +276,29 @@ class CitationStatusTests(_ReceiptTree):
             with self.subTest(raw=raw):
                 self.assertEqual(request_normalized_url(raw), expected)
 
+    def test_request_normalization_idna_mixed_case_userinfo_and_trailing_dot(self) -> None:
+        cases = {
+            "https://München.de:8443/paper": "https://xn--mnchen-3ya.de:8443/paper",
+            "https://café.example@café.example/paper": "https://café.example@xn--caf-dma.example/paper",
+            "https://München.de./paper": "https://xn--mnchen-3ya.de./paper",
+            "https://München.de.:8443/paper": "https://xn--mnchen-3ya.de.:8443/paper",
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(request_normalized_url(raw), expected)
+
+    def test_mixed_case_idna_ledger_url_matches_punycode_fetch_receipt(self) -> None:
+        url = "https://München.de/paper"
+        encoded = "https://xn--mnchen-3ya.de/paper"
+        self.assertEqual(request_normalized_url(url), encoded)
+        ledger = self.root / "idna-citations.json"
+        ledger.write_text(json.dumps({"version": 1, "sources": [{"id": 1, "url": url, "title": "t"}]}), encoding="utf-8")
+        self.fetch(encoded)
+        payload = self.check(self.draft("Mixed-case IDN claim [1].\n"), citations=ledger)
+        self.assertEqual(self.statuses(payload), {1: "fetched"})
+        self.assertTrue(payload["all_fetched"])
+        self.assertEqual(_receipts_verify_exit_code(payload), 0)
+
     def test_n3_a_redirect_target_never_covers_the_url_that_redirected(self) -> None:
         self.fetch("https://example.org/paper/one-final")
         payload = self.check(self.draft("Method one improves recall here [1].\n"))

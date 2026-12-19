@@ -1584,6 +1584,7 @@ export const ja: Record<Key, string> = {
   "row.edit": "ボットを編集",
   "row.actions": "{name} の操作",
   "row.answering": "回答中",
+  "row.threadWork": "スレッドで作業中",
   "row.pinned": "固定済み",
   "row.waiting": "待機中",
   "row.needsAnswer": "回答が必要です",
@@ -2513,6 +2514,9 @@ export const ja: Record<Key, string> = {
   "sq.unused": "使われませんでした · 回答が先に止まりました",
   "sq.heldReread": "待機中 · 接続が戻ったのでチャットを読み直しています",
   "sq.filesLost": "再読み込みで添付ファイルが消えました。もう一度添付してください",
+  "sq.sendNow": "今すぐ送信",
+  "sq.edit": "編集",
+  "sq.drop": "削除",
   // threads under a bot (src/threads)
   "thread.new": "新しいスレッド · {name}",
   "thread.untitled": "新しいスレッド",

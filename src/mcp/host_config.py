@@ -260,19 +260,48 @@ def _ensure_codex_toml_server(
         ]
     )
     lines = config_text.splitlines()
-    header_paths = _toml_line_header_paths(lines)
     output: list[str] = []
+    current_table: tuple[str, ...] = ()
+    multiline_delim: str | None = None
+    bracket_depth = 0
+    skipping_table = False
     index = 0
     removed = False
     while index < len(lines):
-        path = header_paths[index]
-        if path is not None and path[:2] == ("mcp_servers", "omh"):
-            removed = True
-            index += 1
-            while index < len(lines) and header_paths[index] is None:
+        line = lines[index]
+        if multiline_delim is None and bracket_depth == 0:
+            header_path = _toml_header_path(line)
+            if header_path is not None:
+                current_table = header_path
+                skipping_table = header_path[:2] == ("mcp_servers", "omh")
+                if skipping_table:
+                    removed = True
+                    multiline_delim, bracket_depth = _scan_toml_line_state(line, multiline_delim, bracket_depth)
+                    index += 1
+                    continue
+            elif skipping_table:
+                multiline_delim, bracket_depth = _scan_toml_line_state(line, multiline_delim, bracket_depth)
                 index += 1
+                continue
+            elif current_table in ((), ("mcp_servers",)):
+                key_path = _toml_key_path(line)
+                if key_path is not None and (current_table + key_path)[:2] == ("mcp_servers", "omh"):
+                    removed = True
+                    multiline_delim, bracket_depth = _scan_toml_line_state(line, multiline_delim, bracket_depth)
+                    index += 1
+                    while index < len(lines) and (multiline_delim is not None or bracket_depth > 0):
+                        multiline_delim, bracket_depth = _scan_toml_line_state(
+                            lines[index], multiline_delim, bracket_depth
+                        )
+                        index += 1
+                    continue
+        elif skipping_table:
+            multiline_delim, bracket_depth = _scan_toml_line_state(line, multiline_delim, bracket_depth)
+            index += 1
             continue
-        output.append(lines[index])
+
+        output.append(line)
+        multiline_delim, bracket_depth = _scan_toml_line_state(line, multiline_delim, bracket_depth)
         index += 1
     prefix = "\n".join(output).rstrip()
     separator = "\n\n" if prefix else ""
@@ -298,19 +327,11 @@ def _json_server_present(server: object, *, command_as_list: bool) -> bool:
     return isinstance(command, str) and bool(command.strip()) and isinstance(args, list) and args[-2:] == ["mcp", "serve"]
 
 
-def _toml_line_header_paths(lines: list[str]) -> list[tuple[str, ...] | None]:
-    paths: list[tuple[str, ...] | None] = []
-    multiline_delim: str | None = None
-    for line in lines:
-        if multiline_delim is None:
-            paths.append(_toml_header_path(line))
-        else:
-            paths.append(None)
-        multiline_delim = _scan_toml_multiline_state(line, multiline_delim)
-    return paths
-
-
-def _scan_toml_multiline_state(line: str, multiline_delim: str | None) -> str | None:
+def _scan_toml_line_state(
+    line: str,
+    multiline_delim: str | None,
+    bracket_depth: int,
+) -> tuple[str | None, int]:
     index = 0
     length = len(line)
     while index < length:
@@ -360,8 +381,65 @@ def _scan_toml_multiline_state(line: str, multiline_delim: str | None) -> str | 
                     break
                 index += 1
             continue
+        if ch in "[{":
+            bracket_depth += 1
+        elif ch in "]}":
+            bracket_depth = max(0, bracket_depth - 1)
         index += 1
-    return multiline_delim
+    return multiline_delim, bracket_depth
+
+
+def _toml_key_lhs(line: str) -> str | None:
+    index = 0
+    length = len(line)
+    while index < length:
+        ch = line[index]
+        if ch == "#":
+            return None
+        if ch == "=":
+            return line[:index]
+        if ch in "[{":
+            return None
+        if ch == '"':
+            index += 1
+            while index < length:
+                if line[index] == "\\":
+                    index += 2
+                    continue
+                if line[index] == '"':
+                    index += 1
+                    break
+                index += 1
+            continue
+        if ch == "'":
+            index += 1
+            while index < length:
+                if line[index] == "'":
+                    index += 1
+                    break
+                index += 1
+            continue
+        index += 1
+    return None
+
+
+def _toml_key_path(line: str) -> tuple[str, ...] | None:
+    lhs = _toml_key_lhs(line)
+    if lhs is None or not lhs.strip():
+        return None
+    try:
+        parsed = tomllib.loads(f"{lhs} = 0\n")
+    except tomllib.TOMLDecodeError:
+        return None
+    segments: list[str] = []
+    current: object = parsed
+    while isinstance(current, dict) and len(current) == 1:
+        key, value = next(iter(current.items()))
+        segments.append(key)
+        current = value
+    if not segments or current != 0:
+        return None
+    return tuple(segments)
 
 
 def _toml_header_path(line: str) -> tuple[str, ...] | None:

@@ -17,6 +17,7 @@ import { SplitTaskCard } from "../cards/SplitTask";
 import { BriefNotice, WatchLine } from "../../routines/WatchLine";
 import { lang, t } from "../../i18n";
 import { timelineRows } from "./timelineRows";
+import { ConversationAvatar } from "../../ui/LiveAvatar";
 import { Avatar } from "../../ui";
 import { useBotReady } from "../connect/ready";
 import { isMac } from "../../app/shortcuts";
@@ -69,7 +70,19 @@ export function Timeline(props: TimelineProps) {
   // its heartbeat, but not any row. Keep the last rendered chat only in this view.
   const revision = timelineRevision(current);
   const chat = useMemo(() => current, [revision, writing]);
-  return <Transcript {...props} chat={chat} writing={writing} retryMessage={s.retryMessage} language={lang()} today={new Date().toDateString()} />;
+  return (
+    <Transcript
+      {...props}
+      chat={chat}
+      writing={writing}
+      retryMessage={s.retryMessage}
+      queueSteer={s.queueSteer}
+      queueEdit={s.queueEdit}
+      queueDrop={s.queueDrop}
+      language={lang()}
+      today={new Date().toDateString()}
+    />
+  );
 }
 
 const Transcript = memo(function Transcript({
@@ -83,9 +96,21 @@ const Transcript = memo(function Transcript({
   chat,
   writing,
   retryMessage,
+  queueSteer,
+  queueEdit,
+  queueDrop,
   language,
   today,
-}: TimelineProps & { chat?: Chat; writing: string; retryMessage: Actions["retryMessage"]; language: string; today: string }) {
+}: TimelineProps & {
+  chat?: Chat;
+  writing: string;
+  retryMessage: Actions["retryMessage"];
+  queueSteer: Actions["queueSteer"];
+  queueEdit: Actions["queueEdit"];
+  queueDrop: Actions["queueDrop"];
+  language: string;
+  today: string;
+}) {
   // Main chat and threads pass their owning bot. SESSIONS agents can send many separate text
   // blocks per turn and keep the activity at its original position.
   const botChat = !!speak;
@@ -277,6 +302,7 @@ const Transcript = memo(function Transcript({
   const render = (it: TimelineItem, prev?: TimelineItem, at = -1, approvalAdjacent = false): ReactNode => {
     switch (it.kind) {
       case "user": {
+        const queuedControls = !!speak && !!it.held && !it.autoSteer && !it.steerUnknown && chat?.steering !== it.id;
         return (
           <Bubble
             item={it}
@@ -285,6 +311,9 @@ const Transcript = memo(function Transcript({
             editKeepsFiles={it === lastUser && keptFiles}
             heldWhy={it.held && chat?.stale ? t("sq.heldReread") : undefined}
             onRetry={speak && (it.error || it.steerUnknown) && !it.files?.length ? () => void retryMessage(bot.name, it.id) : undefined}
+            onQueueSend={queuedControls ? () => void queueSteer(it.id, bot.name) : undefined}
+            onQueueEdit={queuedControls ? () => queueEdit(it.id, bot.name) : undefined}
+            onQueueDrop={queuedControls ? () => queueDrop(it.id, bot.name) : undefined}
             last={it.id === lastSent}
             paused={!!chat?.lost?.length}
           />
@@ -404,6 +433,9 @@ const Transcript = memo(function Transcript({
   // The live rows (the answer being written, the typing dots) are siblings of the timeline rows in ONE keyed list, so
   // when their anchor changes (the first status line shows, a message is steered in) React moves them instead of
   // making them again: a remade typing row restarted its dots and ring and redrew the face (a blink).
+  const workingFace = speak && chat?.turn && !asking
+    ? <ConversationAvatar bot={speak.name} chatKey={bot.name} size={28} className="msg-face" />
+    : face;
   const writingRow = writing ? (
     <div key="live-writing" ref={watchRow} className="row row-assistant" data-kind="streaming">
       <Bubble
@@ -411,7 +443,7 @@ const Transcript = memo(function Transcript({
         streaming
         bot={bot.name}
         face={!botSpoke(slotId ? items[items.findIndex((i) => i.id === slotId) - 1] : items[items.length - 1])}
-        faceEl={face}
+        faceEl={faceRow === "streaming" ? workingFace : face}
         live={faceRow === "streaming" && !asking}
         quote={quoteFor(items, slotId ? items.findIndex((i) => i.id === slotId) : items.length)}
         onQuote={showMessage}
@@ -425,7 +457,7 @@ const Transcript = memo(function Transcript({
   const aboveLine = !!liveId && items.some((i) => i.kind === "activity" && i.id === liveId);
   const typingRow = typing ? (
     <div key="live-typing" ref={watchRow} className={`row row-assistant row-typing${aboveLine ? " above-line" : ""}`} data-kind="typing">
-      <TypingRow bot={bot.name} name={bot.display_name} face={face} />
+      <TypingRow bot={bot.name} name={bot.display_name} face={workingFace} />
     </div>
   ) : null;
 
@@ -567,7 +599,7 @@ const Transcript = memo(function Transcript({
         out.push(
           <div key={it.id} ref={it.kind === "assistant" || it.kind === "progress" || it.kind === "activity" ? watchRow : undefined}
             className={rowClass} data-reading-id={readingId(it.id)} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
-            {liveFace && <LiveFace bot={bot.name} face={face} on={!asking} />}
+            {liveFace && <LiveFace bot={bot.name} face={workingFace} on={!asking} />}
             {render(it, label ? undefined : items[i - 1], i, awaitingApproval)}
           </div>,
         );

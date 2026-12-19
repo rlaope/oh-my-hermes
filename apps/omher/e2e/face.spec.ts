@@ -55,10 +55,10 @@ async function watchFaces(page: Page) {
       const base = rows[lastUser]?.getBoundingClientRect().bottom ?? 0;
       const faces: Face[] = [];
       for (const r of rows.slice(lastUser + 1))
-        for (const f of r.querySelectorAll<HTMLElement>("img.msg-face, [data-testid=session-face]")) {
+        for (const f of r.querySelectorAll<HTMLElement>("img.msg-face, .wp.msg-face, [data-testid=session-face]")) {
           if (f.closest(".blank")) continue;
           const b = f.getBoundingClientRect();
-          const img = f instanceof HTMLImageElement ? f : null;
+          const img = f instanceof HTMLImageElement ? f : f.querySelector("img");
           const ok = b.width > 0 && b.height > 0 && getComputedStyle(f).visibility !== "hidden" && (!img || (img.complete && img.naturalWidth > 0));
           const trail = [...r.querySelectorAll(":scope > .act > :is(.act-recent, .act-agents)")]
             .reduce((height, row) => height + row.getBoundingClientRect().height, 0);
@@ -165,7 +165,7 @@ test("a bot's face stays put from send to answer: typing, a recalled-memories st
   await expect(answer).toContainText("idle timeout");
   await expect(answer.locator("img.msg-face:not(.blank)")).toBeVisible();
   await expect(tl.locator("[data-testid=face-ring], [data-testid=typing-ring]")).toHaveCount(0);
-  await expect(act.locator("img.msg-face")).toHaveCount(0);
+  await expect(act.locator(":is(img, .wp).msg-face")).toHaveCount(0);
   const log = await faceLog(page);
   const end = log[log.length - 1];
   expect(end.phase).toBe("other");
@@ -257,4 +257,84 @@ test.describe("screenshots", () => {
       await emit({ event: "message", bot: "kami", id: "fx-a1", text: "The idle timeout on the upstream pool is shorter than the gateway's." }, { event: "turn.end", bot: "kami", outcome: "done" });
     });
   }
+});
+
+test("work poses follow unfinished tools only, with a single live face and static history", async ({ page }) => {
+  await page.goto("/");
+  const bot = page.getByTestId("bot-kami");
+  const tl = page.getByTestId("timeline");
+  await expect(bot).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("composer").fill("Compare the build logs");
+  await page.keyboard.press("Enter");
+  await expect(tl.getByTestId("typing")).toBeVisible();
+  const start = (name: string) => ({ event: "tool.start", bot: "kami", tool_id: name, name, detail: "demo" });
+  const end = (name: string) => ({ event: "tool.end", bot: "kami", tool_id: name, name, ok: true });
+  await emit(start("terminal"));
+  await expect(bot.getByTestId("bot-sub")).toContainText("Running a command");
+  const rowFace = bot.locator(".ui-ring-w");
+  for (const where of [rowFace, tl]) await expect(where.locator('[data-pose="run"]')).toHaveCount(1);
+  await expect(tl.getByTestId("bubble-bot").locator("[data-pose]")).toHaveCount(0);
+  if (process.env.POSE_SHOTS) await page.screenshot({ path: join(SHOTS, `${TAG}-pose.png`) });
+  await emit(start("read_file"));
+  await expect(rowFace.locator('[data-pose="read"]')).toBeVisible();
+  await emit(end("read_file"));
+  await expect(rowFace.locator('[data-pose="run"]')).toBeVisible();
+  await emit(end("terminal"), start("patch"), end("patch"));
+  await expect(rowFace.locator('[data-pose="focus"]')).toBeVisible();
+  await emit({ event: "delta", bot: "kami", text: "Result of the comparison.\n" });
+  await expect(tl.locator('[data-pose="reply"]')).toHaveCount(1);
+  await expect(tl.getByTestId("face-ring")).toHaveCSS("animation-play-state", "paused");
+  await emit({ event: "turn.end", bot: "kami", outcome: "interrupted" });
+  for (const where of [rowFace, tl]) await expect(where.locator("[data-pose]")).toHaveCount(0);
+});
+
+test("incomplete lines keep the live face awake without refreshing the transcript", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  await page.getByTestId("composer").fill("Review the output");
+  await page.keyboard.press("Enter");
+  const face = page.getByTestId("timeline").locator("[data-pose]");
+  await expect(face).toHaveCount(1);
+  await page.clock.fastForward(120_000);
+  await emit({ event: "delta", bot: "kami", text: "partial" });
+  await expect(page.getByTestId("bot-kami").getByTestId("bot-time")).toContainText("2m");
+  await page.clock.fastForward(65_000);
+  await expect(face).toHaveCount(1);
+  await page.clock.fastForward(120_000);
+  await expect(face).toHaveCount(0);
+});
+
+test("a personal picture stays still; a saved built-in gets its own pose, not a photo badge", async ({ page }) => {
+  await page.goto("/");
+  const bot = page.getByTestId("bot-kami");
+  await expect(bot).toHaveAttribute("aria-current", "true");
+  const data = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#637594";
+    ctx.fillRect(0, 0, 256, 256);
+    return canvas.toDataURL();
+  });
+  await mock("bots.set_avatar", { bot: "kami", data });
+  await expect(bot.locator("img[data-own]")).toHaveAttribute("src", data);
+  await emit({ event: "turn.start", bot: "kami" }, { event: "tool.start", bot: "kami", name: "web_search", tool_id: "q", detail: "demo" });
+  const badge = bot.locator('[data-pose="search"] .wp-corner');
+  await expect(badge).toBeVisible();
+  await expect(bot.locator("img[data-own]")).toHaveAttribute("src", data);
+  await expect(bot.locator("img[data-own]")).toHaveCSS("transform", "none");
+  await expect(badge).toHaveCSS("animation-name", "wp-float");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(badge).toHaveCSS("animation-name", "none");
+  const chosen = await page.evaluate(async () => {
+    const path = "/src/addbot/faces.ts";
+    return (await import(path)).facePicture("mochi");
+  });
+  await mock("bots.set_avatar", { bot: "kami", data: chosen });
+  await expect(bot.locator('[data-rig="mochi"]')).toBeVisible();
+  await expect(badge).toHaveCount(0);
+  await expect(bot.locator(".wp-lens")).toHaveCSS("animation-name", "none");
+  await emit({ event: "approval.request", bot: "kami", request_id: "waiting", command: "ls", choices: ["once", "deny"] });
+  await expect(bot.locator("[data-pose]")).toHaveCount(0);
+  await expect(bot.getByTestId("needs")).toBeVisible();
 });

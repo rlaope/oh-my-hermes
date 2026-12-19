@@ -112,6 +112,37 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
             with self.subTest(provider=provider):
                 self.assertFalse(matches(provider))
 
+    def test_directsdk_subscription_provider_is_cloud_not_local_inference(self) -> None:
+        # Hermes' DirectSDK provider names a process:// endpoint whose host has no dot,
+        # which the generic base_url rule reads as local. Its provider id must override that.
+        provider_id = "claude-subscription-directsdk-experimental"
+        base_url = f"process://{provider_id}"
+        self.assertTrue(local_runtime.is_local_base_url(base_url))  # the rule itself is unchanged
+        for provider in (provider_id, f"custom:{provider_id}", f"  CUSTOM: {provider_id.upper()}  "):
+            with self.subTest(provider=provider):
+                self.assertTrue(local_runtime.is_known_cloud_proxy_provider_id(provider))
+                (self.home / "config.yaml").write_text(
+                    f"model:\n  provider: {json.dumps(provider)}\n  default: claude-opus-5-5\n"
+                    f"  base_url: {base_url}\n",
+                    encoding="utf-8",
+                )
+                posture = local_runtime.read_local_runtime_posture(self.home)
+                self.assertFalse(posture["active"])
+                self.assertFalse(posture["detected_local"])
+                self.assertEqual(posture["reasons"], [])
+                self.assertEqual(posture["toolset_mode"], "full")
+                self.assertTrue(local_runtime.local_tool_enabled("omh_dag", hermes_home=self.home))
+                self.assertFalse(is_local_option({"provider": provider, "base_url": base_url}))
+        for provider in (f"custom:custom:{provider_id}", f"{provider_id}-extra", "claude-subscription"):
+            with self.subTest(non_proxy_provider=provider):
+                self.assertFalse(local_runtime.is_known_cloud_proxy_provider_id(provider))
+        # Local inference providers keep their local classification.
+        self.assertTrue(is_local_option({"provider": "ollama", "base_url": "http://localhost:11434/v1"}))
+        posture = local_runtime.read_local_runtime_posture(
+            self.home, provider="ollama", model="qwen4:35b-a3b", base_url="http://localhost:11434/v1"
+        )
+        self.assertTrue(posture["active"])
+
     def test_known_cloud_proxy_providers_keep_cloud_posture_and_expose_omh_dag(self) -> None:
         # Exact aliases, single custom: prefix, and case/whitespace variants stay cloud even on loopback.
         for provider in (
