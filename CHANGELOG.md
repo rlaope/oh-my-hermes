@@ -128,6 +128,10 @@ All notable changes will be documented here.
   Path-based recommendations keep leading dots and compare Windows paths with slash-based
   globs. Standalone escape tokens do not become edit targets.
 
+- **Validate host-session `activity` timestamps with `_tick()` in `approval_bypass` (#3850 by @RobinALG87).**
+  Rejects `NaN`, `Inf`, overflowing integers, and booleans in host session rows and clamps negative timestamps
+  to the Unix epoch so HUD approval-bypass projection never crashes.
+
 - **Credit for three omher fixes reported by @hajeu.** These omher bugs were
   found and reported by @hajeu on the Windows app (omher 1.3.5) and fixed
   from those reports: a picture sent while a bot works now reaches Hermes'
