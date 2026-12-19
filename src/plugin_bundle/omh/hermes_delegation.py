@@ -813,6 +813,9 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     "gemini-4-carbon": ("google-ai-ultra", "google", "gemini", "openrouter"),
     "gemini-4-hydrogen": ("google-ai-ultra", "google", "gemini", "openrouter"),
     "gemini-4-neon": ("google-ai-ultra", "google", "gemini", "openrouter"),
+    # Recognition only: Google's Gemini API lists the stable id at
+    # https://aistudio.google.com/docs/models/gemini-helium (read 2026-12).
+    "gemini-helium": ("google", "gemini"),
     # Retired on 2026-10-28 under the same rule (superseded by gemini-4-argon).
     "gemini-3.1-pro": ("google", "gemini", "openrouter"),
     # Catalog sync, 2026-10-28: the Gemini API pricing page lists each id and
@@ -2120,6 +2123,9 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # synchronous request. In shipped chains since 2026-12-10 (a Google AI
     # Ultra plan model; the plan bills an allowance).
     "gemini-4-neon": (3.0, 15.0),
+    # Google Standard list price (https://aistudio.google.com/docs/pricing#gemini-helium,
+    # read 2026-12-19): output includes thinking; implicit cache reads cost $0.075/MTok.
+    "gemini-helium": (1.5, 7.5),
     # Google list price (aistudio.google.com/docs/pricing, re-read
     # 2026-11-18), paid tier, no prompt-size tier: Gemini 3.8 Flash and 3.6
     # Flash 0.75/3.75, cached input 0.075 (the default tenth). Both are an
@@ -2383,6 +2389,8 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # Gemini 4 Neon cached input 0.15 against 3.00 input
     # (aistudio.google.com/docs/pricing, read 2026-11-20).
     "gemini-4-neon": 0.05,
+    # Gemini Helium: $0.075 cached / $1.50 input (Google Standard, 2026-12).
+    "gemini-helium": 0.05,
     # Kimi K3.1 Pro Highspeed cached input 0.20 against 4.00 input
     # (platform.kimi.ai/docs/pricing/chat, read 2026-10-24); the base model's
     # 0.20 against 2.00 is the default tenth and needs no row.
