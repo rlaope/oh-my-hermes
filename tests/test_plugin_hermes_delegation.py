@@ -620,6 +620,8 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Catalog sync, 2026-11-20: Gemini 4 Neon's own card, cached input a
         # twentieth of input (aistudio.google.com/docs/pricing).
         "gemini-4-neon": (3.0, 15.0, 0.15),
+        # Google Standard, 2026-12-19: implicit cache reads cost 1/20 of input.
+        "gemini-helium": (1.5, 7.5, 0.075),
         # Catalog sync, 2026-11-26: Solar Pro 4 Contributor's own card,
         # cached input a fifth of input (console.upstage.ai/docs/models/solar-pro-4).
         "solar-pro-4-contributor": (0.09, 0.36, 0.018),
@@ -726,6 +728,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
             "gemini-4-carbon": "gemini",
             "gemini-4-hydrogen": "google",
             "gemini-4-neon": "google",
+            "gemini-helium": "google",
         }
         for model_id, family in mapped.items():
             with self.subTest(model_id=model_id):
