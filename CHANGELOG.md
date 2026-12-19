@@ -39,6 +39,10 @@ All notable changes will be documented here.
   Space shortcuts now share the info line at every width. Arming and cancelling the leader
   no longer move the input.
 
+- **Reject non-string and blank external-effect receipt IDs before rendering success (#3841 by @forgoneops).**
+  Missing, null, or blank `receipt_id` values no longer render as observed review/CI/merge citations and keep
+  the bundled runtime reader aligned with the full verifier.
+
 - **Fast DAGs can resume a parent verification after the build settles (#3806, #3808 by @chaneegyu1892).**
   The foreground terminal can prompt the parent to finish its own check when
   no worker is running, even with no free delegate slots or another check queued
