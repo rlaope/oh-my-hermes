@@ -291,6 +291,80 @@ class ProjectIdentityTests(unittest.TestCase):
         self.assertEqual(receipt["lens"]["scope_allowlist"], [{"kind": "thread", "ref": "s"}, {"kind": "user-global", "ref": "default"}])
         self.assertEqual(receipt["lens"]["scope_status"], "resolved")
 
+    def test_git_config_multivalue_valueless_and_duplicate_sections(self):
+        repo = repository(self.root / "multivalue")
+        expected = "repo:" + hashlib.sha256(b"example.test/team/project").hexdigest()[:32]
+        config = repo / ".git" / "config"
+
+        # (a) Multiple fetch = refspecs and pushurl = entries on origin.
+        config.write_text(
+            '[remote "origin"]\n'
+            "\turl = https://example.test/team/project.git\n"
+            "\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+            "\tfetch = +refs/pull/*/head:refs/remotes/origin/pr/*\n"
+            "\tpushurl = git@example.test:team/project.git\n"
+            "\tpushurl = https://example.test/team/project.git\n",
+            encoding="utf-8",
+        )
+        res = self.api.resolve_project_identity(repo)
+        self.assertEqual((res.state, res.identity, res.evidence), ("resolved", expected, "vcs_remote"))
+
+        # (b) Valueless boolean keys in [core] and inside [remote "origin"].
+        config.write_text(
+            "[core]\n"
+            "\tbare\n"
+            '[REMOTE "origin"] # case-insensitive section keyword\n'
+            "\tskipDefaultUpdate\n"
+            "\turl = git@example.test:team/project.git\n",
+            encoding="utf-8",
+        )
+        res = self.api.resolve_project_identity(repo)
+        self.assertEqual((res.state, res.identity, res.evidence), ("resolved", expected, "vcs_remote"))
+
+        # (c) Duplicate [remote "origin"] sections (same canonical URL or extra refspecs).
+        config.write_text(
+            '[remote "origin"]\n'
+            "\turl = https://example.test/team/project.git\n"
+            "\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+            '[remote "origin"]\n'
+            "\turl = git@EXAMPLE.test:team/project.git\n"
+            "\tfetch = +refs/tags/*:refs/tags/*\n",
+            encoding="utf-8",
+        )
+        res = self.api.resolve_project_identity(repo)
+        self.assertEqual((res.state, res.identity, res.evidence), ("resolved", expected, "vcs_remote"))
+
+        # (d) Conflicting url = lines on origin fail closed as remote_ambiguous.
+        for snippet in (
+            '[remote "origin"]\n'
+            "\turl = https://example.test/team/project.git\n"
+            "\turl = https://example.test/other/project.git\n",
+            '[remote "origin"]\n'
+            "\turl = https://example.test/team/project.git\n"
+            '[remote "origin"]\n'
+            "\turl = https://example.test/other/project.git\n",
+        ):
+            config.write_text(snippet, encoding="utf-8")
+            res = self.api.resolve_project_identity(repo)
+            self.assertEqual((res.state, res.identity, res.diagnostics), ("unresolved", "", ("remote_ambiguous",)))
+
+        # Escaped subsection names parse cleanly; malformed section headers stay unreadable.
+        config.write_text(
+            '[remote "my\\"quoted\\\\remote"]\n'
+            "\turl = https://example.test/team/project.git\n",
+            encoding="utf-8",
+        )
+        res = self.api.resolve_project_identity(repo)
+        self.assertEqual((res.state, res.identity, res.evidence), ("resolved", expected, "vcs_remote"))
+
+        config.write_text(
+            '[remote "origin"\n'
+            "\turl = https://example.test/team/project.git\n",
+            encoding="utf-8",
+        )
+        res = self.api.resolve_project_identity(repo)
+        self.assertEqual((res.state, res.identity, res.diagnostics), ("unresolved", "", ("git_metadata_unreadable",)))
+
 
 if __name__ == "__main__":
     unittest.main()
