@@ -125,6 +125,8 @@ class ParityTests(unittest.TestCase):
         "grok-4.3": ("xai", "openrouter"),
         "gemini-3.8-flash": ("google", "gemini", "openrouter"),
         "gemini-3.6-flash": ("google", "gemini", "openrouter"),
+        # Gemini API only; recognition does not put Helium in a chain.
+        "gemini-helium": ("google", "gemini"),
         # gemini-3.5-flash-lite, gemini-4-carbon, gemini-4-hydrogen, and
         # gemini-4-neon left this table on 2026-12-10, when the Google AI
         # Ultra plan placement put each in shipped chains.
