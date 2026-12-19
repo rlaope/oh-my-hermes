@@ -43,6 +43,7 @@ from ..coding.model_discovery import discover_local_models
 from ..coding.model_recommendations import resolve_model_recommendation
 from ..config_adapter import (
     ConfigChange,
+    anchor_external_dir_entry,
     childless_containers,
     display_read_refusal,
     display_skin_selection,
@@ -3084,7 +3085,8 @@ def _apply_result(
     # writing a stale whole-file copy over it (#1742).
     applied: dict[str, ConfigChange] = {}
     current = ""
-    registered_dir = _registered_workflow_dir(paths)
+    preferred_dir = _registered_workflow_dir(paths)
+    registered_dir = preferred_dir
     retired_external_dirs: list[str] = []
     # Register today's path and retire every other managed candidate in the
     # same text: a home carried forward from the pre-pointer path used to
@@ -3094,8 +3096,7 @@ def _apply_result(
     # command stays additive (see `_registration_retires_older_entries`). The
     # opt-out rule sits in the two callers that decide whether this home is
     # registered at all.
-    retires = _registration_retires_older_entries(registered_dir)
-    retire_candidates = _managed_workflow_dir_candidates(paths) if retires else []
+    retires = _registration_retires_older_entries(preferred_dir)
     # Read before the mutation: the reclaim below decides from it whether a
     # setting is OMH's, and the record this pass writes carries it forward.
     state_before, _state_error = read_state_result(paths)
@@ -3113,14 +3114,23 @@ def _apply_result(
     display_rows: list[dict[str, str]] = []
 
     def _apply(config_text: str) -> ConfigChange:
-        nonlocal current, display_rows, retired_external_dirs
+        nonlocal current, display_rows, registered_dir, retired_external_dirs
         current = config_text
         # Re-derived on every pass of the mutation, so a retry reads the
-        # other writer's file.
+        # other writer's file. Keep a managed directory already on disk:
+        # Hermes skips missing entries but refuses names shared by two packs.
+        candidates = _managed_workflow_dir_candidates(paths)
+        registered_dir = preferred_dir
+        if not retires:
+            entries = registered_managed_entries(
+                current, candidates, hermes_home=paths.hermes_home, current=managed_current_workflow_pack_dir(),
+            )
+            if entries:
+                registered_dir = anchor_external_dir_entry(entries[0], paths.hermes_home)
         migration = migrate_managed_registration(
             current,
             registered_dir,
-            retire_candidates,
+            candidates if retires else [],
             hermes_home=paths.hermes_home,
             current=managed_current_workflow_pack_dir() if retires else None,
         )
@@ -3805,12 +3815,15 @@ def cmd_setup(args: argparse.Namespace) -> int:
     step_index += 1
 
     progress.step(step_index, total_steps, tr(language, "step_register"))
+    applied_dir = None
     if args.skip_apply:
         steps["apply"] = {"skipped": True, "message": "Skipped Hermes config registration because --skip-apply was set."}
         progress.skip(tr(language, "skip_by_flag", flag="--skip-apply"))
     else:
-        steps["apply"] = _apply_result(args)
-        apply_message = steps["apply"].get("message", "configured") if isinstance(steps["apply"], dict) else "configured"
+        applied = _apply_result(args)
+        steps["apply"] = applied
+        applied_dir = Path(str(applied["registered_dir"]))
+        apply_message = applied.get("message", "configured")
         progress.done(_config_change_label(language, str(apply_message)))
     step_index += 1
 
@@ -3871,11 +3884,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
         source="setup",
         dry_run=args.dry_run,
         ensure_config=not args.skip_apply,
-        # The directory the apply step registered, never `paths.skills_dir`:
-        # on a managed command that is the running generation's own pack,
-        # which beside the pointer makes every OMH skill ambiguous after the
-        # next update moves the pointer.
-        registered_dir=_registered_workflow_dir(paths),
+        # Reuse the directory apply kept or registered, not a second pack.
+        registered_dir=applied_dir,
         setup_context={
             "apply_skipped": bool(args.skip_apply),
             "with_plugin": True,

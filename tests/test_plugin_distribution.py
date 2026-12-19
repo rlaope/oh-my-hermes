@@ -3481,13 +3481,30 @@ class HermesProfileSyncTests(unittest.TestCase):
             )
             self.assertNotIn("OMH-managed skills directories", stdout)
 
+    def test_unmanaged_setup_keeps_the_primary_pointer_through_target_registration(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pointer = root / "current" / "skills"
+            pointer.mkdir(parents=True)
+            config = root / ".hermes" / "config.yaml"
+            config.parent.mkdir()
+            config.write_text(f"skills:\n  external_dirs:\n    - {pointer.as_posix()}\n", encoding="utf-8")
+
+            with mock.patch.object(_setup_module, "managed_current_workflow_pack_dir", return_value=pointer):
+                status, stdout, stderr = run_cli(self._base(root) + ["setup", "--json"])
+
+            self.assertEqual(status, 0, stderr)
+            self.assertEqual(external_dirs(config.read_text(encoding="utf-8")), [pointer.as_posix()])
+            steps = json.loads(stdout)["steps"]
+            self.assertEqual(steps["apply"]["registered_dir"], pointer.as_posix())
+            self.assertFalse(steps["targets"]["config_changed"])
+
     def test_an_unmanaged_command_never_retires_the_generation_pointer(self) -> None:
         # From a checkout or a pip/uv tool install `_registered_workflow_dir`
         # is `<omh_home>/skills` while the pointer is still a candidate, so
         # "retire every other candidate" would unregister the pointer and
-        # move the machine backwards. Such a command keeps the additive
-        # registration it always had: the pointer survives, nothing is
-        # printed as migrated.
+        # move the machine backwards. Keep the pointer without adding a
+        # second pack beside it or reporting a migration.
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             profile = self._profile(root, "politehelper")
@@ -3511,7 +3528,7 @@ class HermesProfileSyncTests(unittest.TestCase):
                 status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
 
             self.assertEqual(status, 0, stderr)
-            self.assertEqual(external_dirs(config.read_text(encoding="utf-8")), [pointer.as_posix(), own_path])
+            self.assertEqual(external_dirs(config.read_text(encoding="utf-8")), [pointer.as_posix()])
             self.assertNotIn("registration migrated", stdout)
 
     def test_opting_out_removes_a_registration_at_the_older_managed_dir(self) -> None:
@@ -3566,6 +3583,53 @@ class HermesProfileSyncTests(unittest.TestCase):
             encoding="utf-8",
         )
         return profile, store
+
+    def test_unmanaged_update_keeps_a_profile_registered_at_its_own_store(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status, _, stderr = run_cli(self._base(root) + ["setup"])
+            self.assertEqual(status, 0, stderr)
+            profile, store = self._profile_naming_its_own_store(root, "work")
+            status, _, stderr = run_cli(["--omh-home", str(store), "--hermes-home", str(profile), "setup"])
+            self.assertEqual(status, 0, stderr)
+            self.assertTrue((profile / "plugins" / "omh").is_dir())
+            config = profile / "config.yaml"
+            own = (store / "skills").resolve().as_posix()
+            self.assertEqual(external_dirs(config.read_text(encoding="utf-8")), [own])
+
+            status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+
+            self.assertEqual(status, 0, stderr)
+            self.assertEqual(external_dirs(config.read_text(encoding="utf-8")), [own])
+            row = json.loads(stdout)["hermes_profiles"][0]
+            self.assertEqual((row["status"], row["registration"]), ("refreshed", "unchanged"))
+            self.assertEqual(row["registered_dir"], own)
+            self.assertEqual(row["retired_external_dirs"], [])
+
+    def test_unmanaged_update_adds_the_primary_pack_when_the_profile_pack_is_missing(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status, _, stderr = run_cli(self._base(root) + ["setup"])
+            self.assertEqual(status, 0, stderr)
+            profile, store = self._profile_naming_its_own_store(root, "work")
+            status, _, stderr = run_cli(["--omh-home", str(store), "--hermes-home", str(profile), "setup"])
+            self.assertEqual(status, 0, stderr)
+            pack = store / "skills"
+            own = pack.resolve().as_posix()
+            pack.rename(store / "moved-skills")
+            self.assertFalse(pack.exists())
+            config = profile / "config.yaml"
+            self.assertEqual(external_dirs(config.read_text(encoding="utf-8")), [own])
+
+            status, stdout, stderr = run_cli(self._base(root) + ["update", "--json"])
+
+            self.assertEqual(status, 0, stderr)
+            primary = (root / ".omh" / "skills").resolve().as_posix()
+            self.assertEqual(external_dirs(config.read_text(encoding="utf-8")), [own, primary])
+            row = json.loads(stdout)["hermes_profiles"][0]
+            self.assertEqual((row["status"], row["registration"]), ("refreshed", "added"))
+            self.assertEqual(row["registered_dir"], primary)
+            self.assertEqual(row["retired_external_dirs"], [])
 
     def test_a_profile_that_names_its_own_store_is_synced_from_the_primary_store(self) -> None:
         # A profile may select its own OMH store (`plugins.entries.omh.
