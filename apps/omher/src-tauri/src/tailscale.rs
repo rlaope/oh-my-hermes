@@ -183,6 +183,31 @@ mod tests {
     }
 
     #[test]
+    fn the_fake_usability_tailnet_lists_only_the_online_mac_peer() {
+        let status = r#"{
+          "Version": "1.76.0-fake",
+          "BackendState": "Running",
+          "Self": {"DNSName": "studio.tail1234.ts.net.", "TailscaleIPs": ["100.83.1.2", "fd7a:115c:a1e0::53"]},
+          "Peer": {
+            "nodekey:1111": {"HostName": "gpu-box", "DNSName": "gpu-box.tail1234.ts.net.", "OS": "macOS", "Online": true},
+            "nodekey:2222": {"HostName": "old-nas", "DNSName": "old-nas.tail1234.ts.net.", "OS": "linux", "Online": false},
+            "nodekey:3333": {"HostName": "phone", "DNSName": "phone.tail1234.ts.net.", "OS": "iOS", "Online": true}
+          }
+        }"#;
+        assert_eq!(online_peer_hosts(status), ["gpu-box.tail1234.ts.net"]);
+        // with an ssh alias already reaching that name, only the alias is suggested
+        let cfg = "Host gpu\n  HostName gpu-box.tail1234.ts.net\n";
+        assert_eq!(
+            crate::peers::host_suggestions_for(cfg, &online_peer_hosts(status), "me"),
+            ["gpu"]
+        );
+        assert_eq!(
+            crate::peers::host_suggestions_for("", &online_peer_hosts(status), "me"),
+            ["gpu-box.tail1234.ts.net"]
+        );
+    }
+
+    #[test]
     fn bad_json_or_missing_peer_is_empty() {
         for text in ["", "not json", "[]", "{}", r#"{"Peer": []}"#, r#"{"Peer": "x"}"#] {
             assert!(online_peer_hosts(text).is_empty(), "{text}");
