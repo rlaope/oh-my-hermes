@@ -313,6 +313,8 @@ Use `--accent-fill` under on-accent text and reserve the original gradient for d
 
 ## Motion & Interaction
 
+- **Working bot faces:** Only the live face in a conversation, the bot row and the compact dock follow observed work. Built-ins move their eyes and hands; a custom picture keeps its crop with a moving corner icon. Pause redundant ring motion while the face moves. An open request takes precedence over the pose. Keep completed messages still and use static poses under reduced motion.
+
 - **Bot chat activity.** While the bot works, connect up to two recent actions to the current line. Hide those summaries while the full list is open. Related calls share one label. Parallel agents share a disclosure while healthy, with up to three small marks. Keep blocked, failed, quiet and unfinished background workers visible. A soft 3.2s sweep changes only the current text from `--muted` to `--ink`. It stops on a request, a stall, completion, forced colors or reduced motion.
 - **Finished work.** Place the disclosure directly beneath its own answer. Use a verified action title for a coherent run and a localized work log label otherwise. Keep normal step counts out of the summary. Preserve failure counts and a direct jump to the first failure. One hairline connects 13px tool rows with 12px monospace previews and trailing times. Rotate only the activated arrow and keep click targets at least 24px tall.
 - **File details.** Lead with the filename and add a folder hint when two files share a name. Keep the full masked path available by hover, click and keyboard. Show the preview limit when a clipped command is visible.

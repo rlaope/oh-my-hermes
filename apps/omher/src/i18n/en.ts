@@ -1587,6 +1587,7 @@ export const en = {
   "row.edit": "Edit bot",
   "row.actions": "{name} actions",
   "row.answering": "Answering",
+  "row.threadWork": "Working in a thread",
   "row.pinned": "Pinned",
   "row.waiting": "waiting",
   "row.needsAnswer": "Needs your answer",

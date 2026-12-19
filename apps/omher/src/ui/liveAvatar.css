@@ -1,0 +1,57 @@
+/* All motion is local to the square. Freeze an informative pose rather than hiding work. */
+.wp { position: relative; pointer-events: none; line-height: 0; }
+.wp > svg { display: block; }
+.wp-corner { position: absolute; width: 50%; bottom: -4%; right: -5%; filter: drop-shadow(0 1px 1px #161a2a99); }
+.wp-page { opacity: 0; }
+.wp-ink { stroke-dasharray: 44; }
+/* The ring still carries its accessible label. Only one moving cue per face. */
+.ui-ring-w:has(.wp) > .ui-ring,
+.bot:has(.wp) .bot-r2 .ui-typing i,
+.dk-t.ring:has(.wp)::after { animation-play-state: paused; }
+.ui-ring-w:has(.wp) > .ui-ring { opacity: .38; }
+@media (prefers-reduced-motion: no-preference) {
+  .wp .wp-body { animation: wp-breathe 3s ease-in-out infinite; transform-origin: 40px 76px; }
+  .wp[data-pose="run"] .wp-body { animation-name: wp-check; }
+  .wp[data-pose="read"] .wp-body { animation-name: wp-hover; }
+  .wp[data-pose="read"] .wp-gaze { animation: wp-scan 3s ease-in-out infinite; }
+  .wp[data-pose="focus"] .wp-gaze { animation: wp-think 3s ease-in-out infinite; }
+  .wp-blink { animation: wp-blink 3.4s infinite; }
+  .wp-dot { animation: wp-hop 1.5s ease-in-out infinite; }
+  .wp-tap { animation: wp-tap 3s ease-in-out infinite; }
+  .wp-tap.far { animation-delay: -.3s; }
+  .wp-page { animation: wp-turn 3s ease-in-out infinite; }
+  .wp-pen { animation: wp-write 3s linear infinite; }
+  .wp-ink { animation: wp-ink 3s linear infinite; }
+  .wp-lens { animation: wp-sweep 3s ease-in-out infinite; }
+  .wp-wave { animation: wp-wave 1s ease-in-out infinite; transform-origin: 65px 75px; }
+  .wp-corner { animation: wp-float 1.8s ease-in-out infinite; }
+  .wp[data-paused] * { animation-play-state: paused !important; }
+}
+@keyframes wp-breathe { 50% { transform: translateY(-2px) rotate(-4deg); } }
+@keyframes wp-check { 0%, 58%, 100% { transform: none; } 70%, 86% { transform: rotate(-6deg) scaleY(1.05); } }
+@keyframes wp-hover { 25% { transform: translate(2px, 3px) rotate(4deg); } 75% { transform: translate(-2px,-3px) rotate(-4deg); } }
+@keyframes wp-scan { 0%, 45%, 100% { transform: translateX(-5px); } 34%, 70% { transform: translateX(5px); } }
+@keyframes wp-think { 30%, 75% { transform: translate(6px, -3px); } }
+@keyframes wp-blink { 0%, 76%, 83%, 100% { transform: none; } 79% { transform: scaleY(.06); } }
+@keyframes wp-hop { 25% { transform: translateY(-4px); } 50%, 100% { transform: none; } }
+@keyframes wp-tap {
+  0%, 20%, 40%, 60%, 90%, 100% { transform: none; }
+  10%, 30%, 50%, 95% { transform: translateY(-5px); }
+  70%, 85% { transform: translateY(-1px); }
+}
+@keyframes wp-turn {
+  0%, 68%, 99%, 100% { opacity: 0; }
+  70% { opacity: 1; transform: none; }
+  84% { opacity: 1; transform: skewY(-45deg) scaleX(.38); }
+  97% { opacity: 1; transform: skewY(24deg) scaleX(-1); }
+}
+@keyframes wp-write {
+  0%, 100% { transform: none; } 25% { transform: translate(14px,-2px); }
+  29% { transform: translate(8px,-5px); } 33% { transform: translate(3px,5px); }
+  58% { transform: translate(17px,3px); } 62% { transform: translate(10px,1px); }
+  66% { transform: translate(6px,10px); } 91% { transform: translate(20px,8px); }
+}
+@keyframes wp-ink { 0% { stroke-dashoffset: 44; } 91%, 100% { stroke-dashoffset: 0; } }
+@keyframes wp-sweep { 30%, 60% { transform: translate(8px,-5px); } }
+@keyframes wp-wave { 50% { transform: rotate(22deg); } }
+@keyframes wp-float { 50% { transform: translateY(-10%); } }

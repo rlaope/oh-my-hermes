@@ -1584,6 +1584,7 @@ export const ja: Record<Key, string> = {
   "row.edit": "ボットを編集",
   "row.actions": "{name} の操作",
   "row.answering": "回答中",
+  "row.threadWork": "スレッドで作業中",
   "row.pinned": "固定済み",
   "row.waiting": "待機中",
   "row.needsAnswer": "回答が必要です",

@@ -146,27 +146,24 @@ export function useAvatarSrc(bot: string): string {
   return useAvatar(bot).src;
 }
 
-function useAvatar(bot: string): { src: string; own: boolean } {
+export function useAvatar(bot: string): { src: string; own: boolean } {
   // subscribe to this bot's picture revision only: a face beside every bubble must not re-render on
   // each streamed token the way a whole-store subscription does
   const st = getStore();
   const revOf = () => st.getState().bots.find((b) => b.name === bot)?.avatar_rev ?? null;
   const rev = useSyncExternalStore(st.subscribeBots, revOf, revOf);
-  const [own, setOwn] = useState<string | null>(rev === null ? null : ready.get(`${bot}:${rev}`) ?? null);
+  const [, refresh] = useState(0);
+  const own = rev === null ? null : ready.get(`${bot}:${rev}`);
   useEffect(() => {
-    if (rev === null) {
-      setOwn(null);
-      return;
-    }
+    if (rev === null || own !== undefined) return;
     let live = true;
-    setOwn(ready.get(`${bot}:${rev}`) ?? null);
-    void pictureOf(bot, rev).then((d) => {
-      if (live) setOwn(d);
+    void pictureOf(bot, rev).then(() => {
+      if (live) refresh(n => n + 1);
     });
     return () => {
       live = false;
     };
-  }, [bot, rev]);
+  }, [bot, rev, own]);
   return own ? { src: own, own: true } : { src: avatarFor(bot), own: false };
 }
 

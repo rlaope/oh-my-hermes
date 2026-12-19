@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "re
 import type { Bot, PlatformsRead } from "../lib/protocol";
 import { RowPlatforms } from "../platforms/PlatformSection";
 import { askText, liveLabel, type Ask, type Chat } from "../state/store";
-import { Avatar, LiveRing, OmhBookIcon, Ticker, TypingDots } from "../ui";
+import { LiveAvatar } from "../ui/LiveAvatar";
+import type { BotWork } from "../state/avatarScene";
+import { LiveRing, OmhBookIcon, Ticker, TypingDots } from "../ui";
 import { parseOmhRecallStatus } from "../chat/activity/recallStatus";
 import { AskLine } from "./Needs";
 import { elapsed, shortTime } from "../app/time";
@@ -229,6 +231,8 @@ function Menu({ menu, onClose, name, bot, at, onDelete }: { menu: RowMenu; onClo
 export function BotRow({
   bot,
   chat,
+  work,
+  connected = true,
   unread,
   active,
   asks = [],
@@ -242,6 +246,8 @@ export function BotRow({
 }: {
   bot: Bot;
   chat: Chat | undefined;
+  work?: BotWork;
+  connected?: boolean;
   unread: number;
   active: boolean;
   /** Approvals and questions of this bot still waiting on the person. */
@@ -276,23 +282,28 @@ export function BotRow({
   const p = preview(bot, chat);
   const rs = useRestart(bot.name);
   const restarting = rs.step === "restarting";
-  const running = bot.running || !!chat?.turn;
-  const needs = asks.length;
+  const representative = work?.chat ?? chat;
+  const running = connected && (!!work?.chat || (!chat?.stale && (bot.running || !!chat?.turn)));
+  const threadActive = !!work?.chat && work.chat !== chat;
+  const needs = asks.length || (work?.waiting ? 1 : 0);
   const quietText = (): string => {
     const st = chat?.turn?.status;
     return st && st !== WORKING && st !== THINKING ? st : t("work.waitModel");
   };
   // the time slot: how long a busy bot has been at it, to the second ("12s", "6m 05s"), "waiting" while an ask is open, else the time
-  const busySince = running && !needs ? chat?.turn?.startedAt ?? null : null;
+  const busySince = running && !needs ? representative?.turn?.startedAt ?? null : null;
   // a finished turn's mark stays until the chat is opened, at most DONE_MARK_MS: one wake-up when it lapses, no tick
   const now = useNow(busySince !== null, 1_000);
   useWakeAt(running ? null : markEnd(chat?.lastDone, now));
   const done = !running && !needs ? doneMark(chat, now) : null;
   // no news for a while (no tool step running, nothing asked): the ring stops and the slot says how long
-  const stalled = busySince !== null && isStalled(chat, now);
+  const stalled = busySince !== null && isStalled(representative, now);
   // a quiet row reads one state: the last step (or "waiting on the model"), no typing dots
-  const text = needs ? askText(asks[asks.length - 1].item) : stalled && p.live ? quietText() : p.text;
-  const live = p.live && !needs && !stalled;
+  const text = asks.length ? askText(asks[asks.length - 1].item)
+    : needs ? t("row.needsAnswer")
+    : threadActive ? t(stalled ? "work.waitModel" : "row.threadWork")
+    : stalled && p.live ? quietText() : p.text;
+  const live = connected && !threadActive && p.live && !needs && !stalled;
   const onContext = (e: MouseEvent) => {
     if (!menu) return;
     e.preventDefault();
@@ -325,7 +336,7 @@ export function BotRow({
       >
         {/* answering: a thin rotating ring around the face; an open ask stops it (the amber dot takes over) */}
         <LiveRing on={(running && !needs) || restarting} still={stalled && !restarting} size={34} gap={3.5} label={restarting ? t("rs.restarting") : t("row.answering")} seed={bot.name}>
-          <Avatar bot={bot.name} size={34} />
+          <LiveAvatar bot={bot.name} size={34} chat={needs || restarting || !connected ? undefined : work?.chat} />
         </LiveRing>
         <span className="bot-m">
           <span className="bot-r1">
@@ -342,11 +353,11 @@ export function BotRow({
               <span className="bot-t wait" data-testid="bot-time">
                 {t("row.waiting")}
               </span>
-            ) : stalled && chat ? (
+            ) : stalled && representative ? (
               <span className="bot-t quiet" data-testid="bot-time">
-                <span data-testid="bot-stalled">{t("work.quiet", { m: quietMinutes(chat, now) })}</span>
+                <span data-testid="bot-stalled">{t("work.quiet", { m: quietMinutes(representative, now) })}</span>
               </span>
-            ) : busySince !== null && !chat?.turn?.resumed ? (
+            ) : busySince !== null && !representative?.turn?.resumed ? (
               <span className="bot-t busy" data-testid="bot-time">
                 {liveSpan((now - busySince) / 1000)}
               </span>
