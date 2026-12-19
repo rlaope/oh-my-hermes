@@ -1584,6 +1584,7 @@ export const ko: Record<Key, string> = {
   "row.edit": "봇 편집",
   "row.actions": "{name} 메뉴",
   "row.answering": "답하는 중",
+  "row.threadWork": "스레드에서 작업 중",
   "row.pinned": "고정됨",
   "row.waiting": "대기 중",
   "row.needsAnswer": "답이 필요해요",

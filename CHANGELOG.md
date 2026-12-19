@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher shows what each bot is doing on its face.** Built-in faces type, write,
+  read, search, think and reply in the sidebar, dock and current conversation.
+  Personal pictures stay still with a small activity icon. Pending requests
+  take priority, and completed messages keep their original static face.
+
 - **`omh mobile pair` reads this computer's Tailscale MagicDNS name and IPs (#3866 by @bellman-sionic).**
   Uses read-only `tailscale status --json` (with macOS app-bundle fallback) to suggest the node's
   `Self.DNSName`, distinguish real `Self.TailscaleIPs` from carrier-grade NAT in `100.64.0.0/10`, and

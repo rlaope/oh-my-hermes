@@ -1584,6 +1584,7 @@ export const zh: Record<Key, string> = {
   "row.edit": "编辑机器人",
   "row.actions": "{name} 的操作",
   "row.answering": "正在回复",
+  "row.threadWork": "正在话题中处理",
   "row.pinned": "已置顶",
   "row.waiting": "等待中",
   "row.needsAnswer": "需要你回复",

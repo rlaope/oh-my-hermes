@@ -4,6 +4,8 @@ import "./sidebar.css";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { slots } from "../features";
 import { CalendarIcon, GearIcon, GridIcon, IconButton, OmherMark, PlugIcon, PlusIcon, SearchIcon } from "../ui";
+import { botWork, workWake } from "../state/avatarScene";
+import { useWakeAt } from "../elsewhere/useNow";
 import { BotRow } from "./BotRow";
 import { useRowDrag } from "./useRowDrag";
 import { AttachCard } from "../peers/AttachCard";
@@ -88,6 +90,9 @@ export function Sidebar() {
     ? listed.filter((b) => matchesSearch(needle, b.display_name, b.name))
     : listed;
   const asks = selectAsks(s);
+  const workTime = Date.now();
+  const work = botWork(s, asks, workTime);
+  useWakeAt(workWake(work, workTime));
   // the Kanban board (rule 77), for the tasks blocked on the person: polled once a minute while the bridge on this
   // computer is up and a bot of this computer is listed, never at boot and never in remote-only mode
   useBoardPoll(useBoardOn());
@@ -288,6 +293,8 @@ export function Sidebar() {
               chat={s.chats[b.name]}
               unread={(s.unread[b.name] ?? 0) + hiddenThreadUnread(s, b.name, allShown)}
               active={inChat && s.selectedBot === b.name && !s.ui.thread}
+              work={work.get(b.name)}
+              connected={s.conn === "open"}
               asks={asks.filter((a) => a.bot === b.name)}
               pinned={pinned}
               onSelect={() => {
@@ -354,7 +361,7 @@ export function Sidebar() {
         {sessionMenu && <SessionBackgroundMenu at={sessionMenu} onClose={closeSessionMenu} />}
       </section>
       )}
-      {(mode === "classic" || mode === "bots") && <Dock above={needle ? [] : above} />}
+      {(mode === "classic" || mode === "bots") && <Dock above={needle ? [] : above} work={work} />}
       <div className="side-foot">
         {/* little disk space left on the home folder's volume (src/lib/disk.ts); nothing while it is fine */}
         <DiskChip />
