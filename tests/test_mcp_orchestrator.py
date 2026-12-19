@@ -880,6 +880,85 @@ class McpInstallCliTests(unittest.TestCase):
         self.assertEqual(parsed["mcp_servers"]["omh"]["enabled_tools"], ["omh_status"])
         self.assertEqual(parsed["mcp_servers"]["other"]["command"], "other")
 
+    def test_ensure_codex_toml_server_replaces_inline_table_and_dotted_key_entries(self) -> None:
+        cases = (
+            (
+                "inline_table_under_mcp_servers",
+                (
+                    "# keep top comment\n"
+                    "[mcp_servers]\n"
+                    'omh = { command = "old", args = ["mcp", "serve"] }\n'
+                    'other = { command = "other", args = ["serve"] }\n'
+                    '"omh.extra" = { command = "extra-omh" }\n'
+                ),
+                {"omh", "other", "omh.extra"},
+            ),
+            (
+                "dotted_keys_with_multiline_array_under_mcp_servers",
+                (
+                    "[mcp_servers]\n"
+                    "# keep sibling comment\n"
+                    'omh.command = "old"\n'
+                    "omh.args = [\n"
+                    '  "mcp",\n'
+                    '  "serve",\n'
+                    "]\n"
+                    'omh.note = """\n'
+                    'line with ] and }\n'
+                    '"""\n'
+                    'other.command = "other"\n'
+                ),
+                {"omh", "other"},
+            ),
+            (
+                "top_level_dotted_keys",
+                (
+                    "# top-level comment\n"
+                    'mcp_servers.omh.command = "old"\n'
+                    "mcp_servers.omh.args = [\n"
+                    '  "mcp",\n'
+                    '  "serve",\n'
+                    "]\n"
+                    'mcp_servers.other.command = "other"\n'
+                ),
+                {"omh", "other"},
+            ),
+            (
+                "top_level_inline_table",
+                (
+                    'mcp_servers.omh = { command = "old", args = ["mcp", "serve"] }\n'
+                    "\n"
+                    "[mcp_servers.other]\n"
+                    'command = "other"\n'
+                ),
+                {"omh", "other"},
+            ),
+        )
+
+        for label, before, expected_keys in cases:
+            with self.subTest(case=label):
+                after = _ensure_codex_toml_server(
+                    before,
+                    command="omh",
+                    args=["mcp", "serve"],
+                    tools=["omh_status"],
+                )
+                parsed = tomllib.loads(after)
+                self.assertEqual(set(parsed["mcp_servers"].keys()), expected_keys)
+                self.assertEqual(parsed["mcp_servers"]["omh"]["command"], "omh")
+                self.assertEqual(parsed["mcp_servers"]["omh"]["args"], ["mcp", "serve"])
+                self.assertEqual(parsed["mcp_servers"]["omh"]["enabled"], True)
+                self.assertEqual(parsed["mcp_servers"]["omh"]["enabled_tools"], ["omh_status"])
+                self.assertEqual(parsed["mcp_servers"]["other"]["command"], "other")
+                if "omh.extra" in expected_keys:
+                    self.assertEqual(parsed["mcp_servers"]["omh.extra"]["command"], "extra-omh")
+                if "# keep top comment" in before:
+                    self.assertIn("# keep top comment", after)
+                if "# keep sibling comment" in before:
+                    self.assertIn("# keep sibling comment", after)
+                if "# top-level comment" in before:
+                    self.assertIn("# top-level comment", after)
+
 
 if __name__ == "__main__":
     unittest.main()
