@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: suggest online Tailscale peers as SSH host candidates (#3867 by @bellman-sionic, rule 107).**
+  The SSH host field now lists online macOS and Linux Tailscale peers by MagicDNS name after `~/.ssh/config`
+  aliases, skipping duplicates already reached by an alias and falling back quietly when Tailscale is absent.
+
 ## 5.0.8 - 2026-12-19
 
 - **Preserve Unicode line/paragraph separators across runtime, plugin, skill-toolkit, and benchmark JSONL readers (#3838 by @forgoneops).**
