@@ -35,6 +35,7 @@ Stdlib and intra-bundle imports only.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -414,7 +415,7 @@ def _ledger_lines_at(dir_fd: int, name: str) -> list[str]:
 
 def _ledger_text_lines(raw: bytes) -> list[str]:
     text = raw[-MAX_LEDGER_BYTES:].decode("utf-8", errors="replace")
-    return [line for line in text.splitlines() if line.strip().startswith("{")]
+    return [line.removesuffix("\n") for line in io.StringIO(text, newline=None) if line.strip().startswith("{")]
 
 
 __all__ = [

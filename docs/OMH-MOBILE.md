@@ -184,12 +184,25 @@ file change. You can still use `--list` and `--dry-run` without approval.
    -setremotelogin on`; on Linux installing and starting `openssh-server`. It
    never runs sudo and never edits `sshd_config`.
 5. It prints what to type into the app: host candidates (the `.local` name on
-   macOS or the host name on Linux, then LAN addresses, then addresses in
-   `100.64.0.0/10`, where Tailscale puts them), the port (22; on Linux the
+   macOS or the host name on Linux, then LAN addresses, then — when
+   `tailscale status --json` works — this computer's Tailscale MagicDNS name
+   (`tailscale_name`, from `Self.DNSName`) while Tailscale is `Running`, then
+   Tailscale addresses in `100.64.0.0/10`, where Tailscale puts them), the port (22; on Linux the
    first `Port` in `sshd_config`), the user, and the SHA256 fingerprint of each
    `/etc/ssh/ssh_host_*_key.pub`, ed25519 first, to compare when the app asks
    to pin. macOS makes its host keys at the first SSH connection, so before
    that the list is empty and the next step names `ssh-keygen -lf`.
+
+   Tailscale is read with `tailscale status --json` (on macOS the app bundle
+   path `/Applications/Tailscale.app/Contents/MacOS/Tailscale` is tried when
+   the command is not on PATH), read-only, through the same two-second timeout.
+   If that command is missing, fails or prints other text, the earlier range
+   check is kept and nothing else changes. When it succeeds, an address in
+   `100.64.0.0/10` is labelled `tailscale_range` only if Tailscale lists it in
+   `Self.TailscaleIPs`; any other address in that shared carrier-grade-NAT
+   range is labelled `other`, so a phone carrier's CGNAT address is not
+   mistaken for Tailscale. When `BackendState` is not `Running`, no
+   `tailscale_name` candidate is added and `next_steps` says to start Tailscale.
 
 `--dry-run` reports the same result and changes nothing. `--json` prints one
 line, `omh_mobile_pair/v1`, for a coding agent to read:
@@ -205,11 +218,12 @@ line, `omh_mobile_pair/v1`, for a coding agent to read:
   "line_numbers": [3],
   "key_fingerprint": "SHA256:/dLK1V+o9em4xtL2K+M+ixUoxKfOoHD/MOUeluB7PuM",
   "line": "command=\"exec $SHELL -lc '/Users/me/.local/share/uv/tools/oh-my-hermes/bin/python -P -m omh.cli mobile ssh-command'\",restrict,pty ssh-ed25519 AAAA… omh-mobile",
-  "host_candidates": [{"host": "studio.local", "kind": "local_name"}, {"host": "192.168.1.20", "kind": "lan"}, {"host": "100.83.1.2", "kind": "tailscale_range"}],
+  "host_candidates": [{"host": "studio.local", "kind": "local_name"}, {"host": "192.168.1.20", "kind": "lan"}, {"host": "studio.tail1234.ts.net", "kind": "tailscale_name"}, {"host": "100.83.1.2", "kind": "tailscale_range"}],
   "port": 22,
   "user": "me",
   "host_key_fingerprints": [{"type": "ssh-ed25519", "fingerprint": "SHA256:…", "path": "/etc/ssh/ssh_host_ed25519_key.pub"}],
   "remote_login_on": true,
+  "tailscale_running": true,
   "next_steps": ["In the app, enter one of the host candidates, the port and the user, then tap Check the computer.", "..."],
   "error": null
 }
@@ -220,6 +234,9 @@ line, `omh_mobile_pair/v1`, for a coding agent to read:
   `invalid_key` (exit 2). On a refusal
   `error` is `{code, message}` and nothing was written.
 - `remote_login_on` is `null` when it cannot be read without sudo.
+- `tailscale_running` is `true` or `false` from `tailscale status --json`'s
+  `BackendState == "Running"`, or `null` when Tailscale status could not be
+  read.
 - `next_steps` are the person's: the steps that need sudo or a settings
   window, a `chmod` when `~/.ssh` or the file is writable by others (sshd
   would ignore the key), and the fingerprint check.

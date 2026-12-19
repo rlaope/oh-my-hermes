@@ -36,6 +36,30 @@ def _run(output: Path, mode: str = "ok", condition: str = "baseline", **extra) -
 
 
 class OmpEventSummaryTests(unittest.TestCase):
+    def test_jsonl_stdout_keeps_unicode_separators_even_on_timeout(self) -> None:
+        message = {"role": "assistant", "content": [{"type": "text", "text": "a\u0085b\u2028c\u2029d"}]}
+        event = json.dumps({"type": "message_end", "message": message}, ensure_ascii=False)
+        output = (event + '\r{"type":"agent_end"}\n', "")
+        for timeout in (False, True):
+            with (
+                self.subTest(timeout=timeout),
+                mock.patch("omp_live.subprocess.Popen") as popen,
+                mock.patch("omp_live.os.killpg", create=True),
+                mock.patch("omp_live.signal.SIGKILL", create=True),
+            ):
+                process = popen.return_value
+                process.returncode = 0
+                process.communicate.side_effect = [subprocess.TimeoutExpired("omp", 5), output] if timeout else [output]
+                result = run_omp_trial(omp_executable=FAKE_OMP, workspace=Path("."), task="t", model="m", provider="p",
+                                       effort="low", condition="baseline", timeout=5, confirmed=True)
+                if timeout:
+                    self.assertEqual(result["failure_receipt"]["kind"], "timeout")
+                else:
+                    self.assertEqual(result["observation"]["status"], "completed")
+                self.assertEqual(result["harness_metrics"]["assistant_calls"], 1)
+                self.assertEqual(result["harness_metrics"]["non_json_lines"], 0)
+                self.assertTrue(result["harness_metrics"]["agent_end"])
+
     def test_sums_usage_over_assistant_messages_and_counts_tools(self) -> None:
         usage = {"input": 3, "output": 4, "cacheRead": 50, "cacheWrite": 7, "totalTokens": 64, "cost": {"total": 0}}
         lines = [

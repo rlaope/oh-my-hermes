@@ -650,3 +650,37 @@ class HostStateYoloTest(unittest.TestCase):
         payload = read_omh_hud(self.omh_home, str(self.hermes_home))
         self.assertEqual(payload["yolo"]["status"], "observed")
         self.assertTrue(payload["yolo"]["enabled"])
+
+    def test_host_session_invalid_activity_timestamps_are_rejected_without_raising(self):
+        """Mutation: check isinstance(activity, (int, float)) instead of _tick(), so nan/inf/10**400/1e300
+        crash datetime.fromtimestamp and True passes as 1.0."""
+        from unittest import mock
+
+        for bad_activity in (float("nan"), float("inf"), 10**400, 1e300, True):
+            rows = [{"id": "s1", "model_config": {"yolo_mode": True}, "activity": bad_activity}]
+            for session_id in ("", "s1"):
+                with self.subTest(activity=bad_activity, session_id=session_id):
+                    with mock.patch.object(
+                        approval_bypass, "live_tui_session_rows", return_value=rows
+                    ):
+                        # now=100.0 puts True (1.0) inside the freshness window if not rejected.
+                        state = effective_approval_bypass(
+                            self.omh_home, str(self.hermes_home), session_id=session_id, now=100.0
+                        )
+                    self.assertEqual(state["status"], "idle")
+
+    def test_host_session_negative_activity_timestamp_clamps_to_epoch(self):
+        from unittest import mock
+
+        rows = [{"id": "s1", "model_config": {"yolo_mode": True}, "activity": -10.0}]
+        for session_id in ("", "s1"):
+            with self.subTest(session_id=session_id):
+                with mock.patch.object(
+                    approval_bypass, "live_tui_session_rows", return_value=rows
+                ):
+                    state = effective_approval_bypass(
+                        self.omh_home, str(self.hermes_home), session_id=session_id, now=10.0
+                    )
+                self.assertEqual(state["status"], "observed")
+                self.assertTrue(state["enabled"])
+                self.assertEqual(state["observed_at"], "1970-01-01T00:00:00Z")

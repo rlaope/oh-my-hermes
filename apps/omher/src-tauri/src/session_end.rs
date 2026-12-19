@@ -852,6 +852,7 @@ mod tests {
         ("sessions.rs", "command_for", Site::Builder(&["spawn_cmd_with"])),
         ("sessions.rs", "spawn_cmd_with", Site::Gated),
         ("setup.rs", "run_install", Site::Gated),
+        ("tailscale.rs", "run", Site::Gated),
         ("tasks.rs", "run_full", Site::Gated),
         ("user_device.rs", "run_exec", Site::Gated),
     ];

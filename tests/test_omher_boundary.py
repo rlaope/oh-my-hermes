@@ -1809,7 +1809,8 @@ class DocPins(unittest.TestCase):
         # 105: Hermes named machines: the bots' switch on a Remote machines row runs Hermes' own `machines add|allow|deny`
         # (a new write to Hermes state, through rule 41's runner) and reads `machines list --json` back.
         # 106: local room-to-task bookmarks use only board-scoped Hermes show reads.
-        self.assertTrue(6 <= len(rules) <= 106, len(rules))
+        # 107: host suggestions add online Tailscale peers from one read-only `tailscale status --json`.
+        self.assertTrue(6 <= len(rules) <= 107, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -2157,7 +2158,7 @@ class TheOneInstaller(unittest.TestCase):
         # daemon.rs starts omher's own binary as `omher daemon --socket <path>` only when opt-in `~/.omher/agent-cli.json`
         # is enabled (rule 80).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1, "user_device.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -3264,7 +3265,7 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # conversation's check and copy `ssh` (rule 70); daemon.rs starts omher's own binary as `omher daemon`
         # only when opt-in `~/.omher/agent-cli.json` is enabled (rule 80); user_device.rs runs opt-in reverse
         # `device.exec` commands under Rust-minted grants with safe-env allowlist (rule 92).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1, "user_device.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tailscale.rs": 1, "tasks.rs": 1, "user_device.rs": 1})
 
 
 
@@ -3649,7 +3650,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs", "user_device.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tailscale.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs", "user_device.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name not in ("sessions.rs", "daemon.rs"):
                 self.assertNotIn("spawn_command", text, path.name)
@@ -5039,7 +5040,8 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         # one helper reads it, for the suggestions (lib.rs) and the duplicate check (Peers::add); no other file under
         # ~/.ssh is named anywhere
         hosts = self.lib.split("async fn peers_hosts(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("peers::ssh_config_hosts(&peers::read_ssh_config(&home))", hosts)
+        self.assertIn("peers::host_suggestions(&config, &tailscale)", hosts)
+        self.assertIn("peers::read_ssh_config(&home)", hosts)
         add = self.peers.split("pub fn add(self: &Arc<Self>", 1)[1].split("\n    }\n", 1)[0]
         self.assertIn("let config = read_ssh_config(&self.home);", add)
         self.assertEqual(self.lib.count("read_ssh_config("), 1)
@@ -5103,6 +5105,62 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertEqual(sorted(set(re.findall(r'call\("([a-z.]+)"', probe))), ["bots.list", "hello"])
         # the peer URL is the forwarded loopback port only
         self.assertIn(r'PEER_URL = re.compile(r"ws://127\.0\.0\.1:[0-9]{1,5}/\?token=[0-9a-f]{32}")', self.bridge)
+
+
+class TailscalePeerSuggestionsIsRule107(unittest.TestCase):
+    """Rule 107: host suggestions add online Tailscale peers from one read-only `tailscale status --json`, no shell,
+    bounded, with the macOS app bundle path as the fallback, and the ssh config aliases alone on any failure."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.ts = (SHELL / "tailscale.rs").read_text(encoding="utf-8")
+        cls.prod = cls.ts.split("#[cfg(test)]", 1)[0]
+        cls.lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        cls.peers = (SHELL / "peers.rs").read_text(encoding="utf-8")
+        cls.doc = DOC.read_text(encoding="utf-8")
+
+    def test_one_fixed_readonly_command_and_its_bounds(self) -> None:
+        self.assertEqual(self.prod.count("Command::new("), 1)
+        self.assertIn('pub const ARGS: [&str; 2] = ["status", "--json"];', self.prod)
+        self.assertIn('cmd.args(ARGS).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());', self.prod)
+        self.assertIn("pub const RUN_TIMEOUT: Duration = Duration::from_secs(3);", self.prod)
+        self.assertIn("pub const OUT_MAX: u64 = 1024 * 1024;", self.prod)
+        self.assertIn("pub const MAC_APP_CLI: &str = \"/Applications/Tailscale.app/Contents/MacOS/Tailscale\";", self.prod)
+        for need in ("cmd.process_group(0);", "ProcessTree::adopt(&child)", "crate::bridge::no_console_window(&mut cmd);",
+                     "crate::appimage::host_env(&mut cmd);", "crate::session_end::may_start()"):
+            self.assertIn(need, self.prod, need)
+        code = "\n".join(l for l in self.prod.splitlines() if not l.lstrip().startswith("//"))
+        for banned in ("bash", "/bin/sh", "TcpStream", "reqwest", "std::fs::write", "fs::write", "--ssh", "tailscale up", "tailscale down"):
+            self.assertNotIn(banned, code, banned)
+        self.assertNotIn('Command::new("sh")', code)
+
+    def test_only_online_macos_or_linux_peers_by_valid_magicdns_name(self) -> None:
+        parse = self.ts.split("pub fn online_peer_hosts(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('peer.get("Online").and_then(|b| b.as_bool()) != Some(true)', parse)
+        self.assertIn('os.eq_ignore_ascii_case("macos") || os.eq_ignore_ascii_case("linux")', parse)
+        self.assertIn(".trim_end_matches('.').to_ascii_lowercase()", parse)
+        self.assertIn("crate::peers::valid_host(&name)", parse)
+        self.assertIn('peer.get("DNSName")', parse)
+        self.assertIn("out.sort();", parse)
+
+    def test_suggestions_keep_ssh_aliases_first_and_skip_duplicates(self) -> None:
+        sugg = self.peers.split("pub fn host_suggestions(", 1)[1].split("\n}\n", 1)[0]
+        for_for = self.peers.split("pub fn host_suggestions_for(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("host_suggestions_for(config, tailscale_peers, &local_user())", sugg)
+        self.assertIn("same_target(config, user, (alias, None), (name, None))", for_for)
+        self.assertIn("let mut out = ssh_config_hosts(config);", for_for)
+        self.assertIn("!valid_host(name)", for_for)
+        hosts = self.lib.split("async fn peers_hosts(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("tailscale::status_json()", hosts)
+        self.assertIn("tailscale::online_peer_hosts(&text)", hosts)
+        self.assertIn("peers::host_suggestions(&config, &tailscale)", hosts)
+        # the page still gets strings only: the candidates carry no address or port from Tailscale
+        gate = (UI_SRC / "app" / "BridgeGate.tsx").read_text(encoding="utf-8")
+        self.assertIn('hosts: () => invoke<string[]>("peers_hosts"),', gate)
+        rule = self.doc.split("\n107. ", 1)[1].split("\n\n", 1)[0]
+        for sentence in ("one read-only `tailscale status --json`", "stopped together with everything it started after 3 seconds",
+                         "read up to 1 MB", "the list is the ssh config aliases alone, as before"):
+            self.assertIn(sentence, rule)
 
 
 class GoalThroughHermesOwnControls(unittest.TestCase):

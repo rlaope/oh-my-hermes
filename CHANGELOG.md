@@ -4,6 +4,26 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **`omh mobile pair` reads this computer's Tailscale MagicDNS name and IPs (#3866 by @bellman-sionic).**
+  Uses read-only `tailscale status --json` (with macOS app-bundle fallback) to suggest the node's
+  `Self.DNSName`, distinguish real `Self.TailscaleIPs` from carrier-grade NAT in `100.64.0.0/10`, and
+  report `tailscale_running`.
+
+- **Shared Tailscale scope helper with IPv6 and `.ts.net` MagicDNS support (#3865 by @bellman-sionic).**
+  Unifies Tailscale detection in standalone `src/plugin_bundle/omh/net_scope.py` across local-model
+  routing and mobile pairing, recognizing `fd7a:115c:a1e0::/48` and `.ts.net` endpoints.
+
+- **omher: suggest online Tailscale peers as SSH host candidates (#3867 by @bellman-sionic, rule 107).**
+  The SSH host field now lists online macOS and Linux Tailscale peers by MagicDNS name after `~/.ssh/config`
+  aliases, skipping duplicates already reached by an alias and falling back quietly when Tailscale is absent.
+
+## 5.0.8 - 2026-12-19
+
+- **Preserve Unicode line/paragraph separators across runtime, plugin, skill-toolkit, and benchmark JSONL readers (#3838 by @forgoneops).**
+  Follow-up to #3815 so literal `U+0085`, `U+2028`, and `U+2029` inside JSON strings are never split as
+  record boundaries across progress/telemetry streams, memory journals, receipt/history tails, bridge Codex
+  titles, skill toolkits, and evaluation loaders.
+
 - **Keep reports readable after a routing record fails to decode (#3813 by @forgoneops).**
   Unreadable records count against coverage without hiding the surrounding decisions or
   changing the source files.
@@ -39,6 +59,10 @@ All notable changes will be documented here.
   Space shortcuts now share the info line at every width. Arming and cancelling the leader
   no longer move the input.
 
+- **Reject non-string and blank external-effect receipt IDs before rendering success (#3841 by @forgoneops).**
+  Missing, null, or blank `receipt_id` values no longer render as observed review/CI/merge citations and keep
+  the bundled runtime reader aligned with the full verifier.
+
 - **Fast DAGs can resume a parent verification after the build settles (#3806, #3808 by @chaneegyu1892).**
   The foreground terminal can prompt the parent to finish its own check when
   no worker is running, even with no free delegate slots or another check queued
@@ -47,6 +71,10 @@ All notable changes will be documented here.
 - **Keep PlantUML aliases distinct after suffix collisions (#3818 by @RobinALG87).**
   Generated diagram aliases skip names already in use, including names with literal
   numeric suffixes. Repeated collisions resume at the next candidate.
+
+- **Isolate JSON decoder limit errors to individual routing answer records (#3842 by @forgoneops).**
+  Oversized integers or deeply nested payloads in one answer file or JSONL row now record a bounded
+  malformed error instead of aborting the whole routing report.
 
 - **Codegraph now reads Python files with a UTF-8 byte order mark.**
   `omh codegraph tests --changed` keeps tests that import a changed module
@@ -88,6 +116,10 @@ All notable changes will be documented here.
   The command classifier accounts for clustered wrapper flags and directory changes before
   deciding whether a PR operation is covered.
 
+- **Keep the best-effort context-budget ledger resilient to corrupt JSON and bad field types (#3845 by @RobinALG87).**
+  Damaged `context-budget.json` files, invalid UTF-8, deep nesting, or non-integer fields degrade cleanly
+  to a fresh budget instead of crashing observe/show commands.
+
 - **Kanban DAG guard holds the final review handoff too (#3649).** With
   `OMH_KANBAN_DAG_GUARD=on`, a dispatched worker whose own DAG still has an
   unsettled verify node is now refused at `kanban_request_review` as well as at
@@ -98,6 +130,10 @@ All notable changes will be documented here.
 - **Verify saved output against the original bytes (#3819 by @RobinALG87).**
   Saved terminal output containing CRLF or carriage returns can be recovered without
   newline conversion.
+
+- **Accept Windows home-relative `~\` paths in `expand_input_path` (#3846 by @RobinALG87).**
+  Windows `Path('~') / 'subdir'` inputs now expand to the current user's home while POSIX stays strict on
+  `~/` and named-user `~other` expansion stays refused on every platform.
 
 - **Per-dispatch worker usage in the cost receipt (#3648).** `omh_run_summary`
   and `omh quality-evidence cost-receipt` now add `kanban_dispatches`: one read-only row per
@@ -110,6 +146,10 @@ All notable changes will be documented here.
 - **Combine edits that resolve to the same file (#3820 by @RobinALG87).**
   LSP edits supplied through multiple URIs for one real path are planned together.
   Conflicting edits are rejected before writing.
+
+- **Parse quoted, spaced, and multiline-string-safe Codex TOML headers in `omh mcp install` (#3847 by @RobinALG87).**
+  Uses stdlib `tomllib` and multiline-string tracking so `[mcp_servers."omh"]`, spaced headers, nested arrays,
+  and example headers inside multiline strings no longer duplicate or corrupt Codex `config.toml`.
 
 - **Verification gate.** Run `toolkit/scripts/witness.py` to check a regression
   test against a fix and its base in temporary worktrees and save a JSON receipt.
@@ -134,6 +174,9 @@ All notable changes will be documented here.
   Diagnostic requests reject bare drive letters and drive paths hidden behind current-
   directory components.
 
+- **Require non-boolean integer `attempt` and `max_retries` in `decide_failure` (#3849 by @RobinALG87).**
+  Aligns `decide_failure()` with `validate_failure_decision()` so float and string inputs raise `ValueError`.
+
 - **omher: let bots run commands on a remote machine (Hermes 1.0.5).** Each
   SSH computer in Settings › Remote machines has a "Let bots run commands
   here" switch. omher verifies the SSH destination before granting or
@@ -147,6 +190,10 @@ All notable changes will be documented here.
 - **Preserve dotfiles and recognize Windows path separators (#3823 by @RobinALG87).**
   Path-based recommendations keep leading dots and compare Windows paths with slash-based
   globs. Standalone escape tokens do not become edit targets.
+
+- **Validate host-session `activity` timestamps with `_tick()` in `approval_bypass` (#3850 by @RobinALG87).**
+  Rejects `NaN`, `Inf`, overflowing integers, and booleans in host session rows and clamps negative timestamps
+  to the Unix epoch so HUD approval-bypass projection never crashes.
 
 - **Credit for three omher fixes reported by @hajeu.** These omher bugs were
   found and reported by @hajeu on the Windows app (omher 1.3.5) and fixed

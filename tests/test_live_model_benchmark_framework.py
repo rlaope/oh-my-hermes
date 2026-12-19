@@ -117,6 +117,12 @@ class _UpstreamDelegationBase(unittest.TestCase):
 
 
 class OmhBenchmarkFrameworkDelegationTests(_UpstreamDelegationBase):
+    def test_jsonl_keeps_unicode_separators_and_rejects_blank_records(self) -> None:
+        self._delegate(
+            "OmhBenchmarkFrameworkTests",
+            "test_jsonl_keeps_unicode_separators_and_rejects_blank_records",
+        )
+
     def test_unit_search_kinds_compares_only_explicit_search_templates(self) -> None:
         self._delegate(
             "OmhBenchmarkFrameworkTests",

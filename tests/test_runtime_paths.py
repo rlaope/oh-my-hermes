@@ -106,6 +106,46 @@ class RuntimePathsTests(unittest.TestCase):
                         patch.dict("os.environ", {"LOCALAPPDATA": str(root / "other")}):
                     self.assertTrue(runtime_paths.profile_is_routed())
 
+    def test_expand_input_path_accepts_windows_home_relative_backslash(self):
+        # Path("~") / "subdir" stringifies to "~\subdir" on Windows; rejecting
+        # it as a named-user expansion breaks Windows home-relative inputs while
+        # POSIX must stay strict on "~/" and every platform must reject ~user.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            if "\\" in (os.sep, os.altsep):
+                with patch.dict("os.environ", {"HOME": str(root), "USERPROFILE": str(root)}):
+                    self.assertEqual(runtime_paths.expand_input_path("~\\subdir"), (root / "subdir").resolve())
+                    self.assertEqual(runtime_paths.expand_input_path(Path("~") / "subdir"), (root / "subdir").resolve())
+                    self.assertEqual(runtime_paths.expand_input_path("~/subdir"), (root / "subdir").resolve())
+                    self.assertEqual(runtime_paths.expand_input_path("~"), root)
+            # Simulated Windows separators (runs on Linux CI too).
+            with patch.object(runtime_paths.os, "sep", "\\"), \
+                    patch.object(runtime_paths.os, "altsep", "/"), \
+                    patch.object(runtime_paths, "expand_path", return_value=root / "subdir") as expand:
+                self.assertEqual(runtime_paths.expand_input_path("~\\subdir"), root / "subdir")
+                self.assertEqual(runtime_paths.expand_input_path("~/subdir"), root / "subdir")
+                self.assertEqual(runtime_paths.expand_input_path("~"), root / "subdir")
+                self.assertEqual(expand.call_count, 3)
+                expand.reset_mock()
+                for rejected in ("~otheruser", "~otheruser/subdir", "~otheruser\\subdir"):
+                    with self.subTest(platform="windows", value=rejected):
+                        with self.assertRaisesRegex(runtime_paths.RuntimeBindingError, "named-user expansion"):
+                            runtime_paths.expand_input_path(rejected)
+                expand.assert_not_called()
+            # POSIX separators stay strict on "~/".
+            with patch.object(runtime_paths.os, "sep", "/"), \
+                    patch.object(runtime_paths.os, "altsep", None), \
+                    patch.object(runtime_paths, "expand_path", return_value=root / "subdir") as expand:
+                self.assertEqual(runtime_paths.expand_input_path("~/subdir"), root / "subdir")
+                self.assertEqual(runtime_paths.expand_input_path("~"), root / "subdir")
+                self.assertEqual(expand.call_count, 2)
+                expand.reset_mock()
+                for rejected in ("~\\subdir", "~otheruser", "~otheruser/subdir", "~otheruser\\subdir"):
+                    with self.subTest(platform="posix", value=rejected):
+                        with self.assertRaisesRegex(runtime_paths.RuntimeBindingError, "named-user expansion"):
+                            runtime_paths.expand_input_path(rejected)
+                expand.assert_not_called()
+
     def test_a_symlink_loop_is_a_binding_error_on_every_interpreter(self):
         # CPython 3.11 and 3.12 raise from `Path.resolve()` on a loop; 3.13
         # resolves it without raising and returns the link itself. The

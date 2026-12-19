@@ -165,7 +165,7 @@ def journal_findings(root: Path, record_id: str, revision: int) -> tuple[list[Sc
             errors.append("symlink_target" if path.is_symlink() else "unsupported_target")
             continue
         try:
-            lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            lines = [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
         except (OSError, json.JSONDecodeError):
             errors.append("corrupt_json")
             continue

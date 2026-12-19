@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ..context_safety import RUN_CONTEXT_BUDGET_BYTES
-from ..local_store import ensure_dir, locked_json_update, read_json_object, utc_now
+from ..local_store import ensure_dir, locked_json_update, read_json_object_result, utc_now
 from ..paths import OmhPaths
 from ..plugin_bundle.omh.run_records import (
     CONTEXT_BUDGET_FILE as CONTEXT_BUDGET_LEDGER_NAME,
@@ -125,9 +125,18 @@ def context_budget_ledger_path(paths: OmhPaths) -> Path:
     return paths.runtime_dir / CONTEXT_BUDGET_LEDGER_NAME
 
 
+def _nonnegative_int(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        return 0
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _ledger(paths: OmhPaths) -> dict[str, Any]:
-    ledger = read_json_object(context_budget_ledger_path(paths)) or {}
-    runs = ledger.get("runs")
+    ledger, _ = read_json_object_result(context_budget_ledger_path(paths))
+    runs = ledger.get("runs") if isinstance(ledger, dict) else None
     return {"runs": runs if isinstance(runs, dict) else {}}
 
 
@@ -138,9 +147,13 @@ def _entry(ledger: dict[str, Any], run_id: str) -> dict[str, Any]:
     surfaces = entry.get("surfaces")
     fingerprints = entry.get("payload_fingerprints")
     return {
-        "emitted_bytes": max(0, int(entry.get("emitted_bytes", 0) or 0)),
-        "call_count": max(0, int(entry.get("call_count", 0) or 0)),
-        "surfaces": {str(key): int(value) for key, value in surfaces.items()} if isinstance(surfaces, dict) else {},
+        "emitted_bytes": _nonnegative_int(entry.get("emitted_bytes", 0)),
+        "call_count": _nonnegative_int(entry.get("call_count", 0)),
+        "surfaces": (
+            {str(key): _nonnegative_int(value) for key, value in surfaces.items()}
+            if isinstance(surfaces, dict)
+            else {}
+        ),
         "payload_fingerprints": (
             {str(key): str(value) for key, value in fingerprints.items()} if isinstance(fingerprints, dict) else {}
         ),
@@ -183,7 +196,7 @@ def record_context_emission(
         runs = current.get("runs")
         ledger = {"runs": runs if isinstance(runs, dict) else {}}
         entry = _entry(ledger, run_id)
-        entry["emitted_bytes"] += max(0, int(byte_count))
+        entry["emitted_bytes"] += _nonnegative_int(byte_count)
         entry["call_count"] += 1
         entry["surfaces"][surface] = entry["surfaces"].get(surface, 0) + 1
         if payload_fingerprint_value:
@@ -207,7 +220,7 @@ def record_context_emission(
                 "runs": {},
             },
         )
-    except OSError:
+    except (OSError, ValueError, RecursionError):
         return run_context_budget(paths, run_id, surface=surface)
     return run_context_budget(paths, run_id, surface=surface)
 

@@ -2303,7 +2303,7 @@ def _metadata_journal_lines(path: Path) -> list[str]:
     except FileNotFoundError:
         return []
     entries = []
-    for line in source.splitlines():
+    for line in source.split("\n"):
         try:
             data = json.loads(line)
         except ValueError:

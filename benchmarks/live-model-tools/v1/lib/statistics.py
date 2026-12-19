@@ -12,7 +12,10 @@ from common import CONDITIONS, SCHEMA
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    lines = path.read_text(encoding="utf-8").split("\n")
+    if lines[-1] == "":
+        lines.pop()  # A final newline ends a record. Interior blank records still fail.
+    for number, line in enumerate(lines, 1):
         value = json.loads(line)
         if not isinstance(value, dict) or value.get("schema_version") != SCHEMA:
             raise ValueError(f"invalid run record at line {number}")

@@ -33,7 +33,8 @@ KNOWN_FINGERPRINT = "SHA256:/dLK1V+o9em4xtL2K+M+ixUoxKfOoHD/MOUeluB7PuM"
 INVOCATION = ["/opt/omh/bin/python", "-P", "-m", "omh.cli"]
 PAIR_KEYS = {
     "schema_version", "status", "dry_run", "changed", "authorized_keys", "line_numbers", "key_fingerprint", "line",
-    "host_candidates", "port", "user", "host_key_fingerprints", "remote_login_on", "next_steps", "error", "access_notice",
+    "host_candidates", "port", "user", "host_key_fingerprints", "remote_login_on", "tailscale_running", "next_steps",
+    "error", "access_notice",
 }
 
 
@@ -374,6 +375,91 @@ class HostFactTests(unittest.TestCase):
             [{"host": "box", "kind": "host_name"}, {"host": "10.0.0.5", "kind": "lan"}],
         )
 
+    def test_host_candidates_add_tailscale_magicdns_and_trust_its_ip_list(self) -> None:
+        ifconfig = ("en0: flags\n\tinet 100.83.1.2 netmask x\n\ten0: flags\n\tinet 100.64.9.9 netmask x\n"
+                    "\ten1: flags\n\tinet 192.168.50.196 netmask 0xffffff00\n")
+        status = json.dumps({
+            "BackendState": "Running",
+            "Self": {"DNSName": "studio.tail1234.ts.net.", "TailscaleIPs": ["100.83.1.2", "fd7a:115c:a1e0::53"]},
+        })
+        run = self._run({
+            ("scutil", "--get", "LocalHostName"): (0, "studio\n", ""),
+            ("ifconfig",): (0, ifconfig, ""),
+            ("tailscale", "status", "--json"): (0, status, ""),
+        })
+        self.assertEqual(
+            mobile_pair.host_candidates(platform="darwin", run=run, node_name="studio.lan"),
+            [{"host": "studio.local", "kind": "local_name"}, {"host": "192.168.50.196", "kind": "lan"},
+             {"host": "studio.tail1234.ts.net", "kind": "tailscale_name"},
+             {"host": "100.83.1.2", "kind": "tailscale_range"}, {"host": "100.64.9.9", "kind": "other"}],
+        )
+
+    def test_host_candidates_keep_old_range_check_without_tailscale_cli(self) -> None:
+        ifconfig = "en0: flags\n\tinet 100.83.1.2 netmask x\n"
+        run = self._run({("scutil", "--get", "LocalHostName"): (0, "studio\n", ""), ("ifconfig",): (0, ifconfig, "")})
+        self.assertEqual(
+            mobile_pair.host_candidates(platform="darwin", run=run, node_name="studio.lan"),
+            [{"host": "studio.local", "kind": "local_name"}, {"host": "100.83.1.2", "kind": "tailscale_range"}],
+        )
+        # On macOS the app bundle's CLI is tried when `tailscale` is not on PATH.
+        app = mobile_pair._TAILSCALE_MAC_APP
+        run = self._run({
+            ("scutil", "--get", "LocalHostName"): (0, "studio\n", ""),
+            ("ifconfig",): (0, ifconfig, ""),
+            (app, "status", "--json"): (0, json.dumps({
+                "BackendState": "Running",
+                "Self": {"DNSName": "studio.tail1234.ts.net.", "TailscaleIPs": ["100.83.1.2"]},
+            }), ""),
+        })
+        self.assertIn({"host": "studio.tail1234.ts.net", "kind": "tailscale_name"},
+                      mobile_pair.host_candidates(platform="darwin", run=run, node_name="studio.lan"))
+
+    def test_tailscale_stopped_bad_json_or_not_installed_keeps_old_behaviour(self) -> None:
+        ifconfig = "en0: flags\n\tinet 100.83.1.2 netmask x\n"
+        base = {("scutil", "--get", "LocalHostName"): (0, "studio\n", ""), ("ifconfig",): (0, ifconfig, "")}
+        # Stopped: no MagicDNS candidate, IP list is still trusted, next_steps tells the person to start Tailscale.
+        stopped = json.dumps({"BackendState": "Stopped", "Self": {"DNSName": "studio.tail1234.ts.net.",
+                                                                 "TailscaleIPs": ["100.83.1.2"]}})
+        run = self._run({**base, ("tailscale", "status", "--json"): (0, stopped, "")})
+        self.assertEqual(
+            mobile_pair.host_candidates(platform="darwin", run=run, node_name="studio.lan"),
+            [{"host": "studio.local", "kind": "local_name"}, {"host": "100.83.1.2", "kind": "tailscale_range"}],
+        )
+        info = mobile_pair.tailscale_status(platform="darwin", run=run)
+        self.assertIsNotNone(info)
+        self.assertFalse(info.running)
+        facts = dict(FACTS, host_key_fingerprints=[], remote_login_on=True, tailscale_running=False)
+        steps = mobile_pair.next_steps(platform="darwin", facts=facts, status="paired", warnings=[])
+        self.assertTrue(any("Tailscale is not running" in step for step in steps))
+        facts_on = dict(facts, tailscale_running=True)
+        self.assertFalse(any("Tailscale is not running" in step for step in
+                             mobile_pair.next_steps(platform="darwin", facts=facts_on, status="paired", warnings=[])))
+        # Bad JSON and a non-zero exit both read as no Tailscale status: the old range check applies.
+        for reply in ((0, "not json", ""), (1, "", "failed to connect to local tailscaled")):
+            run = self._run({**base, ("tailscale", "status", "--json"): reply})
+            self.assertIsNone(mobile_pair.tailscale_status(platform="darwin", run=run))
+            self.assertEqual(
+                mobile_pair.host_candidates(platform="darwin", run=run, node_name="studio.lan"),
+                [{"host": "studio.local", "kind": "local_name"}, {"host": "100.83.1.2", "kind": "tailscale_range"}],
+            )
+        # A MagicDNS name that is not a host name (a space or a shell character) is not offered as a candidate.
+        weird = json.dumps({"BackendState": "Running", "Self": {"DNSName": "studio; rm -rf /.", "TailscaleIPs": []}})
+        run = self._run({**base, ("tailscale", "status", "--json"): (0, weird, "")})
+        info = mobile_pair.tailscale_status(platform="darwin", run=run)
+        self.assertIsNotNone(info)
+        self.assertIsNone(info.dns_name)
+        # Not installed: run returns None (as the injected runner does for a missing command).
+        run = self._run(base)
+        self.assertEqual(
+            mobile_pair.host_candidates(platform="darwin", run=run, node_name="studio.lan"),
+            [{"host": "studio.local", "kind": "local_name"}, {"host": "100.83.1.2", "kind": "tailscale_range"}],
+        )
+        self.assertEqual(
+            mobile_pair.connect_facts(platform="darwin", run=run, read=lambda p: None, node_name="studio.lan",
+                                     user="me")["tailscale_running"],
+            None,
+        )
+
     def test_host_key_fingerprints_ed25519_first(self) -> None:
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (directory / "ssh_host_ed25519_key.pub").write_text(f"ssh-ed25519 {KNOWN_BLOB} root@studio\n")
@@ -445,6 +531,7 @@ class PairCliTests(_Home):
         self.assertIn(f"'{sys.executable} -P -m omh.cli mobile ssh-command'", payload["line"])
         self.assertIsInstance(payload["host_candidates"], list)
         self.assertIsNone(payload["remote_login_on"])
+        self.assertIsNone(payload["tailscale_running"])
         self.assertTrue(payload["next_steps"])
 
     def test_text_output_and_errors(self) -> None:
