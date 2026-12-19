@@ -215,7 +215,10 @@ PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 6001
 # line (+53). Re-derived from the producer.
 # 7699 -> 7674 (2026-12-09): tightened `skill_candidate_line` (-29) plus primer
 # scope clause (+4) on `all_surfaces_without_section`. Re-derived from producer.
-PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 7674
+# 7674 -> 7637 (2026-12-19): `reply_rule` follows the active user or channel
+# language dynamically with SOUL.md as fallback only (-37). Re-derived from
+# the producer.
+PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 7637
 
 SLOT_LIMITS: dict[str, int] = {
     "primer": AWARENESS_PRIMER_CONTEXT_CHAR_LIMIT,

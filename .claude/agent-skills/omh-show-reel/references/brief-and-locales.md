@@ -42,7 +42,7 @@ bounded safe references, hashes, status and gaps only.
 Priority: current explicit user/audience/channel instructions > applicable stable
 preferences > user language. Do not infer a US locale from an English sentence or
 Korean content from Korean conversation. Same-priority conflicts need one question;
-unknown facts remain unknown. Keep reply_language under the host's persona even
+unknown facts remain unknown. Keep reply_language matched to the active user or channel (with the host's persona voice) even
 when content_locale differs. Translation must not silently change an approved claim.
 
 Separate screen/subtitle/voice/pronunciation versions. Preserve IDs, commit SHA,

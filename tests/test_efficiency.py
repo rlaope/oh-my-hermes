@@ -482,22 +482,22 @@ class EfficiencyContractTests(unittest.TestCase):
         # the compact one every turn, the markdown one in skills and docs.
         self.assertIn("never quoted to the user", awareness_primer_markdown())
         self.assertIn("never quoted to the user", awareness_primer_context())
-        # The reply rule names what the persona owns, not only "the host's own
-        # voice": that phrase alone left a casual-register Korean persona
-        # answering in English in its interim progress lines (mbot,
-        # 2026-09-30). The persona owns the reply language too, so a SOUL
-        # that sets one wins over the user's; the user's language is only the
-        # fallback. Each of those, and OMH's structure-only role, has to
-        # survive an edit.
+        # The reply rule puts the active user or channel language first (across
+        # replies and progress updates, never switched by English tool output),
+        # with SOUL.md as fallback only, while SOUL.md keeps ownership of tone,
+        # speech level, and endings. Each of those, and OMH's structure-only
+        # role, has to survive an edit; the old persona-first language lock
+        # must stay absent.
         for primer in (awareness_primer_markdown(), awareness_primer_context()):
             for fragment in (
-                "SOUL.md persona owns reply language, tone, speech level, and sentence endings",
-                "progress updates included",
-                "where it sets no language, use the one the user wrote in",
+                "Reply in the user's or channel's language (progress updates included; English tools never switch it; SOUL.md is fallback only)",
+                "SOUL.md owns tone, speech level, and sentence endings",
                 "OMH shapes structure and content only",
             ):
                 with self.subTest(fragment=fragment):
                     self.assertIn(fragment, primer)
+            self.assertNotIn("SOUL.md persona owns reply language", primer)
+            self.assertNotIn("where it sets no language, use the one the user wrote in", primer)
         self.assertEqual(combined.count("## Workflow Lane"), len(workflow_skill_names))
         self.assertEqual(combined.count("## OMH Awareness Primer"), 1)
         common_rail = next(
@@ -508,16 +508,17 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertIn("## OMH Context Rail", common_rail)
         self.assertIn("Generic-tool checkpoint: image->omh-image-cards", common_rail)
         # The rail's host-voice section says the same thing at length; a
-        # regenerated edit that dropped the persona's ownership of the reply
-        # language, or the user's language as the fallback, would leave the
-        # rail contradicting the primer.
+        # regenerated edit that restored a static persona language lock over
+        # the user's language would contradict the primer.
         for fragment in (
-            "`SOUL.md` owns reply language, tone, speech level, and sentence endings",
-            "in progress updates as well as the final reply",
-            "where it sets no language, use the one the user wrote in",
+            "Reply language follows the current user, channel, or explicit language request dynamically",
+            "progress updates",
+            "acts only as a fallback language",
+            "no OMH skill, card, or awareness line sets a voice or hard-locks a single reply language",
         ):
             with self.subTest(rail_fragment=fragment):
                 self.assertIn(fragment, common_rail)
+        self.assertNotIn("`SOUL.md` owns reply language", common_rail)
         for name in workflow_skill_names:
             context = awareness_workflow_context_markdown(name)
             self.assertIn("Shared product, routing, compatibility, and evidence rules", context)

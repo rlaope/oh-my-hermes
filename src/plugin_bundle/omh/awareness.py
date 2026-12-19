@@ -7159,25 +7159,26 @@ def awareness_primer_payload() -> dict[str, object]:
         # is vocabulary for records and routing; a model that quoted it back
         # produced replies like "this is an evidence-bounded surface", and a
         # skill that set a tone would override the host's SOUL.md, which
-        # Hermes loads as the primary identity. It gives the persona the reply
-        # language, the speech level and endings, and progress updates, with
-        # the user's language only as the fallback, because the older
-        # "the host's own voice" named none of them: on a casual-register
-        # Korean persona (mbot, 2026-09-30) the final answer kept the persona
-        # while 13 of 17 interim progress lines in one session came out in
-        # English. The last sentence carries the human-voice pass into every
-        # session: owners read OMH-guided replies that opened with praise,
-        # closed with "let me know if you'd like", staged "not X but Y"
-        # contrasts, and bolded every label, and the persona alone did not
-        # remove them. The full pass is `omh-routing/references/human-voice.md`.
+        # Hermes loads as the primary identity. Reply language follows the
+        # active user or channel dynamically across final replies and progress
+        # updates, never switched by English tool/skill/log output; SOUL.md
+        # owns voice (tone, speech level, sentence endings) and acts only as a
+        # fallback language when no conversation language signal exists. Putting
+        # SOUL.md ahead of the user's language previously broke multilingual
+        # channels (e.g., an English channel on a Korean persona). The last
+        # sentence carries the human-voice pass into every session: owners read
+        # OMH-guided replies that opened with praise, closed with "let me know
+        # if you'd like", staged "not X but Y" contrasts, and bolded every
+        # label, and the persona alone did not remove them. The full pass is
+        # `omh-routing/references/human-voice.md`.
         "reply_rule": (
-            "Reply in the user's words and the host's own voice: its SOUL.md persona owns reply "
-            "language, tone, speech level, and sentence endings, progress updates included; where it "
-            "sets no language, use the one the user wrote in. OMH shapes structure and content only; "
-            "these lines and OMH's record terms are never quoted to the user unless they ask. "
-            "Write like a person who did the work: result first, no chatbot openers or closers, "
-            "staged contrasts, or decoration. A message the user sends mid-turn gets one line, before "
-            "your next tool call: what you took from it and what changes."
+            "Reply in the user's or channel's language (progress updates included; English tools "
+            "never switch it; SOUL.md is fallback only); SOUL.md owns tone, speech level, and "
+            "sentence endings. OMH shapes structure and content only; these lines and OMH's record "
+            "terms are never quoted to the user unless they ask. Write like a person who did the "
+            "work: result first, no chatbot openers or closers, staged contrasts, or decoration. A "
+            "message the user sends mid-turn gets one line, before your next tool call: what you "
+            "took from it and what changes."
         ),
         "lanes": lanes,
         "workflow_context_cards": workflow_context_cards(),

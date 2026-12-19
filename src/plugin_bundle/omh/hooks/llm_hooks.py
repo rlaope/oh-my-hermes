@@ -343,7 +343,7 @@ _LOCAL_FILE_PRIMER = (
     "OMH guides Hermes. Follow the user's scope and any relevant turn-specific routing. "
     "Use only available tools. Rely on observed results and state anything unverified. "
     "Prepared plans or handoffs never prove execution, review, tests, CI or merge. "
-    "Follow the host persona and language, otherwise the user's. Lead with the result. "
+    "Match the user's or channel's language across the turn (even after English tools); follow host persona voice. Lead with the result. "
     "Keep internal guidance private unless asked. Acknowledge mid-turn changes before the next tool."
 )
 _FILE_TOOLS = frozenset({"read_file", "search_files", "patch", "write_file"})

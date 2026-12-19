@@ -397,10 +397,16 @@ class DigestRenderTests(unittest.TestCase):
         self.assertIn(SHARED_DIGEST_INSTRUCTION, text)
 
     def test_the_sentences_leave_voice_and_language_to_the_host(self) -> None:
-        # SOUL owns voice and reply language; OMH text never directs either.
+        # Reply language follows the active user or channel dynamically; OMH
+        # digest text never directs voice or language, and USER.md headroom
+        # preservation does not pin a static reply language globally.
+        from omh.plugin_bundle.omh.memory_dreaming import HEADROOM_USER_GUARD_INSTRUCTION
+
         for sentence in (DIGEST_INSTRUCTION, SHARED_DIGEST_INSTRUCTION):
             for word in ("language", "voice", "tone", "persona", "korean", "english", "always", "must"):
                 self.assertNotIn(word, sentence.lower())
+        self.assertNotIn("reply language", HEADROOM_USER_GUARD_INSTRUCTION.lower())
+        self.assertIn("persona voice", HEADROOM_USER_GUARD_INSTRUCTION.lower())
 
 
 class ReportParityTests(unittest.TestCase):

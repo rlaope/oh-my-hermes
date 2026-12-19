@@ -1265,14 +1265,15 @@ class RouterContentTests(unittest.TestCase):
             "native subagents -> Hermes delegation when available, otherwise sequential lanes",
             "Record observed delegation results",
             "not_observed",
-            # The reply is written in the user's words and the host's voice;
-            # the persona owns the reply language, speech level, and endings,
-            # progress updates too, the user's language is the fallback. That
-            # core stays in every body as one line; the record-term clause and
-            # the turn-ending detail live once in the shared rail (pinned below).
-            "Reply in the user's own words and the host's own voice",
-            "owns reply language, tone, speech level, and sentence endings, progress updates included",
-            "where it sets no language, use the one the user wrote in",
+            # Reply language follows the current user or channel across replies
+            # and progress updates (English tool output never switches it;
+            # SOUL.md is fallback only), while the persona owns tone, speech
+            # level, and endings. That core stays in every body as one line;
+            # the record-term clause and the turn-ending detail live once in
+            # the shared rail (pinned below).
+            "Reply in the user's or channel's language across replies and progress updates",
+            "English tools never switch it; SOUL.md is fallback only",
+            "owns tone, speech level, and sentence endings",
             "OMH shapes structure and content only",
             # The turn-ending rule itself stays in the line: a live run loaded
             # the rail in none of its turns, so a pointer alone did not carry
