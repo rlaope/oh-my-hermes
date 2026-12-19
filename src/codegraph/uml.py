@@ -502,13 +502,20 @@ def _aliases_for(unit_ids: list[str]) -> dict[str, str]:
     silently merges same-alias nodes. Suffix the collisions instead.
     """
     aliases: dict[str, str] = {}
-    used: dict[str, int] = {}
+    taken: set[str] = set()
+    next_suffix: dict[str, int] = {}
     for unit_id in unit_ids:
         cleaned = "".join(ch if ch.isalnum() else "_" for ch in unit_id)
         base = f"u_{cleaned.strip('_') or 'root'}"
-        count = used.get(base, 0)
-        used[base] = count + 1
-        aliases[unit_id] = base if count == 0 else f"{base}_{count + 1}"
+        alias = base
+        if alias in taken:
+            suffix = next_suffix.get(base, 2)
+            while f"{base}_{suffix}" in taken:
+                suffix += 1
+            alias = f"{base}_{suffix}"
+            next_suffix[base] = suffix + 1
+        taken.add(alias)
+        aliases[unit_id] = alias
     return aliases
 
 

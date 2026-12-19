@@ -141,8 +141,7 @@ def wake_needed(
             if nodes:
                 return reason, nodes
         if dag_run.run_state(record, derived) == "needs_repair":
-            return "needs_repair", [node_id for node_id in dag_run.open_failures(record, derived)
-                                    if dag_run.cycles_left(record, node_id) > 0]
+            return "needs_repair", dag_run.repair_targets(record, derived)
         stopped = dag_run.stopped_nodes(record, derived)
         if stopped:
             return "stopped", stopped

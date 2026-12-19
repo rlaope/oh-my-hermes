@@ -897,7 +897,12 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
     for segment in segments:
         ledger = read_ledger(omh_home, segment)
         if ledger:
-            children.extend(ledger["children"])
+            # A synchronous exit lives on the child, its observation time on the matching call.
+            returned = {call["call_id"]: call["observed_at"] for call in ledger["calls"] if call["mode"] == "sync"}
+            for child in ledger["children"]:
+                if "exit" in child and child.get("call_id") in returned:
+                    child = {**child, "exit_observed_at": returned[child["call_id"]]}
+                children.append(child)
             stops.extend(ledger["unjoined_stops"])
     if stops:
         children = [with_unjoined_stop(child, stops) for child in children]
@@ -2120,7 +2125,7 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
     if state == "needs_repair":
         payload["open"] = dag_run.open_failures(record, derived)
         if not say:
-            target = next(node for node in payload["open"] if dag_run.cycles_left(record, node))
+            target = dag_run.repair_targets(record, derived)[0]
             hold = spend_blocked_reason
             if oneshot_remaining == 0:
                 hold = "oneshot_budget_exhausted"
