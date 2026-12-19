@@ -310,6 +310,7 @@ _HOST_KIND_NOTES = {
     "local_name": "this network",
     "host_name": "host name",
     "lan": "this network",
+    "tailscale_name": "Tailscale MagicDNS name",
     "tailscale_range": "Tailscale or a similar VPN",
     "other": "",
 }

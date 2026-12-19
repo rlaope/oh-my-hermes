@@ -14,9 +14,9 @@ interactive access as this account, including programs launched through tmux. Ev
 byte for byte; only lines tagged `omh-mobile` are ever replaced or removed.
 
 Host facts come from local reads and fixed read-only commands only (`launchctl print-disabled system`, `systemctl
-is-active`, `scutil --get LocalHostName`, `ifconfig`, `ip -o -4 addr show`), run through `run_probe` with no shell, no
-stdin and a two-second timeout. Nothing here opens a connection, not even to the loopback SSH port, and nothing runs
-sudo or edits the SSH server's configuration.
+is-active`, `scutil --get LocalHostName`, `ifconfig`, `ip -o -4 addr show`, `tailscale status --json`), run through
+`run_probe` with no shell, no stdin and a two-second timeout. Nothing here opens a connection, not even to the loopback
+SSH port, and nothing runs sudo or edits the SSH server's configuration.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ import binascii
 import glob
 import hashlib
 import ipaddress
+import json
 import os
 import re
 import shlex
@@ -370,6 +371,8 @@ _IFCONFIG_INET_RE = re.compile(r"^\s*inet\s+(\d+\.\d+\.\d+\.\d+)\b", re.MULTILIN
 _IP_ADDR_INET_RE = re.compile(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/\d+")
 _SSHD_PORT_RE = re.compile(r"^\s*Port\s+(\d+)\s*$", re.MULTILINE | re.IGNORECASE)
 _TAILSCALE_RANGE = ipaddress.ip_network("100.64.0.0/10")
+# macOS installs the CLI inside the app bundle; the standalone command is not always on PATH.
+_TAILSCALE_MAC_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
 
 def remote_login_state(*, platform: str, run: Runner) -> bool | None:
@@ -405,8 +408,66 @@ def ssh_port(*, platform: str, read: Reader) -> int:
     return 22
 
 
-def host_candidates(*, platform: str, run: Runner, node_name: str) -> list[dict[str, str]]:
-    """Names and IPv4 addresses the phone may reach this computer by, most useful first."""
+@dataclass(frozen=True)
+class TailscaleInfo:
+    """What `tailscale status --json` said about this node; `available` is False when it could not be read."""
+
+    backend_state: str
+    dns_name: str | None
+    ips: frozenset[str]
+
+    @property
+    def running(self) -> bool:
+        return self.backend_state == "Running"
+
+
+def parse_tailscale_status(text: str) -> TailscaleInfo | None:
+    """Read `BackendState` and `Self` from `tailscale status --json`; None on anything else."""
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("BackendState"), str):
+        return None
+    self_row = data.get("Self")
+    if not isinstance(self_row, dict):
+        self_row = {}
+    dns = self_row.get("DNSName")
+    dns_name = None
+    if isinstance(dns, str):
+        name = dns.strip().rstrip(".").lower()
+        if name:
+            dns_name = name
+    raw_ips = self_row.get("TailscaleIPs")
+    ips: set[str] = set()
+    if isinstance(raw_ips, list):
+        for value in raw_ips:
+            if isinstance(value, str) and value.strip():
+                ips.add(value.strip())
+    return TailscaleInfo(backend_state=data["BackendState"], dns_name=dns_name, ips=frozenset(ips))
+
+
+def tailscale_status(*, platform: str, run: Runner) -> TailscaleInfo | None:
+    """`tailscale status --json`, or None when the CLI is missing, cannot reach the daemon, or prints other text."""
+    result = run(["tailscale", "status", "--json"])
+    if result is None and platform == "darwin":
+        result = run([_TAILSCALE_MAC_APP, "status", "--json"])
+    if result is None or result[0] != 0:
+        return None
+    return parse_tailscale_status(result[1])
+
+
+def host_candidates(*, platform: str, run: Runner, node_name: str,
+                    tailscale: TailscaleInfo | None = None) -> list[dict[str, str]]:
+    """Names and IPv4 addresses the phone may reach this computer by, most useful first.
+
+    When `tailscale status --json` works, its MagicDNS name (`tailscale_name`) comes after LAN addresses and before
+    Tailscale IPs, and an address in `100.64.0.0/10` is only `tailscale_range` when Tailscale reports it as this
+    node's own (`Self.TailscaleIPs`); any other address in that shared carrier-grade-NAT range is `other`.
+    Without Tailscale status, the earlier `100.64.0.0/10` heuristic is kept.
+    """
+    if tailscale is None:
+        tailscale = tailscale_status(platform=platform, run=run)
     candidates: list[dict[str, str]] = []
     addresses: list[str] = []
     if platform == "darwin":
@@ -435,11 +496,17 @@ def host_candidates(*, platform: str, run: Runner, node_name: str) -> list[dict[
             continue
         seen.add(text)
         if address in _TAILSCALE_RANGE:
-            ranked.append((1, {"host": text, "kind": "tailscale_range"}))
+            # Shared with carrier-grade NAT: only Tailscale's own report makes this a Tailscale address.
+            if tailscale is not None and text not in tailscale.ips:
+                ranked.append((3, {"host": text, "kind": "other"}))
+            else:
+                ranked.append((2, {"host": text, "kind": "tailscale_range"}))
         elif address.is_private:
             ranked.append((0, {"host": text, "kind": "lan"}))
         else:
-            ranked.append((2, {"host": text, "kind": "other"}))
+            ranked.append((3, {"host": text, "kind": "other"}))
+    if tailscale is not None and tailscale.running and tailscale.dns_name:
+        ranked.append((1, {"host": tailscale.dns_name, "kind": "tailscale_name"}))
     candidates.extend(row for _rank, row in sorted(ranked, key=lambda pair: pair[0]))
     return candidates
 
@@ -470,12 +537,14 @@ def account_name() -> str:
 
 def connect_facts(*, platform: str, run: Runner, read: Reader, node_name: str, user: str,
                   key_dir: str = "/etc/ssh") -> dict[str, Any]:
+    tailscale = tailscale_status(platform=platform, run=run)
     return {
-        "host_candidates": host_candidates(platform=platform, run=run, node_name=node_name),
+        "host_candidates": host_candidates(platform=platform, run=run, node_name=node_name, tailscale=tailscale),
         "port": ssh_port(platform=platform, read=read),
         "user": user,
         "host_key_fingerprints": host_key_fingerprints(key_dir=key_dir, read=read),
         "remote_login_on": remote_login_state(platform=platform, run=run),
+        "tailscale_running": None if tailscale is None else tailscale.running,
     }
 
 
@@ -498,6 +567,11 @@ def next_steps(*, platform: str, facts: dict[str, Any], status: str, warnings: l
             steps.append("Make sure an SSH server is running on this computer for this user.")
         if remote_login is None:
             steps[-1] = "Could not tell whether the SSH server is on. " + steps[-1]
+    if facts.get("tailscale_running") is False:
+        steps.append(
+            "Tailscale is not running on this computer. Start Tailscale, then run `omh mobile pair --dry-run` again "
+            "to get its Tailscale name as a host candidate."
+        )
     if status in {"paired", "updated", "already_paired"}:
         steps.append("In the app, enter one of the host candidates, the port and the user, then tap Check the computer.")
         if facts["host_key_fingerprints"]:
