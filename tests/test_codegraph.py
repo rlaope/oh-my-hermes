@@ -268,6 +268,29 @@ omh = "src"
             },
         )
 
+    def test_relative_imports_from_top_level_module_and_root_init(self) -> None:
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _write(repo / "helper.py", "def run():\n    return 1\n")
+            _write(repo / "app.py", "from .helper import run\n\ndef main():\n    return run()\n")
+            _write(repo / "__init__.py", "from .helper import run\n")
+
+            graph = build_codegraph(repo, generated_at="2026-01-01T00:00:00Z")
+
+        files = {record["path"]: record for record in graph["files"]}
+        app_imports = {(item["kind"], item["module"], item.get("name")) for item in files["app.py"]["imports"]}
+        init_imports = {(item["kind"], item["module"], item.get("name")) for item in files["__init__.py"]["imports"]}
+        self.assertIn(("from_import", "helper", "run"), app_imports)
+        self.assertIn(("from_import", "helper", "run"), init_imports)
+
+        internal_imports = {
+            (edge["from"], edge["to"])
+            for edge in graph["edges"]
+            if edge["kind"] == "imports_internal"
+        }
+        self.assertIn(("app.py", "helper.py"), internal_imports)
+        self.assertIn(("__init__.py", "helper.py"), internal_imports)
+
     def test_scanner_skips_python_symlink_files(self) -> None:
         with TemporaryDirectory() as tmp, TemporaryDirectory() as outside_tmp:
             repo = Path(tmp)

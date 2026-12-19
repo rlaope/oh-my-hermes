@@ -169,9 +169,11 @@ def _profile_variable(name: str, home: Path):
 
 def expand_input_path(value: str | Path) -> Path:
     """Observation/model paths are not a credential or environment lookup API."""
-    if _VARIABLE.search(str(value)) or "${" in str(value):
+    raw = str(value)
+    if _VARIABLE.search(raw) or "${" in raw:
         raise RuntimeBindingError("OMH input paths do not support variable references")
-    if str(value).startswith("~") and str(value) != "~" and not str(value).startswith("~/"):
+    home_prefixes = ("~/", "~\\") if "\\" in (os.sep, os.altsep) else ("~/",)
+    if raw.startswith("~") and raw != "~" and not raw.startswith(home_prefixes):
         raise RuntimeBindingError("OMH input paths do not support named-user expansion")
     return expand_path(value)
 

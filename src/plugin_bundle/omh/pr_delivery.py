@@ -38,6 +38,7 @@ plugin bundle.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -292,7 +293,7 @@ def _opened_rows(omh_home: str | Path, hermes_home: str | Path) -> list[dict]:
         path = opened_prs_path(omh_home, hermes_home)
         if path.stat().st_size > MAX_OPENED_BYTES:
             return []
-        lines = path.read_text(encoding="utf-8").splitlines()[-MAX_OPENED_RECORDS:]
+        lines = io.StringIO(path.read_text(encoding="utf-8")).readlines()[-MAX_OPENED_RECORDS:]
     except (OSError, RuntimeError, ValueError, UnicodeDecodeError):
         return []
     rows: list[dict] = []
@@ -373,7 +374,7 @@ def _jsonl_rows(path: Path, schema_version: str, limit: int, max_bytes: int) -> 
     try:
         if path.stat().st_size > max_bytes:
             return []
-        lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
+        lines = io.StringIO(path.read_text(encoding="utf-8")).readlines()[-limit:]
     except (OSError, RuntimeError, ValueError, UnicodeDecodeError):
         return []
     rows: list[dict] = []
@@ -422,7 +423,7 @@ def append_blocked(
 
 
 def _trim_blocked(path: Path) -> None:
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = io.StringIO(path.read_text(encoding="utf-8")).readlines()
     if len(lines) <= BLOCKED_TRIM_AT:
         return
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)

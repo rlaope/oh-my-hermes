@@ -632,6 +632,12 @@ def select_effect_receipt(
     return latest_receipt_in(receipts, external_effect_id(kind, run_id))
 
 
+def _receipt_identity(receipt: Mapping[str, Any]) -> str:
+    """Only nonblank strings can name a receipt, even before redaction."""
+    value = receipt.get("receipt_id")
+    return value if isinstance(value, str) and value.strip() else ""
+
+
 def receipt_satisfies_success_claim(
     receipt: Mapping[str, Any] | None,
     *,
@@ -655,7 +661,7 @@ def receipt_satisfies_success_claim(
         and str(receipt.get("effect_id", "")) == external_effect_id(kind, run_id)
         and str(receipt.get("action", "")) == action
         and str(receipt.get("acting_surface", "")) == acting_surface
-        and bool(str(receipt.get("receipt_id", "")))
+        and bool(_receipt_identity(receipt))
     )
 
 
@@ -760,7 +766,11 @@ def project_external_effects(
         # A result outside the receipt vocabulary is not a sixth state; it is a
         # value with no meaning, and the honest bucket for that is `unknown`.
         result = closed_receipt_value(receipt.get("observed_result"), RECEIPT_RESULTS) or "unknown"
-        buckets[result].append(_observed_effect_row(receipt, counts.get(effect_id, 1)))
+        row = _observed_effect_row(receipt, counts.get(effect_id, 1))
+        # Keep the latest row in history even when it cannot back a success.
+        if result == "succeeded" and not row["receipt_id"]:
+            result = row["observed_result"] = "unknown"
+        buckets[result].append(row)
     for requested in requested_effects:
         effect_id = str(requested.get("effect_id", ""))
         if not effect_id or effect_id in latest:
@@ -791,12 +801,13 @@ def receipt_claim_for_effect(projection: dict[str, Any], effect_id: str) -> dict
         rows = projection.get(result)
         for row in rows if isinstance(rows, list) else []:
             if str(row.get("effect_id", "")) == str(effect_id):
+                receipt_id = redacted_external_effect_ref(_receipt_identity(row))
                 return {
                     # Projected states carry no receipt id, which is exactly
                     # what makes them unobserved.
-                    "observed": bool(str(row.get("receipt_id", ""))),
+                    "observed": bool(receipt_id),
                     "effect_id": str(row.get("effect_id", "")),
-                    "receipt_id": str(row.get("receipt_id", "")),
+                    "receipt_id": receipt_id,
                     "action": str(row.get("action", "")),
                     "acting_surface": str(row.get("acting_surface", "")),
                     "observed_result": result,
@@ -821,9 +832,9 @@ def success_claim_citation(projection: dict[str, Any]) -> str:
     if not isinstance(rows, list) or not rows:
         return ""
     parts = [
-        f"{row.get('action', '')} receipt {row.get('receipt_id', '')} via {row.get('acting_surface', '')}"
+        f"{row.get('action', '')} receipt {receipt_id} via {row.get('acting_surface', '')}"
         for row in rows
-        if isinstance(row, dict)
+        if isinstance(row, dict) and (receipt_id := redacted_external_effect_ref(_receipt_identity(row)))
     ]
     return "; ".join(parts)
 
@@ -885,7 +896,7 @@ def compact_external_effect_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
     goes through the bounded-summary guard.
     """
     return {
-        "receipt_id": redacted_external_effect_ref(str(receipt.get("receipt_id", ""))),
+        "receipt_id": redacted_external_effect_ref(_receipt_identity(receipt)),
         "effect_id": redacted_external_effect_ref(str(receipt.get("effect_id", ""))),
         "action": closed_receipt_value(receipt.get("action"), ACTIONS),
         "target_class": closed_receipt_value(receipt.get("target_class"), TARGET_CLASSES),

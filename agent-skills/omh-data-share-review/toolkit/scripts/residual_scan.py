@@ -135,6 +135,7 @@ def scan_file(path: Path, *, free_text_sampled: bool = False) -> dict[str, objec
     text = raw.decode("utf-8", errors="replace")
     counts = scan_text_counts(text)
     suffix = path.suffix.lower()
+    jsonl_lines = io.StringIO(text, newline=None).readlines() if suffix in {".jsonl", ".ndjson"} else None
     fields_with_hits: dict[str, dict[str, int]] = {}
     detected_format = "text"
     if suffix == ".csv":
@@ -144,12 +145,12 @@ def scan_file(path: Path, *, free_text_sampled: bool = False) -> dict[str, objec
         detected_format = suffix.lstrip(".")
         acc: dict[str, Counter[str]] = {}
         try:
-            if suffix == ".json":
-                _walk_json_fields(json.loads(text), "", acc)
-            else:
-                for line in text.splitlines():
+            if jsonl_lines is not None:
+                for line in jsonl_lines:
                     if line.strip():
                         _walk_json_fields(json.loads(line), "", acc)
+            else:
+                _walk_json_fields(json.loads(text), "", acc)
             fields_with_hits = {k: dict(sorted(v.items())) for k, v in sorted(acc.items())}
         except json.JSONDecodeError:
             detected_format = "text"
@@ -168,7 +169,7 @@ def scan_file(path: Path, *, free_text_sampled: bool = False) -> dict[str, objec
         "file_name": path.name,
         "format": detected_format,
         "file_bytes": len(raw),
-        "line_count": len(text.splitlines()),
+        "line_count": len(jsonl_lines) if jsonl_lines is not None else len(text.splitlines()),
         "sha256": digest,
         "free_text_sampled": bool(free_text_sampled),
         "counts_by_class": counts,

@@ -46,6 +46,14 @@ class PorcelainParsingTest(unittest.TestCase):
         with self.assertRaises(CommitPlanError):
             parse_status_porcelain_z("garbage-without-status\0")
 
+    def test_truncated_rename_entry_is_rejected(self):
+        with self.assertRaises(CommitPlanError):
+            parse_status_porcelain_z("R  src/new.py\0")
+
+    def test_truncated_copy_entry_is_rejected(self):
+        with self.assertRaises(CommitPlanError):
+            parse_status_porcelain_z("C  src/copy.py\0")
+
 
 class PlanInvariantsTest(unittest.TestCase):
     def test_every_file_lands_in_exactly_one_commit(self):
@@ -73,6 +81,13 @@ class PlanInvariantsTest(unittest.TestCase):
         deps_commits = [c for c in plan["commits"] if c["category"] == "deps"]
         self.assertEqual(len(deps_commits), 1)
         self.assertEqual(sorted(deps_commits[0]["files"]), ["pyproject.toml", "uv.lock"])
+
+    def test_deps_commit_title_does_not_double_scope(self):
+        plan = build_commit_plan([ChangedFile("pyproject.toml", "M")])
+        deps_commits = [c for c in plan["commits"] if c["category"] == "deps"]
+        self.assertEqual(len(deps_commits), 1)
+        self.assertTrue(deps_commits[0]["title"].startswith("chore(deps): "))
+        self.assertEqual(deps_commits[0]["title"], "chore(deps): update pyproject.toml")
 
     def test_monorepo_workspace_manifest_joins_the_root_lockfile_commit(self):
         # A per-directory split would land a lockfile describing a manifest

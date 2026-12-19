@@ -57,6 +57,7 @@ from omh.external_effect_receipts import (
     project_external_effects,
     read_external_effect_mint_failures,
     read_external_effect_receipts,
+    receipt_claim_for_effect,
     receipt_contradicts_success_claim,
     receipt_satisfies_success_claim,
     record_external_effect,
@@ -504,6 +505,113 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
             self.assertEqual(status["ci"]["receipt"]["acting_surface"], "runtime_ci_record")
             self.assertTrue(status["ci"]["receipt"]["receipt_id"])
 
+    def test_ci_requires_a_nonblank_string_receipt_id(self) -> None:
+        for invalid in (None, False, ["private-marker"], "", " \t "):
+            with self.subTest(invalid=invalid), TemporaryDirectory() as tmp:
+                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+                run_id = _merge_ready_run(paths)
+                effect_id = external_effect_id("ci", run_id)
+                _replace_receipts(paths, {effect_id: {"receipt_id": "opaque-ci-42"}})
+                control = summarize_delegated_coding_status(paths, run_id)
+                self.assertTrue(control["ci"]["receipt"]["observed"])
+                self.assertIn("CI passed", control["safe_summary"])
+                self.assertIn("ci_run receipt opaque-ci-42 via runtime_ci_record", control["safe_summary"])
+                self.assertIn("ci_observed", check_runtime_run(paths, run_id)["allowed_claims"])
+
+                _replace_receipts(paths, {effect_id: {"receipt_id": invalid}})
+                status = summarize_delegated_coding_status(paths, run_id)
+                self.assertNotIn("ci_observed", check_runtime_run(paths, run_id)["allowed_claims"])
+                self.assertFalse(status["ci"]["receipt"]["observed"])
+                self.assertEqual(status["ci"]["receipt"]["receipt_id"], "")
+                self.assertEqual(status["ci"]["receipt"]["observed_result"], "unknown")
+                self.assertNotIn("CI passed", status["safe_summary"])
+                self.assertNotIn("ci_run receipt", status["safe_summary"])
+                self.assertNotIn("private-marker", json.dumps(status))
+
+    def test_invalid_review_or_merge_id_withholds_success_from_safe_summary(self) -> None:
+        for kind, assertion, citation in (
+            ("review", "is reviewed", "review_submitted receipt"),
+            ("merge", "merge evidence is observed", "merge receipt"),
+        ):
+            with TemporaryDirectory() as tmp:
+                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+                run_id = _merge_ready_run(paths)
+                run_dir = paths.runtime_runs_dir / run_id
+                write_merge_record(run_dir, {"status": "merged", "target_branch": "main", "merge_commit": "abc123"})
+                control = summarize_delegated_coding_status(paths, run_id)["safe_summary"]
+                self.assertIn(assertion, control)
+                self.assertIn(citation, control)
+
+                for invalid in (None, False, ["private-marker"], "", " \t "):
+                    with self.subTest(kind=kind, invalid=invalid):
+                        _replace_receipts(paths, {external_effect_id(kind, run_id): {"receipt_id": invalid}})
+                        status = summarize_delegated_coding_status(paths, run_id)
+                        summary = status["safe_summary"]
+                        self.assertFalse(status[kind]["receipt"]["observed"])
+                        self.assertIn(f"{kind.capitalize()} success is unconfirmed", summary)
+                        self.assertNotIn(assertion, summary)
+                        self.assertNotIn(citation, summary)
+                        self.assertNotIn("private-marker", summary)
+                        self.assertIn("ci_run receipt", summary)
+
+    def test_invalid_id_preserves_failed_and_blocked_summaries(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            run_id = _merge_ready_run(paths)
+            run_dir = paths.runtime_runs_dir / run_id
+            write_merge_record(run_dir, {"status": "blocked", "target_branch": "main"})
+            _replace_receipts(paths, {external_effect_id("merge", run_id): {"receipt_id": None}})
+            self.assertIn("merge is blocked", summarize_delegated_coding_status(paths, run_id)["safe_summary"])
+
+            ci_id = external_effect_id("ci", run_id)
+            _replace_receipts(paths, {ci_id: {"receipt_id": None}})
+            summary = summarize_delegated_coding_status(paths, run_id)["safe_summary"]
+            self.assertIn("merge is blocked", summary)
+            self.assertNotIn("CI passed", summary)
+
+            write_ci_record(run_dir, {"status": "failed", "provider": "github-actions", "checks": ["unit:failed"]})
+            _replace_receipts(paths, {external_effect_id("ci", run_id): {"receipt_id": " "}})
+            self.assertIn("CI is failed", summarize_delegated_coding_status(paths, run_id)["safe_summary"])
+
+            _replace_receipts(paths, {external_effect_id("review", run_id): {"receipt_id": None}})
+            summary = summarize_delegated_coding_status(paths, run_id)["safe_summary"]
+            self.assertIn("CI is failed", summary)
+            self.assertNotIn("is reviewed", summary)
+
+    def test_invalid_latest_id_never_revives_older_ci_success(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            run_id = _merge_ready_run(paths)
+            ci = select_effect_receipt(read_external_effect_receipts(paths), kind="ci", run_id=run_id)
+            _append_raw_store_line(paths, json.dumps({**ci, "receipt_id": None}))
+            status = summarize_delegated_coding_status(paths, run_id)
+            self.assertFalse(status["ci"]["receipt"]["observed"])
+            self.assertNotIn("CI passed", status["safe_summary"])
+            self.assertIn("CI success is unconfirmed", status["safe_summary"])
+            self.assertNotIn("ci_run receipt", status["safe_summary"])
+            self.assertIn("review_submitted receipt", status["safe_summary"])
+
+    def test_receipt_identity_at_claim_and_render_boundaries(self) -> None:
+        for invalid in (None, False, 42, ["private-marker"], {}, "", " \t "):
+            with self.subTest(invalid=invalid):
+                receipt = _valid_receipt(receipt_id=invalid)
+                projection = {"succeeded": [receipt]}
+                self.assertFalse(receipt_satisfies_success_claim(receipt, kind="ci", run_id="run-1"))
+                self.assertEqual(compact_external_effect_receipt(receipt)["receipt_id"], "")
+                claim = receipt_claim_for_effect(projection, "ci:run-1")
+                self.assertFalse(claim["observed"])
+                self.assertEqual(claim["receipt_id"], "")
+                self.assertEqual(success_claim_citation(projection), "")
+
+    def test_direct_citations_preserve_opaque_ids_and_redact_private_strings(self) -> None:
+        for value in ("opaque-ci-42", "https://private.example/path"):
+            with self.subTest(value=value):
+                receipt = _valid_receipt(receipt_id=value)
+                projection = {"succeeded": [receipt]}
+                expected = redacted_external_effect_ref(value)
+                self.assertEqual(receipt_claim_for_effect(projection, "ci:run-1")["receipt_id"], expected)
+                self.assertEqual(success_claim_citation(projection), f"ci_run receipt {expected} via runtime_ci_record")
+
     def test_merged_claim_names_the_receipt_id_and_acting_surface(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
@@ -635,6 +743,8 @@ class LegacyStoreCompatibilityTests(unittest.TestCase):
             # Exactly what a store written before this change looks like: the
             # records are all there, the receipt store was never created.
             _remove_receipt_store(paths)
+            summary = summarize_delegated_coding_status(paths, run_id)["safe_summary"]
+            self.assertIn("CI passed, and merge evidence is observed", summary)
 
             result = validate_runtime(paths, run_id)
             report = check_runtime_run(paths, run_id)

@@ -416,6 +416,216 @@ class DefineTests(unittest.TestCase):
         self.assertTrue(again.get("reused"), again)
         self.assertEqual(other["reason"], "run_exists")
 
+    def test_define_preserves_unreadable_run_until_restored(self) -> None:
+        args = dict(action="define", run="feat", nodes=[node("api")])
+        for damage in ("truncated", "empty", "unsupported", "invalid_id"):
+            with self.subTest(damage=damage), homes() as home:
+                slots_table(home)
+                self.assertEqual(len(call(**args)["calls"]), 1)
+                path = dag_run.record_path(home.omh, PARENT, "feat")
+                original = path.read_bytes()
+                report = handoff(home, "feat", "api", "prior work")
+                self.assertTrue(call(**args)["reused"])
+                damaged = {
+                    "invalid_id": json.dumps(dict(json.loads(original), nodes=[{"id": []}])).encode(),
+                    "truncated": original[:-12],
+                    "empty": b"",
+                    "unsupported": json.dumps(dict(json.loads(original), schema_version="unknown")).encode(),
+                }[damage]
+                path.write_bytes(damaged)
+                with patch.object(dag_run, "make_room", wraps=dag_run.make_room) as make_room:
+                    result = call(**args)
+                self.assertEqual(result["status"], "refused")
+                self.assertEqual(result["reason"], "dag_store_unreadable")
+                self.assertFalse(result.get("calls"))
+                self.assertNotIn(str(home.omh), json.dumps(result))
+                for phrase in ("preserve", "restore", "prior work", "fresh run id"):
+                    self.assertIn(phrase, result["say"].lower())
+                make_room.assert_not_called()
+                self.assertEqual(path.read_bytes(), damaged)
+                self.assertEqual(report.read_text(), "prior work")
+                path.write_bytes(original)
+                self.assertTrue(call(**args)["reused"])
+                self.assertEqual(path.read_bytes(), original)
+
+    def test_define_refuses_a_foreign_session_before_deriving_handoffs(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            record = dag_run.new_record("foreign", "feat", None, None, [node("api")], time.time())
+            dag_run.write_run(path, record)
+            saved = path.read_bytes()
+            with patch.object(dag_tool, "derive_for_dispatch", wraps=dag_tool.derive_for_dispatch) as derive:
+                result = call(action="define", run="feat", nodes=[node("api")])
+            derive.assert_not_called()
+            self.assertEqual(result["reason"], "dag_store_unreadable")
+            self.assertEqual(path.read_bytes(), saved)
+            self.assertFalse(path.with_suffix("").exists())
+
+    def test_define_refuses_a_misplaced_run_in_any_segment(self) -> None:
+        later = "20261020_150000_later"
+        args = dict(action="define", run="feat", nodes=[node("api")])
+        for session in (PARENT, later):
+            with self.subTest(session=session), homes() as home, patch.object(
+                    dag_tool._kanban_board_reader, "conversation_session_ids", return_value={PARENT, later}):
+                slots_table(home)
+                path = dag_run.record_path(home.omh, PARENT, "other")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                dag_run.write_run(path, dag_run.new_record(PARENT, "feat", None, None, args["nodes"], time.time()))
+                saved = path.read_bytes()
+                destination = dag_run.record_path(home.omh, session, "feat")
+                with patch.object(dag_run, "make_room", wraps=dag_run.make_room) as make_room:
+                    result = json.loads(dag_tool.omh_dag_handler(args, session_id=session))
+                self.assertEqual(result["status"], "refused")
+                self.assertEqual(result["reason"], "dag_store_unreadable")
+                make_room.assert_not_called()
+                self.assertEqual(path.read_bytes(), saved)
+                self.assertFalse(destination.exists())
+                self.assertFalse(destination.with_suffix("").exists())
+
+    def test_define_checks_the_earlier_segment_before_creating_a_run(self) -> None:
+        args = dict(action="define", run="feat", nodes=[node("api")])
+        later = "20261020_150000_later"
+        with homes() as home, patch.object(dag_tool._kanban_board_reader, "conversation_session_ids",
+                                           return_value={PARENT, later}):
+            slots_table(home)
+            call(**args)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            destination = dag_run.record_path(home.omh, later, "feat")
+            self.assertTrue(json.loads(dag_tool.omh_dag_handler(args, session_id=later))["reused"])
+            path.write_bytes(b"{")
+            result = json.loads(dag_tool.omh_dag_handler(args, session_id=later))
+            self.assertEqual(result["reason"], "dag_store_unreadable")
+            self.assertFalse(result.get("calls"))
+            self.assertEqual(path.read_bytes(), b"{")
+            self.assertFalse(destination.exists())
+            self.assertFalse(destination.with_suffix("").exists())
+
+    def test_define_preserves_a_dangling_record_link(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            target = path.with_name("missing")
+            try:
+                path.symlink_to(target.name)
+            except OSError:
+                self.skipTest("this platform cannot make a symlink here")
+            original_target = path.readlink()
+            self.assertFalse(target.exists())
+            result = call(action="define", run="feat", nodes=[node("api")])
+            self.assertEqual(result["reason"], "dag_store_unreadable")
+            self.assertEqual(path.readlink(), original_target)
+            self.assertFalse(target.exists())
+            self.assertFalse(path.with_suffix("").exists())
+
+    def test_define_rechecks_under_lock_before_pruning_or_creating_handoffs(self) -> None:
+        for valid in (False, True):
+            with self.subTest(valid=valid), homes() as home:
+                slots_table(home)
+                call(action="define", run="old", nodes=[node("api")])
+                call(action="cancel", run="old")
+                omh = home.omh.resolve()
+                old = dag_run.record_path(omh, PARENT, "old")
+                saved = old.read_bytes()
+                report = handoff(home, "old", "api", "keep")
+                path = dag_run.record_path(omh, PARENT, "feat")
+                record = dag_run.new_record(PARENT, "feat", None, None, [node("api")], time.time())
+                incoming = json.dumps(record).encode() if valid else b"{"
+                locked = dag_run.locked
+
+                @contextmanager
+                def concurrent_write(destination):
+                    with locked(destination) as mechanism:
+                        if destination == path:
+                            path.write_bytes(incoming)
+                        yield mechanism
+
+                with patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1), patch.object(
+                        dag_run, "locked", concurrent_write):
+                    result = call(action="define", run="feat", nodes=[node("api")])
+                self.assertEqual(result["status"], "refused")
+                self.assertEqual(result["reason"], "run_exists" if valid else "dag_store_unreadable")
+                self.assertFalse(result.get("calls"))
+                self.assertEqual(path.read_bytes(), incoming)
+                self.assertFalse(path.with_suffix("").exists())
+                self.assertEqual(old.read_bytes(), saved)
+                self.assertEqual(report.read_text(), "keep")
+
+    def test_define_rechecks_the_retention_victim_and_keeps_cleanup_locked(self) -> None:
+        for change in ("unreadable", "run", "session_id", "name", "unchanged"):
+            with self.subTest(change=change), homes() as home:
+                slots_table(home)
+                call(action="define", run="old", nodes=[node("api")])
+                call(action="cancel", run="old")
+                omh = home.omh.resolve()
+                old = dag_run.record_path(omh, PARENT, "old")
+                report = handoff(home, "old", "api", "keep")
+                replacement = json.loads(old.read_bytes())
+                if change in ("run", "session_id", "name"):
+                    replacement[change] = "other"
+                incoming = b"{" if change == "unreadable" else json.dumps(replacement).encode()
+                locked = dag_run.locked
+
+                @contextmanager
+                def interleave(path):
+                    if path == old and change != "unchanged":
+                        with locked(path):
+                            old.write_bytes(incoming)
+                    with locked(path) as mechanism:
+                        yield mechanism
+                        if path == old and change == "unchanged":
+                            self.assertFalse(old.exists())
+                            self.assertFalse(report.parent.exists())
+
+                with patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1), patch.object(dag_run, "locked", interleave):
+                    result = call(action="define", run="new", nodes=[node("api")])
+                if change == "unchanged":
+                    self.assertEqual(result["status"], "ok", result)
+                    self.assertFalse(old.exists())
+                else:
+                    self.assertEqual(result["status"], "refused", result)
+                    self.assertEqual(result["reason"], "too_many_runs" if change == "name" else "dag_store_unreadable")
+                    self.assertEqual(old.read_bytes(), incoming)
+                    self.assertEqual(report.read_text(), "keep")
+
+    def test_define_preserves_a_record_restored_during_make_room(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            make_room = dag_run.make_room
+
+            def restore(*args):
+                room = make_room(*args)
+                path.write_bytes(b"partial")
+                return room
+
+            with patch.object(dag_run, "make_room", restore), patch.object(dag_tool, "_workspace_root") as workspace:
+                result = call(action="define", run="feat", nodes=[node("api")])
+            workspace.assert_not_called()
+            self.assertEqual(result["status"], "refused")
+            self.assertEqual(result["reason"], "dag_store_unreadable")
+            self.assertEqual(path.read_bytes(), b"partial")
+            self.assertFalse(path.with_suffix("").exists())
+
+    def test_define_rechecks_after_workspace_resolution(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            incoming = dag_run.new_record(PARENT, "feat", None, None, [node("other")], time.time())
+
+            def resolve(task):
+                dag_run.write_run(path, incoming)
+                return ""
+
+            with patch.object(dag_tool, "_workspace_root", resolve):
+                result = call(action="define", run="feat", nodes=[node("api")])
+            self.assertEqual(result["status"], "refused")
+            self.assertEqual(result["reason"], "run_exists")
+            self.assertEqual(dag_run.read_run(path), incoming)
+            self.assertFalse(path.with_suffix("").exists())
+
     def test_a_delegated_child_cannot_keep_a_run(self) -> None:
         with homes(), patch.object(dag_tool._nudge_budget, "session_is_delegated", return_value=True):
             result = call(action="define", run="feat", nodes=FEATURE)
@@ -1747,6 +1957,104 @@ class ExtendTests(unittest.TestCase):
         call(action="settle", run="feat", node="api", outcome="accepted")
         handoff(home, "feat", "verify")
         return call(action="settle", run="feat", node="verify", outcome="accepted")
+
+    def test_define_preserves_a_finished_run_extended_before_the_retention_lock(self) -> None:
+        with homes() as home:
+            self.assertEqual(self._done(home)["state"], "done")
+            omh = home.omh.resolve()
+            victim = dag_run.record_path(omh, PARENT, "feat")
+            report = dag_run.handoff_path(omh, PARENT, "feat", "api")
+            locked = dag_run.locked
+            saved = []
+
+            @contextmanager
+            def extend_before_lock(path):
+                if path == victim:
+                    with patch.object(dag_run, "locked", locked):
+                        extended = call(action="extend", run="feat", nodes=[node("csv", depends_on=("api",))])
+                    self.assertEqual(extended["status"], "ok", extended)
+                    saved.append(path.read_bytes())
+                with locked(path) as mechanism:
+                    yield mechanism
+
+            with patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1), patch.object(dag_run, "locked", extend_before_lock):
+                result = call(action="define", run="new", nodes=[node("api")])
+            self.assertEqual(len(saved), 1)
+            self.assertTrue(victim.exists())
+            self.assertEqual(victim.read_bytes(), saved[0])
+            self.assertEqual(report.read_text(), "done")
+            self.assertEqual(result["reason"], "too_many_runs", result)
+            self.assertFalse(dag_run.record_path(omh, PARENT, "new").exists())
+
+    def test_extend_does_not_recreate_a_run_pruned_before_its_lock(self) -> None:
+        with homes() as home:
+            self.assertEqual(self._done(home)["state"], "done")
+            omh = home.omh.resolve()
+            victim = dag_run.record_path(omh, PARENT, "feat")
+            report = dag_run.handoff_path(omh, PARENT, "feat", "api")
+            locked = dag_run.locked
+
+            def prune_before_lock(path):
+                self.assertEqual(path, victim)
+                with patch.object(dag_run, "locked", locked):
+                    result = call(action="define", run="new", nodes=[node("api")])
+                self.assertEqual(result["status"], "ok", result)
+                self.assertFalse(victim.exists())
+                self.assertFalse(report.exists())
+                return locked(path)
+
+            with patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1), patch.object(dag_run, "locked", prune_before_lock):
+                result = call(action="extend", run="feat", nodes=[node("csv", depends_on=("api",))])
+            self.assertFalse(victim.exists())
+            self.assertFalse(report.exists())
+            self.assertEqual((result["status"], result["reason"]), ("refused", "run_not_found"))
+
+    def test_invalid_stored_identity_is_refused_without_writing(self) -> None:
+        for field, value in (("session_id", None), ("defined_at", None), ("defined_at", True),
+                             ("defined_at", "1"), ("defined_at", float("inf")), ("defined_at", 10**400)):
+            with self.subTest(field=field, value=value), homes() as home:
+                self._done(home)
+                path = dag_run.record_path(home.omh, PARENT, "feat")
+                record = json.loads(path.read_bytes())
+                if value is None:
+                    del record[field]
+                else:
+                    record[field] = value
+                content = json.dumps(record).replace("Infinity", "1e400")
+                path.write_text(content)
+                for action in ("extend", "define"):
+                    nodes = [node("api")] if action == "define" else [node("csv", depends_on=("api",))]
+                    with self.subTest(action=action), patch.object(dag_run, "write_run") as write_run:
+                        result = call(action=action, run="feat", nodes=nodes)
+                        write_run.assert_not_called()
+                        self.assertEqual((result["status"], result["reason"]), ("refused", "dag_store_unreadable"))
+                        self.assertIn(field, result["say"])
+                        self.assertEqual(path.read_text(), content)
+
+    def test_extend_rechecks_identity_but_accepts_updates_before_its_lock(self) -> None:
+        for field in ("defined_at", "session_id", "run", "unreadable", "updated_at"):
+            with self.subTest(field=field), homes() as home:
+                self._done(home)
+                omh = home.omh.resolve()
+                path = dag_run.record_path(omh, PARENT, "feat")
+                record = dag_run.read_run(path)
+                record[field] = record[field] + 1 if field.endswith("_at") else "other"
+                record["name"] = "Updated name"
+                content = "{" if field == "unreadable" else json.dumps(record)
+                locked = dag_run.locked
+
+                def replace_before_lock(target):
+                    target.write_text(content)
+                    return locked(target)
+
+                with patch.object(dag_run, "locked", replace_before_lock):
+                    result = call(action="extend", run="feat", nodes=[node("csv", depends_on=("api",))])
+                if field == "updated_at":
+                    self.assertEqual(result["status"], "ok", result)
+                    self.assertEqual(dag_run.read_run(path)["name"], "Updated name")
+                else:
+                    self.assertEqual(result["status"], "refused")
+                    self.assertEqual(path.read_text(), content)
 
     def test_extend_takes_a_read_only_node_and_refuses_one_with_a_scope(self) -> None:
         with homes() as home:
