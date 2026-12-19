@@ -29,7 +29,13 @@ def _block_end(lines: list[str], start: int, indent: int) -> int:
     end = start + 1
     for idx in range(start + 1, len(lines)):
         line = lines[idx]
-        if not line.strip():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            # Comments cannot end a block, but a nested annotation is a user edit.
+            if _indent_of(line) > indent:
+                end = idx + 1
             continue
         if _indent_of(line) <= indent:
             break
@@ -40,17 +46,51 @@ def _block_end(lines: list[str], start: int, indent: int) -> int:
 def _find_mapping_key(lines: list[str], key: str, *, indent: int, start: int, stop: int) -> int | None:
     for idx in range(start, min(stop, len(lines))):
         line = lines[idx]
-        if not line.strip() or _indent_of(line) != indent:
-            continue
         stripped = line.strip()
+        if not stripped or stripped.startswith("#") or _indent_of(line) != indent:
+            continue
         if stripped == f"{key}:" or stripped.startswith(f"{key}: "):
             return idx
     return None
 
 
+def _strip_inline_comment(value: str) -> str:
+    """Strip an unquoted trailing YAML `# ...` comment from `value`."""
+    in_quote: str | None = None
+    idx = 0
+    while idx < len(value):
+        ch = value[idx]
+        if in_quote == "'":
+            if ch == "'":
+                if idx + 1 < len(value) and value[idx + 1] == "'":
+                    idx += 2
+                    continue
+                in_quote = None
+        elif in_quote == '"':
+            if ch == "\\" and idx + 1 < len(value):
+                idx += 2
+                continue
+            if ch == '"':
+                in_quote = None
+        else:
+            if ch in ("'", '"'):
+                in_quote = ch
+            elif ch == "#" and (idx == 0 or value[idx - 1].isspace()):
+                return value[:idx].rstrip()
+        idx += 1
+    return value.rstrip()
+
+
+def _unquote_scalar(value: str) -> str:
+    cleaned = _strip_inline_comment(value.strip())
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+        return cleaned[1:-1]
+    return cleaned
+
+
 def _scalar_value(line: str) -> str:
     _, _, value = line.strip().partition(":")
-    return value.strip().strip("'\"")
+    return _unquote_scalar(value)
 
 
 def _fallback_entries(lines: list[str], start: int, indent: int) -> list[dict[str, str]]:
@@ -61,19 +101,19 @@ def _fallback_entries(lines: list[str], start: int, indent: int) -> list[dict[st
     item_indent: int | None = None
     for idx in range(start + 1, end):
         line = lines[idx]
-        if not line.strip():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
             continue
         line_indent = _indent_of(line)
-        stripped = line.strip()
         if stripped.startswith("- "):
             item_indent = line_indent
             current = {}
             entries.append(current)
-            inner = stripped[2:].strip()
+            inner = _strip_inline_comment(stripped[2:].strip())
             if inner.startswith("provider:"):
                 current["provider"] = _scalar_value(inner)
             elif ":" not in inner:
-                current["provider"] = inner.strip("'\"")
+                current["provider"] = _unquote_scalar(inner)
             continue
         if current is None or item_indent is None or line_indent <= item_indent:
             continue
@@ -95,7 +135,7 @@ def compression_fallback_candidates(config_text: str) -> list[dict[str, str]]:
     for idx, line in enumerate(lines):
         if idx in auxiliary_range:
             continue
-        stripped = line.strip()
+        stripped = _strip_inline_comment(line.strip())
         if stripped not in ("fallback_chain:", "fallback_providers:"):
             continue
         for entry in _fallback_entries(lines, idx, _indent_of(line)):
@@ -113,7 +153,7 @@ def compression_settings(config_text: str) -> dict[str, object]:
     auxiliary_end = _block_end(lines, auxiliary_index, 0)
     compression_index = None
     for idx in range(auxiliary_index + 1, auxiliary_end):
-        stripped = lines[idx].strip()
+        stripped = _strip_inline_comment(lines[idx].strip())
         if stripped == "compression:" and _indent_of(lines[idx]) > 0:
             compression_index = idx
             break
@@ -125,7 +165,9 @@ def compression_settings(config_text: str) -> dict[str, object]:
         (
             _indent_of(lines[idx])
             for idx in range(compression_index + 1, compression_end)
-            if lines[idx].strip() and _indent_of(lines[idx]) > compression_indent
+            if (stripped := lines[idx].strip())
+            and not stripped.startswith("#")
+            and _indent_of(lines[idx]) > compression_indent
         ),
         compression_indent + 2,
     )
