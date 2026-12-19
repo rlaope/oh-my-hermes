@@ -102,6 +102,10 @@ All notable changes will be documented here.
   A standalone comment no longer ends a configuration block. Inline comments no longer
   change the selected provider, and quoted hashes remain part of the value.
 
+- **Resolve relative imports from top-level modules and root `__init__.py` in codegraph (#3848 by @RobinALG87).**
+  Fixes `from .helper import ...` resolution so `omh codegraph` records internal import edges instead of
+  prefixing `app.` or `__init__.`.
+
 - **Spec-based local routing recipes.** `docs/LOCAL-MODELS.md` now maps machine
   memory (16 GB, 24–32 GB, 64 GB, 96–128 GB, server) to one `omh model-chains
   preset` command each, with the measured basis per row, and `omh-docs` routes
