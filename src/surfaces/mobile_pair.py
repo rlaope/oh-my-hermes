@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..plugin_bundle.omh.net_scope import is_tailscale_address
 from .mobile_status import Reader, Runner
 
 PAIR_SCHEMA_VERSION = "omh_mobile_pair/v1"
@@ -369,7 +370,6 @@ _LAUNCHCTL_SSHD_RE = re.compile(r'"com\.openssh\.sshd"\s*=>\s*(\w+)')
 _IFCONFIG_INET_RE = re.compile(r"^\s*inet\s+(\d+\.\d+\.\d+\.\d+)\b", re.MULTILINE)
 _IP_ADDR_INET_RE = re.compile(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/\d+")
 _SSHD_PORT_RE = re.compile(r"^\s*Port\s+(\d+)\s*$", re.MULTILINE | re.IGNORECASE)
-_TAILSCALE_RANGE = ipaddress.ip_network("100.64.0.0/10")
 
 
 def remote_login_state(*, platform: str, run: Runner) -> bool | None:
@@ -434,7 +434,7 @@ def host_candidates(*, platform: str, run: Runner, node_name: str) -> list[dict[
         if text in seen or address.is_loopback or address.is_link_local or address.is_unspecified:
             continue
         seen.add(text)
-        if address in _TAILSCALE_RANGE:
+        if is_tailscale_address(address):
             ranked.append((1, {"host": text, "kind": "tailscale_range"}))
         elif address.is_private:
             ranked.append((0, {"host": text, "kind": "lan"}))
