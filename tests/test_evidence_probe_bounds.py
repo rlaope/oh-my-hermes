@@ -434,6 +434,21 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
                     self.assertTrue(result["results"][0]["passed"])
                     self.assertNotIn("reason", result["results"][0])
 
+    def test_undecodable_output_only_rejects_the_affected_command(self) -> None:
+        self.child.side_effect = [
+            UnicodeDecodeError("utf-8", b"private\xff", 7, 8, "invalid start byte"),
+            types.SimpleNamespace(returncode=0, stdout="", stderr="Ran 1 test in 0.01s\n\nOK\n"),
+        ]
+        result = self.gather(["git diff --check", "python -m unittest"])
+        self.assertFalse(result["all_pass"])
+        self.assertEqual(result["summary"], "1/2 passed")
+        failed, passed = result["results"]
+        self.assertFalse(failed["passed"])
+        self.assertEqual(failed["evidence_type"], "rejected")
+        self.assertIn("decode", failed["output_tail"])
+        self.assertNotIn("private", json.dumps(result))
+        self.assertTrue(passed["passed"])
+
     def test_a_named_test_module_passes_in_one_call_while_the_full_suite_is_red(self) -> None:
         """The measured shape: the task's module is fixed, another module still fails."""
         python3 = shutil.which("python3")
