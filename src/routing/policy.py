@@ -46,6 +46,7 @@ from .bot_template_cues import (
     bot_template_id_applied,
     bot_template_phrase_spoken,
 )
+from ..plugin_bundle.omh.workflow_commands import workflow_routing_text
 from ..plugin_bundle.omh.dag_ulw_cues import DAG_ULW, asks_about_dag_ulw, dag_ulw_control, declines_dag_ulw, invokes_dag_ulw
 from ..plugin_bundle.omh.invocation_cues import invoked_instruction
 from ..coding.pi_family_interop import PI_DISTRIBUTION_HOST, RUNTIME_SHORT_NAME
@@ -6814,7 +6815,13 @@ def context_query_is_budget_sense(normalized_query: str) -> bool:
 
 
 def explicit_skill_invocation(message: str, names: set[str], query: RoutingQuery | None = None) -> str | None:
-    stripped = executable_routing_text(message).strip()
+    raw = executable_routing_text(message).strip()
+    stripped = workflow_routing_text(raw)
+    if stripped and stripped != raw:
+        # Direct policy callers have not folded the installed skill labels yet.
+        command, task = stripped.split(maxsplit=1)
+        canonical = {"/ulw-work": "/ultrawork", "/ulw-loop": "/loop"}.get(command, command)
+        stripped = f"{canonical} {task}"
     if not stripped:
         return None
     # The scorers below rebuild the prep chain from `stripped`. A caller's

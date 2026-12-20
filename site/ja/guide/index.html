@@ -452,7 +452,7 @@ kbd{margin:0 2px}
 #mobile .g-step .cmd code{white-space:normal}
 
 </style>
-<title>スタートガイド｜Oh My Hermes</title><link rel="canonical" href="https://omher.app/ja/guide/"><meta property="og:title" content="スタートガイド｜Oh My Hermes"><meta name="twitter:title" content="スタートガイド｜Oh My Hermes"><meta name="description" content="Oh My Hermes の導入、モデルの選択、dag-ulw による並列作業、更新、ターミナル UI、omher デスクトップの基本を紹介します。Hermes が管理する実行と、OMH が準備する指針を区別して説明します。"><meta property="og:description" content="Oh My Hermes の導入、モデルの選択、dag-ulw による並列作業、更新、ターミナル UI、omher デスクトップの基本を紹介します。Hermes が管理する実行と、OMH が準備する指針を区別して説明します。"><meta name="twitter:description" content="Oh My Hermes の導入、モデルの選択、dag-ulw による並列作業、更新、ターミナル UI、omher デスクトップの基本を紹介します。Hermes が管理する実行と、OMH が準備する指針を区別して説明します。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/guide/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"スタートガイド","item":"https://omher.app/ja/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+<title>スタートガイド｜Oh My Hermes</title><link rel="canonical" href="https://omher.app/ja/guide/"><meta property="og:title" content="スタートガイド｜Oh My Hermes"><meta name="twitter:title" content="スタートガイド｜Oh My Hermes"><meta name="description" content="Oh My Hermes の導入手順、モデルの選び方、Agents、DAG、Persistent の使い分けを紹介します。OMH ターミナルと omher デスクトップアプリで使える機能も確認できます。"><meta property="og:description" content="Oh My Hermes の導入手順、モデルの選び方、Agents、DAG、Persistent の使い分けを紹介します。OMH ターミナルと omher デスクトップアプリで使える機能も確認できます。"><meta name="twitter:description" content="Oh My Hermes の導入手順、モデルの選び方、Agents、DAG、Persistent の使い分けを紹介します。OMH ターミナルと omher デスクトップアプリで使える機能も確認できます。"><meta property="og:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta name="twitter:image:alt" content="Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像"><meta property="og:url" content="https://omher.app/ja/guide/"><meta property="og:locale" content="ja_JP"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"ホーム","item":"https://omher.app/ja/"},{"@type":"ListItem","position":2,"name":"スタートガイド","item":"https://omher.app/ja/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
 <body class="guide-page">
 <div class="prog" data-prog></div>
 
@@ -473,7 +473,7 @@ kbd{margin:0 2px}
   <a href="#what">01<i data-i18n="guide.toc.what">できること</i></a>
   <a href="#install">02<i data-i18n="guide.toc.install">インストール</i></a>
   <a href="#routing">03<i data-i18n="guide.toc.routing">カテゴリ</i></a>
-  <a href="#dag">04<i data-i18n="guide.toc.dag">plan · dag-ulw</i></a>
+  <a href="#dag">04<i data-i18n="guide.toc.dag">Agents · DAG</i></a>
   <a href="#fresh">05<i data-i18n="guide.toc.fresh">いつも最新</i></a>
   <a href="#tui">06<i data-i18n="guide.toc.tui">omh ターミナル UI</i></a>
   <a href="#omher">07<i data-i18n="guide.toc.omher">omher デスクトップ</i></a>
@@ -503,7 +503,7 @@ kbd{margin:0 2px}
   <div class="rv"><div class="kicker caps"><b>01</b></div><h2 id="what-t" data-i18n="guide.what.title">OMH でできること</h2></div>
   <div class="g-three g-four">
     <article class="g-card rv" style="--c:var(--violet)"><nav class="locale-breadcrumb" aria-label="ホーム"><a href="/ja/">ホーム</a><span aria-hidden="true"> / </span><span aria-current="page">スタートガイド</span></nav><div class="g-card__ic"><svg viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.2"/><circle cx="5" cy="18" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7.2 6.4c5 .6 4.6 5.2 9.6 5.6M7.2 17.6c5-.6 4.6-5.2 9.6-5.6"/></svg></div><h3 data-i18n="guide.what.c1.t">カテゴリ別のモデル</h3><p data-i18n-html="guide.what.c1.d">レーンごとに <code>quick</code> や <code>deep</code> などのカテゴリが付き、カテゴリがモデルと考える深さ（effort）を決めます。</p></article>
-    <article class="g-card rv" style="--c:var(--pink)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="6" height="5" rx="1.5"/><rect x="15" y="3.5" width="6" height="5" rx="1.5"/><rect x="9" y="15.5" width="6" height="5" rx="1.5"/><path d="M6 8.5v2.5c0 1.5 1 2.5 2.5 2.5H12v2M18 8.5v2.5c0 1.5-1 2.5-2.5 2.5H12"/></svg></div><h3 data-i18n="guide.what.c2.t">dag-ulw の並列実行</h3><p data-i18n-html="guide.what.c2.d"><code>/dag-ulw</code> と目標を書くと小さなステップに分かれ、準備できたものから並行して動き、最後に別のステップが結果を確かめます。</p></article>
+    <article class="g-card rv" style="--c:var(--pink)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="6" height="5" rx="1.5"/><rect x="15" y="3.5" width="6" height="5" rx="1.5"/><rect x="9" y="15.5" width="6" height="5" rx="1.5"/><path d="M6 8.5v2.5c0 1.5 1 2.5 2.5 2.5H12v2M18 8.5v2.5c0 1.5-1 2.5-2.5 2.5H12"/></svg></div><h3 data-i18n="guide.what.c2.t">DAG の並列実行</h3><p data-i18n-html="guide.what.c2.d"><code>/dag</code> と目標を書くと小さなステップに分かれ、準備できたものから並行して動き、最後に別のステップが結果を確かめます。</p></article>
     <article class="g-card rv" style="--c:var(--peach)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><path d="M12 3l2.4 5.1 5.6.7-4.1 3.8 1.1 5.5L12 15.4 7 18.1l1.1-5.5L4 8.8l5.6-.7z"/></svg></div><h3 data-i18n="guide.what.c3.t">専門スキル</h3><p data-i18n="guide.what.c3.d">フロントエンド、バックエンド、Rust、セキュリティレビューなど 100 を超える専門スキル。呼ばなくても、ルーターが合うものを取り込みます。</p><a class="g-more" href="/docs/skills/" data-locale-fixed="" lang="en" hreflang="en">スキル →<span class="locale-fallback"> (英語の資料)</span></a></article>
     <article class="g-card rv" style="--c:var(--lime)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><path d="M12 4c-3.5 0-6 2.3-6 5.2 0 1.6.8 2.9 1.9 3.8V16h8.2v-3c1.1-.9 1.9-2.2 1.9-3.8C18 6.3 15.5 4 12 4z"/><path d="M9.5 19h5M10 16v3M14 16v3"/></svg></div><h3 data-i18n="guide.what.c4.t">長期プロジェクトメモリ</h3><p data-i18n="guide.what.c4.d">黙って覚えることはありません。候補ごとに記憶・拒否・保留を理由とともに残します。次のセッションには、その作業に合う記憶だけがトークン予算の範囲で渡ります。</p><a class="g-more" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/MEMORY.md" data-locale-fixed="">長期プロジェクトメモリ ↗</a></article>
   </div>
@@ -578,11 +578,11 @@ kbd{margin:0 2px}
 </section>
 
 <section class="s" id="dag" aria-labelledby="dag-t">
-  <div class="rv"><div class="kicker caps"><b>04</b></div><h2 id="dag-t" data-i18n="guide.dag.title">plan と dag-ulw</h2></div>
+  <div class="rv"><div class="kicker caps"><b>04</b></div><h2 id="dag-t" data-i18n="guide.dag.title">Agents、DAG、Persistent</h2></div>
   <div class="g-pd">
     <div class="rv">
-      <h3><span data-i18n="guide.dag.plan.t">plan</span><span>ulw-plan · ulw-work</span></h3>
-      <p data-i18n-html="guide.dag.plan.d"><code>ulw-plan</code> がリストを作って合意を取り、<code>ulw-work</code> がそのとおりに進めます。</p>
+      <h3><span data-i18n="guide.dag.plan.t">Agents</span><span>ulw-plan · /agents</span></h3>
+      <p data-i18n-html="guide.dag.plan.d"><code>ulw-plan</code> で計画を決め、<code>/agents</code> の後に作業を入力して分担します。各エージェントの進捗を見て指示を追加できます。</p>
       <ol class="g-list">
         <li data-i18n="guide.dag.n.read">コードを読む</li>
         <li data-i18n="guide.dag.n.repro">再現する</li>
@@ -591,10 +591,10 @@ kbd{margin:0 2px}
       </ol>
     </div>
     <div class="rv">
-      <h3><span data-i18n="guide.dag.dag.t">dag-ulw</span></h3>
-      <p data-i18n-html="guide.dag.dag.d"><code>dag-ulw</code> はリストをフローチャートに変えます。前のステップが必要なものだけ待ち、残りは同時に動きます。最後に別のステップが目標を確かめ、失敗したものは直してから報告します。</p>
-      <div class="g-prompt" aria-hidden="true"><b>❯</b><i>/dag-ulw</i><span data-i18n="guide.dag.prompt">ログインのバグを直して</span></div>
-      <svg class="g-graph" viewbox="-40 0 840 330" role="img" aria-label="dag-ulw のグラフ：コードの確認と再現を同時に行い、修正、テスト作成へ進み、別の手順で目標を確認します。失敗した場合は修正を再実行します。" data-gdag>
+      <h3><span data-i18n="guide.dag.dag.t">DAG</span></h3>
+      <p data-i18n-html="guide.dag.dag.d"><code>/dag</code> の後に作業を入力します。独立した作業は同時に進み、依存する手順は先に必要な結果を待ちます。最後の検証で失敗した手順は修正できます。<code>/dag</code> だけならグラフを表示します。</p>
+      <div class="g-prompt" aria-hidden="true"><b>❯</b><i>/dag</i><span data-i18n="guide.dag.prompt">ログインのバグを直して</span></div>
+      <svg class="g-graph" viewbox="-40 0 840 330" role="img" aria-label="DAG のグラフ：コードの確認と再現を同時に行い、修正、テスト作成へ進み、別の手順で目標を確認します。失敗した場合は修正を再実行します。" data-gdag>
   <defs>
     <linearGradient id="gEdge" x1="0" x2="1"><stop offset="0" stop-color="#d08cf2"/><stop offset=".5" stop-color="#f27bb6"/><stop offset="1" stop-color="#f4a462"/></linearGradient>
     <marker id="gArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#a29bb0"/></marker>
@@ -610,7 +610,7 @@ kbd{margin:0 2px}
   <text class="g-back__t" x="525" y="300" text-anchor="middle" data-i18n="guide.dag.back">確認に失敗したら直し直す</text>
   <g class="n" data-n="read" transform="translate(52 26)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">待機</text><text x="18" y="58" data-i18n="guide.dag.n.read">コードを読む</text></g><g class="n" data-n="repro" transform="translate(52 182)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">待機</text><text x="18" y="58" data-i18n="guide.dag.n.repro">再現する</text></g><g class="n" data-n="fix" transform="translate(270 104)"><rect width="140" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">待機</text><text x="18" y="58" data-i18n="guide.dag.n.fix">直す</text></g><g class="n" data-n="test" transform="translate(448 104)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">待機</text><text x="18" y="58" data-i18n="guide.dag.n.test">テストを書く</text></g><g class="n verify" data-n="verify" transform="translate(636 104)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">待機</text><text x="18" y="58" data-i18n="guide.dag.n.verify">目標を確かめる</text></g>
 </svg>
-      <svg class="g-graph g-graph--v" viewbox="0 0 340 580" role="img" aria-label="dag-ulw のグラフ：コードの確認と再現を同時に行い、修正、テスト作成へ進み、別の手順で目標を確認します。失敗した場合は修正を再実行します。" data-gdag>
+      <svg class="g-graph g-graph--v" viewbox="0 0 340 580" role="img" aria-label="DAG のグラフ：コードの確認と再現を同時に行い、修正、テスト作成へ進み、別の手順で目標を確認します。失敗した場合は修正を再実行します。" data-gdag>
   <defs>
     <marker id="gArrV" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#a29bb0"/></marker>
     <marker id="gArrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#f4a462"/></marker>
@@ -627,7 +627,7 @@ kbd{margin:0 2px}
 </svg>
     </div>
   </div>
-  <p class="g-tip rv" data-i18n-html="guide.dag.tip">迷ったら <code>/dag-ulw</code> と、やりたいことを入力してください。</p>
+  <p class="g-tip rv" data-i18n-html="guide.dag.tip">計画を変えても同じ目標を続けるには、<code>/persistent start</code> の後に目標を入力します。ターミナルを閉じたい場合は <code>/persistent background</code> の後に目標を入力し、タスク ID が届くまで待ちます。Hermes ゲートウェイは起動したままにします。</p>
 </section>
 
 <section class="s g-fresh" id="fresh" aria-labelledby="fresh-t">
@@ -643,7 +643,7 @@ kbd{margin:0 2px}
 <section class="s" id="tui" aria-labelledby="tui-t">
   <div class="g-split">
     <div class="g-vid rv">
-      <video muted loop playsinline preload="none" poster="/assets/omh-dag-ulw-tui-poster.webp" data-gvid aria-label="/dag-ulw を実行する OMH ターミナル UI です。ボックス型グラフを描画した後、各レーンがそれぞれのモデルで動作し、受け入れ済みになります。">
+      <video muted loop playsinline preload="none" poster="/assets/omh-dag-ulw-tui-poster.webp" data-gvid aria-label="DAG を実行する OMH ターミナル UI です。ボックス型グラフを描画した後、各レーンがそれぞれのモデルで動作し、受け入れ済みになります。">
         <source src="/assets/omh-dag-ulw-tui.webm" type="video/webm">
         <source src="/assets/omh-dag-ulw-tui.mp4" type="video/mp4">
       </video>
@@ -651,7 +651,7 @@ kbd{margin:0 2px}
     <div class="rv">
       <div class="kicker caps"><b>06</b></div>
       <h2 id="tui-t" data-i18n-html="guide.tui.title"><code>omh</code> のターミナル UI</h2>
-      <p class="body" data-i18n-html="guide.tui.body"><code>omh</code> だけで、手元の Hermes の上に OMH 専用のターミナルが開きます。モデル呼び出しと承認はこれまでどおり Hermes が行い、画面だけが OMH のものです。<code>/dag-ulw</code> はグラフを描いたあと、レーンごとのモデル・effort・トークンが見えるライブツリーを表示します。</p>
+      <p class="body" data-i18n-html="guide.tui.body"><code>omh</code> だけで、手元の Hermes の上に OMH 専用のターミナルが開きます。モデル呼び出しと承認はこれまでどおり Hermes が行い、画面だけが OMH のものです。<code>/dag</code> はグラフを描いたあと、レーンごとのモデル・effort・トークンが見えるライブツリーを表示します。</p>
       <ul class="g-keys">
         <li><kbd>/theme</kbd><span data-i18n="guide.tui.k.theme">起動画面の見た目を変える</span></li>
         <li><kbd>! ls</kbd><span data-i18n="guide.tui.k.shell">シェルを一行実行</span></li>
@@ -664,7 +664,7 @@ kbd{margin:0 2px}
 
 <section class="s g-omher" id="omher" aria-labelledby="omher-t">
   <div class="rv"><div class="kicker caps"><b>07</b></div><h2 id="omher-t" data-i18n="guide.omher.title">omher デスクトップ（beta）</h2><p class="body" data-i18n-html="guide.omher.body">ADE はエージェント開発環境を意味します。左側に Hermes のボットと各ボットの作業スレッド、中央にチャットを表示します。ターミナルは VS Code のように <kbd>Ctrl</kbd> <kbd>`</kbd> で下部パネルに開きます。</p></div>
-  <figure class="g-shot rv" style="margin-bottom:0"><img src="/assets/omher-app-window.webp" width="1817" height="1109" loading="lazy" alt="omher デスクトップアプリです。ボット Kami の 3 つの作業スレッドは、一つが Claude Code と実行中、一つがユーザー待ち、一つが完了です。下の TERMINALS にはパスとブランチ付きのフォルダーが並び、api-server の Codex と Claude Code の分割、oh-my-hermes で /dag-ulw 計画を実行する OMH セッション、tern-web の Claude Code が表示されます。中央の Kami のチャットは、追加質問に各手順の時間とともに回答しています。"></figure>
+  <figure class="g-shot rv" style="margin-bottom:0"><img src="/assets/omher-app-window.webp" width="1817" height="1109" loading="lazy" alt="omher デスクトップアプリです。ボット Kami の 3 つの作業スレッドは、一つが Claude Code と実行中、一つがユーザー待ち、一つが完了です。下の TERMINALS にはパスとブランチ付きのフォルダーが並び、api-server の Codex と Claude Code の分割、oh-my-hermes で DAG 計画を実行する OMH セッション、tern-web の Claude Code が表示されます。中央の Kami のチャットは、追加質問に各手順の時間とともに回答しています。"></figure>
   <div class="g-omher__acts rv">
     <p data-i18n="guide.omher.one">一つのコマンドで、未導入なら Hermes、続いて OMH とアプリをインストールします。</p>
     <div class="cmd"><div><span class="p">$</span><code>curl -fsSL https://omher.app/omher | sh</code></div><button class="copy" type="button" data-copy-text="curl -fsSL https://omher.app/omher | sh" data-i18n="hero.copy">コピー</button></div>
@@ -709,7 +709,7 @@ kbd{margin:0 2px}
 
 <script src="/i18n.js"></script>
 <script src="/guide/guide-i18n.js"></script>
-<script>Object.entries({"guide.toc.tui":"omh ターミナル UI","guide.toc.omher":"omher デスクトップ","ev.plan.body":"プロンプトや計画が準備されています。まだ何も実行されていません。","ev.running.body":"実行担当がいま作業しており、OMH が監視しています。","ev.reported.body":"実行担当が終了を報告しました。結果はまだ誰も確認していません。","ev.verified.body":"テスト、レビュー、または CI ゲートが実際に通過しました。","route.state.owner_default":"対象となる候補がありません。選択した担当のデフォルトモデルを維持します。","chain.title":"同梱のモデルチェーンとその順序","chain.edit":"すべてのチェーンは自分で並べ替えられます。\u003ccode>~/.omh/routing/model-chains.json\u003c/code> を編集し、\u003ccode>omh model-chains show\u003c/code> で有効な内容を表示します。","install.doctor.note":"後から更新するには \u003ccode>omh update\u003c/code> を使います。コマンドを管理するインストーラーでアップグレードした後、管理対象スキル、プラグインバンドル、Hermes への登録を更新します。","ulw.lead":"10 の長期作業レーンがあります。自然な言葉でトリガーを伝えると、その後は Hermes がルーティングします。","ulw.context.tag":"プロジェクト用語の統一","ulw.context.title":"用語の確認","ulw.context.body":"計画と引き継ぎの前に、リポジトリで使う用語を揃えます。","ulw.interview.title":"詳しいヒアリング","ulw.interview.body":"依頼内容が明確になるまで、一度に一つずつ質問します。最大 6 ラウンドで、各ラウンドの明確さを評価します。","ulw.research.title":"調査","ulw.research.body":"固定した参照先の実装と、出典付きの最新ウェブ情報を調査し、主張を検証します。","ulw.plan.body":"事実、選択肢、リスク、受け入れ基準、引き継ぎを、レビューゲート付きの合意形成型計画にまとめます。","ulw.work.tag":"並列での成果物作成","ulw.work.body":"承認済みの計画を重ならないレーンに分け、各レーンに担当・基準・検証を設けます。二つのレーンが同じファイルを編集することはありません。","ulw.maestro.tag":"外部担当への引き継ぎ","ulw.maestro.body":"Claude Code または Codex を実際に起動し、実行中も方向修正できるセッションで作業を進めます。","ulw.loop.body":"ヒアリング → 計画 → 調査 → 作成 → レビューを、実際のゲートを通過するまで繰り返します。","ulw.qa.body":"厳しいシナリオ、エンドツーエンド実行、リリース QA、修正ループを、明示的な証拠に基づいて行います。","ulw.perf.body":"実際に遅い箇所、リーク、高コストな箇所を特定し、計測済みのホットパスを一つずつ修正します。","footer.definition":"Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。","footer.legal":"MIT ライセンスです。Oh My Hermes は独立したオープンソースプロジェクトであり、Anthropic や OpenAI とは提携していません。製品名と商標はそれぞれの所有者に帰属します。","guide.what.c4.t":"長期プロジェクトメモリ","guide.install.s1.d":"macOS と Linux 向けです。Python 3.11+ を自動で検出します。","guide.install.s2.d":"スキルをインストールし、OMH を Hermes に登録します。","guide.install.s3.d":"カテゴリごとに 1 行の選択画面が開きます。矢印キーでモデルと effort を変更します。","guide.route.body":"カテゴリは作業の種類です。各カテゴリでは、第一候補から次の候補へ、モデルの順序を保持します。","guide.dag.tip":"迷ったら \u003ccode>/dag-ulw\u003c/code> と、やりたいことを入力してください。","guide.fresh.you":"ユーザーは \u003ccode>omh update\u003c/code> を実行するだけです。","guide.tui.title":"\u003ccode>omh\u003c/code> のターミナル UI","guide.omher.title":"omher デスクトップ（beta）","guide.omher.body":"ADE はエージェント開発環境を意味します。左側に Hermes のボットと各ボットの作業スレッド、中央にチャットを表示します。ターミナルは VS Code のように \u003ckbd>Ctrl\u003c/kbd> \u003ckbd>`\u003c/kbd> で下部パネルに開きます。","guide.omher.one":"一つのコマンドで、未導入なら Hermes、続いて OMH とアプリをインストールします。","guide.more.maestro":"コーディング作業を Claude Code や Codex に引き継ぎ、実行中にも方向修正できます。","guide.more.evidence":"テスト、レビュー、または CI が実際に通過した場合に限り、実行を検証済みと見なします。","guide.more.lsp":"定義、参照、名前の変更には、テキスト検索ではなく言語サーバーを使います。デフォルトでは無効です。"}).forEach(function(e){window.OMH_I18N.strings[e[0]]["ja"]=e[1];});</script><script src="/app.js"></script>
+<script>Object.entries({"guide.toc.tui":"omh ターミナル UI","guide.toc.omher":"omher デスクトップ","ev.plan.body":"プロンプトや計画が準備されています。まだ何も実行されていません。","ev.running.body":"実行担当がいま作業しており、OMH が監視しています。","ev.reported.body":"実行担当が終了を報告しました。結果はまだ誰も確認していません。","ev.verified.body":"テスト、レビュー、または CI ゲートが実際に通過しました。","route.state.owner_default":"対象となる候補がありません。選択した担当のデフォルトモデルを維持します。","chain.title":"同梱のモデルチェーンとその順序","chain.edit":"すべてのチェーンは自分で並べ替えられます。\u003ccode>~/.omh/routing/model-chains.json\u003c/code> を編集し、\u003ccode>omh model-chains show\u003c/code> で有効な内容を表示します。","install.doctor.note":"後から更新するには \u003ccode>omh update\u003c/code> を使います。コマンドを管理するインストーラーでアップグレードした後、管理対象スキル、プラグインバンドル、Hermes への登録を更新します。","ulw.context.tag":"プロジェクト用語の統一","ulw.context.title":"用語の確認","ulw.context.body":"計画と引き継ぎの前に、リポジトリで使う用語を揃えます。","ulw.interview.title":"詳しいヒアリング","ulw.interview.body":"依頼内容が明確になるまで、一度に一つずつ質問します。最大 6 ラウンドで、各ラウンドの明確さを評価します。","ulw.research.title":"調査","ulw.research.body":"固定した参照先の実装と、出典付きの最新ウェブ情報を調査し、主張を検証します。","ulw.plan.body":"事実、選択肢、リスク、受け入れ基準、引き継ぎを、レビューゲート付きの合意形成型計画にまとめます。","ulw.maestro.tag":"外部担当への引き継ぎ","ulw.maestro.body":"Claude Code または Codex を実際に起動し、実行中も方向修正できるセッションで作業を進めます。","ulw.qa.body":"厳しいシナリオ、エンドツーエンド実行、リリース QA、修正ループを、明示的な証拠に基づいて行います。","ulw.perf.body":"実際に遅い箇所、リーク、高コストな箇所を特定し、計測済みのホットパスを一つずつ修正します。","footer.definition":"Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。","footer.legal":"MIT ライセンスです。Oh My Hermes は独立したオープンソースプロジェクトであり、Anthropic や OpenAI とは提携していません。製品名と商標はそれぞれの所有者に帰属します。","guide.what.c4.t":"長期プロジェクトメモリ","guide.install.s1.d":"macOS と Linux 向けです。Python 3.11+ を自動で検出します。","guide.install.s2.d":"スキルをインストールし、OMH を Hermes に登録します。","guide.install.s3.d":"カテゴリごとに 1 行の選択画面が開きます。矢印キーでモデルと effort を変更します。","guide.route.body":"カテゴリは作業の種類です。各カテゴリでは、第一候補から次の候補へ、モデルの順序を保持します。","guide.fresh.you":"ユーザーは \u003ccode>omh update\u003c/code> を実行するだけです。","guide.tui.title":"\u003ccode>omh\u003c/code> のターミナル UI","guide.omher.title":"omher デスクトップ（beta）","guide.omher.body":"ADE はエージェント開発環境を意味します。左側に Hermes のボットと各ボットの作業スレッド、中央にチャットを表示します。ターミナルは VS Code のように \u003ckbd>Ctrl\u003c/kbd> \u003ckbd>`\u003c/kbd> で下部パネルに開きます。","guide.omher.one":"一つのコマンドで、未導入なら Hermes、続いて OMH とアプリをインストールします。","guide.more.maestro":"コーディング作業を Claude Code や Codex に引き継ぎ、実行中にも方向修正できます。","guide.more.evidence":"テスト、レビュー、または CI が実際に通過した場合に限り、実行を検証済みと見なします。","guide.more.lsp":"定義、参照、名前の変更には、テキスト検索ではなく言語サーバーを使います。デフォルトでは無効です。"}).forEach(function(e){window.OMH_I18N.strings[e[0]]["ja"]=e[1];});</script><script src="/app.js"></script>
 <script src="/guide/guide.js"></script>
 </body>
 </html>

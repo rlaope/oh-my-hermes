@@ -119,13 +119,13 @@ def dag_scope_message(requested: str, run: str, node: Mapping[str, Any], scope: 
         # The parent is running this node's check itself (`dag_scope_guard._parent_lane_nodes`): same held scope,
         # worded for the session that holds it rather than for a child.
         return (
-            f"OMH blocked this write: {requested!r} is outside the write scope of dag-ulw node {node['id']} in run "
+            f"OMH blocked this write: {requested!r} is outside the write scope of DAG node {node['id']} in run "
             f"{run} ({listed}), which this session is running itself. Do not retry this write or route it through the "
             "shell; finish what the scope covers and name the file you could not change in the node's handoff report, "
             "so the parent can repair or extend the run."
         )
     return (
-        f"OMH blocked this write: {requested!r} is outside the write scope of dag-ulw node "
+        f"OMH blocked this write: {requested!r} is outside the write scope of DAG node "
         f"{node['id']} in run {run} ({listed}). Other nodes of the run own the files outside it, and two "
         "children writing the same file overwrite each other. Do not retry this write or route it through the "
         "shell; finish what your scope covers and name the file you could not change in your handoff report, "
@@ -136,12 +136,12 @@ def dag_scope_message(requested: str, run: str, node: Mapping[str, Any], scope: 
 def dag_read_only_message(requested: str, run: str, node: Mapping[str, Any], *, parent_lane: bool = False) -> str:
     if parent_lane:
         return (
-            f"OMH blocked this write: dag-ulw node {node['id']} in run {run} is read-only, and this session is "
+            f"OMH blocked this write: DAG node {node['id']} in run {run} is read-only, and this session is "
             f"running that node's check itself, so no file in the workspace changes ({requested!r}). Do not retry "
             "this write or route it through the shell; write findings into the node's handoff report instead."
         )
     return (
-        f"OMH blocked this write: dag-ulw node {node['id']} in run {run} is read-only, so its child changes no file "
+        f"OMH blocked this write: DAG node {node['id']} in run {run} is read-only, so its child changes no file "
         f"in the workspace ({requested!r}). Do not retry this write or route it through the shell; write findings "
         "into your handoff report instead."
     )

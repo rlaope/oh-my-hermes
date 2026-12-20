@@ -39,6 +39,7 @@ from importlib import resources
 import json
 from pathlib import Path
 
+from ..catalogs.skill_display_names import public_skill_name
 from ..system.local_store import atomic_write_json
 from ..system.secure_regular_file import SecureFileError, open_regular_read, read_bounded
 
@@ -66,9 +67,9 @@ LAYOUTS = {"spectrum": "tiles", "violet": "stack", "gold": "split", "graphite": 
 GUTTER = 9  # a family's label column
 COLUMN = 26  # the narrowest column a name gets; a longer name spans two
 # What the card offers to type, in this order; the first is OMH's own lane.
-KEYS = (("/dag-ulw", "run a goal as a graph of subagents"), ("/resume", "reopen a stored session"),
+KEYS = (("/dag", "view graph or run /dag <task>"), ("/resume", "reopen a stored session"),
         ("/theme", "switch the launch look"), ("/bots", "bots & watches"), ("?", "every shortcut"))
-SHORT_KEYS = (("/dag-ulw", "graph"), ("/resume", "resume"), ("/theme", "look"), ("/bots", "bots"), ("?", "keys"))
+SHORT_KEYS = (("/dag", "graph"), ("/resume", "resume"), ("/theme", "look"), ("/bots", "bots"), ("?", "keys"))
 LOADING = "loading…"
 # Below this many columns (a phone's terminal), the tiles look stacks its "session" and "start here" boxes at full
 # width instead of side by side, where each box would be too narrow to show its rows without cutting them.
@@ -291,7 +292,8 @@ def grid(groups: Sequence[tuple[str, Sequence[str]]], width: int, per_group: int
     for label, names in groups:
         rows: list[list[Span]] = [[]]
         used = 0
-        left = list(names)
+        label = "flows" if label == "ulw" else label
+        left = [public_skill_name(name) if name in (GRAPH_LANE, "ulw-work", "ulw-loop") else name for name in names]
         while left:
             span = min(-(-(cell_width(left[0]) + 2) // cell), columns)
             last = len(rows) == per_group

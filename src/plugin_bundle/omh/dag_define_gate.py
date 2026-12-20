@@ -64,7 +64,7 @@ RESEND_PASSES: Final = (
     "If these children are intentionally outside the run, send this call again and it goes through."
 )
 DEFINE_FIRST_MESSAGE: Final = (
-    "Not dispatched: this turn asked for a dag-ulw run, and this conversation has none yet. Call omh_dag "
+    "Not dispatched: this turn asked for a DAG run, and this conversation has none yet. Call omh_dag "
     "action=define with the graph first, then dispatch the delegate_task calls it returns; their "
     "[dag:<run>/<node>] markers are what the run view draws. " + RESEND_PASSES
 )

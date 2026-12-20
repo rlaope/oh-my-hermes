@@ -79,6 +79,30 @@ knows its reader's language can pass it today.
 
 ## The delegation graph
 
+### Agents or DAG
+
+In the OMH terminal or local OMHER, type a command followed by the
+task. The earlier command names still work.
+
+| What you need | Example | Earlier command |
+| --- | --- | --- |
+| **Agents** for workers you can steer individually | `/agents Check the API and docs in parallel` | `/ulw-work` |
+| **DAG** for steps that depend on each other | `/dag Build the API, connect the screen and test both` | `/dag-ulw` |
+| **Persistent** for one goal across repeated attempts | `/persistent start Fix the failing build and verify it` | `/ulw-loop` |
+
+`Agents: <task>` and `DAG: <task>` also select the corresponding
+workflow. In the terminal, typing `/dag` alone opens the graph.
+`/agents` alone points to the Hermes dashboard. With an empty composer,
+press Down to choose a worker, Enter to open its session, `s` to steer or
+`x` to stop. The normal list stays available for independent workers.
+The tree appears when the work has dependencies or nested delegation.
+
+The old loop's planning, implementation and review cycle now runs
+inside the Persistent budget. It does not start another controller.
+`/ulw-loop <goal>` is a local foreground shortcut. In Discord and Telegram
+use `/persistent start <goal>` explicitly for a background task. Hermes'
+native `/loop 5m` timer and `/goal` controls keep their own behavior.
+
 What the delegated work of one conversation looks like as a graph: who started
 whom, and, for parts with recorded dependencies, what waits on what. A header
 names the task count, the run and its state; then the nodes stand in
@@ -179,7 +203,7 @@ Where it shows:
   running ones kept in sight, before its last row counts what is cut; its
   shut all-done layers are the first rows cut. Once every
   lane has settled (done, failed, interrupted or unknown, and no lane left
-  out by the reader) and a dag-ulw run is over as a run, the tree is one
+  out by the reader) and a DAG run is over as a run, the tree is one
   line, `DAG · <name> · done 5/6 · 1 failed`, until the graph lingers out
   of the HUD.
 - **`/dag`** opens the graph full screen in the pager, as boxes with their
@@ -198,11 +222,11 @@ Where it shows:
   `not live · last update 12s ago` line, the age of the data it shows (from
   the HUD's read, not from the last redraw). It sends nothing anywhere: no key
   there reaches the gateway, a child or a chat. One conversation has one
-  graph, so it offers no other run to switch to. For a dag-ulw run the page
+  graph, so it offers no other run to switch to. For a DAG run the page
   ends with the run's critical path and its bottlenecks, the nodes the most
   others wait on (`dag_core`).
 
-  ![/dag in a dark terminal: Export API folded, Verify export highlighted, the running Export button in the dag-ulw aura, Node details for the running node and the highlighted one](../assets/omh-dag-pager.png)
+  ![/dag in a dark terminal: Export API folded, Verify export highlighted, the running Export button in the DAG aura, Node details for the running node and the highlighted one](../assets/omh-dag-pager.png)
 - **Slack, Discord, Telegram, Mattermost and Matrix** never get the box
   drawing. They see a delegated run, the conversation's lanes that no end
   post has closed yet, at three moments. Each is appended to the reply Hermes
@@ -275,8 +299,8 @@ it.
 What it shows, and what it leaves as `?`:
 
 - **Edges** are recorded, never inferred: a dispatch (a parent started this
-  child), a `depends_on` from an `omh_team` part, a dag-ulw node or a fanout
-  unit, or where a node a dag-ulw run added came from: a repair (from the
+  child), a `depends_on` from an `omh_team` part, a DAG node or a fanout
+  unit, or where a node a DAG run added came from: a repair (from the
   node it repairs) or an extend (from the node whose check found the work
   missing). The tree layout nests an added node under that node. Lanes one
   turn dispatched form a `wave N · HH:MM`; a later wave is later, not
@@ -329,7 +353,7 @@ What it shows, and what it leaves as `?`:
     (`compression.in_place: false`) is read through the session it went on
     in: its state, model calls and output tokens are those of every segment
     it ran in, and its stop, which Hermes files under the new id, is its
-    own (`omh_dag` reads it so too, so a dag-ulw node whose child came back
+    own (`omh_dag` reads it so too, so a DAG node whose child came back
     is not offered again after a Hermes restart). Only when Hermes recorded
     no continuation is it `unknown` (`compacted`).
   - An `omh_team` part takes the state of the child its latest attempt
@@ -345,7 +369,7 @@ What it shows, and what it leaves as `?`:
     15 minutes after that. One with a unit still prepared or running stays
     24 hours, the time a delegation record is kept. A fanout prepared once and
     never dispatched no longer reads `waiting` a month later.
-  - A dag-ulw node takes the state its `omh_dag/v1` run derives: accepted or
+  - A DAG node takes the state its `omh_dag/v1` run derives: accepted or
     repaired is `done`, failed or blocked is `failed`, a node handed out
     with no child yet is `dispatched`, a node whose child returned and that
     the parent has not settled is `dispatched` (`returned`), and a node
@@ -417,9 +441,9 @@ What it shows, and what it leaves as `?`:
     toward its title up to 48 cells, and a title longer still is cut in its
     middle, at words, so its end stays.
 
-    ![The dag-ulw plan block in the OMH TUI transcript: Export API handed out as the start node, the button, the docs and the CLI flag waiting on it in the next frontier, and the verification node waiting on all three](../assets/omh-tui-dag-ulw-plan-block.png)
+    ![The DAG plan block in the OMH TUI transcript: Export API handed out as the start node, the button, the docs and the CLI flag waiting on it in the next frontier, and the verification node waiting on all three](../assets/omh-tui-dag-ulw-plan-block.png)
 
-    ![A dag-ulw run in the OMH TUI mid-run: the two done layers shut, the verification node open with its child's last call and reply, the extend round hanging under it, the CSV node blocked with its child's reason, its repair running beneath it and the CSV docs beside it, each with its child's check and its own line under it, and the plan holding one item per layer](../assets/omh-tui-dag-ulw-run.png)
+    ![A DAG run in the OMH TUI mid-run: the two done layers shut, the verification node open with its child's last call and reply, the extend round hanging under it, the CSV node blocked with its child's reason, its repair running beneath it and the CSV docs beside it, each with its child's check and its own line under it, and the plan holding one item per layer](../assets/omh-tui-dag-ulw-run.png)
 
 The structure comes from a metadata-only record, `delegation_ledger/v1` under
 `<omh_home>/runtime/delegation/`, that OMH writes from Hermes' own
@@ -439,7 +463,7 @@ session that wrote them, and Hermes names the new session as the parent when
 a child stops later. The graph reads every session of the conversation, as
 the compaction links in `state.db` join them, and a stop filed under the new
 session joins the child it names; `omh_dag` reads that stop the same way,
-so a dag-ulw node whose child came back reads `returned` there too, and a
+so a DAG node whose child came back reads `returned` there too, and a
 Hermes restart after it does not offer the node again. Its chat posts go on
 from the last post any of those sessions recorded, so the run is not
 announced again. Hermes'
@@ -482,7 +506,7 @@ waiting dim, and the box `/dag` highlights in the violet the gradient starts
 at. The edges between two frontiers are dim, each group in blue where a
 child of it runs (the one connector, where it leads into a frontier with a
 node running). Every state keeps its glyph and its word, so
-nothing is told by colour alone. Where the composer's `dag-ulw` aura moves
+nothing is told by colour alone. Where the composer's `DAG` aura moves
 (truecolor, motion on), a running node's box border and title in `/dag`, and
 its title in the tree under the composer, run through that aura with its
 band moving; the graph printed into the transcript never does. The tree's edges step from violet through
@@ -509,7 +533,7 @@ prints plain text. A chat post is always plain text.
 
 ### Persistent mode for a long task
 
-Use a Hermes goal for a goal loop in one conversation. Use `dag-ulw` to
+Use a Hermes goal for a goal loop in one conversation. Use `DAG` to
 execute a dependency graph. Choose Persistent Mode when the **same
 objective may need several graphs or worker sessions**. One checkpoint
 ties the attempts together and carries the remaining budget forward.

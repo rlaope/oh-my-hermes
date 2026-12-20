@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Paquete todo en uno para Hermes Agent. Instálalo una vez y luego solo escribe `dag-ulw`.**
+**Encarga una tarea a Hermes y sigue el progreso y los resultados de cada agente.**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
@@ -67,7 +67,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
   Si un provider rechaza un modelo, la cadena pasa al siguiente en vez de degradarlo en silencio.<br>
   `omh model` abre el selector; [mira qué modelo ejecuta cada lane](docs/INSTALLATION.md#guided-model-setup).
 
-- **Ejecuciones en grafo con `/dag-ulw`.**<br>
+- **Ejecuciones en grafo con `/dag <tarea>`.**<br>
   Tu objetivo se convierte en un grafo de nodos pequeños, y los que están listos corren en paralelo.<br>
   Cada nodo usa el modelo y el esfuerzo de su categoría; nodos simultáneos no comparten ámbito de escritura.<br>
   Un nodo aparte verifica el objetivo, y los nodos fallidos se reparan antes del informe.
@@ -83,7 +83,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 - **OMH Native.**<br>
   `omh` a secas abre la TUI propia de OMH sobre el gateway de Hermes; cambia su aspecto con `/theme`.<br>
-  `/dag-ulw` imprime el grafo en cajas y luego un árbol de lanes en vivo con modelo, esfuerzo y tokens.<br>
+  `/dag <tarea>` imprime el grafo en cajas y luego un árbol de lanes en vivo con modelo, esfuerzo y tokens.<br>
   Dirige o interrumpe un agente desde su lista, ejecuta una línea de shell con `!` y retrocede con Esc Esc.
 
 - **Evidencia antes de “hecho”.**<br>
@@ -95,7 +95,15 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 ## Graph Engineering
 
-**Solo escribe `/dag-ulw` y serás un maestro de la ingeniería de grafos.**
+**Divide el trabajo en pasos y comprueba el resultado.**
+
+```text
+/dag crea la API, conecta la interfaz y prueba ambas
+```
+
+**Agents** · `/agents <tarea>`<br>
+**DAG** · `/dag <tarea>`<br>
+**Persistent** · `/persistent start <objetivo>`
 
 Tu objetivo se convierte en un grafo de nodos pequeños que corren en paralelo, cada uno con su modelo.<br>
 Un nodo aparte verifica el objetivo antes de que recibas el informe.

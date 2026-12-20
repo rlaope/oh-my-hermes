@@ -105,7 +105,7 @@ def turn(hermes_home: str, omh_home: str, session: str, turn_id: object) -> dict
             return {"context": (
                 f"Persistent objective {row['id'][:12]} · {row['turns']}/{row['max_turns']} turns · "
                 f"{len(row['sessions'])} sessions · {len(row['runs'])} DAGs · strategy {row['strategy']}."
-                f"{resumed} {next_step} If approval or a required tool is missing, use kanban_block kind=needs_input. Do not create another goal.")}
+                f"{resumed} {persistent.CYCLE_GUIDANCE}{next_step} If approval or a required tool is missing, use kanban_block kind=needs_input. Do not create another goal.")}
     except _FAULTS:
         return _block(_HOLD)
 

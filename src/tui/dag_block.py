@@ -77,7 +77,7 @@ def saved_title(graph: Mapping[str, Any], run_id: str = "") -> str:
 
 
 def _header_label(block: DagBlock) -> str:
-    return f"{INDENT}{block.title}" if block.saved else f"{INDENT}dag-ulw {block.title}"
+    return f"{INDENT}{block.title}" if block.saved else f"{INDENT}DAG {block.title}"
 
 
 def _tool_result(payload: Mapping[str, Any]) -> Mapping[str, Any] | None:

@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Il pacchetto all-in-one per Hermes Agent. Installalo una volta, poi digita semplicemente `dag-ulw`.**
+**Affida un compito a Hermes e segui i progressi e i risultati di ogni agente.**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
@@ -67,7 +67,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
   Se un provider rifiuta un modello, la catena passa al successivo invece di declassare in silenzio.<br>
   `omh model` apre il selettore; [guarda quale modello esegue ogni lane](docs/INSTALLATION.md#guided-model-setup).
 
-- **Esecuzioni a grafo con `/dag-ulw`.**<br>
+- **Esecuzioni a grafo con `/dag <attività>`.**<br>
   Il tuo obiettivo diventa un grafo di piccoli nodi, e quelli pronti girano in parallelo.<br>
   Ogni nodo usa modello e sforzo della sua categoria; nodi in parallelo non scrivono mai nello stesso ambito.<br>
   Un nodo separato verifica l'obiettivo, e i nodi falliti vengono riparati prima del report.
@@ -83,7 +83,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 - **OMH Native.**<br>
   `omh` da solo apre la TUI di OMH sul gateway di Hermes; cambia il look di avvio con `/theme`.<br>
-  `/dag-ulw` stampa il grafo a riquadri, poi un albero di lane dal vivo con modello, sforzo e token.<br>
+  `/dag <attività>` stampa il grafo a riquadri, poi un albero di lane dal vivo con modello, sforzo e token.<br>
   Guida o interrompi un agente dalla lista agenti, esegui una riga di shell con `!` e torna indietro con Esc Esc.
 
 - **Prove prima del “fatto”.**<br>
@@ -95,7 +95,15 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 ## Graph Engineering
 
-**Digita `/dag-ulw` e diventi un maestro dell'ingegneria dei grafi.**
+**Suddividi il lavoro in fasi e verifica il risultato.**
+
+```text
+/dag crea l’API, collega l’interfaccia e verifica entrambe
+```
+
+**Agents** · `/agents <attività>`<br>
+**DAG** · `/dag <attività>`<br>
+**Persistent** · `/persistent start <obiettivo>`
 
 Il tuo obiettivo diventa un grafo di piccoli nodi che girano in parallelo, ognuno sul proprio modello.<br>
 Un nodo separato verifica l'obiettivo prima che tu riceva il report.

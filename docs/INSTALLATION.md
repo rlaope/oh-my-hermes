@@ -519,7 +519,9 @@ wake pipe on real Windows pipes.
   names the session's commands and skills, when that moves one of the
   prompts a redraw prints. A
   path such as `src/a.py`, a `/name` nothing answers to and
-  a word with a slash inside it stay plain. While the draft holds `dag-ulw`,
+  a word with a slash inside it stay plain. An explicit `/dag <task>` or
+  `DAG: <task>` has the same effect as the old command. A bare `/dag`
+  opens the graph and keeps its ordinary slash style. While the draft holds `dag-ulw`,
   `dag ulw` or `/dag-ulw` (any case, as a whole word), its letters run
   violet, magenta, pink and lavender with a brighter band sweeping through
   them, and the composer's two rules are drawn heavy (`━`) in the same
@@ -1205,7 +1207,7 @@ wake pipe on real Windows pipes.
   records lists them from its own result, a line each, type then summary
   (`decision  rotate refresh tokens per session`), so a found recall prints
   your memory's summaries into the local transcript; as the call lands, one
-  band of the `dag-ulw` aura sweeps those lines once, where the composer's
+  band of the DAG aura sweeps those lines once, where the composer's
   aura moves (truecolor, motion on), and in scrollback they are plain.
   Loading skills and reading tool details
   (`skill_view`, `tool_describe`) are plumbing: a run of them is one row,
@@ -1291,7 +1293,7 @@ wake pipe on real Windows pipes.
   on you; on exit the title you had comes back where the terminal keeps a
   title stack.
 - Between turns, while the session waits on something that will wake it (a
-  background process Hermes will tell it about, a delegated child or dag-ulw
+  background process Hermes will tell it about, a delegated child or DAG
   node), the working row's place says what the longest of those waits is:
   `✻ Waiting for CI… (38m 0s · #2975 · +1 test run · 1 agent)`. It is named
   from structure only, never from what the model said: a process by the words
@@ -1302,7 +1304,7 @@ wake pipe on real Windows pipes.
   `Building`, installs `Installing`, `ffmpeg` and renderers `Rendering`,
   `git push` `Pushing`, clones, fetches and downloads `Downloading`, and a
   bare `sleep 240` `Sleeping` with the time left; a process woken on a
-  matching line reads `Watching for "<its first pattern>"`; a dag-ulw run
+  matching line reads `Watching for "<its first pattern>"`; a DAG run
   reads `Running <run name>` with its nodes done of all and any that failed;
   a single child reads `Reviewing`, `Researching` or `Writing` by its
   category or role, with its model, else `Running agent`. A command nothing
@@ -1314,7 +1316,7 @@ wake pipe on real Windows pipes.
   `✗ … failed` for a child or run whose graph says it failed, and
   `· Tests ended (10m 0s)` for a process, whose record carries no exit code,
   so it is never called passed or failed. A process this machine cannot ask
-  about (another pid namespace, or not POSIX) gets no end line, and a dag-ulw
+  about (another pid namespace, or not POSIX) gets no end line, and a DAG
   run is said to have finished only once every node has settled. Nothing of
   this shows during a turn or in another session.
 - Motion and colour follow one rule set, so scrollback reads at a glance:
@@ -2517,7 +2519,7 @@ and takes that shell's fonts, hairlines and colours; in the classic shell it kee
 its own look. On a Desktop whose plugin SDK has the routes, sidebar nav and
 session row areas, the half also adds a DAG page (a rail entry named DAG) and a
 chip on chat rows; an older Desktop gets the pane and the status item alone.
-The page lists the dag-ulw runs of every chat, live ones first, from
+The page lists the DAG runs of every chat, live ones first, from
 `/api/plugins/omh/runs`, and shows the picked run from `/api/plugins/omh/run`:
 its goal, state, counts, verdict and criteria, its graph as the pane draws it,
 and for a picked node its role, model and provider, every attempt, what it is
@@ -2548,7 +2550,7 @@ sections: USAGE (the focused chat's
 figures: what Hermes recorded for the chat, or the gateway's live
 `session.stats` counters where they count more, or the status bar's stream
 where neither has any), CATCHES (what OMH caught earlier in the session), PLAN
-(the plan as it stands), DAG (the session's one graph, a dag-ulw run, the
+(the plan as it stands), DAG (the session's one graph, a DAG run, the
 native delegation tree or a fanout, drawn as cards, with a timeline: folded,
 one strip beside the run's span, coloured by how many nodes ran at once (one,
 two to five, more), its gaps the run's idle time (only time no drawn node ran

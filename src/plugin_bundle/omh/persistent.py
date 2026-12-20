@@ -19,6 +19,7 @@ from .awareness_delivery import LOCK_MECHANISM_NONE, _awareness_delivery_lock, _
 from .consistency_trigger import is_readonly_shell_command
 from .persistent_input import DISABLED, HELP as HELP, parse as parse, policy, state_path
 from .text_fold import normalized_phrase
+from .workflow_commands import expand_workflow_command
 
 _SCHEMA = "omh_persistent/v1"
 _LIMITS = {
@@ -27,11 +28,20 @@ _LIMITS = {
 _SIGNALS = re.compile(r"Persistent: (complete|blocked|continue|wait ([1-9][0-9]{0,4}))", re.IGNORECASE)
 _LIVE = {"active", "waiting", "armed"}
 _STATES = _LIVE | {"idle", "paused", "stopped", "done"}
+# Keep the v1 checkpoint values so existing sessions can be reopened and the
+# no-unverified-DAG rule uses the same key across an upgrade.
+_STRATEGY_NAMES = {"Auto": "Auto", "ULW": "Agents", "DAG-ULW": "DAG"}
+CYCLE_GUIDANCE = (
+    "Use the Persistent planning cycle (ulw-loop): identify the next unmet outcome, plan the smallest "
+    "safe step, research only what is missing, implement, review and check the result. "
+    "Use the evidence to choose the next step within this same objective and budget. "
+)
 _RULES = (
     "Persistent mode is active for this objective only. Work within the user's original scope and approvals. "
     "Confirm the user actually requests sustained execution. If unclear or quoted, use the blocked signal. "
     "Continue safe work without asking for a routine go-ahead. Use the requested workflow. "
-    "For code changes use dag-ulw with distinct implementation, independent read-only review "
+    + CYCLE_GUIDANCE
+    + "For code changes use DAG (omh_dag) with distinct implementation, independent read-only review "
     "(role review, category review-deep or review-wide) and verify nodes. Run real checks after changes. "
     "Do not start another goal or persistent loop. Stop for a decision, an unsafe step or exhausted repairs "
     "with no independent work. Finish each answer with one exact line: "
@@ -158,7 +168,7 @@ class Persistent:
                 or type(data["started"]) not in (int, float)
                 or ("last_write" in data and (not math.isfinite(data["last_write"])
                                                or data["last_write"] < data["started"]))
-                or data["state"] not in _STATES or data["strategy"] not in ("Auto", "ULW", "DAG-ULW")
+                or data["state"] not in _STATES or data["strategy"] not in _STRATEGY_NAMES
                 or not math.isfinite(data["started"]) or data["started"] > self._clock()
                 or not isinstance(data["seen"], list) or len(data["seen"]) > 64
                 or not all(isinstance(item, str) and re.fullmatch("[a-f0-9]{64}", item) for item in data["seen"])
@@ -210,7 +220,7 @@ class Persistent:
         data = self._record
         limits = data.get("limits", {})
         wait = self.due_in()
-        return {"state": self.state, "title": self._title, "strategy": data.get("strategy", "Auto"),
+        return {"state": self.state, "title": self._title, "strategy": _STRATEGY_NAMES[data.get("strategy", "Auto")],
                 "rounds": data.get("rounds", 0), "max_rounds": limits.get("rounds", 50),
                 "elapsed_seconds": max(0, int(self._clock() - data["started"])) if data else 0,
                 "max_seconds": limits.get("minutes", 120) * 60, "reason": self._reason,
@@ -284,8 +294,14 @@ class Persistent:
             return ""
         objective = objective.strip()
         self._title = " ".join(objective.split())[:100]
-        words = normalized_phrase(objective).split()
-        strategy = "DAG-ULW" if "dag-ulw" in words else "ULW" if "ulw" in words else "Auto"
+        words = normalized_phrase(expand_workflow_command(objective)).split()
+        first = words[0].lstrip("/").rstrip(":") if words else ""
+        if "dag-ulw" in words or first == "dag-ulw" or words[:2] in (["dag", "ulw"], ["ulw", "dag"]):
+            strategy = "DAG-ULW"
+        elif first in ("ulw-work", "ultrawork") or "ulw" in words:
+            strategy = "ULW"
+        else:
+            strategy = "Auto"
         self._seen = []
         self._reason = ""
         self._record = {"objective": _hash(objective) if objective else "", "strategy": strategy,

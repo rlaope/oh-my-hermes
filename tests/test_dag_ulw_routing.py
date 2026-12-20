@@ -1427,7 +1427,7 @@ class RouterTests(unittest.TestCase):
                 route = route_chat_message(message, source="discord")
                 self.assertEqual((route["action"], route["selected_skill"], route["candidate_skill"]),
                                  ("clarify", "oh-my-hermes", "dag-ulw"))
-                self.assertIn("stop the dag-ulw run in progress, or start a dag-ulw run", route["clarification"])
+                self.assertIn("stop the DAG run in progress, or start a DAG run", route["clarification"])
                 payload = awareness_route_hint(message)
                 self.assertEqual([(hint["workflow"], hint["next_action"]) for hint in payload["hints"]],
                                  [("dag-ulw", "ask_one_clarification")])

@@ -363,7 +363,7 @@ How a preset fills the 19 categories:
   allowed rung below it).
 - **Fast model** (`--fast-model`, defaults to the main model) takes 5 lanes:
   `quick`, `simple-work`, `writing`, `unspecified-low` and `swarm`, at `low`
-  effort. dag-ulw fanout children and other small parallel units land here.
+  effort. DAG fanout children and other small parallel units land here.
 - **`hybrid-saver`** puts `--cloud-model` first on the 14 heavy lanes with the
   local model as fallback, and the local model first on the 5 fast lanes with
   the cloud model as fallback.

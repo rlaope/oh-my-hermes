@@ -67,14 +67,14 @@ def ulw_readme_region() -> str:
     engines = payload["canonical_engines"]
     lines = [
         ULW_README_REGION_BEGIN,
-        f"{_count_word(len(engines))} `ulw-` workflows. Say the trigger in chat — Hermes routes the",
-        "rest. Full catalog: [Workflow Reference](docs/WORKFLOWS.md).",
+        f"{_count_word(len(engines))} workflows. Ask in chat, or use an explicit command with your task.",
+        "See the [Workflow Reference](docs/WORKFLOWS.md).",
         "",
-        "| Workflow&nbsp;command | What it does |",
+        "| Workflow | What it does |",
         "| --- | --- |",
     ]
     for engine in engines:
-        lines.append(f"| ⚡ `{engine['display_name']}` | {engine['summary']} |")
+        lines.append(f"| ⚡ `{engine['public_name']}` | {engine['summary']} |")
     lines.append(ULW_README_REGION_END)
     return "\n".join(lines)
 
@@ -83,13 +83,13 @@ def ulw_site_region() -> str:
     """The site ULW section, markers included, indented for `site/index.html`."""
     payload = ulw_inventory_payload()
     engines = payload["canonical_engines"]
-    lead = f"{_count_word(len(engines))} long-horizon lanes."
+    lead = f"{_count_word(len(engines))} workflows for planning, execution and review."
     lines = [
         ULW_SITE_REGION_BEGIN,
         '<section class="section section--rail" id="workflows" aria-labelledby="ulw-title">',
         '  <div class="section__head" data-reveal>',
         '    <p class="kicker" data-i18n="ulw.kicker">Flagship workflows</p>',
-        '    <h2 id="ulw-title" data-i18n="ulw.title">The ulw-* family.</h2>',
+        '    <h2 id="ulw-title" data-i18n="ulw.title">Choose how to work.</h2>',
         f'    <p class="section__lead" data-i18n="ulw.lead">{lead}</p>',
         "  </div>",
         "",
@@ -98,12 +98,16 @@ def ulw_site_region() -> str:
     for engine in engines:
         site = engine["site"]
         stem = site["i18n_stem"]
-        cues = " ".join(f"<q>{cue}</q>" for cue in site["cues"])
+        if engine["public_name"] != engine["display_name"]:
+            example, = site["cues"]
+            cues = f'<q data-i18n="ulw.{stem}.example">{example}</q>'
+        else:
+            cues = " ".join(f"<q>{cue}</q>" for cue in site["cues"])
         lines.extend(
             [
                 '    <li class="glass-card ulw-row" data-reveal>',
                 '      <div class="ulw-row__head">',
-                f'        <code class="ulw-row__slug">{engine["display_name"]}</code>',
+                f'        <code class="ulw-row__slug">{engine["public_name"]}</code>',
                 f'        <span class="ulw-row__tag" data-i18n="ulw.{stem}.tag">{site["tag"]}</span>',
                 "      </div>",
                 '      <div class="ulw-row__body">',

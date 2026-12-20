@@ -99,6 +99,11 @@ Hermes peut utiliser d’autres modèles pour condenser le contexte ou effectuer
 
 Non. Décrivez le résultat souhaité et Hermes pourra s’appuyer sur OMH pour trouver une compétence adaptée. Une compétence regroupe des instructions pour un type de tâche précis. Si vous savez déjà laquelle utiliser, indiquez son nom dans votre demande. Découvrez comment les compétences sont sélectionnées (en anglais).
 
+<https://omher.app/fr/faq/#workflows>
+## Quand utiliser Agents, DAG ou Persistent ?
+
+Avec Agents, répartissez le travail et guidez chaque agent. Choisissez DAG (en anglais) si une étape en attend une autre, par exemple pour créer une API avant d’y relier une interface. Goal suit un objectif dans une conversation. Persistent (en anglais) le conserve même si un contrôle échoue et que le plan change. Pour poursuivre le travail après la fermeture du terminal OMH, saisissez /persistent background suivi de la tâche.
+
 <https://omher.app/fr/faq/#resume-work>
 ## Comment reprendre dans l’application une tâche commencée dans le terminal ?
 

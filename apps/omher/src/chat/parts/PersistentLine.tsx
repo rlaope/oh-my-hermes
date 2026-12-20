@@ -11,11 +11,12 @@ import "../connect/connect.css";
 type Request = OpMap["chat.persistent"]["params"];
 type View = OpMap["chat.persistent"]["result"];
 type Control = "pause" | "stop" | "resume";
+const DIRECT_CONTROL = /^\/(?:persistent|ulw-loop)(?:\s|$)/i;
 
 /** A broad prefilter only. The Python contract alone recognizes a command or grants a turn. */
 export function persistentCandidate(text: string, state?: View["state"], natural = false) {
   const raw = text.trim();
-  if (/^\/persistent(?:\s|$)/i.test(raw)) return true;
+  if (DIRECT_CONTROL.test(raw)) return true;
   if (!raw || /^[!/$]/.test(raw)) return false;
   if (state === "armed" || state === "active" || state === "waiting") return true;
   if (!natural || raw.length > 4000) return false;
@@ -67,6 +68,9 @@ export function usePersistentChat(bot: string | null, chat: Chat | undefined, as
       if (generation.current !== current) return true;
       if (!result?.handled) {
         if (id === sequence.current) engaged.current = previous;
+        if (action === "input" && DIRECT_CONTROL.test(options.text?.trim() ?? "")) {
+          throw new Error(t("cmp.updatePersistent"));
+        }
         return false;
       }
       if (action === "input" && result.state === "unavailable") throw new Error(result.line);
@@ -81,7 +85,7 @@ export function usePersistentChat(bot: string | null, chat: Chat | undefined, as
       const code = (error as { code?: string })?.code;
       if (code === "unsupported" || code === "unknown_op") {
         if (id === sequence.current) engaged.current = previous;
-        if (action === "input" && /^\/persistent(?:\s|$)/i.test(options.text?.trim() ?? "")) throw new Error(bridgeErrorText(error));
+        if (action === "input" && DIRECT_CONTROL.test(options.text?.trim() ?? "")) throw new Error(bridgeErrorText(error));
         return false;
       }
       if (action === "input") throw new Error(bridgeErrorText(error));

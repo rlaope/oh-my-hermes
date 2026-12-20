@@ -45,9 +45,9 @@ from omh.skills.catalog_types import SURFACE_LIFECYCLE_STAGES, ULW_ENGINE_SKILL_
 
 REPO_ROOT = repo_root_default()
 
-# The generated-table row shape shared by all four READMEs. A bare `ulw-`
+# The generated row accepts both public titles and the remaining skill IDs. A bare `ulw-`
 # substring count would also match prose lines, so the gate matches rows only.
-README_ROW_PATTERN = re.compile(r"^\| ⚡ `(?:ulw-|dag-ulw`)", re.MULTILINE)
+README_ROW_PATTERN = re.compile(r"^\| ⚡ `(?:ulw-[a-z-]+|Agents|DAG|Persistent)` \|", re.MULTILINE)
 
 
 RETIRED_ENGINES = ("team", "ralph", "ultragoal", "ultraprocess")
@@ -175,13 +175,13 @@ class UlwGeneratedSurfaceTests(unittest.TestCase):
         self.assertEqual(len(README_ROW_PATTERN.findall(region)), expected_rows)
         for engine in ulw_inventory_payload()["canonical_engines"]:
             with self.subTest(engine=engine["canonical"]):
-                self.assertIn(f"`{engine['display_name']}`", region)
+                self.assertIn(f"`{engine['public_name']}`", region)
 
     def test_generated_site_region_lists_every_canonical_engine_once(self) -> None:
         region = ulw_site_region()
         for engine in ulw_inventory_payload()["canonical_engines"]:
             with self.subTest(engine=engine["canonical"]):
-                slug = f'<code class="ulw-row__slug">{engine["display_name"]}</code>'
+                slug = f'<code class="ulw-row__slug">{engine["public_name"]}</code>'
                 self.assertEqual(region.count(slug), 1)
 
     def test_site_region_i18n_keys_resolve_in_all_four_locales(self) -> None:
@@ -218,11 +218,11 @@ class UlwGeneratedSurfaceTests(unittest.TestCase):
         # row and kept passing after the engine count moved).
         zh_words = "一二三四五六七八九十"
         self.assertTrue(1 <= expected <= len(zh_words), f"no zh count word for {expected}; extend zh_words")
-        zh_count = zh_words[expected - 1] + "个"
+        zh_count = zh_words[expected - 1] + "种"
         for name, numeral in (
             ("README.ko.md", f"{expected}개"),
             ("README.ja.md", f"{expected} 個"),
-            ("README.zh.md", f"{zh_count} `ulw-` workflow"),
+            ("README.zh.md", f"{zh_count}工作流"),
         ):
             with self.subTest(readme=name):
                 text = (REPO_ROOT / name).read_text(encoding="utf-8")

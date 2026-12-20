@@ -8,6 +8,15 @@ from omh.tui import slash
 
 
 class ParseSlashTests(unittest.TestCase):
+    def test_workflow_arguments_start_on_the_command_line(self) -> None:
+        self.assertEqual(slash.parse_slash("/dag\tFix the parser").workflow, "dag-ulw")
+        self.assertEqual(slash.parse_slash("/agents\tFix the tests").workflow, "ulw-work")
+        self.assertEqual(slash.parse_slash("/ulw-loop\tFix the parser").arg, "Fix the parser")
+        for name in ("dag", "agents", "ulw-loop", "persistent"):
+            invocation = slash.parse_slash(f"/{name} \nFix the tests")
+            self.assertIsNotNone(invocation.command)
+            self.assertEqual((invocation.workflow, invocation.arg), ("", ""))
+
     def test_a_known_command_resolves_through_its_alias(self) -> None:
         invocation = slash.parse_slash("/exit")
         self.assertEqual((invocation.command.name, invocation.command.route), ("quit", slash.LOCAL))
@@ -144,6 +153,17 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(names[: len(local)], local)
         self.assertIn("model", names)
         self.assertIn("moa", names)
+
+    def test_workflow_menu_lists_the_three_public_commands_once_and_keeps_installed_names(self) -> None:
+        pairs = [("/" + name, name) for name in ("dag-ulw", "agents", "ulw-work", "ulw-loop", "persistent")]
+        menu = [item.name for item in slash.completions("", pairs)]
+        for name in ("dag", "agents", "persistent"):
+            self.assertEqual(menu.count(name), 1)
+        for name in ("dag-ulw", "ulw-work", "ulw-loop"):
+            self.assertNotIn(name, menu)
+            self.assertIn(name, slash.known_names(pairs))
+        self.assertEqual(slash.completions("dag-u", pairs)[0].name, "dag-ulw")
+        self.assertEqual(slash.completions("ulw-w", pairs)[0].name, "ulw-work")
 
     def test_omh_model_is_exact_and_ranks_ahead_of_a_longer_catalog_name(self) -> None:
         # In Hermes' TUI, Enter on `/omh-model` picked the `/omh-model-optimization` completion.

@@ -99,6 +99,11 @@ Hermes kann weitere Modelle einsetzen, um den Kontext zu kürzen oder im Hinterg
 
 Nein. Beschreibe das gewünschte Ergebnis und Hermes kann mithilfe von OMH einen passenden Skill finden. Ein Skill enthält Anweisungen für eine bestimmte Art von Aufgabe. Wenn du schon weißt, welchen Skill du verwenden möchtest, nenne ihn in deiner Anfrage. So funktioniert die Auswahl von Skills (auf Englisch).
 
+<https://omher.app/de/faq/#workflows>
+## Wann verwende ich Agents, DAG oder Persistent?
+
+Mit Agents verteilst du die Arbeit und gibst jedem Agenten eigene Anweisungen. Nutze DAG (auf Englisch), wenn die Reihenfolge zählt, etwa um zuerst eine API zu erstellen und danach die Oberfläche anzubinden. Goal verfolgt ein Ziel in einem Gespräch. Persistent (auf Englisch) behält es auch dann bei, wenn eine Prüfung fehlschlägt und sich der Plan ändert. Damit die Arbeit nach dem Schließen des OMH-Terminals weiterläuft, gib /persistent background gefolgt von der Aufgabe ein.
+
 <https://omher.app/de/faq/#resume-work>
 ## Wie setze ich eine Aufgabe aus dem Terminal in der Desktop-App fort?
 

@@ -16,6 +16,8 @@ import json
 from pathlib import Path
 import re
 
+from omh.catalogs.skill_display_names import workflow_title
+
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
 PAGE = ROOT / "site" / "docs" / "skills" / "index.html"
@@ -31,7 +33,7 @@ LANES = (
 )
 LANE_FALLBACK = "Research and company ops"
 ORIGIN = "https://omher.app"
-SHARE_ALT = "Oh My Hermes: the ultrawork agent with AI coworkers wired into you."
+SHARE_ALT = "Oh My Hermes brings parallel agents and verified results to Hermes Agent."
 # One public page per lane: (url slug, page name, what the lane's skills do,
 # related focused guide (path, label) or None).
 LANE_PAGES = {
@@ -199,7 +201,7 @@ def _inline(text: str, names: set[str], href: dict[str, str] | None = None) -> s
     out: list[str] = []
     for index, piece in enumerate(re.split(r"`([^`]+)`", text)):
         if index % 2:
-            code = html.escape(piece)
+            code = html.escape(workflow_title(piece) if excluded(piece) else piece)
             if piece in names:
                 target = html.escape((href or {}).get(piece, f"#{piece}"))
                 out.append(f'<a class="skill-ref" href="{target}"><code>{code}</code></a>')
@@ -481,8 +483,8 @@ def render(recs: list[dict]) -> str:
             {total} skills, grouped by the kind of work they take on. Open a card to read what the
             skill is for, when it fits, a request that triggers it, and what has to be true before
             it calls the work done. You never run these by hand: ask Hermes in your own words, or
-            name the skill (<code>/omh-plan</code>), and Hermes loads the right one. The ULW engine
-            (<code>ulw-*</code>, <code>dag-ulw</code>) has its own section on the
+            name the skill (<code>/omh-plan</code>), and Hermes loads the right one. The main workflows,
+            including Agents, DAG and Persistent, have their own section on the
             <a href="../../#workflows">home page</a>.
             For how requests become candidates rather than execution, read the
             <a href="/docs/skill-router/">skill router guide</a>; model-chain selection is covered in

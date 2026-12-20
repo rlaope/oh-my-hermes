@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "pt-br",
-  "source_commit": "27cde66e52c16daa700d7144ef8714b6ec304f06",
+  "source_commit": "089d59ee14181274c62cee5de3d2e89fd34ef154",
   "common": {
     "home_label": "Início",
     "docs_label": "Documentação",
@@ -35,7 +35,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "483b806dc5301122cc0858a194cc80a1e899033731e8b1a8b17a67936bc989b3"
+        "site/faq/index.html": "85d742d2222db64ea091bdc1b2abdbd42d7018435028239a67f11e8973394ce6"
       },
       "metadata": {
         "title": "Perguntas frequentes sobre o Oh My Hermes e o omher",
@@ -130,6 +130,11 @@
           "id": "choose-skills",
           "question": "Preciso escolher uma habilidade para cada tarefa?",
           "answer_html": "<p>Não. Descreva o resultado que você quer e o Hermes poderá usar o OMH para encontrar uma habilidade adequada. Uma habilidade é um conjunto de instruções para um tipo de tarefa. Se já souber qual quer usar, mencione o nome no pedido. Veja <a href=\"/docs/skill-router/\">como o Hermes escolhe as habilidades</a>.</p>"
+        },
+        {
+          "id": "workflows",
+          "question": "Quando usar Agents, DAG ou Persistent?",
+          "answer_html": "<p>Use Agents para dividir o trabalho e orientar cada agente. Escolha <a href=\"/docs/dag-ulw/\">DAG</a> quando uma etapa depender de outra, como criar uma API antes de conectar a interface. Goal acompanha um objetivo em uma conversa. <a href=\"/docs/loop/\">Persistent</a> mantém o objetivo mesmo se uma verificação falhar e o plano mudar. Para o trabalho continuar depois que você fechar o terminal do OMH, digite <code>/persistent background</code> seguido da tarefa.</p>"
         },
         {
           "id": "resume-work",

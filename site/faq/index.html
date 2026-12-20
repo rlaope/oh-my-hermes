@@ -15,12 +15,12 @@
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta property="og:image:alt" content="Oh My Hermes brings parallel agents and verified results to Hermes Agent.">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Oh My Hermes FAQ">
     <meta name="twitter:description" content="Set up Oh My Hermes (OMH) for Hermes Agent, check your plugin, understand model costs, recover tasks in omher and share diagnostic details safely.">
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:image:alt" content="Oh My Hermes brings parallel agents and verified results to Hermes Agent.">
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="../favicon.ico" sizes="48x48">
@@ -197,6 +197,15 @@
             },
             {
               "@type": "Question",
+              "url": "https://omher.app/faq/#workflows",
+              "name": "When should I use Agents, DAG or Persistent?",
+              "acceptedAnswer": {
+                "@type": "Answer",
+                "text": "Use Agents to divide work and guide each agent. Choose DAG when one step depends on another, like building an API before connecting a screen. Goal follows an objective in one conversation. Persistent keeps that objective across attempts, even if a check fails and the plan changes. In the OMH terminal, choose /persistent background with your task to continue after closing the window."
+              }
+            },
+            {
+              "@type": "Question",
               "url": "https://omher.app/faq/#resume-work",
               "name": "How do I pick up terminal work on the desktop?",
               "acceptedAnswer": {
@@ -344,6 +353,7 @@
           <strong>Work and recovery</strong>
           <ul>
             <li><a href="#choose-skills">Do I have to choose a skill for every task?</a></li>
+            <li><a href="#workflows">When should I use Agents, DAG or Persistent?</a></li>
             <li><a href="#resume-work">How do I pick up terminal work on the desktop?</a></li>
             <li><a href="#check-results">How can I tell whether my task is finished?</a></li>
             <li><a href="#restart-check">Should I retry a task after the gateway restarts?</a></li>
@@ -443,6 +453,11 @@
         <section class="faq-page__item" id="choose-skills">
           <h2>Do I have to choose a skill for every task?</h2>
           <p>No. Describe the outcome you want and Hermes can use OMH to find a relevant skill. A skill is a set of instructions for a particular kind of work. If you already know which one you want, mention it in your request. Learn <a href="/docs/skill-router/">how skills are selected</a>.</p>
+        </section>
+
+        <section class="faq-page__item" id="workflows">
+          <h2>When should I use Agents, DAG or Persistent?</h2>
+          <p>Use Agents to divide work and guide each agent. Choose <a href="/docs/dag-ulw/">DAG</a> when one step depends on another, like building an API before connecting a screen. Goal follows an objective in one conversation. <a href="/docs/loop/">Persistent</a> keeps that objective across attempts, even if a check fails and the plan changes. In the OMH terminal, choose <code>/persistent background</code> with your task to continue after closing the window.</p>
         </section>
 
         <section class="faq-page__item" id="resume-work">

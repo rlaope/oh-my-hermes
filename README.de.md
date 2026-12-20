@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Das All-in-one-Paket für Hermes Agent. Einmal installieren, dann einfach `dag-ulw` eingeben.**
+**Übertrage Hermes eine Aufgabe und verfolge den Fortschritt und die Ergebnisse aller Agenten.**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
@@ -67,7 +67,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
   Lehnt ein Provider ein Modell ab, geht die Kette zum nächsten weiter, statt still herabzustufen.<br>
   `omh model` öffnet die Auswahl; [sieh nach, welches Modell jede Lane ausführt](docs/INSTALLATION.md#guided-model-setup).
 
-- **Graph-Läufe mit `/dag-ulw`.**<br>
+- **Graph-Läufe mit `/dag <Aufgabe>`.**<br>
   Dein Ziel wird zu einem Graphen kleiner Knoten, und die bereiten laufen parallel.<br>
   Jeder Knoten nutzt Modell und Aufwand seiner Kategorie; parallele Knoten teilen nie einen Schreibbereich.<br>
   Ein eigener Knoten prüft das Ziel, und fehlgeschlagene Knoten werden vor dem Bericht repariert.
@@ -83,7 +83,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 - **OMH Native.**<br>
   `omh` allein öffnet OMHs eigene TUI auf dem Gateway von Hermes; den Startlook wechselst du mit `/theme`.<br>
-  `/dag-ulw` zeigt den Box-Graphen, dann einen Live-Baum der Lanes mit Modell, Aufwand und Tokens.<br>
+  `/dag <Aufgabe>` zeigt den Box-Graphen, dann einen Live-Baum der Lanes mit Modell, Aufwand und Tokens.<br>
   Steuere oder unterbrich Agenten aus ihrer Liste, führe mit `!` Shell-Zeilen aus, spule mit Esc Esc zurück.
 
 - **Belege vor „fertig“.**<br>
@@ -95,7 +95,15 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 ## Graph Engineering
 
-**Tipp einfach `/dag-ulw`, und du bist ein Meister des Graph-Engineerings.**
+**Teile die Arbeit in Schritte auf und prüfe das Ergebnis.**
+
+```text
+/dag Erstelle die API, verbinde die Oberfläche und teste beides
+```
+
+**Agents** · `/agents <Aufgabe>`<br>
+**DAG** · `/dag <Aufgabe>`<br>
+**Persistent** · `/persistent start <Ziel>`
 
 Dein Ziel wird zu einem Graphen kleiner Knoten, die parallel laufen, jeder auf seinem eigenen Modell.<br>
 Ein eigener Knoten prüft das Ziel, bevor du den Bericht bekommst.

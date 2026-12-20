@@ -74,12 +74,12 @@ WHATS_NEW: dict[str, tuple[str, ...]] = {
         "A Hermes Desktop theme and launch look: /theme desktop",
         "/diff opens a read-only pager on the workspace's Git diff",
         "/queue shows inputs Hermes still holds after a gateway restart",
-        "Hermes Desktop: a DAG page lists the dag-ulw runs of every chat",
+        "Hermes Desktop: the DAG page lists runs across chats",
         "omher: each thread has its own model, and Diff takes comments",
     ),
     "5.0.2": (
         "Paste images and files into an omher bot's thread",
-        "Pause and resume a whole dag-ulw run from the dag tree",
+        "Pause and resume a whole DAG run from the tree",
         "/sessions lists every local Hermes profile, one block per bot",
         'A misread "be quiet" no longer silences a thread for good',
         "Slash commands typed mid-turn follow Claude Code",
@@ -122,7 +122,7 @@ WHATS_NEW: dict[str, tuple[str, ...]] = {
         "Markdown tables are drawn as columns while a reply streams",
         "Scene looks colour the whole screen, chat area and composer included",
         "Vim mode changes the cursor shape: beam in INSERT, block in NORMAL",
-        "After a plan is accepted, dag-ulw is offered and can start",
+        "After a plan is accepted, you can run it as a DAG",
     ),
     "4.0.5": (
         "One part of the screen that fails to draw no longer ends the session",

@@ -283,6 +283,9 @@ check-then-use window remains under the per-user temp root.
   [`docs/PR-DELIVERY-GRANT.md`](PR-DELIVERY-GRANT.md);
   `tests/test_pr_delivery_grant.py` holds it.
 - **Persistent Mode**. Only a direct command can hand off work.
+  Local `/ulw-loop <goal>` enters the same foreground controller and
+  never authorizes a background job. Skill selection, including the
+  legacy loop skill in a messenger, grants no automatic continuation.
   In a sender-isolated Discord or Telegram chat, `pre_gateway_dispatch`
   checks the raw input and issues a short-lived, single-use ticket.
   The authorized slash handler rechecks the source, profile, commands
@@ -301,7 +304,7 @@ check-then-use window remains under the per-user temp root.
   their nodes. A new graph by itself proves no work ran. In an interactive
   local session, the foreground controller uses the same replan and
   verification logic. Optional natural requests remain foreground-only.
-- **Desktop pane run events**: after an `omh_dag` call that wrote a dag-ulw
+- **Desktop pane run events**: after an `omh_dag` call that wrote a DAG
   run's stored record (a new define, a node handed out, a settle of any
   outcome, a woken park, a repair, an extend, the first cancel, an export),
   the tool makes one in-process call into Hermes' own plugin API,

@@ -116,7 +116,7 @@ SPAWN_PLAN_THRESHOLD = 4  # `fanout_contracts.FANOUT_SPAWN_PLAN_THRESHOLD`, held
 SPAWN_PLAN_FIELDS = ("why_parallel", "why_not_single_unit", "independence", "expected_evidence_shape")
 # A call that names no run, before this conversation has one: the next call to make, never only a refusal.
 NO_RUN_YET_SAY = (
-    "No dag run in this conversation yet. A dag-ulw request starts with omh_dag action=define; the calls it "
+    "No DAG run in this conversation yet. A DAG request starts with omh_dag action=define; the calls it "
     "returns carry the node markers the run view draws. Do not dispatch delegate_task for it before define."
 )
 # Hermes terminal backends where a child's files land out of this host's sight: a container, or another machine.
@@ -173,11 +173,11 @@ TERMINAL_INTERRUPTED = ("No node was handed out: reading where the children writ
 # one shared tree, so with it on a verify node could pass a tree without the work: `define` is refused and `ready`
 # hands out nothing. OMH never writes the setting.
 WORKTREE_ISOLATION_WHY = (
-    "dag-ulw needs its delegated nodes to share one worktree, and this profile turns on Hermes' "
+    "DAG needs its delegated nodes to share one worktree, and this profile turns on Hermes' "
     "delegation.worktree_isolation: each node would start from the last commit without the earlier nodes' edits, so "
     "the verify node could pass a tree without the work. Ask the person to turn it off for this profile with "
     "`hermes config set delegation.worktree_isolation false` (or in the profile's config.yaml); OMH never changes it.")
-WORKTREE_ISOLATION_REFUSED = WORKTREE_ISOLATION_WHY + " Then define the run again, or do the work without dag-ulw."
+WORKTREE_ISOLATION_REFUSED = WORKTREE_ISOLATION_WHY + " Then define the run again, or do the work without DAG."
 WORKTREE_ISOLATION_HELD = "No node was handed out: " + WORKTREE_ISOLATION_WHY + " Then call omh_dag action=ready."
 # The same hold in a wave where a fast run's parent check did go out: only the children wait.
 WORKTREE_ISOLATION_CHILDREN_HELD = ("No delegate_task call was handed out: " + WORKTREE_ISOLATION_WHY
@@ -2422,7 +2422,7 @@ def export_units(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, A
 def export_goal(record: Mapping[str, Any], units: list[dict[str, Any]], *, omh_home: Path | None = None) -> str:
     """The goal text frozen into the contract: the run's goal, then each unit's own instructions under its id."""
     nodes = {str(node["id"]): node for node in record["nodes"]}
-    lines = [f"dag-ulw run {record['name']}: {record.get('goal') or record['name']}",
+    lines = [f"DAG run {record['name']}: {record.get('goal') or record['name']}",
              "Each unit's instructions follow under its unit id; do only your own unit's."]
     criteria = dag_run.run_criteria(record)
     if criteria:
@@ -2458,7 +2458,7 @@ def _export(args: Mapping[str, object], record: dict[str, Any], path: Path,
         raise dag_run.DagRefusal(
             "owner_not_chosen",
             "The request that defined this run did not name this coding owner, so its nodes run on delegate_task. "
-            "A choice counts only for the request it was made in: the person names the owner in a new dag-ulw "
+            "A choice counts only for the request it was made in: the person names the owner in a new DAG "
             "request.",
         )
     units = export_units(record, derived, str(owner), default_owner="")

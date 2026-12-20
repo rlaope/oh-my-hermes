@@ -1,5 +1,6 @@
 """The aura a `dag-ulw` in the composer draws (owner request 2026-10-23, after Claude Code's `ultrathink`).
 
+A task starting with `/dag` or `DAG:` lights up its opening marker the same way.
 While the draft holds `dag-ulw`, `dag ulw` or `/dag-ulw` (any case, a whole
 token, though a Korean particle may follow it: `dag-ulwx`, `undag ulw` and
 a path's `src/dag-ulw/` are none), the
@@ -29,6 +30,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 import re
 
+from ..plugin_bundle.omh.workflow_commands import expand_workflow_command
 from .style import Line, Span, Style
 
 AURA_RULE = "━"  # the composer's rules while the aura is on: heavy, the cells of `frame.RULE`
@@ -42,8 +44,14 @@ _KEYWORD = re.compile(r"(?<![\w./-])/?dag[- ]ulw(?![A-Za-z0-9_/-])", re.IGNORECA
 
 
 def aura_ranges(text: str) -> list[tuple[int, int]]:
-    """(start, end) str indexes of each `dag-ulw` token in `text`."""
-    return [(found.start(), found.end()) for found in _KEYWORD.finditer(text)]
+    """Paint the command marker, never a bare graph viewer, status request or ordinary mention."""
+    ranges = [match.span() for match in _KEYWORD.finditer(text)]
+    draft = text.lstrip(" \t")
+    if draft[:4].lower() in ("/dag", "dag:"):
+        start = len(text) - len(draft)
+        if (not ranges or ranges[0][0] != start) and expand_workflow_command(text) != text:
+            ranges.insert(0, (start, start + 4))
+    return ranges
 
 
 def _step(at: int, span: int, steps: int) -> int:

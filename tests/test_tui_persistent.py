@@ -110,6 +110,29 @@ class PersistentTerminalTests(unittest.TestCase):
         self.assertEqual(self.app.persistent.state, "active")
         self.assertIn("User objective:", sent(self.client)[2])
 
+    def test_legacy_loop_is_the_same_foreground_objective_and_never_submits_a_card(self):
+        send(self.app, "/ulw-loop background Verify the build")
+        send(self.app, "/ulw-loop What is a loop?")
+        self.assertFalse(self.client.calls)
+        self.assertIsNone(self.app.persistent_background)
+        send(self.app, "/ulw-loop Verify the build")
+        self.assertIn("Verify the build", sent(self.client)[0])
+        self.begin()
+        send(self.app, "/persistent status")
+        self.assertEqual(self.app.persistent.state, "active")
+        send(self.app, "/ulw-loop pause")
+        self.assertEqual(self.app.persistent.state, "paused")
+        self.assertFalse(self.client.named("slash.exec"))
+
+    def test_legacy_loop_requires_direct_input_in_the_main_composer(self):
+        proposal = "/ulw-loop Verify the build"
+        self.app.suggested_input = proposal
+        self.app._submit(proposal)
+        self.app._submit(proposal, "/ulw-loop [Pasted text]", (("[Pasted text]", "Verify the build"),))
+        self.app._submit(proposal, direct=False)
+        self.assertIsNone(self.app.persistent)
+        self.assertFalse(self.client.calls)
+
     def test_ordinary_text_does_not_read_the_profile(self):
         with patch("omh.tui.persistent_mode.persistent_input.policy") as read:
             send(self.app, "Explain this stack trace")
@@ -119,7 +142,8 @@ class PersistentTerminalTests(unittest.TestCase):
     def test_disabled_profile_blocks_every_start_and_admits_stop(self):
         send(self.app, "/persistent start")
         _write_settings(self.home, persistent_mode="off")
-        for command in ("/persistent start test", "/persistent background test", "/persistent resume"):
+        for command in ("/persistent start test", "/persistent background test", "/persistent resume",
+                        "/ulw-loop Fix the tests", "/ulw-loop resume"):
             send(self.app, command)
             self.assertIn("disabled", notices(self.app)[-1])
         self.assertEqual(self.app.persistent.state, "paused")

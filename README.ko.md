@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Hermes Agent를 위한 올인원 패키지. 한 번 설치하고 `dag-ulw`만 입력하세요.**
+**Hermes에게 일을 맡기고, 각 에이전트의 진행 상황과 검증 결과를 한눈에 확인하세요.**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
@@ -50,7 +50,7 @@ omh setup
   provider가 모델을 거부하면 조용히 다운그레이드하지 않고 chain의 다음 모델로 넘어갑니다.<br>
   `omh model`이 피커를 엽니다. [lane별 모델 보기](docs/INSTALLATION.md#guided-model-setup)
 
-- **`/dag-ulw` 그래프 실행.**<br>
+- **`/dag <작업>` 그래프 실행.**<br>
   목표가 작은 노드의 그래프가 되고, 준비된 노드부터 병렬로 실행됩니다.<br>
   노드마다 카테고리의 모델·effort로 돌고, 동시에 도는 노드끼리 쓰기 범위를 공유하지 않습니다.<br>
   별도 노드가 목표를 확인하고, 실패한 노드는 보고 전에 복구됩니다.
@@ -66,7 +66,7 @@ omh setup
 
 - **OMH Native.**<br>
   `omh`는 Hermes gateway 위에서 OMH 자체 TUI를 열고, 실행 화면 스타일은 `/theme`으로 바꿉니다.<br>
-  `/dag-ulw`는 박스 그래프를 출력한 뒤, lane마다 모델·effort·토큰이 보이는 실시간 트리를 띄웁니다.<br>
+  `/dag <작업>`을 입력하면 작업 순서가 그래프로 표시되고, 각 작업의 모델과 추론 강도, 토큰 사용량을 실시간으로 볼 수 있습니다.<br>
   에이전트 목록에서 steer와 중단을 하고, `!` 셸 명령을 실행하고, Esc Esc로 되감습니다.
 
 - **"완료" 전에 증거.**<br>
@@ -92,7 +92,11 @@ Hermes 봇과 코딩 에이전트를 한 창에서 — 봇별 스레드 모드 O
 
 ## Graph Engineering
 
-**`/dag-ulw`만 입력하세요. 그래프 엔지니어링 마스터가 됩니다.**
+**작업을 나누고, 순서에 맞게 실행하고, 결과를 검증합니다.**
+
+```text
+/dag 로그인 API를 만들고 화면에 연결한 뒤 둘 다 테스트해 주세요
+```
 
 목표가 작은 노드의 그래프가 되고, 노드마다 자기 모델로 병렬 실행됩니다.<br>
 별도 노드가 목표를 검증한 뒤에 보고가 옵니다.
@@ -248,10 +252,9 @@ hermes skills install rlaope/oh-my-hermes/skills/omh-routing --yes
 <details>
 <summary><b>레퍼런스</b></summary>
 
-### 울트라 스킬
+### 워크플로
 
-10개의 `ulw-` workflow. 대화에서 트리거만 말하면 Hermes가 라우팅합니다 —
-전체 카탈로그는 [Workflow Reference](docs/WORKFLOWS.md).
+10개의 워크플로. [전체 목록](docs/WORKFLOWS.md)에서 원하는 방식을 찾아보세요.
 
 | Skill | 무엇을 하나 |
 | --- | --- |
@@ -259,19 +262,18 @@ hermes skills install rlaope/oh-my-hermes/skills/omh-routing --yes
 | ⚡ `ulw-interview` | 원하는 게 정확히 뭔지 알 때까지 한 번에 하나씩 묻습니다. |
 | ⚡ `ulw-research` | 실제 코드와 웹을 뒤져 조사하고, 출처를 남기고, 의심스러우면 검증합니다. |
 | ⚡ `ulw-plan` | 선택지 비교, 리스크, 완료 기준까지 합의된 검토 계획을 만듭니다. |
-| ⚡ `ulw-work` | 승인된 계획을 같은 파일을 건드리지 않는 병렬 레인으로 실행합니다. |
-| ⚡ `dag-ulw` | 큰 작업을 작은 병렬 노드의 그래프로 실행하고, 별도 노드로 목표를 검증한 뒤 실패한 부분을 복구합니다. |
+| ⚡ `Agents` | 여러 에이전트에 일을 나눠 맡기고 각자에게 추가 지시를 보낼 수 있습니다. |
+| ⚡ `DAG` | 먼저 끝나야 하는 작업이 있으면 순서에 맞춰 실행하고 결과를 검증합니다. |
 | ⚡ `ulw-maestro` | Claude Code 또는 Codex에 위임한 작업을 실행 — 해당 CLI에 설치된 스킬로 구성한 프롬프트로 실시간 구동되며, 대시보드 행과 조종 가능한 세션을 제공합니다. |
-| ⚡ `ulw-loop` | 계획 → 구현 → 리뷰를 목표가 진짜 통과할 때까지 돌립니다. |
+| ⚡ `Persistent` | 한 번에 끝나지 않은 목표를 정해 둔 시간과 횟수 안에서 이어갑니다. |
 | ⚡ `ulw-qa` | 일부러 험한 시나리오로 공격해 보고, 깨지는 곳을 고칩니다. |
 | ⚡ `ulw-perf` | 어디가 진짜 느리고 비싼지 측정한 뒤, 핫패스를 하나씩 고칩니다. |
 
 #### 추천 조합
 
-Hermes 프롬프트에 이렇게 입력합니다. `ulw-` 접두어가 workflow를 고르고,
-나머지는 평범한 말로 쓴 요청입니다.
+OMH 터미널이나 로컬 OMHER에서 명령 뒤에 작업을 적으세요. 터미널에서 `/agents`만 입력하면 Hermes의 에이전트 목록을 여는 방법을 안내하고, `/dag`만 입력하면 그래프가 열립니다.
 
-**1. 모양 잡기.** 아이디어가 아직 흐릿하면 `ulw-interview`, 바꿀 내용은
+**모양 잡기.** 아이디어가 아직 흐릿하면 `ulw-interview`, 바꿀 내용은
 정해졌지만 위험하면 `ulw-plan`.
 
 ```text
@@ -279,18 +281,25 @@ Hermes 프롬프트에 이렇게 입력합니다. `ulw-` 접두어가 workflow�
 ❯ ulw-plan: analyze this project's circular dependencies and plan the refactor
 ```
 
-**2. 만들기.** `ulw-work`가 승인된 계획을 같은 파일을 건드리지 않는 병렬
-레인으로 실행합니다.
+**Agents** · 여러 에이전트에 일을 나눠 맡기고 각자에게 추가 지시를 보낼 수 있습니다.
 
 ```text
-❯ ulw-work: run the accepted plan
+❯ /agents API와 테스트를 나눠서 검토해 주세요
 ```
 
-**3. 끝내기.** `ulw-loop`는 지정한 게이트가 통과할 때까지 계속 돕니다.
+**DAG** · 먼저 끝나야 하는 작업이 있으면 순서에 맞춰 실행하고 결과를 검증합니다.
 
 ```text
-❯ ulw-loop: keep going until npm test passes
+❯ /dag 로그인 API를 만들고 화면에 연결한 뒤 둘 다 테스트해 주세요
 ```
+
+**Persistent** · 한 번에 끝나지 않은 목표를 정해 둔 시간과 횟수 안에서 이어갑니다.
+
+```text
+❯ /persistent start 실패한 테스트를 고치고 빌드까지 확인해 주세요
+```
+
+기존 `/ulw-work`, `/dag-ulw`, `/ulw-loop`도 계속 쓸 수 있습니다. 창을 닫은 뒤에도 작업을 이어가려면 `/persistent background <목표>`를 입력하고 작업 ID가 나올 때까지 기다리세요. Hermes 게이트웨이는 켜 두어야 합니다.
 
 
 ### Hermes와 함께 동작하는 방식
@@ -330,7 +339,7 @@ Hermes Agent는 이미 루프를 돌립니다. OMH는 그 루프에 무엇을 �
 | ◫ **장기 프로젝트 메모리** | 정규 JSON 저장소에 증분 SQLite FTS5/하이브리드 사이드카, 온디맨드 원문 drawer(`wing`/`room` 계층 및 Obsidian 위키 내보내기), 이시점(bitemporal) 엔티티 그래프, 리뷰어 승인 기반 admission·retention 정책, 그리고 Cursor·Claude Code·Codex·Hermes 간 MCP 공유 메모리를 제공합니다. Hermes 자체 메모리는 건드리지 않습니다([프로젝트 메모리](docs/MEMORY.md)). |
 | 🔎 **구조적 코드 검색** | 측정 기반 `ast-grep` 플레이북(28개 언어, grep 폴백)과 저장소 전체 아키텍처 그림을 그리는 `omh codegraph uml`을 executor가 코드를 읽는 지점에 주입합니다. `omh codegraph tests --changed`는 변경이 닿는 테스트를 알려줍니다([codegraph 명령](docs/CODEGRAPH.md)). |
 | 🛡️ **직접 쓰는 가드레일** | 규칙을 어긴 tool call을 사용자의 규칙 텍스트로 차단하는 toolcall rules, stub과 skip된 테스트를 증거로 인정하지 않는 completion-integrity gate, 위험한 작업을 위한 approval tier를 제공합니다. |
-| ♾️ **울트라 워크플로 엔진** | 병렬 전달 lane, ledger와 실제 완료 gate로 도는 측정 루프, 엔진 실행 전의 decision-frontier 인터뷰를 제공합니다. 목록은 위 울트라 스킬 섹션에 있습니다. |
+| ♾️ **작업 방식** | 여러 에이전트에게 일을 나누고, 작업 순서를 정하고, 검증을 거쳐 같은 목표를 이어갈 수 있습니다. |
 | 📦 **결정적 카탈로그** | 하나의 소스에서 생성되는 100개 이상의 설치형 스킬, 부정 케이스를 포함한 routing precision 코퍼스, 한 바이트만 어긋나도 CI가 실패하는 drift gate를 제공합니다. |
 
 ### 주장보다 증거

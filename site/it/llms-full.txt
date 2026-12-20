@@ -99,6 +99,11 @@ Hermes può usare altri modelli per comprimere il contesto o eseguire verifiche 
 
 No. Descrivi il risultato che vuoi ottenere e Hermes potrà usare OMH per trovare una competenza adatta. Una competenza è un insieme di istruzioni per un certo tipo di lavoro. Se sai già quale usare, indicala nella richiesta. Scopri come vengono scelte le competenze (in inglese).
 
+<https://omher.app/it/faq/#workflows>
+## Quando conviene usare Agents, DAG o Persistent?
+
+Usa Agents per distribuire il lavoro e dare istruzioni a ogni agente. Scegli DAG (in inglese) se una fase dipende da un’altra, per esempio per creare un’API prima di collegare l’interfaccia. Goal segue un obiettivo in una conversazione. Persistent (in inglese) lo mantiene anche se una verifica fallisce e il piano cambia. Per continuare dopo aver chiuso il terminale di OMH, digita /persistent background seguito dal compito.
+
 <https://omher.app/it/faq/#resume-work>
 ## Come riprendo nell’app desktop il lavoro iniziato nel terminale?
 

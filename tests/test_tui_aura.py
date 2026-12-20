@@ -71,6 +71,14 @@ class KeywordTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(aura_ranges(text), [])
 
+    def test_only_a_task_marker_in_the_opening_position_joins_the_legacy_forms(self) -> None:
+        for text, expected in (("/dag Fix the tests", [(0, 4)]), ("  DAG: Build the API", [(2, 6)]),
+                               ("/DAG ulw Fix the tests", [(0, 8)]), ("dag ulw Fix the tests", [(0, 7)])):
+            self.assertEqual(aura_ranges(text), expected, text)
+        for text in ("/dag", "/dag status", "/dag help", "/dag pause", "DAG: What is a DAG?",
+                     "Show a DAG: example", "docs/dag", "/agents Fix the parser", "/dag do not run"):
+            self.assertEqual(aura_ranges(text), [], text)
+
     def test_a_korean_particle_after_it_keeps_it_whole_as_the_router_reads_it(self) -> None:
         # The review of 254c15335: `\w` counts Hangul, so `dag-ulw로` turned the aura off while the router dispatched.
         from omh.routing.chat import route_chat_message
@@ -88,6 +96,16 @@ class KeywordTests(unittest.TestCase):
 
 
 class DrawTests(unittest.TestCase):
+    def test_the_new_command_uses_the_same_violet_rules_and_sweeping_band(self) -> None:
+        for marker in ("/dag", "DAG:"):
+            for phase in (0, 3, 5):
+                top, row, bottom = rows_of(frame_for(marker + " Fix the parser", aura=phase))
+                old_top, _, old_bottom = rows_of(frame_for("dag ulw Fix the parser", aura=phase))
+                self.assertEqual((top, bottom), (old_top, old_bottom))
+                lit = styles_over(row, text_of(row), marker)
+                self.assertEqual(len(lit), len(marker))
+                self.assertTrue(all(style in DEFAULT_THEME.aura + DEFAULT_THEME.aura_glint for style in lit))
+
     def test_the_token_runs_through_the_hues_in_every_frame_over_its_slash_colour(self) -> None:
         theme = DEFAULT_THEME
         for phase in range(12):

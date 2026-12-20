@@ -590,7 +590,7 @@ test("5. Plans without omh: the plain empty state says what adds plans, no error
   const empty = page.getByTestId("plans-empty");
   await expect(empty).toContainText("No plans yet.");
   await expect(page.getByTestId("plans-none-how")).toHaveText(/oh-my-hermes, which isn't on this computer/);
-  await expect(page.getByTestId("plans-none-how")).not.toContainText("dag ulw");
+  await expect(page.getByTestId("plans-none-how")).not.toContainText("/dag");
   await expect(page.getByTestId("panel-runs").locator(".pn-empty.bad, .ui-spin")).toHaveCount(0);
 });
 

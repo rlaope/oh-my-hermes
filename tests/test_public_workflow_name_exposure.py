@@ -136,8 +136,35 @@ class ExposureTests(unittest.TestCase):
                 payload = build_chat_interaction_payload(spelling, source="slack")
                 self.assertEqual(payload["route"]["selected_skill"], "ultrawork")
                 trace = payload["chat_response"]["usage_trace"]
-                self.assertEqual(trace["visible_prefix"], "[omh] ulw-work")
-                self.assertEqual(trace["label"], "ulw-work")
+                self.assertEqual(trace["visible_prefix"], "[omh] Agents")
+                self.assertEqual(trace["label"], "Agents")
+
+    def test_commands_and_installed_aliases_have_the_same_visible_title_and_stable_id(self) -> None:
+        for label, key, invocations in (
+            ("Agents", "ulw-work", ("/agents", "Agents:", "/ulw-work")),
+            ("DAG", "dag-ulw", ("/dag", "DAG:", "/dag-ulw", "dag ulw")),
+            ("Persistent", "ulw-loop", ("/persistent start", "/ulw-loop")),
+        ):
+            for marker in invocations:
+                with self.subTest(marker=marker):
+                    payload = build_chat_interaction_payload(f"{marker} Fix the build and run tests", source="slack")
+                    trace = payload["chat_response"]["usage_trace"]
+                    self.assertEqual(trace["visible_prefix"], "[omh] " + label)
+                    self.assertEqual(trace["selected_workflow"], key)
+
+    def test_picker_points_at_the_public_syntax_but_callbacks_keep_the_original_keys(self) -> None:
+        payload = build_chat_interaction_payload("what can OMH do?", source="discord")
+        options = payload["chat_response"]["state"]["skill_picker"]["options"]
+        for name, label, syntax in (
+            ("ultrawork", "Agents", "/agents <task>"),
+            ("dag-ulw", "DAG", "/dag <task>"),
+            ("loop", "Persistent", "/persistent start <goal>"),
+        ):
+            with self.subTest(name=name):
+                option, = [o for o in options if o["id"] == name]
+                self.assertEqual(option["label"], label)
+                self.assertEqual(option["direct_invocation"], syntax)
+                self.assertEqual(option["payload"]["skill"], name)
 
     def test_the_response_state_still_reports_what_it_rendered(self) -> None:
         """The prefix names the route; `state` names the card that was built.

@@ -99,11 +99,11 @@ from ..plugin_bundle.omh.hermes_session_commands import handed_on_text, host_com
 from ..plugin_bundle.omh.memory_dreaming import read_latest_consolidation
 from ..probe import probe_capabilities
 from ..quickstart import build_quickstart_card
+from ..catalogs.skill_display_names import WORKFLOW_TITLES, public_skill_name, workflow_title
 from ..skills.catalog import (
     DEEP_INTERVIEW_MAX_ROUNDS,
     decision_frontier_policy,
     installable_skill_definitions,
-    omh_skill_display_name,
     omh_skill_install_path,
     primary_harness_for_skill,
     retained_delegation_skill_names,
@@ -648,8 +648,9 @@ _SKILL_PICKER_ENTRIES = (
     ("oh-my-hermes", "Route for me", "Let Hermes choose the safest workflow.", "./omh <request>"),
     ("deep-interview", "Deep Interview", "Clarify fuzzy goals before planning.", "./deep-interview <request>"),
     ("ralplan", "Ralplan", "Research and plan before execution.", "./ralplan <request>"),
-    ("loop", "Loop", "Iterate on a loopable long-horizon goal.", "./loop <goal>"),
-    ("ultrawork", "Ultra Work", "Run an accepted plan or one bounded delivery cycle in explicit lanes.", "./ultrawork <request>"),
+    ("ultrawork", WORKFLOW_TITLES["ultrawork"], "Coordinate independent workers.", "/agents <task>"),
+    ("dag-ulw", WORKFLOW_TITLES["dag-ulw"], "Order steps and verify results.", "/dag <task>"),
+    ("loop", WORKFLOW_TITLES["loop"], "Carry one goal across attempts.", "/persistent start <goal>"),
     ("feedback-triage", "Feedback Triage", "Turn customer or product signals into investigation.", "./feedback-triage <signal>"),
     ("research", "Research", "Gather source-backed evidence, from live citations to studied reference implementations.", "./research <question>"),
     ("source-finder", "Source Finder", "Prepare typed source candidates before downstream work.", "./source-finder <target>"),
@@ -9844,12 +9845,13 @@ def _usage_trace_naming_the_routed_workflow(
     if not routed or str(route_explanation.get("action") or "") != "dispatch":
         return response
     trace = response.get("usage_trace")
-    if not isinstance(trace, dict) or str(trace.get("label") or "") == routed:
+    title = workflow_title(routed)
+    if not isinstance(trace, dict) or (trace.get("label") == title and trace.get("selected_workflow") == routed):
         return response
     updated = dict(response)
     updated_trace = dict(trace)
-    updated_trace["label"] = routed
-    updated_trace["visible_prefix"] = f"[omh] {routed}"
+    updated_trace["label"] = title
+    updated_trace["visible_prefix"] = f"[omh] {title}"
     updated_trace["selected_workflow"] = routed
     updated["usage_trace"] = updated_trace
     return updated
@@ -10384,18 +10386,11 @@ def _skill_picker_response(decision: dict[str, object], *, thread_key: str = "",
 
 
 def display_workflow_name(name: str) -> str:
-    """Return the `omh-` display label a chat body should show for a workflow.
-
-    The single canonical/display rule still lives in `omh_skill_display_name()`;
-    this only restricts it to real catalog names. Wrapper copy also carries
-    capability phrases that are not installable skills -- `capability_family_cards()`
-    lists "executor selection" and "coding runtime handoff" beside real workflows --
-    and those must stay unprefixed.
-    """
+    """Show public workflow titles while retaining catalog keys in action payloads."""
     canonical = name.strip()
     if canonical not in _installable_skill_names():
-        return canonical
-    return omh_skill_display_name(canonical)
+        return workflow_title(canonical)
+    return public_skill_name(canonical)
 
 
 @lru_cache(maxsize=1)
@@ -10847,7 +10842,7 @@ def workflow_explanation_payload(
     # below used to reach around. `primary_harness_for_skill` still takes the
     # catalog key, because that lookup is keyed on it.
     public_workflow = public_workflow_identifier(workflow) if workflow else ""
-    label = public_workflow or _usage_label(state, kind=kind, phase=phase, next_action=next_action)
+    label = workflow_title(public_workflow) or _usage_label(state, kind=kind, phase=phase, next_action=next_action)
     harness = primary_harness_for_skill(workflow) if workflow else ""
     # Some action tokens embed the skill they belong to
     # (`prepare_ultraperf_loop`), so spelling one out puts the catalog key back
@@ -10956,7 +10951,7 @@ def usage_trace_payload(*, kind: str, phase: str, next_action: str, state: dict[
     harness = primary_harness_for_skill(workflow) if workflow else ""
     # `visible_prefix` is the most-read string OMH emits -- it leads every chat
     # reply -- so it carries the invocable name, not the catalog key.
-    label = public_workflow_identifier(workflow) if workflow else _usage_label(
+    label = workflow_title(public_workflow_identifier(workflow)) if workflow else _usage_label(
         state, kind=kind, phase=phase, next_action=next_action
     )
     trace: dict[str, object] = {

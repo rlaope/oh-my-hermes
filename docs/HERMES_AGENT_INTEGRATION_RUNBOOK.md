@@ -132,6 +132,13 @@ accept `--expected-revision`; no executor process is stopped or started by OMH.
 
 ### Persistent Mode in external Hermes clients
 
+The former `ulw-loop` skill supplies the planning and review procedure
+inside Persistent. Selecting a skill does not enroll a chat in
+background execution. The `/ulw-loop <goal>` foreground shortcut belongs
+to the OMH terminal and local OMHER. Hermes keeps its native `/loop`
+timer. For the worker in Discord or Telegram use the explicit command
+below.
+
 Load the current OMH plugin both in the gateway and in the assigned
 worker profile. Enable Hermes Kanban dispatch. Send the bot a direct
 message such as `/persistent start Check the overnight build and report

@@ -13,9 +13,9 @@ metadata:
     related_skills: [ulw-work, ulw-plan]
 ---
 
-# Dag Ulw
+# DAG
 
-This is a Hermes-native `dag-ulw` workflow skill.
+Use `/dag <task>` in OMH to start a graph. `/dag` alone opens the graph. The installed skill is `dag-ulw`.
 
 ## Why This Exists
 

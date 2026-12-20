@@ -6,7 +6,7 @@ GROUPS = (
     ("what-is-omh", "everyday-use", "official", "what-is-omher", "other-projects", "no-code", "first-task"),
     ("install", "existing-hermes", "platforms", "setup-check", "update-stale"),
     ("models", "local-models", "license", "model-usage"),
-    ("choose-skills", "resume-work", "check-results", "restart-check"),
+    ("choose-skills", "workflows", "resume-work", "check-results", "restart-check"),
     ("omher-privacy", "diagnostics", "safe-report", "help"),
 )
 SHORTCUTS = ("setup-check", "update-stale", "resume-work", "help")

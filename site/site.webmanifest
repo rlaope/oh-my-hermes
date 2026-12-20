@@ -1,7 +1,7 @@
 {
   "name": "Oh My Hermes",
   "short_name": "OMH",
-  "description": "The ultrawork agent with AI coworkers wired into you.",
+  "description": "Oh My Hermes brings parallel agents and verified results to Hermes Agent.",
   "start_url": "/",
   "scope": "/",
   "display": "browser",

@@ -143,25 +143,25 @@ class ReadmeHighlightsTests(unittest.TestCase):
 
     def test_the_workflow_engines_are_advertised_with_their_ulw_label(self) -> None:
         # The ulw engines moved out of the Highlights table into a dedicated
-        # Ultra-Skills section (one per README language). Every engine must be
-        # advertised there by its exact installable name; the Highlights table
+        # Workflows section (one per README language). Every engine must be
+        # advertised there by its public title; the Highlights table
         # stays omh-only so the two surfaces do not repeat each other.
         section_heads = {
-            "README.md": "## Ultra-Skills",
-            "README.ko.md": "## 울트라 스킬",
-            "README.ja.md": "## ウルトラスキル",
-            "README.zh.md": "## Ultra 技能",
+            "README.md": "## Workflows",
+            "README.ko.md": "## 워크플로",
+            "README.ja.md": "## ワークフロー",
+            "README.zh.md": "## 工作流",
         }
         # The canonical engines only: the four retired engines (#954 stage 5)
         # left every advertised surface and their intents run as `ulw-work`
         # capabilities.
         engines = (
-            "ulw-work", "ulw-plan", "ulw-interview", "ulw-loop",
+            "Agents", "DAG", "ulw-plan", "ulw-interview", "Persistent",
             "ulw-qa", "ulw-research", "ulw-perf",
         )
         for rel, head in section_heads.items():
             text = Path(rel).read_text(encoding="utf-8")
-            self.assertIn(head, text, f"{rel}: Ultra-Skills section missing")
+            self.assertIn(head, text, f"{rel}: Workflows section missing")
             section = text.split(head, 1)[1].split("\n## ", 1)[0]
             for engine in engines:
                 with self.subTest(readme=rel, engine=engine):

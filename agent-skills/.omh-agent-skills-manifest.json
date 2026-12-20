@@ -1,5 +1,5 @@
 {
-  "catalog_revision": "6332110b6bdcb26876410be74046f9e0fc80b30345860c51ec322ecc966d9d7d",
+  "catalog_revision": "4bce00fe942e2b6c624c1510fc34cea97f4ce34264da7c2ae99411b0922ae906",
   "files": {
     "omh-accessibility-audit/SKILL.md": "c79ce3a72582d0595af1f97e3d720255b4b1f186f5a1c9cc939009bba88cb80c",
     "omh-accessibility-audit/references/a11y-rules.md": "615cc9eaa24ee36089d395b215cc25b2d9b0d2549f228a5f81df0553f45d2f75",
@@ -389,7 +389,7 @@
     "ulw-context/references/project-terms.md": "779d2f621cce9631d8974c8371e7a47ed34010628abd60339232a96cd51a1103",
     "ulw-interview/SKILL.md": "d3229d5c530ab099e3e0f2994390b72499525a5a406b5f8154cb478f903e00a9",
     "ulw-interview/references/ambiguity-taxonomy.md": "d144585524d28f5a84bd686905bedba70c32d3fea1bb920e1c0700f323131c60",
-    "ulw-loop/SKILL.md": "9c1314db3f795384e0ddb5604f4a71135a1c27aefbf6081fccc3c87e97944b07",
+    "ulw-loop/SKILL.md": "a40464d6349b23baa4b07a1e1b8810f179d71d195b9bb3daf7cbc3560209676d",
     "ulw-loop/references/design-study.md": "68361da7181eeaf78efa0a2a777c14db2286dad287d64a8dfec1db4b1d6a08da",
     "ulw-loop/references/details.md": "5c66f53b08ea3cce80bb16f250ba161f8a1580ffbe663a43ccc0d129c3623b7d",
     "ulw-loop/references/experiment-tree.md": "0b94d75ccf5763ac5ca68993c9f8770e6c90dfec5e70a376036bf5ad00716235",
@@ -409,7 +409,7 @@
     "ulw-research/references/search-examples.md": "2dd2c4cb91f0388a3fcf5ba6fb13094bbc6234edab6dce28ac036334d3718821",
     "ulw-research/references/search-fields.md": "a237da3fc2ab1db91f86056bd53e95e860e130255d4461888607d7f4295e526f",
     "ulw-research/references/search-method.md": "c6a6b01d1b6d607359755c870f31b3a725a804f802c6a4d7fe2ffcd64425f873",
-    "ulw-work/SKILL.md": "678d63f9049091c8d5b636601636f8060d5722f60d79ea6303bb3e9cce10f978",
+    "ulw-work/SKILL.md": "190ac6714881701c172e126d847b5d6695528b433a766eaf9dae9cfa5ec849a0",
     "ulw-work/references/dependency-topology.md": "e841b92c0027f28bf5dd141c25a9d2a4ffdfb977aa165b4684287695320fda48",
     "ulw-work/references/details.md": "f91e1f8b5d8caa4ea3bbc31929e0862d75b23f1f604754fb5af44e200b9e369f"
   },

@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Le pack tout-en-un pour Hermes Agent. Installez-le une fois, puis tapez simplement `dag-ulw`.**
+**Confiez une tâche à Hermes et suivez les progrès et les résultats de chaque agent.**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
@@ -67,7 +67,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
   Si un provider refuse un modèle, la chaîne passe au suivant au lieu de rétrograder en silence.<br>
   `omh model` ouvre le sélecteur ; [voir quel modèle exécute chaque lane](docs/INSTALLATION.md#guided-model-setup).
 
-- **Des exécutions en graphe avec `/dag-ulw`.**<br>
+- **Des exécutions en graphe avec `/dag <tâche>`.**<br>
   Votre objectif devient un graphe de petits nœuds, et ceux qui sont prêts tournent en parallèle.<br>
   Un nœud suit le modèle et l'effort de sa catégorie ; deux nœuds parallèles n'écrivent jamais au même endroit.<br>
   Un nœud distinct vérifie l'objectif, et les nœuds en échec sont réparés avant le rapport.
@@ -83,7 +83,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 - **OMH Native.**<br>
   `omh` seul ouvre la TUI d'OMH sur la gateway d'Hermes ; changez son style de lancement avec `/theme`.<br>
-  `/dag-ulw` affiche le graphe en boîtes, puis un arbre de lanes en direct avec modèle, effort et tokens.<br>
+  `/dag <tâche>` affiche le graphe en boîtes, puis un arbre de lanes en direct avec modèle, effort et tokens.<br>
   Pilotez ou interrompez un agent depuis la liste, lancez une ligne shell avec `!`, revenez en arrière avec Esc Esc.
 
 - **Des preuves avant « terminé ».**<br>
@@ -95,7 +95,15 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 ## Graph Engineering
 
-**Tapez simplement `/dag-ulw`, et vous voilà maître de l'ingénierie de graphes.**
+**Décomposez le travail en étapes et vérifiez le résultat.**
+
+```text
+/dag crée l’API, connecte l’interface et teste les deux
+```
+
+**Agents** · `/agents <tâche>`<br>
+**DAG** · `/dag <tâche>`<br>
+**Persistent** · `/persistent start <objectif>`
 
 Votre objectif devient un graphe de petits nœuds qui tournent en parallèle, chacun sur son modèle.<br>
 Un nœud distinct vérifie l'objectif avant que vous receviez le rapport.

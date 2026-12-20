@@ -23,6 +23,7 @@ from copy import copy
 from functools import lru_cache
 from typing import TypedDict
 
+from ..catalogs.skill_display_names import public_skill_name
 from ..routing.trigger_language_packs import (
     is_latin_script,
     merged_trigger_phrases,
@@ -890,6 +891,7 @@ class UlwEngineSite(TypedDict):
 class UlwEnginePayload(TypedDict):
     canonical: str
     display_name: str
+    public_name: str
     historical_display_names: list[str]
     lifecycle_stage: str
     target_home: str | None
@@ -946,21 +948,24 @@ _ULW_ENGINE_PRESENTATIONS: dict[str, UlwEnginePresentation] = {
         "site_cues": ("ralplan", "consensus plan"),
     },
     "ultrawork": {
-        "summary": "Runs an accepted plan in parallel lanes that never touch the same file.",
-        "site_tag": "Parallel delivery",
-        "site_title": "Ultrawork",
-        "site_body": "Splits an accepted plan into disjoint lanes.",
-        "site_cues": ("ultrawork", "parallel work"),
+        "summary": "Use `/agents` with a task to split an agreed plan among workers you can follow and steer.",
+        "site_tag": "Parallel work",
+        "site_title": "Work with several agents",
+        "site_body": (
+            "Give each agent a part of the plan. Follow their progress and steer individual agents as "
+            "they work."
+        ),
+        "site_cues": ("/agents Review the API and tests in parallel",),
     },
     "dag-ulw": {
-        "summary": (
-            "Runs a big job as a graph of small parallel nodes, verifies the goal with a separate node, and "
-            "repairs what failed."
+        "summary": "Use `/dag` with a task to run steps in dependency order, check the result and repair failures.",
+        "site_tag": "Task graph",
+        "site_title": "Run a multi-step plan",
+        "site_body": (
+            "Independent steps run together. Each dependent step waits for its inputs, then the result is "
+            "verified."
         ),
-        "site_tag": "Graph run",
-        "site_title": "DAG ULW",
-        "site_body": "Plans a graph of small nodes, runs them in parallel, verifies and repairs.",
-        "site_cues": ("dag ulw", "/dag-ulw"),
+        "site_cues": ("/dag Build the API, connect the UI and test both",),
     },
     "maestro": {
         "summary": (
@@ -987,11 +992,17 @@ _ULW_ENGINE_PRESENTATIONS: dict[str, UlwEnginePresentation] = {
         "site_cues": ("team", "parallel agents"),
     },
     "loop": {
-        "summary": "Cycles plan → build → review until the goal actually passes.",
-        "site_tag": "Goal loop",
-        "site_title": "Loop",
-        "site_body": "Interview → plan → research → build → review.",
-        "site_cues": ("loop", "long horizon goal"),
+        "summary": (
+            "Use `/persistent start` with a goal to keep planning, building and checking it within one "
+            "budget."
+        ),
+        "site_tag": "Long-running goals",
+        "site_title": "Keep the same goal across attempts",
+        "site_body": (
+            "Keep completed work, change strategy when checks fail and review the result. Choose "
+            "background work explicitly to continue after closing the window."
+        ),
+        "site_cues": ("/persistent start Fix the failing tests and verify the build",),
     },
     "ultragoal": {
         "summary": "Long-running goals with checkpoints — survives lost context, resumes where it stopped.",
@@ -1051,6 +1062,7 @@ def ulw_inventory_payload() -> UlwInventoryPayload:
             {
                 "canonical": name,
                 "display_name": display_name,
+                "public_name": public_skill_name(name),
                 "historical_display_names": list(historical_skill_display_names(name)),
                 "lifecycle_stage": exposure.lifecycle_stage,
                 "target_home": exposure.target_home,

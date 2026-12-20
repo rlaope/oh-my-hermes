@@ -4545,7 +4545,7 @@ class RouterContentTests(unittest.TestCase):
         # section, which pins them below.
         self.assertIn('src="assets/oh-my-hermes-wordmark.png" alt="Oh My Hermes"', hero)
         self.assertIn('src="assets/omh-logo-pinklight.png"', hero)
-        self.assertIn("The ultrawork agent with", hero)
+        self.assertIn('One goal. <span class="spec">A team of agents</span> working together.', hero)
         self.assertIn(
             "curl -fsSL https://omher.app/install | sh",
             hero,
@@ -4610,14 +4610,13 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn('src="app.js"', site)
         self.assertIn("omh update", site)
         self.assertIn("omh doctor", site)
-        # Every canonical flagship workflow is named by exact skill name; the
-        # four retired engines left the site at #954 stage 5.
+        # Workflow cards use the visible names. Old command IDs remain valid inputs.
         for slug in (
-            "ulw-work", "ulw-plan", "ulw-interview", "ulw-loop",
+            "Agents", "DAG", "ulw-plan", "ulw-interview", "Persistent",
             "ulw-qa", "ulw-research", "ulw-perf",
         ):
             self.assertIn(f'ulw-row__slug">{slug}</code>', site)
-        for slug in ("ulw-goal", "ulw-ralph", "ulw-team", "ulw-process"):
+        for slug in ("ulw-work", "dag-ulw", "ulw-loop", "ulw-goal", "ulw-ralph", "ulw-team", "ulw-process"):
             self.assertNotIn(f'ulw-row__slug">{slug}</code>', site)
         # Evidence vocabulary matches the 1.0.5 README stage badges.
         self.assertIn("Plan · not run", site)
@@ -4649,7 +4648,11 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn('href="/docs/product-ops/"', site_docs)
         self.assertIn('href="/docs/executor-handoff/"', site_docs)
         self.assertIn("Loop Engineering", site_loop)
-        self.assertIn("In OMH, Loop Engineering is the operating surface", site_loop)
+        self.assertIn("<h1>Persistent</h1>", site_loop)
+        self.assertIn("/persistent start", site_loop)
+        self.assertIn("/persistent background", site_loop)
+        self.assertIn("/persistent status", site_loop)
+        self.assertIn("Operator reference for existing loop records", site_loop)
         self.assertNotIn("하네스 엔지니어링", site_loop)
         self.assertIn("../../assets/omh-loop-engineering.png", site_loop)
         self.assertIn("loop_runtime/v1", site_loop)

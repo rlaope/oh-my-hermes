@@ -1039,10 +1039,11 @@ CHROME = {
     'Installation guide': ('설치 가이드', 'インストールガイド', '安装指南'),
     'Workflow reference': ('워크플로 참조', 'ワークフロー参照', '工作流参考'),
     'Model routing': ('모델 라우팅', 'モデルルーティング', '模型路由'),
-    'Maintained from the dag-ulw skill and linked implementation contracts. Graph records are not execution evidence.': ('dag-ulw 스킬과 연결된 구현 계약을 바탕으로 유지합니다. 그래프 기록은 실행 증거가 아닙니다.', 'dag-ulw スキルとリンク先の実装契約に基づき保守しています。グラフ記録は実行の証拠ではありません。', '依据 dag-ulw 技能与链接的实现契约维护。图记录不是执行证据。'),
+    'Maintained from the DAG skill and linked implementation contracts. Graph records are not execution evidence.': ('DAG 스킬과 연결된 구현 계약을 바탕으로 유지합니다. 그래프 기록은 실행 증거가 아닙니다.', 'DAG スキルとリンク先の実装契約に基づき保守しています。グラフ記録は実行の証拠ではありません。', '依据 DAG 技能与链接的实现契约维护。图记录不是执行证据。'),
     'Home': ('홈', 'ホーム', '首页'), 'Docs': ('문서', 'ドキュメント', '文档'),
     'Documentation': ('문서', 'ドキュメント', '文档'), 'Features': ('기능', '機能', '功能'),
     'Start guide': ('시작 가이드', 'スタートガイド', '入门指南'), 'Start Guide': ('시작 가이드', 'スタートガイド', '入门指南'),
+    'Workflows': ('워크플로', 'ワークフロー', '工作流'),
     'Skills': ('스킬', 'スキル', '技能'), 'FAQ': ('자주 묻는 질문', 'よくある質問', '常见问题'),
     'Compare features': ('기능 비교', '機能を比較', '功能对比'),
     'omher desktop app': ('omher 데스크톱 앱', 'omher デスクトップアプリ', 'omher 桌面应用'),
@@ -1084,7 +1085,7 @@ def translate_chrome(source, locale, common, dictionary, chrome=None):
         if any('data-locale-fixed' in a.attrs or any(k.startswith('data-i18n') for k in a.attrs) or 'data-lang-switch' in a.attrs for a in [node, *ancestors(node)]):
             continue
         text = doc.text(node)
-        if node.tag == 'code' or text in {'OMH', 'Kami', '/dag-ulw', 'ulw-*'}:
+        if node.tag == 'code' or text in {'OMH', 'Kami', 'DAG', 'Agents', 'Persistent', '/dag', '/dag-ulw', 'ulw-*'}:
             continue
         if text in mapping:
             changes.append((node.inner, node.end_inner, escape(mapping[text])))

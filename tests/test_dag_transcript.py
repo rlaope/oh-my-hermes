@@ -129,7 +129,7 @@ class BlockTests(unittest.TestCase):
         plan, _repaired = self._graphs()
         wide = self._text(dag_block.DagBlock("plan", plan), 140)
         narrow = self._text(dag_block.DagBlock("plan", plan), 24)  # under one box's width
-        self.assertEqual(wide[0].strip(), "dag-ulw plan")
+        self.assertEqual(wide[0].strip(), "DAG plan")
         self.assertTrue(any("┌" in line for line in wide), wide)
         self.assertFalse(any("┌" in line for line in narrow), narrow)
         self.assertTrue(any("├─" in line or "└─" in line for line in narrow), narrow)
@@ -139,7 +139,7 @@ class BlockTests(unittest.TestCase):
         _plan, repaired = self._graphs()
         block = dag_block.DagBlock("repair · +1 node", repaired)
         boxes, tree = self._text(block, 140), self._text(block, 24)
-        self.assertEqual(boxes[0].strip(), "dag-ulw repair · +1 node")
+        self.assertEqual(boxes[0].strip(), "DAG repair · +1 node")
         # As boxes: the drawing's own repair mark, a parents line naming the node it repairs and the connector into
         # its box; the block adds no mark of its own, so none is doubled. No Dependencies list. The gap into the repair
         # is crossed by Verify export's edges, which skip it (Verify sits below the repair that runs first), so it is
@@ -243,7 +243,7 @@ class CondensedTests(unittest.TestCase):
             self.assertNotIn(gone, text)
         big = self._text(dag_block.DagBlock("plan", big_run((4, 8, 1))))
         self.assertEqual([line.strip() for line in big[:5]], [
-            "dag-ulw plan", "DAG · service migration · 13 nodes · 9 edges · 13 waiting",
+            "DAG plan", "DAG · service migration · 13 nodes · 9 edges · 13 waiting",
             "layer 1 · 4 nodes · 4 waiting", "layer 2 · 8 nodes · 8 waiting", "layer 3 · 1 node · 1 waiting"])
         self.assertEqual(big[-1].strip(), "… 9 more nodes · /dag shows the whole graph")
         # Lanes the graph reader left out count: 12 drawn and 1 hidden is a run of 13.
@@ -255,7 +255,7 @@ class CondensedTests(unittest.TestCase):
         condensed = self._text(dag_block.DagBlock("plan", big))
         self.assertLessEqual(len(condensed), 20)
         self.assertEqual([line.strip() for line in condensed[:5]], [
-            "dag-ulw plan", "DAG · service migration · 45 nodes · 41 edges · 45 waiting",
+            "DAG plan", "DAG · service migration · 45 nodes · 41 edges · 45 waiting",
             "layer 1 · 4 nodes · 4 waiting", "layer 2 · 40 nodes · 40 waiting", "layer 3 · 1 node · 1 waiting"])
         text = "\n".join(condensed)
         for gone in ("Dependencies", "Node details"):
@@ -297,12 +297,12 @@ class CondensedTests(unittest.TestCase):
         states.update(n2="failed", n9="stuck")
         condensed = self._text(dag_block.DagBlock("end · failed", big_run((4, 40, 1), states)))
         self.assertEqual([line.strip() for line in condensed], [
-            "dag-ulw end · failed", "DAG · service migration · 45 nodes · 1 stuck · 1 failed · 43 done",
+            "DAG end · failed", "DAG · service migration · 45 nodes · 1 stuck · 1 failed · 43 done",
             "✗ Migrate service 2 config · failed", "! Migrate service 9 config · stuck"])
         # The tally is the whole run's: lanes the graph reader's cap left out count, by the state they ended in.
         capped = {**big_run((4, 40, 1), states), "hidden_nodes": 965, "hidden_by_state": {"done": 963, "failed": 2}}
         self.assertEqual([line.strip() for line in self._text(dag_block.DagBlock("end · failed", capped))], [
-            "dag-ulw end · failed", "DAG · service migration · 1,010 nodes · 1 stuck · 3 failed · 1,006 done",
+            "DAG end · failed", "DAG · service migration · 1,010 nodes · 1 stuck · 3 failed · 1,006 done",
             "✗ Migrate service 2 config · failed", "! Migrate service 9 config · stuck", "… 2 more"])
         # A small run's end is its boxes in their final states: they are the tally.
         small = self._text(dag_block.DagBlock("end · failed", big_run((2, 1), {"n1": "done", "n2": "failed",

@@ -7,6 +7,7 @@ from functools import lru_cache
 import json
 import re
 
+from ..catalogs.skill_display_names import WORKFLOW_TITLES
 from .catalog import (
     DEEP_INTERVIEW_MAX_ROUNDS,
     DEEP_INTERVIEW_SOFT_CHECK_ROUND,
@@ -3260,7 +3261,7 @@ def _workflow_full_body(
 ) -> str:
     """Render the complete catalog contract for ordinary workflow bodies."""
     definition = _target_definition(definition, target)
-    title = name.replace("-", " ").title()
+    title = WORKFLOW_TITLES.get(name, name.replace("-", " ").title())
     triggers = _shipped_triggers(definition)
     primary_harness = declared_primary_harness(name)
     framing = (
@@ -3269,6 +3270,16 @@ def _workflow_full_body(
         f"This is an OMH `{name}` workflow skill, projected for Agent Skills hosts "
         "(Claude Code, Codex, Cursor, opencode, OpenClaw, pi)."
     )
+    if target == "hermes" and name in WORKFLOW_TITLES:
+        framing = {
+            "ultrawork": "Use `/agents <task>` in OMH to coordinate workers. The installed skill is `ulw-work`.",
+            "dag-ulw": "Use `/dag <task>` in OMH to start a graph. `/dag` alone opens the graph. "
+                       "The installed skill is `dag-ulw`.",
+            "loop": "In the OMH terminal or local OMHER, `/persistent start <goal>` and the legacy "
+                    "`/ulw-loop <goal>` share one foreground controller. Plan, act and review within its limits. "
+                    "On Discord or Telegram only an explicit Persistent command can request background work. "
+                    "Loading this skill never grants continuation or starts another controller.",
+        }[name]
     awareness = awareness_workflow_context_markdown(name) if target == "hermes" else ""
     return f"""# {title}
 
@@ -9206,6 +9217,8 @@ def workflow_reference_skill_lines(definition: SkillDefinition) -> list[str]:
         [
             f"### {definition.name}",
             "",
+            *([f"**{WORKFLOW_TITLES[definition.name]}** · Installed skill `{omh_skill_display_name(definition.name)}`", ""]
+              if definition.name in WORKFLOW_TITLES else []),
             definition.description,
             "",
             f"- Category: `{definition.category}`",
@@ -9305,6 +9318,13 @@ def _workflow_reference_markdown_cached() -> str:
         GOAL_STATUS_REFERENCE_CONTEXT,
         "",
         *_cli_reference_surfaces_markdown().splitlines(),
+        "",
+        "## Choosing an execution workflow",
+        "",
+        "In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordinate workers, "
+        "**DAG** (`/dag <task>`) for steps with dependencies or **Persistent** (`/persistent start <goal>`) "
+        "to carry one objective across attempts. The legacy skill IDs below keep existing installations, "
+        "automation and links working. See [controls and background execution](CODING-OBSERVABILITY.md#persistent-mode-for-a-long-task).",
         "",
         "## Skills",
         "",
