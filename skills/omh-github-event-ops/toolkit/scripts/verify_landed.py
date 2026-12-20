@@ -41,7 +41,7 @@ def _run(repo: Path, argv: list[str]) -> subprocess.CompletedProcess:
 # Every git argv is a literal with its subcommand spelled out, repository-configured
 # fsmonitor hooks disabled, and no remote named: local and read-only.
 def git_status(repo: Path) -> subprocess.CompletedProcess:
-    return _run(repo, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain"])
+    return _run(repo, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"])
 
 
 def git_head(repo: Path) -> subprocess.CompletedProcess:
