@@ -180,7 +180,7 @@ class KanbanView:
         self.tenant_filter = ""
         self.filter_index = 0
         self.page_size = max(10, page_size)
-        self.next_cursor: tuple[int, int, int, str] | None = None
+        self.next_cursor: tuple[int, int | float, int | float, str] | None = None
         self.has_more = False
         self.total_matching = len(self.tickets)
         self.board_total = len(self.tickets)
@@ -325,7 +325,7 @@ class KanbanView:
 
         Thread(target=run, name="omh-kanban", daemon=True).start()
 
-    def _current_query(self, *, cursor: tuple[int, int, int, str] | None = None) -> BoardQuery:
+    def _current_query(self, *, cursor: tuple[int, int | float, int | float, str] | None = None) -> BoardQuery:
         return BoardQuery(
             board=self.board,
             lens=self.lens,
