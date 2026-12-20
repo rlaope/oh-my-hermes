@@ -690,7 +690,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # (2026-12-19, 3996255e...9819 -> 888b9c1a...11ea); repeated bytes fall from 89388 to 88737.
         # Public titles and invocation guidance change only ultrawork, dag-ulw and loop.
         # Swapping those three bodies back restores the previous digest (888b9c1a...11ea).
-        self.assertEqual(_digest(legacy_hashes), '0686bdcb4267b20aad09f75e95f30242871f4d65d218679bae3b290795fe17b0')
+        # Messenger reporting changes the same three skills. Restoring them reproduces 0686bdcb...17b0.
+        self.assertEqual(_digest(legacy_hashes), '3db7b4d070961f141fb92898e5d4c05dd0e4914a14040bbee0237c8a7fa2b00e')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.
