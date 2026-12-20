@@ -150,6 +150,15 @@ class Unavailable(unittest.TestCase):
         self.assertTrue(self.probe(truncate=48)["passed"])
         self.assertEqual(self.accept()["verdict"], "verified")
 
+    def test_unittest_logging_pytest_summary_keeps_observed_pass(self):
+        self.fixture.write_text(PASS + "print('1 skipped in 0.02s')\n", encoding="utf-8")
+        self.open_check()
+        result = self.probe()
+        self.assertIn("1 skipped", result["output_tail"])
+        self.assertTrue(result["passed"], result)
+        settled = self.accept()
+        self.assertEqual(settled.get("verdict"), "verified", settled)
+
     def test_pytest_receipt_uses_full_output_before_truncation(self):
         with patch.object(evidence_tool, "_allowlist", return_value=("pytest",)):
             self.open_check(check="pytest")
@@ -164,7 +173,7 @@ class Unavailable(unittest.TestCase):
                 self.assertEqual(result["output_tail"], "s")
                 self.refused("skipped")
                 self.assertFalse(result["passed"])
-                run["output"] = "1 passed, 1 skipped in 0.02s"
+                run["output"] = "Ran 0 tests in 0.001s\n\nOK\n1 passed, 1 skipped in 0.02s"
                 self.assertTrue(self.probe(command="pytest", truncate=18)["passed"])
                 self.assertEqual(self.accept()["verdict"], "verified")
 
