@@ -4947,6 +4947,9 @@ class RouterContentTests(unittest.TestCase):
         agents = Path("AGENTS.md").read_text(encoding="utf-8")
 
         self.assertIn("OMH is a Hermes-native wrapper orchestration layer.", direction)
+        self.assertIn("OMH Native TUI", direction)
+        self.assertIn("Never frame `omher`'s embedded `TERMINALS` sidebar", direction)
+        self.assertIn("site/app-preview/", direction)
         self.assertIn("Raise the product's capability level by strengthening contracts", direction)
         self.assertIn("Hermes owns:", direction)
         self.assertIn("OMH owns:", direction)

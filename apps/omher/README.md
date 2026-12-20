@@ -5,10 +5,10 @@ chat, and the app shows what that bot is doing in its other sessions (Slack, Dis
 read-only. Work happens in threads under a bot: right-click a bot for "New thread · <bot>", or let the bot open
 threads itself when a request splits into separate tasks. Each thread row shows its live state (running, needs you,
 done, failed) and the marks of whoever works in it (Hermes, or a harness it handed work to such as Claude Code or
-Codex); its x archives the thread in Hermes, never deletes it. Under the bots, **Rooms** hosts Multi-Bot Rooms directly in the sidebar, and **TERMINALS** lists the terminal sessions
-you start yourself (a plain Terminal running your shell, or a coding CLI such as Claude Code or Codex) in a 3-tier
+Codex); its x archives the thread in Hermes, never deletes it. Under the bots, **Rooms** hosts Multi-Bot Rooms directly in the sidebar, and **TERMINALS** is an optional terminal pane listing the shell sessions
+you start yourself (a plain Terminal running your login shell, or any CLI you choose such as Claude Code or Codex) in a 3-tier
 **Device → Folder → Session** tree (This Mac, connected SSH remotes, and `~/.ssh/config` hosts); each row carries the
-bare official mark of the CLI running in it. Switch sidebar focus between `All`, `Spaces`, and `Agents`, pin the 36px
+bare official mark of the CLI running in it. `TERMINALS` is a terminal convenience alongside your Hermes bots — omher's core value is managing your Hermes bots, work threads, Multi-Bot Rooms, and live `/dag-ulw` plans. Switch sidebar focus between `All`, `Spaces`, and `Agents`, pin the 36px
 Space Rail, or press `⌘P` (`Ctrl+Shift+P` off macOS) for the Goto quick switcher. Above the bots, Tasks lists open
 issues and pull or merge requests read-only through your own `gh` or `glab`, and starts a thread from one; Linear shows
 a connect screen. Ctrl+` opens a bottom terminal panel running your own login shell in the open thread's folder. It is
