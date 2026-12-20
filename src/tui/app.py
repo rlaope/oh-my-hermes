@@ -10479,7 +10479,20 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if not any(pending.command is block for pending in self.pending.values()):
             transcript.close_command(block)
 
+    def _workflow_conflict(self, invocation: SlashInvocation) -> bool:
+        """A user or plugin command at the skill's name would run first. Never select it by shortcut."""
+        target = invocation.workflow
+        if not target or not any(name.lstrip("/").lower() == target for _, names in self.catalog_categories
+                                 for name in names):
+            return False
+        self.transcript.add_notice(
+            f"/{invocation.name} cannot start this workflow. Another Hermes command uses /{target}.", NOTICE_WARN)
+        self._keep_images(invocation.images, f"/{invocation.name}")
+        return True
+
     def _route_slash(self, invocation: SlashInvocation, depth: int) -> None:
+        if self._workflow_conflict(invocation):
+            return
         command = invocation.command
         if command is not None and command.route == RENAMED:
             self._route_slash(SlashInvocation(command.target, invocation.arg, None, rewind=invocation.rewind,
@@ -10629,6 +10642,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return False
         if self._slash_left(invocation, sid, session_gen=session_gen):
             self._keep_images(invocation.images, f"/{invocation.name}")
+            return True
+        if self._workflow_conflict(invocation):  # a catalog refresh may have arrived since slash.exec
             return True
         self._request(
             "command.dispatch",

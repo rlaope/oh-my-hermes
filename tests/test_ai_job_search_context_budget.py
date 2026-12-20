@@ -688,7 +688,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Only dag-ulw changed for same-turn continuation and the profile repair cap (#3783, #3793).
         # Re-derived for dynamic reply-language guidance across skill tails and show-reel
         # (2026-12-19, 3996255e...9819 -> 888b9c1a...11ea); repeated bytes fall from 89388 to 88737.
-        self.assertEqual(_digest(legacy_hashes), '888b9c1a7bdec6ba71a0b3b21855f22fe37a5d352c1f679b807569285ac511ea')
+        # Public titles and invocation guidance change only ultrawork, dag-ulw and loop.
+        # Swapping those three bodies back restores the previous digest (888b9c1a...11ea).
+        self.assertEqual(_digest(legacy_hashes), '0686bdcb4267b20aad09f75e95f30242871f4d65d218679bae3b290795fe17b0')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

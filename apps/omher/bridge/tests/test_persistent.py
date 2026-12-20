@@ -494,16 +494,28 @@ class PersistentMode(BridgeCase):
         self.assertEqual((await self.request("status"))["state"], "stopped")
 
     async def test_stop_while_submit_in_flight_can_match_the_late_receipt(self):
-        self.gateway.slow = {"prompt.submit"}
-        start = asyncio.create_task(self.request(text="/persistent start Verify the build"))
-        for _ in range(50):
-            if self.gateway.find("prompt.submit"):
-                break
-            await asyncio.sleep(0.005)
-        self.assertTrue(self.gateway.find("prompt.submit"))
-        await self.request("stop")
-        self.gateway.push("message.start", admission_id="adm1", execution_generation=7)
-        self.assertEqual((await start)["state"], "stopped")
+        # Hold the actual reply until the stop and matching start have both arrived.
+        # A fixed delay can expire before the stop even reaches a busy test runner.
+        submitted, release = asyncio.Event(), asyncio.Event()
+        rpc = self.gateway.rpc
+
+        async def hold_receipt(method, **params):
+            reply = await rpc(method, **params)
+            if method == "prompt.submit":
+                submitted.set()
+                await release.wait()
+            return reply
+
+        with mock.patch.object(self.gateway, "rpc", hold_receipt):
+            start = asyncio.create_task(self.request(text="/persistent start Verify the build"))
+            try:
+                await asyncio.wait_for(submitted.wait(), 5)
+                self.assertEqual((await self.request("stop"))["state"], "stopped")
+                self.gateway.push("message.start", admission_id="adm1", execution_generation=7)
+                await self.page.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+            finally:
+                release.set()
+            self.assertEqual((await start)["state"], "stopped")
         self.assertEqual(self.gateway.find("session.interrupt"), [{"session_id": MAIN_RUNTIME, "execution_generation": 7}])
 
     async def test_stop_interrupts_only_the_observed_admission(self):

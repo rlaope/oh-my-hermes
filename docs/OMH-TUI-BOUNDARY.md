@@ -529,8 +529,9 @@ is back, and the pager shows a kitty preview as its caption only.
 ## Agent views
 
 In the composer, `/agents <task>` or `Agents: <task>` selects Agents.
-`/dag <task>` or `DAG: <task>` selects DAG. Only the opening marker
-changes before submission. The installed commands `/ulw-work` and
+`/dag <task>` or `DAG: <task>` selects DAG. Only the slash command's opening marker
+changes before submission. The colon forms travel as ordinary chat
+and the router recognizes them at the start of the request. The installed commands `/ulw-work` and
 `/dag-ulw` continue to work. The bare commands keep their earlier
 behavior. `/agents` points to the Hermes dashboard and `/dag` opens the
 graph. A task-bearing DAG marker uses the same violet gradient as

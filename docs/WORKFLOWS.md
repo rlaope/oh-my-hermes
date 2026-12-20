@@ -306,9 +306,9 @@ In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordin
   - loop_phase_transition/v1 stored only when evidence advances an observed phase
 - Safety rules:
   - Do not treat loop persistence as permission to bypass the selected permission profile.
-  - Inside Persistent, work on the next unmet criterion under the existing checkpoint and budget. Never start a second loop, schedule a separate job or promote a foreground task to background. Outside an admitted run, loading this skill supplies guidance only.
   - Do not treat a runtime tick as worktree creation, subagent dispatch, connector I/O, implementation, review, CI, merge, publication, or completion evidence.
   - Do not claim goal completion from loop state; require linked goal_ledger/v1 completion evidence.
+  - Inside Persistent, work on the next unmet criterion under the existing checkpoint and budget. Never start a second loop, schedule a separate job or promote a foreground task to background. Outside an admitted run, loading this skill supplies guidance only.
   - When context or token budget runs out, checkpoint or rely on resumable state instead of pretending the loop is complete.
   - External results such as market response, stars, or adoption are waiting states unless observed evidence is supplied.
   - Do not let unattended loop progress bypass verification; missing or failed verification returns to plan/research or waits for evidence.

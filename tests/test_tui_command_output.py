@@ -284,6 +284,31 @@ class CommandCaseTests(unittest.TestCase):
                 self.assertEqual(prompt_rows(app), [f"┃ ❯ {line}"])
                 self.assertEqual(client.named("prompt.submit")[0]["text"], "Hermes skill with task")
 
+    def test_shortcuts_never_run_a_different_command_registered_at_the_skill_name(self) -> None:
+        for name, skill in (("dag", "dag-ulw"), ("agents", "ulw-work")):
+            for category in ("User commands", "Plugin commands"):
+                with self.subTest(name=name, category=category):
+                    app, client = make_app()
+                    custom = ["/" + skill.upper(), "Custom"]
+                    catalog = {"pairs": [custom], "categories": [{"name": category, "pairs": [custom]}]}
+                    app._take_catalog(catalog)
+                    send(app, f"/{name} Fix the parser")
+                    self.assertEqual(client.calls, [])
+                    self.assertIn(f"Another Hermes command uses /{skill}", notices(app, NOTICE_WARN)[-1])
+                    send(app, f"/{skill} Fix the parser")
+                    self.assertEqual(client.calls[-1][1]["command"], f"{skill} Fix the parser")
+
+    def test_catalog_refresh_blocks_a_conflicting_fallback_after_slash_exec(self) -> None:
+        app, client = make_app()
+        skill = ["/dag-ulw", "DAG"]
+        app._take_catalog({"pairs": [skill], "categories": []})
+        send(app, "/dag Fix the parser")
+        self.assertEqual(len(client.named("slash.exec")), 1)
+        app._take_catalog({"pairs": [skill], "categories": [{"name": "User commands", "pairs": [skill]}]})
+        answer(app, client, error=SKILL_REFUSAL)
+        self.assertFalse(client.named("command.dispatch"))
+        self.assertIn("Another Hermes command uses /dag-ulw", notices(app, NOTICE_WARN)[-1])
+
     def test_graph_queries_and_hermes_dashboard_do_not_start_skills(self) -> None:
         for line in ("/dag", "/dag status", "/dag history", "/dag what is a DAG?", "/agents", "/agents list", "/tasks"):
             with self.subTest(line=line):
