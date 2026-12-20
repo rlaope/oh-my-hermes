@@ -737,7 +737,21 @@ def unittest_none_executed(output: str) -> bool:
 
 def pytest_none_executed(output: str) -> bool:
     """Use the last pytest result line so earlier logged counts cannot mask a skip."""
-    for line in reversed(output.splitlines()):
+    lines = reversed(output.splitlines())
+    for line in lines:
+        # pytest -qq omits the counts. A pass can be on an earlier wrapped
+        # row, but a previous completed run cannot supply one.
+        final = re.fullmatch(r"([.sx]+)\s+\[100%\]", line.strip())
+        if final:
+            if "." in final[1]:
+                return False
+            for earlier in lines:
+                row = re.fullmatch(r"([.sx]+)\s+\[ *[0-9]{1,2}%\]", earlier.strip())
+                if not row:
+                    break
+                if "." in row[1]:
+                    return False
+            return True
         if re.search(r"\b[1-9]\d*\s+passed\b", line, re.IGNORECASE):
             return False
         if re.search(r"\b(?:no tests ran|0 passed|collected 0 items|\d+\s+(?:skipped|deselected|xfailed))\b",
