@@ -22,6 +22,13 @@ class OmherMediaTuiTests(unittest.TestCase):
         self.assertFalse(supports_omher_media({"TERM_PROGRAM": "omher", "TERM_PROGRAM_VERSION": "1.2.5", "SSH_CONNECTION": "1.2.3.4 1 2 22"}))
         self.assertFalse(supports_omher_media({"TERM_PROGRAM": "ghostty", "TERM_PROGRAM_VERSION": "1.2.5"}))
 
+    def test_media_examples_require_a_matching_fence_closer(self) -> None:
+        for wrong in ("~~~", "```", "````python"):
+            example = f"````text\n{wrong}\nMEDIA: example.png\n````"
+            cleaned, paths = split_media_lines(example + "\nMEDIA: real.png")
+            self.assertEqual(cleaned, example)
+            self.assertEqual(paths, ("real.png",))
+
     def test_split_media_lines_extracts_local_media_only_and_keeps_overflow(self) -> None:
         reply = (
             "Here are the outputs:\n"

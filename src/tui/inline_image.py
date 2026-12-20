@@ -193,7 +193,7 @@ OMHER_MEDIA_MAX_PER_REPLY = 6
 OMHER_MEDIA_COLS = 52
 OMHER_MEDIA_ROWS = 14
 _MEDIA_LINE = re.compile(r"^\s*MEDIA:\s*(.+?)\s*$")
-_FENCE_LINE = re.compile(r"^\s*(?:```|~~~)")
+_FENCE_LINE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
 
 def is_omher_media_path(path: str) -> bool:
@@ -214,13 +214,18 @@ def split_media_lines(text: str, limit: int | None = None) -> tuple[str, tuple[s
     When `limit` is set, media lines past `limit` stay in `cleaned_text` instead of being dropped."""
     kept: list[str] = []
     paths: list[str] = []
-    in_fence = False
+    fence = ""
     for raw in text.splitlines():
-        if _FENCE_LINE.match(raw):
-            in_fence = not in_fence
+        marker = _FENCE_LINE.match(raw)
+        if marker:
+            run, suffix = marker.groups()
+            if not fence:
+                fence = run
+            elif run.startswith(fence) and not suffix.strip():
+                fence = ""
             kept.append(raw)
             continue
-        if not in_fence and (limit is None or len(paths) < limit):
+        if not fence and (limit is None or len(paths) < limit):
             match = _MEDIA_LINE.match(raw)
             if match:
                 candidate = match.group(1).strip().strip("`\"'")
