@@ -461,8 +461,14 @@ def _matching_lifecycle_receipt(
     if str(receipt.get("overall_status") or "") != "verified":
         return None
     wanted = normalize_check_id(check)
-    for entry in receipt.get("checks") or []:
+    checks = receipt.get("checks")
+    if not isinstance(checks, list):
+        return None
+    for entry in checks:
         if not isinstance(entry, Mapping):
+            continue
+        exit_code = entry.get("exit_code", 0)
+        if type(exit_code) is not int or exit_code != 0:
             continue
         if normalize_check_id(entry.get("command")) == wanted and entry.get("status") == "passed":
             return receipt
