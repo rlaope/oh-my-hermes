@@ -139,6 +139,9 @@ export interface Step {
 }
 
 export interface Turn {
+  /** Opaque send receipt when Hermes identifies this turn. A goal notice is not its work. */
+  admissionKey?: string;
+  goalPending?: boolean;
   id: string;
   startedAt: number; // ms
   endedAt?: number; // ms
@@ -256,6 +259,8 @@ export type MessageItem = {
   steerLeftover?: boolean;
   /** user rows only: the input id `chat.send` answered for it (a split task card names its message by this id). */
   inputId?: string;
+  /** A slash.exec notice is not the goal's first task. Older bridges do not label the notice. */
+  goalWait?: "sent" | "notice";
   /** Same opaque admission on the send acknowledgment, queue and saved user row. */
   admissionKey?: string;
   /** user rows only: the bot has it (chat.send went through, its turn started, or Hermes queued the steer), at this
@@ -692,6 +697,8 @@ export interface Chat {
   sessionId: string | null;
   persistent?: boolean;
   persistentNatural?: boolean;
+  /** Foreground submits without an optimistic row. Never use this to drive or resume the controller. */
+  persistentStarts?: { id: number; key?: string }[];
   turnSeq: number;
   /** Set when chat.open failed (bot offline, gateway refused); the timeline shows it instead of loading forever. */
   openError?: string | null;
@@ -1275,9 +1282,9 @@ function rewind(c: Chat, persistedOnly = false): Chat {
 /** How long a status that came before its turn still opens that turn (Hermes sends it right before). */
 const EARLY_STATUS_MS = 5_000;
 
-function newTurn(chat: Chat, bot: string, now: number, status = ""): [Chat, Turn] {
+function newTurn(chat: Chat, bot: string, now: number, status = "", owner?: Pick<Turn, "admissionKey" | "goalPending">): [Chat, Turn] {
   const seq = chat.turnSeq + 1;
-  const turn: Turn = { id: `${bot}-t${seq}`, startedAt: now, status, steps: [], skills: [], streaming: "" };
+  const turn: Turn = { id: `${bot}-t${seq}`, startedAt: now, status, steps: [], skills: [], streaming: "", ...owner };
   const item: ActivityItem = { kind: "activity", id: turn.id, ts: now / 1000, turn };
   return [{ ...chat, items: [...chat.items, item], turn, turnSeq: seq }, turn];
 }
@@ -1757,6 +1764,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     earlySteps: undefined,
     sessionId: res.session_id,
     persistent: res.persistent,
+    persistentStarts: sameSession ? chat.persistentStarts : undefined,
     persistentNatural: res.persistent_natural,
     stale: false,
     lost: res.lost ?? [],
@@ -1884,6 +1892,7 @@ export type Action =
   | { type: "select"; bot: string; keepView?: boolean }
   | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean }
   | { type: "chat.persistent"; bot: string; session: string; present: boolean }
+  | { type: "persistent.submit"; bot: string; session: string; id: number; phase: "begin" | "settle"; key?: string }
   | { type: "chat.resumedAnswer"; bot: string; turn: Turn | UnobservedEnd; messages: Msg[] }
   /** Automation answers that came in while omher was closed (or not attached): `count` more unread. */
   | { type: "watch.missed"; bot: string; count: number }
@@ -2125,10 +2134,12 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       return touchChat(state, bot, (c) => {
         const early = c.early && now - c.early.at <= EARLY_STATUS_MS ? c.early.text : "";
         // its turn started: the bot has the person's last sent message, or the oldest one Hermes kept waiting
-        const got = startWaiting(c, now) ?? markRead(c, lastSent(c)?.id, now);
+        const got = startWaiting(c, now, ev.admission_key, ev.goal_pending) ?? markRead(c, lastSent(c)?.id, now);
+        const owner = { admissionKey: ev.admission_key, goalPending: ev.goal_pending };
         // a suggestion is for the turn it came from, never one running (rule 96)
         return {
-          ...newTurn(endTurn(got, now, "done"), bot, now, early)[0],
+          ...newTurn(endTurn(got, now, "done"), bot, now, early, owner)[0],
+          persistentStarts: ev.admission_key ? c.persistentStarts?.filter(p => p.key !== ev.admission_key) : c.persistentStarts,
           bgWaiting: 0,
           bgAt: now,
           early: null,
@@ -2405,6 +2416,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           lost: [],
           queue: remainingQueue,
           persistent: undefined,
+          persistentStarts: undefined,
           persistentNatural: undefined,
           steering: null,
           steeredUnread: undefined,
@@ -2755,7 +2767,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         const { bot: owner, session } = chatTarget(b, botNames(state));
         const thread = !!session && !!state.threads[owner]?.some((r) => r.thread === session);
         const her = !!session && state.herSession[owner] === session;
-        chats[b] = isSessionChat(b) && !thread && !her ? { ...ended, bgWaiting: 0 } : { ...ended, bgWaiting: 0, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        chats[b] = isSessionChat(b) && !thread && !her ? { ...ended, bgWaiting: 0 } : { ...ended, bgWaiting: 0, stale: true, persistentStarts: undefined, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       }
       return { ...state, conn: a.status, chats };
     }
@@ -2859,6 +2871,18 @@ function reduceAction(state: AppState, a: Action): AppState {
         : state;
     case "chat.opened":
       return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)), openError: null }));
+    case "persistent.submit":
+      if (state.chats[a.bot]?.sessionId !== a.session) return state;
+      return touchChat(state, a.bot, c => {
+        const pending = c.persistentStarts ?? [];
+        if (a.phase === "begin") return { ...c, persistentStarts: [...pending, { id: a.id }] };
+        const started = a.key && c.items.some(i => i.kind === "activity" && i.turn.admissionKey === a.key);
+        const persistentStarts = pending.filter(p => p.id !== a.id);
+        if (a.key && !started && persistentStarts.length < pending.length) {
+          persistentStarts.push({ id: a.id, key: a.key });
+        }
+        return { ...c, persistentStarts };
+      });
     case "chat.persistent":
       return state.chats[a.bot]?.sessionId === a.session && !!state.chats[a.bot].persistent !== a.present
         ? touchChat(state, a.bot, (c) => ({ ...c, persistent: a.present }))
@@ -2883,6 +2907,9 @@ function reduceAction(state: AppState, a: Action): AppState {
             ...(a.sent !== undefined && a.sent !== a.text ? { sent: a.sent } : {}),
             ...(a.skills?.length ? { skills: a.skills } : {}),
             ...(a.held ? { held: true } : {}),
+            // A file queued directly in Hermes can start before chat.send returns.
+            ...(a.queued ? { waiting: true } : {}),
+            ...(/^\s*\/goal(?:\s|$)/i.test(a.text) ? { goalWait: "sent" as const } : {}),
             ...(a.held && a.steer ? { autoSteer: true } : {}),
           },
         ]);
@@ -2896,14 +2923,24 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "chat.lost":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => ({ ...c, lost: a.lost })) : state;
     case "send.ok": {
-      // the input id the bridge sent it with: a split task card that quotes this message names it by that id
-      const stamped = (a.inputId || a.admissionKey) && state.chats[a.bot]
-        ? touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, inputId: a.inputId, admissionKey: a.admissionKey } : i))))
-        : state;
-      // behind a turn Hermes lost: it waits in Hermes' queue (not read) until that turn is discarded
-      if (a.paused && stamped.chats[a.bot])
-        return touchChat(stamped, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, waiting: true } : i))));
-      return stamped.chats[a.bot] ? touchChat(stamped, a.bot, (c) => markRead(c, a.id, a.now)) : stamped;
+      if (!state.chats[a.bot]) return state;
+      return touchChat(state, a.bot, c => {
+        const started = a.admissionKey && c.items.some(i => i.kind === "activity" && i.turn.admissionKey === a.admissionKey);
+        const items = c.items.map(i => {
+          if (i.kind !== "user" || i.id !== a.id) return i;
+          const row = { ...i };
+          if (a.inputId) row.inputId = a.inputId;
+          if (a.admissionKey) row.admissionKey = a.admissionKey;
+          // A late acknowledgement cannot put a consumed file back in the queue.
+          if (started) {
+            delete row.waiting;
+            delete row.goalWait;
+          } else if (a.paused && row.readAt === undefined) row.waiting = true;
+          if (!row.waiting && !row.error && !row.held) row.readAt ??= a.now;
+          return row;
+        });
+        return { ...c, items };
+      });
     }
     case "send.retry":
       return touchChat(state, a.bot, (c) => ({
@@ -2915,7 +2952,7 @@ function reduceAction(state: AppState, a: Action): AppState {
       return touchChat(state, a.bot, (c) => ({
         ...withItems(
           c,
-          c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ readAt: _r, ...m }) => ({ ...m, error: a.error }))(i) : i)),
+          c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ readAt: _r, waiting: _w, ...m }) => ({ ...m, error: a.error }))(i) : i)),
         ),
         ...(c.pendingTurn === a.id ? { pendingTurn: null } : {}),
       }));
@@ -3269,12 +3306,30 @@ function lastSent(c: Chat): MessageItem | undefined {
   return undefined;
 }
 
-/** A turn started while rows waited in Hermes' queue (`waiting`): it is the oldest of them, which now reads "Read".
- *  Undefined when none waits. */
-function startWaiting(c: Chat, now: number): Chat | undefined {
-  const first = c.items.find((i) => i.kind === "user" && i.waiting);
-  if (!first) return undefined;
-  const items = c.items.map((i) => (i === first && i.kind === "user" ? (({ waiting: _w, ...m }) => ({ ...m, readAt: now }))(i) : i));
+// Older peers do not distinguish goal notices from work. Only known non-starting
+// controls can finish on that first notice. In particular, `/goal -- status` starts work.
+function legacyGoalControl(text: string): boolean {
+  const args = text.trim().replace(/^\/goal\s*/i, "");
+  return /^(?:clear|stop|done)?$/i.test(args) || /^(?:status|show|pause|unwait|subgoals|wait|gate|add|remove)(?:\s|$)/i.test(args);
+}
+
+/** A keyed turn can beat its receipt: wait for send.ok rather than consuming someone else's row.
+ * Unkeyed bridges consume queued inputs in FIFO order. */
+function startWaiting(c: Chat, now: number, key?: string, notice?: boolean): Chat | undefined {
+  const waiting = c.items.filter((i): i is MessageItem => i.kind === "user" && !i.held && !i.error && !i.steered &&
+    !!(i.waiting || i.goalWait));
+  if (!waiting.length) return notice !== undefined ? c : undefined;
+  const first = notice !== undefined ? waiting.find(i => i.goalWait === "sent") : key
+    ? waiting.find(i => i.admissionKey === key) ?? waiting.find(i => i.inputId && !i.admissionKey)
+    : waiting[0];
+  if (!first) return c;
+  const items = c.items.map(i => {
+    if (i !== first || i.kind !== "user") return i;
+    const legacy = notice === undefined && !key && i.goalWait === "sent" && !i.inputId && !i.admissionKey;
+    if (notice || (legacy && !legacyGoalControl(i.text))) return { ...i, goalWait: "notice" as const };
+    const { waiting: _w, goalWait: _g, ...row } = i;
+    return { ...row, readAt: now };
+  });
   return { ...c, items };
 }
 
@@ -4140,6 +4195,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const views = createViewUpdates();
   const botListeners = new Set<() => void>();
   let localSeq = 0;
+  let persistentSeq = 0;
   let snapshot: (AppState & Actions) | null = null;
   let started = false;
   let wakeTimer: ReturnType<typeof setInterval> | null = null;
@@ -4487,7 +4543,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(queueNow ? { queued: true } : {}),
       });
       // queued behind the running turn: it waits in Hermes' queue (not read yet) until its own turn starts
-      dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused || (queueNow && !!state.chats[key]?.turn), inputId: r?.input_id, admissionKey: r?.admission_key });
+      dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused || queueNow, inputId: r?.input_id, admissionKey: r?.admission_key });
     } catch (e) {
       dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
     }
@@ -5482,7 +5538,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (action !== "leave" && (state.selectedBot !== bot || state.ui.thread || chat?.sessionId !== session)) {
         throw new Error(tr("chat.connecting"));
       }
-      const result = await bridge.request("chat.persistent", params);
+      const track = action === "input" || action === "tick" || action === "resume";
+      const request = { type: "persistent.submit", bot, session, id: ++persistentSeq } as const;
+      if (track) dispatch({ ...request, phase: "begin" });
+      let result;
+      try {
+        result = await bridge.request("chat.persistent", params);
+      } finally {
+        if (track) dispatch({ ...request, phase: "settle", key: result?.admission_key });
+      }
       if (result?.handled && result.state) {
         dispatch({ type: "chat.persistent", bot, session, present: ["armed", "active", "waiting", "paused"].includes(result.state) });
       }

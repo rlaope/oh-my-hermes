@@ -1323,9 +1323,17 @@
     },
     "turn.start": {
       "fields": {
+        "admission_key": {
+          "optional": true,
+          "type": "string"
+        },
         "bot": {
           "optional": false,
           "type": "string"
+        },
+        "goal_pending": {
+          "optional": true,
+          "type": "boolean"
         },
         "session": {
           "optional": true,

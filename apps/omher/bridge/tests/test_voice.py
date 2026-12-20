@@ -593,6 +593,14 @@ class Ops(unittest.TestCase):
         self.assertEqual((got["supported"], got["line"]), (False, "This Hermes has no audio routes. Update Hermes to use voice."))
         self.assertEqual(self.hermes.seen, [])
 
+    def test_live_protocol_is_allowlisted(self):
+        base = {"session_id": "id", "sdp": "v=0"}
+        data = {"session": {"id": "id"}, "transport": {"sdp": "v=0"}, "extra": "private"}
+        for protocol in (None, "unknown", {}, "live"):
+            self.assertEqual(ob._voice_live_session_shape(dict(data, protocol=protocol)), base)
+        self.assertEqual(ob._voice_live_session_shape(dict(data, protocol="frameless_bidi")),
+                         dict(base, protocol="frameless_bidi"))
+
     def test_realtime_live_status_session_and_lease(self):
         self.hermes.reply = lambda path, body: answer(200, {
             "ok": True, "mode": "gpt-live", "available": True, "reason": None, "model": "gpt-live-1", "voice": "marin",

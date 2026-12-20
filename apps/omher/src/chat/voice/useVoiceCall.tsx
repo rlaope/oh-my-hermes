@@ -10,7 +10,7 @@
 // Before the first voice call per bot (or via the mode chevron, or when GPT-Live lacks a key), shows VoiceCallCard.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bot, VoiceChatMode, VoiceLiveStatus, VoiceSendOptions } from "../../lib/protocol";
-import { getStore, type MessageItem } from "../../state/store";
+import { getStore, mustHold, type Chat, type MessageItem } from "../../state/store";
 import { useServerMode } from "../../app/remote";
 import { t, type Key } from "../../i18n";
 import { openTtsStream, type TtsStreamSession } from "./pcmPlayer";
@@ -18,7 +18,8 @@ import { startPcmCapture, type PcmCapture } from "./pcmCapture";
 import { readAloud, setMicBusy, stopSpeech } from "./speech";
 import { allowVoice, blobBase64, canRecord, micFailure, osOf, pickMime, voiceAllowed, voiceFailure } from "./voice";
 import { AudibleWindow, isTtsEcho, isVoiceStopPhrase, unsentReplyDelta, type AudibleHandle } from "./voiceGuard";
-import { delegationPrompt, toLiveHistory, VoiceLiveSession } from "./voiceLive";
+import { LiveUtteranceHold } from "./liveUtteranceHold";
+import { toLiveHistory, VoiceLiveSession } from "./voiceLive";
 import { VoiceCallCard } from "./VoiceCallCard";
 import "./voice.css";
 
@@ -81,8 +82,9 @@ const NO_SPEECH_MS = 15_000;
 const MAX_SILENT_CYCLES = 3;
 const BARGE_GRACE_MS = 450;
 const POST_PLAYBACK_ECHO_MS = 3_000;
-const UTTERANCE_SETTLE_MS = 1_500;
 const TURN_POLL_MS = 140;
+// Applies only after a terminal event names an answer not yet present in chat.
+const FINAL_ROW_GRACE_MS = 15_000;
 
 type Fail = { head: Key; said?: string; hint?: Key };
 
@@ -134,14 +136,37 @@ interface LiveState {
   my: number;
   session: VoiceLiveSession;
   delegationId: string | null;
-  turnBaselineCount: number;
-  turnObserved: boolean;
-  turnSubmittedAt: number;
+  request: MessageItem | null;
+  unwatchAdmission?: () => void;
+  turnId: string | null;
   spokenText: string;
   lastTool: string | null;
   pollTimer: number | null;
-  utteranceBuf: string;
-  utteranceTimer: number | null;
+  utterances: LiveUtteranceHold;
+}
+
+function isTurnReply(row: MessageItem): boolean {
+  return row.kind === "assistant" && !row.watch && !row.command && !row.id.startsWith("clarify-note-");
+}
+
+// Main and thread sends add a local row before turn.start. Even send.ok alone
+// doesn't bind the next stream to an input. Don't let voice overtake that row.
+function awaitingTurn(chat: Chat): boolean {
+  if (chat.persistentStarts?.length) return true;
+  // Hermes consumes paused rows FIFO. An older turn can end below a still waiting row.
+  if (chat.items.some(m => m.kind === "user" && !m.error && !m.steered && m.wait !== "dropped" &&
+    (m.waiting || m.wait === "queued" || m.goalWait))) return true;
+  for (let i = chat.items.length - 1; i >= 0; i--) {
+    const row = chat.items[i];
+    if (row.kind === "activity" || (row.kind === "assistant" && isTurnReply(row) && !row.previewOnly)) break;
+    if (row.kind !== "user" || row.error || row.wait === "dropped" || row.steered) continue;
+    if (row.id.startsWith("local-") || row.inputId || (row.admissionKey && row.readAt !== undefined)) {
+      // Persistent input is echoed after its receipt, sometimes after its own turn ended.
+      if (row.admissionKey && chat.items.some(m => m.kind === "activity" && m.turn.admissionKey === row.admissionKey && m.turn.endedAt !== undefined)) return false;
+      return !chat.unobservedEnd || chat.unobservedEnd.at <= row.ts * 1000;
+    }
+  }
+  return false;
 }
 
 function chatSnapshot(chatKey: string) {
@@ -154,8 +179,15 @@ function chatSnapshot(chatKey: string) {
     : null;
   return {
     running: Boolean(chat.turn),
+    turnId: chat.turn?.id,
+    turnAdmission: chat.turn?.admissionKey,
+    goalPending: chat.turn?.goalPending,
+    pending: Boolean(chat.pendingTurn),
+    lastTurn: chat.lastTurn,
+    unobservedEnd: chat.unobservedEnd,
     streaming: chat.turn?.streaming ?? "",
     activeTool,
+    waitForFinal: Boolean(chat.turn?.steps?.length || chat.turn?.waitingFor),
     assistantCount: messages.filter((m) => m.kind === "assistant").length,
     lastAssistant,
     messages,
@@ -269,8 +301,9 @@ export function useVoiceCall({
     const lv = liveRef.current;
     liveRef.current = null;
     if (lv) {
+      lv.unwatchAdmission?.();
       if (lv.pollTimer !== null) window.clearInterval(lv.pollTimer);
-      if (lv.utteranceTimer !== null) window.clearTimeout(lv.utteranceTimer);
+      lv.utterances.dispose();
       lv.session.close();
     }
     setMuted(false);
@@ -281,15 +314,12 @@ export function useVoiceCall({
   const teardownRef = useRef(teardown);
   teardownRef.current = teardown;
 
-  useEffect(() => () => teardownRef.current(), []);
+  useEffect(() => () => teardownRef.current(), [chatKey, bot?.name, remote]);
   useEffect(() => {
+    // Status and Chained microphone requests can be pending before either session exists.
+    const onHide = () => teardownRef.current();
     const onVis = () => {
-      if (document.visibilityState === "hidden" && (chainedRef.current || liveRef.current)) {
-        teardownRef.current();
-      }
-    };
-    const onHide = () => {
-      if (chainedRef.current || liveRef.current) teardownRef.current();
+      if (document.visibilityState === "hidden") onHide();
     };
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("pagehide", onHide);
@@ -766,65 +796,113 @@ export function useVoiceCall({
     setStatus("connecting");
     const my = ++gen.current;
 
+    let holdDraft = false;
+    let priorTurn: string | undefined;
+    let priorEnd: number | undefined;
+    let missingSince: number | undefined;
+    // A new conversation can replace a bot's chat without changing its key.
+    let sessionId = getStore().getState().chats[chatKey]?.sessionId;
+    const current = () => {
+      if (lv.my !== gen.current || liveRef.current !== lv || chatKeyRef.current !== chatKey) return false;
+      const chat = getStore().getState().chats[chatKey];
+      sessionId ??= chat?.sessionId;
+      if (sessionId && chat?.sessionId !== sessionId) {
+        teardown();
+        return false;
+      }
+      return true;
+    };
+    const settle = () => {
+      lv.delegationId = null;
+      lv.unwatchAdmission?.();
+      lv.unwatchAdmission = undefined;
+      lv.request = null;
+      missingSince = undefined;
+      lv.turnId = null;
+      setStatus("listening");
+    };
+    // Never replay an ambiguous partial send. The chat owns the durable result.
+    const lost = () => {
+      if (!current()) return;
+      setFail({ head: "voice.liveEnded", said: t("voice.liveConnectionLost") });
+      teardown();
+    };
+    const refused = (id: string) => {
+      if (!current() || lv.delegationId !== id) return;
+      if (!lv.session.speak(id, "I could not confirm the result. Please check the chat.")) return lost();
+      settle();
+    };
+    const utterances = new LiveUtteranceHold({
+      stop: () => { if (current()) teardown(); },
+      watch: listener => getStore().subscribe(listener),
+      busy: () => {
+        const state = getStore().getState();
+        const chat = state.chats[chatKey];
+        return !!lv.delegationId || mustHold(state, chatKey) || !chat || awaitingTurn(chat);
+      },
+      repeat: (id, busy) => {
+        const message = busy ? "A task was still in progress. Please ask again." : "Please repeat the full request.";
+        if (current() && !session.speak(id, message)) lost();
+      },
+      submit: (delegationId, { prompt, context }) => {
+        if (!current()) return;
+        const snap = chatSnapshot(chatKey);
+        holdDraft = false;
+        priorTurn = snap?.lastTurn?.id;
+        priorEnd = snap?.unobservedEnd?.at;
+        lv.delegationId = delegationId;
+        lv.spokenText = "";
+        lv.lastTool = null;
+        setCaption(prompt);
+        setStatus("thinking");
+        try {
+          // Main and thread sends insert a local user row synchronously, before bridge admission.
+          const sent = sendRef.current?.(prompt, { surface: "voice-live", voice_context: context });
+          void Promise.resolve(sent).catch(() => refused(delegationId));
+          const row = chatSnapshot(chatKey)?.messages.at(-1);
+          if (row?.kind !== "user" || row.text !== prompt || row.id === snap?.messages.at(-1)?.id) return refused(delegationId);
+          lv.request = row;
+          // send.ok can be followed by a history reload before the next poll. Capture the
+          // admission while it still belongs to the optimistic row; never match by text.
+          lv.unwatchAdmission = getStore().subscribe(() => {
+            if (!current() || lv.delegationId !== delegationId) return;
+            const stamped = getStore().getState().chats[chatKey]?.items.find(m => m.id === row.id);
+            if (stamped?.kind !== "user" || !(stamped.admissionKey || stamped.inputId)) return;
+            lv.request = stamped;
+            lv.unwatchAdmission?.();
+            lv.unwatchAdmission = undefined;
+          });
+        } catch {
+          refused(delegationId);
+        }
+      },
+    });
     const lv: LiveState = {
       my,
       session: null as unknown as VoiceLiveSession,
       delegationId: null,
-      turnBaselineCount: 0,
-      turnObserved: false,
-      turnSubmittedAt: 0,
+      request: null,
+      turnId: null,
       spokenText: "",
       lastTool: null,
       pollTimer: null,
-      utteranceBuf: "",
-      utteranceTimer: null,
+      utterances,
     };
 
     const session = new VoiceLiveSession(
       {
         onTranscript: (frag) => {
-          if (lv.my !== gen.current) return;
-          if (frag.text) {
-            setCaption((prev) => `${prev}${frag.text}`.slice(-180));
-          }
-          if (frag.speaker !== "user") return;
-          lv.utteranceBuf += frag.text;
-          if (lv.utteranceTimer !== null) window.clearTimeout(lv.utteranceTimer);
-          lv.utteranceTimer = window.setTimeout(() => {
-            lv.utteranceTimer = null;
-            const utter = lv.utteranceBuf;
-            lv.utteranceBuf = "";
-            if (lv.my === gen.current && isVoiceStopPhrase(utter)) teardown();
-          }, UTTERANCE_SETTLE_MS);
+          if (!current()) return;
+          if (frag.text) setCaption((prev) => `${prev}${frag.text}`.slice(-180));
+          utterances.heard(frag);
         },
         onSpeakingChange: (isSpeaking) => {
           if (lv.my !== gen.current) return;
           dotRef.current?.style.setProperty("--lvl", isSpeaking ? "0.75" : "0.1");
           setStatus(isSpeaking ? "speaking" : lv.delegationId ? "thinking" : "listening");
         },
-        onDelegation: (delegationId, context) => {
-          if (lv.my !== gen.current) return;
-          const { prompt, context: voiceContext } = delegationPrompt(context);
-          if (prompt && isVoiceStopPhrase(prompt)) {
-            teardown();
-            return;
-          }
-          const snap = chatSnapshot(chatKeyRef.current);
-          if (snap?.running) stopRef.current?.();
-          lv.delegationId = delegationId;
-          lv.turnBaselineCount = snap?.assistantCount ?? 0;
-          lv.turnObserved = false;
-          lv.turnSubmittedAt = Date.now();
-          lv.spokenText = "";
-          lv.lastTool = null;
-          setCaption(prompt);
-          setStatus("thinking");
-          void Promise.resolve(sendRef.current?.(prompt, { surface: "voice-live", voice_context: voiceContext })).catch(() => {
-            if (lv.my !== gen.current) return;
-            session.speak(delegationId, "Sorry, I could not reach Hermes for that request.");
-            lv.delegationId = null;
-            setStatus("listening");
-          });
+        onDelegation: (id, context) => {
+          if (current()) utterances.delegationCreated(id, context);
         },
         onError: (message, fatal) => {
           if (lv.my !== gen.current) return;
@@ -847,39 +925,67 @@ export function useVoiceCall({
     // Drive Hermes' tool progress (`session.thinking.append`) and reply deltas (`session.commentary.append`)
     // back into GPT-Live while a delegation is in flight.
     lv.pollTimer = window.setInterval(() => {
-      if (lv.my !== gen.current || liveRef.current !== lv || !lv.delegationId) return;
-      const snap = chatSnapshot(chatKeyRef.current);
-      if (!snap) return;
-      if (snap.running) lv.turnObserved = true;
-      const hasNewFinal = snap.assistantCount > lv.turnBaselineCount && !snap.running;
-      if (hasNewFinal) lv.turnObserved = true;
-
-      if (snap.running && snap.activeTool && snap.activeTool !== lv.lastTool) {
-        lv.lastTool = snap.activeTool;
-        session.think(lv.delegationId, `Hermes is working: ${snap.activeTool}`);
-      }
-
-      const currentText = snap.running ? snap.streaming : hasNewFinal ? (snap.lastAssistant?.text ?? "") : "";
-      const unsent = unsentReplyDelta(lv.spokenText, currentText);
-      if (unsent) {
-        if (!snap.running) {
-          lv.spokenText = currentText;
-          session.speak(lv.delegationId, unsent);
-        } else {
-          // Stream up through the last completed sentence boundary during generation so GPT-Live speaks naturally.
-          const match = unsent.match(/^([\s\S]*[.!?。！？](?:\s+|$))/);
-          if (match) {
-            lv.spokenText = currentText.slice(0, currentText.length - unsent.length + match[1].length);
-            session.speak(lv.delegationId, match[1]);
-          }
+      const id = lv.delegationId;
+      if (!current() || !id || !lv.request) return;
+      const snap = chatSnapshot(chatKey);
+      if (!snap) return refused(id);
+      const recent = [...snap.messages].reverse();
+      const request = recent.find(m => m.kind === "user");
+      if (!request) return refused(id);
+      const same = lv.request.admissionKey && request.admissionKey
+        ? lv.request.admissionKey === request.admissionKey
+        : lv.request.inputId && request.inputId ? lv.request.inputId === request.inputId : lv.request.id === request.id;
+      if (!same) return settle();
+      if (request.error || request.wait === "dropped") return refused(id);
+      if (request.wait === "queued" || request.waiting || snap.pending) return;
+      // A start (even a whole short answer) may arrive before chat.send returns.
+      const finished = !snap.running && snap.lastTurn?.id !== priorTurn ? snap.lastTurn : null;
+      if (snap.goalPending || finished?.goalPending) return;
+      const owner = snap.turnAdmission ?? finished?.admissionKey;
+      if (owner) {
+        const receipt = request.admissionKey ?? lv.request.admissionKey;
+        if (!receipt) {
+          missingSince ??= Date.now();
+          if (Date.now() - missingSince >= FINAL_ROW_GRACE_MS) refused(id);
+          return;
         }
+        if (owner !== receipt) return refused(id);
       }
-
-      const settled = (lv.turnObserved && !snap.running) || (!lv.turnObserved && Date.now() - lv.turnSubmittedAt > 15_000);
-      if (settled) {
-        lv.delegationId = null;
-        setStatus("listening");
+      if (snap.turnId) {
+        if (lv.turnId && lv.turnId !== snap.turnId) return refused(id);
+        lv.turnId = snap.turnId;
       }
+      if (snap.running && snap.activeTool && snap.activeTool !== lv.lastTool) {
+        if (!session.think(id, `Hermes is working: ${snap.activeTool}`)) return lost();
+        lv.lastTool = snap.activeTool;
+      }
+      // Keep tool progress on the thinking channel. Draft text can be reversed by a later tool result.
+      holdDraft ||= snap.waitForFinal;
+      if (snap.running && holdDraft) return;
+      // A quiet interval isn't a completion signal. Only use a reply following this exact user row.
+      const ended = snap.lastTurn?.id !== priorTurn ? snap.lastTurn : null;
+      const missed = snap.unobservedEnd?.at !== priorEnd ? snap.unobservedEnd : null;
+      const answerId = missed?.answerId ?? ended?.answerId;
+      if (!snap.running && ended && lv.turnId && ended.id !== lv.turnId) return settle();
+      if (!snap.running && ended?.outcome && ended.outcome !== "done") return refused(id);
+      const final = recent.slice(0, recent.indexOf(request)).find(m =>
+        isTurnReply(m) && (!answerId || m.id === answerId) &&
+        (!m.previewOnly || (ended?.outcome === "done" && ended.answerId === m.id)));
+      if (!snap.running && !final) {
+        if (ended || missed) {
+          missingSince ??= Date.now();
+          if (!answerId || Date.now() - missingSince >= FINAL_ROW_GRACE_MS) refused(id);
+        }
+        return;
+      }
+      const currentText = snap.running ? snap.streaming : final?.text ?? "";
+      const unsent = unsentReplyDelta(lv.spokenText, currentText);
+      const portion = snap.running ? unsent.match(/^([\s\S]*[.!?。！？](?:\s+|$))/)?.[1] : unsent;
+      if (portion?.trim()) {
+        if (!session.speak(id, portion)) return lost();
+        lv.spokenText = currentText.slice(0, currentText.length - unsent.length + portion.length);
+      }
+      if (!snap.running) settle();
     }, TURN_POLL_MS);
 
     try {
@@ -927,11 +1033,15 @@ export function useVoiceCall({
     }
     if (offline) return;
     setFail(null);
+    const my = ++gen.current;
+    const stale = () => gen.current !== my || chatKeyRef.current !== chatKey || botRef.current?.name !== bot.name;
     let info: VoiceLiveStatus;
     try {
       info = await store.voiceLiveStatus(bot.name);
+      if (stale()) return;
       setCachedStatus(info);
     } catch (e: unknown) {
+      if (stale()) return;
       setFail(voiceFailure(e));
       return;
     }
