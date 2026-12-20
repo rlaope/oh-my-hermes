@@ -96,6 +96,7 @@ from ..hermes_memory import (
     read_approved_records,
     read_hermes_memory,
 )
+from .._memory_capture_scan import matching_reviews, unique_hint_records
 from ..memory_admission import (
     DEMOTION_SUMMARY_MAX_CHARS,
     MODEL_CAPTURE_SOURCE,
@@ -153,6 +154,7 @@ from ..memory_recall_support import (
 )
 from ..memory_records import (
     DEFAULT_RECORD_LIMIT,
+    RecordStoreSnapshot,
     PREFETCH_EXECUTOR_TARGET,
     SNAPSHOT_RULE,
     prefetch_required_scope_kinds,
@@ -1026,14 +1028,47 @@ def _attach_verbatim_drawer(
     return drawer
 
 
-def _recallable_ids(lens: "_SessionLens") -> set[str]:
+def _hint_snapshot(lens: "_SessionLens", involved: set[str]) -> RecordStoreSnapshot | None:
+    """A unique, subjectless row has no competitors in an unqueried, unlimited pack.
+
+    Only those packs are used for capture hints. Ranking, usage and pins can
+    affect the order but cannot displace any such row. Let the full reader
+    handle merged stores, missing reviews, collisions or lifecycle dependencies.
+    """
+    home = lens.lens_home
+    if home not in lens.homes or any(
+        other != home and memory_dir(other).exists() for other in lens.homes
+    ):
+        return None
+    rows = unique_hint_records(home, involved)
+    if not rows:
+        return None
+    ids = set()
+    for row in rows:
+        admission = row.get("admission")
+        review_id = admission.get("review_id") if isinstance(admission, dict) else None
+        if row.get("schema_version") != PROJECT_MEMORY_RECORD_SCHEMA_VERSION or not isinstance(review_id, str) or not review_id:
+            return None
+        ids.add(review_id)
+    reviews = matching_reviews(home, ids)
+    if ids != reviews.keys() or any(not isinstance(review.get("review_id"), str) for review in reviews.values()):
+        return None
+    return RecordStoreSnapshot(
+        records=tuple(rows), reviews=reviews, operation_states={}, usage={}, pins=frozenset(),
+        home_digests=(), write_cache=False,
+    )
+
+
+def _recallable_ids(lens: "_SessionLens", involved: set[str] | None = None) -> set[str]:
     """Record ids an unqueried prefetch under this lens would serve, budget aside.
 
     The selector itself decides -- scope, principal, perspective, eligibility,
     attention tier, subject collapse -- so a hint's "recalls" or "does not
     recall" is computed by the same code a turn runs, never assumed.
     """
-    snapshot = read_record_store_snapshot(lens.homes, write_cache=False)
+    snapshot = _hint_snapshot(lens, involved) if involved else None
+    if snapshot is None:
+        snapshot = read_record_store_snapshot(lens.homes, write_cache=False)
     selection = select_prefetch_records(
         snapshot,
         "",
@@ -1081,17 +1116,17 @@ def _capture_hints(payload: dict, candidate: dict, new_id: str, lens: "_SessionL
     similar = str(payload.get("similar_record_id", "") or "")
     if not held_by and not similar:
         return {}, ""
+    involved = {record_id for record_id in (new_id, held_by, similar) if record_id}
     per_turn = True
     try:
         # Under `recall_mode` on_demand/off or `memory_mode` off no turn is
         # served records unasked, so nothing "recalls" in the hint's sense.
         per_turn = lens is None or _per_turn_recall(lens)
-        recallable: set[str] | None = (_recallable_ids(lens) if per_turn else set()) if lens is not None else None
+        recallable: set[str] | None = (_recallable_ids(lens, involved) if per_turn else set()) if lens is not None else None
     except (OSError, ValueError, RecursionError):
         recallable = None
-    involved = sorted({record_id for record_id in (new_id, held_by, similar) if record_id})
     fields: dict[str, object] = {
-        "recalls_now": [record_id for record_id in involved if recallable is not None and record_id in recallable],
+        "recalls_now": sorted(involved & recallable) if recallable is not None else [],
     }
     if held_by:
         fields["subject_held_by"] = held_by

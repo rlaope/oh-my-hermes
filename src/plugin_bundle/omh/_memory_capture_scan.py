@@ -1,0 +1,183 @@
+"""Negative filters for capture's flat-file scans.
+
+Never reuse a record, a scope decision or an approval. Re-list the directory
+and check the file identity on every scan. A hit can only avoid reading a
+file whose previous keys rule out a match. Any possible match is read again
+and goes through the admission or recall code as usual. The portable reader
+uses the same predicates on fresh rows without retaining any keys.
+"""
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+import os
+from pathlib import Path
+import stat
+from typing import Any, Generic, TypeVar
+
+from . import memory_store_io as store
+from .memory_recall_support import (
+    _redact_admitted_text,
+    memory_summary_terms,
+    normalized_summary_key,
+    record_subject,
+)
+
+# Only salted process-local hashes and file metadata survive a call. Bound
+# the number of files per section. A term mask always fits in 256 bits.
+_MAX_FILES = 16_384
+_Stamp = tuple[int, ...]
+_Row = dict[str, Any]
+_T = TypeVar("_T")
+
+
+@dataclass
+class _Memo(Generic[_T]):
+    entries: dict[_Stamp, _T] = field(default_factory=dict)
+
+
+def _stamp(fd: int, name: str, directory_key: int) -> _Stamp | None:
+    try:
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except OSError:
+        return None
+    # A coarse timestamp cannot distinguish an in-place edit from the old
+    # file when its length and mtime were preserved.
+    if not stat.S_ISREG(info.st_mode) or not info.st_ino or info.st_ctime_ns % 1000 == 0:
+        return None
+    return directory_key, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _matching_files(
+    home: Path, section: str, memo: _Memo[_T], project: Callable[[_Row], _T], matches: Callable[[_T], bool],
+) -> Iterator[tuple[_Row, str]]:
+    directory = store.memory_dir(home) / section
+    directory_key = hash(directory.absolute())
+    # Publish one bounded snapshot after a successful scan. This avoids
+    # clearing a hot prefix in large stores, and discards deleted files.
+    previous = memo.entries
+    current: dict[_Stamp, _T] = {}
+
+    def read_at(fd: int, name: str) -> _Row | None:
+        stamp = _stamp(fd, name, directory_key)
+        cached = previous.get(stamp) if stamp is not None else None
+        if cached is not None and stamp is not None:
+            if len(current) < _MAX_FILES:
+                current[stamp] = cached
+            return store._read_object_at(fd, name) if matches(cached) else None
+        row = store._read_object_at(fd, name)
+        if row is None:
+            return None
+        keys = project(row)
+        if stamp is not None and len(current) < _MAX_FILES and _stamp(fd, name, directory_key) == stamp:
+            current[stamp] = keys
+        return row if matches(keys) else None
+
+    native = store._CAN_SCAN_AT and not directory.is_symlink()
+    for row, name in store._iter_memory_json_files(home, directory, read_at=read_at if native else None):
+        if row is not None and (native or matches(project(row))):
+            yield row, name
+    memo.entries = current
+
+
+@dataclass(frozen=True, slots=True)
+class _RecordKeys:
+    record_id: int
+    subject: int
+    summary: int
+    displayed: int
+    term_count: int
+    term_mask: int
+
+
+_records = _Memo[_RecordKeys]()
+_candidates = _Memo[int]()
+_reviews = _Memo[int]()
+
+
+def _mask(terms: frozenset[str]) -> int:
+    bits = 0
+    for term in terms:
+        bits |= 1 << (hash(term) & 255)
+    return bits
+
+
+def _record_keys(record: _Row) -> _RecordKeys:
+    summary = str(record.get("summary", ""))
+    key = hash(normalized_summary_key(summary))
+    # Selection clips unusually long summaries. A protected value can
+    # coalesce only with "[redacted]", which always uses the full reader.
+    terms = memory_summary_terms(summary) if len(summary) <= 500 else None
+    displayed = key if terms is not None else hash(normalized_summary_key(_redact_admitted_text(summary)))
+    return _RecordKeys(
+        hash(str(record.get("record_id", ""))),
+        hash(record_subject(record)),
+        key,
+        displayed,
+        len(terms) if terms is not None else -1,
+        _mask(terms) if terms is not None else 0,
+    )
+
+
+def matching_records(home: Path, candidate: _Row, threshold: int) -> list[_Row]:
+    """Keep a superset of all duplicates, subject holders and similarity hints."""
+    summary = str(candidate.get("summary", ""))
+    key = hash(normalized_summary_key(summary))
+    subject = record_subject(candidate)
+    terms = memory_summary_terms(summary)
+    mask = _mask(terms)
+
+    def possible(other: _RecordKeys) -> bool:
+        if key == other.summary or (subject and hash(subject) == other.subject) or other.term_count < 0:
+            return True
+        # An absent bit proves at least one query term is absent. A hash
+        # collision can only increase this upper bound on the intersection.
+        shared = min(other.term_count, len(terms) - (mask & ~other.term_mask).bit_count())
+        return shared * 100 >= (len(terms) + other.term_count - shared) * threshold
+
+    return store._classify_record_files(_matching_files(home, "records", _records, _record_keys, possible))[0]
+
+
+def matching_candidates(home: Path, key: str) -> Iterator[_Row]:
+    wanted = hash(key)
+
+    def project(row: _Row) -> int:
+        return hash(normalized_summary_key(str(row.get("summary", ""))))
+
+    for row, _ in _matching_files(home, "candidates", _candidates, project, lambda value: value == wanted):
+        yield row
+
+
+def matching_reviews(home: Path, review_ids: set[str]) -> dict[str, _Row]:
+    wanted = set(map(hash, review_ids))
+
+    def project(row: _Row) -> int:
+        return hash(str(row.get("review_id", "")))
+
+    return store.index_project_memory_reviews([
+        row for row, _ in _matching_files(home, "reviews", _reviews, project, wanted.__contains__)
+        if str(row.get("review_id", "")) in review_ids
+    ])
+
+
+def unique_hint_records(home: Path, wanted: set[str]) -> list[_Row] | None:
+    """Only the named rows when no duplicate or subject could change the verdict."""
+    ids = set(map(hash, wanted))
+    counts: Counter[int] = Counter()
+
+    def include(keys: _RecordKeys) -> bool:
+        counts[keys.displayed] += 1
+        return keys.record_id in ids
+
+    rows = [
+        row for row, _ in _matching_files(home, "records", _records, _record_keys, include)
+        if str(row.get("record_id", "")) in wanted
+    ]
+    if len(rows) != len(wanted) or {str(row.get("record_id", "")) for row in rows} != wanted:
+        return None
+    for row in rows:
+        displayed = normalized_summary_key(_redact_admitted_text(str(row.get("summary", ""))))
+        if record_subject(row) or row.get("operation_id") or displayed == "[redacted]" or counts[hash(displayed)] != 1:
+            return None
+    return rows
