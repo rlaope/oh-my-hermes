@@ -282,6 +282,19 @@ check-then-use window remains under the per-user temp root.
   create` printed, never the model's word. The matrix and its residuals are in
   [`docs/PR-DELIVERY-GRANT.md`](PR-DELIVERY-GRANT.md);
   `tests/test_pr_delivery_grant.py` holds it.
+- **Persistent Mode**. Only a direct `/persistent` request can hand off
+  background work. The existing `pre_gateway_dispatch` hook can rewrite a
+  Discord or Telegram command in a sender-isolated session to a native
+  `/goal` command. It checks the sender, command owner, access to both
+  commands, profile and session controls on Hermes' executor. The host
+  owns admission, goal state, delivery and subsequent turns. OMH starts
+  no service and opens no connection. The terminal and local OMHER can
+  instead submit one independent goal to the selected Hermes Kanban board
+  through their existing CLI paths. See
+  [the terminal contract](OMH-TUI-BOUNDARY.md) and
+  [desktop rule 109](OMHER-BOUNDARY.md). Ordinary messages cannot queue
+  either kind of work. Natural-language activation is an opt-in for a
+  local foreground conversation only.
 - **Desktop pane run events**: after an `omh_dag` call that wrote a dag-ulw
   run's stored record (a new define, a node handed out, a settle of any
   outcome, a woken park, a repair, an extend, the first cancel, an export),

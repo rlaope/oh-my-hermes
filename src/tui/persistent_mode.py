@@ -1,7 +1,7 @@
-"""Foreground Persistent Mode. Only the main composer's direct input can authorize a run.
+"""Terminal Persistent Mode. Only the main composer's direct input can authorize a run.
 
 The session's gateway still owns every turn. A controller can request one next prompt after
-a matching, admitted turn. Nothing here runs on a timer outside the terminal's input loop.
+a matching, admitted turn. Background work belongs to a separate, explicitly requested Hermes Kanban task.
 """
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ from .turn_ends import TURN_STOPPED
 from .width import truncate_line
 
 if TYPE_CHECKING:
+    from concurrent.futures import Future
+
     from ..plugin_bundle.omh.persistent import Persistent
 
 
@@ -25,6 +27,7 @@ class PersistentMixin:
     persistent_turn: object | None = None
     persistent_admitted = False
     suggested_input = ""
+    persistent_background: tuple[str, str, Future[str]] | None = None
 
     def _restore_persistent(self, *, requested: bool = False) -> None:
         home, hermes = self._omh_home(), self.environ.get("HERMES_HOME")
@@ -71,7 +74,12 @@ class PersistentMixin:
         if depth:
             self._persistent_notice("Type /persistent directly to control the session.", NOTICE_WARN)
             return
-        self._persistent_command(persistent_input.parse(text), text, images)
+        home = self.environ.get("HERMES_HOME")
+        if not home:
+            self._persistent_notice("Persistent mode needs a local, stored Hermes session.", NOTICE_WARN)
+            return
+        policy = persistent_input.policy(home)
+        self._persistent_command(persistent_input.parse(text, policy=policy), text, images)
 
     def _persistent_input(self, text: str, shown: str, images: tuple) -> bool:
         """Direct non-command input, before a busy turn can turn it into a steer."""
@@ -81,8 +89,10 @@ class PersistentMixin:
             return False
         if (shown or text).strip().startswith(("/", "!")):
             return False
-        # Never expand a paste chip into an activation phrase.
-        control = persistent_input.parse(text) if not shown or shown == text else None
+        # Match the grammar first, so ordinary prompts and paste chips never cause a profile read.
+        control = persistent_input.parse(text, policy="natural") if not shown or shown == text else None
+        if control is not None and persistent_input.policy(self.environ.get("HERMES_HOME")) != "natural":
+            control = None
         if control is None and self.persistent is not None and self.persistent.state == "armed":
             control = ("start", text)
         if control is None:
@@ -96,6 +106,14 @@ class PersistentMixin:
         if control is None or control[0] in ("help", "invalid"):
             self._persistent_notice(persistent_input.HELP)
             return
+        action, objective = control
+        if action == "disabled":
+            self._hold_persistent(persistent_input.DISABLED)
+            self._persistent_notice(persistent_input.DISABLED, NOTICE_WARN)
+            return
+        if action == "background":
+            self._start_persistent_background(objective, images)
+            return
         if self.persistent is None:
             self._restore_persistent(requested=True)
         mode = self.persistent
@@ -104,7 +122,6 @@ class PersistentMixin:
                 self._give_back(text, images)
             self._persistent_notice("Persistent mode needs a local, stored Hermes session.", NOTICE_WARN)
             return
-        action, objective = control
         if action in ("start", "resume"):
             if action == "start" and mode.state in ("active", "waiting"):
                 self._hold_persistent("Another objective was requested")
@@ -128,6 +145,45 @@ class PersistentMixin:
         if prompt:
             self._start_turn("", lambda: self._send_persistent(mode, prompt, objective))
 
+    def _start_persistent_background(self, objective: str, images: tuple) -> None:
+        """Submit one local request off the event loop. Only Hermes can dispatch the task."""
+        if self.persistent_background is not None:
+            self._persistent_notice("Waiting for the previous Hermes Kanban receipt.", NOTICE_WARN)
+            return
+        if (images or self._automatic_prompt_held() or not self.environ.get("HERMES_HOME")
+                or (self.persistent is not None and self.persistent.state in ("active", "armed", "waiting"))):
+            self._persistent_notice(
+                "Background work needs an idle stored session, a text objective and no active foreground goal.",
+                NOTICE_WARN)
+            return
+        from concurrent.futures import ThreadPoolExecutor
+
+        from .kanban_actions import KanbanClient
+
+        worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="omh-persistent-kanban")
+        try:
+            future = worker.submit(KanbanClient(self.environ).create_persistent_task,
+                                   self.launch_profile, self.stored_id, objective)
+        finally:
+            worker.shutdown(wait=False)
+        self.persistent_background = self.stored_id, self.launch_profile, future
+        future.add_done_callback(lambda _finished: self._wake_loop())
+        self._persistent_notice("Requesting a separate Hermes Kanban task. Wait for its receipt before closing.")
+
+    def _take_persistent_background(self) -> None:
+        pending = self.persistent_background
+        if pending is None or not pending[2].done():
+            return
+        self.persistent_background = None
+        session, profile, future = pending
+        if session != self.stored_id or profile != self.launch_profile:
+            return
+        if future.cancelled() or future.exception() is not None:
+            self._persistent_notice("No confirmed task receipt. Check /kanban before retrying.", NOTICE_WARN)
+        else:
+            self._persistent_notice(future.result())
+        self.dirty = True
+
     def _interrupt_persistent(self) -> None:
         # A stop may precede either the admission receipt or message.start. It may never stop a foreign turn.
         if (self.persistent is not None and self.persistent.state == "stopped" and self.persistent_turn is not None
@@ -137,6 +193,10 @@ class PersistentMixin:
     def _send_persistent(self, mode: Persistent, prompt: str = "", shown: str = "") -> None:
         """A model check can wait on a picker. Recheck ownership and every hold before taking a round."""
         if mode is not self.persistent or mode.state != ("active" if prompt else "waiting"):
+            self._drain_unless_busy()
+            return
+        if prompt and persistent_input.policy(self.environ.get("HERMES_HOME")) == "off":
+            self._hold_persistent(persistent_input.DISABLED)
             self._drain_unless_busy()
             return
         if self._automatic_prompt_held(allow_children=not prompt) or self.decoder.holding:

@@ -40,6 +40,8 @@ it("idle Bot Chat mounts, sends ordinary text synchronously and leaves without a
   const request = vi.fn(async () => ({ handled: false }));
   const { input, hide } = mount(request);
   expect(input("first question")).toBeUndefined();
+  expect(input("Keep going until done")).toBeUndefined();
+  expect(input("persistent fix the build")).toBeUndefined();
   expect(input("sent mid-answer")).toBeUndefined();
   hide(true);
   hide(false);
@@ -68,8 +70,8 @@ it("only a chat with an existing record asks for status when opened", () => {
 it("an older bridge passes through plain language but never forwards an explicit control", async () => {
   const request = vi.fn(async () => { throw { code: "unknown_op", message: "older bridge" }; });
   const { input } = mount(request);
-  await expect(input("Keep going until done")).resolves.toBe(false);
+  expect(input("Keep going until done")).toBeUndefined();
   await expect(input("/persistent start Verify the build")).rejects.toThrow("older bridge");
   unmount();
-  expect(request).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenCalledTimes(1);
 });

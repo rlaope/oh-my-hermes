@@ -33,7 +33,7 @@ class PersistentMode(BridgeCase):
         return res["result"]
 
     async def waiting(self):
-        first = await self.request(text="Fix it. Don't stop until all tests pass.")
+        first = await self.request(text="/persistent start Fix it. Don't stop until all tests pass.")
         self.assertEqual(first["state"], "active")
         self.assertIn("Fix it.", self.gateway.find("prompt.submit")[0]["text"])
         self.gateway.push("message.start", admission_id="adm1")
@@ -46,11 +46,161 @@ class PersistentMode(BridgeCase):
         self.assertEqual(view["state"], "waiting")
         return view["ticket"]
 
+    def set_policy(self, value):
+        config = Path(self.conn.bot["path"]) / "config.yaml"
+        config.write_text(f"plugins:\n  entries:\n    omh:\n      settings:\n        persistent_mode: {value}\n")
+
+    async def test_slash_only_default_natural_opt_in_and_live_disable(self):
+        self.assertFalse((await self.request(text="Keep going until done"))["handled"])
+        self.assertFalse((await self.request(text="persistent verify the build"))["handled"])
+        self.assertNotIn("persistent_natural", (await self.page.req("chat.open", bot="kami"))["result"])
+        self.set_policy("natural")
+        self.assertTrue((await self.page.req("chat.open", bot="kami"))["result"]["persistent_natural"])
+        self.assertFalse((await self.request(text="persistent background verify the build"))["handled"])
+        self.assertEqual((await self.request(text="Keep going until done"))["state"], "active")
+        self.set_policy("off")
+        self.assertFalse((await self.request(text="Keep going until done"))["handled"])
+        for text in ["/persistent background Fix it", "/persistent start fix it", "/persistent resume"]:
+            self.assertIn("disabled", (await self.request(text=text))["line"])
+        self.assertEqual((await self.request("stop"))["state"], "stopped")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+
+    async def test_disabling_an_armed_profile_releases_the_next_ordinary_message(self):
+        self.assertEqual((await self.request(text="/persistent start"))["state"], "armed")
+        self.set_policy("off")
+        self.assertFalse((await self.request(text="Just tell me the time."))["handled"])
+        self.assertEqual((await self.request("status"))["state"], "paused")
+        self.assertFalse(self.gateway.find("prompt.submit"))
+
+    async def test_matching_start_before_receipt_admits_and_allows_a_real_resume(self):
+        self.gateway.slow = {"prompt.submit"}
+        start = asyncio.create_task(self.request(text="/persistent start Verify the build"))
+        for _ in range(50):
+            if self.gateway.find("prompt.submit"):
+                break
+            await asyncio.sleep(0.005)
+        self.assertTrue(self.gateway.find("prompt.submit"))
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def delayed(*_):
+            entered.set()
+            await release.wait()
+
+        # In the middle of handling message.start, before the generic chat sets in_turn.
+        with mock.patch.object(self.env.bridge, "_wake_notice", delayed):
+            self.gateway.push("message.start", admission_id="adm1", execution_generation=3)
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                self.assertEqual((await start)["state"], "active")
+                self.assertFalse(self.conn.in_turn)
+                self.assertIsNone(self.conn.persistent.awaiting_start)
+            finally:
+                release.set()
+        await self.page.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+        self.gateway.push("message.complete", {"text": "Persistent: continue"}, admission_id="adm1")
+        await self.page.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+        self.assertEqual((await self.request("status"))["state"], "waiting")
+        await self.request("pause")
+        self.gateway.slow = set()
+        self.assertEqual((await self.request("resume"))["state"], "active")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 2)
+
+    async def test_background_uses_one_fixed_profile_and_private_stdin_without_a_foreground_turn(self):
+        self.enterContext(mock.patch.object(ob, "hermes_path", return_value="/bin/hermes"))
+        runner = self.enterContext(mock.patch.object(ob, "run_hermes_kanban",
+            return_value=(0, '{"id":"t_ab12cd34","status":"ready","body":"secret"}', "")))
+        text = "/persistent background --profile bad; do this"
+        first = await self.request(text=text)
+        self.assertIn("hermes -p kami kanban --board default show t_ab12cd34", first["line"])
+        self.assertNotIn("secret", first["line"])
+        self.assertNotIn("ticket", first)
+        self.assertIsNone(self.conn.persistent.owner)
+        runner.assert_called_once()
+        argv, home = runner.call_args.args
+        self.assertEqual(home, self.env.home)
+        self.assertEqual(argv[:7], ["/bin/hermes", "-p", "kami", "kanban", "--board", "default", "create"])
+        self.assertEqual(argv[8:14], ["--body-file", "-", "--assignee", "kami", "--workspace", "scratch"])
+        self.assertNotIn("do this", " ".join(argv))
+        self.assertTrue(runner.call_args.kwargs["body"].endswith("--profile bad; do this"))
+        runner.return_value = (None, "secret", "secret")
+        again = await self.request(text=text)
+        self.assertIn("before retrying", again["line"])
+        self.assertNotIn("secret", again["line"])
+        self.assertEqual(runner.call_count, 2)
+        self.assertEqual(argv, runner.call_args.args[0])  # deterministic idempotency key
+        self.assertFalse(self.gateway.find("prompt.submit"))
+        self.assertFalse(self.gateway.find("slash.exec"))
+
+    async def test_background_pins_the_named_board_and_refuses_stale_or_conflicting_selectors(self):
+        self.enterContext(mock.patch.object(ob, "hermes_path", return_value="/bin/hermes"))
+        runner = self.enterContext(mock.patch.object(ob, "run_hermes_kanban",
+            return_value=(0, '{"id":"t_ab12cd34","status":"ready"}', "")))
+        folder = self.env.home / "kanban" / "boards" / "alpha"
+        folder.mkdir(parents=True)
+        (folder / "board.json").write_text("{}")
+        selector = self.env.home / "kanban" / "current"
+        selector.write_text("alpha\n")
+        text = "/persistent background verify the build"
+        await self.request(text=text, board="other")
+        self.assertEqual(runner.call_args.args[0][4:7], ["--board", "alpha", "create"])
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_BOARD": "other"}):
+            with self.assertRaises(ValueError):
+                ob._persistent_board(self.env.home)
+        for value in ("../../bad", "missing", "alpha"):
+            selector.write_text(value)
+            (folder / "board.json").write_text('{"archived":true}')
+            result = await self.page.req("chat.persistent", bot="kami", session=MAIN_RUNTIME, action="input", text=text)
+            self.assertFalse(result["ok"])
+        for name in ("default", "alpha"):
+            selector.write_text(name)
+            marker = folder.parent / name / "board.json"
+            marker.parent.mkdir(exist_ok=True)
+            marker.write_text('{"dispatch_enabled":false}')
+            with self.assertRaises(ValueError):
+                ob._persistent_board(self.env.home)
+        runner.assert_called_once()
+
+    async def test_background_rejects_raw_actions_workers_stale_chats_and_disabled_profiles(self):
+        runner = self.enterContext(mock.patch.object(ob, "run_hermes_kanban"))
+        params = dict(action="input", session=MAIN_RUNTIME, text="/persistent background verify the build")
+        for override in ({"action": "background"}, {"session": "other"}, {"busy": True}):
+            result = await self.page.req("chat.persistent", bot="kami", **{**params, **override})
+            self.assertFalse(result["ok"])
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": "already-running"}):
+            result = await self.page.req("chat.persistent", bot="kami", **params)
+            self.assertFalse(result["ok"])
+        await self.request(text="/persistent start")
+        self.assertFalse((await self.page.req("chat.persistent", bot="kami", **params))["ok"])
+        self.set_policy("off")
+        self.assertIn("disabled", (await self.request(text=params["text"]))["line"])
+        self.assertNotIn("persistent_natural", (await self.page.req("chat.open", bot="kami"))["result"])
+        runner.assert_not_called()
+        self.assertFalse(self.gateway.find("prompt.submit"))
+
+    async def test_leave_before_handoff_aborts_and_double_submit_is_refused(self):
+        self.gateway.slow = {"session.control.read"}
+        text = "/persistent background Verify the build"
+        with mock.patch.object(ob, "run_hermes_kanban") as runner:
+            first = asyncio.create_task(self.page.req("chat.persistent", bot="kami", session=MAIN_RUNTIME,
+                                                      action="input", text=text))
+            for _ in range(50):
+                if self.gateway.find("session.control.read"):
+                    break
+                await asyncio.sleep(0.005)
+            self.assertTrue(self.gateway.find("session.control.read"))
+            second = await self.page.req("chat.persistent", bot="kami", session=MAIN_RUNTIME, action="input", text=text)
+            self.assertFalse(second["ok"])
+            await self.request("leave")
+            self.assertFalse((await first)["ok"])
+            runner.assert_not_called()
+
     async def test_open_signals_restore_only_for_a_local_chat_with_saved_state(self):
         async def opened():
             return (await self.page.req("chat.open", bot="kami"))["result"]
 
-        self.assertNotIn("persistent", await opened())
+        with mock.patch.object(ob, "_PERSISTENT_MODULE", []), mock.patch.object(ob, "persistent_contract") as load:
+            self.assertNotIn("persistent", await opened())
+            load.assert_not_called()
         self.assertIsNone(self.conn.persistent)
         await self.request(text="/persistent start")
         self.assertTrue((await opened())["persistent"])
@@ -122,9 +272,10 @@ class PersistentMode(BridgeCase):
         self.gateway.push("message.start", admission_id="adm1")
         self.gateway.push("message.complete", {"text": "Persistent: continue"}, admission_id="adm1")
         await self.page.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
-        self.assertEqual((await self.request("resume"))["state"], "active")
+        # The pause revoked the first admission before its start. A late start cannot authorize a continuation.
+        self.assertEqual((await self.request("resume"))["state"], "paused")
         self.assertEqual((await self.request(text="/persistent stop", busy=True))["state"], "stopped")
-        self.assertEqual(len(self.gateway.find("prompt.submit")), 2)
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
         self.assertEqual(self.gateway.find("slash.exec"), [])
 
     async def test_no_timer_without_foreground_and_one_turn_per_ticket(self):
@@ -137,7 +288,7 @@ class PersistentMode(BridgeCase):
         self.assertEqual([s["session_id"] for s in self.gateway.find("prompt.submit")], [MAIN_RUNTIME] * 2)
 
     async def test_decision_or_another_admission_never_supplies_progress(self):
-        await self.request(text="persistent verify the build")
+        await self.request(text="/persistent start verify the build")
         self.gateway.push("message.start", admission_id="other")
         self.gateway.push("message.complete", {"text": "Persistent: complete"}, admission_id="other")
         await self.page.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
@@ -149,7 +300,10 @@ class PersistentMode(BridgeCase):
         self.gateway.push("message.complete", {"text": "Persistent: continue"}, admission_id="adm1")
         await self.page.until(lambda ev: sum(e["event"] == "turn.end" for e in ev) == 2)
         self.gateway.answers["prompt.submit"] = {**QUEUED, "admission_id": "adm2", "sequence": 2}
-        self.assertEqual((await self.request("resume"))["state"], "active")
+        self.assertEqual((await self.request("resume"))["state"], "paused")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+        await self.request("stop")
+        self.assertEqual((await self.request(text="/persistent start Verify the build"))["state"], "active")
         self.gateway.push("message.start", admission_id="adm2")
         self.gateway.push("approval.request", {"prompt_id": "p1", "command": "build"})
         await self.page.until(lambda ev: any(e["event"] == "approval.request" for e in ev))
@@ -214,7 +368,7 @@ class PersistentMode(BridgeCase):
 
     async def test_busy_objective_is_refused_and_normal_messages_are_never_submitted_during_classification(self):
         result = await self.page.req("chat.persistent", bot="kami", session=MAIN_RUNTIME, action="input",
-                                     text="persistent verify the build", busy=True)
+                                     text="/persistent start verify the build", busy=True)
         self.assertEqual(result["error"]["code"], "busy")
         self.assertFalse((await self.request(text="Tell me about the bug."))["handled"])
         self.assertEqual(self.gateway.find("prompt.submit"), [])
@@ -272,7 +426,7 @@ class PersistentMode(BridgeCase):
 
     async def test_stop_before_message_start_follows_only_its_own_admission_once(self):
         self.gateway.answers["prompt.submit"] = QUEUED
-        await self.request(text="persistent finish the task")
+        await self.request(text="/persistent start finish the task")
         self.assertEqual((await self.request("stop"))["state"], "stopped")
         self.assertFalse(self.gateway.find("session.interrupt"))
         self.gateway.push("message.start", admission_id="other", execution_generation=5)
@@ -300,7 +454,7 @@ class PersistentMode(BridgeCase):
         self.assertEqual(self.gateway.find("session.interrupt"), [{"session_id": MAIN_RUNTIME, "execution_generation": 7}])
 
     async def test_stop_interrupts_only_the_observed_admission(self):
-        await self.request(text="persistent finish the task")
+        await self.request(text="/persistent start finish the task")
         self.gateway.push("message.start", admission_id="adm1", execution_generation=4)
         await self.page.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
         await self.request("stop")

@@ -127,17 +127,23 @@ class KanbanClient:
         # Do not turn a fenced worker environment into an operator environment.
         self.fenced = any(environ.get(key) for key in WORKER_FENCE_VARS)
 
-    def board(self) -> str:
+    def board(self, *, for_create: bool = False) -> str:
+        """Browsing can fall back to default. An autonomous task must never move to another board."""
         if self.fenced:
             raise KanbanError("Kanban is unavailable in a fenced worker environment.")
         current = self.root / "kanban" / "current"
         saved = ""
+        if for_create and current.is_symlink():
+            raise KanbanError("Check the Kanban board selection. No task queued.")
         if current.is_file() and not current.is_symlink():
             try:
-                with current.open(encoding="utf-8") as stream:
-                    saved = stream.read(128)
+                with current.open(encoding="utf-8-sig") as stream:
+                    saved = stream.read(129)
             except (OSError, UnicodeError):
-                pass
+                if for_create:
+                    raise KanbanError("Cannot read the Kanban board selection. No task queued.") from None
+            if for_create and len(saved) > 128:
+                raise KanbanError("Check the Kanban board selection. No task queued.")
         for candidate in (self.env.get("HERMES_KANBAN_BOARD", ""), saved):
             slug = candidate.strip().lower()
             if SLUG.fullmatch(slug):
@@ -147,6 +153,8 @@ class KanbanClient:
                     p.is_file() and not p.is_symlink() for p in markers
                 )):
                     return slug
+            if for_create and slug:
+                raise KanbanError("The configured Kanban board is unavailable. No task queued.")
         return "default"
 
     def _path(self, board: str) -> Path:
@@ -409,6 +417,44 @@ class KanbanClient:
             error = result.stderr.strip().splitlines()
             raise KanbanError(error[-1][:250] if error else "Hermes refused the request.")
         return result.stdout
+
+    def create_persistent_task(self, profile: str, session: str, objective: str) -> str:
+        """Submit just the explicitly requested objective to the current board. Never start a worker."""
+        from ..plugin_bundle.omh import persistent_background
+
+        if self.fenced or self.env.get("HERMES_KANBAN_RUN_ID") or self.env.get("OMH_ISOLATED_HERMES_DEPTH", "0") != "0":
+            return "A delegated worker cannot start a persistent background task."
+        if not self.env.get("HERMES_HOME"):
+            return "Background work needs the current Hermes home."
+        home = Path(self.env["HERMES_HOME"]).expanduser()
+        owner = home.name if home.parent.name == "profiles" else "default"
+        if profile and profile != owner:
+            return "The session profile does not match this Hermes home. No task queued."
+        try:
+            args, body = persistent_background.prepare(home, owner, session, objective)
+            board = self.board(for_create=True)
+        except ValueError as error:
+            return str(error)
+        info = read_board_info(self.root, board, board)
+        if info.is_archived or info.dispatch_enabled is False or info.path.is_symlink():
+            return "The selected Kanban board is unavailable for dispatch. No task queued."
+        binary = shutil.which("hermes", path=self.path)
+        if not binary:
+            return "Hermes was not found on PATH. No task queued."
+        env = {k: v for k, v in self.env.items() if k not in GATEWAY_MARKERS}
+        # Explicit -p, even for default, prevents a sticky active_profile redirect.
+        env["HERMES_HOME"] = str(self.home)
+        env["HERMES_KANBAN_HOME"] = str(self.root)
+        env["HERMES_DISABLE_LAZY_INSTALLS"] = "1"  # submitting a local card must not bootstrap optional plugins
+        try:
+            result = subprocess.run(
+                [binary, "-p", owner, "kanban", "--board", board, *args],
+                env=env, input=body, capture_output=True, encoding="utf-8", errors="replace",
+                timeout=30, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return persistent_background.describe("", None, profile=owner, board=board)
+        return persistent_background.describe(result.stdout, result.returncode, profile=owner, board=board)
 
     def profiles(self) -> tuple[str, ...]:
         _, homes = board_homes({**self.env, "HERMES_HOME": str(self.home)})

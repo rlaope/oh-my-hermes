@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from .. import persistent_gateway
 from ..messenger_gate import gate_event
 
 _LOG = logging.getLogger(__name__)
@@ -16,6 +17,11 @@ async def pre_gateway_dispatch(event=None, gateway=None, session_store=None, **_
     """
     try:
         result, ack = gate_event(event, gateway)
+        if result is None and persistent_gateway.candidate(event):
+            # Keep profile routing and database reads on Hermes' context-preserving executor.
+            run = getattr(gateway, "_run_in_executor_with_context", None)
+            if callable(run):
+                return await run(persistent_gateway.route, event, gateway, session_store)
     except Exception as exc:  # health: allow BLE001 -- the gate must never stop dispatch; fail open and log
         _LOG.warning("omh messenger gate failed open: %s", type(exc).__name__)
         return None

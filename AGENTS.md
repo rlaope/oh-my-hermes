@@ -178,6 +178,11 @@ and evidence obvious to a reviewer reading the PR without the chat history.
     PR from it, and push fixes to and comment on a PR it opened, never merge,
     force-push, push to the default branch, or touch a PR it did not open.
     `omh` runs no forge command; INVARIANT 3 is unchanged.
+  - **Persistent Mode**. An explicit Discord or Telegram command may
+    translate to a native Hermes goal for the sender's isolated session.
+    An explicit local background command may submit one independent
+    Hermes Kanban task via the TUI or local OMHER. Hermes owns all
+    unattended execution. See `docs/IMPLEMENTATION-BOUNDARIES.md`.
   - **Desktop pane run events** (`src/plugin_bundle/omh/desktop_events.py`):
     after an `omh_dag` call that wrote a run's record, one in-process call
     into Hermes' own `broadcast_plugin_event`, identifiers only; no

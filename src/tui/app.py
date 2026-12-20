@@ -1527,8 +1527,9 @@ class _Submission:
         )
 
     def rejected(self) -> bool:
-        return self.accepted is False or bool(
-            self.admission_id and self.started_id is not None and self.started_id != self.admission_id
+        # Legacy stdio omits both IDs. A tagged start cannot belong to an untagged receipt.
+        return self.accepted is False or (
+            self.accepted is True and self.started_id is not None and self.started_id != self.admission_id
         )
 
 
@@ -4040,6 +4041,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._take_dag_resume()
         self._take_diff()
         self._take_profile_sessions()
+        self._take_persistent_background()
         if self.kanban_focus is not None and self.kanban_focus.take():
             self.dirty = True
         if self.kanban_suspended is not None and self.kanban_suspended.take():
@@ -5409,9 +5411,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             "tool.generating", "tool.start", "tool.complete", "message.complete",
         ):
             ticket = self.submission.admission_id
-            if (ticket or self.submission.started_id) and (
-                not ticket or self.submission.started_id != ticket or event.admission_id != ticket
-                or payload.get("admission_id", ticket) != ticket
+            declared = payload.get("admission_id", ticket) if isinstance(payload, Mapping) else ticket
+            if (ticket or self.submission.started_id or event.admission_id or declared) and (
+                not ticket or self.submission.started_id != ticket or event.admission_id != ticket or declared != ticket
             ):
                 self.submission.accepted = False
                 self._check_submission()
@@ -8923,9 +8925,14 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if not seen.startswith(SHELL_PREFIX):
             invocation = parse_slash(seen)
             if invocation is not None:
-                if not direct and invocation.name.casefold() == "persistent":
-                    self._give_back(text, images)
-                    return
+                if invocation.name.casefold() == "persistent":
+                    if not direct:
+                        self._give_back(text, images)
+                        return
+                    if text == self.suggested_input or seen != text:
+                        self.suggested_input = ""
+                        self._persistent_notice("Type /persistent directly without a suggestion or paste chip.", NOTICE_WARN)
+                        return
                 sent = parse_slash(text)
                 if sent is None or sent.name != invocation.name:
                     sent = invocation
@@ -9211,7 +9218,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self._hold_persistent("Hermes did not admit this prompt")
             self._drop_dag_followup()
         elif self.persistent_turn is not None and submission.accepted and submission.started_id is not None:
+            # A late admission still lets Stop interrupt our turn, even after the controller stopped.
             self.persistent_admitted = self.turn_ours
+            mode = self.persistent
+            if self.turn_ours and mode is not None and mode.state == "active" and not mode.admitted():
+                self._hold_persistent("Could not confirm persistent admission")
 
     def _on_submitted(self, result: dict[str, Any], submission: _Submission) -> None:
         """The owner's queued receipt takes the staged images. Only the matching start takes the turn."""

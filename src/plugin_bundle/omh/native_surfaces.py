@@ -18,7 +18,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from . import persistent_input, runtime_paths as _runtime_paths
+from . import persistent_gateway, runtime_paths as _runtime_paths
 from .hooks.ecosystem_hooks import ecosystem_snapshot
 from .memory_recall_settings import _read_setting
 from .metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
@@ -366,28 +366,6 @@ def _omh_board_command(_raw_args: str = "", **_kwargs: Any) -> str:
     return "\n".join(lines)
 
 
-def _persistent_command(raw_args: str = "", **_kwargs: Any) -> str:
-    """Hermes displays a plugin command's return as text. Only the person can run the native command."""
-    action, objective = persistent_input.parse(f"/persistent {raw_args}") or ("help", "")
-    status = "Send /goal status to check the Hermes goal in this chat."
-    if action == "status":
-        return status
-    if action == "start" and objective:
-        # Never reflect the objective into a shared room or a second executable command.
-        return (
-            f"No goal started. {status} To set a new goal, send /goal -- <objective> "
-            "and replace <objective> with your request. This replaces any existing goal and its gates."
-        )
-    control = {"pause": "pause", "resume": "resume", "stop": "clear"}.get(action)
-    if control:
-        return f"{status} Only if that is the goal you intend to {action}, send /goal {control}."
-    return (
-        "This client shows instructions only. Use /persistent start <objective> in the OMH terminal "
-        "or OMHER for Persistent Mode. To set a native Hermes goal here, check /goal status "
-        "before sending /goal -- <objective> with your own objective."
-    )
-
-
 def _blueprint_already_registered(ctx: object, key: str) -> bool:
     mgr = getattr(ctx, "_manager", None)
     bps = getattr(mgr, "_automation_blueprints", None) if mgr is not None else None
@@ -465,7 +443,7 @@ def register_omh_native_surfaces(ctx: object) -> dict[str, list[str]]:
         for name, handler, desc in (
             ("omh-status", _omh_status_command, "Show live OMH plugin & telemetry status"),
             ("omh-board", _omh_board_command, "Show observed OMH Kanban work board"),
-            ("persistent", _persistent_command, "Show how to use a native Hermes goal in this client"),
+            ("persistent", persistent_gateway.command, "Start or manage a background goal in a personal Discord or Telegram chat"),
         ):
             # This unprefixed fallback must not displace an existing plugin's command.
             if name == "persistent" and isinstance(commands, Mapping) and name in commands:
