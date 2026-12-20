@@ -21,7 +21,7 @@ import stat
 import time
 from typing import NoReturn
 
-from ..system.local_store import file_lock
+from ..system.local_store import file_lock, unique_json_object as _unique_object
 from .browser_workflow_learning import BrowserTraceError
 from .browser_workflow_learning_store import _root as observed_git_root
 from .web_qa_observation import TrustedTraceResolver, WebQaObservationError, build_web_qa_observation
@@ -602,15 +602,6 @@ def _project_identity(root: Path) -> str:
 def _run_id(value: str) -> None:
     if not _RUN_ID.fullmatch(value):
         raise WebQaObservationStoreError("run_id is invalid")
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON key")
-        result[key] = value
-    return result
 
 
 def _reject_constant(value: str) -> NoReturn:

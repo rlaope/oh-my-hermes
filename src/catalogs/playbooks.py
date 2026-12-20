@@ -2715,10 +2715,6 @@ def _terms(value: str) -> set[str]:
     return set(_terms_cached(value))
 
 
-def _matches_term(term: str, query_terms: set[str]) -> bool:
-    return _matches_term_tokens(_normalized_term_tokens(term), query_terms)
-
-
 def _matches_term_tokens(term_tokens: tuple[str, ...], query_terms: set[str]) -> bool:
     return bool(term_tokens) and query_terms.issuperset(term_tokens)
 

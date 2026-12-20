@@ -491,24 +491,43 @@ def cmd_ops_recurring_intent_decide(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_ops_recurring_intent_list(args: argparse.Namespace) -> int:
+def _ops_list_payload(
+    args: argparse.Namespace,
+    *,
+    default_limit: int,
+    schema_version: str,
+    list_fn: object,
+    summarize_fn: object,
+    items_key: str,
+) -> dict[str, object]:
     paths = _paths(args)
     try:
-        limit = _limit_from_args(args, default=DEFAULT_RECURRING_INTENT_LIST_LIMIT)
+        limit = _limit_from_args(args, default=default_limit)
     except ValueError as exc:
         raise OmhError(str(exc)) from exc
-    all_records = list_recurring_intents(paths)
+    all_records = list_fn(paths)
     records = all_records if limit is None else all_records[-limit:]
-    payload = {
-        "schema_version": "omh_ops_recurring_intent_list/v1",
+    return {
+        "schema_version": schema_version,
         "count": len(records),
         "total_count": len(all_records),
         "limit": limit if limit is not None else "all",
         "truncated": limit is not None and len(all_records) > len(records),
         "summary_only": True,
         "index_authority": "cache_only",
-        "intents": [summarize_recurring_intent(record) for record in records],
+        items_key: [summarize_fn(record) for record in records],
     }
+
+
+def cmd_ops_recurring_intent_list(args: argparse.Namespace) -> int:
+    payload = _ops_list_payload(
+        args,
+        default_limit=DEFAULT_RECURRING_INTENT_LIST_LIMIT,
+        schema_version="omh_ops_recurring_intent_list/v1",
+        list_fn=list_recurring_intents,
+        summarize_fn=summarize_recurring_intent,
+        items_key="intents",
+    )
     if _wants_json(args):
         _print_json(payload)
     else:
@@ -679,47 +698,29 @@ def cmd_ops_list(args: argparse.Namespace) -> int:
 
 
 def cmd_ops_agent_review_list(args: argparse.Namespace) -> int:
-    paths = _paths(args)
-    try:
-        limit = _limit_from_args(args, default=DEFAULT_AGENT_OPS_LIST_LIMIT)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    all_records = list_agent_operator_productivity_cards(paths)
-    records = all_records if limit is None else all_records[-limit:]
     _print_json(
-        {
-            "schema_version": "omh_ops_agent_review_list/v1",
-            "count": len(records),
-            "total_count": len(all_records),
-            "limit": limit if limit is not None else "all",
-            "truncated": limit is not None and len(all_records) > len(records),
-            "summary_only": True,
-            "index_authority": "cache_only",
-            "cards": [summarize_agent_operator_productivity_card(record) for record in records],
-        }
+        _ops_list_payload(
+            args,
+            default_limit=DEFAULT_AGENT_OPS_LIST_LIMIT,
+            schema_version="omh_ops_agent_review_list/v1",
+            list_fn=list_agent_operator_productivity_cards,
+            summarize_fn=summarize_agent_operator_productivity_card,
+            items_key="cards",
+        )
     )
     return 0
 
 
 def cmd_ops_research_department_list(args: argparse.Namespace) -> int:
-    paths = _paths(args)
-    try:
-        limit = _limit_from_args(args, default=DEFAULT_RESEARCH_DEPARTMENT_LIST_LIMIT)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    all_records = list_research_department_plans(paths)
-    records = all_records if limit is None else all_records[-limit:]
     _print_json(
-        {
-            "schema_version": "omh_ops_research_department_list/v1",
-            "count": len(records),
-            "total_count": len(all_records),
-            "limit": limit if limit is not None else "all",
-            "truncated": limit is not None and len(all_records) > len(records),
-            "summary_only": True,
-            "index_authority": "cache_only",
-            "plans": [summarize_research_department_plan(record) for record in records],
-        }
+        _ops_list_payload(
+            args,
+            default_limit=DEFAULT_RESEARCH_DEPARTMENT_LIST_LIMIT,
+            schema_version="omh_ops_research_department_list/v1",
+            list_fn=list_research_department_plans,
+            summarize_fn=summarize_research_department_plan,
+            items_key="plans",
+        )
     )
     return 0
 
@@ -787,24 +788,15 @@ def cmd_ops_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_ops_blueprint_list(args: argparse.Namespace) -> int:
-    paths = _paths(args)
-    try:
-        limit = _limit_from_args(args, default=DEFAULT_BLUEPRINT_LIST_LIMIT)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
-    all_records = list_hermes_ops_blueprints(paths)
-    records = all_records if limit is None else all_records[-limit:]
     _print_json(
-        {
-            "schema_version": "omh_ops_blueprint_list/v1",
-            "count": len(records),
-            "total_count": len(all_records),
-            "limit": limit if limit is not None else "all",
-            "truncated": limit is not None and len(all_records) > len(records),
-            "summary_only": True,
-            "index_authority": "cache_only",
-            "blueprints": [summarize_hermes_ops_blueprint(record) for record in records],
-        }
+        _ops_list_payload(
+            args,
+            default_limit=DEFAULT_BLUEPRINT_LIST_LIMIT,
+            schema_version="omh_ops_blueprint_list/v1",
+            list_fn=list_hermes_ops_blueprints,
+            summarize_fn=summarize_hermes_ops_blueprint,
+            items_key="blueprints",
+        )
     )
     return 0
 

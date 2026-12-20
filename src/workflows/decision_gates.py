@@ -157,6 +157,7 @@ from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
     append_store_line,
     closed_vocabulary_value,
+    filter_store_records,
     latest_record_in,
     mint_record_id,
     opaque_ref,
@@ -934,15 +935,7 @@ def read_decision_gates(
     """The store, in append order, optionally scoped to one run or one question."""
     records, _ = read_decision_gates_result(paths)
     records = [record for record in records if record.get("schema_version") == DECISION_GATE_SCHEMA_VERSION]
-    if run_id is not None:
-        records = [record for record in records if str(record.get("run_id", "")) == run_id]
-    if gate_id_value is not None:
-        records = [record for record in records if str(record.get("gate_id", "")) == gate_id_value]
-    if limit is None:
-        return records
-    if limit < 1:
-        return []
-    return records[-limit:]
+    return filter_store_records(records, run_id=run_id, id_key="gate_id", id_value=gate_id_value, limit=limit)
 
 
 def latest_gate_in(records: Sequence[Mapping[str, Any]], gate_id_value: str) -> dict[str, Any]:

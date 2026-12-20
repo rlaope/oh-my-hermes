@@ -2,13 +2,20 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..local_store import atomic_write_json, ensure_dir, read_json_object, read_json_object_result, utc_now
+from ..local_store import (
+    atomic_write_json,
+    compact_utc_stamp,
+    ensure_dir,
+    read_json_object,
+    read_json_object_result,
+    utc_now,
+    validate_json_artifact_dir,
+)
 from ..paths import OmhPaths
-from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 
 
 MATERIAL_ARTIFACT_SCHEMA_VERSION = "omh_material_artifact/v1"
@@ -233,28 +240,15 @@ def summarize_material_artifact(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def validate_materials_store(paths: OmhPaths) -> dict[str, Any]:
-    errors: list[str] = []
-    records: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for material_path in sorted(paths.materials_dir.glob("*.json")):
-        if material_path.name == "index.json":
-            continue
-        record, error = read_json_object_result(material_path)
-        if error:
-            errors.append(f"{material_path}: {error}")
-            continue
-        if record:
-            records.append(record)
-    for record in records:
-        material_id = str(record.get("material_id", ""))
-        if material_id in seen:
-            errors.append(f"duplicate material_id: {material_id}")
-        seen.add(material_id)
-        for error in validate_material_artifact(record):
-            errors.append(f"{material_id or '<unknown>'}: {error}")
-    index = read_json_object(paths.materials_index_path)
-    if index and index.get("schema_version") != MATERIALS_INDEX_SCHEMA_VERSION:
-        errors.append("materials index cache has unsupported schema_version")
+    records, errors = validate_json_artifact_dir(
+        sorted(paths.materials_dir.glob("*.json")),
+        id_key="material_id",
+        validate_record=validate_material_artifact,
+        index_path=paths.materials_index_path,
+        valid_index_versions=(MATERIALS_INDEX_SCHEMA_VERSION,),
+        index_error_message="materials index cache has unsupported schema_version",
+        skip_names=frozenset({"index.json"}),
+    )
     return {
         "schema_version": "omh_materials_validation/v1",
         "ok": not errors,
@@ -426,17 +420,7 @@ def _preview(value: str, *, limit: int) -> str:
 
 
 def _stamp(value: datetime | str | None) -> str:
-    if value is None:
-        value = datetime.now(timezone.utc)
-    if isinstance(value, str):
-        try:
-            parsed = strict_fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return _slugify(value)[:32] or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        return _stamp(parsed)
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return compact_utc_stamp(value, fallback_slug=_slugify)
 
 
 def _slugify(value: str) -> str:

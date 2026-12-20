@@ -2,13 +2,21 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..local_store import atomic_write_json, ensure_dir, read_json_object, read_json_object_result, utc_now
+from ..local_store import (
+    atomic_write_json,
+    compact_utc_stamp,
+    ensure_dir,
+    read_json_object,
+    read_json_object_result,
+    string_list as _string_list,
+    utc_now,
+    validate_json_artifact_dir,
+)
 from ..paths import OmhPaths
-from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 
 
 OPERATIONS_ARTIFACT_SCHEMA_VERSION = "omh_operation_artifact/v1"
@@ -258,30 +266,19 @@ def summarize_operation_artifact(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def validate_operations_store(paths: OmhPaths) -> dict[str, Any]:
-    records: list[dict[str, Any]] = []
-    errors: list[str] = []
-    seen: set[str] = set()
-    for surface in SURFACES:
-        for artifact_path in sorted((paths.operations_dir / surface).glob("*.json")):
-            record, error = read_json_object_result(artifact_path)
-            if error:
-                errors.append(f"{artifact_path}: {error}")
-                continue
-            if record:
-                records.append(record)
-    for record in records:
-        artifact_id = str(record.get("artifact_id", ""))
-        if artifact_id in seen:
-            errors.append(f"duplicate artifact_id: {artifact_id}")
-        seen.add(artifact_id)
-        for error in validate_operation_artifact(record):
-            errors.append(f"{artifact_id or '<unknown>'}: {error}")
-    index = read_json_object(paths.operations_index_path)
-    index_error = ""
-    if index and index.get("schema_version") != OPERATIONS_INDEX_SCHEMA_VERSION:
-        index_error = "operations index cache has unsupported schema_version"
-    if index_error:
-        errors.append(index_error)
+    artifact_paths = [
+        artifact_path
+        for surface in SURFACES
+        for artifact_path in sorted((paths.operations_dir / surface).glob("*.json"))
+    ]
+    records, errors = validate_json_artifact_dir(
+        artifact_paths,
+        id_key="artifact_id",
+        validate_record=validate_operation_artifact,
+        index_path=paths.operations_index_path,
+        valid_index_versions=(OPERATIONS_INDEX_SCHEMA_VERSION,),
+        index_error_message="operations index cache has unsupported schema_version",
+    )
     return {
         "schema_version": "omh_operations_validation/v1",
         "ok": not errors,
@@ -388,17 +385,7 @@ def _write_index_cache(paths: OmhPaths) -> None:
 
 
 def _stamp(value: datetime | str | None) -> str:
-    if value is None:
-        value = datetime.now(timezone.utc)
-    if isinstance(value, str):
-        try:
-            parsed = strict_fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return _slugify(value)[:32] or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        return _stamp(parsed)
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return compact_utc_stamp(value, fallback_slug=_slugify)
 
 
 def _slugify(value: str) -> str:
@@ -407,16 +394,6 @@ def _slugify(value: str) -> str:
 
 def _valid_artifact_id(value: str) -> bool:
     return bool(_ARTIFACT_ID_RE.fullmatch(str(value)))
-
-
-def _string_list(value: object) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, tuple):
-        value = list(value)
-    if not isinstance(value, list):
-        return [str(value).strip()] if str(value).strip() else []
-    return [str(item).strip() for item in value if str(item).strip()]
 
 
 def _preview(value: str, *, limit: int) -> str:

@@ -186,9 +186,3 @@ export function startDashPolling(): () => void {
     window.removeEventListener("focus", onFocus);
   };
 }
-
-/** Tests: start from nothing. */
-export function resetDash() {
-  data = { repos: {}, found: [] };
-  emit();
-}

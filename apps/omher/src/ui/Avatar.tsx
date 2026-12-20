@@ -141,11 +141,6 @@ function pictureOf(bot: string, rev: number): Promise<string | null> {
   return p;
 }
 
-/** The picture to show for a bot: its own when it has one, else its built-in face. */
-export function useAvatarSrc(bot: string): string {
-  return useAvatar(bot).src;
-}
-
 export function useAvatar(bot: string): { src: string; own: boolean } {
   // subscribe to this bot's picture revision only: a face beside every bubble must not re-render on
   // each streamed token the way a whole-store subscription does

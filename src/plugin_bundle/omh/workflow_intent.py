@@ -172,7 +172,6 @@ _FEEDBACK_CUES = (
 # after a filler ("keeps", "still"), so "OMH routing table" stays a noun
 # phrase. "router" is OMH's only in a message that names OMH: "our router
 # picked the cheapest shipping option" is the user's own router.
-_OMH_BEHAVIOUR_SUBJECTS = frozenset({"omh", "oh-my-hermes", "router"})
 _OMH_ROUTING_VERBS = frozenset({"routed", "misrouted", "misread", "misunderstood", "misclassified", "mistook"})
 _OMH_BEHAVIOUR_PAST_VERBS = _OMH_ROUTING_VERBS | frozenset({"picked", "chose", "chosen", "selected", "ignored"})
 _OMH_BEHAVIOUR_PROGRESSIVE_VERBS = frozenset({"picking", "choosing", "selecting", "routing", "misreading"})
@@ -531,11 +530,6 @@ def classify_workflow_intent(message: str) -> WorkflowIntent:
     )
 
 
-_OMH_SYSTEM_TARGET_CUES = (
-    "omh",
-    "oh-my-hermes",
-    "oh my hermes",
-)
 _OMH_QUALITY_DOMAIN_CUES = (
     "route quality",
     "router quality",

@@ -10,7 +10,6 @@ import { getPeersHost } from "../peers/host";
 import type { AttachSeed } from "../peers/AttachCard";
 import { getSessions } from "./sessions";
 import { onTermSettings, readTermSettings } from "./term/settings";
-import { TermRowMark } from "./TermRowMark";
 import { SERVER } from "./rterm";
 import type { SessionRec } from "./agents";
 import { ChevronRight } from "../ui/icons";
@@ -243,38 +242,6 @@ export function RemoteQuickConnectStrip({
         <span>{t("rterm.addMachine")}</span>
       </button>
     </div>
-  );
-}
-
-/** Legacy flat items kept as an empty export for compatibility; the device rail in the launcher replaces them. */
-export function RemoteTermItems({ onPick }: { onPick: () => void }) {
-  const places = useRemotePlaces();
-  if (!places.length) return null;
-  return (
-    <>
-      {places.map((p) => (
-        <button
-          key={p.on}
-          type="button"
-          role="menuitem"
-          className="ss-item"
-          title={t("rterm.tip")}
-          onClick={() => {
-            onPick();
-            getSessions().startRemote(p.on, p.label);
-          }}
-          data-testid="session-remote"
-          data-on={p.on}
-        >
-          <span className="ss-ic">
-            <TermRowMark agent={null} size={16} />
-          </span>
-          <span className="ss-n ss-n-as">
-            <span className="ss-l">{t("rterm.name", { computer: p.label })}</span>
-          </span>
-        </button>
-      ))}
-    </>
   );
 }
 

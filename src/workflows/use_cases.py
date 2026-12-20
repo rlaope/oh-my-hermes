@@ -5,7 +5,14 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..local_store import atomic_write_json, ensure_dir, read_json_object, read_json_object_result, utc_now
+from ..local_store import (
+    atomic_write_json,
+    ensure_dir,
+    read_json_object,
+    read_json_object_result,
+    utc_now,
+    validate_json_artifact_dir,
+)
 from ..paths import OmhPaths
 from ..quality.reported_rate import reported_rate
 from ..coding.pi_family_interop import RUNTIME_SHORT_NAME
@@ -530,27 +537,15 @@ def validate_use_case_artifact(record: dict[str, Any]) -> list[str]:
 
 
 def validate_use_case_artifact_store(paths: OmhPaths) -> dict[str, Any]:
-    records: list[dict[str, Any]] = []
-    errors: list[str] = []
-    seen: set[str] = set()
-    for artifact_path in sorted(paths.use_case_artifacts_dir.glob("*.json")):
-        record, error = read_json_object_result(artifact_path)
-        if error:
-            errors.append(f"{artifact_path}: {error}")
-            continue
-        if not record:
-            continue
-        records.append(record)
-        artifact_id = str(record.get("artifact_id", ""))
-        if artifact_id in seen:
-            errors.append(f"duplicate artifact_id: {artifact_id}")
-        seen.add(artifact_id)
-        for item_error in validate_use_case_artifact(record):
-            errors.append(f"{artifact_id or '<unknown>'}: {item_error}")
+    records, errors = validate_json_artifact_dir(
+        sorted(paths.use_case_artifacts_dir.glob("*.json")),
+        id_key="artifact_id",
+        validate_record=validate_use_case_artifact,
+        index_path=paths.use_case_artifacts_index_path,
+        valid_index_versions=(USE_CASE_ARTIFACT_INDEX_SCHEMA_VERSION,),
+        index_error_message="use-case artifact index cache has unsupported schema_version",
+    )
     missing_goals = sorted({case.goal for case in USE_CASES} - {str(record.get("goal", "")) for record in records})
-    index = read_json_object(paths.use_case_artifacts_index_path)
-    if index and index.get("schema_version") != USE_CASE_ARTIFACT_INDEX_SCHEMA_VERSION:
-        errors.append("use-case artifact index cache has unsupported schema_version")
     return {
         "schema_version": "omh_use_case_artifact_validation/v1",
         "ok": not errors,

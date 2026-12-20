@@ -329,8 +329,15 @@ def _standalone_observation_file_lock(path: Path) -> Iterator[None]:
             os.close(descriptor)
 
 
-def _acquire_standalone_file_lock(handle: Any, lock_path: Path) -> str:
-    deadline = time.monotonic() + _STANDALONE_LOCK_TIMEOUT_SECONDS
+def _acquire_standalone_file_lock(
+    handle: Any,
+    lock_path: Path,
+    *,
+    timeout_seconds: float = _STANDALONE_LOCK_TIMEOUT_SECONDS,
+    poll_interval: float = _STANDALONE_LOCK_POLL_INTERVAL,
+    label: str = "standalone observation lock",
+) -> str:
+    deadline = time.monotonic() + timeout_seconds
     while True:
         try:
             if fcntl is not None:
@@ -345,8 +352,8 @@ def _acquire_standalone_file_lock(handle: Any, lock_path: Path) -> str:
             if exc.errno not in _LOCK_BUSY_ERRNOS:
                 raise
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"timed out waiting for standalone observation lock: {lock_path}") from exc
-            time.sleep(_STANDALONE_LOCK_POLL_INTERVAL)
+                raise TimeoutError(f"timed out waiting for {label}: {lock_path}") from exc
+            time.sleep(poll_interval)
 
 
 def _release_standalone_file_lock(handle: Any, mechanism: str) -> None:

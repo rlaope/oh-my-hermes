@@ -45,6 +45,7 @@ from .call_shape import bind as _bind
 from .call_shape import expected_to_fail as _expected_to_fail
 from .call_shape import shape as _shape
 from .consistency_trigger import turn_snapshots
+from .export_check import _named_lines
 from .impact_check import _imports_from as imports_from
 from .impact_check import find_importers, host_hook_timeout, module_names
 from .tools.lsp_nav_tool import workspace_relative
@@ -119,17 +120,6 @@ def format_note(rows: list[tuple[str, int, str]]) -> str:
         lines.append(f"... and {len(ordered) - len(shown)} more")
     lines.append("Update each call to the new signature.")
     return "\n".join(lines)
-
-
-def _named_lines(note: str) -> set[str]:
-    """The ``path:line`` of each row of the other notes."""
-    named: set[str] = set()
-    for line in note.splitlines() if isinstance(note, str) else ():
-        location, _, rest = line.partition(": ")
-        path, _, number = location.rpartition(":")
-        if rest and path and number.isdigit():
-            named.add(location)
-    return named
 
 
 def _changed_functions(snapshots: dict[str, str]) -> list[_Changed]:

@@ -83,6 +83,17 @@ def _wants_json(args: argparse.Namespace) -> bool:
     return bool(getattr(args, "json", False)) or output == "json"
 
 
+def _has_generic_failure_signal(payload: object) -> tuple[dict[str, object], bool]:
+    """Return `(summary_dict, failed)` for generic refusal/interruption/unit-failure signals."""
+    summary: dict[str, object] = payload if isinstance(payload, dict) else {}
+    if summary.get("refused") or summary.get("interrupted"):
+        return summary, True
+    units = summary.get("units")
+    if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
+        return summary, True
+    return summary, False
+
+
 def add_text_or_json_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON output.")
     parser.add_argument(

@@ -73,6 +73,8 @@ from ..routing.compound_intent import compound_request_segments
 from ..routing.recommend import recommend_skills
 from ..skills.catalog import installable_skill_names, routable_definitions
 from ..skills.catalog_types import SkillDefinition
+from ..system.append_only_store import is_sha256_hex as _is_sha256
+from ..system.local_store import key_set_errors as _key_set_errors
 
 
 WORKFLOW_COMPOSITION_SCHEMA_VERSION = "workflow_composition/v1"
@@ -708,21 +710,6 @@ def _gap_errors(payload: dict[str, Any]) -> list[str]:
     return errors
 
 
-def _key_set_errors(payload: object, expected: tuple[str, ...], label: str) -> list[str]:
-    if not isinstance(payload, dict):
-        return [f"{label} must be an object"]
-    present = set(payload)
-    allowed = set(expected)
-    errors: list[str] = []
-    missing = sorted(allowed - present)
-    if missing:
-        errors.append(f"{label} is missing keys: {', '.join(missing)}")
-    unexpected = sorted(present - allowed)
-    if unexpected:
-        errors.append(f"{label} has unexpected keys: {', '.join(unexpected)}")
-    return errors
-
-
 def _dedupe(values: Iterable[str]) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
@@ -744,10 +731,6 @@ def _is_blank(value: object) -> bool:
     if isinstance(value, list):
         return not [item for item in value if str(item).strip()]
     return not str(value).strip()
-
-
-def _is_sha256(value: str) -> bool:
-    return len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _int_value(value: object) -> int:

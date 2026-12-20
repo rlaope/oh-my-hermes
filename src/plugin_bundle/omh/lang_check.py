@@ -28,6 +28,8 @@ import os
 import re
 import time
 from pathlib import PurePath
+
+from .export_check import _named_lines
 from typing import Callable, Final, Mapping
 
 from .lsp_nav import inside
@@ -577,16 +579,6 @@ def _display(path: str, root: str | None) -> str:
     if root:
         return workspace_relative(path, root)
     return PurePath(path).as_posix()
-
-
-def _named_lines(note: str) -> set[str]:
-    named: set[str] = set()
-    for line in note.splitlines() if isinstance(note, str) else ():
-        location, _, rest = line.partition(": ")
-        path, _, number = location.rpartition(":")
-        if rest and path and number.isdigit():
-            named.add(location)
-    return named
 
 
 def _module_stem(path: str) -> str:

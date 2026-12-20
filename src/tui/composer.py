@@ -437,25 +437,6 @@ def _word_target(classes: Sequence[str], index: int, motion: str) -> int:
     return index
 
 
-def _next_word(units: Sequence[str], index: int) -> int:
-    """Vim's `W`: the start of the next word, across lines; the end of the text after the last."""
-    while index < len(units) and not units[index].isspace():
-        index += 1
-    while index < len(units) and units[index].isspace():
-        index += 1
-    return index
-
-
-def _end_of_word(units: Sequence[str], index: int) -> int:
-    """Vim's `E`: the last unit of the word after `index` (of this one when `index` is not its last)."""
-    index += 1
-    while index < len(units) and units[index].isspace():
-        index += 1
-    while index + 1 < len(units) and not units[index + 1].isspace():
-        index += 1
-    return min(index, len(units) - 1)
-
-
 def _line_of(units: Sequence[str], index: int) -> tuple[int, int]:
     """The logical line `index` is on: the index of its first unit and of the newline that ends it (or the end)."""
     start = end = index
