@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
+import json
 import re
 import unicodedata
 from typing import Any, Mapping
@@ -1849,13 +1851,10 @@ def _enriched_route(
 ) -> dict[str, object]:
     """The cached decision plus everything every consumer must see.
 
-    Both public entries route through here on purpose. The public payload path
-    used to call `_route_chat_message_cached` directly, skipping this block --
-    so the wrapper contract, and therefore every messenger behind the
-    `omh_interact` tool, never received `input_language`, the model-selection
-    `candidate_handoff`, or skill governance. The candidate-handoff feature was
-    invisible on the one surface it was built for, found when a mocked Slack QA
-    pass compared the tool payload against a direct router call.
+    Both public entries share the static route details, including the
+    input language and candidate handoff. Resolve the active design context
+    before any cache lookup, and apply current policy to a private copy
+    afterwards so one profile's restrictions never become another's.
 
     Both decide on the person's own words (`person_request_text`): the
     trigger note, reply pointer, backfill and, from a messaging source, the
@@ -1871,11 +1870,21 @@ def _enriched_route(
         source=source,
         min_confidence=min_confidence,
         context=active_design_direction_iteration,
-    ) or _clone_jsonish(
-        _route_chat_message_cached(
-            request, source, limit, min_confidence, message.strip() if host_context_removed(message) else request
-        )
     )
+    if route:
+        _add_route_details(route, request, message)
+    else:
+        route = _clone_jsonish(
+            _route_chat_message_cached(request, source, limit, min_confidence, "" if message == request else message)
+        )
+    if disabled_skills:
+        # Last, so a turned-off skill is taken out of every list built above
+        # (`capability_off`); a home with nothing off never reaches it.
+        route = route_without_disabled_skills(route, disabled_skills, message=message)
+    return _apply_skill_governance(route, skill_policy)
+
+
+def _add_route_details(route: dict[str, object], request: str, message: str) -> None:
     _render_routing_prompt_from_turn(route, request, message)
     # Attach the input script here rather than at each ChatRouteDecision site so
     # every route -- fast path, catalog path, and full scoring -- reports it.
@@ -1988,11 +1997,6 @@ def _enriched_route(
                 f"Routing reason: {route.get('reason', '')}"
             )
     route["route_decision"] = build_route_decision_contract(route)
-    if disabled_skills:
-        # Last, so a turned-off skill is taken out of every list built above
-        # (`capability_off`); a home with nothing off never reaches it.
-        route = route_without_disabled_skills(route, disabled_skills, message=message)
-    return _apply_skill_governance(route, skill_policy)
 
 
 def route_question_decline_reason(route: Mapping[str, object], message: str) -> str:
@@ -2257,11 +2261,67 @@ def _with_canonical_display_names(routing_message: str) -> str:
     return canonical
 
 
+def _repeat_route(message: str, route: dict[str, object]) -> Callable[[str], dict[str, object]] | None:
+    """Keep only a bounded route template, without the raw or executable message.
+
+    The router embeds the request in its prompt and can use the masked
+    request in each recommendation. Reattach those exact strings from the
+    next call. No magic placeholder can collide with user-provided content.
+    """
+    metadata = _clone_jsonish(route)
+    executable = executable_routing_text(message)
+    prompts = [(None, metadata, "routing_prompt")]
+    prompts.extend(
+        (index, row, "suggested_prompt")
+        for index, row in enumerate(metadata.get("recommendations", ())) if isinstance(row, dict)
+    )
+    fields: list[tuple[int | None, str, bool]] = []
+    for index, row, key in prompts:
+        prompt = row.get(key)
+        if not isinstance(prompt, str) or not prompt:
+            continue
+        if prompt.endswith(message):
+            body = message
+        elif executable and prompt.endswith(executable):
+            body = executable
+        elif len(prompt) > 2048:
+            return None
+        else:
+            continue
+        fields.append((index, key, body != message))
+        row[key] = prompt[:-len(body)]
+    encoded = json.dumps(metadata, ensure_ascii=False)
+    if len(encoded) > 32768 or any(
+        body and json.dumps(body, ensure_ascii=False)[1:-1] in encoded for body in (message, executable)
+    ):
+        return None
+
+    def render(text: str) -> dict[str, object]:
+        masked = executable_routing_text(text) if any(item[2] for item in fields) else ""
+        result = _clone_jsonish(metadata)
+        for index, key, use_masked in fields:
+            target = result if index is None else result["recommendations"][index]
+            target[key] += masked if use_masked else text
+        return result
+
+    return render
+
+
 @message_cache(
-    maxsize=8192,
-    text_size=lambda message, source, limit, min_confidence, original="": max(len(message), len(original)),
+    maxsize=8192, repeat=_repeat_route,
+    text_size=lambda request, source, limit, min_confidence, turn="": max(len(request), len(turn)),
 )
 def _route_chat_message_cached(
+    request: str, source: str, limit: int, min_confidence: str, turn: str = "",
+) -> dict[str, object]:
+    message = turn or request
+    original = message.strip() if host_context_removed(message) else request
+    route = _classify_route(request, source, limit, min_confidence, original)
+    _add_route_details(route, request, message)
+    return route
+
+
+def _classify_route(
     message: str,
     source: str,
     limit: int,

@@ -5698,7 +5698,12 @@ def awareness_context_match_degradation(message: str) -> str:
     return _awareness_context_matches_message_cached(message)[1]
 
 
-@message_cache(maxsize=512)
+def _repeat_awareness_match(_message: str, match: tuple[bool, str]) -> Callable[[str], tuple[bool, str]] | None:
+    # A transient localization failure must be retried on the next turn.
+    return None if match[1] else lambda _: match
+
+
+@message_cache(maxsize=512, repeat=_repeat_awareness_match)
 def _awareness_context_matches_message_cached(message: str) -> tuple[bool, str]:
     # This is the one function in the degradation design whose return type
     # changed. Every other helper takes a `degraded` accumulator parameter and
@@ -5874,7 +5879,12 @@ def _route_hint_with_action_labels(hint: dict[str, object]) -> dict[str, object]
     return copied
 
 
-@message_cache(maxsize=512)
+def _repeat_route_hint(_message: str, payload: dict[str, object]) -> Callable[[str], dict[str, object]] | None:
+    # The public reader already copies this metadata-only shape on every hit.
+    return None if "degradation" in payload else lambda _: payload
+
+
+@message_cache(maxsize=512, repeat=_repeat_route_hint)
 def _awareness_route_hint_cached(
     message: str, max_hints: int, context_removed: bool = False, plain_knowledge_question: bool = False,
     profile_owner: str = "", session_followup: bool = False,

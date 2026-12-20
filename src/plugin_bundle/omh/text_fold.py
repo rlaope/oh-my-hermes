@@ -14,6 +14,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import lru_cache, wraps
 from threading import local
+from typing import Any
+import hashlib
 import re
 import unicodedata
 
@@ -49,6 +51,7 @@ ROUTING_STOPWORDS = frozenset(
 # A count-only LRU can pin thousands of pasted logs, their folded forms,
 # token sets and rankings. Only short text gets a process lifetime.
 _PROCESS_TEXT_LIMIT = 2048
+_REPEAT_TEXT_LIMIT = 65536
 _request = local()
 
 
@@ -72,18 +75,27 @@ def routing_text_scope() -> Iterator[None]:
         del _request.caches
 
 
-def message_cache(*, maxsize: int, request_maxsize: int = 16, text_size: Callable[..., int] | None = None):
+def message_cache(
+    *, maxsize: int, request_maxsize: int = 16, text_size: Callable[..., int] | None = None,
+    repeat: Callable[[str, Any], Callable[[str], Any] | None] | None = None,
+):
     """An LRU for a message-first function, with request-only reuse of long text.
 
     Composite keys supply their text size, including any original hidden by
     masking. A zero maxsize keeps even short reads request-local. cache_info
     and cache_parameters describe the process LRU only.
+
+    A few pure readers can project a result without keeping the message.
+    Give each of those readers one extra slot keyed by the digest and its
+    small scalar options. Publish key and renderer together so concurrent
+    calls can evict one another but can never read each other's answer.
     """
     request_limit = min(maxsize, request_maxsize) if maxsize else request_maxsize
 
     def decorate(function):
         persistent = lru_cache(maxsize=maxsize)(function)
         first_parameter = function.__code__.co_varnames[0]
+        last = [None]
 
         @wraps(function)
         def read(*args, **kwargs):
@@ -93,15 +105,34 @@ def message_cache(*, maxsize: int, request_maxsize: int = 16, text_size: Callabl
                 size = text_size(*args, **kwargs)
             if maxsize and size <= _PROCESS_TEXT_LIMIT:
                 return persistent(*args, **kwargs) if kwargs else persistent(*args)
+            invoke = function
             caches = getattr(_request, "caches", None)
-            if caches is None:
-                return function(*args, **kwargs)
-            cache = caches.get(function)
-            if cache is None:
-                cache = caches[function] = lru_cache(maxsize=request_limit)(function)
-            return cache(*args, **kwargs)
+            if caches is not None:
+                invoke = caches.get(function)
+                if invoke is None:
+                    invoke = caches[function] = lru_cache(maxsize=request_limit)(function)
+            if (
+                repeat is not None and not kwargs and args and type(args[0]) is str
+                and _PROCESS_TEXT_LIMIT < len(args[0]) <= _REPEAT_TEXT_LIMIT
+                and all(type(arg) in (int, bool) or (type(arg) is str and len(arg) <= 128) for arg in args[1:])
+            ):
+                message = args[0]
+                key = (hashlib.sha256(message.encode("utf-8", "surrogatepass")).digest(), *args[1:])
+                # A concurrent clear replaces the slot. An in-flight reader
+                # can finish its call, but cannot refill the cleared cache.
+                slot = last
+                hit = slot[0]
+                if hit is not None and hit[0] == key:
+                    return hit[1](message)
+                value = invoke(*args)
+                render = repeat(message, value)
+                slot[0] = (key, render) if render is not None else None
+                return value
+            return invoke(*args, **kwargs)
 
         def clear():
+            nonlocal last
+            last = [None]
             persistent.cache_clear()
             cache = getattr(_request, "caches", {}).get(function)
             if cache is not None:
