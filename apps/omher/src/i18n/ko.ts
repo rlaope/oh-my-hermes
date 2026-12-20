@@ -3162,6 +3162,8 @@ export const ko: Record<Key, string> = {
   "voice.cancel": "취소",
   "voice.continue": "계속",
   "voice.opening": "마이크를 여는 중…",
+  "voice.warmupFailed": "음성 모델을 준비하지 못했어요. 받아쓰기는 계속 시도할게요.",
+  "voice.warmupRuntime": "VC++ 런타임이 없어요. PC에 맞는 Microsoft 공식 Visual C++ v14 재배포 패키지를 설치한 뒤 다시 시도하세요.",
   "voice.recording": "녹음 중",
   "voice.stopHint": "Enter나 마이크 버튼으로 멈추고, Esc로 버려요",
   "voice.transcribing": "받아쓰는 중…",

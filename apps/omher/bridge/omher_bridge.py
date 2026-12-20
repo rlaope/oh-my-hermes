@@ -22585,11 +22585,18 @@ class Bridge:
             raise BridgeError("bad_request", "active must be a boolean")
         which = "stt_lease" if kind == "stt" else "tts_lease"
         try:
-            await self._voice_send(bot, which, lambda: {"lease": lease, "active": active})
+            reply = await self._voice_send(bot, which, lambda: {"lease": lease, "active": active})
         except BridgeError as e:
             if e.code == "voice_unsupported":
                 return {"supported": False, "active": active}
             raise
+        if kind == "stt" and active and lease == "omher-dictation" and reply.get("action") == "error":
+            # Return only a code. A load failure, even WinError 126, does not identify a missing runtime.
+            error = reply.get("error")
+            missing = reply.get("provider") == "local" and isinstance(error, str) and re.fullmatch(
+                r"msvcp140(?:_1)?\.dll (?:was not found|is missing)\.?", error.strip(), re.ASCII | re.IGNORECASE,
+            )
+            return {"supported": True, "active": True, "warning": "missing_msvcp" if missing else "failed"}
         return {"supported": True, "active": active}
 
     async def op_voice_set_mode(self, p) -> dict:

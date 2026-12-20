@@ -258,7 +258,7 @@ Protocol version 1: 156 ops, 59 events. `?` marks an optional param. Types are T
 | `updates.component` | `component`, `mode` | `ComponentUpdate` |
 | `usage.read` | `sources?` | `UsageResult` |
 | `voice.info` | `bot` | `VoiceInfo` |
-| `voice.lease` | `bot`, `kind`, `lease`, `active` | `{ supported: boolean; active: boolean }` |
+| `voice.lease` | `bot`, `kind`, `lease`, `active` | `{ supported: boolean; active: boolean; warning?: "failed" \| "missing_msvcp" }` |
 | `voice.live_session` | `bot`, `sdp`, `history?` | `VoiceLiveSessionResult` |
 | `voice.live_status` | `bot` | `VoiceLiveStatus` |
 | `voice.set_mode` | `bot`, `mode` | `VoiceLiveStatus` |

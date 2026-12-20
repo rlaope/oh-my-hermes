@@ -134,6 +134,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
   const remote = useServerMode().mode === "remote";
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [line, setLine] = useState<Line | null>(null);
+  const [warmup, setWarmup] = useState<Key | null>(null);
   const [partial, setPartial] = useState("");
   const [ask, setAsk] = useState<VoiceInfo | null>(null);
   const [now, setNow] = useState(0);
@@ -401,6 +402,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     stopSpeech(); // an answer being read aloud would be recorded with the voice
     const my = ++gen.current;
     setLine(null);
+    setWarmup(null);
     setPhase({ kind: "opening" });
     let stream: MediaStream;
     try {
@@ -421,7 +423,12 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       leased: true, cutAfterStop: false, settled: false, heard: false, provider: "",
     };
     setPartial("");
-    void s.voiceLease(bot.name, "stt", "omher-dictation", true).catch(() => {});
+    void s.voiceLease(bot.name, "stt", "omher-dictation", true).then(({ warning }) => {
+      if (gen.current !== my || take.current !== k || k.settled || !k.leased) return;
+      if (warning === "failed" || warning === "missing_msvcp") {
+        setWarmup(warning === "missing_msvcp" && osOf() === "windows" ? "voice.warmupRuntime" : "voice.warmupFailed");
+      }
+    }).catch(() => {});
     try {
       k.slice = begin(k);
     } catch (e) {
@@ -588,7 +595,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
       <span ref={dot} className={`voice-dot${take.current?.meter ? " lvl" : ""}`} aria-hidden="true" data-testid="mic-level" />
       {/* the live region holds the words only: the clock changes every second and is not read out each time */}
       <span role="status" data-testid="mic-recording-status">
-        {t("voice.recording")}
+        {t("voice.recording")} {warmup && t(warmup)}
       </span>
       <span className="voice-time" aria-hidden="true" data-testid="mic-elapsed">
         {clock(Math.max(0, now - phase.started))}
@@ -606,7 +613,7 @@ export function useVoiceMic({ bot, offline, insert, focusBox }: {
     </div>
   ) : phase.kind === "transcribing" ? (
     <div className="voice-line" role="status" data-testid="mic-transcribing">
-      {t("voice.transcribing")} {cancelBtn}
+      {t("voice.transcribing")} {warmup && t(warmup)} {cancelBtn}
     </div>
   ) : line?.kind === "done" ? (
     <div className="voice-line quiet" role="status" data-testid="mic-done">
