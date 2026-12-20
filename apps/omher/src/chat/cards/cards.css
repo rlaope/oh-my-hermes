@@ -596,6 +596,8 @@
 }
 .th-link-card .th-link {
   display: flex;
+  /* Keep the entire row clickable when Reply and Preview stack taller than the text. */
+  align-self: stretch;
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;

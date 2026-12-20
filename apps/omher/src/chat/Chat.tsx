@@ -4,6 +4,7 @@ import { selectAsks, useStore, type MessageItem } from "../state/store";
 import { Header } from "./parts/Header";
 import { Timeline } from "./parts/Timeline";
 import { Composer } from "./parts/Composer";
+import { usePersistentChat } from "./parts/PersistentLine";
 import { OmhPromptLine } from "../onboarding/OmhPromptLine";
 import { ConnectBlock } from "./connect/ConnectBlock";
 import { LostTurnBlock } from "./parts/LostTurnBlock";
@@ -34,6 +35,11 @@ export function Chat() {
   }, [s.botsRead]);
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
   const chat = bot ? s.chats[bot.name] : undefined;
+  const asking = !!bot && selectAsks(s).some((a) => a.bot === bot.name);
+  const persistent = usePersistentChat(
+    !remote && !s.ui.thread && s.ui.view === "chat" && s.conn === "open" && bot && bot.status !== "offline" && !bot.name.includes(":") ? bot.name : null,
+    chat, asking, s.persistent,
+  );
   const latest = latestAnswer(chat?.items)?.id;
   const running = !!chat?.turn;
   const afterAnswer = useCallback(
@@ -62,7 +68,6 @@ export function Chat() {
   }
   // a thread of this bot (sidebar tree): the same parts, fed by the thread's chat
   if (s.ui.thread) return <ThreadChat bot={bot} thread={s.ui.thread} />;
-  const asking = selectAsks(s).some((a) => a.bot === bot.name);
   // the bridge is away (it reconnects by itself): the composer says so and waits, like a bot that is offline
   const away = s.conn !== "open";
   const Picker = slots.modelPicker;
@@ -99,6 +104,7 @@ export function Chat() {
         {/* Hermes lost a turn of this chat when it stopped mid-turn: the chat is paused until the person discards it */}
         <LostTurnBlock bot={bot.name} name={bot.display_name} chat={chat} offline={bot.status === "offline"} />
         <OmhPromptLine bot={bot} />
+        {persistent.line}
         <Composer
           key={bot.name}
           bot={bot}
@@ -111,6 +117,7 @@ export function Chat() {
           plugins
           modelControl={modelControl}
           onSend={(text) => void s.send(text)}
+          onDirectSend={persistent.input}
           onQueue={(text) => void s.send(text, { queue: true })}
           onVoiceSend={(text, opts) => s.send(text, opts)}
           onSendFiles={remote ? undefined : (text, files) => s.sendWithFiles(text, files)}

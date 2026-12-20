@@ -357,6 +357,7 @@ pub fn bridge_args(script: &Path) -> Vec<String> {
         "--port".into(),
         "0".into(),
         "--app".into(),
+        "--local-desktop".into(),
         "--exit-on-stdin-eof".into(),
     ]
 }
@@ -1271,7 +1272,7 @@ mod tests {
     #[test]
     fn child_args_ask_for_a_free_port_and_stdin_eof_exit() {
         let a = bridge_args(Path::new("/b/omher_bridge.py"));
-        assert_eq!(a, ["/b/omher_bridge.py", "--port", "0", "--app", "--exit-on-stdin-eof"]);
+        assert_eq!(a, ["/b/omher_bridge.py", "--port", "0", "--app", "--local-desktop", "--exit-on-stdin-eof"]);
         assert!(!a.iter().any(|w| w == "--token"), "the token rides the environment, never the argv");
         assert_eq!(BRIDGE_TOKEN_ENV, "OMHER_BRIDGE_TOKEN");
     }

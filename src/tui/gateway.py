@@ -136,6 +136,7 @@ class Event:
     type: str
     session_id: str | None
     payload: dict[str, Any]
+    admission_id: str = ""  # the shared owner's execution stamp, outside payload even on message.start
 
 
 @dataclass(frozen=True)
@@ -214,10 +215,12 @@ def _parse_frame(line: str) -> Inbound:
     if method == "event" and isinstance(params, dict) and isinstance(params.get("type"), str):
         session_id = params.get("session_id")
         payload = params.get("payload", {})
+        admission = params.get("admission_id")
         return Event(
             type=params["type"],
             session_id=session_id if isinstance(session_id, str) else None,
             payload=payload if isinstance(payload, dict) else {},
+            admission_id=admission if isinstance(admission, str) and admission.strip() else "",
         )
     request_id = frame.get("id")
     if isinstance(method, str) and isinstance(request_id, str) and isinstance(params, dict):

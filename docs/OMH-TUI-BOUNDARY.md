@@ -256,8 +256,11 @@ On a turn this terminal submitted, Hermes may finish after a DAG settlement
 without a file edit and therefore without calling `pre_verify`. The foreground
 TUI can ask the parent to take the next authorized step when the last tool
 result is a successful `omh_dag` settlement, optionally followed by status
-for the same run. Any observed `patch` or `write_file` call leaves the entire
-turn to Hermes' own verification gate, even if it preceded the settlement.
+for the same run. A landed or unresolved `patch` or `write_file` leaves the
+entire turn to Hermes' own verification gate, even if it preceded the
+settlement. A matching failed edit with no sign of a write no longer hides
+a later settlement. An incomplete call or an ambiguous result still holds
+the turn, as does a successful write followed by another edit that fails.
 The TUI reads the named run in this conversation and shows a
 three-second countdown that Esc cancels. After the default-model check it
 rechecks the same run, progress token and action. A changed or repeated step
@@ -270,6 +273,43 @@ a user stop or decision, a draft, a queue, a live child, a pause or an
 exhausted spend limit holds it. Another client's turn, a status-only read,
 a refused next wave and a missing structured tool result cannot start one.
 This applies only while this terminal is open.
+
+### Persistent mode
+
+In the main composer, type `/persistent start Fix the failing tests`. To
+supply the objective in the next message, enter `/persistent start` alone.
+A direct request such as “Fix the build and keep working until all tests
+pass” can also start the mode. The terminal handles the command locally,
+including during a turn. It never asks the plugin to start a second goal.
+A standing Hermes goal, plan mode or a busy session prevents a new start.
+The command needs a stored session, its Hermes home and its OMH home.
+
+`/persistent status` shows the strategy, round and time limits, progress,
+review and the reason for any pause. The terminal shows the running state
+above the composer and counts down to a follow-up there. Esc cancels a
+wait. `/persistent pause` prevents another round, `/persistent resume` asks
+Hermes to check the last checkpoint and continue, and `/persistent stop`
+ends the mode and interrupts its own admitted, running turn. These controls
+do not cancel work delegated to other sessions.
+
+Only an admitted main turn this terminal submitted can advance the mode.
+The shared gateway may acknowledge an idle prompt as queued. The terminal
+waits for `message.start` carrying the same admission ID on the event
+envelope. A queue receipt without that ID, a different turn or mismatched
+tool and completion events cannot authorize a follow-up. The same check
+protects ordinary DAG recovery. A stop requested before a turn starts
+can interrupt only the matching admission.
+
+The foreground input loop passes completed tool results and the turn's
+final reply to the shared controller. It checks the session, queue, draft,
+decisions and live children again after the default-model check and sends
+at most one prompt through the ordinary gateway path. This replaces the
+two automatic recovery paths for that turn. External waits use the same
+cancellable countdown. A decision or disconnect pauses continuation.
+A reopened session requires explicit resume. No process keeps the loop
+running after the terminal closes.
+
+### Onboarding and image previews
 
 The onboarding prompt is also sent automatically.
 It goes only when `omh` was launched with `--onboard model-setup`. The accepted
@@ -814,7 +854,9 @@ siblings; it does not create or edit prompts, nor archive conversation text.
 Cancel and no-op saves leave it untouched. Validation precedes either a chains
 or identities write, but the two files are not a transaction: a partial I/O
 failure reports which category edits were already saved. All remaining files
-it writes are metadata: the
+it writes are metadata: Persistent mode's revision, limits, counters and
+evidence identifiers under `<omh_home>/runtime/persistent/` (scoped by
+Hermes home and stored session, with no objective or tool text), the
 launcher's active-session file (the session id); when `omh` launched it, the
 file `omh` named in `OMH_TUI_SESSION_FILE`, in `omh`'s private 0700 launch
 directory (opened `O_NOFOLLOW`, mode 0600), holding the open session's id, the

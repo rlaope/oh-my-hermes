@@ -383,6 +383,10 @@ LAZY_WATCH_UNSUPPORTED = "lazy watch unsupported on the shared gateway"
 TRANSCRIPT_NEXT_CURSOR = "next_cursor"
 TRANSCRIPT_ROW_TRUNCATED = "truncated"
 
+# `prompt.submit` on a shared gateway first acknowledges the input in the owner's FIFO.
+# Only a matching `message.start` claims this admission for execution.
+PROMPT_QUEUED = "queued"
+
 # `session.redirect`'s and `session.steer`'s `status` (`contracts/sessions.py` `CorrectionStatus`;
 # `tui_gateway/methods_session_interrupt.py`, `agent/interrupt_control.py`). `redirected` is `session.redirect`'s
 # only: during a model request Hermes cancelled that request and retries it with the text as a user message, and

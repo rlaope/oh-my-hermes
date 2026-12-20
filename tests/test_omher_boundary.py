@@ -1810,7 +1810,8 @@ class DocPins(unittest.TestCase):
         # (a new write to Hermes state, through rule 41's runner) and reads `machines list --json` back.
         # 106: local room-to-task bookmarks use only board-scoped Hermes show reads.
         # 107: host suggestions add online Tailscale peers from one read-only `tailscale status --json`.
-        self.assertTrue(6 <= len(rules) <= 107, len(rules))
+        # 108: foreground local Bot Chat alone may continue an opted-in Persistent Mode run.
+        self.assertTrue(6 <= len(rules) <= 108, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -5105,6 +5106,27 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertEqual(sorted(set(re.findall(r'call\("([a-z.]+)"', probe))), ["bots.list", "hello"])
         # the peer URL is the forwarded loopback port only
         self.assertIn(r'PEER_URL = re.compile(r"ws://127\.0\.0\.1:[0-9]{1,5}/\?token=[0-9a-f]{32}")', self.bridge)
+
+
+class PersistentChatIsRule108(unittest.TestCase):
+    def test_foreground_local_bot_chat_only(self) -> None:
+        rule = DOC.read_text(encoding="utf-8").split("\n108. ", 1)[1].split("\n\n", 1)[0]
+        for phrase in ("foreground local Bot Chat", "waiting ticket", "chat.persistent", "active native goal"):
+            self.assertIn(phrase, rule)
+        self.assertIn('"--local-desktop".into()', (SHELL / "bridge.rs").read_text(encoding="utf-8"))
+        self.assertNotIn("--local-desktop", (SHELL / "peers.rs").read_text(encoding="utf-8"))
+        self.assertIn('"chat.persistent": { send: "never"', (UI_SRC / "lib/remoteOps.ts").read_text(encoding="utf-8"))
+        source, _, fns = _bridge_ast()
+        self.assertEqual(source.count("prompt.submit"), 1)
+        controller = ast.unparse(fns["op_chat_persistent"])
+        for guard in ("self.local_desktop", "ws not in self.clients", "mode.owner is not ws", "conn.main_stored",
+                      "conn.persistent_queued", "conn.prompts", "session.control.read", "mode.driver.take(live_child=bool(mode.children))",
+                      "mode.ticket", "contract.parse(text)", "self._submit_input(conn, conn.main_id"):
+            self.assertIn(guard, controller)
+        for forbidden in ("session.create", "session.resume", "self._spawn(", "subprocess", "approval.respond"):
+            self.assertNotIn(forbidden, controller)
+        self.assertIn("from omh.plugin_bundle.omh import persistent", ast.unparse(fns["persistent_contract"]))
+        self.assertNotIn("contract.parse(", ast.unparse(fns["op_chat_send"]))
 
 
 class TailscalePeerSuggestionsIsRule107(unittest.TestCase):
@@ -10037,7 +10059,9 @@ class NextPromptIsRule96(unittest.TestCase):
     def test_a_fill_only_fills_the_box(self) -> None:
         fill = self.composer.split("const fillSuggestion = () => {", 1)[1].split("\n  };", 1)[0]
         self.assertEqual([line.strip() for line in fill.strip().splitlines()],
-                         ["placeCaret.current = ghost.length;", "edit(ghost);", "dropSuggestion(bot.name);"])
+                         ["prefilledText.current = ghost;", "placeCaret.current = ghost.length;", "edit(ghost);",
+                          "dropSuggestion(bot.name);"])
+        self.assertIn("outText !== prefilledText.current", self.composer)
         branch = self.composer.split("const key = suggestionKey(", 1)[1].split("return;\n                }", 1)[0]
         self.assertIn('if (key === "fill") fillSuggestion();', branch)
         self.assertIn("else dropSuggestion(bot.name);", branch)

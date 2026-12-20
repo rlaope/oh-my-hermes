@@ -1,0 +1,200 @@
+"""Foreground Persistent Mode. Only the main composer's direct input can authorize a run.
+
+The session's gateway still owns every turn. A controller can request one next prompt after
+a matching, admitted turn. Nothing here runs on a timer outside the terminal's input loop.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+import json
+from typing import TYPE_CHECKING, Any
+
+from ..plugin_bundle.omh import persistent_input
+from .markdown import clean_text
+from .style import Line, Span
+from .transcript import NOTICE_INFO, NOTICE_WARN, NoticeBlock, as_text
+from .turn_ends import TURN_STOPPED
+from .width import truncate_line
+
+if TYPE_CHECKING:
+    from ..plugin_bundle.omh.persistent import Persistent
+
+
+class PersistentMixin:
+    persistent: Persistent | None = None
+    persistent_turn: object | None = None
+    persistent_admitted = False
+    suggested_input = ""
+
+    def _restore_persistent(self, *, requested: bool = False) -> None:
+        home, hermes = self._omh_home(), self.environ.get("HERMES_HOME")
+        self.persistent = None
+        if home and hermes and self.stored_id:
+            if not requested and not persistent_input.state_path(home, hermes, self.stored_id).is_file():
+                return
+            from ..plugin_bundle.omh.persistent import Persistent
+
+            self.persistent = Persistent(home, hermes, self.stored_id, clock=self.wall_clock)
+
+    def _persistent_waiting(self) -> bool:
+        return self.persistent is not None and self.persistent.state == "waiting"
+
+    def _hold_persistent(self, reason: str) -> None:
+        mode = self.persistent
+        if mode is not None and mode.state in ("active", "waiting", "armed"):
+            mode.hold(reason)
+            self.dirty = True
+
+    def _persistent_notice(self, text: str, level: str = NOTICE_INFO) -> None:
+        if self.transcript.command is not None:
+            self.transcript.add_notice(text, level)
+        else:
+            # A control entered mid-stream, or a terminal verdict, must not seal a partial reply.
+            self.transcript.add_aside(NoticeBlock(text, level))
+
+    def _persistent_line(self, cols: int) -> Line | None:
+        mode = self.persistent
+        if mode is None or mode.state not in ("armed", "active", "waiting", "paused"):
+            return None
+        # The countdown, cancellation key and pause reason come before details on narrow terminals.
+        status = mode.status()
+        words = mode.line()
+        if mode.state == "waiting":
+            words = (f"Persistent {status['wait_seconds']}s · Esc pauses · {status['rounds']}/{status['max_rounds']} rounds"
+                     f" · {status['elapsed_seconds'] // 60}/{status['max_seconds'] // 60} min · {status['progress']}"
+                     f" · review {status['review']} · {status['strategy']} · {status['reason']}")
+        elif mode.state == "paused":
+            words = f"Persistent paused · {status['reason']} · /persistent resume"
+        return truncate_line((Span(" ".join(clean_text(words).split()), self.theme.label),), cols)
+
+    def _persistent_slash(self, text: str, images: tuple, depth: int) -> None:
+        if depth:
+            self._persistent_notice("Type /persistent directly to control the session.", NOTICE_WARN)
+            return
+        self._persistent_command(persistent_input.parse(text), text, images)
+
+    def _persistent_input(self, text: str, shown: str, images: tuple) -> bool:
+        """Direct non-command input, before a busy turn can turn it into a steer."""
+        suggested, self.suggested_input = self.suggested_input, ""
+        if text == suggested:
+            self._hold_persistent("New prompt")
+            return False
+        if (shown or text).strip().startswith(("/", "!")):
+            return False
+        # Never expand a paste chip into an activation phrase.
+        control = persistent_input.parse(text) if not shown or shown == text else None
+        if control is None and self.persistent is not None and self.persistent.state == "armed":
+            control = ("start", text)
+        if control is None:
+            self._hold_persistent("New prompt")
+            return False
+        self._cancel_auto_continue("new input")
+        self._persistent_command(control, text, images)
+        return True
+
+    def _persistent_command(self, control: tuple[str, str] | None, text: str, images: tuple = ()) -> None:
+        if control is None or control[0] in ("help", "invalid"):
+            self._persistent_notice(persistent_input.HELP)
+            return
+        if self.persistent is None:
+            self._restore_persistent(requested=True)
+        mode = self.persistent
+        if mode is None or not self.sid:
+            if not text.startswith("/"):
+                self._give_back(text, images)
+            self._persistent_notice("Persistent mode needs a local, stored Hermes session.", NOTICE_WARN)
+            return
+        action, objective = control
+        if action in ("start", "resume"):
+            if action == "start" and mode.state in ("active", "waiting"):
+                self._hold_persistent("Another objective was requested")
+            if images or self._automatic_prompt_held():
+                if not text.startswith("/"):
+                    self._give_back(text, images)
+                self._persistent_notice(
+                    "Persistent mode needs an idle main session with no standing goal, draft, images or pending input.",
+                    NOTICE_WARN)
+                return
+            self.auto_continues = 0
+            self.suggestion = None
+        prompt = mode.command(action, objective)
+        self._persistent_notice(mode.line())
+        if action == "stop" and mode.state == "stopped":
+            if not self._busy():
+                self._note_turn(TURN_STOPPED)  # a waiting DAG cannot restart itself on the next launch
+            self._interrupt_persistent()
+        if not prompt and action == "start" and objective and not text.startswith("/"):
+            self._give_back(text, images)
+        if prompt:
+            self._start_turn("", lambda: self._send_persistent(mode, prompt, objective))
+
+    def _interrupt_persistent(self) -> None:
+        # A stop may precede either the admission receipt or message.start. It may never stop a foreign turn.
+        if (self.persistent is not None and self.persistent.state == "stopped" and self.persistent_turn is not None
+                and self.turn_ours and self.persistent_admitted and not self.interrupting):
+            self._stop_turn()
+
+    def _send_persistent(self, mode: Persistent, prompt: str = "", shown: str = "") -> None:
+        """A model check can wait on a picker. Recheck ownership and every hold before taking a round."""
+        if mode is not self.persistent or mode.state != ("active" if prompt else "waiting"):
+            self._drain_unless_busy()
+            return
+        if self._automatic_prompt_held(allow_children=not prompt) or self.decoder.holding:
+            self._hold_persistent("Another task, draft or decision needs attention")
+            self._drain_unless_busy()
+            return
+        if not prompt:
+            prompt = mode.take(live_child=any(agent.finished_at is None for agent in self.roster.agents.values()))
+        if not prompt:
+            if mode.state != "waiting":
+                self._persistent_notice(mode.line())
+            self.dirty = True
+            return
+        self.persistent_turn = object()
+        self.persistent_admitted = False
+        self._submit_prompt(prompt, shown=shown or mode.line())
+
+    def _persistent_when_due(self) -> None:
+        mode = self.persistent
+        if (mode is None or mode.state != "waiting" or self.decoder.holding
+                or self.starting is not None or mode.due_in() > 0):
+            return
+        if self._automatic_prompt_held(allow_children=True):
+            self._hold_persistent("Another task, draft or decision needs attention")
+            return
+        self._start_turn("", lambda: self._send_persistent(mode))
+
+    def _observe_persistent(self, payload: Mapping[str, Any]) -> None:
+        mode = self.persistent
+        if mode is not None and mode.state == "active" and self.persistent_turn is not None and self.turn_ours:
+            if not self.persistent_admitted:
+                self._hold_persistent("Missing admission receipt")
+                return
+            result = payload.get("result")
+            if payload.get("is_error") is True:
+                # Preserve denials and approval requests, but the executor's failure wins over a success-shaped body.
+                if isinstance(result, str):
+                    try:
+                        result = json.loads(result)
+                    except (ValueError, RecursionError):
+                        result = None
+                result = {**(result if isinstance(result, Mapping) else {}), "error": "Tool failed"}
+            mode.observe(as_text(payload.get("name")), result, payload.get("args"))
+
+    def _finish_persistent(self, payload: Mapping[str, Any]) -> None:
+        """A paused or stopped turn still belongs to this mode, so ordinary recovery must stay off."""
+        mode = self.persistent
+        if mode is None or mode.state != "active":
+            return
+        status = as_text(payload.get("status"))
+        if (not self.persistent_admitted or not self.turn_ours or self.stop_asked or self.interrupting
+                or self.hermes_queued or self.cut_in is not None or self.goal is not None
+                or status not in ("complete", "error") or payload.get("paused") or payload.get("unsaved")
+                or payload.get("partial") or self._auto_continue_held()):
+            self._hold_persistent("Turn interrupted or awaiting input")
+            return
+        error = as_text(payload.get("error")) or as_text(payload.get("failure_reason"))
+        mode.finish(error or as_text(payload.get("text")), error=bool(error) or status == "error")
+        if mode.state != "waiting":
+            self._persistent_notice(mode.line())
+        self.dirty = True

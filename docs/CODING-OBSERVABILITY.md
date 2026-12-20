@@ -507,6 +507,66 @@ terminal's background; a printed command cannot ask the terminal for it as
 the TUI does, so with no name, in a pipe, with `NO_COLOR` and with `--json` it
 prints plain text. A chat post is always plain text.
 
+### Persistent mode for a long task
+
+In the OMH terminal or a local OMHER Bot Chat, send
+`/persistent start Fix the failing tests and verify the fix`. You can also
+send `/persistent start` alone, then type the objective in your next message.
+For a specific workflow, try `persistent dag-ulw fix the build` or
+`persistent ulw update the guide`. A direct request like “Fix the build
+and keep working until all tests pass” can also start a run. Ordinary
+requests keep their usual behavior. Use the explicit command for a long
+or ambiguous objective.
+
+- `/persistent status` shows the workflow, elapsed time, rounds, progress
+  and review status.
+- `/persistent pause` prevents the next round. `/persistent resume` checks
+  the same conversation and continues with the remaining time and rounds.
+- `/persistent stop` ends the objective and asks Hermes to interrupt its
+  own admitted turn. Separately running children keep their own controls.
+
+Keep the terminal open or the local Bot Chat visible. A reopened session
+requires an explicit resume. Decisions, new input, a competing Hermes goal
+and uncertain execution can pause the run. A native Hermes messaging
+client can display instructions for using its own `/goal` commands. It
+does not run the OMH foreground loop.
+
+Each round is a prompt in the same session. After a turn the controller
+checks the observed tool results and any tracked DAG. It waits three
+seconds before a normal follow-up. Hermes can request a longer wait for
+a pending check, such as CI. The client can also wait for a running child
+without spending another model turn. The usual DAG limits on repairs,
+extensions and spending still apply. A code change needs a verified DAG
+and an accepted read-only review by a separate child covering the work.
+A plain answer without those checks can only be reported as unverified.
+
+Optional limits go in the active Hermes profile's `config.yaml` in block
+form. These are the defaults.
+
+```yaml
+plugins:
+  entries:
+    omh:
+      settings:
+        persistent_max_rounds: 50
+        persistent_max_minutes: 120
+        persistent_max_errors: 3
+        persistent_max_stalls: 3
+```
+
+Rounds include the first prompt (1–500). Minutes include pauses and waits
+(1–1440). Consecutive errors and rounds without new evidence each allow
+1–10. Resuming clears the consecutive counts. The other limits stay fixed
+for the objective. The optional `persistent_max_spend_usd` checks recorded
+cost for the session and its children, including earlier work. Leave it
+unset to disable this check. Zero or incomplete pricing prevents another
+round when the check is configured. Limits are checked before a prompt,
+so a running turn can cross a limit.
+
+The session file under `OMH_HOME/runtime/persistent/` stores the limits,
+counters, run identifiers and fingerprints. The objective and tool output
+stay out of that file. Hermes retains its usual conversation history.
+
 ### Repair limits and independent follow-up work
 
 The parent can set `max_repair_cycles` on `omh_dag action=define` when the
