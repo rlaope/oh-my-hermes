@@ -4986,6 +4986,8 @@ selected_workflow=ultraprocess
                 self.assertFalse(domain_signals_impl.classify_clarification_relevance(message).applies)
 
     def test_relevance_classification_and_normalization_run_once_per_request(self) -> None:
+        # Measure one cold route. An earlier case on the same worker can have cached this exact input.
+        chat_router_impl._route_chat_message_cached.cache_clear()
         for message in (
             "DSO revenue cutoff",
             "four-fifths rule",
