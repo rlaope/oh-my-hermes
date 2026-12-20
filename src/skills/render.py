@@ -3272,12 +3272,15 @@ def _workflow_full_body(
     )
     if target == "hermes" and name in WORKFLOW_TITLES:
         framing = {
-            "ultrawork": "Use `/agents <task>` in OMH to coordinate workers. The installed skill is `ulw-work`.",
+            "ultrawork": "Use `/agents <task>` in OMH to coordinate workers. The installed skill is `ulw-work`. "
+                         "In messenger replies, let OMH show Agents progress once. Report decisions and blockers "
+                         "in plain language. Only a recorded DAG has a DAG progress count.",
             "dag-ulw": "Use `/dag <task>` in OMH to start a graph. `/dag` alone opens the graph. "
                        "The installed skill is `dag-ulw`.",
             "loop": "In the OMH terminal or local OMHER, `/persistent start <goal>` and the legacy "
                     "`/ulw-loop <goal>` share one foreground controller. Plan, act and review within its limits. "
-                    "On Discord or Telegram only an explicit Persistent command can request background work. "
+                    "On Discord, Slack or Telegram only an explicit Persistent command can request background work. "
+                    "Use `/hermes persistent start <goal>` in a Slack DM with the command enabled. "
                     "Loading this skill never grants continuation or starts another controller.",
         }[name]
     awareness = awareness_workflow_context_markdown(name) if target == "hermes" else ""

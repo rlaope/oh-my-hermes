@@ -17,7 +17,7 @@ metadata:
 
 For visual iterations, keep the strongest valid render and test a neighboring state. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
-In the OMH terminal or local OMHER, `/persistent start <goal>` and the legacy `/ulw-loop <goal>` share one foreground controller. Plan, act and review within its limits. On Discord or Telegram only an explicit Persistent command can request background work. Loading this skill never grants continuation or starts another controller.
+In the OMH terminal or local OMHER, `/persistent start <goal>` and the legacy `/ulw-loop <goal>` share one foreground controller. Plan, act and review within its limits. On Discord, Slack or Telegram only an explicit Persistent command can request background work. Use `/hermes persistent start <goal>` in a Slack DM with the command enabled. Loading this skill never grants continuation or starts another controller.
 
 ## Why This Exists
 

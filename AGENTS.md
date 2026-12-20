@@ -178,9 +178,11 @@ and evidence obvious to a reviewer reading the PR without the chat history.
     PR from it, and push fixes to and comment on a PR it opened, never merge,
     force-push, push to the default branch, or touch a PR it did not open.
     `omh` runs no forge command; INVARIANT 3 is unchanged.
-  - **Persistent Mode**. Explicit, authorized Discord or Telegram
-    requests may manage one sender-bound Hermes Kanban goal and opt into
-    native DM notifications. Local background requests use the same worker
+  - **Persistent Mode**. Explicit, authorized Discord, Slack or Telegram
+    requests may manage one sender-bound Hermes Kanban goal. Slack requires
+    a matching original message timestamp or slash trigger ID, workspace,
+    user, channel and thread. Only Discord and Telegram support native DM
+    subscriptions for these goals. Local background requests use the same worker
     through the TUI and OMHER. Profile-local checkpoints join attempts,
     enforce shared budgets and bind successor DAGs to confirmed failures.
     Hermes owns execution. See `docs/IMPLEMENTATION-BOUNDARIES.md`.

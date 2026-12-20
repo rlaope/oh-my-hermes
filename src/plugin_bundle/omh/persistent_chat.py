@@ -11,10 +11,13 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import time
 from typing import Any
 
-from . import persistent_background, persistent_input, persistent_objectives, runtime_paths
+from . import dag_run, persistent_background, persistent_input, persistent_objectives, runtime_paths
 from .awareness_delivery import LOCK_MECHANISM_NONE, _awareness_delivery_lock, _write_delivery_record
+from .kanban_board_reader import conversation_session_ids
+from .kanban_dag_guard import dispatch_binding
 
 _BOARD = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _TASK = re.compile(r"t_[a-f0-9]{4,64}")
@@ -80,7 +83,8 @@ def _selection(path: Path, scope: str) -> tuple[str, str, str] | None:
 
 def _notify(conn, home: Path, source, profile: str, task_id: str) -> bool:
     """Use only the native, passive DM notification. Never wake an agent or send to a channel."""
-    if source.chat_type != "dm":
+    # Hermes subscriptions have no workspace field. A Slack chat ID alone is insufficient.
+    if source.chat_type != "dm" or source.platform.value not in ("discord", "telegram"):
         return False
     try:
         from hermes_cli import kanban_db_notify
@@ -118,24 +122,130 @@ def _lookup(kb, conn, profile: str, key: str, record: dict):
     return task
 
 
-def _status(task, record: dict[str, Any]) -> str:
+def _current_worker(kb, board: str, task, record: dict[str, Any], now: float) -> bool:
+    """A replacement can claim the card before its first turn updates the checkpoint."""
+    run_id = getattr(task, "current_run_id", None)
+    expires = getattr(task, "claim_expires", None)
+    if (type(run_id) is not int or run_id <= 0 or not getattr(task, "claim_lock", None)
+            or (expires is not None and (type(expires) not in (float, int) or not expires > now))):
+        return False
+    return record["dispatch"] == dispatch_binding(
+        board=board, db=kb.kanban_db_path(board=board), task_id=task.id, kanban_run_id=run_id)
+
+
+def _dag_progress(home: Path, record: dict[str, Any], now: float) -> str:
+    """Read one linked plan in this worker's dispatch. A previous attempt is never a fallback."""
+    session = record.get("active_session")
+    if not session or not record["runs"] or os.environ.get("OMH_SUBAGENT_GRAPH", "").strip().lower() == "off":
+        return ""
+    link = record["runs"][-1]
+    source = link["session"]
+    if "successor" in link or (source != session and source not in conversation_session_ids(home, session)):
+        return ""
+    try:
+        store, _ = runtime_paths.resolve_homes(hermes_home=home)
+        path = dag_run.record_path(store, source, link["run"])
+        plan = None if path.parent.is_symlink() else dag_run.read_run(path)
+        if (not plan or not link.get("defined_at") or not link.get("digest")
+                or plan.get("kanban_dispatch") != record["dispatch"]
+                or plan.get("session_id") != source or plan["run"] != link["run"]
+                or link.get("defined_at") != plan.get("defined_at") or link.get("digest") != plan.get("digest")):
+            return ""
+        # Only settled outcomes are counted. A dispatch or a prepared replacement proves no work ran.
+        derived = dag_run.derive(plan, [], now)
+        state = dag_run.run_state(plan, derived)
+        if state not in ("running", "needs_repair"):
+            return ""
+        counts = dag_run.counts(plan, derived)
+        if not any(node["attempts"] for node in plan["nodes"]):
+            noun = "task" if counts["total"] == 1 else "tasks"
+            return f"{dag_run.DAG_CHAT_LABEL} · {counts['total']} {noun} planned"
+        detail = f" · {counts['failed']} failed" if counts["failed"] else ""
+        return f"{dag_run.DAG_CHAT_LABEL} · {counts['done']}/{counts['total']} done{detail}"
+    except (OSError, ValueError, KeyError, TypeError, IndexError, RuntimeError, OverflowError, dag_run.DagRefusal):
+        return ""  # The authorized objective still has a status even when its plan is unreadable.
+
+
+def _resume_hold(kb, home: Path, board: str, task, record: dict[str, Any]) -> str:
+    """A reason to withhold the resume action, based on the same checks as the command."""
+    if record["pending"]:
+        return "a previous tool result needs confirmation in Hermes Kanban"
+    if persistent_objectives.exhausted(record, time.time()):
+        return "the time or turn limit was reached"
+    exhausted = {
+        "Strategy limit reached. Review the remaining criteria.": "the strategy limit was reached",
+        "Verification or review missing and no extension remains": "verification still needs review in Hermes Kanban",
+        "Persistent session limit reached.": "the session limit was reached",
+    }
+    if record["reason"] in exhausted:
+        return exhausted[record["reason"]]
+    if task.status != "blocked" or record["state"] in ("completed", "stopped"):
+        if record["reason"].startswith("This task needs a human decision."):
+            return "approval needed in Hermes Kanban"
+        return "check the current card in Hermes Kanban"
+    try:
+        root = kb.kanban_home().resolve()
+        _board(kb, root, pinned=board)
+        budget = persistent_background.limits(home)
+    except (ValueError, OSError):
+        return "check the board and profile settings in Hermes Kanban"
+    if record["max_turns"] > budget["rounds"] or record["max_seconds"] > budget["minutes"] * 60:
+        return "the profile limits have changed"
+    return ""
+
+
+def _status(kb, home: Path, board: str, task, record: dict[str, Any]) -> str:
+    """A chat-safe summary. Never echo a board ID, a task body or a raw worker message."""
+    prefix = "🟢 Persistent · "
     state = record["state"]
-    if task.status == "done" and state != "completed":
-        state = "unverified"
-    elif task.status == "blocked" and state not in ("stopped", "completed"):
-        state = "paused"
-    strategy = record["strategy"]
-    if not re.fullmatch("[a-z0-9_ -]{1,64}", strategy) or not re.fullmatch("[a-z_]{1,20}", task.status):
-        raise ValueError("Invalid persistent status")
-    runs, sessions = len(record["runs"]), len(record["sessions"])
-    details = (f"Persistent task {task.id} · {state} · Kanban {task.status}. "
-               f"Strategy {strategy} · {runs} DAG run{'s' if runs != 1 else ''} "
-               f"· {sessions} session{'s' if sessions != 1 else ''} · {record['turns']}/{record['max_turns']} turns.")
-    if state == "paused":
-        return details + " Use /persistent resume or /persistent stop."
-    if state in ("running", "queued"):
-        return details + " Use /persistent pause or /persistent stop."
-    return details
+    if state == "stopped" or task.status == "archived":
+        return prefix + "stopped."
+    if task.status == "done":
+        if state == "completed" and record.get("review") == "passed":
+            return prefix + "completed · verification and independent review passed."
+        return prefix + "finished · result unverified. Check Hermes Kanban."
+    if task.status == "review":
+        return prefix + "waiting for review in Hermes Kanban."
+    if state == "completed":
+        return prefix + "waiting for confirmation in Hermes Kanban."
+    if state == "paused" or task.status == "blocked":
+        hold = _resume_hold(kb, home, board, task, record)
+        if hold:
+            return prefix + f"paused · {hold}. Use /persistent stop to close this task."
+        reason = {
+            "Paused by user": "paused by you",
+            "Run paused or stopped": "paused · a plan needs attention",
+            "This task needs a human decision. Use kanban_block kind=needs_input and request approval.":
+                "paused · approval needed",
+        }.get(record["reason"])
+        if not reason:
+            reason = {
+                "dependency": "paused · waiting on a dependency",
+                "needs_input": "paused · your input is needed",
+                "capability": "paused · a required tool is unavailable",
+            }.get(getattr(task, "block_kind", None), "paused · check Hermes Kanban")
+        return prefix + reason + ". Use /persistent resume or /persistent stop."
+    parts = []
+    if task.status == "running" and state == "running":
+        now = time.time()
+        if _current_worker(kb, board, task, record, now):
+            if progress := _dag_progress(home, record, now):
+                parts.append(progress)
+            parts.append("running in the background")
+            strategy = {"isolate-regression": "isolating the failure", "change-design": "trying a different design"}
+            if record["strategy"] in strategy:
+                parts.append(strategy[record["strategy"]])
+        else:
+            parts.append("waiting for worker confirmation")
+    elif task.status in ("ready", "running", "todo", "triage"):
+        parts.append("queued for background work")
+    elif task.status == "scheduled":
+        return prefix + "scheduled for later. Use /persistent stop to close this task."
+    else:
+        return prefix + "check the current card in Hermes Kanban."
+    if record["turns"]:
+        parts.append(f"{record['turns']}/{record['max_turns']} turns used")
+    return prefix + " · ".join(parts) + ". Use /persistent pause or /persistent stop."
 
 
 def _create(kb, conn, profile, board, args, body, key):
@@ -153,16 +263,10 @@ def _create(kb, conn, profile, board, args, body, key):
 def _control(kb, conn, home, board, key, action, task, record):
     """Commit the fence before calling the native board. A failed unblock restores that fence."""
     if action == "status":
-        return _status(task, record)
+        return _status(kb, home, board, task, record)
     if action == "resume":
-        if task.status != "blocked" or record["state"] in ("completed", "stopped"):
-            return _HELD
-        try:
-            budget = persistent_background.limits(home)
-        except ValueError:
-            return _HELD
-        if record["max_turns"] > budget["rounds"] or record["max_seconds"] > budget["minutes"] * 60:
-            return _HELD
+        if hold := _resume_hold(kb, home, board, task, record):
+            return f"Cannot resume this task · {hold}."
         if record["state"] != "paused":
             persistent_objectives.control(home, board, key, "pause")
         try:
@@ -179,7 +283,7 @@ def _control(kb, conn, home, board, key, action, task, record):
             return _HELD
     elif action in ("pause", "stop"):
         if record["state"] == "completed" or task.status in ("done", "archived"):
-            return _status(task, record)
+            return _status(kb, home, board, task, record)
         record = persistent_objectives.control(home, board, key, action)
         if action == "stop":
             if not kb.archive_task(conn, task.id):
@@ -189,7 +293,7 @@ def _control(kb, conn, home, board, key, action, task, record):
                 raise ValueError("Unconfirmed pause")
     else:
         raise ValueError("Unknown control")
-    return _status(_lookup(kb, conn, record["profile"], key, record), record)
+    return _status(kb, home, board, _lookup(kb, conn, record["profile"], key, record), record)
 
 
 def _existing(kb, db, root, home, profile, scope, ref, action, digest) -> str | None:
@@ -210,7 +314,7 @@ def _existing(kb, db, root, home, profile, scope, ref, action, digest) -> str | 
         if not starting:
             return _control(kb, conn, home, board, key, action, task, record)
         if previous == digest:
-            return _status(task, record)
+            return _status(kb, home, board, task, record)
         if task.status not in ("done", "archived"):
             return _BUSY
     return None
@@ -259,5 +363,5 @@ def execute(home: Path, source: object, scope: str, action: str, objective: str)
             record = persistent_objectives.bind(home, board, key, task.id)
             notify = _notify(conn, home, source, profile, task.id)
             delivery = "Hermes notifications enabled." if notify else "Check /persistent status for updates."
-            return (f"{_status(task, record)} {delivery} Keep the Hermes gateway running. "
+            return (f"{_status(kb, home, board, task, record)} {delivery} Keep the Hermes gateway running. "
                     "Scratch files are deleted on completion.")

@@ -276,10 +276,13 @@ On Discord, Slack, Telegram, Mattermost and Matrix every completion turn is a bo
 - Keep `delegation.independent_completions` off (Hermes' default): one completion per call, not per node.
 - Dispatch the calls as `ready` groups them (per category and route, and apart where nodes release different
   work), and call `ready` again only on a completion, so each turn dispatches what one completion released.
-- On an intermediate completion turn, reply with the run's `status_line` only. After a repair or an
-  extend it names the added nodes once (`+1 added (repair: Docs body)`); copy it as it is.
-- OMH appends the start block, a count line when counts change, and the end block itself; never paste
-  the graph into a reply.
+- On a routine intermediate completion turn, reply with the run's `status_line` only. After a repair or an
+  extend it names the added nodes once (`+1 added (repair: Docs body)`). Copy it as it is.
+- If progress depends on a decision, ask the one question that unlocks it. Explain a blocker, a failed
+  verification or a change of strategy in the person's language. Keep working on independent steps.
+- OMH appends the start, changed progress and end to existing replies. Let it count unrelated Agents
+  separately. Never paste the graph or repeat a count. A DAG ending inside Persistent says how this
+  attempt ended. Report the objective complete only after its own checks and completion are confirmed.
 
 In the TUI a completion per node is fine; the panel and `/dag` draw the graph.
 

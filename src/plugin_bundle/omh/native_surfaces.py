@@ -443,7 +443,7 @@ def register_omh_native_surfaces(ctx: object) -> dict[str, list[str]]:
         for name, handler, desc in (
             ("omh-status", _omh_status_command, "Show live OMH plugin & telemetry status"),
             ("omh-board", _omh_board_command, "Show observed OMH Kanban work board"),
-            ("persistent", persistent_gateway.command, "Start or manage a background goal in a personal Discord or Telegram chat"),
+            ("persistent", persistent_gateway.command, "Manage a background goal in a sender-isolated Discord, Slack or Telegram chat"),
         ):
             # This unprefixed fallback must not displace an existing plugin's command.
             if name == "persistent" and isinstance(commands, Mapping) and name in commands:

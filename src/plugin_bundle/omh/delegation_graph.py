@@ -161,6 +161,8 @@ def graph_fingerprint(graph: Mapping[str, Any]) -> str:
         "nodes": [{key: node.get(key) for key in keys} for node in nodes if isinstance(node, Mapping)],
         "edges": [[edge.get("from"), edge.get("to"), edge.get("kind")] for edge in edges if isinstance(edge, Mapping)],
     }
+    if graph.get("dag_paused"):
+        shape["dag_paused"] = True
     return hashlib.sha256(json.dumps(shape, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
@@ -850,6 +852,7 @@ def build_delegation_graph(
     keep_dag: bool = False,
     open_layers: Sequence[int] = (),
     layered: bool = False,
+    for_chat: bool = False,
 ) -> dict[str, Any]:
     """The graph of one conversation's delegated work, or of the fanout passed in when it has none.
 
@@ -857,7 +860,9 @@ def build_delegation_graph(
     no plain delegations beside it) and does not lapse after ``linger``; one that does not is the newest, as ever.
     ``layered`` asks for the Desktop pane's cut (`_layered`): lanes kept by layer around the frontier, each carrying
     its layer, with what each layer lost counted; ``open_layers`` are the layers that pane holds open, drawn whole
-    before the rest. Every other reader (the TUI block, the chat end post) gets `_bounded`'s cut, as before.
+    before the rest. With ``for_chat`` the in-process counter sees all members before it caps the displayed
+    titles and message size. Trimming here would let an unrelated child displace a task from the denominator.
+    The default TUI and HUD readers get `_bounded`'s cut.
 
     A graph whose lanes have all settled is inactive once ``linger`` seconds
     have passed since its last change; ``None`` keeps it, and ``keep_dag`` keeps a dag run's (the Desktop pane, which
@@ -888,6 +893,8 @@ def build_delegation_graph(
             graph = fanout_graph(fanout)
         except (ValueError, TypeError, KeyError) as error:
             graph = inactive_graph(f"unreadable_fanout:{type(error).__name__}", scope="global")
+    if for_chat:
+        return graph
     return _layered(graph, open_layers) if layered else _bounded(graph)
 
 
@@ -1178,6 +1185,8 @@ def _build(
                                      key=lambda ledger: _valid_timestamp(ledger["posted"].get("observed_at")) or 0.0))
     graph["changed_at"] = newest  # the last start, stop, team-record or dag-record write: when this graph last moved
     if dag is not None:
+        if team is not None and team[0].get("team_id"):
+            graph["team_name"] = f"team {_text(team[0].get('team_id'), 48)}"
         # A dag run is not over while a node is out or ready, even when every drawn lane settled. A run that waits
         # on a repair is over for the chat: the reply that did not repair it ends the turn, and a repair added later
         # reopens the run (`delegation_snapshot`).

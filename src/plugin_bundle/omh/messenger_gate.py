@@ -715,6 +715,29 @@ def gated(event: object) -> bool:
     return not _text(getattr(event, "text", None)).lstrip().startswith("/")
 
 
+def _source_key(source: object) -> str:
+    return thread_key(
+        _text(getattr(source, "profile", None)), _platform(source),
+        str(getattr(source, "chat_id", "") or ""), str(getattr(source, "thread_id", "") or ""),
+    )
+
+
+def workflow_muted(source: object) -> bool:
+    """A slash shortcut skips the ordinary room gate. Starting work must respect its mute.
+
+    Do not acknowledge, unmute, or log the task here. Native controls and
+    commands that stop work stay available even in a quiet thread.
+    """
+    if _platform(source) not in GATED_PLATFORMS or getattr(source, "chat_type", "") not in _GROUP_CHAT_TYPES:
+        return False
+    home = hermes_home_for(source)
+    settings = read_settings(home)
+    if settings["mode"] == "off":
+        return False
+    omh_home = omh_home_for(home, settings) if home is not None else runtime_paths.default_omh_home()
+    return mute_active(read_mutes(omh_home).get(_source_key(source)), time.time())
+
+
 # --- the 🫡 acknowledgement ------------------------------------------------------------
 
 
@@ -795,10 +818,7 @@ def gate_event(event: object, gateway: object, *, hermes_home: Path | None = Non
     platform = _platform(source)
     adapter = _adapter(gateway, source)
     message = message_from_event(event, adapter, settings)
-    key = thread_key(
-        _text(getattr(source, "profile", None)), platform,
-        str(getattr(source, "chat_id", "") or ""), str(getattr(source, "thread_id", "") or ""),
-    )
+    key = _source_key(source)
     mutes = read_mutes(omh_home)
     allow_silence = allow_silence_room(gateway, source)
     judged = judged_room(gateway, source, hermes_home, allow_silence=allow_silence) if allow_silence else False

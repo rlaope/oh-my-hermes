@@ -286,12 +286,19 @@ check-then-use window remains under the per-user temp root.
   Local `/ulw-loop <goal>` enters the same foreground controller and
   never authorizes a background job. Skill selection, including the
   legacy loop skill in a messenger, grants no automatic continuation.
-  In a sender-isolated Discord or Telegram chat, `pre_gateway_dispatch`
+  In a sender-isolated Discord, Slack or Telegram chat, `pre_gateway_dispatch`
   checks the raw input and issues a short-lived, single-use ticket.
   The authorized slash handler rechecks the source, profile, commands
   and permissions before calling Hermes' own Kanban functions for that
-  chat's card. Only native notifications to the requesting DM may be
-  subscribed. Existing tagged native goals keep their controls. The
+  chat's card. Slack requires an original message timestamp or slash
+  trigger ID. Its workspace, user, channel, thread and command arguments
+  must match the host event. The same checks cover the Agents and DAG
+  shortcuts. In a thread the Slack message timestamp identifies the
+  invocation and the thread root identifies the conversation. Shared
+  multi-person DMs, ambiguous events and replayed inputs are excluded.
+  Only native notifications to the requesting Discord or Telegram DM may
+  be subscribed. Slack status stays in the requesting conversation because
+  the notification subscription cannot bind a workspace. Existing tagged native goals keep their controls. The
   [terminal](OMH-TUI-BOUNDARY.md) and
   [local desktop](OMHER-BOUNDARY.md) submit through their existing
   Hermes CLI paths. No new daemon, transport, network call or timer.

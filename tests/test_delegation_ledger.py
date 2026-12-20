@@ -298,6 +298,17 @@ class RecordTests(unittest.TestCase):
             self.assertEqual((posted["moment"], posted["phase"]), ("", ""))
             self.assertEqual(posted["closed"], ["c" * 16] * CLOSED_LIMIT)
 
+    def test_only_two_bounded_progress_digests_can_survive_a_round_trip(self) -> None:
+        with homes() as home:
+            values = {"dag": "a" * 16, "agents": "b" * 16, "other": "unexpected"}
+            self.assertTrue(note_posted(home.omh, PARENT, "e" * 64, open_counts=values, now=NOW))
+            path = ledger_path(home.omh, PARENT)
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(raw["posted"]["open_counts"], {"dag": "a" * 16, "agents": "b" * 16})
+            raw["posted"]["open_counts"].update(dag="x" * 16, other="d" * 16)
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            self.assertEqual(posted_record(home.omh, PARENT)["open_counts"], {"agents": "b" * 16})
+
     def test_a_stored_dag_binding_keeps_only_ids_omh_mints(self) -> None:
         """Mutation: check a stored binding through the goal reader, by a prefix match, or not at all."""
         with homes() as home:

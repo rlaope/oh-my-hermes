@@ -72,13 +72,14 @@ class ChatWorker(unittest.TestCase):
 
     def test_one_chat_owns_one_worker_with_verifiable_bounded_progress(self):
         start = self.send("start", "Private objective")
-        self.assertIn("t_00000001", start)
+        self.assertIn("🟢 Persistent · queued", start)
+        self.assertNotIn("t_00000001", start)
         self.assertNotIn("Private objective", start)
         task = self.cards["t_00000001"]
         self.assertEqual((task.assignee, task.goal_mode, task.goal_max_turns, task.max_retries), ("writer", True, 50, 2))
         self.assertEqual((task.workspace_kind, task.max_runtime_seconds), ("scratch", 7200))
         self.assertTrue(task.body.endswith("Private objective"))
-        self.assertIn(task.id, self.send("background", "Private objective"))
+        self.assertIn("queued", self.send("background", "Private objective"))
         self.assertIn("unfinished", self.send("start", "another objective"))
         self.assertEqual(len(self.cards), 1)
         sub = self.notify.add_notify_sub
@@ -86,12 +87,22 @@ class ChatWorker(unittest.TestCase):
         self.assertEqual(sub.call_args.kwargs["delivery_mode"], "notify")
         self.assertEqual(sub.call_args.kwargs["chat_id"], self.source.chat_id)
         self.assertEqual(sub.call_args.kwargs["notifier_profile"], "writer")
+        task.status, task.current_run_id, task.claim_lock = "running", 11, "active"
+        dispatch = chat.dispatch_binding(board=task.board, db=self.board_path(board=task.board),
+                                         task_id=task.id, kanban_run_id=task.current_run_id)
         with ledger.checkpoint(self.home, task.board, task.idempotency_key) as row:
-            row.update(state="running", turns=4, sessions=["one", "two"], strategy="alternate",
+            row.update(state="running", turns=4, sessions=["one", "two"], strategy="isolate-regression",
+                       dispatch=dispatch,
                        runs=[dict(session="one", run="old"), dict(session="two", run="new")])
         status = self.send("status")
-        for value in ("alternate", "2 DAG runs", "2 sessions", "4/50"):
+        for value in ("running in the background", "isolating the failure", "4/50 turns used", "/persistent pause"):
             self.assertIn(value, status)
+        # A historical link, even two links, is no evidence of a live plan.
+        for private in ("DAG", "sessions", task.id, task.idempotency_key, self.scope, "Private objective"):
+            self.assertNotIn(private, status)
+        task.claim_expires = 1
+        self.assertIn("waiting for worker confirmation", self.send("status"))
+        self.assertNotIn("isolating the failure", self.send("status"))
         for path in (self.home / "omh-persistent").rglob("*.json"):
             text = path.read_text(encoding="utf-8")
             for private in ("Private objective", self.source.user_id, self.source.chat_id):
@@ -119,11 +130,12 @@ class ChatWorker(unittest.TestCase):
             self.send("start", "Check the build")
         task = self.cards["t_00000001"]
         self.assertFalse(ledger.snapshot(self.home, task.board, task.idempotency_key)["task_id"])
-        self.assertIn(task.id, self.send("status"))
+        self.assertIn("queued", self.send("status"))
         self.assertEqual(ledger.snapshot(self.home, task.board, task.idempotency_key)["task_id"], task.id)
-        self.assertIn("paused", self.send("pause"))
+        self.assertIn("paused by you", self.send("pause"))
+        self.assertIn("/persistent resume", self.send("status"))
         self.assertEqual(task.status, "blocked")
-        self.assertIn(task.id, self.send("resume"))
+        self.assertIn("queued", self.send("resume"))
         self.assertEqual(task.status, "ready")
         self.assertEqual(len(self.cards), 1)
 
@@ -145,6 +157,7 @@ class ChatWorker(unittest.TestCase):
         selector.write_text("default")
         marker.write_text('{"dispatch_enabled":false}')
         self.assertIn("paused", self.send("pause"))
+        self.assertNotIn("/persistent resume", self.send("status"))
         with self.assertRaises(ValueError):
             self.send("resume")
         self.assertIn("stopped", self.send("stop"))
@@ -158,6 +171,7 @@ class ChatWorker(unittest.TestCase):
         config = self.home / "config.yaml"
         for leaf in ("persistent_mode: off", "persistent_max_rounds: 4", "persistent_max_spend_usd: 4"):
             config.write_text("plugins:\n  entries:\n    omh:\n      settings:\n        " + leaf + "\n")
+            self.assertNotIn("/persistent resume", self.send("status"))
             self.assertNotIn("queued", self.send("resume"))
             self.assertEqual(task.status, "blocked")
         config.unlink()
@@ -167,10 +181,61 @@ class ChatWorker(unittest.TestCase):
         with ledger.checkpoint(self.home, task.board, task.idempotency_key) as row:
             row["turns"] = row["max_turns"]
         self.assertIn("Cannot resume", self.send("resume"))
+        self.assertIn("limit was reached", self.send("status"))
+        self.assertNotIn("/persistent resume", self.send("status"))
         self.assertEqual(task.status, "blocked")
         config.write_text("plugins:\n  entries:\n    omh:\n      settings:\n        persistent_mode: off\n")
         self.assertIn("stopped", self.send("stop"))
         self.assertEqual(task.status, "archived")
+
+    def test_chat_status_uses_only_known_reasons_and_actionable_controls(self):
+        self.send("start", "Do not publish this objective")
+        task = self.cards["t_00000001"]
+        task.status = "blocked"
+        task.block_kind = "needs_input"
+        with ledger.checkpoint(self.home, task.board, task.idempotency_key) as row:
+            row.update(state="paused", reason="Private credentials must not appear", strategy="secret")
+        reply = self.send("status")
+        self.assertIn("your input is needed", reply)
+        self.assertIn("/persistent resume", reply)
+        for value in ("Private", "secret", task.id, "Do not publish"):
+            self.assertNotIn(value, reply)
+        with ledger.checkpoint(self.home, task.board, task.idempotency_key) as row:
+            row["pending"] = ["op"]
+        self.assertIn("confirmation", self.send("status"))
+        self.assertNotIn("/persistent resume", self.send("status"))
+        self.assertIn("Cannot resume", self.send("resume"))
+        with ledger.checkpoint(self.home, task.board, task.idempotency_key) as row:
+            row.update(pending=[], reason="Strategy limit reached. Review the remaining criteria.")
+        self.assertIn("strategy limit", self.send("status"))
+        self.assertNotIn("/persistent resume", self.send("status"))
+        self.assertIn("Cannot resume", self.send("resume"))
+        self.assertIn("stopped", self.send("stop"))
+        self.assertNotIn("resume", self.send("status"))
+
+    def test_verification_requires_confirmed_completion_and_review(self):
+        self.send("start", "Check the result")
+        task = self.cards["t_00000001"]
+        task.status = "done"
+        with ledger.checkpoint(self.home, task.board, task.idempotency_key) as row:
+            row.update(state="completed", review="unverified")
+        self.assertIn("result unverified", self.send("status"))
+        with ledger.checkpoint(self.home, task.board, task.idempotency_key) as row:
+            row.update(review="passed")
+        self.assertIn("verification and independent review passed", self.send("status"))
+        task.status = "review"
+        self.assertIn("waiting for review", self.send("status"))
+        self.assertNotIn("passed", self.send("status"))
+
+    def test_slack_status_is_scoped_to_the_request_and_subscribes_no_unscoped_notifications(self):
+        self.source.platform.value = "slack"
+        self.source.scope_id = "T123"
+        result = self.send("start", "Check the build")
+        self.assertIn("queued", result)
+        self.assertIn("Check /persistent status", result)
+        self.assertNotIn("notifications enabled", result)
+        self.notify.add_notify_sub.assert_not_called()
+        self.assertIn("No persistent task", self.send("status", scope=ledger.digest("T456")))
 
     def test_only_direct_messages_receive_notifications_and_never_advertise_unverified_success(self):
         self.source.chat_type = "group"

@@ -9,7 +9,7 @@ import re
 
 from .dag_ulw_cues import invokes_dag_ulw
 from .invocation_cues import invoked_instruction
-from .name_report_cues import about_the_skill
+from .name_report_cues import about_the_skill, asks_for_something
 
 _HEAD = re.compile(r"^[ \t]*(?P<command>/(?:dag|agents)|(?:dag|agents):)(?=[ \t]+\S)", re.I | re.ASCII)
 _ROUTING_MARKER = re.compile(r"^[ \t]*(?:/(?:dag|agents|persistent)|(?:dag|agents):)(?=\s|$)", re.I)
@@ -23,6 +23,57 @@ _DECLINE = re.compile(r"^(?:(?:please[ \t]+)?(?:no|not|don['’]t|do not|never)\
 _CONTROL = frozenset({
     "status", "pause", "resume", "stop", "cancel", "history", "help", "?", "list", "ls", "logs", "steer", "interrupt",
 })
+
+
+# Lexical hints shared with the composer. They never authorize a gateway action.
+WORK_ACTION = re.compile(
+    r"^(?:please\s+)?(?:review|test|fix|implement|build|create|verify|run|check|investigate|repair|"
+    r"update|migrate|audit|ship|refactor|debug|write|research|compare|split|find|make|analyze|"
+    r"analyse|resolve|finish|complete|add|remove)\s+(?!(?:the|a|an|my|our|all)$)\S+", re.I,
+)
+NON_WORK = re.compile(
+    r"^(?:(?:please|pls|plz|start|a|an|the)[.!]?$|"
+    r"(?:(?:can|could|would) you )?(?:please )?(?:help|status|list|stop|pause|resume|cancel|history|logs|"
+    r"example|usage|vs\.?|explain|tell me about|tell me how|(?:see|show|check|run) (?:the )?status)\b|"
+    r"(?:run|work) in (?:parallel|the background)[.!]?$|(?:사용법|설명|알려줘|상태|진행 상황|언제까지|안녕))"
+    r"|\b(?:please\s+)?(?:do not|don['’]t|never)\s+(?:start|run|execute|proceed|begin|launch)\b"
+    r"|\bnot (?:now|yet)[.!]?$|(?:설명\s*(?:좀\s*)?해|알려)\s*(?:줘|주세요)[.!]*$"
+    r"|(?:하지|쓰지)\s*(?:마|말)|말고|하면 안 돼", re.I,
+)
+
+
+_CHAT_HEAD = re.compile(r"^[ \t]*(?P<marker>/(?:dag|agents)|(?:dag|agents):?)(?=[ \t]+\S)", re.I | re.ASCII)
+_DESCRIPTION = re.compile(r"\b(?:by default|automatically|every (?:day|week|time))\b[.!]?$", re.I)
+
+
+def messenger_workflow_candidate(text: object) -> bool:
+    """Cheap prefilter before asking the host to preserve the caller's context."""
+    return isinstance(text, str) and _CHAT_HEAD.match(text) is not None
+
+
+def messenger_workflow(text: str) -> tuple[str, str] | None:
+    """Interpret a direct chat task. The original event still has to pass host admission."""
+    match = _CHAT_HEAD.match(text)
+    if not match:
+        return None
+    marker = match["marker"].lower()
+    task = text[match.end():].strip()
+    alias = marker.strip("/:")
+    if NON_WORK.search(task) or task.endswith(("?", "？")):
+        return None
+    if not marker.startswith("/"):
+        # A bare noun can be the subject of a report. Require a request with
+        # an object or a recognized Korean request ending. Never turn a pasted
+        # conversation or command list into a single instruction.
+        if len(text.splitlines()) != 1 or _DESCRIPTION.search(task):
+            return None
+        if marker == alias and not (WORK_ACTION.match(task) or (
+            re.search(r"[가-힣][.!~]*$", task) and asks_for_something(task)
+        )):
+            return None
+    canonical = "/" + alias + text[match.end():]
+    expanded = expand_workflow_command(canonical)
+    return (alias, expanded) if expanded != canonical else None
 
 
 def declines_workflow(task: str) -> bool:

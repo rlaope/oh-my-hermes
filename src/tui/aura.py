@@ -38,7 +38,7 @@ from typing import NamedTuple
 from ..plugin_bundle.omh import persistent_input
 from ..plugin_bundle.omh.invocation_cues import invoked_instruction
 from ..plugin_bundle.omh.name_report_cues import asks_after_the_name, asks_for_something, reports_on_the_name
-from ..plugin_bundle.omh.workflow_commands import declines_workflow, expand_workflow_command
+from ..plugin_bundle.omh.workflow_commands import NON_WORK, WORK_ACTION, declines_workflow, expand_workflow_command
 from .style import Line, Span, Style
 from .width import clusters_as_written
 
@@ -71,32 +71,12 @@ class DraftAura(NamedTuple):
 PLAIN = DraftAura()
 _AGENTS = re.compile(r"(?:/agents|agents:|agents|/ulw-work|ulw[- ]work)(?=[ \t]+\S)", re.I | re.ASCII)
 _PERSISTENT = re.compile(r"(?:/?persistent|/ulw-loop)(?:[ \t]+(?:start|background))?(?=[ \t]+\S)", re.I | re.ASCII)
-# Bare "agents" can be an English subject. Require a direct request with an object,
-# in addition to the exclusions used by the task shortcut. This is a display hint only.
-_ACTION = re.compile(
-    r"^(?:please\s+)?(?:review|test|fix|implement|build|create|verify|run|check|investigate|repair|"
-    r"update|migrate|audit|ship|refactor|debug|write|research|compare|split|find|make|analyze|"
-    r"analyse|resolve|finish|complete|add|remove)\s+(?!(?:the|a|an|my|our|all)$)\S+", re.I,
-)
-
-
-# Only the presentation layer uses these exclusions. Parsed controls and
-# outbound prompts still belong to the controller and the existing router.
-_NON_WORK = re.compile(
-    r"^(?:(?:please|pls|plz|start|a|an|the)[.!]?$|"
-    r"(?:(?:can|could|would) you )?(?:please )?(?:help|status|list|stop|pause|resume|cancel|history|logs|"
-    r"example|usage|vs\.?|explain|tell me about|tell me how|(?:see|show|check|run) (?:the )?status)\b|"
-    r"(?:run|work) in (?:parallel|the background)[.!]?$|(?:사용법|설명|알려줘|상태|진행 상황|언제까지|안녕))"
-    r"|\b(?:please\s+)?(?:do not|don['’]t|never)\s+(?:start|run|execute|proceed|begin|launch)\b"
-    r"|\bnot (?:now|yet)[.!]?$|(?:설명\s*(?:좀\s*)?해|알려)\s*(?:줘|주세요)[.!]*$"
-    r"|(?:하지|쓰지)\s*(?:마|말)|말고|하면 안 돼", re.I,
-)
 
 
 def _objective(task: str) -> bool:
     """Keep lookups, quoted examples, controls and negative requests out of a new task preview."""
     return bool(task and task[0] not in "/!>`'\"“‘「-?？" and not task.endswith(("?", "？"))
-                and not _NON_WORK.search(task) and not declines_workflow(task)
+                and not NON_WORK.search(task) and not declines_workflow(task)
                 and not invoked_instruction("loop", task)
                 and not asks_after_the_name(task, about_anything=True) and not reports_on_the_name(task))
 
@@ -128,10 +108,10 @@ def draft_aura(text: str, *, policy: str = "explicit", armed: bool = False) -> D
     if marker:
         task = draft[marker.end():].strip()
         shortcut = "Agents: " + task
-        if _NON_WORK.search(task) or task.endswith(("?", "？")) or expand_workflow_command(shortcut) == shortcut:
+        if NON_WORK.search(task) or task.endswith(("?", "？")) or expand_workflow_command(shortcut) == shortcut:
             return PLAIN
         if marker[0].casefold() == "agents":
-            if not (_ACTION.match(task) or asks_for_something(task)) or task.casefold().endswith(" by default"):
+            if not (WORK_ACTION.match(task) or asks_for_something(task)) or task.casefold().endswith(" by default"):
                 return PLAIN
         return DraftAura("agents", ((start, start + marker.end()),))
     ranges = aura_ranges(text)

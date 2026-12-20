@@ -166,6 +166,9 @@ class GatewayPersistent(unittest.TestCase):
         self.gateway.config.thread_sessions_per_user = True
         self.assertTrue(self.route("/persistent start X").startswith("/persistent admit "))
         self.source.platform.value = "slack"
+        # A Telegram payload with a different platform label cannot prove a Slack sender.
+        self.assertEqual(self.route("/persistent start X"), "/persistent scope")
+        self.source.platform.value = "matrix"
         self.assertIsNone(self.route("/persistent start X"))
         self.source.platform.value = "telegram"
         self.owner.return_value = False
