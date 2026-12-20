@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -126,3 +127,106 @@ class CaptureScalingTests(unittest.TestCase):
             for index in (scan._candidates, scan._records, scan._reviews):
                 self.assertLessEqual(len(index.entries), 2)
                 self.assertNotIn("warehouse", repr(index.entries))
+
+    def test_warm_negative_keys_reach_the_old_tail_without_reusing_a_match(self) -> None:
+        # Exercise a complete metadata pass with deterministic fine-grained
+        # timestamps. Some real filesystems align every stamp to a microsecond.
+        count = 16_401
+        last = str(count - 1)
+        opened = []
+        data = {"summary": "different"}
+        wanted = {"summary": "wanted"}
+        memo = scan._Memo()
+        info = SimpleNamespace(st_mode=0o100600, st_dev=3, st_ino=1, st_size=42, st_mtime_ns=7, st_ctime_ns=9)
+
+        def metadata(name, **kwargs):
+            info.st_ino = int(name) + 1
+            return info
+
+        def read(fd, name, **kwargs):
+            opened.append(name)
+            if "opened" in kwargs:
+                kwargs["opened"].append(metadata(name))
+            return wanted if name == last else data
+
+        def files(home, directory, *, read_at):
+            for index in range(count):
+                name = str(index)
+                yield read_at(3, name), name
+
+        def matches():
+            return list(scan._matching_files(self.store, "records", memo, lambda row: hash(row["summary"]),
+                                             lambda key: key == hash("wanted")))
+
+        with (
+            patch.object(memory_store_io, "_CAN_SCAN_AT", True),
+            patch.object(memory_store_io, "_iter_memory_json_files", files),
+            patch.object(memory_store_io, "_read_object_at", read),
+            patch.object(scan, "os", SimpleNamespace(stat=metadata)),
+        ):
+            self.assertEqual(matches(), [(wanted, last)])
+            self.assertEqual(len(opened), count)
+            opened.clear()
+            self.assertEqual(matches(), [(wanted, last)])
+            self.assertEqual(opened, [last])
+            self.assertEqual(len(memo.entries), count)
+            self.assertTrue(all(isinstance(stamp, bytes) and len(stamp) == 48 for stamp in memo.entries))
+
+    @requires_secure_dir_io
+    def test_cold_and_oversize_scans_check_only_the_admitted_prefix_after_open(self) -> None:
+        folder = self.memory / "candidates"
+        folder.mkdir(parents=True, exist_ok=True)
+        for i in range(8):
+            (folder / f"{i}.json").write_text(json.dumps({"summary": "last" if i == 7 else "other"}))
+        stat_calls = []
+        original = os.stat
+
+        def observe(path, *args, **kwargs):
+            if kwargs.get("dir_fd") is not None:
+                stat_calls.append(path)
+            return original(path, *args, **kwargs)
+
+        with (
+            patch.object(scan, "_MAX_FILES", 2),
+            patch.object(scan, "_candidates", scan._Memo()),
+            patch.object(scan.os, "stat", observe),
+        ):
+            self.assertEqual(list(scan.matching_candidates(self.store, "last")), [{"summary": "last"}])
+            self.assertLessEqual(len(stat_calls), 2)
+            self.assertLessEqual(len(scan._candidates.entries), 2)
+
+    def test_file_stamps_never_truncate_wide_fields_or_trust_a_coarse_clock(self) -> None:
+        info = SimpleNamespace(st_mode=0o100600, st_dev=1, st_ino=2**63 + 2,
+                               st_size=4096, st_mtime_ns=-21, st_ctime_ns=123_456_001)
+        first = scan._pack_stamp(info, -1)
+        self.assertIsNotNone(first)
+        info.st_ino = 2
+        self.assertNotEqual(scan._pack_stamp(info, -1), first)
+        info.st_ino = 2**64 + 2
+        self.assertIsNone(scan._pack_stamp(info, -1))
+        info.st_ino = 2
+        info.st_ctime_ns = 123_456_000
+        self.assertIsNone(scan._pack_stamp(info, -1))
+
+    @requires_secure_dir_io
+    def test_short_reads_and_large_objects_still_parse_one_complete_utf8_object(self) -> None:
+        directory = self.memory / "records"
+        directory.mkdir(parents=True, exist_ok=True)
+        row = {"summary": "한글 text"}
+        large = {"summary": "large" * 18_000}
+        (directory / "a.json").write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+        (directory / "b.json").write_text(json.dumps(large), encoding="utf-8")
+        (directory / "c.json").write_bytes(b'{"summary":"\xff"}')
+        (directory / "d.json").write_bytes(b'{"summary":"ok"} trailing')
+        original = os.read
+        requests = []
+
+        def short(fd, size):
+            requests.append(size)
+            return original(fd, min(size, 14))
+
+        with patch.object(memory_store_io.os, "read", short):
+            rows = {name: obj for obj, name in memory_store_io.read_memory_record_files(self.store, directory)}
+        self.assertTrue(requests)
+        self.assertLess(max(requests), 70_000)
+        self.assertEqual(rows, {"a.json": row, "b.json": large, "c.json": None, "d.json": None})

@@ -396,16 +396,28 @@ _CAN_SCAN_AT = (
 )
 
 
-def _read_object_at(directory_fd: int, name: str) -> dict[str, Any] | None:
+def _read_object_at(
+    directory_fd: int, name: str, *, opened: list[os.stat_result] | None = None,
+) -> dict[str, Any] | None:
     """Read a scanned basename. A late link or FIFO must never redirect or stall a scan."""
     flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(name, flags, dir_fd=directory_fd)
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
                 return None
-            with open(fd, encoding="utf-8", closefd=False) as handle:
-                data = json.load(handle)
+            # A cold capture scan can compare the opened file's identity
+            # with the directory entry after reading, without a prior stat.
+            if opened is not None:
+                opened.append(info)
+            # Most objects fit in one read. Request the extra byte to
+            # detect growth. Finish short reads before decoding UTF-8.
+            raw = os.read(fd, info.st_size + 1) if 0 <= info.st_size <= 64 * 1024 else b""
+            if len(raw) != info.st_size:
+                with open(fd, "rb", buffering=0, closefd=False) as handle:
+                    raw += handle.read()
+            data = json.loads(raw.decode("utf-8"))
         finally:
             os.close(fd)
     except (OSError, ValueError, RecursionError):

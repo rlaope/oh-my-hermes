@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import stat
+import struct
 from typing import Any, Generic, TypeVar
 
 from . import memory_store_io as store
@@ -26,27 +27,35 @@ from .memory_recall_support import (
 
 # Only salted process-local hashes and file metadata survive a call. Bound
 # the number of files per section. A term mask always fits in 256 bits.
-_MAX_FILES = 16_384
-_Stamp = tuple[int, ...]
+_MAX_FILES = 131_072
+# Preserve every component rather than reducing file identity to a hash.
+# A single 48-byte key avoids retaining a tuple and six Python integers.
+_FILE_ID = struct.Struct("<qQQqqq")
 _Row = dict[str, Any]
 _T = TypeVar("_T")
 
 
 @dataclass
 class _Memo(Generic[_T]):
-    entries: dict[_Stamp, _T] = field(default_factory=dict)
+    entries: dict[bytes, _T] = field(default_factory=dict)
 
 
-def _stamp(fd: int, name: str, directory_key: int) -> _Stamp | None:
-    try:
-        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-    except OSError:
-        return None
+def _pack_stamp(info: os.stat_result, directory_key: int) -> bytes | None:
     # A coarse timestamp cannot distinguish an in-place edit from the old
     # file when its length and mtime were preserved.
     if not stat.S_ISREG(info.st_mode) or not info.st_ino or info.st_ctime_ns % 1000 == 0:
         return None
-    return directory_key, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    try:
+        return _FILE_ID.pack(directory_key, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    except (OverflowError, struct.error):
+        return None
+
+
+def _stamp(fd: int, name: str, directory_key: int) -> bytes | None:
+    try:
+        return _pack_stamp(os.stat(name, dir_fd=fd, follow_symlinks=False), directory_key)
+    except OSError:
+        return None
 
 
 def _matching_files(
@@ -57,21 +66,26 @@ def _matching_files(
     # Publish one bounded snapshot after a successful scan. This avoids
     # clearing a hot prefix in large stores, and discards deleted files.
     previous = memo.entries
-    current: dict[_Stamp, _T] = {}
+    current: dict[bytes, _T] = {}
 
     def read_at(fd: int, name: str) -> _Row | None:
-        stamp = _stamp(fd, name, directory_key)
-        cached = previous.get(stamp) if stamp is not None else None
-        if cached is not None and stamp is not None:
-            if len(current) < _MAX_FILES:
+        # Past the limit, read the uncached tail directly. Do not spend
+        # metadata calls on a key that cannot enter this bounded snapshot.
+        can_retain = len(current) < _MAX_FILES
+        if previous and can_retain:
+            stamp = _stamp(fd, name, directory_key)
+            if stamp is not None and (cached := previous.get(stamp)) is not None:
                 current[stamp] = cached
-            return store._read_object_at(fd, name) if matches(cached) else None
-        row = store._read_object_at(fd, name)
+                return store._read_object_at(fd, name) if matches(cached) else None
+        opened: list[os.stat_result] = []
+        row = store._read_object_at(fd, name, opened=opened)
         if row is None:
             return None
         keys = project(row)
-        if stamp is not None and len(current) < _MAX_FILES and _stamp(fd, name, directory_key) == stamp:
-            current[stamp] = keys
+        if can_retain and opened:
+            stamp = _pack_stamp(opened[0], directory_key)
+            if stamp is not None and _stamp(fd, name, directory_key) == stamp:
+                current[stamp] = keys
         return row if matches(keys) else None
 
     native = store._CAN_SCAN_AT and not directory.is_symlink()
