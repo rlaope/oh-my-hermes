@@ -142,6 +142,11 @@ def select_open_reminder(
             continue
         if eligible_record_ids is not None and record_id not in eligible_record_ids:
             continue
+        # Only an explicit open question can reach the open verdict. Avoid
+        # re-reading local source evidence for every ordinary fact here.
+        raw = record.get("staleness")
+        if not isinstance(raw, dict) or str(raw.get("resolution") or "") != "open":
+            continue
         verdict = _record_staleness(record, now=now)
         if str(verdict.get("state", "")) != "open":
             continue
