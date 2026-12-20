@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Hermes Agent のためのオールインワンパッケージ。一度インストールしたら、`dag-ulw` と入力するだけ。**
+**Hermes に仕事を任せ、各エージェントの進捗と検証結果を確認できます。**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases) [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes) [![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=B9A3E9&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors) [![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=EAAF55&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers) [![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=DDD7E9&labelColor=08070D&style=flat-square)](LICENSE) [![Docs](https://img.shields.io/badge/docs-omher.app-CE8FD2?labelColor=08070D&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/ja/)
 
@@ -45,7 +45,7 @@ omh setup
   provider がモデルを拒否すると、黙ってダウングレードせず chain の次のモデルへ進みます。<br>
   `omh model` でピッカーが開きます。[lane ごとのモデル](docs/INSTALLATION.md#guided-model-setup)
 
-- **`/dag-ulw` のグラフ実行。**<br>
+- **`/dag <タスク>` のグラフ実行。**<br>
   目標は小さなノードのグラフになり、準備のできたノードから並列に走ります。<br>
   各ノードはカテゴリのモデルと effort で動き、同時に走るノード同士は書き込み範囲を共有しません。<br>
   別のノードが目標を確認し、失敗したノードは報告前に修復されます。
@@ -61,7 +61,7 @@ omh setup
 
 - **OMH Native.**<br>
   `omh` は Hermes の gateway 上で OMH 独自の TUI を開き、起動時の見た目は `/theme` で切り替えます。<br>
-  `/dag-ulw` はボックスグラフを出し、lane ごとのモデル・effort・トークンが見えるライブツリーを表示します。<br>
+  `/dag <タスク>` はボックスグラフを出し、lane ごとのモデル・effort・トークンが見えるライブツリーを表示します。<br>
   エージェント一覧から steer や中断ができ、`!` でシェルを実行し、Esc Esc で巻き戻せます。
 
 - **「完了」の前に証拠。**<br>
@@ -87,7 +87,11 @@ Hermes ボットとコーディングエージェントを 1 つのウィンド�
 
 ## Graph Engineering
 
-**`/dag-ulw` と打つだけで、あなたもグラフエンジニアリングの達人。**
+**作業を分け、必要な順序で実行し、結果を検証します。**
+
+```text
+/dag ログイン API を作り、画面に接続して両方をテストして
+```
 
 目標は小さなノードのグラフになり、ノードごとに自分のモデルで並列に走ります。<br>
 別のノードが目標を検証してから、報告が届きます。
@@ -238,9 +242,9 @@ hermes skills install rlaope/oh-my-hermes/skills/omh-routing --yes
 <details>
 <summary><b>リファレンス</b></summary>
 
-### ウルトラスキル
+### ワークフロー
 
-10 個の `ulw-` workflow。チャットでトリガーを言えば Hermes がルーティング — 全カタログは [Workflow Reference](docs/WORKFLOWS.md)。
+10 個のワークフロー。[一覧を見る](docs/WORKFLOWS.md)。
 
 | Skill | 何をするか |
 | --- | --- |
@@ -248,35 +252,43 @@ hermes skills install rlaope/oh-my-hermes/skills/omh-routing --yes
 | ⚡ `ulw-interview` | 何が欲しいのか正確に分かるまで、一度に一つずつ質問します。 |
 | ⚡ `ulw-research` | 実際のコードとウェブを調べ、出典を残し、怪しければ裏取りします。 |
 | ⚡ `ulw-plan` | 選択肢の比較、リスク、完了基準まで合意したレビュー済み計画を作ります。 |
-| ⚡ `ulw-work` | 承認済み計画を、同じファイルに触れない並列レーンで実行します。 |
-| ⚡ `dag-ulw` | 大きな作業を小さな並列ノードのグラフとして実行し、別ノードで目標を検証して、失敗した部分を修復します。 |
+| ⚡ `Agents` | 担当を分け、各エージェントの進捗を確認して指示を出せます。 |
+| ⚡ `DAG` | 依存関係に沿って作業を進め、結果を検証します。 |
 | ⚡ `ulw-maestro` | Claude Code または Codex に委任したタスクを実行 — そのCLI自身のインストール済みスキルから組み立てたプロンプトで、ライブに起動し、ドック行とスティアリング可能なセッションを持ちます。 |
-| ⚡ `ulw-loop` | 計画 → 実装 → レビューを、ゴールが本当に通るまで回します。 |
+| ⚡ `Persistent` | 時間と回数の上限を守りながら、同じ目標に向けて作業を続けます。 |
 | ⚡ `ulw-qa` | わざと過酷なシナリオで攻撃し、壊れた所を直します。 |
 | ⚡ `ulw-perf` | 本当に遅く高コストな場所を測り、ホットパスを一つずつ修正します。 |
 
 #### おすすめの組み合わせ
 
-Hermes のプロンプトにこう入力します。`ulw-` の接頭辞が workflow を選び、残りは普段の言葉で書いた依頼です。
+OMH ターミナルやローカルの OMHER では、コマンドの後にタスクを書きます。ターミナルで `/agents` だけを入力すると Hermes のエージェント一覧の案内が表示され、`/dag` はグラフを開きます。
 
-**1. 形にする。** アイデアがまだ曖昧なら `ulw-interview`、変更内容は決まっていてもリスクがあるなら `ulw-plan`。
+**形にする。** アイデアがまだ曖昧なら `ulw-interview`、変更内容は決まっていてもリスクがあるなら `ulw-plan`。
 
 ```text
 ❯ ulw-interview: I want a CLI that tracks the ISS and warns me before it passes overhead
 ❯ ulw-plan: analyze this project's circular dependencies and plan the refactor
 ```
 
-**2. 作る。** `ulw-work` が承認済みの計画を、同じファイルに触れない並列レーンで実行します。
+**Agents** · 担当を分け、各エージェントの進捗を確認して指示を出せます。
 
 ```text
-❯ ulw-work: run the accepted plan
+❯ /agents API とテストを分担してレビューして
 ```
 
-**3. 仕上げる。** `ulw-loop` は指定したゲートが通るまで回り続けます。
+**DAG** · 依存関係に沿って作業を進め、結果を検証します。
 
 ```text
-❯ ulw-loop: keep going until npm test passes
+❯ /dag ログイン API を作り、画面に接続して両方をテストして
 ```
+
+**Persistent** · 時間と回数の上限を守りながら、同じ目標に向けて作業を続けます。
+
+```text
+❯ /persistent start 失敗したテストを修正してビルドを確認して
+```
+
+従来の `/ulw-work`、`/dag-ulw`、`/ulw-loop` も使えます。ウィンドウを閉じた後も続けるには `/persistent background <目標>` でタスク ID を確認し、Hermes ゲートウェイを起動したままにしてください。
 
 
 ### Hermes との連携の仕組み
@@ -311,7 +323,7 @@ Hermes Agent はすでにループを回しています。OMH はそのループ
 | ◫ **長期プロジェクトメモリ** | 正規 JSON ストアを高速化する増分 SQLite FTS5／ハイブリッドサイドカー、オンデマンド原文 drawer（`wing`/`room` 階層と Obsidian Wiki 出力）、二時点（bitemporal）エンティティグラフ、レビュアー承認付きの admission・retention ポリシー、Cursor・Claude Code・Codex・Hermes で共有する MCP メモリを提供。Hermes 自身のメモリには触れません（[プロジェクトメモリ](docs/MEMORY.md)）。 |
 | 🔎 **構造的コード検索** | 計測に基づく `ast-grep` プレイブック（28 言語、grep フォールバック）と、リポジトリ全体のアーキテクチャ図を描く `omh codegraph uml` を、executor がコードを読む地点に注入します。`omh codegraph tests --changed` は変更が届くテストを示します（[codegraph コマンド](docs/CODEGRAPH.md)）。 |
 | 🛡️ **自分で書くガードレール** | ルールを外れた tool call を自分のルール文で遮断する toolcall rules、stub やスキップされたテストを証拠と認めない completion-integrity gate、危険な操作のための approval tier。 |
-| ♾️ **ウルトラワークフローエンジン** | 並列デリバリー lane、ledger と実際の完了 gate で回る計測ループ、エンジン実行前の decision-frontier インタビュー。一覧は上のウルトラスキルにあります。 |
+| ♾️ **作業の進め方** | 並列デリバリー lane、ledger と実際の完了 gate で回る計測ループ、エンジン実行前の decision-frontier インタビュー。一覧は上のワークフローにあります。 |
 | 📦 **決定的なカタログ** | 一つのソースから生成される 100 以上のインストール可能なスキル、ネガティブケースを含む routing precision コーパス、1 バイトのずれで CI が失敗する drift gate。 |
 
 ### 主張より証拠

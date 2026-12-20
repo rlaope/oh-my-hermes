@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Hermes Agent 的一站式套件。安装一次，然后只需输入 `dag-ulw`。**
+**把任务交给 Hermes，随时查看每个智能体的进度和验证结果。**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases) [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes) [![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=B9A3E9&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors) [![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=EAAF55&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers) [![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=DDD7E9&labelColor=08070D&style=flat-square)](LICENSE) [![Docs](https://img.shields.io/badge/docs-omher.app-CE8FD2?labelColor=08070D&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/zh/)
 
@@ -45,7 +45,7 @@ omh setup
   provider 拒绝某个模型时，不会悄悄降级，而是前进到 chain 的下一个模型。<br>
   `omh model` 打开选择器。[每条 lane 用哪个模型](docs/INSTALLATION.md#guided-model-setup)
 
-- **`/dag-ulw` 图运行。**<br>
+- **`/dag <任务>` 图运行。**<br>
   你的目标会变成由小节点组成的图，就绪的节点并行运行。<br>
   每个节点使用其类别的模型和 effort，同时运行的节点不会共享写入范围。<br>
   由单独的节点检查目标，失败的节点在报告前得到修复。
@@ -61,7 +61,7 @@ omh setup
 
 - **OMH Native.**<br>
   `omh` 在 Hermes gateway 上打开 OMH 自己的 TUI，启动外观可用 `/theme` 切换。<br>
-  `/dag-ulw` 先打印方框图，再显示实时 lane 树，列出每条 lane 的模型、effort 和 token。<br>
+  `/dag <任务>` 先打印方框图，再显示实时 lane 树，列出每条 lane 的模型、effort 和 token。<br>
   在 agent 列表里 steer 或中断 agent，用 `!` 运行 shell 命令，按 Esc Esc 回退。
 
 - **“完成”之前先有证据。**<br>
@@ -87,7 +87,11 @@ omh setup
 
 ## Graph Engineering
 
-**只需输入 `/dag-ulw`，你就是图工程大师。**
+**拆分任务，按依赖顺序执行并验证结果。**
+
+```text
+/dag 实现登录接口，接入页面并测试两者
+```
 
 你的目标会变成由小节点组成的图，每个节点用自己的模型并行运行。<br>
 由一个单独的节点验证目标之后，你才会收到报告。
@@ -238,9 +242,9 @@ hermes skills install rlaope/oh-my-hermes/skills/omh-routing --yes
 <details>
 <summary><b>参考</b></summary>
 
-### Ultra 技能
+### 工作流
 
-十个 `ulw-` workflow。说出触发词，其余交给 Hermes —— 完整目录见 [Workflow Reference](docs/WORKFLOWS.md)。
+十种工作流。查看[完整列表](docs/WORKFLOWS.md)。
 
 | Skill | 做什么 |
 | --- | --- |
@@ -248,35 +252,43 @@ hermes skills install rlaope/oh-my-hermes/skills/omh-routing --yes
 | ⚡ `ulw-interview` | 一次问一个问题，直到确切知道你要什么。 |
 | ⚡ `ulw-research` | 翻真实代码和网页做调研，留下出处，可疑就核实。 |
 | ⚡ `ulw-plan` | 做一份评审过的计划：比过方案、点明风险、定好完成标准。 |
-| ⚡ `ulw-work` | 把已确认的计划放进互不碰同一文件的并行车道执行。 |
-| ⚡ `dag-ulw` | 把大型工作当作由小的并行节点组成的图来运行，用单独的节点验证目标，并修复失败的部分。 |
+| ⚡ `Agents` | 将任务分给多个智能体，跟踪各自的进度并随时给出指示。 |
+| ⚡ `DAG` | 按依赖顺序执行步骤，再验证结果。 |
 | ⚡ `ulw-maestro` | 在 Claude Code 或 Codex 上运行委派的任务 —— 提示词由该 CLI 自身安装的技能组装而成，实时启动，附带仪表行和可操控的会话。 |
-| ⚡ `ulw-loop` | 计划 → 实现 → 评审，循环到目标真正通过。 |
+| ⚡ `Persistent` | 在既定时间和次数限制内，持续推进同一个目标。 |
 | ⚡ `ulw-qa` | 故意用狠场景攻击，坏哪修哪。 |
 | ⚡ `ulw-perf` | 先测出真正慢和贵的地方，再逐条修热路径。 |
 
 #### 推荐组合
 
-在 Hermes 提示符里这样输入。`ulw-` 前缀选定 workflow，其余部分就是用日常语言写的请求。
+在 OMH 终端或本地 OMHER 中，将任务写在命令后面。在终端中单独输入 `/agents` 会提示如何查看 Hermes 智能体列表，`/dag` 则打开任务图。
 
-**1. 定形。** 想法还模糊时用 `ulw-interview`；要改什么已经清楚、但有风险时用 `ulw-plan`。
+**定形。** 想法还模糊时用 `ulw-interview`；要改什么已经清楚、但有风险时用 `ulw-plan`。
 
 ```text
 ❯ ulw-interview: I want a CLI that tracks the ISS and warns me before it passes overhead
 ❯ ulw-plan: analyze this project's circular dependencies and plan the refactor
 ```
 
-**2. 构建。** `ulw-work` 把已确认的计划放进互不碰同一文件的并行车道执行。
+**Agents** · 将任务分给多个智能体，跟踪各自的进度并随时给出指示。
 
 ```text
-❯ ulw-work: run the accepted plan
+❯ /agents 并行检查接口和测试
 ```
 
-**3. 收尾。** `ulw-loop` 会一直循环，直到你指定的关卡通过。
+**DAG** · 按依赖顺序执行步骤，再验证结果。
 
 ```text
-❯ ulw-loop: keep going until npm test passes
+❯ /dag 实现登录接口，接入页面并测试两者
 ```
+
+**Persistent** · 在既定时间和次数限制内，持续推进同一个目标。
+
+```text
+❯ /persistent start 修复失败的测试并验证构建
+```
+
+原有的 `/ulw-work`、`/dag-ulw` 和 `/ulw-loop` 仍可使用。若要在关闭窗口后继续工作，请输入 `/persistent background <目标>`，等到收到任务 ID 再关闭窗口，并保持 Hermes 网关运行。
 
 
 ### 它如何与 Hermes 协作
@@ -311,7 +323,7 @@ Hermes Agent 已经在跑循环。OMH 决定往循环里放什么：每条 lane 
 | ◫ **长期项目记忆** | 以规范 JSON 为真相源，叠加增量 SQLite FTS5/混合索引边车、按需原文 drawer（`wing`/`room` 层级与 Obsidian Wiki 导出）、双时态（bitemporal）实体图谱、审阅者把关的 admission/retention 策略，以及跨 Cursor、Claude Code、Codex 与 Hermes 的 MCP 共享记忆。Hermes 自身的记忆不被触碰（[项目记忆](docs/MEMORY.md)）。 |
 | 🔎 **结构化代码搜索** | 经测量的 `ast-grep` 手册（28 种语言，grep 回退）和绘制整个仓库架构图的 `omh codegraph uml`，注入到 executor 读代码的位置；`omh codegraph tests --changed` 列出一次改动会触及的测试（[codegraph 命令](docs/CODEGRAPH.md)）。 |
 | 🛡️ **你自己写的护栏** | 用你的规则文本拦截越界 tool call 的 toolcall rules、拒绝把 stub 和跳过的测试当证据的 completion-integrity gate，以及高风险操作的 approval tier。 |
-| ♾️ **Ultra 工作流引擎** | 并行交付 lane、带 ledger 与真实完成 gate 的度量循环、引擎运行前的 decision-frontier 访谈。列表见上方 Ultra 技能。 |
+| ♾️ **执行方式** | 并行交付 lane、带 ledger 与真实完成 gate 的度量循环、引擎运行前的 decision-frontier 访谈。列表见上方 工作流。 |
 | 📦 **确定性目录** | 由同一来源生成的一百多个可安装技能、含负例的 routing precision 语料，以及一个字节偏差就让 CI 失败的 drift gate。 |
 
 ### 证据先于声明

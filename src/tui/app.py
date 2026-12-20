@@ -337,6 +337,7 @@ from .launch_picker import LaunchPicker
 from .slash import (
     CLASSIC,
     COMMANDS,
+    MENU_COMMANDS,
     DROPPED,
     HERMES,
     LOCAL,
@@ -924,11 +925,11 @@ RESUME_CONTINUE_NOTICE = "Resuming: {why}; sending `continue` in {seconds} s · 
 RESUME_NOT_SENT_NOTICE = "Reopened for the update: {why}. Nothing was sent; send `continue` to go on."
 RESUME_WHY_INTERRUPTED = "Hermes interrupted its last turn"
 RESUME_WHY_RUN = {  # `dag_open_run_nudge.RESUMABLE_REASONS`; {count} nodes of run {run}
-    "returned": "dag-ulw run {run} has {count} {nodes} back to settle",
-    "lost": "dag-ulw run {run} has {count} {nodes} a restart ended",
-    "parked_due": "dag-ulw run {run} has {count} parked {nodes} due",
-    "out_no_child": "dag-ulw run {run} has {count} {nodes} out with no child",
-    "ready_idle": "dag-ulw run {run} has {count} ready {nodes}",
+    "returned": "DAG run {run} has {count} {nodes} back to settle",
+    "lost": "DAG run {run} has {count} {nodes} a restart ended",
+    "parked_due": "DAG run {run} has {count} parked {nodes} due",
+    "out_no_child": "DAG run {run} has {count} {nodes} out with no child",
+    "ready_idle": "DAG run {run} has {count} ready {nodes}",
 }
 RESPAWNED_WHY = "The Hermes gateway was restarted"
 # Gateway crash recovery, bounded as Hermes' own TUI bounds it (ui-tui `app/gatewayRecovery.ts`): at most
@@ -8873,7 +8874,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     ) -> None:
         """Shared slash-only admission helper for both `_submit` and `:` command-line dispatch."""
         seen = echo or f"/{invocation.text}"
-        if invocation.name.casefold() != "persistent":
+        if not invocation.persistent:
             self._hold_persistent("Another command was entered")
         self.auto_continues = 0
         self._cancel_auto_continue(AUTO_CONTINUE_SENT)
@@ -8925,7 +8926,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if not seen.startswith(SHELL_PREFIX):
             invocation = parse_slash(seen)
             if invocation is not None:
-                if invocation.name.casefold() == "persistent":
+                if invocation.persistent:
                     if not direct:
                         self._give_back(text, images)
                         return
@@ -10557,9 +10558,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self._note_turn(TURN_STOPPED)
             sid = self.sid
             session_gen = self._session_generation
+            wire = f"{invocation.workflow} {invocation.arg}" if invocation.workflow else invocation.text
             self._request(
                 "slash.exec",
-                {"command": invocation.text, "session_id": sid},
+                {"command": wire, "session_id": sid},
                 lambda result: self._on_slash_result(invocation, result, depth, sid, session_gen=session_gen),
                 lambda error: self._on_slash_refused(invocation, error, depth, sid, session_gen=session_gen),
                 (lambda seconds: self._compress_unanswered(echo, seconds)) if compressing else None,
@@ -10630,7 +10632,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             return True
         self._request(
             "command.dispatch",
-            {"name": invocation.name, "arg": invocation.arg, "session_id": sid},
+            {"name": invocation.workflow or invocation.name, "arg": invocation.arg, "session_id": sid},
             lambda result: self._on_dispatch(invocation, result, depth, sid, session_gen=session_gen),
         )
         return True
@@ -10751,6 +10753,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         notice = as_text(result.get("notice")).strip()
         message = as_text(result.get("message"))
         display = as_text(result.get("display")).strip()
+        if invocation.workflow and kind == "skill":
+            display = self.transcript.command.command if self.transcript.command is not None else invocation.typed
         sends = kind in ("send", "skill") and bool(message.strip())
         shows_command = kind == "skill" or bool(display)  # a built-in's bare send (/plan, /retry) shows what it sends
         echo = self.transcript.withdraw_command() if sends and shows_command and self.sid else None
@@ -10863,7 +10867,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _help(self, arg: str) -> None:
         """The TUI's commands, Hermes' by category, how many skill commands there are and, in Hermes' words, which
         skills a built-in command's name takes; paged when long."""
-        local = [command for command in COMMANDS if command.route in (LOCAL, RENAMED)]
+        local = MENU_COMMANDS
         width = max(len(command.name) for command in local)
         rows = ["OMH TUI commands:"]
         rows += [f"/{command.name:<{width}} {command.summary}" for command in local]

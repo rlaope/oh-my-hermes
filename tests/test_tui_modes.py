@@ -1341,11 +1341,24 @@ class BusyQueueTests(unittest.TestCase):
             with self.subTest(name=name):
                 app, client = make_app(busy=True)
                 with patch.object(App, "_route_slash") as ran:
-                    type_text(app, f"/{name} x")
+                    # Only the viewers are immediate. A named task must wait for its own turn.
+                    type_text(app, f"/{name}" if name in ("dag", "agents") else f"/{name} x")
                     app._on_input(Key(ENTER))
                 self.assertEqual(app.queued, deque())
                 (call,) = ran.call_args_list
                 self.assertEqual(call.args[0].name, name)
+
+    def test_workflow_tasks_wait_behind_a_live_turn_and_retain_their_original_spelling(self) -> None:
+        for name, target in (("dag", "dag-ulw"), ("agents", "ulw-work")):
+            with self.subTest(name=name):
+                app, client = make_app(busy=True)
+                line = f"/{name} Fix the parser"
+                type_text(app, line)
+                app._on_input(Key(ENTER))
+                self.assertFalse(client.named("slash.exec"))
+                self.assertEqual([item.text for item in app.queued], [line])
+                self.end_turn(app)
+                self.assertEqual(client.named("slash.exec"), [{"command": f"{target} Fix the parser", "session_id": SID}])
 
     def test_yolo_effort_and_a_reasoning_level_set_the_session_at_once_during_a_turn_and_when_idle(self) -> None:
         # The typed forms of Ctrl+T's calls go at once; `/yolo` opens local confirmation first, then sends one `config.set`.

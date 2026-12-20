@@ -495,7 +495,8 @@ function after(steps2: Step[]) {
 
 hooks.send = (bot, text) => {
   const chat = store().getState().chats[bot];
-  if (bot === "kami" && /dag-ulw|\bplan\b|dark mode|계획|다크/i.test(text)) return planFromScratch();
+  const dag = /^(?:\/dag|dag:)[ \t]+(?!status\b|help\b|pause\b|resume\b|stop\b|cancel\b|history\b|\?)\S/i.test(text);
+  if (bot === "kami" && (dag || /dag[- ]ulw|\bplan\b|dark mode|계획|다크/i.test(text))) return planFromScratch();
   const answer = KO.test(text)
     ? "여긴 미리보기 창이라 실제로 실행된 건 없어요. omher를 내려받으면 당신의 Hermes 프로필에서 제가 진짜로 맡아서 할게요."
     : "This window is a preview with staged data, so nothing ran. Download omher and I'll take this on for real in your own Hermes profile.";

@@ -91,7 +91,7 @@ def _cut(text: object, limit: int = MAX_TEXT_CHARS) -> str:
 def _run_line(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> str:
     tally = dag_run.counts(record, derived)
     goal = f", goal: {_cut(record.get('goal'))}" if record.get("goal") else ""
-    head = (f"- dag-ulw run {record['run']} ({_cut(record.get('name'), dag_run.MAX_NAME_CHARS)}){goal}. "
+    head = (f"- DAG run {record['run']} ({_cut(record.get('name'), dag_run.MAX_NAME_CHARS)}){goal}. "
             f"Run state {dag_run.run_state(record, derived)}; {tally['done']}/{tally['total']} nodes done.")
     open_nodes = [node for node in record["nodes"] if derived[str(node["id"])]["state"] not in _CLOSED_NODE_STATES]
     shown = [f"{node['id']} \"{_cut(node.get('label'), 60)}\" {derived[str(node['id'])]['state']}"

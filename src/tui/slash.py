@@ -52,6 +52,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 import re
 
+from ..plugin_bundle.omh.workflow_commands import expand_workflow_command
 from .fuzzy import subsequence_score
 from .gateway_contract import REASONING_LEVELS
 from .style import Span, Style
@@ -109,7 +110,8 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("export", LOCAL,
                  "Hermes' profile archive, not this transcript (`hermes profile export` on a shared gateway)"),
     SlashCommand("details", LOCAL, "Show or hide thinking and tool details", ("detail",)),
-    SlashCommand("persistent", LOCAL, "Work toward a goal (start, background, status, pause, resume, stop)"),
+    SlashCommand("persistent", LOCAL, "Keep working across plans (start, background, status, pause, resume, stop)",
+                 ("ulw-loop",)),
     SlashCommand("queue", LOCAL,
                  "Show what waits; for inputs Hermes holds after a restart: /queue cancel N, /queue discard N", ("q",)),
     SlashCommand("steer", LOCAL, "Add a message to the running turn (/steer <text>; Ctrl+Enter where it is a key)",
@@ -121,7 +123,8 @@ COMMANDS: tuple[SlashCommand, ...] = (
                  "Turn this session's approval prompts off or back on (/yolo [on|off]; asks to confirm)"),
     SlashCommand("logs", LOCAL, "Show the gateway's recent stderr (kept in memory only)", echo_bare=False),
     SlashCommand("diff", LOCAL, "Show unstaged or staged Git diff in a pager", echo_bare=False),
-    SlashCommand("dag", LOCAL, "Show the delegation graph whole, with full boxes, in a pager", echo_bare=False),
+    SlashCommand("dag", LOCAL, "Run /dag <task> in stages with verification, or open the graph with /dag",
+                 echo_bare=False),
     SlashCommand("bots", LOCAL, "Watch this machine's Hermes profiles, gateways and sessions, read-only (also Ctrl+S)",
                  echo_bare=False),
     SlashCommand("watches", LOCAL, "Inspect cron watches and health or open controls (/watches new, /watches act PROFILE:JOB_ID)", echo_bare=False),
@@ -156,7 +159,7 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("journey", HERMES, "Learning timeline", ("learning", "memory-graph")),
     SlashCommand("replay", HERMES, "Replay a spawn tree"),
     SlashCommand("replay-diff", HERMES, "Diff two spawn trees"),
-    SlashCommand("agents", HERMES, "Spawn-tree dashboard", ("tasks",)),
+    SlashCommand("agents", HERMES, "Use /agents <task> to coordinate workers. Bare /agents opens in Hermes.", ("tasks",)),
     SlashCommand("subscription", HERMES, "Change plan", ("upgrade",)),
     SlashCommand("setup", HERMES, "Run Hermes setup"),
     SlashCommand("skin", HERMES, "Hermes skin (the OMH TUI uses /theme)"),
@@ -188,6 +191,10 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("palette", CLASSIC, "Command palette"),
 )
 
+# Bare /agents still belongs to Hermes. Its task form is available in this composer.
+MENU_COMMANDS = tuple(c for c in COMMANDS if c.route in (LOCAL, RENAMED) or c.name == "agents")
+_WORKFLOW_SKILLS = frozenset({"dag-ulw", "ulw-work", "ulw-loop"})
+
 _BY_NAME: dict[str, SlashCommand] = {}
 for _command in COMMANDS:
     for _name in (_command.name, *_command.aliases):
@@ -215,6 +222,13 @@ class SlashInvocation:
     images: tuple[object, ...] = field(default=(), compare=False)  # the app's images a prompt it sends goes with
     from_colon: bool = field(default=False, compare=False)
     approved_draft: tuple[str, int, object] | None = field(default=None, compare=False)
+
+    # Keep the typed name for the echo, history and queue. Only the two gateway calls need the skill ID.
+    workflow: str = ""
+
+    @property
+    def persistent(self) -> bool:
+        return self.command is not None and self.command.name == "persistent"
 
     @property
     def text(self) -> str:
@@ -249,8 +263,18 @@ def parse_slash(text: str) -> SlashInvocation | None:
     if not stripped.startswith("/") or stripped.startswith("//"):
         return None
     head, _, arg = stripped[1:].partition(" ")
+    if match := re.match(r"^/(dag|agents|persistent|ulw-loop)(?=\s|$)", stripped, re.I):
+        # Keep tabs aligned with the shared grammar. Never turn the next line of a pasted
+        # command list into consent to start a workflow by folding it into an argument.
+        head = match[1]
+        tail = stripped[match.end():]
+        arg = tail if re.match(r"[ \t]+\S", tail) else ""
     if not head or "/" in head:
         return None
+    if head.lower() in ("dag", "agents") and arg:
+        expanded = expand_workflow_command(stripped)
+        if expanded != stripped:
+            return SlashInvocation(head, arg.strip(), None, workflow=expanded[1:].split(maxsplit=1)[0])
     return SlashInvocation(head, arg.strip(), _BY_NAME.get(head.lower()))
 
 
@@ -306,6 +330,8 @@ def runs_during_turn(invocation: SlashInvocation) -> bool:
     command it names; a name the TUI does not know is Hermes' and queues
     unless the list names it. `/reasoning` runs at once only with a level.
     """
+    if invocation.workflow:
+        return False  # a skill turn, even if the bare command opens a local view
     command = invocation.command
     if command is not None and command.route in (HERMES, DROPPED, CLASSIC):
         return True
@@ -390,7 +416,7 @@ def completions(prefix: str, catalog_pairs: Iterable[tuple[str, str]] = ()) -> l
     is.
     """
     key = prefix.lower()
-    own = [command for command in COMMANDS if command.route in (LOCAL, RENAMED)]
+    own = MENU_COMMANDS
     named = [Completion(_offered_name(command, key), command.summary) for command in own]
     aliased = [completion for completion, command in zip(named, own) if completion.name != command.name]
     local = [completion for completion in named if completion not in aliased] + aliased
@@ -398,6 +424,9 @@ def completions(prefix: str, catalog_pairs: Iterable[tuple[str, str]] = ()) -> l
     gateway: list[Completion] = []
     for raw_name, summary in catalog_pairs:
         name = raw_name.lstrip("/")
+        # Keep an old spelling discoverable once someone starts typing it explicitly.
+        if name.lower() in _WORKFLOW_SKILLS and not (key.startswith(("dag-", "ulw-w")) and name.lower().startswith(key)):
+            continue
         if name.lower() in seen or name.lower() in _BY_NAME:
             continue
         seen.add(name.lower())
@@ -472,7 +501,9 @@ def known_names(catalog_pairs: Iterable[tuple[str, str]] = ()) -> frozenset[str]
     its commands and skills (`slash.exec` lowercases the name before it routes).
     """
     aliases = {alias for command in COMMANDS if command.route in (LOCAL, RENAMED) for alias in command.aliases}
-    return frozenset(completion.name.lower() for completion in completions("", catalog_pairs)) | aliases
+    pairs = tuple(catalog_pairs)
+    legacy = {name.lstrip("/").lower() for name, _ in pairs} & _WORKFLOW_SKILLS
+    return frozenset(completion.name.lower() for completion in completions("", pairs)) | aliases | legacy
 
 
 def slash_token_ranges(text: str, known: frozenset[str]) -> list[tuple[int, int]]:

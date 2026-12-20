@@ -30,6 +30,10 @@ These surfaces are generated command references, not installed Hermes workflow s
 - Safety boundary: the generated workflow and chart are not execution, target selection, runtime dispatch, model invocation, implementation, review, CI, PR, merge-readiness, or merge evidence.
 - Privacy boundary: goals are stored as digest metadata; supported source metadata is compacted through the standard source metadata allowlist.
 
+## Choosing an execution workflow
+
+In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordinate workers, **DAG** (`/dag <task>`) for steps with dependencies or **Persistent** (`/persistent start <goal>`) to carry one objective across attempts. The legacy skill IDs below keep existing installations, automation and links working. See [controls and background execution](CODING-OBSERVABILITY.md#persistent-mode-for-a-long-task).
+
 ## Skills
 
 ### oh-my-hermes
@@ -175,6 +179,8 @@ These surfaces are generated command references, not installed Hermes workflow s
 
 ### loop
 
+**Persistent** · Installed skill `ulw-loop`
+
 [omh] Ambitious project goal needing many build cycles: agentic interviewer -> planner -> researcher -> builder -> reviewer cycles until a real gate.
 
 - Category: `goal-loop`
@@ -300,6 +306,7 @@ These surfaces are generated command references, not installed Hermes workflow s
   - loop_phase_transition/v1 stored only when evidence advances an observed phase
 - Safety rules:
   - Do not treat loop persistence as permission to bypass the selected permission profile.
+  - Inside Persistent, work on the next unmet criterion under the existing checkpoint and budget. Never start a second loop, schedule a separate job or promote a foreground task to background. Outside an admitted run, loading this skill supplies guidance only.
   - Do not treat a runtime tick as worktree creation, subagent dispatch, connector I/O, implementation, review, CI, merge, publication, or completion evidence.
   - Do not claim goal completion from loop state; require linked goal_ledger/v1 completion evidence.
   - When context or token budget runs out, checkpoint or rely on resumable state instead of pretending the loop is complete.
@@ -545,6 +552,8 @@ These surfaces are generated command references, not installed Hermes workflow s
 - Runs as `ulw-work` capability: `coordinated_scope`
 
 ### ultrawork
+
+**Agents** · Installed skill `ulw-work`
 
 [omh] Accepted plan awaiting implementation: split it into disjoint parallel lanes with per-lane acceptance criteria, verification commands, and owners; prevents two lanes editing the same file.
 
@@ -8004,6 +8013,8 @@ These surfaces are generated command references, not installed Hermes workflow s
   - A paid call billed to the person's own subscription credits or plan usage -- speech, a voice, a transcription, generated text, or generated sound, music, or images, on their own key or login -- is a spend: the card names the provider, what the call sends, the voice or model, and the calls, characters, seconds, or images it uses, with the expected credits or cost read from the provider's own price for that model, or says the cost is unknown so the spend-only cap applies; the call runs only after the typed yes, and a changed line, voice, model, or count is a new card. Its receipt is the output with the credits used, read from the credits left after the call or the provider's usage record; when neither can be read it is charged with the amount unconfirmed, and its expected credits count against the cap.
 
 ### dag-ulw
+
+**DAG** · Installed skill `dag-ulw`
 
 [omh] Large multi-part job to run on its own: plan it as a graph of small nodes, run the ready ones in parallel through Hermes' delegate_task, verify the goal with a separate node, and repair failed nodes before reporting.
 

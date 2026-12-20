@@ -177,8 +177,8 @@ const APP_SKILLS = [
   { name: "himalaya", description: "Himalaya CLI: IMAP/SMTP email from terminal.", state: "available" },
 ];
 
+const DAG_COMMAND = { name: "dag", hint: "<task>", description: "Plan big work as parts that run in parallel, each checked before it counts." };
 const SKILLS = [
-  { name: "dag-ulw", description: "Plan big work as parts that run in parallel, each checked before it counts." },
   { name: "plan", description: "Break the work into steps and agree on them before doing it." },
   { name: "research", description: "Find sources, read them and answer with citations." },
   { name: "review", description: "Review a diff for correctness, tests and risk, worst first." },
@@ -394,6 +394,7 @@ const OPS: Record<string, (p: Json) => unknown> = {
     };
   },
   "bots.avatar": () => ({ rev: null, data: null }),
+  "commands.list": (p) => (need(p), { commands: [DAG_COMMAND] }),
   "skills.list": (p) => (need(p), { skills: SKILLS }),
   "panel.terminal": () => ({ runs: [] }),
   "panel.worktrees": () => ({ worktrees: [] }),

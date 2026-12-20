@@ -10,7 +10,7 @@ import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
 import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillTokens";
 import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
-import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
+import { commandQuery, matchCommands, parseCommands, pickText, workflowMenu, type AgentCommand } from "./commands";
 import { getDraft, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
@@ -240,7 +240,12 @@ export function Composer({
       live = false;
     };
   }, [wantSlashes, slash, loadSlashes, skillBot]);
-  const menu = commands ?? (slash?.length ? slash : undefined);
+  const localChat = !!onDirectSend;
+  const menu = useMemo(() => {
+    if (commands) return commands;
+    if (localChat && slash) return workflowMenu(slash, names, store.ui.lang);
+    return slash?.length ? slash : undefined;
+  }, [commands, localChat, slash, names, store.ui.lang]);
 
   // an agent's own commands: `/` or `$` at the start of the box opens them; typing narrows the list
   const cq = menu?.length ? commandQuery(text) : null;

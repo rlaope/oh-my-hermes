@@ -198,10 +198,28 @@ class Controller(unittest.TestCase):
         self.mode.command("stop")
         self.assertFalse(self.mode.command("resume"))
 
+    def test_public_workflow_names_restore_v1_and_keep_the_dag_evidence_requirement(self):
+        for index, (marker, title, stored) in enumerate((
+            ("/dag", "DAG", "DAG-ULW"), ("DAG:", "DAG", "DAG-ULW"), ("dag ulw", "DAG", "DAG-ULW"),
+            ("/dag-ulw", "DAG", "DAG-ULW"), ("/agents", "Agents", "ULW"), ("Agents:", "Agents", "ULW"),
+            ("/ulw-work", "Agents", "ULW"), ("Explain DAG scheduling to", "Auto", "Auto"),
+        )):
+            with self.subTest(marker=marker):
+                session = f"session-{index}"
+                self.mode = self.open(session)
+                prompt = self.start(marker + " review the changes")
+                self.assertIn(persistent.CYCLE_GUIDANCE, prompt)
+                self.assertEqual(self.mode.status()["strategy"], title)
+                self.assertEqual(json.loads(self.mode._path.read_text())["strategy"], stored)
+                self.assertEqual(self.open(session).status()["strategy"], title)
+                if title == "DAG":
+                    self.mode.finish("Persistent: complete")
+                    self.assertNotEqual(self.mode.state, "done")
+
     def test_named_owner_and_original_goals_are_never_repeated_or_written(self):
         original = "dag-ulw PRIVATE_LOGIN investigate this carefully"
         self.assertIn(original, self.start(original))
-        self.assertEqual(self.mode.status()["strategy"], "DAG-ULW")
+        self.assertEqual(self.mode.status()["strategy"], "DAG")
         self.assertFalse(self.mode.command("start", "unrelated"))
         self.mode.observe("terminal", {"exit_code": 0, "output": "PRIVATE_LOG"}, {"command": "PRIVATE_CMD"})
         self.mode.finish("PRIVATE_HISTORY\nPersistent: continue")
@@ -218,7 +236,7 @@ class Controller(unittest.TestCase):
         _write_settings(self.home, persistent_max_rounds=3)
         self.start("ulw fix")
         self.mode.finish("Working")
-        self.assertEqual(self.mode.status()["strategy"], "ULW")
+        self.assertEqual(self.mode.status()["strategy"], "Agents")
         new = self.open()
         self.assertEqual(new.state, "paused")
         self.assertFalse(new.take())

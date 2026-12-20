@@ -269,6 +269,29 @@ class CommandCaseTests(unittest.TestCase):
         send(app, "/Steer use the other file")
         self.assertEqual(client.calls, [("session.steer", {"session_id": SID, "text": "use the other file"})])
 
+    def test_workflow_names_dispatch_installed_skills_but_echo_only_the_typed_command(self) -> None:
+        for name, slug in (("DAG", "dag-ulw"), ("agents", "ulw-work")):
+            with self.subTest(name=name):
+                app, client = make_app()
+                line = f"/{name} Implement the API"
+                send(app, line)
+                self.assertEqual(client.calls, [("slash.exec", {"command": f"{slug} Implement the API", "session_id": SID})])
+                answer(app, client, error=SKILL_REFUSAL)
+                self.assertEqual(client.calls[-1], ("command.dispatch", {
+                    "name": slug, "arg": "Implement the API", "session_id": SID}))
+                answer(app, client, {"type": "skill", "name": slug, "message": "Hermes skill with task",
+                                     "display": f"/{slug} Implement the API"})
+                self.assertEqual(prompt_rows(app), [f"┃ ❯ {line}"])
+                self.assertEqual(client.named("prompt.submit")[0]["text"], "Hermes skill with task")
+
+    def test_graph_queries_and_hermes_dashboard_do_not_start_skills(self) -> None:
+        for line in ("/dag", "/dag status", "/dag history", "/dag what is a DAG?", "/agents", "/agents list", "/tasks"):
+            with self.subTest(line=line):
+                app, client = make_app()
+                send(app, line)
+                self.assertEqual(client.calls, [])
+                self.assertFalse(app.queued)
+
     def test_a_renamed_command_in_capitals_runs_its_hermes_name(self) -> None:
         app, client = make_app()
         send(app, "/Cost")

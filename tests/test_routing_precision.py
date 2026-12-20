@@ -131,7 +131,7 @@ class RoutingPrecisionTests(unittest.TestCase):
         # A Russian code-review fragment stays below dispatch (#3604).
         # Story modifiers, a negation, a question and an editing clause stay off the close route (#1789).
         # mobile-pair adds two: a car over Bluetooth and headphones.
-        self.assertEqual(payload["summary"]["case_count"], 1649)
+        self.assertEqual(payload["summary"]["case_count"], 1655)
         self.assertEqual(payload["summary"]["passing_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_case_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_passing_count"], payload["summary"]["case_count"])
@@ -333,7 +333,7 @@ class RoutingPrecisionTests(unittest.TestCase):
         # A Russian review with a bug check dispatches (#3604).
         # Whole story-close requests reach the checklist (#1789).
         # mobile-pair adds two pairing requests (one Korean).
-        self.assertEqual(payload["summary"]["intervention_case_count"], 1515)
+        self.assertEqual(payload["summary"]["intervention_case_count"], 1520)
         self.assertEqual(
             payload["summary"]["intervention_passing_count"], payload["summary"]["intervention_case_count"]
         )

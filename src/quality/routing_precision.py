@@ -11002,6 +11002,30 @@ ROUTING_PRECISION_CASES: tuple[RoutingPrecisionCase, ...] = (
         "latency-fix-no-app-is-not-app-work-intake", "High latency to fix with no alert app names no app item",
         "investigate high latency and fix it", "answer_clarification", "", "app-work-intake",
     ),
+    RoutingPrecisionCase(
+        "agents-dashboard-preserved", "The host's agent dashboard stays a lookup",
+        "/agents", "answer_directly", "direct_answer", "ultrawork",
+    ),
+    RoutingPrecisionCase(
+        "dag-pager-preserved", "The DAG pager command starts no new task",
+        "/dag", "answer_directly", "direct_answer", "dag-ulw",
+    ),
+    RoutingPrecisionCase(
+        "dag-short-name-question", "A question about the graph does not start one",
+        "/dag 이게 뭐야?", "answer_directly", "direct_answer", "dag-ulw",
+    ),
+    RoutingPrecisionCase(
+        "agents-short-name-quoted", "An example Agents command cannot dispatch work",
+        "`/agents fix the build`", "answer_directly", "direct_answer", "ultrawork",
+    ),
+    RoutingPrecisionCase(
+        "persistent-control-only", "A Persistent lookup is never a new goal",
+        "/persistent status", "answer_directly", "direct_answer", "loop",
+    ),
+    RoutingPrecisionCase(
+        "persistent-background-requires-controller", "A planner cannot grant a background task",
+        "/persistent background fix the build", "answer_directly", "direct_answer", "loop",
+    ),
 )
 
 
@@ -22400,6 +22424,26 @@ ROUTING_INTERVENTION_CASES: tuple[RoutingInterventionCase, ...] = (
     RoutingInterventionCase("bot-template-add-alert-triage-for-sentry", "Adding the alert-triage template to this bot for Sentry reaches it", "add the alert-triage template to this bot for sentry", "dispatch", "bot-template", "prepare_bot_template", "bot_template", "bot-template"),
     RoutingInterventionCase("ko-bot-template-alert-triage-for-sentry-alerts", "A Korean apply of alert-triage for Sentry alerts reaches it", "이 봇에 alert-triage 템플릿 적용해줘 센트리 알림용", "dispatch", "bot-template", "prepare_bot_template", "bot_template", "bot-template"),
     RoutingInterventionCase("github-issue-template-keeps-github-event-ops", "A GitHub issue template stays with GitHub event ops", "github issue template for feature requests", "dispatch", "github-event-ops", "prepare_github_event_ops_card", "github_event_ops"),
+    RoutingInterventionCase(
+        "dag-short-slash-task", "The DAG task form asks for a graph",
+        "/dag fix the build", "dispatch", "dag-ulw", "start_dag_run", "dag_run",
+    ),
+    RoutingInterventionCase(
+        "dag-short-chat-task", "The DAG chat marker names the same workflow",
+        "DAG: implement the API and tests", "dispatch", "dag-ulw", "start_dag_run", "dag_run",
+    ),
+    RoutingInterventionCase(
+        "agents-short-slash-task", "A task after the dashboard name selects Agents",
+        "/agents fix the auth bug", "dispatch", "ultrawork", "present_plan", "plan",
+    ),
+    RoutingInterventionCase(
+        "agents-short-chat-task", "An explicit Agents request keeps the multi-part work",
+        "Agents: implement the API and tests", "dispatch", "ultrawork", "present_plan", "plan",
+    ),
+    RoutingInterventionCase(
+        "persistent-goal-planner", "A Persistent start request can use the loop planner",
+        "/persistent start fix the auth bug", "dispatch", "loop", "ask_goal_boundary", "loop",
+    ),
 )
 
 

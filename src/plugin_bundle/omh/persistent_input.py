@@ -7,11 +7,15 @@ import re
 import unicodedata
 
 from . import runtime_paths
+from .invocation_cues import invoked_instruction
+from .workflow_commands import declines_workflow
+from .name_report_cues import asks_after_the_name
 
 HELP = ("Persistent mode: /persistent start [objective], /persistent status, /persistent pause, "
         "/persistent resume, /persistent stop. Without an objective, start arms your next message. "
         "/persistent background <objective> queues a separate Hermes Kanban task.")
 DISABLED = "Persistent mode is disabled. Check persistent_mode in this Hermes profile."
+_LOOP = "/ulw-loop"
 _COMMANDS = frozenset({"status", "pause", "resume", "stop", "help"})
 # Consent is a narrower question than workflow matching. Only standalone imperatives on a direct
 # user turn qualify. Quoted examples, documentation, pasted logs and questions never authorize a loop.
@@ -51,6 +55,27 @@ def policy(hermes_home: str | Path | None) -> str:
     return value if value in ("explicit", "natural") else "off"
 
 
+def _legacy_loop(rest: str, policy: str) -> tuple[str, str]:
+    """The installed loop skill is a foreground alias, never a grant for unattended work."""
+    verb, *args = rest.split(maxsplit=1)
+    if verb.casefold() == "background":
+        # Only the canonical background command can enqueue a card.
+        return "invalid", ""
+    if verb.casefold() == "stop":
+        return ("stop", "") if invoked_instruction("loop", rest) == "stop" else ("invalid", "")
+    if verb.casefold() == "start":
+        rest = args[0] if args else ""
+    if rest:
+        if rest.startswith(("/", ">", "`", '"', "'", "“", "‘", "「", "?", "？")) or rest.endswith(("?", "？")):
+            return "help", ""
+        instruction = invoked_instruction("loop", rest)
+        if instruction in ("stop", "status"):
+            return instruction, ""
+        if instruction or declines_workflow(rest) or asks_after_the_name(rest, about_anything=True):
+            return "help", ""
+    return ("start", rest) if policy in ("explicit", "natural") else ("disabled", "")
+
+
 def parse(text: str, *, policy: str = "explicit") -> tuple[str, str] | None:
     """Recognize a direct human control. Callers must exclude replays, agents and synthetic prompts."""
     if not isinstance(text, str) or not text.strip():
@@ -58,12 +83,14 @@ def parse(text: str, *, policy: str = "explicit") -> tuple[str, str] | None:
     raw = text.strip()
     first, *tail = raw.split(maxsplit=1)
     rest = tail[0] if tail else ""
-    if first.casefold() == "/persistent":
+    if first.casefold() in ("/persistent", _LOOP):
         # A pasted command list is not a single invocation. The objective itself may span lines.
         if rest and not re.match(r"[ \t]+\S", raw[len(first):]):
             return "invalid", ""
         verb, *args = rest.split(maxsplit=1) or ["help"]
         action = verb.casefold()
+        if first.casefold() == _LOOP and (action not in _COMMANDS or (action == "stop" and args)):
+            return _legacy_loop(rest, policy)
         if action in ("start", "resume", "background") and policy not in ("explicit", "natural"):
             return "disabled", ""
         if action == "start":

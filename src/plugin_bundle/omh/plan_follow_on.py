@@ -62,13 +62,13 @@ _V4A_FILE_HEADERS: Final = ("*** Add File:", "*** Update File:")
 # graph with disjoint write scopes, ending in a verification task.
 PLAN_TURN_LINE: Final = (
     "[OMH Plan Follow-on] When you offer to carry this plan out, and its tasks form a graph (some can run "
-    "apart, with disjoint write scopes) ending in a verification task, also name `dag-ulw` as one option "
+    "apart, with disjoint write scopes) ending in a verification task, also name DAG (`/dag <task>`) as one option "
     "beside carrying it out directly, with the fit reason in one line. Start neither this turn."
 )
 ACCEPTANCE_LINE: Final = (
     "[OMH Plan Follow-on] A plan was just made. If the person's message accepts it without choosing how to "
     "run it, and its tasks form a graph (some can run apart, with disjoint write scopes) ending in a "
-    "verification task, you may name `dag-ulw` as one option beside carrying it out directly, with the fit "
+    "verification task, you may name DAG (`/dag <task>`) as one option beside carrying it out directly, with the fit "
     "reason in one line, unless your last offer already named it. Start nothing they did not pick. If they "
     "declined, held, edited, asked something or changed topic, ignore this note."
 )

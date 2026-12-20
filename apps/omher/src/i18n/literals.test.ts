@@ -23,7 +23,7 @@ const ALLOWED = new Set([
   "/plan",
   "$skill",
   "$plan",
-  "dag ulw",
+  "/dag",
   "/v1/responses",
   "ssh-copy-id",
   "user@host",

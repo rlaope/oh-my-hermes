@@ -93,7 +93,7 @@ class LiveWorkTests(unittest.TestCase):
         lines = preserved.splitlines()
         self.assertEqual(lines[0], HEADER)
         self.assertEqual(lines[1], (
-            "- dag-ulw run feat (Export feature), goal: Ship the export feature. Run state running; 1/3 nodes done. "
+            "- DAG run feat (Export feature), goal: Ship the export feature. Run state running; 1/3 nodes done. "
             "Open nodes: api \"Build the API\" ready; docs \"Write docs\" waiting."))
         self.assertEqual(lines[2], (
             "- Plan todo \"Export feature\": 1/3 items done. Open items: active: Wire the export endpoint; "
@@ -118,7 +118,7 @@ class LiveWorkTests(unittest.TestCase):
             stored_run(home, [node("api")])
             home.rotate(PARENT, "20261020_150000_next")
             text = facts(home, "20261020_150000_next")
-        self.assertIn("dag-ulw run feat", text)
+        self.assertIn("DAG run feat", text)
 
     def test_a_plan_hermes_native_todo_list_wrote_is_left_to_hermes(self) -> None:
         # Hermes folds its own todo list back into the compacted transcript verbatim.
@@ -197,7 +197,7 @@ class SurfaceAndFaultTests(unittest.TestCase):
             record["updated_at"] = "yesterday"
             path.write_text(json.dumps(record), encoding="utf-8")
             text = facts(home)
-        runs = [line for line in text.splitlines() if line.startswith("- dag-ulw run")]
+        runs = [line for line in text.splitlines() if line.startswith("- DAG run")]
         self.assertEqual([line.split()[3] for line in runs], ["good", "odd"])
 
 
@@ -267,7 +267,7 @@ class CapTests(unittest.TestCase):
         self.assertEqual(MAX_WORK_STATE_CHARS, 1_500, "Hermes keeps the last 1,500 characters when it elides")
         self.assertLessEqual(len(text.encode("utf-8")), 1_500 + 2 * text.count("…"))
         self.assertEqual(lines[0], HEADER)
-        self.assertTrue(lines[1].startswith("- dag-ulw run run"))
+        self.assertTrue(lines[1].startswith("- DAG run run"))
         self.assertEqual(lines[1].count('" '), 6)
         self.assertTrue(lines[1].endswith("; 4 more."))
         self.assertNotIn("G" * MAX_TEXT_CHARS, lines[1])
@@ -283,7 +283,7 @@ class CapTests(unittest.TestCase):
             for index in range(5):
                 stored_run(home, [node("a")], run=f"r{index}", goal="")
             text = facts(home)
-        self.assertEqual(sum(1 for line in text.splitlines() if line.startswith("- dag-ulw run")), 3)
+        self.assertEqual(sum(1 for line in text.splitlines() if line.startswith("- DAG run")), 3)
         self.assertNotIn("more record line", text)
 
     def test_a_full_plan_alone_fits_whole(self) -> None:

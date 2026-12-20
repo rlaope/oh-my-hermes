@@ -375,6 +375,11 @@ The single reviewed table in `src/skills/catalog_portable.py` classifies catalog
 - **hermes-only**: the workflow requires Hermes runtime, registration, native
   plugin tools, or wrapper semantics. It is absent from this projection.
 
+The public titles Agents and Persistent use the portable install IDs
+`ulw-work` and `ulw-loop`. The latter provides the planning and review
+cycle. Installing it alone does not supply OMH's Persistent controller.
+DAG (`dag-ulw`) needs Hermes' graph tool and remains Hermes-only.
+
 The ULW projection includes `ulw-work`, `ulw-plan`, `ulw-loop`, `ulw-qa`,
 `ulw-research`, `ulw-perf`, `ulw-context`, and `ulw-interview`. Portable overrides
 replace native delegation with the host's actual subagent/task mechanism and

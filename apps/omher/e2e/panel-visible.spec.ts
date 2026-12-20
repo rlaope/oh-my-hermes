@@ -106,7 +106,7 @@ test("Korean: the tooltip and the empty Plans text read without a particle after
   const empty = page.getByTestId("plans-empty");
   await expect(empty).toContainText("아직 계획이 없어요.");
   await expect(empty).toContainText("서브에이전트");
-  await expect(empty).toContainText("dag ulw");
+  await expect(empty).toContainText("/dag");
   await expect(empty).not.toContainText("(가)");
 });
 

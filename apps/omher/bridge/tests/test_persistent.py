@@ -50,6 +50,34 @@ class PersistentMode(BridgeCase):
         config = Path(self.conn.bot["path"]) / "config.yaml"
         config.write_text(f"plugins:\n  entries:\n    omh:\n      settings:\n        persistent_mode: {value}\n")
 
+    async def test_legacy_loop_uses_only_the_foreground_controller(self):
+        self.assertTrue((await self.request(text="/ulw-loop background Run the tests"))["handled"])
+        self.assertFalse(self.gateway.find("prompt.submit"))
+        first = await self.request(text="/ulw-loop Check the build")
+        self.assertEqual(first["state"], "active")
+        self.assertIn("Check the build", self.gateway.find("prompt.submit")[0]["text"])
+        self.assertEqual((await self.request(text="/persistent pause"))["state"], "paused")
+        self.set_policy("off")
+        self.assertIn("disabled", (await self.request(text="/ulw-loop resume"))["line"])
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+
+    async def test_graph_and_worker_shortcuts_use_installed_skills_only_for_tasks(self):
+        cases = {
+            "/dag Build the API": "/dag-ulw Build the API",
+            "/Agents Fix the parser": "/ulw-work Fix the parser",
+            "/dag": "/dag",
+            "/dag status": "/dag status",
+            "/agents": "/agents",
+            "/agents list": "/agents list",
+            "/dag What is a DAG?": "/dag What is a DAG?",
+            "/dag-ulw Run the tests": "/dag-ulw Run the tests",
+        }
+        for text in cases:
+            response = await self.page.req("chat.send", bot="kami", text=text)
+            self.assertTrue(response["ok"], response)
+        self.assertEqual([p["text"] for p in self.gateway.find("prompt.submit")], list(cases.values()))
+        self.assertFalse(self.gateway.find("slash.exec"))
+
     async def test_slash_only_default_natural_opt_in_and_live_disable(self):
         self.assertFalse((await self.request(text="Keep going until done"))["handled"])
         self.assertFalse((await self.request(text="persistent verify the build"))["handled"])
@@ -502,5 +530,6 @@ class PersistentMode(BridgeCase):
         self.env.bridge.local_desktop = True
         with mock.patch.object(ob, "_PERSISTENT_MODULE", [None]):
             self.assertEqual((await self.request(text="/persistent start"))["state"], "unavailable")
+            self.assertEqual((await self.request(text="/ulw-loop Check the build"))["state"], "unavailable")
             self.assertFalse((await self.request(text="ordinary message"))["handled"])
         self.assertFalse(self.gateway.find("prompt.submit"))

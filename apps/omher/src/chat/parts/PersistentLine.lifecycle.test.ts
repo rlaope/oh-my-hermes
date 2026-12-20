@@ -67,11 +67,20 @@ it("only a chat with an existing record asks for status when opened", () => {
   expect(request).toHaveBeenCalledWith({ bot: "kami", session: "s1", action: "status" });
 });
 
+it("a declined legacy control never falls through to a normal skill prompt", async () => {
+  const request = vi.fn(async () => ({ handled: false }));
+  const { input } = mount(request);
+  await expect(input("/ulw-loop Verify the build")).rejects.toThrow();
+  unmount();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 it("an older bridge passes through plain language but never forwards an explicit control", async () => {
   const request = vi.fn(async () => { throw { code: "unknown_op", message: "older bridge" }; });
   const { input } = mount(request);
   expect(input("Keep going until done")).toBeUndefined();
   await expect(input("/persistent start Verify the build")).rejects.toThrow("older bridge");
+  await expect(input("/ulw-loop Verify the build")).rejects.toThrow("older bridge");
   unmount();
-  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(2);
 });

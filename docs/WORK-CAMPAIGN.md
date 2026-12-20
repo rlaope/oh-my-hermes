@@ -3,7 +3,7 @@
 This is an **agent/wrapper/operator reference**, not a new everyday human
 command. Ask Hermes to use `campaign-orchestrator` only after accepting a goal,
 acceptance criteria, exact write boundaries, verification target, and at least
-two separable units. Ordinary chat and ordinary `ulw-work` do not enter this
+two separable units. Ordinary chat and ordinary Agents requests do not enter this
 code path. There is no campaign plugin tool, classifier, default prompt
 expansion, provider client, scheduler, or daemon.
 

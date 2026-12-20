@@ -50,6 +50,7 @@ from .domain_signals import (
 )
 from .display_names import canonical_display_mentions
 from .input_language import routing_input_language
+from ..plugin_bundle.omh.workflow_commands import workflow_routing_text
 from ..plugin_bundle.omh.dag_ulw_cues import (
     DAG_ULW,
     asks_about_dag_ulw,
@@ -143,6 +144,7 @@ from .visual_qa_cues import (
 from ..learning_candidate import build_learning_candidate_card, detect_learning_signal
 from ..quality.skill_governance import build_skill_governance_policy, resolve_skill_governance
 from ..surfaces.evidence_copy import not_evidence_action_suffix, not_evidence_reply_suffix
+from ..catalogs.skill_display_names import workflow_title
 from ..skills.catalog import (
     SkillDefinition,
     historical_skill_display_names,
@@ -170,14 +172,11 @@ NATIVE_LOOP_CADENCE_REASON = (
     "A check repeated on a timer is Hermes' native /loop, which the user starts (for example "
     "/loop 5m <the check>); answer directly with that command instead of opening an OMH workflow or goal loop."
 )
-# A typed `/loop` whose prompt names OMH's loop or sets it a goal is still Hermes'
-# command; OMH's goal loop takes the goal from its own form, `./loop <goal>`
-# (the wrapper's picker entry for the loop skill).
+# The timed host command remains Hermes' even when its prompt names a goal.
 TYPED_LOOP_GOAL_REASON = (
-    "The user typed Hermes' own /loop with a cadence, which Hermes runs on that timer itself; its prompt "
-    "names OMH's loop or sets it a goal, and OMH's goal loop starts from ./loop <goal>, not from /loop. "
-    "Answer directly: say /loop repeats its prompt as written and offer ./loop <goal> for the goal loop, "
-    "instead of opening an OMH workflow."
+    "Hermes runs /loop on the requested timer. Answer directly and explain that /loop repeats "
+    "its prompt as written. For a sustained objective, offer /persistent start <goal>. "
+    "Only the person can choose to start it."
 )
 # A loop on a timer whose prompt spends the person's money (`spend_signals`) is
 # not answered with /loop: it opens the spend gate.
@@ -191,12 +190,12 @@ LOOP_CONSTRUCT_REASON = (
     "check; answer directly instead of opening an OMH workflow or goal loop."
 )
 # A backlog of separate code changes handed over as a list (`dag_ulw_cues.lists_several_code_changes`) is made in the
-# current session, one change after another. Paired runs measured a dag-ulw graph slower than Hermes alone on such a
+# current session, one change after another. Paired runs measured a DAG slower than Hermes alone on such a
 # backlog at equal quality (each child re-reads the shared code), so the list is neither split nor handed to the lane a
 # word in one item scores ("stock", "price", "crash").
 CODE_BACKLOG_REASON = (
     "A listed backlog of separate code changes: make them in this session, one after another; do not split them "
-    "into a dag-ulw graph or child agents, and do not open an OMH workflow for one item's word."
+    "into a DAG or child agents, and do not open an OMH workflow for one item's word."
 )
 # The stable name of each fallback above, carried as the decision's
 # `reason_code` beside its prose. A consumer branches on the code: the prose is
@@ -230,11 +229,11 @@ WEAK_DISPATCH_EVIDENCE_REASON = (
     "phrase; offer the shortlist and let the user or Hermes choose before dispatch."
 )
 DAG_ULW_CANCEL_OR_RUN_REASON = (
-    "A stop word ends words after dag-ulw's name that may name the work: it may stop the run in progress or name "
+    "A stop word ends words after the DAG command that may name the work: it may stop the run in progress or name "
     "the work for a new run; ask which before doing either."
 )
 _DAG_ULW_CANCEL_OR_RUN_CLARIFICATION = (
-    "Ask one short question that names both readings: stop the dag-ulw run in progress, or start a dag-ulw run on "
+    "Ask one short question that names both readings: stop the DAG run in progress, or start a DAG run on "
     "the work those words name. Do neither until the user answers."
 )
 ROUTE_EXPLANATION_SCHEMA_VERSION = "route_explanation/v1"
@@ -2332,7 +2331,7 @@ def _classify_route(
         return _direct_answer_decision(
             message, source=source, min_confidence=min_confidence, reason_code=REASON_CODE_HOST_COMMAND_TURN
         ).to_dict()
-    executable_message = executable_routing_text(message)
+    executable_message = workflow_routing_text(executable_routing_text(message))
     routing_message = _with_canonical_display_names(scrub_diagnostic_status_text(executable_message))
     invocation = _invocation_as_written(scrub_diagnostic_status_text(executable_message), routing_message)
     if not routing_message.strip():
@@ -2852,17 +2851,17 @@ def _classify_route(
         if splits_without_evidence(routing_message, reference_regions(message).links):
             selected_skill = _ROUTER_SKILL
             action = "clarify"
-            reason = "A split into parallel parts with no work named to split: ask before running it as a dag-ulw graph."
+            reason = "A split into parallel parts with no work named to split: ask before running it as a DAG."
         elif refuses_dag_ulw(routing_message, reference_regions(message).links):
             # The size cue never outruns the cue reader: what it holds, defers or asks about first is asked about here.
             selected_skill = _ROUTER_SKILL
             action = "clarify"
-            reason = "Several parts asked for, but the request holds, defers or asks before the work: ask before a dag-ulw run."
+            reason = "Several parts asked for, but the request holds, defers or asks before the work: ask before a DAG run."
         elif action == "dispatch" or reason == WEAK_DISPATCH_EVIDENCE_REASON:
             selected_skill = candidate_skill
             action = "dispatch"
             ambiguity_kind = ""
-            reason = "Several parts to run in parallel or across the codebase: plan and run them as a dag-ulw graph."
+            reason = "Several parts to run in parallel or across the codebase: plan and run them as a DAG."
     elif (
         action in {"clarify", "fallback"}
         and selected_skill == _ROUTER_SKILL
@@ -3407,7 +3406,7 @@ def _dag_ulw_by_evidence_decision(
     change verb from a closed allow list, in request form, on a breadth object)."""
     selected_skill = DAG_ULW
     selected_harness = primary_harness_for_skill(selected_skill)
-    reason = "Work over many targets: plan and run it as a dag-ulw graph."
+    reason = "Work over many targets: plan and run it as a DAG."
     recommendation = recommendation_for_definition(
         _skill_definition_by_name(selected_skill),
         message,
@@ -7618,15 +7617,12 @@ def route_explanation_payload(route: dict[str, object]) -> dict[str, object]:
     claim_boundary = _route_claim_boundary(route, recommendation)
     why = _route_explanation_reason(route)
     not_evidence_yet = _not_evidence_from_boundary(claim_boundary)
-    # `selected` keys the harness and recommendation lookups above; `public` is
-    # the name a reader is shown and can type back. Everything below this line
-    # is prose for a person, so it takes `public` -- the comment on
-    # `selected_workflow` said as much while five sibling fields still printed
-    # the catalog key.
+    # Keep the installed ID in the route. Only the prose and buttons take the UI title.
     public = public_workflow_identifier(selected)
-    headline = _route_explanation_headline(action, public, next_action)
+    title = workflow_title(public)
+    headline = _route_explanation_headline(action, title, next_action)
     next_action_label = with_public_skill_names(_route_next_action_label(next_action))
-    summary = _route_explanation_summary(action, public, next_action, next_action_label, why)
+    summary = _route_explanation_summary(action, title, next_action, next_action_label, why)
     return {
         "schema_version": ROUTE_EXPLANATION_SCHEMA_VERSION,
         # The public identifier, not the catalog key: `selected` still drives
@@ -7641,11 +7637,11 @@ def route_explanation_payload(route: dict[str, object]) -> dict[str, object]:
         "why_this_workflow": why,
         "next_action": next_action,
         "next_action_label": next_action_label,
-        "recommended_reply": _route_recommended_reply(action, public, next_action, next_action_label, not_evidence_yet),
-        "primary_action_label": _route_primary_action_label(action, public, next_action),
+        "recommended_reply": _route_recommended_reply(action, title, next_action, next_action_label, not_evidence_yet),
+        "primary_action_label": _route_primary_action_label(action, title, next_action),
         "primary_action_hint": _route_primary_action_hint(
             action,
-            public,
+            title,
             next_action,
             next_action_label,
             not_evidence_yet,
@@ -8350,7 +8346,7 @@ def _routing_instruction(action: str, selected_skill: str, candidate_skill: str,
     if reason_code == REASON_CODE_CODE_BACKLOG:
         return (
             "Make the listed code changes in this session, one after another; do not open an OMH workflow, picker, "
-            "dag-ulw graph, child agents, or coding handoff."
+            "DAG, child agents, or coding handoff."
         )
     if reason_code in DIRECT_ANSWER_REASON_CODES:
         return "Answer directly in chat; do not open an OMH workflow, picker, or coding handoff."

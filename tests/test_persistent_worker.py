@@ -126,7 +126,7 @@ class ObjectiveWorker(unittest.TestCase):
         os.environ.update(HERMES_KANBAN_RUN_ID="12", HERMES_KANBAN_CLAIM_LOCK="replacement")
 
     def test_restart_keeps_one_clock_and_budget_across_different_sessions(self):
-        self.assertIn("1/4", self.turn(1)["context"])
+        self.assertIn(persistent.CYCLE_GUIDANCE, self.turn(1)["context"])
         self.assertIn("1/4", self.turn(1)["context"])
         first = self.checkpoint()
         self.switch()

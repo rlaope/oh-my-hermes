@@ -60,7 +60,7 @@ the same vocabulary:
 - `omh chat interact ...` -> `coding_route_decision`, mirrored on
   `delegation.coding_route_decision`.
 
-Direct `ulw-work` invocations, broad coding delivery, and test-until-pass
+Direct Agents invocations (`/agents <task>` or `/ulw-work <task>`), broad coding delivery, and test-until-pass
 requests all report the same lane action, `prepare_one_cycle_delivery`. The lane
 action says which lane to prepare; it deliberately says nothing about who owns
 the code. Ownership is the separate `coding_route_decision.next_action`, which

@@ -15073,6 +15073,16 @@ class FolderChat:
         return {i for i in (self.runtime_id, self.stored_id) if i}
 
 
+def _workflow_task(text: str) -> str:
+    """Use the same task grammar and installed command names as the OMH terminal."""
+    try:
+        _ensure_omh_importable()
+        from omh.plugin_bundle.omh.workflow_commands import expand_workflow_command
+    except ImportError:  # Hermes-only installations and older OMH keep their own slash commands.
+        return text
+    return expand_workflow_command(text)
+
+
 _PERSISTENT_MODULE: list = []
 
 
@@ -17233,8 +17243,9 @@ class Bridge:
                 or self.conns.get(bot) is not conn or Path(conn.bot["path"]) != profile
                 or client is not conn.client or stored != (conn.last_reset_target or conn.main_stored)):
             raise BridgeError("not_found", "Bot Chat changed")
+        explicit = action == "input" and bool(re.match(r"^/(?:persistent|ulw-loop)(?:\s|$)", text.strip(), re.I))
         if contract is None:
-            if action == "input" and not re.match(r"^/persistent(?:\s|$)", text.strip(), re.I):
+            if action == "input" and not explicit:
                 return {"handled": False}
             return {"handled": True, "state": "unavailable",
                     "line": "Update oh-my-hermes and restart omher to use Persistent Mode."}
@@ -17242,6 +17253,10 @@ class Bridge:
         objective = ""
         if action == "input":
             parsed = contract.parse(text, policy=policy)
+            if parsed is None and explicit:
+                # An old controller without the loop alias must not send that control as a normal skill.
+                return {"handled": True, "state": "unavailable",
+                        "line": "Update oh-my-hermes and restart omher to use Persistent Mode."}
             if parsed is None:
                 if (policy != "off" and mode and mode.driver.state == "armed" and mode.owner is ws
                         and not text.lstrip().startswith(("/", "!", "$"))):
@@ -17419,6 +17434,8 @@ class Bridge:
             if not chat.her_primed:
                 text = f"{HER_NOTE}\n\n{text.strip()}"
                 her_prime = True
+        if command and self.local_desktop and chat is None and re.match(r"^/(?:dag|agents)[ \t]+\S", text.lstrip(), re.I):
+            text = await asyncio.to_thread(_workflow_task, text)
         stripped_cmd = text.lstrip()
         if command and RESET_COMMAND.match(stripped_cmd) is not None:
             try:

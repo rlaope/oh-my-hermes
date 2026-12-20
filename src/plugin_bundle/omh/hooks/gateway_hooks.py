@@ -6,6 +6,7 @@ import logging
 
 from .. import persistent_gateway
 from ..messenger_gate import gate_event
+from ..workflow_commands import expand_workflow_command
 
 _LOG = logging.getLogger(__name__)
 
@@ -17,11 +18,17 @@ async def pre_gateway_dispatch(event=None, gateway=None, session_store=None, **_
     """
     try:
         result, ack = gate_event(event, gateway)
-        if result is None and persistent_gateway.candidate(event):
+        if result is None and ack is None:
             # Keep profile routing and database reads on Hermes' context-preserving executor.
             run = getattr(gateway, "_run_in_executor_with_context", None)
             if callable(run):
-                return await run(persistent_gateway.route, event, gateway, session_store)
+                if persistent_gateway.candidate(event):
+                    return await run(persistent_gateway.route, event, gateway, session_store)
+                text = getattr(event, "text", None)
+                if isinstance(text, str) and text.lstrip().startswith("/") and text.split(maxsplit=1)[0].lower() in (
+                    "/dag", "/agents",
+                ):
+                    return await run(_workflow_alias, event, gateway)
     except Exception as exc:  # health: allow BLE001 -- the gate must never stop dispatch; fail open and log
         _LOG.warning("omh messenger gate failed open: %s", type(exc).__name__)
         return None
@@ -36,3 +43,34 @@ async def _acknowledge(ack) -> None:
         await ack
     except Exception as exc:  # health: allow BLE001 -- a lost reaction must not undo a skip that already stood
         _LOG.info("omh messenger gate reaction failed: %s", type(exc).__name__)
+
+
+def _workflow_alias(event, gateway) -> dict[str, str] | None:
+    """Only rewrite a person's task to its installed skill. The host still owns dispatch."""
+    source = event.source
+    original = event.text.strip()
+    alias = original.split(maxsplit=1)[0][1:].lower()
+    if (source.platform.value not in ("discord", "telegram")
+            or not persistent_gateway.direct_event(event, source, gateway, command=alias)
+            or gateway._is_user_authorized_for_source(source) is not True):
+        return None
+    expanded = expand_workflow_command(original)
+    if expanded == original:
+        return None
+    target = expanded.split(maxsplit=1)[0][1:]
+    if any(gateway._hm_quick_command(key)[1] is not None or gateway._check_slash_access(source, key)
+           for key in (alias, target)):
+        return None
+    # A configured command must never turn this shorthand into an unrelated action.
+    try:
+        from agent.skill_bundles import resolve_bundle_command_key
+        from agent.skill_commands import resolve_skill_command_key
+        from hermes_cli.commands import resolve_command
+        from hermes_cli.plugins import registered_plugin_command
+    except ImportError:
+        return None
+    if (any(registered_plugin_command(key) or resolve_bundle_command_key(key) for key in (alias, target))
+            or (alias != "agents" and resolve_command(alias)) or resolve_command(target)
+            or resolve_skill_command_key(alias) or resolve_skill_command_key(target) != "/" + target):
+        return None
+    return persistent_gateway.rewrite(expanded)

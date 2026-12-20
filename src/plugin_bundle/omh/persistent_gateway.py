@@ -148,7 +148,8 @@ def candidate(event: object) -> bool:
     return platform in ("discord", "telegram") and isinstance(text, str) and bool(_COMMAND.match(text.strip()))
 
 
-def _direct(event: object, source: object, gateway: object) -> bool:
+def direct_event(event: object, source: object, gateway: object, *, command: str = "persistent") -> bool:
+    """Only a directly typed command, or its matching native slash interaction, can be rewritten."""
     if (getattr(event, "allow_gateway_control", False) is not True
             or getattr(getattr(event, "message_type", None), "value", None) not in ("text", "command")
             or any(_field(event, k) for k in ("internal", "edit_revision", "media_urls", "reply_to_message_id",
@@ -165,12 +166,12 @@ def _direct(event: object, source: object, gateway: object) -> bool:
     if _field(raw, "user") and not _field(raw, "author") and not _field(raw, "from_user"):
         data = _field(raw, "data")
         options = _field(data, "options")
-        if _field(data, "name") != "persistent" or not isinstance(options, list) or len(options) != 1:
+        if _field(data, "name") != command or not isinstance(options, list) or len(options) != 1:
             return False
         option = options[0]
         value = _field(option, "value")
         if (_field(option, "name") != "args" or not isinstance(value, str)
-                or value.strip() != event.text.strip()[len("/persistent"):].strip()):
+                or value.strip() != event.text.strip()[len(command) + 1:].strip()):
             return False
     elif (_field(raw, "text") or _field(raw, "content") or "").strip() != event.text.strip():
         return False
@@ -252,7 +253,7 @@ def rewrite(text: str) -> dict[str, str]:
 
 def _route(event: object, gateway: object, store: object) -> dict[str, str] | None:
     source = event.source
-    if not _direct(event, source, gateway):
+    if not direct_event(event, source, gateway):
         return rewrite("/persistent scope")
     if gateway._is_user_authorized_for_source(source) is not True:
         return None

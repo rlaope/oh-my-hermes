@@ -13,11 +13,11 @@ metadata:
     related_skills: [ulw-work, omh-automation-blueprint]
 ---
 
-# Loop
+# Persistent
 
 For visual iterations, keep the strongest valid render and test a neighboring state. Use `references/design-study.md` for relevant checks. Techniques are optional.
 
-This is a Hermes-native `loop` workflow skill.
+In the OMH terminal or local OMHER, `/persistent start <goal>` and the legacy `/ulw-loop <goal>` share one foreground controller. Plan, act and review within its limits. On Discord or Telegram only an explicit Persistent command can request background work. Loading this skill never grants continuation or starts another controller.
 
 ## Why This Exists
 
@@ -176,6 +176,7 @@ Artifact expectations:
 Safety rules:
 
 - Do not treat loop persistence as permission to bypass the selected permission profile.
+- Inside Persistent, work on the next unmet criterion under the existing checkpoint and budget. Never start a second loop, schedule a separate job or promote a foreground task to background. Outside an admitted run, loading this skill supplies guidance only.
 - Do not treat a runtime tick as worktree creation, subagent dispatch, connector I/O, implementation, review, CI, merge, publication, or completion evidence.
 - Do not claim goal completion from loop state; require linked goal_ledger/v1 completion evidence.
 - When context or token budget runs out, checkpoint or rely on resumable state instead of pretending the loop is complete.

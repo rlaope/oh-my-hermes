@@ -16,7 +16,7 @@ wrapper contracts, generated skill guidance, or coding delegation semantics.
 
 OMH is a Hermes-native operating and orchestration layer whose primary product
 surface and core value are **OMH Native TUI** (bare `omh` over Hermes' own
-gateway), `/dag-ulw` parallel multi-model DAG execution, model chains,
+gateway), DAG execution with `/dag <task>` (legacy `/dag-ulw`), model chains,
 specialist skills, local-model middleware, reviewed project memory, and
 evidence-gated verification. Hermes owns chat intake, clarification,
 source-backed research, planning, model/tool execution, and status narration;

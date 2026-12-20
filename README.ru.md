@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Пакет «всё в одном» для Hermes Agent. Установите один раз и просто наберите `dag-ulw`.**
+**Поручите задачу Hermes и следите за ходом работы и результатами каждого агента.**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
@@ -67,7 +67,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
   Если provider отклоняет модель, цепочка переходит к следующей, а не понижает её молча.<br>
   `omh model` открывает выбор модели; [какая модель работает в каждой lane](docs/INSTALLATION.md#guided-model-setup).
 
-- **Графовые прогоны `/dag-ulw`.**<br>
+- **Графовые прогоны `/dag <задача>`.**<br>
   Ваша цель превращается в граф небольших узлов, и готовые узлы выполняются параллельно.<br>
   Узел работает на модели и усилии своей категории; одновременные узлы не пишут в одну область.<br>
   Отдельный узел проверяет цель, а упавшие узлы исправляются до отчёта.
@@ -83,7 +83,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 - **OMH Native.**<br>
   Просто `omh` открывает собственный TUI OMH поверх gateway Hermes; вид запуска меняет `/theme`.<br>
-  `/dag-ulw` выводит граф из блоков, затем живое дерево lane с моделью, усилием и токенами.<br>
+  `/dag <задача>` выводит граф из блоков, затем живое дерево lane с моделью, усилием и токенами.<br>
   Управляйте агентами из их списка, запускайте shell через `!` и откатывайтесь по Esc Esc.
 
 - **Сначала доказательства, потом «готово».**<br>
@@ -95,7 +95,15 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 ## Graph Engineering
 
-**Просто наберите `/dag-ulw`, и вы мастер графовой инженерии.**
+**Разбейте работу на этапы и проверьте результат.**
+
+```text
+/dag создай API, подключи интерфейс и протестируй оба компонента
+```
+
+**Agents** · `/agents <задача>`<br>
+**DAG** · `/dag <задача>`<br>
+**Persistent** · `/persistent start <цель>`
 
 Ваша цель превращается в граф небольших узлов, которые идут параллельно, каждый на своей модели.<br>
 Отдельный узел проверяет цель, прежде чем вы получите отчёт.

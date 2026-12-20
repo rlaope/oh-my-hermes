@@ -278,7 +278,9 @@ This applies only while this terminal is open.
 
 In the main composer, type `/persistent start Fix the failing tests`. To
 supply the objective in the next message, enter `/persistent start` alone.
-By default only an explicit slash command can start the mode. Set
+The directly typed legacy `/ulw-loop <goal>` shares this foreground
+controller. It cannot queue a background task. By default only an
+explicit slash command can start the mode. Set
 `plugins.entries.omh.settings.persistent_mode` in this profile's
 `config.yaml` to `natural` to also accept direct requests such as “Fix the
 build and keep working until all tests pass”. Use `explicit` for the
@@ -525,6 +527,19 @@ whose image store is not the main screen's: it is written once the main screen
 is back, and the pager shows a kitty preview as its caption only.
 
 ## Agent views
+
+In the composer, `/agents <task>` or `Agents: <task>` selects Agents.
+`/dag <task>` or `DAG: <task>` selects DAG. Only the opening marker
+changes before submission. The installed commands `/ulw-work` and
+`/dag-ulw` continue to work. The bare commands keep their earlier
+behavior. `/agents` points to the Hermes dashboard and `/dag` opens the
+graph. A task-bearing DAG marker uses the same violet gradient as
+`dag ulw`. A bare graph lookup and a mention in ordinary prose do not
+activate the new marker.
+
+The view follows the observed workers and dependencies. A group of
+independent workers remains a list. A dependency or nested delegation
+shows the tree. Neither view depends on the name the person typed.
 
 The subagent views (the agent view under the info line, always expanded while
 there are agents, as the owner asked on 2026-10-21; the list Down opens on its
@@ -912,7 +927,7 @@ bare `/model` lists them first, and without an OMH home nothing is kept); local
 `/sessions` read receipts in `<omh_home>/tui/session_seen.db` (`src/tui/session_seen_store.py`:
 scoped by OS user, Hermes root, profile, store identity, and conversation
 lineage, holding only opaque row/message IDs and `display_identity` hashes,
-never message text); the open dag-ulw run's record, only on
+never message text); the open DAG run's record, only on
 the person's pause, single-child stop or resume key on its tree ([Agent views](#agent-views): the pause and the
 children asked to stop, under the record's own lock, and with no OMH home or stored session nothing is read or
 written); and a fallback marker at the
