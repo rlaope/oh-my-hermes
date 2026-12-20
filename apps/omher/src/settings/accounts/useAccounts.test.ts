@@ -43,6 +43,8 @@ beforeEach(() => {
   sessions = [];
   notify = true;
   disk.clear();
+  // The notification assertions below check English text, including after module reloads.
+  disk.set("omher.lang", "en");
   vi.useFakeTimers();
   vi.setSystemTime(NOW * 1000);
   vi.stubGlobal("localStorage", { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) });
