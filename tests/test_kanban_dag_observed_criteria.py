@@ -281,6 +281,45 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertIsNotNone(blocked_write)
         self.assertEqual(blocked_write["action"], "block")
 
+    @unittest.skipUnless(os.name == "posix", "requires POSIX permissions")
+    def test_untracked_script_mode_change_invalidates_observed_pass(self) -> None:
+        script = self.repo / "run.sh"
+        script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        script.chmod(0o755)
+        (self.repo / "test_fixture.py").write_text(
+            "import os, stat, unittest\n\nclass T(unittest.TestCase):\n"
+            "    def test_executable(self):\n        self.assertTrue(os.stat('run.sh').st_mode & stat.S_IXUSR)\n",
+            encoding="utf-8",
+        )
+        self._define_observed(prose=False)
+        handoff(self.home, "obs", "build")
+        self.assertEqual(call(action="settle", run="obs", node="build", outcome="accepted")["status"], "ok")
+        handoff(self.home, "obs", "verify", text=f"CRITERION suite #{self._token('obs')}: met - passed")
+        probe = self._run_evidence("python -m unittest test_fixture")
+        self.assertTrue(probe["all_pass"], probe)
+        self.assertEqual(call(action="settle", run="obs", node="verify", outcome="accepted")["status"], "ok")
+        self.assertIsNone(self._complete())
+
+        script.chmod(0o644)
+        blocked = self._complete()
+        self.assertFalse(self._run_evidence("python -m unittest test_fixture")["all_pass"])
+        self.assertIsNotNone(blocked)
+        self.assertIn("criteria_evidence_stale", blocked["message"])
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX permissions")
+    def test_non_git_snapshot_tracks_restored_permissions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "run.sh"
+            script.touch(mode=0o600)
+            original = workspace_tree_digest(directory)
+            self.assertTrue(original)
+            script.chmod(0o700)
+            changed = workspace_tree_digest(directory)
+            self.assertTrue(changed)
+            self.assertNotEqual(changed, original)
+            script.chmod(0o600)
+            self.assertEqual(workspace_tree_digest(directory), original)
+
 
 if __name__ == "__main__":
     unittest.main()
