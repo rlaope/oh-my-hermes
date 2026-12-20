@@ -130,6 +130,30 @@ class LocalChecks(unittest.TestCase):
         self.assertTrue(self.probe()["passed"])
         self.assertEqual(self.accept()["verdict"], "verified")
 
+    def test_verbose_unittest_description_with_class_skip(self):
+        self.fixture.write_text("""import unittest
+class Gate(unittest.TestCase):
+    def test_gate(self):
+        'Checks the export format.'
+        self.assertTrue(True)
+
+class OptionalGate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        raise unittest.SkipTest("optional")
+
+    def test_extra(self): pass
+""", encoding="utf-8")
+        self.open_check(check=CHECK + " -v")
+        result = self.probe(command=CHECK + " -v")
+        self.assertIn("Checks the export format. ... ok", result["output_tail"])
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_verbose_unittest_unpaired_description_cannot_supply_a_pass(self):
+        tail = "setUpClass (other.Optional) ... skipped 'optional'\n" + "-" * 70 + "\nRan 1 test in 0.01s\n\nOK (skipped=1)"
+        self.assertTrue(evidence_tool.unittest_none_executed("unrelated log ... ok\n" + tail))
+
     def test_unittest_class_skip_does_not_hide_a_passing_test(self):
         self.fixture.write_text(PASS + """
 class Unavailable(unittest.TestCase):
