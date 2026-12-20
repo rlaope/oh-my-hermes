@@ -48,6 +48,21 @@ class StatusTests(unittest.TestCase):
     def test_porcelain_v2_names_the_branch_and_counts_tracked_and_untracked_files(self) -> None:
         self.assertEqual(parse_status(PORCELAIN), GitState("omh/terminology-unification", 3, 2))
 
+    def test_counts_nested_untracked_files_even_if_status_hides_them(self) -> None:
+        with TemporaryDirectory() as tmp:
+            git = ["git", "-C", tmp]
+            subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+            folder = Path(tmp) / "nested"
+            folder.mkdir()
+            for name in ("one.txt", "two.txt"):
+                (folder / name).touch()
+            for mode in ("normal", "no", "all"):
+                subprocess.run([*git, "config", "status.showUntrackedFiles", mode], check=True)
+                self.assertEqual(read_status(tmp), GitState("main", 0, 2))
+
+    def test_unicode_separator_in_one_filename_stays_one_status_row(self) -> None:
+        self.assertEqual(parse_status("# branch.head main\n? a\u2028? b\n"), GitState("main", 0, 1))
+
     def test_a_detached_head_is_its_short_sha_and_an_unborn_one_is_nothing(self) -> None:
         detached = "# branch.oid 9d013ddd827e803eea5b5d2d1259acad43b295d9\n# branch.head (detached)\n"
         self.assertEqual(parse_status(detached), GitState("9d013dd", 0, 0))
