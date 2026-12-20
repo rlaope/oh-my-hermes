@@ -15045,6 +15045,25 @@ def persistent_contract():
     return _PERSISTENT_MODULE[0]
 
 
+def _persistent_queue_blocked(mode, pending) -> bool:
+    """Hermes publishes its queued row even before replying to the submit that created it."""
+    for row in pending:
+        if not isinstance(row, dict) or row.get("status") not in ("queued", "unknown"):
+            continue
+        aid = row.get("admission_id")
+        if (mode is None or row["status"] == "unknown" or not isinstance(aid, str) or not aid.strip()
+                or row.get("automation") or row.get("steering")):
+            return True
+        if aid in (mode.admission, mode.awaiting_start, mode.stop_on_start):
+            continue
+        if (mode.submitting and row.get("input_id") == mode.submitting
+                and mode.queued_candidate in (None, aid)):
+            mode.queued_candidate = aid  # not proof until the submit reply names this same admission
+            continue
+        return True
+    return False
+
+
 class PersistentChat:
     """One foreground local Bot Chat. Only the mounted composer can request a next turn."""
 
@@ -15058,6 +15077,8 @@ class PersistentChat:
         self.ticket = None
         self.pending = False
         self.revision = 0
+        self.submitting: str | None = None
+        self.queued_candidate: str | None = None
         self.awaiting_start: str | None = None
         self.stop_on_start: str | None = None
         self.stop_pending = False
@@ -15089,14 +15110,14 @@ class PersistentChat:
                 else:
                     self.children.add(child)
             return
-        if typ in ("message.start", "message.complete", "error"):
+        aid = params.get("admission_id") or payload.get("admission_id")
+        if typ in ("message.start", "message.complete", "error") and aid == self.awaiting_start:
             self.awaiting_start = None
         if self.driver.state not in ("armed", "active", "waiting") and not self.pending:
             return
         if typ in ("approval.request", "clarify.request"):
             self.hold("A decision needs your attention")
             return
-        aid = params.get("admission_id") or payload.get("admission_id")
         if typ == "message.start":
             # The start can precede the submit receipt. The receipt must still match before we count anything.
             if (not self.pending and (not aid or aid != self.admission)) or payload.get("display_kind") == "process_complete":
@@ -16347,8 +16368,7 @@ class Bridge:
             await self._chat_emit(conn, chat, event, **fields)
         if chat is None:
             if typ == "session.info" and isinstance(p.get("pending"), list):
-                conn.persistent_queued = any(isinstance(row, dict) and row.get("status") in ("queued", "unknown")
-                                             for row in p["pending"])
+                conn.persistent_queued = _persistent_queue_blocked(conn.persistent, p["pending"])
             if getattr(conn, "persistent", None):
                 if conn.persistent_queued:
                     conn.persistent.hold("Another message is waiting")
@@ -16947,8 +16967,7 @@ class Bridge:
                                 conn.main_stored != (snap.get("stored_session_id") or snap["session_id"])):
             conn.persistent.hold("Chat changed")
             conn.persistent = None
-        conn.persistent_queued = any(isinstance(row, dict) and row.get("status") == "queued"
-                                     for row in snap.get("pending") or [])
+        conn.persistent_queued = _persistent_queue_blocked(conn.persistent, snap.get("pending") or [])
         if conn.main_id != snap["session_id"] or conn.main_stored != (snap.get("stored_session_id") or snap["session_id"]):
             conn.last_reset_target = None
         conn.main_id = snap["session_id"]
@@ -17142,8 +17161,8 @@ class Bridge:
         if action == "status":
             return mode.view()
         if action in ("stop", "pause"):
-            if action == "stop" and mode.driver.state == "active":
-                mode.stop_on_start = mode.admission
+            if action == "stop" and (mode.driver.state == "active" or mode.awaiting_start):
+                mode.stop_on_start = mode.admission or mode.awaiting_start
                 mode.stop_pending = mode.pending
             mode.driver.command(action)
             mode.hold("Stopped by user" if action == "stop" else "Paused by user")
@@ -17195,11 +17214,11 @@ class Bridge:
             if not prompt:
                 return mode.view()
             # No thread hints, attachments, steering, retry after ambiguous admission, or automatic thread creation.
-            input_id = str(uuid.uuid4())
+            input_id = mode.submitting = str(uuid.uuid4())
             receipt = await self._submit_input(conn, conn.main_id, prompt, input_id)
             aid = receipt.get("admission_id") if isinstance(receipt, dict) else None
-            if (not isinstance(aid, str) or not aid or receipt.get("status") not in ("started", "streaming")
-                    or (conn.in_turn and conn.split_aid != aid)):
+            if (not isinstance(aid, str) or not aid.strip() or receipt.get("status") not in ("queued", "started", "streaming")
+                    or mode.queued_candidate not in (None, aid) or (conn.in_turn and conn.split_aid != aid)):
                 mode.hold("Turn admission could not be confirmed")
             else:
                 mode.awaiting_start = aid if not conn.in_turn else None
@@ -17213,6 +17232,7 @@ class Bridge:
             mode.hold("Could not confirm this turn. Check the chat before resuming.")
             raise
         finally:
+            mode.submitting = mode.queued_candidate = None
             mode.pending = mode.stop_pending = False
 
     async def op_chat_send(self, p) -> dict:

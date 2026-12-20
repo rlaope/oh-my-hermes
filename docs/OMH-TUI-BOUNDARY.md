@@ -293,6 +293,13 @@ ends the mode and interrupts its own admitted, running turn. These controls
 do not cancel work delegated to other sessions.
 
 Only an admitted main turn this terminal submitted can advance the mode.
+The shared gateway may acknowledge an idle prompt as queued. The terminal
+waits for `message.start` carrying the same admission ID on the event
+envelope. A queue receipt without that ID, a different turn or mismatched
+tool and completion events cannot authorize a follow-up. The same check
+protects ordinary DAG recovery. A stop requested before a turn starts
+can interrupt only the matching admission.
+
 The foreground input loop passes completed tool results and the turn's
 final reply to the shared controller. It checks the session, queue, draft,
 decisions and live children again after the default-model check and sends

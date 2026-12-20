@@ -11,6 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_bridge import MAIN_RUNTIME, BridgeCase, Env, goal_control, ob  # noqa: E402
 
 
+# Hermes 1.0.7 session_contract.AdmissionReceipt, before its owner claims an execution generation.
+QUEUED = {"admission_id": "adm1", "ref": {"profile_id": "kami", "session_id": MAIN_RUNTIME},
+          "sequence": 1, "status": "queued", "outcome": None, "authority_epoch": 1, "execution_generation": None}
+
+
 class PersistentMode(BridgeCase):
     async def asyncSetUp(self):
         self.env = await self.enterAsyncContext(Env(answers={"session.control.read": goal_control(None)}))
@@ -71,8 +76,15 @@ class PersistentMode(BridgeCase):
         self.gateway.push("message.complete", {"text": "Persistent: complete"}, admission_id="other")
         await self.page.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
         self.assertEqual((await self.request("status"))["state"], "paused")
-        self.assertEqual((await self.request("resume"))["state"], "active")
+        # The unrelated turn must not release the real admission or allow a duplicate.
+        self.assertEqual((await self.request("resume"))["state"], "paused")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
         self.gateway.push("message.start", admission_id="adm1")
+        self.gateway.push("message.complete", {"text": "Persistent: continue"}, admission_id="adm1")
+        await self.page.until(lambda ev: sum(e["event"] == "turn.end" for e in ev) == 2)
+        self.gateway.answers["prompt.submit"] = {**QUEUED, "admission_id": "adm2", "sequence": 2}
+        self.assertEqual((await self.request("resume"))["state"], "active")
+        self.gateway.push("message.start", admission_id="adm2")
         self.gateway.push("approval.request", {"prompt_id": "p1", "command": "build"})
         await self.page.until(lambda ev: any(e["event"] == "approval.request" for e in ev))
         self.assertEqual((await self.request("status"))["state"], "paused")
@@ -142,7 +154,58 @@ class PersistentMode(BridgeCase):
         self.assertEqual(self.gateway.find("prompt.submit"), [])
         self.assertEqual(self.gateway.find("session.control.read"), [])
 
+    async def test_hermes_queued_receipt_and_own_pending_snapshot_before_start(self):
+        self.gateway.answers["session.control.read"] = {"control": {"goal": None, "loop": None, "heartbeat": None,
+                                                                   "revision": "", "updated_at": None}}
+        self.gateway.answers["prompt.submit"] = QUEUED
+        self.gateway.slow = {"prompt.submit"}
+        start = asyncio.create_task(self.request(text="/persistent start Verify the build"))
+        for _ in range(50):
+            if self.gateway.find("prompt.submit"):
+                break
+            await asyncio.sleep(0.005)
+        [submitted] = self.gateway.find("prompt.submit")
+        pending = {**QUEUED, "input_id": submitted["input_id"], "text": submitted["text"],
+                   "steering": False, "automation": False}
+        self.gateway.push("session.info", {"pending": [pending], "running": False})
+        self.assertEqual((await start)["state"], "active")
+        self.assertFalse(self.conn.persistent_queued)
+        self.assertEqual(self.conn.persistent.awaiting_start, "adm1")
+        self.gateway.push("session.info", {"pending": [pending]})
+        self.gateway.push("message.start", {"turn_id": "turn1"}, admission_id="adm1", execution_generation=1)
+        self.gateway.push("session.info", {"pending": [{**pending, "status": "started", "execution_generation": 1}]})
+        self.gateway.push("message.complete", {"text": "Persistent: continue", "admission_id": "adm1",
+                                               "status": "complete"}, admission_id="adm1", execution_generation=1)
+        await self.page.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+        view = await self.request("status")
+        self.assertEqual(view["state"], "waiting")
+        self.assertIsNone(self.conn.persistent.awaiting_start)
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+        self.gateway.answers["prompt.submit"] = {**QUEUED, "admission_id": "adm2", "sequence": 2}
+        self.conn.persistent.driver._due = 0
+        await asyncio.gather(self.request("tick", ticket=view["ticket"]), self.request("tick", ticket=view["ticket"]))
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 2)
+        self.assertEqual(self.conn.persistent.awaiting_start, "adm2")
+
+    async def test_unidentified_queued_receipt_pauses(self):
+        self.gateway.answers["prompt.submit"] = {"status": "queued"}
+        view = await self.request(text="/persistent start Verify the build")
+        self.assertEqual(view["state"], "paused")
+        self.assertNotIn("ticket", view)
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+
+    async def test_second_queued_message_is_not_our_admission(self):
+        self.gateway.answers["prompt.submit"] = QUEUED
+        await self.request(text="/persistent start Verify the build")
+        self.gateway.push("session.info", {"pending": [QUEUED, {**QUEUED, "admission_id": "other"}]})
+        self.gateway.push("message.start", admission_id="adm1", execution_generation=4)
+        self.gateway.push("message.complete", {"text": "Persistent: continue"}, admission_id="adm1", execution_generation=4)
+        await self.page.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+        self.assertEqual((await self.request("status"))["state"], "paused")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+
     async def test_stop_before_message_start_follows_only_its_own_admission_once(self):
+        self.gateway.answers["prompt.submit"] = QUEUED
         await self.request(text="persistent finish the task")
         self.assertEqual((await self.request("stop"))["state"], "stopped")
         self.assertFalse(self.gateway.find("session.interrupt"))

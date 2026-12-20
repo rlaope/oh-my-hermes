@@ -80,6 +80,27 @@ def _header_label(block: DagBlock) -> str:
     return f"{INDENT}{block.title}" if block.saved else f"{INDENT}dag-ulw {block.title}"
 
 
+def _tool_result(payload: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """Stdio emits a parsed result, the shared gateway emits JSON text.
+
+    Hermes' bounded_result can wrap a truncated body in valid JSON, even
+    under the error key. Neither wrapper nor a partial receipt proves what
+    the tool actually did.
+    """
+    raw = payload.get("result")
+    try:
+        result = json.loads(raw) if isinstance(raw, str) else raw
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(result, Mapping) or any(
+        payload.get(key) or result.get(key) for key in ("partial", "truncated")
+    ):
+        return None
+    if payload.get("name") == DAG_TOOL and (payload.get("is_error") or result.get("error")):
+        return None
+    return result
+
+
 class TurnEdits:
     """Leave a turn to Hermes' pre_verify unless every attempted edit demonstrably failed.
 
@@ -110,9 +131,9 @@ class TurnEdits:
             self.started.add((name, tool_id))
             return
         self.started.discard((name, tool_id))
-        result = payload.get("result")
-        if (not isinstance(result, Mapping) or "bytes_written" in result or result.get("success") is True
-                or result.get("ok") is True or payload.get("inline_diff") or result.get("partial") or result.get("diff")
+        result = _tool_result(payload)
+        if (result is None or "bytes_written" in result or result.get("success") is True
+                or result.get("ok") is True or payload.get("inline_diff") or result.get("diff")
                 or result.get("status") in ("ok", "success", "partial")
                 or not (result.get("error") or result.get("success") is False or result.get("ok") is False)):
             self.uncertain_or_landed = True
@@ -123,9 +144,10 @@ class TurnEdits:
 
 def settled_run(payload: Mapping[str, Any], previous: str) -> str:
     """The last successful main-turn settlement. A status read can confirm it but cannot create it."""
-    result = payload.get("result")
-    if (payload.get("name") != DAG_TOOL or not isinstance(result, Mapping)
-            or result.get("schema_version") != "omh_dag_result/v1" or result.get("status") != "ok"
+    if payload.get("name") != DAG_TOOL:
+        return ""
+    result = _tool_result(payload)
+    if (result is None or result.get("schema_version") != "omh_dag_result/v1" or result.get("status") != "ok"
             or result.get("state") not in ("running", "needs_repair", "stopped", "done")
             or (result.get("state") == "done" and result.get("verdict") != "unverified")
             or any(result.get(k) for k in ("next_refused", "calls", "exports", "held_for_slots", "stuck"))
@@ -162,12 +184,8 @@ def moment(payload: Mapping[str, Any], ended: set[tuple[str, int]]) -> tuple[str
     """
     if str(payload.get("name") or "") != DAG_TOOL:
         return None
-    raw = payload.get("result")
-    try:
-        result = json.loads(raw) if isinstance(raw, str) else raw
-    except ValueError:
-        return None
-    if not isinstance(result, Mapping) or result.get("status") != "ok" or not isinstance(result.get("run"), str):
+    result = _tool_result(payload)
+    if result is None or result.get("status") != "ok" or not isinstance(result.get("run"), str):
         return None
     run, action, settled = result["run"], result.get("action"), result.get("settled")
     added = settled.get(f"{action}_nodes") if isinstance(settled, Mapping) else None

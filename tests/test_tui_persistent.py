@@ -1,6 +1,7 @@
 """Persistent Mode over App's ordinary recording gateway, with the terminal's own clock."""
 from __future__ import annotations
 
+import json
 import unittest
 
 from _delegation_state import PARENT, homes
@@ -9,7 +10,7 @@ from test_tui_gateway_recovery import sent, streaming, wait_out
 from test_tui_modes import SID, answer, make_app, notices, type_text
 from test_tui_muscle_memory import send
 from omh.tui.app import QueuedLine
-from omh.tui.gateway import Event, ServerRequest
+from omh.tui.gateway import Event, ServerRequest, _parse_frame
 from omh.tui.keys import ESCAPE, Key
 from omh.tui.transcript import AssistantBlock
 
@@ -306,3 +307,79 @@ class PersistentTerminalTests(unittest.TestCase):
         self.assertEqual(self.app.persistent.state, "paused")
         wait_out(self.app, self.now)
         self.assertEqual(len(sent(self.client)), 1)
+
+    def queued_receipt(self, ticket="local"):
+        self.app.shared_gateway = True
+        send(self.app, "/persistent start Check the build")
+        answer(self.app, self.client, {"status": "queued", "admission_id": ticket, "execution_generation": None,
+                                       "ref": {"session_id": SID}, "sequence": 1, "authority_epoch": 1})
+
+    def owner_event(self, kind, ticket, **payload):
+        event = _parse_frame(json.dumps({"jsonrpc": "2.0", "method": "event", "params": {
+            "session_id": SID, "type": kind, "admission_id": ticket, "execution_generation": 1, "authority_epoch": 1,
+            "payload": payload}}))
+        self.assertIsInstance(event, Event)
+        self.app._on_event(event)
+
+    def test_shared_gateway_queue_receipt_needs_matching_start_before_automatic_continuation(self):
+        self.queued_receipt()
+        self.app._on_event(Event("session.info", SID, {
+            "pending": [{"status": "queued", "admission_id": "local"}], "stored_session_id": PARENT}))
+        self.assertEqual(self.app.persistent.state, "active")
+        self.assertFalse(self.app.persistent_admitted)
+        self.owner_event("message.start", "local", turn_id="turn")
+        self.assertTrue(self.app.persistent_admitted)
+        self.owner_event("session.info", "local", pending=[], stored_session_id=PARENT)
+        self.owner_event("tool.complete", "local", name="patch", tool_id="edit", result='{"success":true}')
+        self.owner_event("message.complete", "local", admission_id="local", status="complete",
+                         text="Persistent: continue")
+        self.assertEqual(self.app.persistent.state, "waiting")
+        self.assertIn("1 step", self.app.persistent.status()["progress"])
+        wait_out(self.app, self.now)
+        self.assertEqual(len(sent(self.client)), 2)
+
+    def test_shared_gateway_start_can_beat_the_submit_response(self):
+        send(self.app, "/persistent start Check the build")
+        self.owner_event("message.start", "local", turn_id="turn")
+        self.assertFalse(self.app.persistent_admitted)
+        answer(self.app, self.client, {"status": "queued", "admission_id": "local"})
+        self.assertTrue(self.app.persistent_admitted)
+        self.owner_event("message.complete", "local", status="complete", text="Persistent: continue")
+        wait_out(self.app, self.now)
+        self.assertEqual(len(sent(self.client)), 2)
+
+    def test_no_start_or_foreign_start_or_foreign_end_cannot_advance_a_queued_turn(self):
+        for start, end in ((None, "local"), ("", "local"), ("foreign", "local"), ("local", "foreign")):
+            with self.subTest(start=start, end=end):
+                self.app, self.client = self.terminal()
+                self.app._adopt_stored(f"session-{start}-{end}")
+                self.queued_receipt()
+                if start is not None:
+                    self.owner_event("message.start", start, turn_id="turn")
+                self.owner_event("message.complete", end, status="complete", text="Persistent: continue")
+                wait_out(self.app, self.now)
+                self.assertEqual(self.app.persistent.state, "paused")
+                self.assertEqual(len(sent(self.client)), 1)
+
+    def test_foreign_tool_receipt_cannot_count_as_work_for_the_current_admission(self):
+        self.queued_receipt()
+        self.owner_event("message.start", "local", turn_id="turn")
+        self.owner_event("tool.complete", "other", name="patch", tool_id="edit", result='{"success":true}')
+        self.owner_event("message.complete", "local", status="complete", text="Persistent: continue")
+        self.assertIn("0 step", self.app.persistent.status()["progress"])
+        wait_out(self.app, self.now)
+        self.assertEqual(len(sent(self.client)), 1)
+
+    def test_stop_with_a_queue_receipt_interrupts_only_the_matching_turn(self):
+        for ticket in ("foreign", "local"):
+            with self.subTest(ticket=ticket):
+                self.app, self.client = self.terminal()
+                self.app._adopt_stored(f"session-{ticket}")
+                self.queued_receipt()
+                send(self.app, "/persistent stop")
+                self.assertFalse(self.client.named("session.interrupt"))
+                self.owner_event("message.start", ticket, turn_id="turn")
+                self.assertEqual(len(self.client.named("session.interrupt")), int(ticket == "local"))
+                self.owner_event("message.complete", ticket, status="interrupted")
+                wait_out(self.app, self.now)
+                self.assertEqual(len(sent(self.client)), 1)

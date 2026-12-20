@@ -168,11 +168,29 @@ class Controller(unittest.TestCase):
             usage.return_value = {"priced": 1, "children": 2, "cost_usd": 1}
             self.assertFalse(self.mode.command("resume"))
             usage.return_value = {"priced": 1, "children": 1, "cost_usd": 3}
-            self.assertTrue(self.mode.command("resume"))
+            self.assertIn("User objective:\nbuild", self.mode.command("resume"))
             self.mode.finish("Persistent: continue")
             usage.return_value = {"priced": 1, "children": 1, "cost_usd": 4}
             self.assertFalse(self.advance())
             self.assertIn("limit", self.mode.line())
+
+    def test_unadmitted_objective_cannot_resume_from_an_unrelated_conversation(self):
+        _write_settings(self.home, persistent_max_spend_usd=0)
+        self.assertFalse(self.mode.command("start", "PRIVATE_TASK"))
+        self.assertNotIn("PRIVATE_TASK", self.mode._path.read_text())
+        restored = self.open()
+        self.assertFalse(restored.command("resume"))
+        self.assertIn("never sent", restored.line())
+
+    def test_incomplete_dag_receipt_and_empty_decision_do_not_allow_continuation(self):
+        for name, result in (("omh_dag", {"output": "prefix", "truncated": True}),
+                             ("omh_dag", None), ("clarify", "")):
+            self.mode.command("start", "job")
+            self.mode.observe(name, result)
+            self.mode.finish("Persistent: complete")
+            self.assertEqual(self.mode.state, "paused")
+            self.assertFalse(self.advance())
+            self.mode.command("stop")
 
     def test_invalid_profile_and_malformed_or_spoofed_state_fail_closed(self):
         for value in (0, "no", -1, 900):
@@ -217,7 +235,7 @@ class Controller(unittest.TestCase):
         self.assertEqual(self.mode.state, "done")
 
     def test_receipt_is_not_an_approval(self):
-        for text in ("Please approve?", "Persistent: blocked"):
+        for text in ("Please approve?", "Please approve?\n\nPersistent: continue", "Persistent: blocked"):
             self.mode.command("start", "job")
             self.mode.finish(text)
             self.assertFalse(self.advance())

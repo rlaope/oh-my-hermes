@@ -82,6 +82,7 @@ class Persistent:
         self._home, self._hermes = Path(omh_home), Path(hermes_home)
         self._path = state_path(self._home, self._hermes, session_id)
         self._title = ""
+        self._first_prompt = ""
         self._reason = ""
         self._deadline = 0.0
         self._due = 0.0
@@ -214,6 +215,7 @@ class Persistent:
             return ""
         if action == "stop":
             if self.state in _LIVE or self.state == "paused":
+                self._first_prompt = ""
                 self._state, self._reason = "stopped", "Stopped by user"
                 self._save()
             return ""
@@ -227,6 +229,11 @@ class Persistent:
                 self._state, self._reason = "armed", ""
                 self._save()
                 return ""
+            if self._record["rounds"] == 0:
+                # No objective ever reached the conversation (e.g. missing usage at the first check).
+                if not self._first_prompt:
+                    return self._pause("The first prompt was never sent. Stop and enter the objective again.")
+                return self._admit(self._first_prompt)
             decision, message = self._assessment()
             if decision in ("hold", "wait"):
                 return self._pause(message)
@@ -257,7 +264,8 @@ class Persistent:
             self._state = "armed"
             self._save()
             return ""
-        return self._admit("User objective:\n" + objective)
+        self._first_prompt = "User objective:\n" + objective
+        return self._admit(self._first_prompt)
 
     def hold(self, reason: str) -> None:
         if self.state in _LIVE:
@@ -284,6 +292,7 @@ class Persistent:
     def _admit(self, prompt: str) -> str:
         if reason := self._limit():
             return self._pause(reason)
+        self._first_prompt = ""
         self._turn_progress = self._turn_error = False
         self._state, self._reason = "active", ""
         self._record["rounds"] += 1
@@ -309,11 +318,15 @@ class Persistent:
         if (delegated or name == "execute_code" or (name == "terminal" and not is_readonly_shell_command(name, args))
                 or (name in ("write_file", "patch") and not row.get("no_change"))):
             data.update(code=True, verified=False, review="pending", last_write=self._clock())
-        if not row:
-            return
         if (row.get("status") in ("denied", "cancelled", "interrupted", "approval_required")
                 or row.get("approval_required") or name in ("clarify", "request_user_input")):
             self._pause("Waiting for a decision")
+            return
+        if name == "omh_dag" and (row.get("truncated") or row.get("partial") or not row):
+            # Large replies can be shortened by Hermes. A request id alone cannot prove what was accepted.
+            self._pause("DAG result incomplete. Check the run before resuming.")
+            return
+        if not row:
             return
         if row.get("error") or row.get("success") is False or row.get("exit_code") not in (None, 0):
             self._turn_error = True
@@ -382,7 +395,8 @@ class Persistent:
         marker = _SIGNALS.fullmatch(lines[-1].strip()) if lines and not error else None
         signal = marker[1].lower() if marker else ""
         body = lines[:-1] if marker else lines
-        if signal == "blocked" or (body and body[-1].strip().endswith(("?", "？"))):
+        last = next((line.strip() for line in reversed(body) if line.strip()), "")
+        if signal == "blocked" or last.endswith(("?", "？")):
             self._pause("Waiting for a decision")
             return
         if error and not re.search(r"(?i)\b(?:429|50[234]|timeout|timed out|temporarily unavailable|rate limit)\b", text):

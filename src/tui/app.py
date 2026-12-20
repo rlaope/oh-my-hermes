@@ -1505,6 +1505,33 @@ class _DagResumeFence:
     deferred: DagResumeSnapshot | None = None
 
 
+@dataclass
+class _Submission:
+    """Join one local submit receipt to its message.start, whichever reaches the terminal first."""
+
+    queued: bool
+    admission_id: str = ""
+    started_id: str | None = None  # None before a start, empty on legacy stdio
+    accepted: bool | None = None  # None before the receipt
+
+    def receive(self, result: Mapping[str, Any], sid: str) -> None:
+        status, ticket, ref = result.get("status"), result.get("admission_id"), result.get("ref")
+        self.admission_id = ticket if isinstance(ticket, str) and ticket.strip() else ""
+        # The owner acknowledges even an idle prompt as queued before it claims the turn. A receipt
+        # alone is never a start, and a drained queue line does not qualify through this path.
+        self.accepted = (
+            (status in ("started", "streaming") or (
+                status == contract.PROMPT_QUEUED and not self.queued and bool(self.admission_id)
+            ))
+            and (ref is None or (isinstance(ref, Mapping) and ref.get("session_id") == sid))
+        )
+
+    def rejected(self) -> bool:
+        return self.accepted is False or bool(
+            self.admission_id and self.started_id is not None and self.started_id != self.admission_id
+        )
+
+
 @dataclass(frozen=True)
 class _Pending:
     """A call sent from the loop: what to do with its result, and (optionally) with its error.
@@ -2866,6 +2893,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         # The running turn is one this TUI submitted (a prompt was out at its `message.start`): only such a turn goes on
         # by itself. Another client's Stop on a shared gateway, or Hermes' voice barge-in, ends one the TUI never sent.
         self.turn_ours = False
+        self.submission: _Submission | None = None
         self.auto_continue_out = False  # the TUI's own `continue` went to be sent and its turn has not started yet
         self.lifecycle_seen = 0  # the live session's `message.start` and `message.complete` events, counted
         self.inbound_at = 0.0  # when the gateway last sent anything (`GATEWAY_SILENCE_SECONDS`)
@@ -3700,6 +3728,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._close_profile_picker()
         self._hold_persistent("Session changed")
         self.persistent_turn = None
+        self.submission = None
         self._drop_dag_followup()
         if self.starting is not None and self.starting[2] != as_text(result.get("session_id")):
             # A prompt held for the default check was typed in the session being left: back to the draft.
@@ -5376,6 +5405,16 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if not event.type.startswith(contract.GATEWAY_SCOPED_EVENT_PREFIX) and event.session_id != self.sid:
             return
         self._watch_turn(event.type)
+        if self.submission is not None and event.type in (
+            "tool.generating", "tool.start", "tool.complete", "message.complete",
+        ):
+            ticket = self.submission.admission_id
+            if (ticket or self.submission.started_id) and (
+                not ticket or self.submission.started_id != ticket or event.admission_id != ticket
+                or payload.get("admission_id", ticket) != ticket
+            ):
+                self.submission.accepted = False
+                self._check_submission()
         if event.type in ("error", "session.replay_gap"):
             self._hold_persistent("Gateway error or replay gap")
             self._drop_dag_followup()
@@ -5469,6 +5508,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.suggestion = None  # a suggestion is for the turn it came from, never one running
                 self.hermes_next_due = None  # Hermes' next prompt, or any turn: the queue goes at its end
                 self.turn_ours = self.turn_pending
+                if self.submission is not None:
+                    self.submission.started_id = event.admission_id
+                    self._check_submission()
                 if not self.turn_ours or self.persistent_turn is None:
                     self._hold_persistent("Another turn started")
                 self.auto_dag = None
@@ -9075,20 +9117,20 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.turn_edits = dag_block.TurnEdits()
         self.turn_dag_run = "" if self.goal is None and self.persistent_turn is None else None
         params: dict[str, Any] = {"session_id": self.sid, "text": text}
+        submission = self.submission = _Submission(queued)
         if queued:
             params["queued"] = True  # the busy path holds a drained prompt; it never redirects or steers it
         if truncate is not None:
             params.update(truncate_before_row_id=truncate, confirm_truncate=True)  # the person picked this row
             sid, kept = self.sid, before_cut or self.transcript
             self._request(
-                "prompt.submit", params, self._on_submitted,
+                "prompt.submit", params, lambda result: self._on_submitted(result, submission),
                 lambda error: self._on_rewind_refused(
                     sid, kept, error, typed or text, tuple(images), from_colon=from_colon,
                 ),
             )
             return
-        token = self.persistent_turn
-        self._request("prompt.submit", params, lambda result: self._on_submitted(result, token), self._on_submit_error)
+        self._request("prompt.submit", params, lambda result: self._on_submitted(result, submission), self._on_submit_error)
 
     def _after_claim(self, run: Callable[[], None], sends: bool = False) -> None:
         """Run `run`, which stages an image (or, `sends`, stages a prompt's images and sends it), now or once nothing
@@ -9160,17 +9202,24 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.staged, self.claim = [], CLAIM_OPEN
         self._pump_claims()
 
-    def _on_submitted(self, result: dict[str, Any], token: object | None = None) -> None:
-        """A turn that streams takes its images when Hermes admits it (`message.start`); any other answer (queued
-        behind a turn, steered) took them already."""
-        admitted = as_text(result.get("status")) in ("streaming", "started")
-        if token is not None and token is self.persistent_turn:
-            self.persistent_admitted = admitted
-            self._interrupt_persistent()
-            if not admitted:
-                self._hold_persistent("Hermes did not admit this prompt")
-        if not admitted:
+    def _check_submission(self) -> None:
+        submission = self.submission
+        if submission is None:
+            return
+        if submission.rejected():
+            self.turn_ours = self.persistent_admitted = False
+            self._hold_persistent("Hermes did not admit this prompt")
             self._drop_dag_followup()
+        elif self.persistent_turn is not None and submission.accepted and submission.started_id is not None:
+            self.persistent_admitted = self.turn_ours
+
+    def _on_submitted(self, result: dict[str, Any], submission: _Submission) -> None:
+        """The owner's queued receipt takes the staged images. Only the matching start takes the turn."""
+        if submission is not self.submission:
+            return
+        submission.receive(result, self.sid)
+        self._check_submission()
+        self._interrupt_persistent()
         if as_text(result.get("status")) != "streaming" and self.claim == CLAIM_SUBMITTED:
             self._claimed()
 
@@ -9388,6 +9437,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         prompt that goes waits for that check before its turn starts (`_start_turn`).
         """
         self.persistent_turn = None
+        self.submission = None
         self.tell_turn_runs = False  # an open tell field now says what to do after this turn, not in it
         self.stop_asked = False  # whichever way the turn ended, a stop asked for it is spent
         self.turn_speed_start = None
