@@ -67,6 +67,9 @@ def _hash_file_bytes(path: Path, digest: hashlib._Hash, remaining: int) -> int:
     size = info.st_size
     if not stat.S_ISREG(info.st_mode) or size > remaining:
         raise ValueError("unsupported file or tree byte limit")
+    # Untracked files and non-Git walks have no Git diff recording mode changes.
+    if os.name == "posix":
+        digest.update(f"M:{stat.S_IMODE(info.st_mode):o}:".encode("ascii"))
     digest.update(f"F:{size}:".encode("ascii"))
     with path.open("rb") as handle:
         left = size
