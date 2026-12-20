@@ -16,13 +16,14 @@ import hashlib
 import ipaddress
 import os
 import re
+import sqlite3
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 from urllib.parse import urlparse
 
-from . import runtime_paths
+from . import persistent_claim, persistent_input, runtime_paths
 from .hermes_delegation import DECLARED_MODEL_ALIAS_PROJECTIONS, LOCAL_SERVICE_TIER, _unqualified_model_alias
 from .net_scope import is_tailscale_address, is_tailscale_hostname
 
@@ -431,14 +432,26 @@ def local_tool_enabled(tool_name: str, *, hermes_home: str | Path | None = None)
 
     Cloud / non-local sessions always see ``True``. When ``local_profile`` is
     active and ``local_toolset`` resolves to ``lean`` (the automatic default on
-    local runtimes), only ``LOCAL_LEAN_CORE_TOOLS`` remain eagerly exposed so
-    local models avoid the ~14k-24k token eager schema cliff.
+    local runtimes), ``LOCAL_LEAN_CORE_TOOLS`` stay available. An enrolled,
+    automatically configured background worker also needs ``omh_dag``.
+    Explicit lean profiles keep their existing five tools.
     """
     if tool_name in LOCAL_LEAN_CORE_TOOLS:
         return True
     posture = read_local_runtime_posture(hermes_home)
     if posture["toolset_mode"] == "full":
         return True
+    if tool_name == "omh_dag" and os.environ.get("HERMES_KANBAN_TASK"):
+        # In automatic mode this worker needs one more tool to enforce its review contract.
+        # An explicit lean selection, another task or an inherited child context stays lean.
+        try:
+            home = runtime_paths.plugin_home(hermes_home, hermes=True)
+            selected = (os.environ.get(LOCAL_TOOLSET_ENV, "").strip() or
+                        _PostureConfig(home).get(LOCAL_TOOLSET_SETTING)).casefold()
+            return (selected in _AUTO_VALUES and persistent_input.policy(home) != "off"
+                    and persistent_claim.current(home) is not None)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error):
+            return False
     return False
 
 

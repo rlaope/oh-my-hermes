@@ -1,39 +1,115 @@
-"""Explicit Discord and Telegram controls for a gateway-owned Hermes goal.
+"""Direct Discord and Telegram commands for a persistent Hermes worker.
 
-The pre-dispatch hook can only rewrite this event. The native slash pipeline
-still performs authorization, checks the busy turn and owns goal execution,
-delivery and cancellation. Never run a command from the hook itself.
+Pre-dispatch sees the original platform event but precedes native authorization.
+It can issue a one-use ticket, never create work. The registered slash handler
+receives the authorized source but no raw event. Only their intersection can
+control the sender's task. Existing native goals retain their original controls.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 import re
+import secrets
+import sqlite3
+import threading
+import time
 from typing import Any
 
-from . import persistent_input, runtime_paths
+from . import persistent_chat, persistent_input, runtime_paths
 
 _PREFIX = "[OMH Persistent] "
 _COMMAND = re.compile(r"/persistent(?:\s|$)", re.IGNORECASE)
 _NOTICES = {
     "disabled": persistent_input.DISABLED,
+    "access": "This profile requires access to /persistent, /goal and /kanban for background work.",
     "scope": "Use a private Discord or Telegram chat with the bot and type /persistent start <objective> directly.",
     "input": "Send /persistent start followed by a single-line objective of up to 3900 characters.",
     "busy": "This chat already has an objective. Check /goal status before changing it.",
-    "none": "No matching persistent objective in this chat. Check /goal status.",
     "blocked": "Could not confirm this chat's goal state. Check /goal status. No new work was requested.",
     "budget": "No remaining turns. Check /goal status before deliberately giving the goal another budget.",
     "limits": "The native goal cannot enforce this profile's persistent limits. Check goals.max_turns and the spend limit.",
 }
 
 
-def command(raw_args: str = "", **_kwargs: Any) -> str:
-    """Fallback for clients without rewrite support. Never reflect an objective into chat."""
+@dataclass(frozen=True, repr=False)
+class _Ticket:
+    expires: float
+    source: object
+    session_key: str
+    gateway: object
+    store: object
+    home: Path
+    scope: str
+    action: str
+    objective: str
+
+
+_pending: dict[str, _Ticket] = {}
+_lock = threading.Lock()
+_UNCONFIRMED = "No change confirmed. Check /persistent status or Hermes Kanban before retrying."
+
+
+def _scope(source: object, key: str, home: Path) -> str:
+    identity = [str(home), key, source.platform.value, str(source.chat_id), str(source.user_id),
+                str(_field(source, "thread_id") or ""), str(_field(source, "scope_id") or "")]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def _issue(ticket: _Ticket) -> dict[str, str]:
+    with _lock:
+        for key in list(_pending):
+            if _pending[key].expires <= time.monotonic():
+                del _pending[key]
+        if len(_pending) >= 64:
+            return rewrite("/persistent blocked")
+        token = secrets.token_hex(16)
+        _pending[token] = ticket
+    return rewrite("/persistent admit " + token)
+
+
+def _redeem(token: str, source: object, session_key: str, platform: str) -> str:
+    with _lock:
+        ticket = _pending.pop(token, None)
+    if (ticket is None or ticket.expires <= time.monotonic() or source is not ticket.source
+            or platform != source.platform.value or session_key != ticket.session_key or not _owned()):
+        return _UNCONFIRMED
+    gateway, home, action = ticket.gateway, ticket.home, ticket.action
+    if (gateway._is_user_authorized_for_source(source) is not True
+            or _scope(source, session_key, home) != ticket.scope
+            or gateway._session_key_for_source(source) != session_key
+            or Path(gateway._resolve_profile_home_for_source(source)) != home
+            or any(gateway._check_slash_access(source, name) or gateway._hm_quick_command(name)[1] is not None
+                   for name in ("persistent", "kanban", "goal"))):
+        return _NOTICES["access"]
+    if action in ("start", "background", "resume"):
+        if persistent_input.policy(home) == "off":
+            return _NOTICES["disabled"]
+        goal, other = _control(ticket.store, session_key)
+        if other or (goal and goal["status"] not in ("done", "cleared")):
+            return _NOTICES["busy"]
+    return persistent_chat.execute(home, source, ticket.scope, action, ticket.objective)
+
+
+def command(raw_args: str = "", *, source=None, session_key="", platform="", **_kwargs: Any) -> str:
+    """Only a freshly admitted event can mutate a task. Other clients get guidance."""
+    if raw_args.startswith("admit "):
+        try:
+            return _redeem(raw_args[6:], source, session_key, platform)
+        except (ImportError, OSError, AttributeError, KeyError, TypeError, ValueError, RuntimeError, sqlite3.Error):
+            return _UNCONFIRMED
     if raw_args in _NOTICES:
         return _NOTICES[raw_args]
+    if platform in ("discord", "telegram") and raw_args and raw_args != "help":
+        return ("No change confirmed. Retry /persistent when this chat is idle. "
+                "If this gateway lacks background support, update Hermes and OMH. "
+                "For legacy goals check /goal status before using /goal pause or /goal clear.")
     action, objective = persistent_input.parse(f"/persistent {raw_args}") or ("help", "")
-    status = "Send /goal status to check the Hermes goal in this chat."
+    status = ("Wait for this chat to be idle and retry /persistent. For a legacy Hermes goal, "
+              "use /goal status to confirm the goal in this chat.")
     if action == "status":
         return status
     if action in ("start", "background") and objective:
@@ -48,9 +124,8 @@ def command(raw_args: str = "", **_kwargs: Any) -> str:
         return f"{reason} {status} If it is the intended goal, send /goal {control}.{hint}"
     return ("In a personal Discord or Telegram chat, use /persistent start <objective>, "
             "/persistent status, /persistent pause, /persistent resume or /persistent stop. "
-            "Hermes runs the goal while its gateway is online. Stop clears future work. "
-            "Use /stop to interrupt a running turn. In OMH or OMHER, /persistent background "
-            "<objective> queues a separate Kanban task.")
+            "Hermes runs the task in Kanban while the gateway is online. Include all necessary context "
+            "and a durable destination for files. Use /stop to interrupt a running chat turn.")
 
 
 def _owned() -> bool:
@@ -79,7 +154,8 @@ def _direct(event: object, source: object, gateway: object) -> bool:
             or any(_field(event, k) for k in ("internal", "edit_revision", "media_urls", "reply_to_message_id",
                                               "reply_to_text", "_fifo_only", "_hermes_startup_restore_replay",
                                               "_turn_origin", "_restored_native_input"))
-            or any(_field(source, k) for k in ("shared_session", "is_bot", "profile_route_rejected"))):
+            or any(_field(source, k) for k in ("shared_session", "is_bot", "profile_route_rejected",
+                                               "delivered_via_upstream_relay", "detached_route"))):
         return False
     uid = getattr(source, "user_id", None)
     raw = getattr(event, "raw_message", None)
@@ -185,7 +261,7 @@ def _route(event: object, gateway: object, store: object) -> dict[str, str] | No
     home = Path(gateway._resolve_profile_home_for_source(source))
     text = event.text.strip()
     parsed = persistent_input.parse(text, policy=persistent_input.policy(home))
-    if not parsed or parsed[0] in ("help", "invalid"):
+    if not parsed or parsed[0] in ("help", "invalid", "task"):
         return None
     action, objective = parsed
     if action == "disabled":
@@ -200,12 +276,12 @@ def _route(event: object, gateway: object, store: object) -> dict[str, str] | No
     if action in ("start", "background"):
         if other or (goal and goal.get("status") not in ("done", "cleared")):
             return rewrite("/persistent busy")
-        if not _limits_allow(home, gateway):
-            return rewrite("/persistent limits")
-        # -- keeps verbs such as clear, gate and resume literal. The prefix scopes subsequent controls.
-        return rewrite("/goal -- " + _PREFIX + objective)
-    if not str(goal.get("goal", "")).startswith(_PREFIX) or goal.get("status") == "cleared":
-        return rewrite("/persistent none")
+    legacy = goal.get("status") in ("active", "paused") and str(goal.get("goal", "")).startswith(_PREFIX)
+    if not legacy:
+        if gateway._check_slash_access(source, "kanban") or gateway._hm_quick_command("kanban")[1] is not None:
+            return rewrite("/persistent access")
+        return _issue(_Ticket(time.monotonic() + 30.0, source, key, gateway, store, home,
+                              _scope(source, key, home), action, objective))
     if action == "status":
         return rewrite("/goal status")
     if action == "resume":

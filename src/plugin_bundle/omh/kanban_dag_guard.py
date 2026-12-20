@@ -5,11 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 import time
 
-from . import dag_run
+from . import dag_run, persistent_claim, persistent_objectives, runtime_paths
 from .kanban_board_reader import conversation_session_ids
 from .kanban_dag_evidence import verify_observed_criteria
 from .runtime_reader import reading_session_id
@@ -29,7 +30,16 @@ def worker_binding(args: Mapping[str, object] | None = None) -> str:
     Older hosts without the helper cannot establish a binding.
     """
     if os.environ.get("OMH_KANBAN_DAG_GUARD", "").strip().lower() != "on":
-        return ""
+        if not os.environ.get("HERMES_KANBAN_TASK"):
+            return ""
+        try:
+            claim = persistent_claim.current(runtime_paths.default_hermes_home())
+            target = str((args or {}).get("task_id") or "").strip()
+            if not claim or (target and target != claim.task):
+                return ""
+            return dispatch_binding(board=claim.board, db=claim.db, task_id=claim.task, kanban_run_id=claim.run)
+        except (ValueError, OSError, sqlite3.Error):
+            return ""
     try:
         from agent.delegation_context import owned_kanban_task
     except ImportError:
@@ -64,8 +74,22 @@ def completion_directive(
     durable = reading_session_id(hermes_home, session_id)
     if not durable:
         return None
+    # The objective gate below this one checks every replacement, including
+    # its independent review and the original criteria. An unrelated DAG
+    # or an unconfirmed successor can never retire a verification obligation.
+    retired = set()
+    try:
+        claim = persistent_claim.current(Path(hermes_home))
+        if claim:
+            row = persistent_objectives.snapshot(hermes_home, claim.board, claim.key)
+            if row and row["dispatch"] == binding:
+                retired = {(r["session"], r["run"]) for r in row["runs"] if r.get("successor")}
+    except (OSError, ValueError, sqlite3.Error):
+        return {"action": "block", "message": "Could not confirm the current persistent claim."}
     for segment in sorted({durable, *conversation_session_ids(hermes_home, durable)}):
         for record, path in dag_run.session_runs(Path(omh_home), segment):
+            if (segment, record.get("run")) in retired:
+                continue
             if (record.get("kanban_dispatch") != binding or record.get("cancelled_at") is not None
                     or record.get("session_id") != segment or path.stem != record["run"]):
                 continue

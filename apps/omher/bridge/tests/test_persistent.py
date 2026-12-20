@@ -105,6 +105,31 @@ class PersistentMode(BridgeCase):
         self.assertEqual((await self.request("resume"))["state"], "active")
         self.assertEqual(len(self.gateway.find("prompt.submit")), 2)
 
+    async def test_status_lookup_is_local_direct_read_only_and_does_not_arm_the_chat(self):
+        self.set_policy("off")
+        ob.persistent_contract()
+        from omh.plugin_bundle.omh import persistent_background
+
+        def lookup(profile, bot, target, *, board_root):
+            self.assertIsNot(threading.current_thread(), threading.main_thread())
+            self.assertEqual((profile, bot), (Path(self.conn.bot["path"]), "kami"))
+            self.assertEqual((board_root, target), (self.env.home, "t_ab12cd34 docs"))
+            return "Persistent task t_ab12cd34 · running"
+
+        with (mock.patch.object(persistent_background, "task_status", side_effect=lookup) as read,
+              mock.patch.object(ob, "run_hermes_kanban") as create):
+            raw = await self.page.req("chat.persistent", bot="kami", session=MAIN_RUNTIME,
+                                      action="task", task="t_ab12cd34")
+            self.assertFalse(raw["ok"])
+            first = await self.request(text="/persistent status t_ab12cd34 docs", board="other")
+            self.assertIn("running", first["line"])
+            self.assertNotIn("ticket", first)
+            read.assert_called_once()
+            create.assert_not_called()
+        self.assertIsNone(self.conn.persistent)
+        self.assertFalse(self.gateway.find("prompt.submit"))
+        self.assertFalse(self.gateway.find("slash.exec"))
+
     async def test_background_uses_one_fixed_profile_and_private_stdin_without_a_foreground_turn(self):
         self.enterContext(mock.patch.object(ob, "hermes_path", return_value="/bin/hermes"))
         runner = self.enterContext(mock.patch.object(ob, "run_hermes_kanban",

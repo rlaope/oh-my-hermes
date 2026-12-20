@@ -324,12 +324,22 @@ objective and task instructions. Include the context the worker needs.
 Hermes deletes scratch files after completion. Specify where to save
 deliverables you want to keep.
 Repeated identical requests in that session use the same idempotency key.
-The profile's round and time limits apply. A foreground spend limit or a
-disabled Kanban dispatcher prevents submission.
+The profile's round and time limits apply across worker sessions. The
+shared OMH worker tracks the objective in a metadata-only checkpoint
+under `<Hermes profile>/omh-persistent/`. Hermes counts failures against
+`--max-retries 2`, allowing one retry after the initial attempt. The
+replacement checks the live claim, budget and any unresolved writes.
+A foreground spend limit or a disabled dispatcher prevents submission.
 
 Wait for a task ID and status before closing the window. A receipt confirms
 the card's state. Keep the Hermes gateway running so its Kanban dispatcher
-can run the worker. Use `/kanban` to check the task. Foreground controls
+can run the worker. From any local session in the same profile, use
+`/persistent status <task-id> [board]` to check the strategy, budget,
+replans, DAGs, sessions and criteria to recheck. The receipt names the
+original board. Omitting it selects the current board. The lookup runs
+off the UI thread, reads one matching Kanban card and its checkpoint,
+and never starts or resumes work. It stays available with
+`persistent_mode: off`. Use `/kanban` for the full card. Foreground controls
 such as `/persistent stop` and changing the profile setting do not cancel
 an existing task. Manage that task in Hermes Kanban. OMH never starts a
 service, retries an uncertain submission or sends it to chat on failure.

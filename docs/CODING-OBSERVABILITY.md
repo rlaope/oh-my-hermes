@@ -509,39 +509,58 @@ prints plain text. A chat post is always plain text.
 
 ### Persistent mode for a long task
 
-Choose where the work should run. By default, only a direct
-`/persistent` command can start it.
+Use a Hermes goal for a goal loop in one conversation. Use `dag-ulw` to
+execute a dependency graph. Choose Persistent Mode when the **same
+objective may need several graphs or worker sessions**. One checkpoint
+ties the attempts together and carries the remaining budget forward.
 
-| Where you ask | What to send | What happens when you close the app |
+Suppose a change passes the normal login test but still fails for an
+expired token. Once the verifier has used its ordinary repair attempts,
+OMH can build another graph for the expired-token failure. The first
+change of strategy isolates a reproducible case. A second compares an
+alternative design and has it critiqued before editing. The new graph
+keeps the original checks, including login, and requires fresh review.
+The earlier failure stays in the history. OMH does not spend a new
+strategy on a missing report, a cancelled node or a human decision.
+
+| Where you ask | What to send | What happens when you leave |
 | --- | --- | --- |
-| Discord or Telegram DM | `/persistent start Check the latest build and summarize failures` | The Hermes gateway keeps working in that chat. |
-| OMH terminal or local OMHER Bot Chat | `/persistent background Compare the two reports in /work/reports and summarize the differences` | Once you see a task ID, the Hermes Kanban dispatcher owns the task. |
+| Discord or Telegram DM | `/persistent start Check the latest build and summarize failures` | A Hermes Kanban worker owns the task. |
+| OMH terminal or local OMHER Bot Chat | `/persistent background Compare the reports in /work/reports and summarize the differences` | Wait for the task ID. The worker can continue after you close the window. |
 | Same local conversation | `/persistent start Fix the failing tests and verify the fix` | The foreground loop pauses when you leave. |
 
-For either background path, keep the computer running and the Hermes
-gateway online. Hermes may pause for input or stop at a limit. OMH does
-not install a service or move work to another machine.
+**Background work.** Keep the computer running and the Hermes gateway
+available. Each entry point uses the same Kanban goal worker. Give it
+a self-contained objective. Its scratch workspace is separate from
+the original chat and Hermes removes it after completion. Specify a
+durable destination for files you want to keep. The card stores the
+request. A receipt confirms its current state, not its completion.
 
-**Discord and Telegram.** Include the objective in the same message.
-While a turn runs, check `/goal status` in that chat, then use
-`/goal pause` or `/goal clear`. To interrupt a turn already in progress,
-also send `/stop`. Use `/persistent resume` for the remaining budget.
-See the
-[Hermes integration runbook](HERMES_AGENT_INTEGRATION_RUNBOOK.md#persistent-mode-in-external-hermes-clients)
-for permissions, budgets and compatibility.
+- On Discord or Telegram use `/persistent status`, `/persistent pause`,
+  `/persistent resume` or `/persistent stop` in the same chat. See the
+  [integration runbook](HERMES_AGENT_INTEGRATION_RUNBOOK.md#persistent-mode-in-external-hermes-clients)
+  for permissions and compatibility.
+- In a local client use `/persistent status <task-id> [board]` in the
+  same profile, even from a new conversation. The receipt also gives a
+  native lookup command pinned to the original profile and board.
+  Replace `show` with `block` to hold a ready or running card.
+- If the gateway restarts, the same queued card can run when dispatch
+  resumes. A charged worker failure permits one replacement attempt.
+  An interrupted write, lost receipt, stale claim, changed workspace or
+  spent budget can require intervention. Check the existing card before
+  submitting again. Blocking a task never undoes earlier changes.
 
-**Independent local task.** Give the worker all the context it needs.
-It starts in a separate scratch directory without your chat history.
-Hermes removes that directory on completion. Specify a durable destination
-for files you want to keep. Hermes stores the objective in Kanban and
-reports the card's state. The receipt includes a lookup command pinned
-to that profile and board. Replace `show` with `block` to hold a ready
-or running card. Blocking a card does not undo work already performed.
-An identical request in the same session on the same board reuses the
-task ID while the card exists. A missing receipt is a reason to check
-the board before retrying. The task uses the profile's round and runtime
-limits and permits one retry. A configured foreground spend cap prevents
-background submission.
+The first worker turn starts the objective clock. Worker sessions share
+the turn and runtime limits and at most two changes of strategy. A
+configured foreground spend cap prevents a background handoff. The
+plugin checks the native claim before admitting work. A pending write
+survives a restart until accounted for. An OMH tool rule that requests
+approval pauses an unattended objective for a human decision.
+For local models, automatic tool selection makes `omh_dag` available to
+the assigned worker. An explicitly pinned `lean` toolset cannot run a DAG.
+The worker cannot finalize a tracked code change on a model answer alone. Each active
+graph needs verification and independent review. A report without code or
+a graph can finish without an independent verification claim.
 
 **Foreground conversation.** You can also send `/persistent start`
 alone, then type the objective in your next message.
@@ -570,9 +589,9 @@ A plain answer without those checks can only be reported as unverified.
 Set `persistent_mode` in the active Hermes profile's `config.yaml`.
 Use `explicit` for slash commands only, `natural` to also accept local
 foreground requests like “Keep working until all tests pass”, or
-`off` to block starts, resumes and further foreground rounds. Status,
-pause and stop remain available. Changing this setting leaves existing
-Hermes goals and Kanban tasks in place. Stop each one where it runs.
+`off` to prevent new starts, resumes and further persistent turns.
+Status, pause and stop remain available. This setting does not interrupt
+a running command or remove earlier cards. Stop each task where it runs.
 
 These are the defaults for the local controller. Use block-style YAML.
 
@@ -599,7 +618,10 @@ so a running turn can cross a limit.
 
 The session file under `OMH_HOME/runtime/persistent/` stores the limits,
 counters, run identifiers and fingerprints. The objective and tool output
-stay out of that file. Hermes retains its usual conversation history.
+stay out of that file. Background checkpoints live under
+`HERMES_HOME/omh-persistent/` in the assigned profile. They hold
+identifiers, digests, budget counters, strategy and run links. Hermes
+retains its usual conversation history and the task body in Kanban.
 
 ### Repair limits and independent follow-up work
 

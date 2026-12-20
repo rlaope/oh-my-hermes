@@ -111,8 +111,8 @@ class PersistentMixin:
             self._hold_persistent(persistent_input.DISABLED)
             self._persistent_notice(persistent_input.DISABLED, NOTICE_WARN)
             return
-        if action == "background":
-            self._start_persistent_background(objective, images)
+        if action in ("background", "task"):
+            self._start_persistent_background(objective, images, lookup=action == "task")
             return
         if self.persistent is None:
             self._restore_persistent(requested=True)
@@ -145,13 +145,13 @@ class PersistentMixin:
         if prompt:
             self._start_turn("", lambda: self._send_persistent(mode, prompt, objective))
 
-    def _start_persistent_background(self, objective: str, images: tuple) -> None:
-        """Submit one local request off the event loop. Only Hermes can dispatch the task."""
+    def _start_persistent_background(self, objective: str, images: tuple, *, lookup: bool = False) -> None:
+        """Inspect or submit one local request off the event loop. Only Hermes can dispatch the task."""
         if self.persistent_background is not None:
             self._persistent_notice("Waiting for the previous Hermes Kanban receipt.", NOTICE_WARN)
             return
-        if (images or self._automatic_prompt_held() or not self.environ.get("HERMES_HOME")
-                or (self.persistent is not None and self.persistent.state in ("active", "armed", "waiting"))):
+        if not lookup and (images or self._automatic_prompt_held() or not self.environ.get("HERMES_HOME")
+                           or (self.persistent is not None and self.persistent.state in ("active", "armed", "waiting"))):
             self._persistent_notice(
                 "Background work needs an idle stored session, a text objective and no active foreground goal.",
                 NOTICE_WARN)
@@ -162,13 +162,17 @@ class PersistentMixin:
 
         worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="omh-persistent-kanban")
         try:
-            future = worker.submit(KanbanClient(self.environ).create_persistent_task,
-                                   self.launch_profile, self.stored_id, objective)
+            client = KanbanClient(self.environ)
+            if lookup:
+                future = worker.submit(client.persistent_task_status, self.launch_profile, objective)
+            else:
+                future = worker.submit(client.create_persistent_task, self.launch_profile, self.stored_id, objective)
         finally:
             worker.shutdown(wait=False)
         self.persistent_background = self.stored_id, self.launch_profile, future
         future.add_done_callback(lambda _finished: self._wake_loop())
-        self._persistent_notice("Requesting a separate Hermes Kanban task. Wait for its receipt before closing.")
+        if not lookup:
+            self._persistent_notice("Requesting a separate Hermes Kanban task. Wait for its receipt before closing.")
 
     def _take_persistent_background(self) -> None:
         pending = self.persistent_background
