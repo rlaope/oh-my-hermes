@@ -170,7 +170,7 @@ from ..system.append_only_store import (
     record_fingerprint,
     redacted_ref,
     reference_errors,
-    store_errors,
+    validate_append_only_store,
 )
 from ..system.local_store import file_lock, read_jsonl_objects, utc_now
 from ..system.paths import OmhPaths
@@ -1318,34 +1318,19 @@ def latest_record_for_decision(
 
 
 def validate_blocked_work_record_store(path: Path, *, run_id: str | None = None) -> dict[str, Any]:
-    """Validate the blocked-work store, optionally scoped to one run's records.
-
-    Unscoped this is the store's own report: unparseable lines, every record's
-    schema, and the integrity of the supersede chain. The chain walk is the
-    shared one, told this family's key names so its findings read as records
-    rather than as receipts it has none of.
-    """
-    records, read_errors = read_jsonl_objects(path)
-    record_count, errors = store_errors(
+    """Validate the blocked-work store, optionally scoped to one run's records."""
+    return validate_append_only_store(
         path,
-        records,
-        read_errors,
+        schema_version=BLOCKED_WORK_RECORD_STORE_VALIDATION_SCHEMA_VERSION,
         run_id=run_id,
         validate_record=validate_blocked_work_record,
         label=_LABEL,
+        count_key="record_count",
+        mint_failure_count=len(read_blocked_work_mint_failures(path)),
         id_key="record_id",
         link_key="supersedes_record_ref",
         noun="record",
     )
-    return {
-        "schema_version": BLOCKED_WORK_RECORD_STORE_VALIDATION_SCHEMA_VERSION,
-        "path": str(path),
-        "run_id": run_id or "",
-        "ok": not errors,
-        "record_count": record_count,
-        "mint_failure_count": len(read_blocked_work_mint_failures(path)),
-        "errors": errors,
-    }
 
 
 def blocked_work_mint_failures_path(store_path: Path) -> Path:

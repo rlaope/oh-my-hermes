@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from ..installer import OmhError
 from ..operator_productivity import (
@@ -725,44 +727,36 @@ def cmd_ops_research_department_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_ops_agent_review_show(args: argparse.Namespace) -> int:
+def _cmd_ops_show_item(
+    args: argparse.Namespace,
+    *,
+    schema_version: str,
+    item_key: str,
+    item_id: str,
+    show_fn: Callable[[Any, str], Any],
+) -> int:
     try:
-        paths = _paths(args)
-        card = show_agent_operator_productivity_card(paths, args.card_id)
+        item = show_fn(_paths(args), item_id)
     except (FileNotFoundError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json({"schema_version": "omh_ops_agent_review_show/v1", "card": card})
+    _print_json({"schema_version": schema_version, item_key: item})
     return 0
+
+
+def cmd_ops_agent_review_show(args: argparse.Namespace) -> int:
+    return _cmd_ops_show_item(args, schema_version="omh_ops_agent_review_show/v1", item_key="card", item_id=args.card_id, show_fn=show_agent_operator_productivity_card)
 
 
 def cmd_ops_show(args: argparse.Namespace) -> int:
-    try:
-        paths = _paths(args)
-        artifact = show_operation_artifact(paths, args.artifact_id)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"schema_version": "omh_ops_show/v1", "artifact": artifact})
-    return 0
+    return _cmd_ops_show_item(args, schema_version="omh_ops_show/v1", item_key="artifact", item_id=args.artifact_id, show_fn=show_operation_artifact)
 
 
 def cmd_ops_research_department_show(args: argparse.Namespace) -> int:
-    try:
-        paths = _paths(args)
-        plan = show_research_department_plan(paths, args.plan_id)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"schema_version": "omh_ops_research_department_show/v1", "plan": plan})
-    return 0
+    return _cmd_ops_show_item(args, schema_version="omh_ops_research_department_show/v1", item_key="plan", item_id=args.plan_id, show_fn=show_research_department_plan)
 
 
 def cmd_ops_blueprint_show(args: argparse.Namespace) -> int:
-    try:
-        paths = _paths(args)
-        blueprint = show_hermes_ops_blueprint(paths, args.blueprint_id)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    _print_json({"schema_version": "omh_ops_blueprint_show/v1", "blueprint": blueprint})
-    return 0
+    return _cmd_ops_show_item(args, schema_version="omh_ops_blueprint_show/v1", item_key="blueprint", item_id=args.blueprint_id, show_fn=show_hermes_ops_blueprint)
 
 
 def cmd_ops_validate(args: argparse.Namespace) -> int:

@@ -6231,35 +6231,33 @@ def _routing_guard_fast_path_decision(
     )
 
 
-def _feedback_triage_fast_path_decision(
+def _guarded_fast_path_dispatch(
     message: str,
     *,
     routing_message: str,
     source: str,
     min_confidence: str,
+    blocked_fn: Callable[[str], bool],
+    signal_fn: Callable[[str], bool],
+    selected_skill: str,
+    reason: str,
+    score: int,
+    matched: tuple[str, ...],
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if is_skill_catalog_question(routing_message):
-        return None
-    if _is_fast_plain_direct_answer_question(routing_message):
+    if (
+        _has_explicit_invocation_prefix(routing_message)
+        or is_skill_catalog_question(routing_message)
+        or _is_fast_plain_direct_answer_question(routing_message)
+    ):
         return None
     fast_text = _fast_path_text(routing_message)
-    if _feedback_triage_fast_path_blocked(fast_text):
+    if blocked_fn(fast_text) or not signal_fn(fast_text):
         return None
-    if not _feedback_triage_fast_path_signal(fast_text):
-        return None
-
-    selected_skill = "feedback-triage"
     selected_harness = primary_harness_for_skill(selected_skill)
-    reason = (
-        "Matched a concrete customer or product issue signal; triage the feedback before planning fixes."
-    )
-    score = 34
     recommendation = recommendation_for_definition(
         _skill_definition_by_name(selected_skill),
         message,
-        matched=("guard:feedback_before_coding", "feedback_triage_fast_path"),
+        matched=matched,
         score=score,
         why=reason,
     )
@@ -6272,6 +6270,27 @@ def _feedback_triage_fast_path_decision(
         reason=reason,
         message=message,
         recommendations=(recommendation,),
+    )
+
+
+def _feedback_triage_fast_path_decision(
+    message: str,
+    *,
+    routing_message: str,
+    source: str,
+    min_confidence: str,
+) -> ChatRouteDecision | None:
+    return _guarded_fast_path_dispatch(
+        message,
+        routing_message=routing_message,
+        source=source,
+        min_confidence=min_confidence,
+        blocked_fn=_feedback_triage_fast_path_blocked,
+        signal_fn=_feedback_triage_fast_path_signal,
+        selected_skill="feedback-triage",
+        reason="Matched a concrete customer or product issue signal; triage the feedback before planning fixes.",
+        score=34,
+        matched=("guard:feedback_before_coding", "feedback_triage_fast_path"),
     )
 
 
@@ -6717,38 +6736,17 @@ def _product_shaping_fast_path_decision(
     source: str,
     min_confidence: str,
 ) -> ChatRouteDecision | None:
-    if _has_explicit_invocation_prefix(routing_message):
-        return None
-    if is_skill_catalog_question(routing_message):
-        return None
-    if _is_fast_plain_direct_answer_question(routing_message):
-        return None
-    fast_text = _fast_path_text(routing_message)
-    if _product_shaping_fast_path_blocked(fast_text):
-        return None
-    if not _product_shaping_fast_path_signal(fast_text):
-        return None
-
-    selected_skill = "deep-interview"
-    selected_harness = primary_harness_for_skill(selected_skill)
-    reason = "Matched fuzzy product-shaping language; ask one clarifying question before planning or execution."
-    score = 30
-    recommendation = recommendation_for_definition(
-        _skill_definition_by_name(selected_skill),
+    return _guarded_fast_path_dispatch(
         message,
-        matched=("guard:product_shaping", "product_shaping_fast_path"),
-        score=score,
-        why=reason,
-    )
-    return _dispatch_decision(
+        routing_message=routing_message,
         source=source,
-        selected_skill=selected_skill,
-        selected_harness=selected_harness,
-        score=score,
-        threshold=min_confidence,
-        reason=reason,
-        message=message,
-        recommendations=(recommendation,),
+        min_confidence=min_confidence,
+        blocked_fn=_product_shaping_fast_path_blocked,
+        signal_fn=_product_shaping_fast_path_signal,
+        selected_skill="deep-interview",
+        reason="Matched fuzzy product-shaping language; ask one clarifying question before planning or execution.",
+        score=30,
+        matched=("guard:product_shaping", "product_shaping_fast_path"),
     )
 
 

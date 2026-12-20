@@ -127,7 +127,7 @@ from ..system.append_only_store import (
     record_fingerprint,
     redacted_ref,
     reference_errors,
-    store_errors,
+    validate_append_only_store,
 )
 from ..system.local_store import file_lock, read_jsonl_objects, utc_now
 from ..system.paths import OmhPaths, expand_path
@@ -1101,35 +1101,19 @@ def binding_is_stale(binding: Mapping[str, Any], now: str = "") -> bool:
 
 
 def validate_workspace_binding_store(path: Path, *, run_id: str | None = None) -> dict[str, Any]:
-    """Validate the binding store, optionally scoped to one run's records.
-
-    Unscoped (`run_id=None`) this is the store's own report: unparseable lines,
-    every record's schema, and the integrity of the supersede chain. That chain
-    is what makes "which record holds this workspace" answerable, so a fork in
-    it is not a cosmetic fault -- it is two records both claiming to be the
-    current state of one directory.
-    """
-    bindings, read_errors = read_jsonl_objects(path)
-    binding_count, errors = store_errors(
+    """Validate the binding store, optionally scoped to one run's records."""
+    return validate_append_only_store(
         path,
-        bindings,
-        read_errors,
+        schema_version=WORKSPACE_BINDING_STORE_VALIDATION_SCHEMA_VERSION,
         run_id=run_id,
         validate_record=validate_workspace_binding,
         label=_LABEL,
+        count_key="binding_count",
+        mint_failure_count=len(read_workspace_binding_mint_failures(path)),
         id_key="record_id",
         link_key="supersedes_binding_ref",
         noun="binding",
     )
-    return {
-        "schema_version": WORKSPACE_BINDING_STORE_VALIDATION_SCHEMA_VERSION,
-        "path": str(path),
-        "run_id": run_id or "",
-        "ok": not errors,
-        "binding_count": binding_count,
-        "mint_failure_count": len(read_workspace_binding_mint_failures(path)),
-        "errors": errors,
-    }
 
 
 def workspace_binding_mint_failures_path(store_path: Path) -> Path:

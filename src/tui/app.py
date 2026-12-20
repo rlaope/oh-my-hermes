@@ -8331,14 +8331,32 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 )
             self.dirty = True
 
-        def on_error(error: dict[str, Any]) -> bool:
-            self._finish_provider_op(slug, op_token)
-            if self.sid != sid:
-                return True
-            if error.get("code") == contract.METHOD_NOT_FOUND:
-                msg = "This Hermes version does not support inline key setup — run `hermes model`"
-            else:
-                msg = plain_sentence(as_text(error.get("message"))) or f"Could not connect {name}."
+        on_error, on_expiry = self._provider_op_failure_handlers(
+            picker,
+            sid,
+            slug,
+            op_token,
+            unsupported_msg="This Hermes version does not support inline key setup — run `hermes model`",
+            default_error=f"Could not connect {name}.",
+            timeout_prefix=f"Connecting {name}",
+        )
+
+        sent = self._request("model.save_key", params, on_result, on_error, on_expiry)
+        if sent is None:
+            self._cancel_unsent_provider_op(picker, slug, op_token)
+
+    def _provider_op_failure_handlers(
+        self,
+        picker: ModelPicker,
+        sid: str,
+        slug: str,
+        op_token: object,
+        *,
+        unsupported_msg: str,
+        default_error: str,
+        timeout_prefix: str,
+    ) -> tuple[Callable[[dict[str, Any]], bool], Callable[[float], None]]:
+        def report(msg: str) -> None:
             if self.model_picker is picker:
                 picker.busy_provider = ""
                 picker.busy_message = ""
@@ -8347,30 +8365,34 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self._clear_reopened_picker_busy(slug, notice=msg)
                 self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
             self.dirty = True
+
+        def on_error(error: dict[str, Any]) -> bool:
+            self._finish_provider_op(slug, op_token)
+            if self.sid != sid:
+                return True
+            msg = (
+                unsupported_msg
+                if error.get("code") == contract.METHOD_NOT_FOUND
+                else (plain_sentence(as_text(error.get("message"))) or default_error)
+            )
+            report(msg)
             return True
 
         def on_expiry(seconds: float) -> None:
             self._finish_provider_op(slug, op_token)
             if self.sid != sid:
                 return
-            msg = f"Connecting {name} timed out after {int(seconds)}s"
-            if self.model_picker is picker:
-                picker.busy_provider = ""
-                picker.busy_message = ""
-                picker.notice = msg
-            else:
-                self._clear_reopened_picker_busy(slug, notice=msg)
-                self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
-            self.dirty = True
+            report(f"{timeout_prefix} timed out after {int(seconds)}s")
 
-        sent = self._request("model.save_key", params, on_result, on_error, on_expiry)
-        if sent is None:
-            self._finish_provider_op(slug, op_token)
-            if self.model_picker is picker:
-                picker.busy_provider = ""
-                picker.busy_message = ""
-                picker.notice = ""
-                self.dirty = True
+        return on_error, on_expiry
+
+    def _cancel_unsent_provider_op(self, picker: ModelPicker, slug: str, op_token: object) -> None:
+        self._finish_provider_op(slug, op_token)
+        if self.model_picker is picker:
+            picker.busy_provider = ""
+            picker.busy_message = ""
+            picker.notice = ""
+            self.dirty = True
 
     def _model_disconnect(self, picker: ModelPicker, slug: str) -> None:
         """Send `model.disconnect` to Hermes after 2-press Ctrl+D confirmation in `/model`."""
@@ -8420,46 +8442,19 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 )
             self.dirty = True
 
-        def on_error(error: dict[str, Any]) -> bool:
-            self._finish_provider_op(slug, op_token)
-            if self.sid != sid:
-                return True
-            if error.get("code") == contract.METHOD_NOT_FOUND:
-                msg = "This Hermes version does not support inline disconnect — run `hermes model`"
-            else:
-                msg = plain_sentence(as_text(error.get("message"))) or f"Could not disconnect {name}."
-            if self.model_picker is picker:
-                picker.busy_provider = ""
-                picker.busy_message = ""
-                picker.notice = msg
-            else:
-                self._clear_reopened_picker_busy(slug, notice=msg)
-                self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
-            self.dirty = True
-            return True
-
-        def on_expiry(seconds: float) -> None:
-            self._finish_provider_op(slug, op_token)
-            if self.sid != sid:
-                return
-            msg = f"Disconnecting {name} timed out after {int(seconds)}s"
-            if self.model_picker is picker:
-                picker.busy_provider = ""
-                picker.busy_message = ""
-                picker.notice = msg
-            else:
-                self._clear_reopened_picker_busy(slug, notice=msg)
-                self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
-            self.dirty = True
+        on_error, on_expiry = self._provider_op_failure_handlers(
+            picker,
+            sid,
+            slug,
+            op_token,
+            unsupported_msg="This Hermes version does not support inline disconnect — run `hermes model`",
+            default_error=f"Could not disconnect {name}.",
+            timeout_prefix=f"Disconnecting {name}",
+        )
 
         sent = self._request("model.disconnect", params, on_result, on_error, on_expiry)
         if sent is None:
-            self._finish_provider_op(slug, op_token)
-            if self.model_picker is picker:
-                picker.busy_provider = ""
-                picker.busy_message = ""
-                picker.notice = ""
-                self.dirty = True
+            self._cancel_unsent_provider_op(picker, slug, op_token)
 
     def _reasoning_command(
         self, arg: str, *, from_colon: bool = False, approved_draft: tuple[str, int, object] | None = None,
