@@ -18,6 +18,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -295,9 +296,11 @@ def memory_review_path(omh_home: Path, review_id: str) -> Path:
 
 
 def assert_under_memory_root(omh_home: Path, path: Path) -> None:
-    root = memory_root(omh_home)
-    candidate = path.resolve(strict=False)
-    if root != candidate and root not in candidate.parents:
+    _assert_under_root(memory_root(omh_home), path)
+
+
+def _assert_under_root(root: Path, path: Path) -> None:
+    if not path.resolve(strict=False).is_relative_to(root):
         raise ValueError(f"memory write path escapes .omh/memory: {path}")
 
 
@@ -312,7 +315,14 @@ def read_project_memory_candidate(omh_home: Path, candidate_id: str) -> dict[str
 
 
 def read_project_memory_candidates(omh_home: Path) -> list[dict[str, Any]]:
-    return read_memory_json_files(omh_home, memory_candidates_dir(omh_home))
+    return list(iter_project_memory_candidates(omh_home))
+
+
+def iter_project_memory_candidates(omh_home: Path) -> Iterator[dict[str, Any]]:
+    """A capture needs only matching held copies, not a list of every past candidate."""
+    for data, _name in _iter_memory_json_files(omh_home, memory_candidates_dir(omh_home)):
+        if data is not None:
+            yield data
 
 
 def read_project_memory_records(omh_home: Path) -> list[dict[str, Any]]:
@@ -372,16 +382,69 @@ def read_memory_record_files(omh_home: Path, directory: Path) -> list[tuple[dict
     it, which is correct for a reader that only wants the good rows and wrong
     for one that has to say what it skipped.
     """
-    if not directory.exists():
-        return []
-    items: list[tuple[dict[str, Any] | None, str]] = []
+    return list(_iter_memory_json_files(omh_home, directory))
+
+
+_CAN_SCAN_AT = (
+    os.open in os.supports_dir_fd and os.scandir in os.supports_fd
+    and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
+)
+
+
+def _read_object_at(directory_fd: int, name: str) -> dict[str, Any] | None:
+    """Read a scanned basename. A late link or FIFO must never redirect or stall a scan."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(name, flags, dir_fd=directory_fd)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            with open(fd, encoding="utf-8", closefd=False) as handle:
+                data = json.load(handle)
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _scan_flat_store(root: Path, section: str) -> Iterator[tuple[dict[str, Any] | None, str]]:
+    """Open the store and its immediate child once, then stay on that directory."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    root_fd = os.open(root, flags)
+    try:
+        directory_fd = os.open(section, flags, dir_fd=root_fd)
+    finally:
+        os.close(root_fd)
+    try:
+        with os.scandir(directory_fd) as entries:
+            names = sorted(
+                entry.name for entry in entries
+                if entry.name.endswith(".json") and entry.is_file(follow_symlinks=False)
+            )
+        for name in names:
+            yield _read_object_at(directory_fd, name), name
+    finally:
+        os.close(directory_fd)
+
+
+def _iter_memory_json_files(omh_home: Path, directory: Path) -> Iterator[tuple[dict[str, Any] | None, str]]:
+    if not directory.is_dir():
+        return
+    root = memory_root(omh_home)
+    if (
+        _CAN_SCAN_AT and directory.parent == memory_dir(omh_home)
+        and directory.name in {"candidates", "records", "reviews"} and not directory.is_symlink()
+    ):
+        yield from _scan_flat_store(root, directory.name)
+        return
+    # The portable path still checks every resolved target under the same root.
     for path in sorted(directory.glob("*.json")):
         if path.is_symlink() or not path.is_file():
             continue
-        assert_under_memory_root(omh_home, path)
+        _assert_under_root(root, path)
         data, _error = read_json_object_result(path)
-        items.append((data if isinstance(data, dict) else None, path.name))
-    return items
+        yield data, path.name
 
 
 def read_project_memory_reviews(omh_home: Path) -> list[dict[str, Any]]:
@@ -389,27 +452,19 @@ def read_project_memory_reviews(omh_home: Path) -> list[dict[str, Any]]:
 
 
 def read_memory_json_files(omh_home: Path, directory: Path) -> list[dict[str, Any]]:
-    if not directory.exists():
-        return []
-    items: list[dict[str, Any]] = []
-    for path in sorted(directory.glob("*.json")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        assert_under_memory_root(omh_home, path)
-        # A corrupt store file must cost only itself, not the whole read: a
-        # crash mid-write or disk fault used to make every recall, review,
-        # and status call raise on the first unreadable file until someone
-        # hand-deleted it. Retirement already scans this way.
-        data, _error = read_json_object_result(path)
-        if isinstance(data, dict):
-            items.append(data)
-    return items
+    # One unreadable file must cost only itself, not the whole read.
+    return [data for data, _name in _iter_memory_json_files(omh_home, directory) if data is not None]
 
 
 def project_memory_review_resolver(omh_home: Path) -> dict[str, dict[str, object]]:
+    return index_project_memory_reviews(read_project_memory_reviews(omh_home))
+
+
+def index_project_memory_reviews(reviews: list[dict[str, Any]]) -> dict[str, dict[str, object]]:
+    """Index one scan in file order, preserving the last review for each id."""
     return {
         str(review.get("review_id", "")): review
-        for review in read_project_memory_reviews(omh_home)
+        for review in reviews
         if str(review.get("review_id", ""))
     }
 
@@ -465,32 +520,38 @@ def write_memory_index_unlocked(omh_home: Path, *, updated_at: str) -> None:
     root = memory_dir(omh_home)
     ensure_private_dir(root, omh_home=omh_home)
     scopes = [path.relative_to(root).as_posix() for path in memory_scope_paths(omh_home)]
-    candidates = [path.relative_to(root).as_posix() for path in safe_memory_files(omh_home, memory_candidates_dir(omh_home))]
-    records = [path.relative_to(root).as_posix() for path in safe_memory_files(omh_home, memory_records_dir(omh_home))]
-    reviews = [path.relative_to(root).as_posix() for path in safe_memory_files(omh_home, memory_reviews_dir(omh_home))]
     atomic_write_json(
         memory_index_path(omh_home),
         {
             "schema_version": MEMORY_INDEX_SCHEMA_VERSION,
             "updated_at": updated_at,
             "scope_files": sorted(scopes),
-            "candidate_files": sorted(candidates),
-            "record_files": sorted(records),
-            "review_files": sorted(reviews),
+            "candidate_files": _index_files(omh_home, memory_candidates_dir(omh_home)),
+            "record_files": _index_files(omh_home, memory_records_dir(omh_home)),
+            "review_files": _index_files(omh_home, memory_reviews_dir(omh_home)),
             "claim_boundary": "OMH local memory only; this index is not Hermes internal memory.",
         },
     )
 
 
-def safe_memory_files(omh_home: Path, directory: Path) -> list[Path]:
+def _index_files(omh_home: Path, directory: Path) -> list[str]:
+    """List a flat index section without resolving the same ancestry per item.
+
+    Entries come straight from a checked directory, never caller-supplied
+    relative paths. Only regular files qualify, and no symlink is followed.
+    This is an inventory only: readers and writers still check their targets.
+    """
     if not directory.exists():
         return []
-    safe_paths: list[Path] = []
-    for path in directory.glob("*.json"):
-        if path.is_symlink() or not path.is_file():
-            continue
-        assert_under_memory_root(omh_home, path)
-        safe_paths.append(path)
+    assert_under_memory_root(omh_home, directory)
+    prefix = directory.relative_to(memory_dir(omh_home)).as_posix()
+    with os.scandir(directory) as entries:
+        safe_paths = [
+            f"{prefix}/{entry.name}"
+            for entry in entries
+            if fnmatch.fnmatch(entry.name, "*.json") and entry.is_file(follow_symlinks=False)
+        ]
+    assert_under_memory_root(omh_home, directory)
     return sorted(safe_paths)
 
 

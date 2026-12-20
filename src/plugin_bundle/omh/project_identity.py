@@ -5,7 +5,6 @@ Git includes, commands, credential helpers and network services are never run.
 """
 from __future__ import annotations
 
-import configparser
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -137,6 +136,96 @@ def _normalize_remote(raw: str, *, local_anchor: Path) -> str:
     return value
 
 
+def _parse_git_section_header(line: str) -> tuple[str, str | None]:
+    """Parse a Git config `[section]` or `[section "subsection"]` header."""
+    idx = 1
+    length = len(line)
+    start = idx
+    while idx < length and line[idx].isascii() and (line[idx].isalnum() or line[idx] == "-"):
+        idx += 1
+    if idx == start:
+        raise ValueError("git_config_invalid_section")
+    section = line[start:idx].lower()
+    subsection: str | None = None
+    if idx < length and line[idx] == ".":
+        idx += 1
+        sub_start = idx
+        while idx < length and line[idx] != "]":
+            if line[idx] in ("\r", "\n"):
+                raise ValueError("git_config_invalid_section")
+            idx += 1
+        if idx == sub_start or idx >= length:
+            raise ValueError("git_config_invalid_section")
+        subsection = line[sub_start:idx].lower()
+    elif idx < length and line[idx] in (" ", "\t"):
+        while idx < length and line[idx] in (" ", "\t"):
+            idx += 1
+        if idx >= length or line[idx] != '"':
+            raise ValueError("git_config_invalid_section")
+        idx += 1
+        chars: list[str] = []
+        escaped = False
+        closed = False
+        while idx < length:
+            ch = line[idx]
+            idx += 1
+            if escaped:
+                chars.append(ch)
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                closed = True
+                break
+            else:
+                chars.append(ch)
+        if not closed or escaped:
+            raise ValueError("git_config_invalid_section")
+        subsection = "".join(chars)
+    if idx >= length or line[idx] != "]":
+        raise ValueError("git_config_invalid_section")
+    rest = line[idx + 1 :].lstrip(" \t")
+    if rest and rest[0] not in ("#", ";"):
+        raise ValueError("git_config_invalid_section")
+    return section, subsection
+
+
+def _read_git_remote_urls(text: str) -> dict[str, list[str]]:
+    """Collect raw `url` values per remote without choking on multi-valued or valueless Git config entries."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    remotes: dict[str, list[str]] = {}
+    current_section: str | None = None
+    current_remote: str | None = None
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped[0] in ("#", ";"):
+            continue
+        if stripped[0] == "[":
+            section, subsection = _parse_git_section_header(stripped)
+            current_section = section
+            current_remote = subsection if section == "remote" and subsection else None
+            continue
+        if current_section is None:
+            raise ValueError("git_config_missing_section")
+        if current_remote is None:
+            continue
+        if not (stripped[0].isascii() and stripped[0].isalpha()):
+            raise ValueError("git_config_invalid_key")
+        key_end = 1
+        while key_end < len(stripped) and stripped[key_end].isascii() and (stripped[key_end].isalnum() or stripped[key_end] == "-"):
+            key_end += 1
+        key = stripped[:key_end].lower()
+        rest = stripped[key_end:].lstrip(" \t")
+        if not rest or rest[0] in ("#", ";"):
+            continue
+        if rest[0] != "=":
+            raise ValueError("git_config_invalid_entry")
+        if key == "url":
+            remotes.setdefault(current_remote, []).append(rest[1:].strip())
+    return remotes
+
+
 def resolve_project_identity(cwd: str | Path | None = None) -> ProjectIdentityResolution:
     try:
         root = project_identity_root(cwd)
@@ -162,24 +251,24 @@ def resolve_project_identity(cwd: str | Path | None = None) -> ProjectIdentityRe
                 return _unresolved("git_metadata_unreadable")
             gitdir = gitdir / relative
         gitdir = gitdir.resolve(strict=True)
-        config = configparser.RawConfigParser(interpolation=None)
-        config.read_string((gitdir / "config").read_text(encoding="utf-8"))
-        remotes = {}
-        for section in config.sections():
-            match = re.fullmatch(r'remote "([^"]+)"', section)
-            if match and config.has_option(section, "url"):
-                remotes[match[1]] = _normalize_remote(config.get(section, "url"), local_anchor=gitdir.parent)
+        raw_remotes = _read_git_remote_urls((gitdir / "config").read_text(encoding="utf-8"))
+        remotes = {
+            name: {_normalize_remote(url, local_anchor=gitdir.parent) for url in urls}
+            for name, urls in raw_remotes.items()
+            if urls
+        }
         if not remotes:
             return _unresolved("remote_absent")
         if "origin" in remotes:
-            remote = remotes["origin"]
-        elif len(set(remotes.values())) > 1:
-            return _unresolved("remote_ambiguous")
+            candidates = remotes["origin"]
         else:
-            remote = remotes[sorted(remotes)[0]]
+            candidates = set().union(*remotes.values())
+        if len(candidates) != 1:
+            return _unresolved("remote_ambiguous")
+        remote = next(iter(candidates))
         identity = "repo:" + hashlib.sha256(remote.encode("utf-8")).hexdigest()[:32]
         return ProjectIdentityResolution(state="resolved", identity=identity, evidence="vcs_remote")
-    except (OSError, ValueError, configparser.Error):
+    except (OSError, ValueError):
         return _unresolved("git_metadata_unreadable")
 
 

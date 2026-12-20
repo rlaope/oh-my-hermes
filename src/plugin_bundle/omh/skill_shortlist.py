@@ -9,9 +9,9 @@ situations, and description held it in its top four for most of them.
 
 This module is that ranking, read from `tools/skill_shortlist.json`, which
 `omh docs skill-shortlist` writes from the catalog. The bundle cannot import
-`omh` (`tests/test_plugin_bundle_standalone.py`), so the tokenizer below
-repeats `omh.routing.localization.routing_terms` and
-`omh.routing.lexical_shortlist.lexical_terms` (stemmer included), and every
+`omh` (`tests/test_plugin_bundle_standalone.py`), so it shares `text_fold.routing_terms`
+with the router and repeats `omh.routing.lexical_shortlist.lexical_terms`
+(stemmer included), and every
 word list comes from the sidecar. `tests/test_skill_shortlist_sidecar.py` holds the two rankings
 equal. A missing or unreadable sidecar ranks nothing, so the turn gets no line.
 
@@ -45,14 +45,13 @@ from .hermes_session_commands import NATIVE_LOOP_CADENCE_HINT_KEY
 from .pi_family_names import SCORING_ONLY_LEXICAL_TERMS
 from .plain_question_cues import plain_question, session_followup_question
 from .reference_regions import executable_routing_text
+from .text_fold import message_cache, fold_for_match as _fold, routing_terms as _routing_terms
 
 SIDECAR_PATH = Path(__file__).resolve().parent / "tools" / "skill_shortlist.json"
 SCHEMA_VERSION = "omh_skill_shortlist_index/v1"
 
 _HANGUL_RUN_RE = re.compile(r"[\uac00-\ud7a3]+")
 _HANGUL_REQUEST_ENDING = "줘"
-# `routing_terms`' token shape: a word, optionally hyphen-joined to one more.
-_TOKEN_RE = re.compile(r"[^\W_][^\W_'-]*(?:-[^\W_][^\W_'-]*)?", re.UNICODE)
 
 MAX_CANDIDATES = 3
 # How many of the ranking's head can open the line. A skill further down that
@@ -295,22 +294,6 @@ def _installed(skill: _Skill, installed: frozenset[str] | None) -> bool:
     return installed is None or skill.name in installed or skill.label in installed
 
 
-def _fold(value: str) -> str:
-    normalized = unicodedata.normalize("NFKC", value).casefold()
-    decomposed = unicodedata.normalize("NFKD", normalized)
-    return "".join(char for char in decomposed if not unicodedata.combining(char))
-
-
-def _routing_terms(value: str) -> set[str]:
-    terms: set[str] = set()
-    for raw_token in _TOKEN_RE.findall(_fold(value)):
-        token = raw_token.strip("-")
-        if token:
-            terms.add(token)
-            terms.update(part for part in token.split("-") if part)
-    return terms
-
-
 def _stem(token: str, exceptions: frozenset[str]) -> str:
     """`omh.routing.lexical_shortlist.stem`, repeated: the parity test holds them equal."""
     if token in exceptions:
@@ -347,20 +330,20 @@ def lexical_terms(text: str) -> list[str]:
     return terms
 
 
-@lru_cache(maxsize=1024)
+@message_cache(maxsize=1024)
 def lexical_ranking(message: str) -> tuple[tuple[str, float], ...]:
     """Every catalog skill that shares a content word with `message`, best first."""
     index = _index()
     if index is None:
         return ()
-    query = set(lexical_terms(message))
+    query = sorted(term for term in set(lexical_terms(message)) if term in index.idf)
     if not query:
         return ()
     scored: list[tuple[str, float]] = []
     for skill in index.skills:
         norm = index.k1 * (1.0 - index.b + index.b * skill.length / index.average_length)
         score = 0.0
-        for term in sorted(query):
+        for term in query:
             frequency = skill.weights.get(term)
             if frequency:
                 score += index.idf[term] * frequency * (index.k1 + 1.0) / (frequency + norm)
@@ -384,7 +367,7 @@ def hangul_terms(text: str) -> list[str]:
     return sorted(terms)
 
 
-@lru_cache(maxsize=1024)
+@message_cache(maxsize=1024)
 def hangul_ranking(message: str) -> tuple[tuple[str, float], ...]:
     """Every skill whose Hangul triggers share a bigram with `message`, best first.
 

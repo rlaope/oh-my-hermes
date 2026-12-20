@@ -66,7 +66,7 @@ from omh.plugin_bundle.omh.memory_recall_support import (
     _cut_cjk_function_words,
     _kept_listed_words,
     _korean_query_stem,
-    _record_relevance_fields,
+    _query_documents,
     _memory_index_terms,
     _memory_query_split,
     _memory_query_tokens,
@@ -110,6 +110,24 @@ def _scored(records: list[dict[str, object]], query: str) -> dict[str, int]:
 
 
 class Bm25RelevanceTests(unittest.TestCase):
+    def test_query_projection_counts_all_tokens_but_keeps_only_matching_fields(self) -> None:
+        long_text = " ".join(["배포", "東京", "部署", "release"] * 100)
+        records = [
+            _record("one", long_text, tags=("studio", "release"), record_type="fact"),
+            _record("two", "unrelated text", tags=("studio",), record_type="release"),
+        ]
+        first, missed = _query_documents(records, {"release"}, {"releas"})
+        self.assertEqual(first.length, len(_memory_token_list(long_text)))
+        self.assertTrue(first.unstemmed)
+        self.assertEqual(first.fields, {"summary": {"releas": 100}, "tags": {"releas": 1}, "record_type": {}})
+        self.assertIsNone(missed.fields)
+        self.assertFalse(missed.unstemmed)
+        # The second query must re-project the very same tags and summaries.
+        changed = _query_documents(records, {"studio"}, {"studio"})
+        for item in changed:
+            self.assertEqual(item.fields, {"summary": {}, "tags": {"studio": 1}, "record_type": {}})
+            self.assertTrue(item.unstemmed)
+
     # These two replaced tests that pinned idf. With idf inside a coverage
     # band, the review's blind probes ranked a stray word one record held
     # ("어케 해야 할지 모르면 ...") above every deploy record for "배포 어케 해":
@@ -251,9 +269,10 @@ class Bm25RelevanceTests(unittest.TestCase):
 
     def test_per_term_contributions_are_integers_so_their_sum_ignores_term_order(self) -> None:
         records = [_record("a", "alpha bravo charlie delta", tags=("echo",)), _record("b", "alpha foxtrot", tags=("golf",))]
-        documents = [_record_relevance_fields(record) for record in records]
         terms = ["alpha", "bravo", "echo", "foxtrot", "golf"]
-        for document in documents:
+        for projected in _query_documents(records, set(terms), set(terms)):
+            document = projected.fields
+            self.assertIsNotNone(document)
             forward = _term_contributions(document, terms, norm=1.0)
             self.assertTrue(forward and all(isinstance(value, int) for value in forward))
             for seed in range(5):

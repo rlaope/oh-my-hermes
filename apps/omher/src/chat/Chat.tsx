@@ -111,6 +111,7 @@ export function Chat() {
           plugins
           modelControl={modelControl}
           onSend={(text) => void s.send(text)}
+          onQueue={(text) => void s.send(text, { queue: true })}
           onVoiceSend={(text, opts) => s.send(text, opts)}
           onSendFiles={remote ? undefined : (text, files) => s.sendWithFiles(text, files)}
           foot={

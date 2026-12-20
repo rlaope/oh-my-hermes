@@ -95,8 +95,13 @@ def unacknowledged_outcomes(
     session_ref: str = "",
     *,
     now: datetime | None = None,
+    todo: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Finished dispatch units this session's plan has not written down.
+
+    A caller already rendering this session's plan supplies that same
+    projection as ``todo`` so a concurrent write cannot change the baseline
+    between the reminder and its dispatch lines.
 
     Returns newest first, bounded by `OUTCOME_LIMIT`. Empty whenever there is
     no established plan to acknowledge against, nothing finished since the
@@ -107,10 +112,11 @@ def unacknowledged_outcomes(
     moment = now if isinstance(now, datetime) else datetime.now(timezone.utc)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
-    try:
-        todo = read_omh_todo(omh_home or None, hermes_home or None, session_ref=session_ref)
-    except (OSError, ValueError, TypeError):
-        return []
+    if todo is None:
+        try:
+            todo = read_omh_todo(omh_home or None, hermes_home or None, session_ref=session_ref)
+        except (OSError, ValueError, TypeError):
+            return []
     # A finished plan still owes its dispatches an answer -- that is exactly
     # the "all done" claim the incident produced -- so `all_done` counts.
     # `absent` and `stale` do not: with no plan of this session's own, every

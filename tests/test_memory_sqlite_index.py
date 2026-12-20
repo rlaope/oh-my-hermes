@@ -141,6 +141,79 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertTrue(fts_used)
             self.assertNotIn("mem-2", fts_scores)
 
+    def test_bulk_sync_drops_stale_fts_rows_across_batches_in_disk_order(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            home = root / ".omh"
+            memory = home / "memory"
+            names = [f"mem-{i:04d}" for i in reversed(range(280))]
+            for name in names:
+                _write_pair(root, *reviewed(name, summary="beforebulk"))
+            self.assertTrue(sync_record_store_index(memory).fts5_enabled)
+            for name in names[:260]:
+                _write_pair(root, *reviewed(name, summary="afterbulk"))
+            for name in names[260:270]:
+                (memory / "records" / f"{name}.json").unlink()
+            broken = memory / "records" / f"{names[270]}.json"
+            broken.write_text("{", encoding="utf-8")
+            for write_cache in (True, False):
+                snapshot = memory_records.read_record_store_snapshot((home,), write_cache=write_cache)
+                self.assertEqual(list(snapshot.records), _direct_snapshot(home)[0])
+                self.assertEqual(snapshot.unreadable, (broken.name,))
+            for token, expected in (("beforebulk", names[271:]), ("afterbulk", names[:260])):
+                scores, used = query_fts_scores(memory, token, limit=500)
+                self.assertTrue(used)
+                self.assertEqual(set(scores), set(expected))
+            with sqlite3.connect(sqlite_index_path(memory)) as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM records_fts").fetchone()[0], 269)
+            conn.close()
+
+    def test_structured_schema_or_over_nested_file_cannot_hide_healthy_records(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            home = root / ".omh"
+            good = reviewed("healthy")
+            _write_pair(root, *good)
+            bad = reviewed("invalid")
+            bad[0]["schema_version"] = ["invalid"]
+            _write_pair(root, *bad)
+            broken = home / "memory" / "records" / "deep.json"
+            nested = "[" * 3000 + "]" * 3000
+            broken.write_text(nested, encoding="utf-8")
+            # Python's JSON depth limit varies by interpreter. Model a
+            # decoder reaching it without changing the process recursion limit.
+            loads = json.loads
+
+            def decode(text, *args, **kwargs):
+                if text == nested:
+                    raise RecursionError("JSON nesting is too deep")
+                return loads(text, *args, **kwargs)
+
+            with patch.object(json, "loads", decode):
+                for write_cache in (False, True, False):
+                    snapshot = memory_records.read_record_store_snapshot((home,), write_cache=write_cache)
+                    self.assertEqual(list(snapshot.records), [good[0]])
+                    self.assertEqual(snapshot.unreadable, ("deep.json",))
+                direct, _, unreadable = _direct_snapshot(home)
+                self.assertEqual(direct, [good[0]])
+                self.assertEqual(unreadable, ["deep.json"])
+
+    def test_unusable_index_metadata_is_a_cache_miss(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            home = root / ".omh"
+            memory = home / "memory"
+            record, review = reviewed("mem-int")
+            _write_pair(root, record, review)
+            self.assertTrue(sync_record_store_index(memory).used_sqlite)
+            with sqlite3.connect(sqlite_index_path(memory)) as conn:
+                conn.execute("UPDATE indexed_files SET mtime_ns = 'broken' WHERE kind = 'records'")
+            conn.close()
+            for write_cache in (False, True):
+                snapshot = memory_records.read_record_store_snapshot((home,), write_cache=write_cache)
+                self.assertEqual(list(snapshot.records), [record])
+                self.assertEqual(snapshot.unreadable, ())
+
     def test_atomic_replace_same_size_and_same_mtime_invalidates_via_inode(self) -> None:
         """atomic_write_json creates a new inode: even identical size + identical mtime_ns must invalidate."""
         with TemporaryDirectory() as tmp:

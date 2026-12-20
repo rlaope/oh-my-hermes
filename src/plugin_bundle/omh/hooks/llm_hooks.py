@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..text_fold import routing_text_scope
 from .. import runtime_paths
 
 from collections import Counter
@@ -74,8 +75,7 @@ from ..omh_identities import (
     identity_context_payload,
     bound_identity,
 )
-from ..dispatch_outcomes import unacknowledged_outcomes
-from ..runtime_reader import read_omh_activity, read_omh_hud, read_omh_status, read_omh_todo
+from ..runtime_reader import read_omh_activity, read_omh_hud, read_omh_status
 from ..defect_fix_method import METHOD_BLOCK, asks_to_fix_code, claim_method_block
 from ..skill_shortlist import claim_candidate_line, skill_candidate_line, skill_candidates_for_turn
 from .session_attendance import note_session_platform
@@ -91,9 +91,8 @@ from ..messenger_judgement import turn_instruction
 from ..jev_consent import clear_turn as clear_jev_turn
 from ..jev_consent import note_turn as note_jev_turn
 from ..todo_reconciliation import (
-    answer_first_turn,
     continuation_claim_without_resume,
-    open_todo_reminder,
+    todo_reminder_reading,
 )
 from .. import turn_budget
 from ..turn_authorship import host_synthesized_turn
@@ -664,23 +663,6 @@ def _turn_display_kind(conversation_history: object) -> str:
     return ""
 
 
-def _todo_stall_status(omh_home: str, hermes_home: str, session_ref: str) -> str:
-    """The reader's own stall verdict for this session's plan.
-
-    `todo.stall` is where that verdict lives, so the guard reads it instead of
-    re-deriving "has this plan stopped moving" from an age and a liveness
-    flag -- the duplication the projection exists to end. A read that raises
-    leaves the guard resting on the unacknowledged count alone; an absent
-    verdict is never inverted into a stall.
-    """
-    try:
-        todo = read_omh_todo(omh_home or None, hermes_home or None, session_ref=session_ref)
-    except (OSError, ValueError, TypeError):
-        return ""
-    stall = todo.get("stall")
-    return str(stall.get("status", "")) if isinstance(stall, dict) else ""
-
-
 def _board_lanes_card(hermes_home: str, session_id: str) -> str:
     """One line naming the open board lanes this conversation created, or "".
 
@@ -808,6 +790,7 @@ def _rendered_route_hint(
     return route_hint_without_engine_workflows(hint) if delegated else hint
 
 
+@routing_text_scope()
 def pre_llm_call(**kwargs) -> dict[str, object] | None:
     """Inject bounded OMH role/status context without storing prompts.
 
@@ -1315,16 +1298,10 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     # above rather than the raw kwarg on purpose: a host-labelled tracker
     # event is already zeroed there, and an event is not someone writing.
     if include_awareness:
-        outcomes = unacknowledged_outcomes(
-            omh_home,
-            hermes_home,
-            session_id,
-        )
-        todo_reminder = open_todo_reminder(
+        todo_reminder = todo_reminder_reading(
             omh_home=omh_home,
             hermes_home=hermes_home,
             session_ref=session_id,
-            outcomes=outcomes,
             user_message=user_message,
             turn_display_kind=turn_display_kind,
             # This hook IS the turn. Hermes calls it exactly once per turn from
@@ -1332,8 +1309,8 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             # rule's per-plan turn budget can be counted here at all.
             count_turn=True,
         )
-        if todo_reminder:
-            context_parts.append(todo_reminder)
+        if todo_reminder.text:
+            context_parts.append(todo_reminder.text)
         # Once, on the session's next turn after a todo_list write the plan's
         # hold kept out of the record (`native_todo`): the only place the
         # model learns why its list and the plan line disagree. A fork that
@@ -1399,27 +1376,12 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         # sitting directly above it.
         claim_finding = (
             ""
-            if answer_first_turn(
-                user_message=user_message,
-                turn_display_kind=turn_display_kind,
-                omh_home=omh_home,
-                hermes_home=hermes_home,
-                session_ref=session_id,
-            )
+            if todo_reminder.answer_first
             else continuation_claim_without_resume(
                 _last_assistant_text(kwargs.get("conversation_history")),
-                # An outstanding outcome already answers the question, so the
-                # plan is only re-read when there is none.
-                todo_stall_status=(
-                    ""
-                    if outcomes
-                    else _todo_stall_status(
-                        omh_home,
-                        hermes_home,
-                        session_id,
-                    )
-                ),
-                unacknowledged=len(outcomes),
+                # An outstanding outcome already answers the question.
+                todo_stall_status="" if todo_reminder.unacknowledged else todo_reminder.stall_status,
+                unacknowledged=todo_reminder.unacknowledged,
             )
         )
         if claim_finding:

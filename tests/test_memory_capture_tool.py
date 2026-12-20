@@ -19,9 +19,11 @@ from unittest.mock import patch
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _local_package import load_local_package
+from _platform_support import requires_symlinks
 
 load_local_package()
 from omh.paths import resolve_paths
+from omh.plugin_bundle.omh import memory_admission, memory_store_io
 from omh.plugin_bundle.omh.tools import memory_tool
 from omh.plugin_bundle.omh.tools.memory_tool import MEMORY_ACTIONS, OMH_MEMORY_SCHEMA, omh_memory_handler
 from omh.profiles.setup import write_setup_profile
@@ -108,6 +110,156 @@ class InProcessCaptureTests(unittest.TestCase):
         # Only this reason has a person behind it, and the verbs are the real ones.
         self.assertIn("`omh memory review` shows it and `omh memory approve` releases it", held["next_action"])
         self.assertEqual(scan_project_memory_records(self.paths), ([], []))
+
+    def test_a_retry_after_a_failed_review_write_saves_a_new_replayable_record(self) -> None:
+        summary = "The dispatch team meets in Orchard Plaza."
+        with patch.object(memory_admission, "write_project_memory_review_decision", side_effect=OSError("disk")):
+            self.assertEqual(self.call(summary=summary)["status"], "error")
+        store = self.store / "memory"
+        [orphan] = (store / "records").glob("*.json")
+        before = orphan.read_bytes()
+        live = provider(self.root, session_id="after-restart")
+        self.assertNotIn(summary, hermes_turn(live, 1, "Where does the dispatch team meet?"))
+        result = json.loads(omh_memory_handler(
+            {"action": "capture", "summary": summary}, cwd=str(self.root), session_id="after-restart"
+        ))
+        self.assertEqual((result["status"], result["receipt_state"]), ("remembered", "replay_ready"), result)
+        self.assertNotEqual(orphan.stem, result["record_id"])
+        self.assertEqual(orphan.read_bytes(), before)
+        self.assertFalse((store / "reviews" / (json.loads(before)["admission"]["review_id"] + ".json")).exists())
+        self.assertNotIn("similar_record_id", result)
+        self.assertEqual(self.call(summary=summary)["record_id"], result["record_id"])
+        pack = hermes_turn(provider(self.root, session_id="follow-up"), 1, "Where does the dispatch team meet?")
+        self.assertEqual(rendered_ids(pack), [result["record_id"]])
+
+    def test_a_mismatched_review_cannot_block_a_new_review_first_capture(self) -> None:
+        summary = "The delivery window opens at noon."
+        self.call(summary=summary)
+        [review_path] = (self.store / "memory" / "reviews").glob("*.json")
+        review = json.loads(review_path.read_text(encoding="utf-8"))
+        review["payload_digest"] = "0" * 64
+        review_path.write_text(json.dumps(review), encoding="utf-8")
+        write_setup_profile(self.paths, [], memory_mode="review-first")
+        retry = self.call(summary=summary)
+        self.assertEqual((retry["status"], retry["review_reason"]), ("pending_review", "policy_review_first"), retry)
+        self.assertEqual(json.loads(review_path.read_text(encoding="utf-8")), review)
+        self.assertEqual(rendered_ids(hermes_turn(provider(self.root), 1, "delivery window")), [])
+
+    def test_a_duplicate_outside_the_session_perspective_cannot_mask_a_capture(self) -> None:
+        summary = "The release desk keeps the inventory in Orchard Plaza."
+        other = memory_admission.capture_project_memory_candidate(
+            self.store, summary, scope_kind="user-global", observer="hermes", observed="codex"
+        )["record"]
+        query = "Where does the release desk keep the inventory?"
+        self.assertNotIn(summary, hermes_turn(provider(self.root), 1, query))
+        result = self.call(summary=summary, scope="user")
+        self.assertEqual(result["status"], "remembered", result)
+        self.assertNotIn(other["record_id"], json.dumps(result))
+        self.assertEqual(self.call(summary=summary, scope="user")["record_id"], result["record_id"])
+        pack = hermes_turn(provider(self.root, session_id="inventory"), 1, query)
+        self.assertEqual(rendered_ids(pack), [result["record_id"]])
+
+    def test_a_duplicate_outside_the_session_perspective_cannot_mask_a_correction(self) -> None:
+        first = self.call(summary="The inventory is in Cedar Court.", scope="user")
+        summary = "The inventory is in Orchard Plaza."
+        other = memory_admission.capture_project_memory_candidate(
+            self.store, summary, scope_kind="user-global", observer="hermes", observed="claude-code"
+        )["record"]
+        corrected = json.loads(omh_memory_handler(
+            {"action": "correct", "record_id": first["record_id"], "summary": summary},
+            cwd=str(self.root), session_id=SESSION,
+        ))
+        self.assertEqual(corrected["status"], "corrected", corrected)
+        self.assertNotIn(other["record_id"], json.dumps(corrected))
+        self.assertEqual(corrected["superseded_record_id"], first["record_id"])
+        pack = hermes_turn(provider(self.root, session_id="correction"), 1, "Where is the inventory?")
+        self.assertEqual(rendered_ids(pack), [corrected["record_id"]])
+
+    def test_a_corrupt_record_cannot_claim_an_exact_match(self) -> None:
+        summary = "The shipping desk closes at six."
+        self.call(summary=summary)
+        [path] = (self.store / "memory" / "records").glob("*.json")
+        record = json.loads(path.read_text(encoding="utf-8"))
+        write_setup_profile(self.paths, [], memory_mode="review-first")
+        for bad in (
+            {"revision": "bad"},
+            {"admission": {**record["admission"], "review_id": ["bad"]}},
+            {"admission": {**record["admission"], "payload_digest": "bad"}},
+        ):
+            with self.subTest(corruption=bad):
+                path.write_text(json.dumps({**record, **bad}), encoding="utf-8")
+                retry = self.call(summary=summary)
+                self.assertEqual((retry["status"], retry.get("review_reason")), ("pending_review", "policy_review_first"), retry)
+
+    def test_an_unreviewed_copy_still_holds_a_demotion_and_flags_a_review_card(self) -> None:
+        from test_memory_demote_tool import FACT, sha, write_memory
+
+        native = write_memory(self.root / ".hermes", "MEMORY.md", FACT)
+        original = self.call(summary=FACT, scope="user")
+        [review] = (self.store / "memory" / "reviews").glob("*.json")
+        review.unlink()
+        demotion = json.loads(omh_memory_handler(
+            {"action": "demote", "entry_sha256": sha(FACT)}, cwd=str(self.root), session_id=SESSION
+        ))
+        self.assertEqual((demotion["status"], demotion.get("reason")), ("refused", "held_record_not_removable"), demotion)
+        self.assertNotIn("remove_from_hermes", demotion)
+        self.assertEqual(native.read_text(encoding="utf-8"), FACT)
+        card = memory_admission.capture_project_memory_candidate(self.store, FACT, scope_kind="user-global")
+        self.assertEqual(card["candidate"]["duplicate_of"], original["record_id"])
+        self.assertFalse(card["auto_approved"])
+
+    def test_concurrent_retries_after_a_review_write_failure_agree_on_the_new_record(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def capture(_: int) -> dict:
+            return memory_admission.capture_project_memory_candidate(
+                self.store, "The support line is staffed on weekdays.", on_duplicate="skip", scope_kind="user-global"
+            )
+
+        with patch.object(memory_admission, "write_project_memory_review_decision", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                capture(0)
+        [orphan] = (self.store / "memory" / "records").glob("*.json")
+        before = orphan.read_bytes()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            retries = list(pool.map(capture, range(4)))
+        [saved] = [retry for retry in retries if retry["captured"]]
+        self.assertEqual(saved["receipt_state"], "replay_ready")
+        record_id = saved["record"]["record_id"]
+        self.assertNotEqual(record_id, orphan.stem)
+        self.assertEqual(orphan.read_bytes(), before)
+        self.assertEqual([retry["duplicate_of"] for retry in retries if not retry["captured"]], [record_id] * 3)
+
+    def test_rebuilding_the_index_checks_flat_directories_without_resolving_each_file(self) -> None:
+        store = self.store / "memory"
+        directory = store / "records"
+        directory.mkdir(parents=True, exist_ok=True)
+        names = [f"item-{i}.json" for i in range(100)]
+        for name in names:
+            (directory / name).write_text("{}", encoding="utf-8")
+        (directory / "not-a-record.json").mkdir()
+        (directory / "other.tmp").touch()
+        with patch.object(memory_store_io, "memory_root", wraps=memory_store_io.memory_root) as resolve_root:
+            memory_store_io.write_memory_index(self.store)
+        index = json.loads((store / "index.json").read_text(encoding="utf-8"))
+        self.assertEqual(index["record_files"], sorted("records/" + name for name in names))
+        self.assertLess(resolve_root.call_count, len(names))
+
+    @requires_symlinks
+    def test_index_ignores_linked_files_and_refuses_an_escaping_directory(self) -> None:
+        store = self.store / "memory"
+        target = self.outside / "private.json"
+        target.write_text("{}", encoding="utf-8")
+        records = store / "records"
+        records.mkdir(parents=True, exist_ok=True)
+        (records / "alias.json").symlink_to(target)
+        memory_store_io.write_memory_index(self.store)
+        index = (store / "index.json").read_bytes()
+        self.assertEqual(json.loads(index)["record_files"], [])
+        (store / "reviews").symlink_to(self.outside, target_is_directory=True)
+        with self.assertRaises((OSError, ValueError)):
+            memory_store_io.write_memory_index(self.store)
+        self.assertEqual((store / "index.json").read_bytes(), index)
 
     def test_a_held_capture_sent_again_names_the_copy_it_retired(self) -> None:
         first = self.call(summary="The deploy freeze ends tomorrow.")

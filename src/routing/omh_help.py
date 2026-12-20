@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from functools import lru_cache
-
+from ..plugin_bundle.omh.text_fold import message_cache
 from .visual_qa_cues import contains_cue_phrase
 
 
@@ -29,7 +28,7 @@ _OMH_DOCS_NON_REQUEST_CUES = (
 )
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def is_omh_docs_question(message: str) -> bool:
     """Return whether a message asks for source-backed knowledge about OMH itself."""
 
@@ -39,7 +38,7 @@ def is_omh_docs_question(message: str) -> bool:
     )
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def is_omh_intro_question(message: str) -> bool:
     text = message.strip().lower()
     if not text:
@@ -146,7 +145,7 @@ def is_omh_intro_question(message: str) -> bool:
     return "how does" in text and " work" in text
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def is_omh_quickstart_question(message: str) -> bool:
     text = message.strip().lower()
     if not text:
@@ -266,7 +265,7 @@ def is_omh_quickstart_question(message: str) -> bool:
     return any(marker in text for marker in quickstart_markers)
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def is_omh_status_question(message: str) -> bool:
     text = message.strip().lower()
     if not text:

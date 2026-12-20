@@ -142,6 +142,9 @@ export const Bubble = memo(function Bubble({
   onQuote,
   heldWhy,
   onRetry,
+  onQueueSend,
+  onQueueEdit,
+  onQueueDrop,
   speak,
 }: {
   item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "waiting">
@@ -161,6 +164,10 @@ export const Bubble = memo(function Bubble({
   /** A user bubble the agent can take back (a SESSIONS chat's last message): its Edit control. */
   onEdit?: () => void;
   onRetry?: () => void;
+  /** Actions on a message waiting in omher's local queue: send/steer now, edit back into composer, or delete. */
+  onQueueSend?: () => void;
+  onQueueEdit?: () => void;
+  onQueueDrop?: () => void;
   /** The turn Edit takes back changed files: a quiet line beside it says they stay as they are. */
   editKeepsFiles?: boolean;
   /** A user bubble someone else sent (a parent agent, in a read-only agent-to-agent chat): their small mark and name
@@ -210,6 +217,35 @@ export const Bubble = memo(function Bubble({
         </svg>
       </span>
     );
+    const queueActs =
+      held && !item.error && !item.steerUnknown && (onQueueSend || onQueueEdit || onQueueDrop) ? (
+        <span className="msg-qacts" data-testid="queue-acts">
+          {onQueueSend && (
+            <button type="button" className="msg-qact" data-testid="queue-send" aria-label={t("sq.sendNow")} title={t("sq.sendNow")} onClick={onQueueSend}>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="9 10 4 15 9 20" />
+                <path d="M20 4v7a4 4 0 0 1-4 4H4" />
+              </svg>
+            </button>
+          )}
+          {onQueueEdit && (
+            <button type="button" className="msg-qact" data-testid="queue-edit" aria-label={t("sq.edit")} title={t("sq.edit")} onClick={onQueueEdit}>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+              </svg>
+            </button>
+          )}
+          {onQueueDrop && (
+            <button type="button" className="msg-qact" data-testid="queue-drop" aria-label={t("sq.drop")} title={t("sq.drop")} onClick={onQueueDrop}>
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          )}
+        </span>
+      ) : null;
     const bubbleContent = hasDesign ? (
       <>
         <UserDesignChips elements={design.elements} />
@@ -236,12 +272,13 @@ export const Bubble = memo(function Bubble({
           </div>
         )}
         {(item.text || !item.files?.length) &&
-          (read || clock ? (
-            // the read mark (or the waiting clock) beside the bubble's bottom edge; the copy button before it, so the
-            // two never overlap
+          (read || clock || queueActs ? (
+            // the read mark (or the waiting clock and queue actions) beside the bubble's bottom edge; the copy button
+            // before it, so the two never overlap
             <div className="msg-line msg-line-read">
               <span className="msg-side">
                 {copy}
+                {queueActs}
                 {clock}
                 {read}
               </span>
@@ -261,8 +298,13 @@ export const Bubble = memo(function Bubble({
             {t("bub.replyTarget")} <SourceIcon source={item.reply.source} size={11} /> {item.reply.label}
           </div>
         )}
-        {/* files only: the read mark (or the clock) goes under them */}
-        {!(item.text || !item.files?.length) && clock}
+        {/* files only: the read mark (or the clock and queue actions) goes under them */}
+        {!(item.text || !item.files?.length) && (queueActs || clock) && (
+          <span className="msg-side">
+            {queueActs}
+            {clock}
+          </span>
+        )}
         {!(item.text || !item.files?.length) && read}
         {item.steered && item.steerReply && (
           <div className="msg-wait msg-steer-reply" data-testid="bubble-steer-reply">

@@ -57,8 +57,14 @@ _SELF_IMPROVEMENT_REVIEW_RE = re.compile(r"\bSelf-improvement\s+review\s*:", re.
 # Matching is deliberately conservative: an absolute POSIX path with at least
 # two segments, or a drive-lettered Windows path. Relative paths are already
 # safe and are left untouched, so `src/skills/render.py` survives verbatim.
+# On Windows, intermediate directory segments without dots may contain spaces
+# (such as `Program Files`), while dotted segments and the final segment reject
+# spaces so a match cannot swallow trailing prose, bridge into a following
+# relative backslash path, or steal the drive letter of a second path.
 _ABSOLUTE_POSIX_PATH_RE = re.compile(r"(?<![\w./])/(?:[\w.@+-]+/){1,}[\w.@+-]+")
-_ABSOLUTE_WINDOWS_PATH_RE = re.compile(r"(?<![\w\\])[A-Za-z]:\\(?:[\w.@+ -]+\\)*[\w.@+ -]+")
+_ABSOLUTE_WINDOWS_PATH_RE = re.compile(
+    r"(?<![\w\\])[A-Za-z]:\\(?:(?:[\w@+-]+(?: [\w@+-]+)*|[\w.@+-]+)\\)*[\w.@+-]+"
+)
 _REDACTED_PATH_TAIL_SEGMENTS = 3
 
 CODING_PROGRESS_REPORTABLE_EVENTS = (

@@ -106,6 +106,25 @@ class ExecutorsCliTests(unittest.TestCase):
         self.assertFalse(listing["probed"])
         self.assertNotIn("devin", {entry["id"] for entry in listing["available_presets"]})
 
+    def test_list_explains_unsupported_launch_only_in_text_without_probing(self) -> None:
+        args = ["--omh-home", str(self.home), "coding", "executors", "list"]
+        gate = "omh.coding.user_executors.USER_EXECUTOR_LAUNCH_SUPPORTED"
+        with mock.patch("shutil.which") as which, mock.patch("subprocess.Popen") as spawn:
+            with mock.patch(gate, True):
+                status, supported, _ = run_cli(args)
+                self.assertEqual(status, 0)
+                expected_json = run_cli([*args, "--json"])
+            with mock.patch(gate, False):
+                status, unsupported, _ = run_cli(args)
+                self.assertEqual(status, 0)
+                self.assertEqual(run_cli([*args, "--json"]), expected_json)
+            which.assert_not_called()
+            spawn.assert_not_called()
+        self.assertIn("omh coding executors check", supported)
+        self.assertIn("cannot run them on this platform", unsupported)
+        self.assertNotIn("omh coding executors check", unsupported)
+        self.assertEqual(unsupported.splitlines()[:-1], supported.splitlines()[:-1])
+
     def test_agy_is_listed_but_only_enabled_by_add(self) -> None:
         path = self.home / "routing" / "executors.toml"
         with mock.patch("shutil.which") as which, mock.patch("subprocess.Popen") as spawn:
@@ -137,6 +156,12 @@ class ExecutorsCliTests(unittest.TestCase):
         probe.assert_called_once()
         self.assertEqual(probe.call_args.args[0], [str(binary), "--version"])
         self.assertFalse(result["checked"][0]["validated"])
+
+    def test_fanout_docs_record_agy_macos_fence_pty_boundary(self) -> None:
+        doc = (Path(__file__).resolve().parents[1] / "docs" / "FANOUT.md").read_text(encoding="utf-8")
+        self.assertIn("google-antigravity/antigravity-cli/issues/2679", doc)
+        self.assertIn("cannot run shell commands", doc)
+        self.assertIn("/dev/ttys*", doc)
 
     def test_custom_agy_is_reserved_and_never_overwritten(self) -> None:
         original = 'schema_version = 1\n[executors.agy]\nargv = ["agy", "-p", "{prompt}"]\n'

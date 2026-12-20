@@ -86,17 +86,17 @@ test("there is no setting for it: Settings › General has no While it answers c
   await expect(page.getByTestId("busy-send-seg")).toHaveCount(0);
 });
 
-test("steer refused: it waits with no buttons and no text line under it, then goes out after the turn", async ({ page }) => {
+test("steer refused: it waits with queue actions and no text line under it, then goes out after the turn", async ({ page }) => {
   await refuse();
   await running(page);
   await say(page, "and add a test for it");
   const b = held(page, "and add a test for it");
   await expect(b).toBeVisible();
-  // no × ↵ ↓ before the bubble, not even on hover
-  await b.hover();
-  await expect(b.getByTestId("queue-acts")).toHaveCount(0);
+  await expect(b.getByTestId("queue-acts")).toBeVisible();
+  await expect(b.getByTestId("queue-send")).toBeVisible();
+  await expect(b.getByTestId("queue-edit")).toBeVisible();
+  await expect(b.getByTestId("queue-drop")).toBeVisible();
   await expect(b.getByTestId("queue-mark")).toHaveCount(0);
-  await expect(b.getByRole("button")).toHaveCount(0);
   await expect(b.locator(".msg-wait")).toHaveCount(0);
   await expect(b.getByTestId("bubble-read")).toHaveCount(0);
   // a waiting bubble is muted
@@ -105,6 +105,63 @@ test("steer refused: it waits with no buttons and no text line under it, then go
   await endTurn();
   await expect.poll(sent).toEqual(["Refactor the gateway retry code", "and add a test for it"]);
   await expect(held(page, "and add a test for it")).toHaveCount(0);
+});
+
+test("Ctrl+Enter while running queues without steering; FIFO, edit, delete, send-now, and idle Ctrl+Enter work", async ({ page }) => {
+  // Idle: Ctrl+Enter sends normally.
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("composer").fill("Refactor the gateway retry code");
+  await page.getByTestId("composer").press("Control+Enter");
+  await expect(page.getByTestId("stop")).toBeVisible();
+  expect(await sent()).toEqual(["Refactor the gateway retry code"]);
+
+  // While running: Ctrl+Enter queues plain text instead of calling chat.steer.
+  await page.getByTestId("composer").fill("parked follow-up");
+  await page.getByTestId("composer").press("Control+Enter");
+  const q1 = held(page, "parked follow-up");
+  await expect(q1).toBeVisible();
+  await expect(q1.getByTestId("bubble-clock")).toBeVisible();
+  await expect(q1.getByTestId("bubble-read")).toHaveCount(0);
+  await expect(q1.getByTestId("queue-acts")).toBeVisible();
+  expect((await calls("chat.steer")).length).toBe(0);
+
+  // FIFO: a plain Enter behind a queued row waits behind it and does not jump ahead.
+  await say(page, "behind parked");
+  const q2 = held(page, "behind parked");
+  await expect(q2).toBeVisible();
+  expect((await calls("chat.steer")).length).toBe(0);
+
+  // Edit pulls the queued text back into the composer and drops the queued bubble.
+  await q2.getByTestId("queue-edit").click();
+  await expect(q2).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toHaveValue("behind parked");
+
+  // Re-queue via Ctrl+Enter, then delete it.
+  await page.getByTestId("composer").press("Control+Enter");
+  await expect(held(page, "behind parked")).toBeVisible();
+  await held(page, "behind parked").getByTestId("queue-drop").click();
+  await expect(held(page, "behind parked")).toHaveCount(0);
+
+  // Slash command queued with Ctrl+Enter stays waiting and never steers even on Send now.
+  await page.getByTestId("composer").fill("/compress");
+  await page.getByTestId("composer").press("Control+Enter");
+  const qSlash = held(page, "/compress");
+  await expect(qSlash).toBeVisible();
+  await qSlash.getByTestId("queue-send").click();
+  expect((await calls("chat.steer")).length).toBe(0);
+
+  // Send now on a plain-text queued row steers it into the running turn.
+  await q1.getByTestId("queue-send").click();
+  await expect.poll(async () => (await calls("chat.steer")).map((c) => c.params)).toEqual([{ bot: "kami", text: "parked follow-up" }]);
+  await expect(held(page, "parked follow-up")).toHaveCount(0);
+
+  // After turn.end, the remaining queued slash command goes out with queued: true.
+  await endTurn();
+  await expect.poll(async () => (await calls("chat.send")).map((c) => c.params)).toEqual([
+    { bot: "kami", text: "Refactor the gateway retry code" },
+    { bot: "kami", text: "/compress", queued: true },
+  ]);
 });
 
 test("auto-send: untouched messages go out after the turn ends, one per turn, in order", async ({ page }) => {

@@ -5,6 +5,7 @@ from functools import lru_cache
 import re
 from typing import Any, Iterable
 
+from ..plugin_bundle.omh.text_fold import message_cache
 from ..routing.missed_route import is_missed_omh_workflow_feedback
 
 
@@ -307,7 +308,7 @@ def detect_learning_signal(message: str) -> dict[str, object] | None:
     return _copy_learning_signal(_detect_learning_signal_cached(message))
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def _detect_learning_signal_cached(message: str) -> dict[str, object] | None:
     normalized = _fold(message)
     workflow_learning_context = "workflow learning" in normalized or "learn from this workflow" in normalized
@@ -526,7 +527,7 @@ def _contains_any(text: str, needles: Iterable[str]) -> bool:
     return any(needle and needle in text for needle in needles)
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _fold(text: str) -> str:
     return " ".join(text.strip().lower().split())
 

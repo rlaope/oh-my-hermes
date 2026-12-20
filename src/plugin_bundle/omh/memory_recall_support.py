@@ -6,10 +6,13 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
+from itertools import chain
 import hashlib
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from operator import itemgetter
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -204,17 +207,18 @@ def _ranking_flag(item: dict[str, object], key: str) -> bool:
 
 def _competition_ranks(items: list[dict[str, object]], value_fn: Any) -> dict[str, int]:
     """1-based competition ranks, best first; equal values share a rank."""
-    ordered = sorted(items, key=lambda item: str(item.get("record_id", "")))
-    ordered.sort(key=value_fn, reverse=True)
+    # Keep the key that determined each position for the tie check below.
+    ordered = [(value_fn(item), str(item.get("record_id", ""))) for item in items]
+    ordered.sort(key=itemgetter(1))
+    ordered.sort(key=itemgetter(0), reverse=True)
     ranks: dict[str, int] = {}
     previous_value: object = object()
     previous_rank = 1
-    for position, item in enumerate(ordered, start=1):
-        value = value_fn(item)
+    for position, (value, record_id) in enumerate(ordered, start=1):
         if value != previous_value:
             previous_rank = position
             previous_value = value
-        ranks[str(item.get("record_id", ""))] = previous_rank
+        ranks[record_id] = previous_rank
     return ranks
 
 def _attach_recall_ranking(
@@ -231,8 +235,8 @@ def _attach_recall_ranking(
 
     Without a query every relevance score ties at 1, so recency and usage
     decide the order instead of the record-id accident the pure keyword sort
-    fell back to. Recency ranks on the approved_at ISO string, which sorts
-    lexicographically; a record missing approved_at ranks oldest. The fused
+    fell back to. Recency ranks on the approved_at instant, sharing a rank
+    across timezone spellings. Unknown instants rank oldest. The fused
     score is then degraded by age tier so old records reorder below young
     peers of equal relevance.
 
@@ -276,7 +280,9 @@ def _attach_recall_ranking(
         return (_coverage(item), _score(item))
 
     relevance = _competition_ranks(items, _relevance_key)
-    recency = _competition_ranks(items, lambda item: str(item.get("approved_at", "")))
+    # Parse once per item for both competition ranking and the age tier.
+    approvals = {str(item.get("record_id", "")): _approval_order(item) for item in items}
+    recency = _competition_ranks(items, lambda item: approvals[str(item.get("record_id", ""))])
     usage_ranks = _competition_ranks(items, lambda item: _usage_bucket(_times_recalled(item)))
     for item in items:
         record_id = str(item.get("record_id", ""))
@@ -285,7 +291,7 @@ def _attach_recall_ranking(
             + recency_weight / (_RECALL_RRF_K + recency[record_id])
             + _RECALL_RRF_WEIGHTS["usage"] / (_RECALL_RRF_K + usage_ranks[record_id])
         )
-        tier = _age_tier(str(item.get("approved_at", "")), now=now)
+        tier = _age_tier_at(approvals[record_id][1], now=now)
         veracity_pct = _ADMISSION_VERACITY_WEIGHT_PCT.get(str(item.get("admission_mode", "")), _ADMISSION_VERACITY_DEFAULT_PCT)
         # The attention rank is an ordering key, not a score input: it never
         # touches the fused score, so a tier change reorders records without
@@ -454,7 +460,9 @@ def _age_tier(approved_at: str, *, now: datetime) -> int:
     # Naive timestamps read as UTC, matching the expiry classifier: the
     # plain _parse_utc would read them as host-local and shift the tier by
     # up to +/-14 hours at the 30/180-day boundaries.
-    approved = _parse_utc_naive_as_utc(str(approved_at or ""))
+    return _age_tier_at(_parse_utc_naive_as_utc(str(approved_at or "")), now=now)
+
+def _age_tier_at(approved: datetime | None, *, now: datetime) -> int:
     if approved is None:
         return 0
     age_days = max((now - approved).total_seconds(), 0.0) / 86400.0
@@ -549,7 +557,6 @@ def _recall_item(
     evaluation: dict[str, object],
     attention_tier: str = DEFAULT_MEMORY_ATTENTION_TIER,
 ) -> dict[str, object]:
-    evidence = _replay_evaluation(record, evaluation)
     resolution = str(staleness.get("resolution", "") or "")
     return {
         "record_id": _redacted_metadata_label(record.get("record_id", "")),
@@ -575,7 +582,7 @@ def _recall_item(
         **({"wing": wing} if (wing := record_wing(record)) else {}),
         **({"room": room} if (room := record_room(record)) else {}),
         **({"has_drawer": True} if record.get("has_drawer") is True else {}),
-        **_recall_evidence_fields(evidence),
+        **_recall_evidence_fields(evaluation),
     }
 
 def open_resolution_marker(staleness: Mapping[str, object]) -> str:
@@ -598,12 +605,11 @@ def _recall_exclusion(
     staleness: dict[str, object],
     reason: str | None = None,
 ) -> dict[str, object]:
-    evidence = _replay_evaluation(record, evaluation)
     return {
         "record_id": _redacted_metadata_label(record.get("record_id", "")),
-        "reason": reason or str(evidence["reason_code"]),
+        "reason": reason or str(evaluation["reason_code"]),
         "staleness": _redact_nested_metadata(staleness),
-        **_recall_evidence_fields(evidence),
+        **_recall_evidence_fields(evaluation),
     }
 
 def _freshness_warnings(
@@ -627,7 +633,7 @@ def _freshness_warnings(
     blocking: list[dict[str, object]] = []
     advisory: list[dict[str, object]] = []
     seen: set[str] = set()
-    for delivered, entry in [*((True, item) for item in included), *((False, item) for item in excluded)]:
+    for delivered, entry in chain(((True, item) for item in included), ((False, item) for item in excluded)):
         record_id = str(entry.get("record_id", ""))
         staleness = entry.get("staleness") if isinstance(entry.get("staleness"), dict) else {}
         state = str(staleness.get("state", ""))
@@ -719,11 +725,12 @@ def _normalize_evaluator_timestamps(artifact: dict[str, Any]) -> dict[str, Any]:
 def _parse_utc_naive_as_utc(value: str) -> datetime | None:
     try:
         parsed = strict_fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        # A boundary year with an offset may fall outside Python's UTC range.
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
 
 def _replay_evaluation(artifact: dict[str, Any], result: dict[str, object]) -> dict[str, object]:
     try:
@@ -731,10 +738,17 @@ def _replay_evaluation(artifact: dict[str, Any], result: dict[str, object]) -> d
     except ValueError:
         identity = {}
     revalidation = artifact.get("revalidation")
+    # Invalid artifacts still need exclusion evidence. An arbitrary revision
+    # must not abort recall or be coerced to a valid revision (e.g. True).
+    revision = artifact.get("revision")
+    if not isinstance(revision, int) or isinstance(revision, bool) or revision <= 0:
+        revision = 0
+        if identity:
+            identity["revision"] = revision
     return {
         "schema_version": "omh_memory_replay_evaluation/v1",
         "artifact_identity": identity,
-        "revision": int(artifact.get("revision", 0) or 0),
+        "revision": revision,
         "admission_mode": str(result.get("admission_mode") or ""),
         "source_class": str(result.get("source_class") or ""),
         "retention_class": str(result.get("retention_class") or _retention_class(artifact)),
@@ -929,6 +943,11 @@ def memory_summary_terms(summary: str) -> frozenset[str]:
     """The stemmed index terms of one summary, as a set (capture's similarity hint)."""
     return frozenset(_memory_index_terms(str(summary or "")))
 
+def _approval_order(record: Mapping[str, object]) -> tuple[bool, datetime | None]:
+    """Order by UTC instant, keeping unknown times below every known one."""
+    approved = _parse_utc_naive_as_utc(str(record.get("approved_at") or ""))
+    return (approved is not None, approved)
+
 def newest_record(records: list[Mapping[str, object]]) -> Mapping[str, object]:
     """The newest `approved_at` among records; the smaller record id on an equal stamp.
 
@@ -937,20 +956,59 @@ def newest_record(records: list[Mapping[str, object]]) -> Mapping[str, object]:
     Approval stamps whole seconds, so two captures in one second tie on the
     stamp and the record id decides.
     """
+    if len(records) == 1:
+        return records[0]
     # max() returns the first maximal element, so sorting by record id first
     # makes the smaller id win an equal approved_at.
     return max(
         sorted(records, key=lambda record: str(record.get("record_id", ""))),
-        key=lambda record: str(record.get("approved_at", "")),
+        key=_approval_order,
     )
 
-def _record_relevance_fields(record: Mapping[str, object]) -> dict[str, Counter[str]]:
-    """Term frequencies per BM25F field: summary, tags, record type."""
-    return {
-        "summary": Counter(_memory_index_terms(str(record.get("summary", "")))),
-        "tags": Counter(_memory_index_terms(" ".join(_normalize_tags(record.get("tags", []))))),
-        "record_type": Counter(_memory_index_terms(str(record.get("record_type", "")))),
-    }
+class _QueryDocument(NamedTuple):
+    length: int
+    unstemmed: bool
+    fields: dict[str, Counter[str]] | None
+
+
+def _query_documents(
+    records: list[dict[str, Any]], query_tokens: set[str], terms: set[str],
+) -> list[_QueryDocument]:
+    """Retain only matching frequencies, but count every token for length.
+
+    Stemming and repeated short fields are reused within one selection. Neither
+    the memoized vocabulary nor record text survives into another conversation.
+    """
+    stem = lru_cache(maxsize=2048)(_stem_memory_token)
+
+    def project(tokens: list[str]) -> Counter[str]:
+        return Counter(term for term in map(stem, tokens) if term in terms)
+
+    @lru_cache(maxsize=128)
+    def short_field(text: str) -> tuple[Counter[str], bool]:
+        tokens = _memory_token_list(text)
+        return project(tokens), not query_tokens.isdisjoint(tokens)
+
+    acronyms = {token for token in query_tokens if 2 <= len(token) <= 4 and token.isascii() and token.isalpha()}
+    documents = []
+    for record in records:
+        text = str(record.get("summary", ""))
+        summary = _memory_token_list(text)
+        length = len(summary)
+        if acronyms and "/" in text:
+            summary.extend(_named_acronyms(text, acronyms))
+        hits = project(summary)
+        tags, tag_match = short_field(" ".join(_normalize_tags(record.get("tags", []))))
+        if not hits and not tags:
+            documents.append(_QueryDocument(length, False, None))
+            continue
+        type_hits, _ = short_field(str(record.get("record_type", "")))
+        documents.append(_QueryDocument(
+            length, tag_match or not query_tokens.isdisjoint(summary),
+            {"summary": hits, "tags": tags, "record_type": type_hits},
+        ))
+    return documents
+
 
 def _memory_query_split(query: str) -> tuple[list[str], list[str]]:
     """The query's index tokens (unstemmed) as (content, listed).
@@ -1035,7 +1093,7 @@ def _term_contributions(document: Mapping[str, Counter[str]], terms: Iterable[st
 
 def _store_common_terms(
     records: list[dict[str, Any]],
-    documents: list[dict[str, Counter[str]]],
+    documents: list[_QueryDocument],
     query_terms: list[str],
     live: list[bool] | None,
 ) -> frozenset[str]:
@@ -1065,12 +1123,16 @@ def _store_common_terms(
     scored as before: a store whose records all say "release" still answers
     "release" with them.
     """
+    if len(query_terms) < 2 or len(records) < _RECALL_COMMON_TERM_MIN_CANDIDATES:
+        return frozenset()
     held_by_record: dict[str | int, set[str]] = {}
     for index, (record, document) in enumerate(zip(records, documents)):
         if live is not None and not live[index]:
             continue
         held = held_by_record.setdefault(normalized_summary_key(str(record.get("summary", ""))) or index, set())
-        held.update(term for term in query_terms if document["summary"][term] or document["tags"][term])
+        fields = document.fields
+        if fields:
+            held.update(term for term in query_terms if fields["summary"][term] or fields["tags"][term])
     count = len(held_by_record)
     if count < _RECALL_COMMON_TERM_MIN_CANDIDATES:
         return frozenset()
@@ -1156,25 +1218,24 @@ def _memory_relevance(records: list[dict[str, Any]], query: str, live: list[bool
     if not query_terms:
         return MemoryRelevance([1] * len(records), [True] * len(records), [0] * len(records), [False] * len(records))
     listed_terms = sorted({_stem_memory_token(token) for token in listed_tokens} - set(query_terms))
-    unstemmed_query = set(query_tokens)
-    documents = [_record_relevance_fields(record) for record in records]
+    all_terms = [*query_terms, *listed_terms]
+    documents = _query_documents(records, set(query_tokens), set(all_terms))
     common = _store_common_terms(records, documents, query_terms, live)
     count = len(documents)
-    total_length = sum(sum(document["summary"].values()) for document in documents)
+    total_length = sum(document.length for document in documents)
     scores: list[int] = []
     unstemmed: list[bool] = []
     coverage: list[int] = []
     common_only: list[bool] = []
-    for record, document in zip(records, documents):
-        held = [term for term in query_terms if document["summary"][term] or document["tags"][term]]
-        if not held:
+    for length, exact_hit, document in documents:
+        held = [term for term in query_terms if document["summary"][term] or document["tags"][term]] if document else []
+        if not document or not held:
             scores.append(0)
             unstemmed.append(False)
             coverage.append(0)
             common_only.append(False)
             continue
-        content = _memory_tokens(str(record.get("summary", ""))) | _memory_tokens(" ".join(_normalize_tags(record.get("tags", []))))
-        unstemmed.append(bool(unstemmed_query & content))
+        unstemmed.append(exact_hit)
         matched = [term for term in held if term not in common or document["tags"][term]]
         common_only.append(not matched)
         if not matched:
@@ -1182,10 +1243,9 @@ def _memory_relevance(records: list[dict[str, Any]], query: str, live: list[bool
             coverage.append(0)
             continue
         coverage.append(2 * len(matched) + sum(1 for term in matched if document["tags"][term]))
-        length = sum(document["summary"].values())
         multiple = max(1, (length * count) // total_length) if total_length else 1
         norm = 1 - _RECALL_BM25_B + _RECALL_BM25_B * multiple
-        contributions = _term_contributions(document, [*query_terms, *listed_terms], norm=norm)
+        contributions = _term_contributions(document, all_terms, norm=norm)
         scores.append(max(1, (sum(contributions) + 500) // (1_000_000 // _RECALL_SCORE_SCALE)))
     return MemoryRelevance(scores, unstemmed, coverage, common_only)
 
@@ -1214,7 +1274,8 @@ _MEMORY_SHORT_STOPWORDS = frozenset(
     }
 )
 
-_MEMORY_CJK_RUN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3]+")
+_MEMORY_CJK_CHARS = r"\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3"
+_MEMORY_CJK_RUN = re.compile(rf"[{_MEMORY_CJK_CHARS}]+")
 
 # Query-side function words: a question's interrogatives, auxiliaries,
 # pronouns, articles and common prepositions. They carry no topic, so they
@@ -1256,6 +1317,34 @@ _QUERY_CHAT_FILLERS = frozenset(
 
 # What the query drops by word, function words and fillers together.
 _QUERY_DROPPED_WORDS = _QUERY_FUNCTION_WORDS | _QUERY_CHAT_FILLERS
+
+# Two-letter all-caps words that are interjections, not names.
+_QUERY_CAPITAL_INTERJECTIONS = frozenset({"ok", "hi", "ps"})
+_ACRONYM_EXCLUSIONS = _MEMORY_SHORT_STOPWORDS | _QUERY_DROPPED_WORDS | _QUERY_CAPITAL_INTERJECTIONS
+
+# Two standalone capitalized initialisms. Keep path components, URLs,
+# filenames and longer identifiers opaque, and allow attached CJK particles.
+_SUMMARY_ACRONYM_PAIR = re.compile(
+    rf"""(?:^|[\s(\["'\x60‘“（「『【{_MEMORY_CJK_CHARS}])"""
+    r"([A-Z]{2,4})/([A-Z]{2,4})"
+    rf"""(?=$|[\s)\]"'\x60’”）」』】。、，！？{_MEMORY_CJK_CHARS}]|[.,;:!?](?:$|\s))"""
+)
+
+
+def _named_acronyms(text: str, query_tokens: set[str]) -> Iterable[str]:
+    """A query naming CI finds CI/CD in prose. A CI/CD query stays literal.
+
+    Project only explicitly named halves into summary hits. This keeps the
+    base length, capture similarity, tags and stored index vocabulary intact.
+    """
+    for left, right in _SUMMARY_ACRONYM_PAIR.findall(text):
+        pair = (left.lower(), right.lower())
+        if not _ACRONYM_EXCLUSIONS.isdisjoint(pair):
+            continue
+        for term in pair:
+            if term in query_tokens:
+                yield term
+
 
 # Korean runs matched whole, never by bigram: a bare verb ending or a
 # colloquial filler (어케 for 어떻게, 혹시 "by any chance") carries no topic.
@@ -1488,9 +1577,6 @@ def _no_content_left(content: list[str]) -> bool:
     """No content token longer than two Latin characters: the fallback's trigger."""
     return all(len(token) <= 2 and token.isascii() for token in content)
 
-# Two-letter all-caps words that are interjections, not names.
-_QUERY_CAPITAL_INTERJECTIONS = frozenset({"ok", "hi", "ps"})
-
 def _written_acronyms(raw: str) -> frozenset[str]:
     """Two-letter words the raw query writes all in capitals, lowercased, minus interjections."""
     return frozenset(
@@ -1618,7 +1704,7 @@ def _record_staleness(
     open_ceiling = _parse_utc_naive_as_utc(str(staleness.get("open_expires_at", "") or "")) if is_open else None
     if open_ceiling is not None and open_ceiling <= now:
         return {"state": "expired", "reason": "unresolved_expired", **fields}
-    deadline = _parse_utc(review_due_at)
+    deadline = _parse_utc_naive_as_utc(review_due_at)
     if deadline and deadline <= now and not is_open:
         return {"state": "stale", "reason": "review_due", **fields}
     if source_state == "changed":
@@ -1694,7 +1780,7 @@ def _earliest_deadline(*values: str) -> str:
             continue
         if not best_value:
             best_value = value
-        parsed = _parse_utc(value)
+        parsed = _parse_utc_naive_as_utc(value)
         if parsed is not None and (best_time is None or parsed < best_time):
             best_time, best_value = parsed, value
     return best_value
