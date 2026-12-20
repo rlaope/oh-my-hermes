@@ -192,6 +192,18 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
             self.assertIsNotNone(projected.record.metrics)
             self.assertEqual(projected.evidence_gaps, ())
 
+    def test_excessive_integer_in_health_event_is_a_gap(self) -> None:
+        import sys
+        from omh.runtime.critical_path_health_direct_events import _read_bounded_event_records
+
+        limit = sys.get_int_max_str_digits()
+        if not limit or limit > 16000:
+            self.skipTest("integer limit outside the event line budget")
+        with TemporaryDirectory() as directory:
+            journal = Path(directory) / "events.jsonl"
+            journal.write_text('{"at_ms":' + "9" * (limit + 1) + "}\n", encoding="utf-8")
+            self.assertEqual(_read_bounded_event_records(journal), ([], "health_event_journal_invalid"))
+
     def test_malformed_direct_journal_is_a_gap_not_a_legacy_timing_fallback(self) -> None:
         with TemporaryDirectory() as directory:
             paths, repo, sha, contract = _dispatch_fixture(Path(directory))
