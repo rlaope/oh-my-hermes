@@ -36,6 +36,13 @@ WRAP_BELOW = 60
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "6.0.0": (
+        "Keep one goal across retries with /persistent start <goal>",
+        "Use /persistent background <goal> with a running Hermes gateway",
+        "Run independent tasks with /agents or linked steps with /dag",
+        "Follow Agents in cyan, DAG in violet and Persistent in mint",
+        "Reviewed memory lookups reuse work and skip superseded values",
+    ),
     "5.0.8": (
         "Opt-in Antigravity CLI executor preset: omh coding executors add agy",
         "Hermes 1.0.7 validates all OMH middleware declared in plugin.yaml",
