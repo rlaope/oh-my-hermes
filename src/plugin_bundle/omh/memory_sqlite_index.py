@@ -4,10 +4,11 @@ JSON files under ``<omh_home>/memory/records/`` and ``reviews/`` remain the
 100% canonical source of truth. ``<omh_home>/memory/index.sqlite`` is strictly
 a derived, self-healing cache:
 
-- Warm turns scan only directory metadata (``os.scandir`` ``mtime_ns``,
+- Warm turns normally scan directory metadata (``os.scandir`` ``mtime_ns``,
   ``size``, ``ino``, ``ctime_ns``) and read unchanged records/reviews from
-  SQLite in a single query, avoiding O(N) per-file opens and ``json.loads`` on
-  every turn.
+  SQLite in a single query, avoiding O(N) per-file opens. A count-only
+  refresh can skip materializing unchanged JSON objects in Python.
+  Coarse POSIX change times also require a byte check before reuse.
 - If ``index.sqlite`` is deleted, locked, read-only, symlinked, or corrupted,
   OMH recovers or falls back cleanly to direct JSON reads with zero data loss.
   Lock contention / transient ``OperationalError`` never unlinks an active DB.
@@ -246,10 +247,118 @@ def _is_json_filename(name: str) -> bool:
     return name.lower().endswith(".json") if os.name == "nt" else name.endswith(".json")
 
 
-def _read_json_file(path: Path) -> tuple[str, Any]:
+def _compact_decoder() -> Callable[[str], Any]:
+    """Share common short JSON strings inside one scan, never mutable values.
+
+    Each decoded file ordinarily owns another copy of every metadata key.
+    Limit the temporary pool even when every row has a different shape.
+    The decoder and its pool leave scope together at the end of this read.
+    """
+    strings: dict[str, str] = {}
+
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        # At most one key and one value per pair can enter this pool.
+        # Once full, keep sharing what we know without growing or clearing.
+        share = strings.setdefault if len(strings) + 2 * len(items) <= 512 else strings.get
+        result = {}
+        for key, value in items:
+            if len(key) <= 64:
+                key = share(key, key)
+            if isinstance(value, str) and len(value) <= 64:
+                value = share(value, value)
+            result[key] = value
+        return result
+
+    return json.JSONDecoder(object_pairs_hook=pairs).decode
+
+
+def _read_json_file(path: Path, decode: Callable[[str], Any]) -> tuple[str, Any]:
     """Read and parse one canonical JSON file from disk (seamed for deterministic cache-hit tests)."""
     raw_text = path.read_text(encoding="utf-8")
-    return raw_text, json.loads(raw_text)
+    return raw_text, decode(raw_text)
+
+
+# A fixed-width prefix and a NUL-terminated filesystem name keep the hash
+# unambiguous even for arbitrary bytes or separators in a POSIX filename.
+_FILE_ID = struct.Struct("<QQqqq")
+
+
+def _file_id(info: os.stat_result) -> bytes:
+    return _FILE_ID.pack(info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+
+
+def _coarse_clock(ctime_ns: int) -> bool:
+    # An in-place edit with a restored mtime may keep the old ctime too.
+    # Even on a fine clock, treat a microsecond-aligned sample conservatively.
+    return os.name == "posix" and ctime_ns % 1000 == 0
+
+
+def _checked_bytes(name: str | Path, *, dir_fd: int | None = None) -> bytes | None:
+    """A coarse-clock cache hit needs a bounded, no-follow content check."""
+    if not getattr(os, "O_NOFOLLOW", 0):
+        return None
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(name, flags, dir_fd=dir_fd), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+                return None
+            data = stream.read(info.st_size + 1)
+            return data if len(data) == info.st_size else None
+    except OSError:
+        return None
+
+
+def directory_fingerprint(directory: Path, *, max_files: int | None = None) -> bytes | None:
+    """Fingerprint a flat canonical JSON directory for a bounded read window.
+
+    A reuse hint only. The caller must compare successful scans bracketing
+    the original read, then recheck on reuse. No directory-mtime shortcut:
+    an in-place edit need not touch the directory. Fail closed on platforms
+    without reliable POSIX inode/change times and no-follow directory scans.
+    A caller with a bounded window can stop at its input file limit.
+    """
+    if os.name != "posix" or os.scandir not in os.supports_fd or os.open not in os.supports_dir_fd:
+        return None
+    if not getattr(os, "O_DIRECTORY", 0) or not getattr(os, "O_NOFOLLOW", 0):
+        return None
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        parent = os.open(directory.parent, flags)
+        try:
+            fd = os.open(directory.name, flags, dir_fd=parent)
+        finally:
+            os.close(parent)
+        try:
+            identity = _file_id(os.fstat(fd))
+            rows = []
+            with os.scandir(fd) as files:
+                for entry in files:
+                    if not _is_json_filename(entry.name):
+                        continue
+                    if max_files is not None and len(rows) >= max_files:
+                        return None
+                    info = entry.stat(follow_symlinks=False)
+                    if not stat.S_ISREG(info.st_mode) or not info.st_ino:
+                        return None
+                    identity_row = _file_id(info) + os.fsencode(entry.name) + b"\x00"
+                    if _coarse_clock(info.st_ctime_ns):
+                        data = _checked_bytes(entry.name, dir_fd=fd)
+                        if data is None:
+                            return None
+                        identity_row += hashlib.sha256(data).digest()
+                    rows.append(identity_row)
+            if not _is_safe_directory(directory.parent) or _file_id(directory.lstat()) != identity:
+                return None
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, OverflowError, struct.error):
+        return None
+    digest = hashlib.sha256(identity)
+    rows.sort()
+    for row in rows:
+        digest.update(row)
+    return digest.digest()
 
 
 def _scan_json_dir_metadata(
@@ -388,6 +497,19 @@ def _unlink_corrupt_sidecars(db_path: Path) -> bool:
     return removed_any
 
 
+def _may_read_immutable(db_path: Path) -> bool:
+    """An immutable connection ignores journals. Defer whenever one might be active."""
+    for suffix in ("-wal", "-shm", "-journal"):
+        try:
+            os.lstat(db_path.with_name(db_path.name + suffix))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        return False
+    return True
+
+
 def _open_readonly_safe(
     memory_dir: Path,
     db_path: Path,
@@ -397,14 +519,13 @@ def _open_readonly_safe(
     """Open ``db_path`` read-only after guarding ``memory_dir`` and all WAL/SHM sidecars.
 
     Uses ``immutable=True`` (never creating ``-shm``) when ``no_disk_writes=True``
-    or the directory is read-only and no ``-wal`` file is pending.
+    or the directory is read-only and no sidecar suggests an active writer.
     """
     if not _sidecars_safe_for_read(memory_dir, db_path):
         return None
-    wal_path = db_path.with_name(f"{db_path.name}-wal")
     readonly_dir = not os.access(memory_dir, os.W_OK | os.X_OK)
     if no_disk_writes or readonly_dir:
-        if wal_path.exists():
+        if not _may_read_immutable(db_path):
             return None
         try:
             return connect_readonly(db_path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000.0, immutable=True)
@@ -413,7 +534,7 @@ def _open_readonly_safe(
     try:
         return connect_readonly(db_path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000.0)
     except sqlite3.OperationalError:
-        if wal_path.exists():
+        if not _may_read_immutable(db_path):
             return None
         try:
             return connect_readonly(db_path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000.0, immutable=True)
@@ -561,13 +682,29 @@ def _connect_writable(
     return None
 
 
-def _cached_files(conn: sqlite3.Connection, kind: str) -> dict[str, tuple[int, int, int, int, str, str]]:
-    """Keep one copy of the raw rows. Callers drop each as they decode it."""
-    rows = conn.execute(
+def _cached_files(conn: sqlite3.Connection, kind: str, *, collect: bool) -> sqlite3.Cursor:
+    """Stream rows. For counts, SQLite can tell objects from arrays or scalars.
+
+    Fall back to Python for SQLite builds without JSON, and for payloads
+    SQLite rejects (including malformed cache rows and Python's NaN).
+    Never use a projected row as a replay payload.
+    """
+    if not collect:
+        try:
+            return conn.execute(
+                """SELECT filename, mtime_ns, size, ino, ctime_ns, status,
+                          CASE WHEN json_valid(payload_json) THEN json_type(payload_json) = 'object'
+                               ELSE payload_json END
+                     FROM indexed_files WHERE kind = ?""",
+                (kind,),
+            )
+        except sqlite3.OperationalError as exc:
+            if "no such function" not in str(exc).lower():
+                raise
+    return conn.execute(
         "SELECT filename, mtime_ns, size, ino, ctime_ns, status, payload_json FROM indexed_files WHERE kind = ?",
         (kind,),
     )
-    return {row[0]: row[1:] for row in rows}
 
 
 def _try_readonly_cached_dir(
@@ -578,6 +715,8 @@ def _try_readonly_cached_dir(
     entries: list[tuple[str, int, int, int, int]],
     stat_unreadable: list[str],
     unreadable: list[str] | None,
+    *,
+    compact: bool,
 ) -> list[dict[str, Any]] | None:
     """Read an existing DB without writing, reading any delta files directly from disk.
 
@@ -590,7 +729,18 @@ def _try_readonly_cached_dir(
     try:
         if not _schema_is_current(conn):
             return None
-        cached = _cached_files(conn, kind)
+        results, _ = _sync_kind_on_connection(
+            conn,
+            kind=kind,
+            directory=directory,
+            entries=entries,
+            stat_unreadable=stat_unreadable,
+            fts5_enabled=False,
+            unreadable=unreadable,
+            write_cache=False,
+            compact=compact,
+        )
+        return results
     except sqlite3.Error:
         return None
     finally:
@@ -598,36 +748,45 @@ def _try_readonly_cached_dir(
             conn.close()
         except sqlite3.Error:
             pass
-    results: list[dict[str, Any]] = []
-    unreadable_names = list(stat_unreadable)
-    for filename, mtime_ns, size, ino, ctime_ns in entries:
-        row = cached.pop(filename, None)
-        if row is not None and row[0] == mtime_ns and row[1] == size and row[2] == ino and row[3] == ctime_ns:
-            if row[4] != "ok":
-                unreadable_names.append(filename)
-                continue
+
+
+def _clear_fts_filenames(conn: sqlite3.Connection, filenames: list[str]) -> None:
+    """Apply one scan of the unindexed FTS filename column per refresh."""
+    if not filenames or not conn.execute("SELECT 1 FROM records_fts LIMIT 1").fetchone():
+        return
+    if len(filenames) <= 256:
+        placeholders = ",".join("?" for _ in filenames)
+        conn.execute(f"DELETE FROM records_fts WHERE filename IN ({placeholders})", filenames)
+        return
+    # Stay under SQLite's host parameter limit without scanning FTS once
+    # per batch. The scratch relation lives only on this writer connection.
+    conn.execute("CREATE TEMP TABLE changed_files(filename TEXT PRIMARY KEY) WITHOUT ROWID")
+    conn.executemany("INSERT INTO temp.changed_files VALUES (?)", ((name,) for name in filenames))
+    conn.execute("DELETE FROM records_fts WHERE filename IN (SELECT filename FROM temp.changed_files)")
+    conn.execute("DROP TABLE temp.changed_files")
+
+
+def _deleted_embedding_ids(conn: sqlite3.Connection, deleted: list[str]) -> list[str]:
+    """Recover IDs only for removed rows, and only if there are vectors to prune."""
+    if not conn.execute("SELECT 1 FROM record_embeddings LIMIT 1").fetchone():
+        return []
+    ids = []
+    for offset in range(0, len(deleted), 256):
+        filenames = deleted[offset : offset + 256]
+        placeholders = ",".join("?" for _ in filenames)
+        rows = conn.execute(
+            "SELECT payload_json FROM indexed_files WHERE kind = 'records' AND status = 'ok' "
+            f"AND filename IN ({placeholders})",
+            filenames,
+        )
+        for (payload,) in rows:
             try:
-                data = json.loads(row[5])
-            except (ValueError, TypeError, RecursionError):
-                data = None
-            else:
-                if isinstance(data, dict):
-                    results.append(data)
+                data = json.loads(payload)
+            except (TypeError, ValueError, RecursionError):
                 continue
-        path = directory / filename
-        try:
-            if path.is_symlink() or not path.is_file():
-                continue
-            _, data = _read_json_file(path)
-        except (OSError, ValueError, RecursionError):
-            unreadable_names.append(filename)
-            continue
-        if isinstance(data, dict):
-            results.append(data)
-    if unreadable is not None and unreadable_names:
-        key = _name_sort_key()
-        unreadable.extend(sorted(unreadable_names, key=key) if key is not None else sorted(unreadable_names))
-    return results
+            if isinstance(data, dict) and data.get("record_id"):
+                ids.append(str(data["record_id"]))
+    return ids
 
 
 def _sync_kind_on_connection(
@@ -639,72 +798,90 @@ def _sync_kind_on_connection(
     stat_unreadable: list[str],
     fts5_enabled: bool,
     unreadable: list[str] | None,
-) -> list[dict[str, Any]]:
-    """Incrementally sync one directory kind (``records`` or ``reviews``) inside ``conn``."""
-    cached = _cached_files(conn, kind)
+    write_cache: bool = True,
+    collect: bool = True,
+    compact: bool = False,
+) -> tuple[list[dict[str, Any]], int]:
+    """Return requested rows and the count of objects, optionally applying deltas."""
+    # Cache row order is unrelated to canonical filename order, particularly
+    # on Windows. Keep offsets rather than a second copy of every raw body.
+    decode = _compact_decoder() if compact else json.loads
+    pending = {entry[0]: index for index, entry in enumerate(entries)}
+    ordered: list[dict[str, Any] | None] = [None] * len(entries) if collect else []
+    count = 0
+    deleted: list[str] = []
+    deleted_record_ids: list[str] = []
+    unreadable_names = list(stat_unreadable)
+    for row in _cached_files(conn, kind, collect=collect):
+        filename = row[0]
+        position = pending.get(filename)
+        if position is None:
+            if write_cache:
+                deleted.append(filename)
+            continue
+        if row[:5] != entries[position]:
+            continue
+        if _coarse_clock(row[4]):
+            if row[5] != "ok":
+                # A same-length repair can make an unreadable file valid.
+                continue
+            # The compact count projection omits the text. Only fetch it
+            # for a file whose change time cannot establish cache validity.
+            body = row[6]
+            if not collect and isinstance(body, int):
+                stored = conn.execute(
+                    "SELECT payload_json FROM indexed_files WHERE kind = ? AND filename = ?", (kind, filename),
+                ).fetchone()
+                body = stored[0] if stored else None
+            if not isinstance(body, str) or _checked_bytes(directory / filename) != body.encode("utf-8"):
+                continue
+        if row[5] != "ok":
+            unreadable_names.append(filename)
+        elif not collect and isinstance(row[6], int):
+            count += row[6]
+        else:
+            try:
+                data = decode(row[6])
+            except (ValueError, TypeError, RecursionError):
+                continue  # Recover a malformed payload from canonical JSON.
+            if isinstance(data, dict):
+                count += 1
+                if collect:
+                    ordered[position] = data
+        del pending[filename]
+
     to_upsert: list[tuple[str, str, int, int, int, int, str, str]] = []
     fts_delete_filenames: list[str] = []
     fts_insert_rows: list[tuple[str, str, str]] = []
-    deleted_record_ids: list[str] = []
-
-    # Directory metadata already has the canonical sort order. Append
-    # directly so parsed rows do not need a second filename index.
-    results: list[dict[str, Any]] = []
-    unreadable_names: list[str] = list(stat_unreadable)
-
-    for filename, mtime_ns, size, ino, ctime_ns in entries:
-        old = cached.pop(filename, None)
-        if old is not None and old[0] == mtime_ns and old[1] == size and old[2] == ino and old[3] == ctime_ns:
-            if old[4] != "ok":
-                unreadable_names.append(filename)
-                continue
-            try:
-                data = json.loads(old[5])
-            except (ValueError, TypeError, RecursionError):
-                data = None
-            else:
-                if isinstance(data, dict):
-                    results.append(data)
-                continue
-        # New or modified file (or corrupt cached payload): read from canonical JSON.
+    for position in pending.values():
+        filename, mtime_ns, size, ino, ctime_ns = entries[position]
         path = directory / filename
         try:
             if path.is_symlink() or not path.is_file():
                 continue
-            raw_text, data = _read_json_file(path)
+            raw_text, data = _read_json_file(path, decode)
         except (OSError, ValueError, RecursionError):
             unreadable_names.append(filename)
-            to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "unreadable", ""))
-            if kind == "records":
-                fts_delete_filenames.append(filename)
+            if write_cache:
+                to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "unreadable", ""))
+                if kind == "records":
+                    fts_delete_filenames.append(filename)
             continue
-        to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "ok", raw_text))
         if isinstance(data, dict):
-            results.append(data)
-            if kind == "records":
+            count += 1
+            if collect:
+                ordered[position] = data
+        if write_cache:
+            to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "ok", raw_text))
+            if kind == "records" and fts5_enabled:
                 fts_delete_filenames.append(filename)
-                record_id = str(data.get("record_id", "") or "")
+                record_id = str(data.get("record_id", "") or "") if isinstance(data, dict) else ""
                 if record_id:
                     fts_insert_rows.append((record_id, filename, record_fts_text(data)))
-        elif kind == "records":
-            fts_delete_filenames.append(filename)
 
-    # Only cached rows absent from the scan remain.
-    deleted = list(cached)
-    if kind == "records":
+    if kind == "records" and deleted:
         fts_delete_filenames.extend(deleted)
-        for filename in deleted:
-            old = cached[filename]
-            if old[4] != "ok" or not old[5]:
-                continue
-            try:
-                old_data = json.loads(old[5])
-            except (TypeError, ValueError, RecursionError):
-                continue
-            if isinstance(old_data, dict):
-                old_id = str(old_data.get("record_id", "") or "")
-                if old_id:
-                    deleted_record_ids.append(old_id)
+        deleted_record_ids = _deleted_embedding_ids(conn, deleted)
 
     if deleted or to_upsert:
         conn.execute("PRAGMA journal_mode = WAL")
@@ -713,7 +890,7 @@ def _sync_kind_on_connection(
             if deleted:
                 conn.executemany(
                     "DELETE FROM indexed_files WHERE kind = ? AND filename = ?",
-                    [(kind, filename) for filename in deleted],
+                    ((kind, filename) for filename in deleted),
                 )
             if to_upsert:
                 conn.executemany(
@@ -725,12 +902,7 @@ def _sync_kind_on_connection(
                     to_upsert,
                 )
             if kind == "records" and fts5_enabled:
-                # FTS5 stores filename UNINDEXED. A separate DELETE per
-                # changed file would scan the entire table for each one.
-                for offset in range(0, len(fts_delete_filenames), 256):
-                    batch = fts_delete_filenames[offset : offset + 256]
-                    placeholders = ",".join("?" for _ in batch)
-                    conn.execute(f"DELETE FROM records_fts WHERE filename IN ({placeholders})", batch)
+                _clear_fts_filenames(conn, fts_delete_filenames)
                 if fts_insert_rows:
                     conn.executemany(
                         "INSERT INTO records_fts (record_id, filename, tokens) VALUES (?, ?, ?)",
@@ -739,14 +911,14 @@ def _sync_kind_on_connection(
             if deleted_record_ids:
                 conn.executemany(
                     "DELETE FROM record_embeddings WHERE record_id = ?",
-                    [(record_id,) for record_id in deleted_record_ids],
+                    ((record_id,) for record_id in deleted_record_ids),
                 )
 
     if unreadable is not None and unreadable_names:
         key = _name_sort_key()
         unreadable.extend(sorted(unreadable_names, key=key) if key is not None else sorted(unreadable_names))
 
-    return results
+    return [data for data in ordered if data is not None], count
 
 
 def load_cached_json_dir(
@@ -757,6 +929,7 @@ def load_cached_json_dir(
     unreadable: list[str] | None = None,
     directory_label: str = "",
     write_cache: bool = True,
+    compact: bool = False,
 ) -> list[dict[str, Any]] | None:
     """Incrementally load all JSON dicts from ``directory`` via ``index.sqlite``.
 
@@ -767,6 +940,7 @@ def load_cached_json_dir(
     or does not exist; on listing errors appends ``directory_label`` to
     ``unreadable``. With ``write_cache=False``, never creates or mutates
     ``index.sqlite`` while still serving unchanged files from an existing cache.
+    ``compact=True`` shares short immutable strings for long-lived snapshots.
     """
     memory_dir = Path(memory_dir)
     directory = Path(directory)
@@ -783,15 +957,19 @@ def load_cached_json_dir(
         return []
 
     if not write_cache:
-        return _try_readonly_cached_dir(memory_dir, db_path, kind, directory, entries, stat_unreadable, unreadable)
+        return _try_readonly_cached_dir(
+            memory_dir, db_path, kind, directory, entries, stat_unreadable, unreadable, compact=compact,
+        )
 
     opened = _connect_writable(memory_dir, strict_guard=False)
     if opened is None:
-        return _try_readonly_cached_dir(memory_dir, db_path, kind, directory, entries, stat_unreadable, unreadable)
+        return _try_readonly_cached_dir(
+            memory_dir, db_path, kind, directory, entries, stat_unreadable, unreadable, compact=compact,
+        )
 
     conn, fts5_enabled, _rebuilt = opened
     try:
-        return _sync_kind_on_connection(
+        results, _ = _sync_kind_on_connection(
             conn,
             kind=kind,
             directory=directory,
@@ -799,7 +977,9 @@ def load_cached_json_dir(
             stat_unreadable=stat_unreadable,
             fts5_enabled=fts5_enabled,
             unreadable=unreadable,
+            compact=compact,
         )
+        return results
     except sqlite3.Error as exc:
         try:
             conn.close()
@@ -811,7 +991,7 @@ def load_cached_json_dir(
             if reopened is not None:
                 conn2, fts5_2, _ = reopened
                 try:
-                    return _sync_kind_on_connection(
+                    results, _ = _sync_kind_on_connection(
                         conn2,
                         kind=kind,
                         directory=directory,
@@ -819,7 +999,9 @@ def load_cached_json_dir(
                         stat_unreadable=stat_unreadable,
                         fts5_enabled=fts5_2,
                         unreadable=unreadable,
+                        compact=compact,
                     )
+                    return results
                 except sqlite3.Error:
                     return None
                 finally:
@@ -890,12 +1072,12 @@ def sync_record_store_index(
         )
 
     conn, fts5_enabled, auto_rebuilt = opened
-    reviews: list[dict[str, Any]] = []
+    review_count = record_count = 0
     records: list[dict[str, Any]] = []
     embedding_count = 0
     try:
         if not reviews_error:
-            reviews = _sync_kind_on_connection(
+            _, review_count = _sync_kind_on_connection(
                 conn,
                 kind="reviews",
                 directory=reviews_dir,
@@ -903,9 +1085,11 @@ def sync_record_store_index(
                 stat_unreadable=review_stat_unreadable,
                 fts5_enabled=fts5_enabled,
                 unreadable=local_unreadable,
+                collect=False,
             )
+            review_entries.clear()
         if not records_error:
-            records = _sync_kind_on_connection(
+            records, record_count = _sync_kind_on_connection(
                 conn,
                 kind="records",
                 directory=records_dir,
@@ -913,6 +1097,7 @@ def sync_record_store_index(
                 stat_unreadable=record_stat_unreadable,
                 fts5_enabled=fts5_enabled,
                 unreadable=local_unreadable,
+                collect=include_embeddings and embedding_configured(embed_fn),
             )
         row = conn.execute("SELECT COUNT(*) FROM record_embeddings").fetchone()
         embedding_count = int(row[0]) if row else 0
@@ -940,8 +1125,8 @@ def sync_record_store_index(
     return SyncIndexResult(
         index_path=db_path,
         rebuilt=rebuild or auto_rebuilt,
-        indexed_records=len(records),
-        indexed_reviews=len(reviews),
+        indexed_records=record_count,
+        indexed_reviews=review_count,
         unreadable=tuple(local_unreadable),
         fts5_enabled=fts5_enabled,
         embedding_count=embedding_count,

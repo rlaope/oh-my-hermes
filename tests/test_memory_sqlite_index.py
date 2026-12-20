@@ -10,13 +10,14 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
-from _platform_support import requires_posix_permissions, requires_symlinks
+from _platform_support import requires_posix_permissions, requires_secure_dir_io, requires_symlinks
 
 load_local_package()
 from memory_recall_fixture import GLOBAL, PROJECT, reviewed  # noqa: E402
@@ -56,6 +57,128 @@ def _direct_snapshot(omh_home: Path) -> tuple[list[dict], dict[str, dict], list[
     reviews = hermes_memory._read_reviews(memory_dir / "reviews", unreadable=unreadable)
     records = hermes_memory._reviewed_records(memory_dir, reviews, unreadable=unreadable)
     return records, reviews, unreadable
+
+
+class DirectoryFingerprintTests(unittest.TestCase):
+    @requires_secure_dir_io
+    def test_same_size_restored_mtime_replace_and_delete_invalidate(self) -> None:
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp).resolve() / "reviews"
+            directory.mkdir()
+            file = directory / "review.json"
+            file.write_bytes(b'{"a":1}')
+            stamp = file.stat()
+            fingerprint = memory_sqlite_index.directory_fingerprint
+            first = fingerprint(directory)
+            self.assertIsNotNone(first)
+            self.assertIsNone(fingerprint(directory, max_files=0))
+            self.assertEqual(first, fingerprint(directory, max_files=1))
+            self.assertEqual(first, fingerprint(directory))
+            # Move past coarse filesystem clock ticks before restoring mtime.
+            time.sleep(0.02)
+            file.write_bytes(b'{"a":2}')
+            os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            edited = fingerprint(directory)
+            self.assertIsNotNone(edited)
+            self.assertNotEqual(first, edited)
+            replacement = directory / "other"
+            replacement.write_bytes(b'{"a":3}')
+            os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            os.replace(replacement, file)
+            swapped = fingerprint(directory)
+            self.assertIsNotNone(swapped)
+            self.assertNotEqual(edited, swapped)
+            file.unlink()
+            self.assertNotEqual(swapped, fingerprint(directory))
+
+    @requires_secure_dir_io
+    def test_coarse_clock_rechecks_content_before_window_and_sqlite_reuse(self) -> None:
+        with TemporaryDirectory() as tmp:
+            memory = Path(tmp).resolve() / "memory"
+            directory = memory / "reviews"
+            directory.mkdir(parents=True)
+            file = directory / "review.json"
+            file.write_bytes(b'{"a":1}')
+            stamp = file.stat()
+            self.assertTrue(memory_sqlite_index._coarse_clock(1_700_000_000_000_000_000))
+            self.assertFalse(memory_sqlite_index._coarse_clock(1_700_000_000_000_000_099))
+            # Simulate a filesystem that reports the same coarse change
+            # time on both reads. Even the cached index metadata agrees.
+            with (
+                patch.object(memory_sqlite_index, "_coarse_clock", return_value=True),
+                patch.object(memory_sqlite_index, "_file_id", return_value=b"same-stamp"),
+            ):
+                before = memory_sqlite_index.directory_fingerprint(directory)
+                self.assertIsNotNone(before)
+                for writable in (True, False):
+                    self.assertEqual(
+                        memory_sqlite_index.load_cached_json_dir(memory, "reviews", directory, write_cache=writable),
+                        [{"a": 1}],
+                    )
+                file.write_bytes(b'{"a":2}')
+                os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                after = memory_sqlite_index.directory_fingerprint(directory)
+                with self.subTest(layer="window"):
+                    self.assertNotEqual(before, after)
+                with sqlite3.connect(sqlite_index_path(memory)) as conn:
+                    conn.execute("UPDATE indexed_files SET ctime_ns = ?", (file.stat().st_ctime_ns,))
+                conn.close()
+                for writable in (False, True):
+                    with self.subTest(layer="sqlite", writable=writable):
+                        self.assertEqual(
+                            memory_sqlite_index.load_cached_json_dir(memory, "reviews", directory, write_cache=writable),
+                            [{"a": 2}],
+                        )
+
+    @requires_secure_dir_io
+    def test_coarse_clock_recovers_in_place_repair_of_unreadable_row(self) -> None:
+        with TemporaryDirectory() as tmp:
+            memory = Path(tmp).resolve() / "memory"
+            directory = memory / "reviews"
+            directory.mkdir(parents=True)
+            file = directory / "review.json"
+            file.write_bytes(b"{xxxxx}")
+            stamp = file.stat()
+            read = memory_sqlite_index.load_cached_json_dir
+            with patch.object(memory_sqlite_index, "_coarse_clock", return_value=True):
+                errors = []
+                self.assertEqual(read(memory, "reviews", directory, unreadable=errors), [])
+                self.assertEqual(errors, ["review.json"])
+                file.write_bytes(b'{"a":1}')
+                os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                with sqlite3.connect(sqlite_index_path(memory)) as conn:
+                    conn.execute("UPDATE indexed_files SET ctime_ns = ?", (file.stat().st_ctime_ns,))
+                conn.close()
+                for writable in (False, True):
+                    with self.subTest(writable=writable):
+                        self.assertEqual(read(memory, "reviews", directory, write_cache=writable), [{"a": 1}])
+
+    @requires_symlinks
+    def test_links_and_missing_directories_cannot_validate_reuse(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            directory = root / "memory" / "records"
+            fingerprint = memory_sqlite_index.directory_fingerprint
+            self.assertIsNone(fingerprint(directory))
+            directory.mkdir(parents=True)
+            link = root / "link"
+            link.symlink_to(directory, target_is_directory=True)
+            self.assertIsNone(fingerprint(link))
+            link.unlink()
+            link.symlink_to(directory.parent, target_is_directory=True)
+            self.assertIsNone(fingerprint(link / "records"))
+            target = root / "outside.json"
+            target.write_bytes(b"{}")
+            (directory / "record.json").symlink_to(target)
+            self.assertIsNone(fingerprint(directory))
+
+    def test_unsupported_scan_or_unreadable_directory_means_no_reuse(self) -> None:
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp).resolve()
+            with patch.object(os, "supports_fd", set()):
+                self.assertIsNone(memory_sqlite_index.directory_fingerprint(directory))
+            (directory / "nested.json").mkdir()
+            self.assertIsNone(memory_sqlite_index.directory_fingerprint(directory))
 
 
 class IncrementalSyncTests(unittest.TestCase):
@@ -123,7 +246,12 @@ class IncrementalSyncTests(unittest.TestCase):
             corrupt.write_text("{not valid json", encoding="utf-8")
             snap4 = memory_records.read_record_store_snapshot((omh_home,))
             self.assertEqual(snap4.unreadable, ("broken.json",))
-            with patch.object(Path, "read_text", side_effect=AssertionError("warm turn caches unreadable status")):
+            # Fine-grained change stamps let us cache even a read failure.
+            # Coarse stamps need a retry (covered by DirectoryFingerprintTests).
+            with (
+                patch.object(memory_sqlite_index, "_coarse_clock", return_value=False),
+                patch.object(Path, "read_text", side_effect=AssertionError("warm turn caches unreadable status")),
+            ):
                 snap4_warm = memory_records.read_record_store_snapshot((omh_home,))
             self.assertEqual(snap4_warm.unreadable, ("broken.json",))
 
@@ -141,6 +269,121 @@ class IncrementalSyncTests(unittest.TestCase):
             self.assertTrue(fts_used)
             self.assertNotIn("mem-2", fts_scores)
 
+    def test_sync_counts_objects_without_rebuilding_them_in_memory(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            memory = root / ".omh" / "memory"
+            for i in range(6):
+                _write_pair(root, *reviewed(f"row-{i}"))
+            (memory / "records" / "array.json").write_text("[{}]", encoding="utf-8")
+            (memory / "reviews" / "scalar.json").write_text("0", encoding="utf-8")
+            (memory / "reviews" / "broken.json").write_text("{", encoding="utf-8")
+            cold = sync_record_store_index(memory)
+            self.assertEqual((cold.indexed_records, cold.indexed_reviews), (6, 6))
+            self.assertEqual(cold.unreadable, ("broken.json",))
+            with sqlite3.connect(sqlite_index_path(memory)) as conn:
+                try:
+                    conn.execute("SELECT json_type('{}'), json_valid('{}')")
+                except sqlite3.OperationalError:
+                    has_json = False
+                else:
+                    has_json = True
+            conn.close()
+            before = sqlite_index_path(memory).read_bytes()
+            with (
+                patch.object(memory_sqlite_index, "_coarse_clock", return_value=False),
+                patch.object(json, "loads", wraps=json.loads) as decode,
+            ):
+                warm = sync_record_store_index(memory)
+                self.assertEqual((warm.indexed_records, warm.indexed_reviews), (6, 6))
+                self.assertEqual(warm.unreadable, cold.unreadable)
+                self.assertEqual(sqlite_index_path(memory).read_bytes(), before)
+                if has_json:
+                    self.assertEqual(decode.call_count, 0)
+
+    def test_compact_cold_warm_and_readonly_share_strings_within_one_scan_only(self) -> None:
+        with TemporaryDirectory() as tmp:
+            memory = Path(tmp).resolve() / "memory"
+            directory = memory / "records"
+            directory.mkdir(parents=True)
+            records = [
+                {"record_id": name, "data": {"label": "same repeated label", "tags": ["one"]}}
+                for name in ("alpha", "bravo", "charlie")
+            ]
+            for record in reversed(records):
+                (directory / (record["record_id"] + ".json")).write_text(json.dumps(record), encoding="utf-8")
+            old_label = None
+            for write_cache in (True, True, False):
+                compact = memory_sqlite_index.load_cached_json_dir(
+                    memory, "records", directory, compact=True, write_cache=write_cache,
+                )
+                self.assertEqual(compact, records)
+                label = compact[0]["data"]["label"]
+                self.assertIs(label, compact[1]["data"]["label"])
+                self.assertIsNot(label, old_label)
+                old_label = label
+                compact[0]["data"]["tags"].append("two")
+                self.assertEqual(compact[1:], records[1:])
+
+    def test_count_only_sync_without_sqlite_json_functions_uses_python(self) -> None:
+        class NoJson(sqlite3.Connection):
+            def execute(self, sql, parameters=()):
+                if "json_valid(" in sql:
+                    raise sqlite3.OperationalError("no such function: json_valid")
+                return super().execute(sql, parameters)
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            memory = root / ".omh" / "memory"
+            _write_pair(root, *reviewed("article"))
+            (memory / "records" / "array.json").write_text("[1]", encoding="utf-8")
+            sync_record_store_index(memory)
+            connect = sqlite3.connect
+            with patch.object(sqlite3, "connect", side_effect=lambda *a, **kw: connect(*a, factory=NoJson, **kw)), \
+                    patch.object(memory_sqlite_index, "_read_json_file", side_effect=AssertionError("disk miss")):
+                refreshed = sync_record_store_index(memory)
+            self.assertTrue(refreshed.used_sqlite)
+            self.assertEqual((refreshed.indexed_records, refreshed.indexed_reviews), (1, 1))
+            self.assertEqual(refreshed.unreadable, ())
+
+    def test_sync_repairs_cached_corruption_and_prunes_removed_embeddings(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            memory = root / ".omh" / "memory"
+            _write_pair(root, *reviewed("kept"))
+            removed, _ = _write_pair(root, *reviewed("deleted"))
+            result = sync_record_store_index(memory, include_embeddings=True, embed_fn=lambda _: [1.0, 0.0])
+            self.assertEqual(result.embedding_count, 2)
+            removed.unlink()
+            with sqlite3.connect(sqlite_index_path(memory)) as conn:
+                conn.execute("UPDATE indexed_files SET payload_json = '{' WHERE filename = 'kept.json'")
+            conn.close()
+            with patch.object(memory_sqlite_index, "_read_json_file", wraps=memory_sqlite_index._read_json_file) as read:
+                repaired = sync_record_store_index(memory)
+                self.assertEqual((repaired.indexed_records, repaired.indexed_reviews, repaired.embedding_count), (1, 2, 1))
+                self.assertEqual([call.args[0].name for call in read.call_args_list], ["kept.json"])
+            with patch.object(memory_sqlite_index, "_read_json_file", side_effect=AssertionError("cache miss")):
+                snapshot = memory_records.read_record_store_snapshot((memory.parent,), write_cache=False)
+            self.assertEqual([row["record_id"] for row in snapshot.records], ["kept"])
+
+    def test_readonly_merges_changes_with_cache_in_canonical_filename_order(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            memory = root / ".omh" / "memory"
+            _write_pair(root, *reviewed("mid"))
+            gone, _ = _write_pair(root, *reviewed("gone"))
+            sync_record_store_index(memory)
+            before = sqlite_index_path(memory).read_bytes()
+            gone.unlink()
+            for name in ("zulu", "Alpha", "bravo"):
+                _write_pair(root, *reviewed(name))
+            current = memory_records.read_record_store_snapshot((memory.parent,), write_cache=False)
+            self.assertEqual(list(current.records), _direct_snapshot(memory.parent)[0])
+            self.assertEqual(sqlite_index_path(memory).read_bytes(), before)
+            updated = memory_records.read_record_store_snapshot((memory.parent,))
+            self.assertEqual(updated.records, current.records)
+            self.assertEqual(updated.reviews, current.reviews)
+
     def test_bulk_sync_drops_stale_fts_rows_across_batches_in_disk_order(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -156,10 +399,24 @@ class IncrementalSyncTests(unittest.TestCase):
                 (memory / "records" / f"{name}.json").unlink()
             broken = memory / "records" / f"{names[270]}.json"
             broken.write_text("{", encoding="utf-8")
-            for write_cache in (True, False):
-                snapshot = memory_records.read_record_store_snapshot((home,), write_cache=write_cache)
-                self.assertEqual(list(snapshot.records), _direct_snapshot(home)[0])
-                self.assertEqual(snapshot.unreadable, (broken.name,))
+            connect = sqlite3.connect
+            scans = []
+
+            def tracing_connect(*args, **kwargs):
+                connection = connect(*args, **kwargs)
+                connection.set_trace_callback(
+                    lambda query: scans.append(query) if query.startswith("DELETE FROM records_fts WHERE filename") else None
+                )
+                return connection
+
+            with patch.object(sqlite3, "connect", side_effect=tracing_connect):
+                for write_cache in (True, False):
+                    snapshot = memory_records.read_record_store_snapshot((home,), write_cache=write_cache)
+                    self.assertEqual(list(snapshot.records), _direct_snapshot(home)[0])
+                    self.assertEqual(snapshot.unreadable, (broken.name,))
+            # Filename is UNINDEXED in FTS5. A refresh must not scan the whole
+            # FTS table once per batch, even when many filenames changed.
+            self.assertLessEqual(len(scans), 1)
             for token, expected in (("beforebulk", names[271:]), ("afterbulk", names[:260])):
                 scores, used = query_fts_scores(memory, token, limit=500)
                 self.assertTrue(used)
@@ -275,6 +532,24 @@ class RecoveryAndSafetyTests(unittest.TestCase):
             finally:
                 conn.close()
             self.assertEqual(count, 1)
+
+    def test_readonly_cache_defers_to_canonical_files_with_active_sidecars(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            memory = root / ".omh" / "memory"
+            record, review = reviewed("row")
+            _write_pair(root, record, review)
+            sync_record_store_index(memory)
+            for suffix in ("-journal", "-wal", "-shm"):
+                with self.subTest(suffix=suffix):
+                    sidecar = memory / ("index.sqlite" + suffix)
+                    sidecar.write_bytes(b"active")
+                    with patch.object(memory_sqlite_index, "connect_readonly", side_effect=AssertionError("unsafe open")):
+                        snapshot = memory_records.read_record_store_snapshot((memory.parent,), write_cache=False)
+                    self.assertEqual(list(snapshot.records), [record])
+                    self.assertEqual(snapshot.reviews, {review["review_id"]: review})
+                    self.assertEqual(sidecar.read_bytes(), b"active")
+                    sidecar.unlink()
 
     def test_operational_error_lock_contention_never_unlinks_active_sqlite_db(self) -> None:
         with TemporaryDirectory() as tmp:
