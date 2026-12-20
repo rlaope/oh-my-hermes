@@ -263,10 +263,3 @@ export function startMePolling(): () => void {
   };
   return polling;
 }
-
-/** Tests: start from nothing. */
-export function resetMe() {
-  polling?.();
-  data = { lists: {}, detected: null };
-  emit();
-}
