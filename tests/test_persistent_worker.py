@@ -15,7 +15,7 @@ load_local_package()
 
 from _delegation_state import PARENT, homes, stop  # noqa: E402
 from omh.plugin_bundle.omh import (  # noqa: E402
-    dag_run, persistent, persistent_background, persistent_claim, persistent_objectives as obj, persistent_worker,
+    dag_run, local_runtime, persistent, persistent_background, persistent_claim, persistent_objectives as obj, persistent_worker,
 )
 from omh.plugin_bundle.omh.hooks.verify_hooks import pre_verify  # noqa: E402
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call, post_tool_call  # noqa: E402
@@ -244,6 +244,27 @@ class ObjectiveWorker(unittest.TestCase):
             self.assertEqual(self.before("write_file", {"path": "sample.py"})["action"], "approve")
         self.owned.return_value = self.task
         self.assertEqual(self.before("kanban_complete")["action"], "block")
+
+    def test_auto_local_worker_gets_only_the_dag_tool_and_an_explicit_lean_setting_wins(self):
+        def enabled(name):
+            return local_runtime.local_tool_enabled(name, hermes_home=self.h.hermes)
+
+        with patch.dict(os.environ, {"OMH_LOCAL_PROFILE": "on", "OMH_LOCAL_TOOLSET": "auto"}):
+            self.assertTrue(enabled("omh_dag"))
+            self.assertFalse(enabled("omh_jev_ask"))
+            os.environ["OMH_LOCAL_TOOLSET"] = "lean"
+            self.assertFalse(enabled("omh_dag"))
+            del os.environ["OMH_LOCAL_TOOLSET"]
+            _write_settings(self.h, local_toolset="lean")
+            self.assertFalse(enabled("omh_dag"))
+            _write_settings(self.h, persistent_mode="off")
+            self.assertFalse(enabled("omh_dag"))
+            _write_settings(self.h, persistent_mode="explicit")
+            self.owned.return_value = ""
+            self.assertFalse(enabled("omh_dag"))
+            self.owned.return_value = self.task
+            self.change("UPDATE tasks SET idempotency_key='unrelated'")
+            self.assertFalse(enabled("omh_dag"))
 
     def test_spend_cap_added_after_admission_holds_the_next_worker_operation(self):
         self.turn(1)

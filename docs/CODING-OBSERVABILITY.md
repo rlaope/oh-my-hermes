@@ -556,8 +556,9 @@ configured foreground spend cap prevents a background handoff. The
 plugin checks the native claim before admitting work. A pending write
 survives a restart until accounted for. An OMH tool rule that requests
 approval pauses an unattended objective for a human decision.
-The worker cannot finalize a
-tracked code change on the strength of a model answer alone. Each active
+For local models, automatic tool selection makes `omh_dag` available to
+the assigned worker. An explicitly pinned `lean` toolset cannot run a DAG.
+The worker cannot finalize a tracked code change on a model answer alone. Each active
 graph needs verification and independent review. A report without code or
 a graph can finish without an independent verification claim.
 

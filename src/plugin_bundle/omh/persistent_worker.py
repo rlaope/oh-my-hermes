@@ -105,7 +105,7 @@ def turn(hermes_home: str, omh_home: str, session: str, turn_id: object) -> dict
             return {"context": (
                 f"Persistent objective {row['id'][:12]} · {row['turns']}/{row['max_turns']} turns · "
                 f"{len(row['sessions'])} sessions · {len(row['runs'])} DAGs · strategy {row['strategy']}."
-                f"{resumed} {next_step} Use kanban_block for a human decision. Do not create another goal.")}
+                f"{resumed} {next_step} If approval or a required tool is missing, use kanban_block kind=needs_input. Do not create another goal.")}
     except _FAULTS:
         return _block(_HOLD)
 
@@ -155,7 +155,7 @@ def approval_hold(kwargs: dict) -> dict[str, str] | None:
         with objectives.checkpoint(hermes, claim.board, claim.key) as row:
             if row["dispatch"] != _binding(claim) or row["state"] != "running":
                 return _block(_HOLD)
-            return _pause(row, "This task needs a human decision. Use kanban_block and request approval.")
+            return _pause(row, "This task needs a human decision. Use kanban_block kind=needs_input and request approval.")
     except _FAULTS:
         return _block(_HOLD)
 
