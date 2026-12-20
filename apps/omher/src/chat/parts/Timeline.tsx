@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
 import { answerSlot, answerSoFar, askOpen, timelineRevision, turnHasActivity, useStore, type Actions, type Chat, type TimelineItem, type Turn } from "../../state/store";
@@ -8,7 +8,7 @@ import { Bubble } from "./Bubble";
 import type { MessageItem } from "../../state/store";
 import { lastItem, quoteFor } from "./answers";
 import { LiveFace, TypingRow, awaitingFirstToken } from "./Typing";
-import { foldApprovalReceipts, isAnswerLog, liveFaceRow, orderTimeline, progressShowsFace } from "./liveFace";
+import { foldApprovalReceipts, isAnswerLog, liveFaceRow, midTurnFace, orderTimeline, progressShowsFace } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
@@ -18,6 +18,7 @@ import { BriefNotice, WatchLine } from "../../routines/WatchLine";
 import { lang, t } from "../../i18n";
 import { timelineRows } from "./timelineRows";
 import { ConversationAvatar } from "../../ui/LiveAvatar";
+import { SETTLE_MS } from "../../ui/faceMotion";
 import { Avatar } from "../../ui";
 import { useBotReady } from "../connect/ready";
 import { isMac } from "../../app/shortcuts";
@@ -41,6 +42,18 @@ function divider(prev: TimelineItem | undefined, cur: TimelineItem): string | nu
 /** A bot bubble right above: the next bot bubble keeps the indent but not the face (one face per run).
  *  Interim `progress` notes are muted lines rather than completed bubbles, so the final answer still carries its face. */
 const botSpoke = (it?: TimelineItem) => it?.kind === "assistant" && !it.command;
+
+/** `value`, kept for `ms` after it goes away (unless another value takes its place). */
+function useLinger<T>(value: T | undefined, ms: number): T | undefined {
+  const [kept, setKept] = useState<T | undefined>(value);
+  if (value !== undefined && value !== kept) setKept(value);
+  useEffect(() => {
+    if (value !== undefined || kept === undefined) return;
+    const timer = setTimeout(() => setKept(undefined), ms);
+    return () => clearTimeout(timer);
+  }, [value, kept, ms]);
+  return value ?? kept;
+}
 
 /** A finished turn that ran no tool and has nothing else to show under its line (thinking, a plan, a fan-out): it
  *  leaves no row at all, never a "Worked for <1s" line. A stopped, ended or failed turn keeps its line. */
@@ -125,6 +138,10 @@ const Transcript = memo(function Transcript({
   const faceRow = liveFaceRow(items, chat?.turn, typing, writing);
   // an approval or a question waits on the person: the turn is blocked, not busy, so the face's ring stops
   const asking = chat?.turn && chat.items.find((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(chat.items, i));
+  // an answer landed mid-turn and the bot works on: that bubble keeps the live face (no live row holds it then); a
+  // turn waiting on the person shows no live face, as its live line does
+  // when the turn ends that face settles in place (SETTLE_MS) before the still face takes over, as in the sidebar
+  const midFace = useLinger(speak && !asking ? midTurnFace(items, chat?.turn, faceRow) : undefined, SETTLE_MS);
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const lastTop = useRef(0);
@@ -352,7 +369,9 @@ const Transcript = memo(function Transcript({
           );
         return (
           <>
-            <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} speak={speak} passive={it.previewOnly} />
+            <Bubble item={it} bot={bot.name} face={it.id === midFace || !botSpoke(prev)} faceEl={it.id === midFace && speak
+              ? <ConversationAvatar bot={speak.name} chatKey={bot.name} size={28} className="msg-face" /> : face}
+              quote={quoteFor(items, at)} onQuote={showMessage} speak={speak} passive={it.previewOnly} />
             {!it.previewOnly && afterAnswer?.(it)}
           </>
         );
@@ -428,7 +447,7 @@ const Transcript = memo(function Transcript({
   const turnId = chat?.turn?.id;
   const rows = useMemo(() => timelineRows(turnId, slotId), [
     turnId, slotId, bot, face, speak, afterAnswer, showMessage, watchRow, retryMessage,
-    lastSent, lastUser, onEditLast, keptFiles, chat?.stale, chat?.lost?.length, faceRow, language, today,
+    lastSent, lastUser, onEditLast, keptFiles, chat?.stale, chat?.lost?.length, faceRow, midFace, language, today,
   ]);
   // The live rows (the answer being written, the typing dots) are siblings of the timeline rows in ONE keyed list, so
   // when their anchor changes (the first status line shows, a message is steered in) React moves them instead of

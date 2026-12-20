@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialState, reduce, selectTimeline, type Action, type AppState, type TimelineItem } from "../../state/store";
 import type { BridgeEvent } from "../../lib/protocol";
 import { awaitingFirstToken } from "./Typing";
-import { foldApprovalReceipts, isAnswerLog, liveFaceRow, orderTimeline, progressShowsFace } from "./liveFace";
+import { foldApprovalReceipts, isAnswerLog, liveFaceRow, midTurnFace, orderTimeline, progressShowsFace } from "./liveFace";
 import { quoteFor } from "./answers";
 import { ringDelay } from "../../ui/Live";
 
@@ -53,6 +53,54 @@ describe("liveFaceRow: one row of the live run holds the face", () => {
     // the line says "Waiting for approval" beside the card, with the face; once the turn is over, no live face
     expect(row(s)).toBe("activity");
     expect(row({ ...s, chats: { ...s.chats, kami: { ...s.chats.kami, turn: null } } })).toBeNull();
+  });
+});
+
+describe("midTurnFace: an answer mid-turn carries the live face while the turn goes on", () => {
+  const live = (s: AppState) => {
+    const chat = s.chats.kami;
+    const items = selectTimeline(s, "kami");
+    return midTurnFace(items, chat?.turn, row(s));
+  };
+  it("names the face bubble of the last bot answer after the live line, until the turn ends", () => {
+    let s = initialState();
+    [
+      { event: "turn.start", bot: "kami" },
+      { event: "tool.start", bot: "kami", tool_id: "t1", name: "terminal", detail: "ls" },
+      { event: "message", bot: "kami", id: "a1", text: "First part." },
+      { event: "tool.start", bot: "kami", tool_id: "t2", name: "read_file", detail: "x" },
+    ].forEach((ev, i) => (s = at(s, ev as BridgeEvent, i)));
+    expect(live(s)).toBe("a1");
+    s = at(s, { event: "message", bot: "kami", id: "a2", text: "Second part." } as BridgeEvent, 9);
+    // a run of bot bubbles shows the face on its first one only
+    expect(live(s)).toBe("a1");
+    s = at(s, { event: "turn.end", bot: "kami", outcome: "done" } as BridgeEvent, 10);
+    expect(live(s)).toBeUndefined();
+  });
+  it("is none while the live line or the streamed answer holds the face", () => {
+    let s = initialState();
+    [
+      { event: "turn.start", bot: "kami" },
+      { event: "tool.start", bot: "kami", tool_id: "t1", name: "terminal", detail: "ls" },
+    ].forEach((ev, i) => (s = at(s, ev as BridgeEvent, i)));
+    expect(live(s)).toBeUndefined();
+  });
+  // the same face rule the transcript draws by: a watch, command or preview bubble draws its own still face
+  const turn = { id: "t", startedAt: 1, steps: [], skills: [], status: "", streaming: "" };
+  const line: TimelineItem = { kind: "activity", id: "t", ts: 1, turn };
+  const said = (id: string, extra: object = {}): TimelineItem => ({ kind: "assistant", id, text: id, ts: 2, ...extra });
+  const pick = (items: TimelineItem[]) => midTurnFace(items, turn, null);
+  it.each([
+    ["a watch answer", { watch: { name: "deploy", ts: 2 } }],
+    ["a preview", { watch: { name: "deploy", ts: 2 }, previewOnly: true }],
+  ])("comes alive on the plain answer after %s, never on a bubble that hides its face", (_, extra) => {
+    expect(pick([line, said("w", extra), said("a")])).toBe("a");
+    expect(pick([line, said("a"), said("w", extra)])).toBe("a");
+    expect(pick([line, said("w", extra)])).toBeUndefined();
+  });
+  it("stops a run at a command answer, and wakes no older turn's bubble when the window lost this turn's start", () => {
+    expect(pick([line, said("a"), said("c", { command: "/status" }), said("b")])).toBe("b");
+    expect(pick([said("old"), said("older")])).toBeUndefined();
   });
 });
 
