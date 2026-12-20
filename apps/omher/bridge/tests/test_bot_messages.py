@@ -647,7 +647,7 @@ def live_bridge(profiles=("scout",)):
         sent.append((event, fields))
         bridge.emitted_to.append(c.name)
 
-    async def begin(c, chat=None):
+    async def begin(c, chat=None, *, admission_id=None, goal_pending=None):
         sent.append(("turn.start", {}))
         bridge.emitted_to.append(c.name)
     bridge._chat_emit = emit
