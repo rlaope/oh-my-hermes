@@ -601,6 +601,31 @@ class Ops(unittest.TestCase):
         self.assertEqual(ob._voice_live_session_shape(dict(data, protocol="frameless_bidi")),
                          dict(base, protocol="frameless_bidi"))
 
+    def test_dictation_warmup_never_forwards_error_text(self):
+        for provider, error, expected in (
+            ('local', 'C:\\Users\\secret\\model.bin token=private', 'failed'),
+            ('local', '[WinError 126] ctranslate2.dll or one of its dependencies', 'failed'),
+            ('local', 'could not load MSVCP140.dll from C:\\Users\\private', 'failed'),
+            ('local', 'MSVCP140_1.dll was not found', 'missing_msvcp'),
+            ('local', 'msvcp140.dll is missing.', 'missing_msvcp'),
+            ('local', {'message': 'private'}, 'failed'),
+            ('groq', 'MSVCP140.dll was not found', 'failed'),
+        ):
+            with self.subTest(provider=provider, expected=expected):
+                self.hermes.reply = lambda path, body: answer(200, {
+                    'ok': True, 'action': 'error', 'provider': provider, 'error': error,
+                })
+                got = self.op('lease', kind='stt', lease='omher-dictation', active=True)
+                self.assertEqual(got, {'supported': True, 'active': True, 'warning': expected})
+        for kind, lease, active in [('tts', 'omher-dictation', True), ('stt', 'omher-call', True),
+                                    ('stt', 'omher-dictation', False)]:
+            self.assertEqual(self.op('lease', kind=kind, lease=lease, active=active),
+                             {'supported': True, 'active': active})
+        for action in ('noop', 'cached', 'loaded'):
+            self.hermes.reply = lambda path, body: answer(200, {'ok': True, 'action': action, 'warmed': False})
+            self.assertEqual(self.op('lease', kind='stt', lease='omher-dictation', active=True),
+                             {'supported': True, 'active': True})
+
     def test_realtime_live_status_session_and_lease(self):
         self.hermes.reply = lambda path, body: answer(200, {
             "ok": True, "mode": "gpt-live", "available": True, "reason": None, "model": "gpt-live-1", "voice": "marin",

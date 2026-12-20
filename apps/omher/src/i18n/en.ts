@@ -3167,6 +3167,8 @@ export const en = {
   "voice.cancel": "Cancel",
   "voice.continue": "Continue",
   "voice.opening": "Opening the microphone…",
+  "voice.warmupFailed": "Could not prepare the speech model. We’ll still try to transcribe.",
+  "voice.warmupRuntime": "Missing VC++ runtime. Install the official Microsoft Visual C++ v14 Redistributable for your architecture, then retry.",
   "voice.recording": "Recording",
   "voice.stopHint": "Enter or the mic button stops it, Esc discards it",
   "voice.transcribing": "Transcribing…",

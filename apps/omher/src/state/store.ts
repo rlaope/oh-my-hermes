@@ -3847,7 +3847,7 @@ export interface Actions {
   voiceSpeak(bot: string, text: string, part: number): Promise<VoiceSpeech>;
   voiceLiveStatus(bot: string): Promise<VoiceLiveStatus>;
   voiceLiveSession(bot: string, sdp: string, history?: VoiceLiveHistoryMessage[]): Promise<VoiceLiveSessionResult>;
-  voiceLease(bot: string, kind: "stt" | "tts", lease: string, active: boolean): Promise<{ supported: boolean; active: boolean }>;
+  voiceLease(bot: string, kind: "stt" | "tts", lease: string, active: boolean): Promise<{ supported: boolean; active: boolean; warning?: "failed" | "missing_msvcp" }>;
   voiceSetMode(bot: string, mode: VoiceChatMode): Promise<VoiceLiveStatus>;
   voiceSttStart(bot: string, sample_rate: number): Promise<{ stream_id: string }>;
   voiceSttChunk(bot: string, stream_id: string, data_base64: string): Promise<Record<string, never>>;
