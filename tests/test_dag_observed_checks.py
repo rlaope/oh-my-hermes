@@ -61,6 +61,22 @@ class LocalChecks(unittest.TestCase):
         result = self.accept()
         self.assertEqual((result["status"], result.get("reason")), ("refused", "criteria_evidence_" + reason))
 
+    def test_unreadable_receipt_blocks_settlement_until_restored(self):
+        self.open_check()
+        self.assertTrue(self.probe()["passed"])
+        store = self.home.omh / "runtime" / receipts.EVIDENCE_STORE_DIR
+        path, = store.glob("*/feat/api.json")
+        original = path.read_bytes()
+        valid = json.loads(original)
+        for malformed in (json.dumps(dict(valid, status=[])), json.dumps(dict(valid, source={})),
+                          "[" * 10000 + "]" * 10000):
+            with self.subTest(size=len(malformed)):
+                path.write_text(malformed, encoding="utf-8")
+                self.refused("missing")
+                self.assertEqual(path.read_text(encoding="utf-8"), malformed)
+        path.write_bytes(original)
+        self.assertEqual(self.accept()["verdict"], "verified")
+
     def test_met_line_without_receipt_is_refused(self):
         self.fixture.write_text(PASS.replace("True(True)", "True(False)"), encoding="utf-8")
         self.assertFalse(self.probe()["passed"])  # Before define, outside any open attempt.
