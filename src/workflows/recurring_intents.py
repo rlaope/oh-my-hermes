@@ -81,12 +81,21 @@ from __future__ import annotations
 import json
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from ..hashutil import sha256_text
-from ..local_store import atomic_write_json, ensure_dir, read_json_object, read_json_object_result, utc_now
+from ..local_store import (
+    atomic_write_json,
+    compact_utc_stamp,
+    ensure_dir,
+    read_json_object,
+    read_json_object_result,
+    string_list as _string_list,
+    utc_now,
+    validate_json_artifact_dir,
+)
 from ..paths import OmhPaths
 from ..system.secure_regular_file import SecureFileError, open_regular_read, read_bounded
 from .hermes_ops import (
@@ -1243,26 +1252,14 @@ def summarize_recurring_intent(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def validate_recurring_intent_store(paths: OmhPaths) -> dict[str, Any]:
-    records: list[dict[str, Any]] = []
-    errors: list[str] = []
-    seen: set[str] = set()
-    for intent_path in sorted(paths.recurring_intents_dir.glob("*.json")):
-        record, error = read_json_object_result(intent_path)
-        if error:
-            errors.append(f"{intent_path}: {error}")
-            continue
-        if record:
-            records.append(record)
-    for record in records:
-        intent_id = str(record.get("intent_id", ""))
-        if intent_id in seen:
-            errors.append(f"duplicate intent_id: {intent_id}")
-        seen.add(intent_id)
-        for error in validate_recurring_intent(record):
-            errors.append(f"{intent_id or '<unknown>'}: {error}")
-    index = read_json_object(paths.recurring_intents_index_path)
-    if index and index.get("schema_version") != RECURRING_INTENT_INDEX_SCHEMA_VERSION:
-        errors.append("recurring intent index cache has unsupported schema_version")
+    records, errors = validate_json_artifact_dir(
+        sorted(paths.recurring_intents_dir.glob("*.json")),
+        id_key="intent_id",
+        validate_record=validate_recurring_intent,
+        index_path=paths.recurring_intents_index_path,
+        valid_index_versions=(RECURRING_INTENT_INDEX_SCHEMA_VERSION,),
+        index_error_message="recurring intent index cache has unsupported schema_version",
+    )
     return {
         "schema_version": RECURRING_INTENT_VALIDATION_SCHEMA_VERSION,
         "ok": not errors,
@@ -1997,17 +1994,7 @@ def _default_title(text: str) -> str:
 
 
 def _stamp(value: datetime | str | None) -> str:
-    if value is None:
-        value = datetime.now(timezone.utc)
-    if isinstance(value, str):
-        try:
-            parsed = strict_fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return _slugify(value)[:32] or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        return _stamp(parsed)
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return compact_utc_stamp(value, fallback_slug=_slugify)
 
 
 def _slugify(value: str) -> str:
@@ -2016,16 +2003,6 @@ def _slugify(value: str) -> str:
 
 def _valid_intent_id(value: str) -> bool:
     return bool(_INTENT_ID_RE.fullmatch(str(value)))
-
-
-def _string_list(value: object) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, tuple):
-        value = list(value)
-    if not isinstance(value, list):
-        return [str(value).strip()] if str(value).strip() else []
-    return [str(item).strip() for item in value if str(item).strip()]
 
 
 def _preview(value: str, *, limit: int) -> str:

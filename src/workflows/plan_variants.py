@@ -42,7 +42,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any, Iterable
 
-from ..system.local_store import atomic_write_json
+from ..system.local_store import atomic_write_json, key_set_errors as _key_set_errors
 from ..system.paths import OmhPaths, ensure_project_store_ignored, project_artifact_dir
 
 
@@ -505,21 +505,6 @@ def _handoff_errors(handoff: object) -> list[str]:
     kinds = [candidate.get("kind") for candidate in candidates if isinstance(candidate, dict)]
     if kinds != list(PLAN_VARIANT_HANDOFF_CANDIDATE_KINDS):
         errors.append("next_handoff candidates must be the parent plan then the variant")
-    return errors
-
-
-def _key_set_errors(payload: object, expected: tuple[str, ...], label: str) -> list[str]:
-    if not isinstance(payload, dict):
-        return [f"{label} must be an object"]
-    present = set(payload)
-    allowed = set(expected)
-    errors: list[str] = []
-    missing = sorted(allowed - present)
-    if missing:
-        errors.append(f"{label} is missing keys: {', '.join(missing)}")
-    unexpected = sorted(present - allowed)
-    if unexpected:
-        errors.append(f"{label} has unexpected keys: {', '.join(unexpected)}")
     return errors
 
 

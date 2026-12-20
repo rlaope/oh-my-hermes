@@ -53,7 +53,7 @@ from ..system.metadata_safety import (
     is_secret_value_shaped,
     is_sensitive_metadata_text,
 )
-from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
+from ..system.local_store import parse_utc_stamp as _parse_stamp
 
 
 PLUGIN_CATALOG_SNAPSHOT_SCHEMA_VERSION: Final = "plugin_catalog_snapshot/v1"
@@ -390,22 +390,6 @@ def _bounded(diagnostics: list[str]) -> list[str]:
 def _entry_identity(entry: Mapping[str, Any]) -> str:
     identity = entry.get("plugin_id")
     return identity if isinstance(identity, str) else ""
-
-
-def _parse_stamp(value: object) -> datetime | None:
-    """An aware UTC datetime from an ISO-8601 timestamp, else None."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    text = value.strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = strict_fromisoformat(text)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
 
 
 def _format_stamp(value: datetime | None) -> str:

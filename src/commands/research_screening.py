@@ -23,7 +23,7 @@ from ..workflows.systematic_review import (
     parse_reviewer_models,
     prepare_tasks,
 )
-from .common import _print_json, _wants_json
+from .common import _has_generic_failure_signal, _print_json, _wants_json
 
 
 def _screening_merge_exit_code(payload: Any) -> int:
@@ -38,11 +38,8 @@ def _screening_merge_exit_code(payload: Any) -> int:
     Generic failure signals -- a refused or interrupted run, or a unit
     carrying a failure kind -- are never success either.
     """
-    summary = payload if isinstance(payload, dict) else {}
-    if summary.get("refused") or summary.get("interrupted"):
-        return 1
-    units = summary.get("units")
-    if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
+    summary, failed = _has_generic_failure_signal(payload)
+    if failed:
         return 1
     if summary.get("schema_version") == MERGE_SCHEMA_VERSION or "counts" in summary:
         counts = summary.get("counts")

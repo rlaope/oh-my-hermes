@@ -19,7 +19,6 @@ MAX_LOCATORS: Final = 8
 MAX_FIXTURES: Final = 64
 MAX_DEPTH: Final = 32
 _ACTIONS: Final = frozenset(("navigate", "read", "click", "extract", "submit"))
-_LOCATORS: Final = frozenset(("role", "label", "test_id", "attribute"))
 _ATTRIBUTES: Final = frozenset(("aria-label", "data-testid", "name"))
 _ID: Final = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _DIGEST: Final = re.compile(r"^[a-f0-9]{64}$")

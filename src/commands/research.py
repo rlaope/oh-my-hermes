@@ -31,7 +31,7 @@ from ..workflows.research_receipt_check import (
     ReceiptCheckInputError,
     check_draft_receipts,
 )
-from .common import _command_hermes_session_id, _paths, _print_json, _wants_json
+from .common import _command_hermes_session_id, _has_generic_failure_signal, _paths, _print_json, _wants_json
 from .research_screening import add_screening_commands
 
 
@@ -50,11 +50,8 @@ def _receipts_verify_exit_code(payload: Any) -> int:
     carrying a failure kind -- are never success either, so this mapper
     cannot be passed by ignoring them.
     """
-    summary = payload if isinstance(payload, dict) else {}
-    if summary.get("refused") or summary.get("interrupted"):
-        return 1
-    units = summary.get("units")
-    if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
+    summary, failed = _has_generic_failure_signal(payload)
+    if failed:
         return 1
     if summary.get("schema_version") == CITATION_RECEIPT_CHECK_SCHEMA_VERSION or "citations" in summary:
         citations = summary.get("citations")
@@ -147,11 +144,8 @@ def _litqa2_grade_exit_code(payload: Any) -> int:
     failure signals -- a refused or interrupted run, or a unit carrying a
     failure kind -- are never success either.
     """
-    summary = payload if isinstance(payload, dict) else {}
-    if summary.get("refused") or summary.get("interrupted"):
-        return 1
-    units = summary.get("units")
-    if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
+    summary, failed = _has_generic_failure_signal(payload)
+    if failed:
         return 1
     if summary.get("schema_version") == GRADE_SCHEMA_VERSION and summary.get("complete") is not True:
         return 1

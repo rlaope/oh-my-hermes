@@ -563,125 +563,79 @@ def record_goal_checkpoint(
     return goal
 
 
-def record_goal_blocker(
-    paths: OmhPaths,
-    goal_id: str,
-    summary: str,
-    *,
-    attempted_recovery: str = "",
-    missing_authority: str = "",
-    evidence_refs: Iterable[str] | None = None,
-    mark_goal_blocked: bool = False,
-    expected_revision: int | None = None,
-    mutation_id: str | None = None,
-    outcome: dict[str, Any] | None = None,
+def _append_goal_collection_item(
+    paths: OmhPaths, goal_id: str, *, collection_key: str, id_key: str, item_id: str,
+    item_payload: dict[str, Any], operation: str, terminal_action: str, expected_revision: int | None,
+    mutation_id: str | None, mutation_digest: str, outcome: dict[str, Any] | None, mark_goal_blocked: bool = False,
 ) -> dict[str, Any]:
-    if not summary.strip():
-        raise ValueError("blocker summary is required")
-    blocker_id = _mutation_item_id(mutation_id, "blocker")
     replay = {"deduped": False}
 
     def mutate(goal: dict[str, Any]) -> dict[str, Any] | None:
-        # See _item_id_already_present: this is the retry proof the bounded
-        # applied_mutations map can no longer give once the id was evicted.
-        if _item_id_already_present(goal.get("blockers"), "blocker_id", blocker_id):
+        if _item_id_already_present(goal.get(collection_key), id_key, item_id):
             replay["deduped"] = True
             return None
-        require_not_terminal(goal, "status", GOAL_TERMINAL_STATUSES, "record a blocker on this goal")
-        goal["blockers"].append(
-            {
-                "blocker_id": blocker_id,
-                "created_at": utc_now(),
-                "status": "active",
-                "summary": _safe_summary(summary),
-                "attempted_recovery": _safe_summary(attempted_recovery) if attempted_recovery.strip() else "",
-                "missing_authority": _safe_summary(missing_authority) if missing_authority.strip() else "",
-                "evidence_refs": _evidence_refs(evidence_refs),
-            }
-        )
+        require_not_terminal(goal, "status", GOAL_TERMINAL_STATUSES, terminal_action)
+        goal[collection_key].append({**item_payload, "created_at": utc_now()})
         if mark_goal_blocked:
             goal["status"] = "blocked"
         return goal
 
     goal, replayed = _guarded_goal_update(
-        paths,
-        goal_id,
-        mutate,
-        operation="record_goal_blocker",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "record_goal_blocker",
-            summary,
-            attempted_recovery,
-            missing_authority,
-            _evidence_refs(evidence_refs),
-            mark_goal_blocked,
-        ),
+        paths, goal_id, mutate, operation=operation, expected_revision=expected_revision,
+        mutation_id=mutation_id, mutation_digest=mutation_digest,
     )
     _record_goal_outcome(
-        outcome,
-        goal,
-        replayed=replayed or replay["deduped"],
-        applied=_item_id_already_present(goal.get("blockers"), "blocker_id", blocker_id),
+        outcome, goal, replayed=replayed or replay["deduped"],
+        applied=_item_id_already_present(goal.get(collection_key), id_key, item_id),
     )
     return goal
 
 
+def record_goal_blocker(
+    paths: OmhPaths, goal_id: str, summary: str, *, attempted_recovery: str = "",
+    missing_authority: str = "", evidence_refs: Iterable[str] | None = None,
+    mark_goal_blocked: bool = False, expected_revision: int | None = None,
+    mutation_id: str | None = None, outcome: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if not summary.strip():
+        raise ValueError("blocker summary is required")
+    blocker_id = _mutation_item_id(mutation_id, "blocker")
+    refs = _evidence_refs(evidence_refs)
+    return _append_goal_collection_item(
+        paths, goal_id, collection_key="blockers", id_key="blocker_id", item_id=blocker_id,
+        item_payload={
+            "blocker_id": blocker_id, "status": "active", "summary": _safe_summary(summary),
+            "attempted_recovery": _safe_summary(attempted_recovery) if attempted_recovery.strip() else "",
+            "missing_authority": _safe_summary(missing_authority) if missing_authority.strip() else "",
+            "evidence_refs": refs,
+        },
+        operation="record_goal_blocker", terminal_action="record a blocker on this goal",
+        expected_revision=expected_revision, mutation_id=mutation_id,
+        mutation_digest=_mutation_digest(
+            "record_goal_blocker", summary, attempted_recovery, missing_authority, refs, mark_goal_blocked
+        ),
+        outcome=outcome, mark_goal_blocked=mark_goal_blocked,
+    )
+
+
 def record_goal_quality_gate(
-    paths: OmhPaths,
-    goal_id: str,
-    summary: str,
-    *,
-    status: str = "passed",
-    evidence_refs: Iterable[str] | None = None,
-    expected_revision: int | None = None,
-    mutation_id: str | None = None,
-    outcome: dict[str, Any] | None = None,
+    paths: OmhPaths, goal_id: str, summary: str, *, status: str = "passed",
+    evidence_refs: Iterable[str] | None = None, expected_revision: int | None = None,
+    mutation_id: str | None = None, outcome: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if status not in QUALITY_GATE_STATUSES:
         raise ValueError(f"unsupported quality gate status: {status}")
     if not summary.strip():
         raise ValueError("quality gate summary is required")
     quality_gate_id = _mutation_item_id(mutation_id, "quality-gate")
-    replay = {"deduped": False}
-
-    def mutate(goal: dict[str, Any]) -> dict[str, Any] | None:
-        # See _item_id_already_present: this is the retry proof the bounded
-        # applied_mutations map can no longer give once the id was evicted.
-        if _item_id_already_present(goal.get("quality_gates"), "quality_gate_id", quality_gate_id):
-            replay["deduped"] = True
-            return None
-        require_not_terminal(goal, "status", GOAL_TERMINAL_STATUSES, "record a quality gate on this goal")
-        goal["quality_gates"].append(
-            {
-                "quality_gate_id": quality_gate_id,
-                "created_at": utc_now(),
-                "status": status,
-                "summary": _safe_summary(summary),
-                "evidence_refs": _evidence_refs(evidence_refs),
-            }
-        )
-        return goal
-
-    goal, replayed = _guarded_goal_update(
-        paths,
-        goal_id,
-        mutate,
-        operation="record_goal_quality_gate",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "record_goal_quality_gate", summary, status, _evidence_refs(evidence_refs)
-        ),
+    refs = _evidence_refs(evidence_refs)
+    return _append_goal_collection_item(
+        paths, goal_id, collection_key="quality_gates", id_key="quality_gate_id", item_id=quality_gate_id,
+        item_payload={"quality_gate_id": quality_gate_id, "status": status, "summary": _safe_summary(summary), "evidence_refs": refs},
+        operation="record_goal_quality_gate", terminal_action="record a quality gate on this goal",
+        expected_revision=expected_revision, mutation_id=mutation_id,
+        mutation_digest=_mutation_digest("record_goal_quality_gate", summary, status, refs), outcome=outcome,
     )
-    _record_goal_outcome(
-        outcome,
-        goal,
-        replayed=replayed or replay["deduped"],
-        applied=_item_id_already_present(goal.get("quality_gates"), "quality_gate_id", quality_gate_id),
-    )
-    return goal
 
 
 def slop_cleanup_arm_needed(goal: dict[str, Any]) -> bool:
@@ -1567,21 +1521,27 @@ def _validate_checkpoints(checkpoints: Any, errors: list[str]) -> None:
             errors.append(f"checkpoints[{index}].observed_tree must be a string")
 
 
-def _validate_blockers(blockers: Any, errors: list[str]) -> None:
-    if not isinstance(blockers, list):
-        errors.append("blockers must be a list")
+def _validate_goal_entries(
+    items: Any, *, field: str, id_key: str, label: str, valid_statuses: tuple[str, ...] | frozenset[str], errors: list[str],
+) -> None:
+    if not isinstance(items, list):
+        errors.append(f"{field} must be a list")
         return
-    _validate_unique_item_ids(blockers, "blocker_id", "blocker", errors)
-    for index, blocker in enumerate(blockers, start=1):
-        if not isinstance(blocker, dict):
-            errors.append(f"blockers[{index}] must be an object")
+    _validate_unique_item_ids(items, id_key, label, errors)
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            errors.append(f"{field}[{index}] must be an object")
             continue
-        if blocker.get("status") not in BLOCKER_STATUSES:
-            errors.append(f"blockers[{index}].status is invalid")
-        if not str(blocker.get("summary", "")).strip():
-            errors.append(f"blockers[{index}].summary is required")
-        if not isinstance(blocker.get("evidence_refs"), list):
-            errors.append(f"blockers[{index}].evidence_refs must be a list")
+        if item.get("status") not in valid_statuses:
+            errors.append(f"{field}[{index}].status is invalid")
+        if not str(item.get("summary", "")).strip():
+            errors.append(f"{field}[{index}].summary is required")
+        if not isinstance(item.get("evidence_refs"), list):
+            errors.append(f"{field}[{index}].evidence_refs must be a list")
+
+
+def _validate_blockers(blockers: Any, errors: list[str]) -> None:
+    _validate_goal_entries(blockers, field="blockers", id_key="blocker_id", label="blocker", valid_statuses=BLOCKER_STATUSES, errors=errors)
 
 
 def _failure_fields_errors(goal: dict[str, Any]) -> list[str]:
@@ -1604,17 +1564,4 @@ def _failure_fields_errors(goal: dict[str, Any]) -> list[str]:
 
 
 def _validate_quality_gates(quality_gates: Any, errors: list[str]) -> None:
-    if not isinstance(quality_gates, list):
-        errors.append("quality_gates must be a list")
-        return
-    _validate_unique_item_ids(quality_gates, "quality_gate_id", "quality gate", errors)
-    for index, gate in enumerate(quality_gates, start=1):
-        if not isinstance(gate, dict):
-            errors.append(f"quality_gates[{index}] must be an object")
-            continue
-        if gate.get("status") not in QUALITY_GATE_STATUSES:
-            errors.append(f"quality_gates[{index}].status is invalid")
-        if not str(gate.get("summary", "")).strip():
-            errors.append(f"quality_gates[{index}].summary is required")
-        if not isinstance(gate.get("evidence_refs"), list):
-            errors.append(f"quality_gates[{index}].evidence_refs must be a list")
+    _validate_goal_entries(quality_gates, field="quality_gates", id_key="quality_gate_id", label="quality gate", valid_statuses=QUALITY_GATE_STATUSES, errors=errors)

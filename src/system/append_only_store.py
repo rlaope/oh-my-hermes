@@ -37,10 +37,11 @@ import os
 import re
 import secrets
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .local_store import ensure_dir, ensure_file, file_lock
+from .local_store import ensure_dir, ensure_file, file_lock, parse_utc_stamp
 from .metadata_safety import is_sensitive_metadata_text, require_opaque_metadata_ref
 
 
@@ -393,3 +394,117 @@ def store_errors(
         )
     )
     return len(indexed), errors
+
+
+def bounded_error_line(value: str, *, limit: int = 200) -> str:
+    """One bounded, secret-free line for a failure sidecar log."""
+    raw = " ".join(str(value or "").split())
+    if not raw:
+        return ""
+    if is_sensitive_metadata_text(raw):
+        return "[redacted]"
+    return raw[:limit]
+
+
+def bounded_metadata_line(value: Any, *, field: str, limit: int, error: type[Exception]) -> str:
+    text = " ".join(str(value or "").split())
+    if not text:
+        raise error(f"{field} is required")
+    if len(text) > limit:
+        raise error(f"{field} must be at most {limit} characters")
+    if is_unsafe_metadata_line(text):
+        raise error(f"{field} must be one bounded metadata line without secrets, links, or paths")
+    return text
+
+
+def metadata_line_errors(value: Any, *, field: str, label: str, limit: int, required: bool = True) -> list[str]:
+    if not isinstance(value, str):
+        return [f"{label} {field} must be a string"]
+    if not value.strip():
+        return [f"{label} {field} is required"] if required else []
+    if len(value) > limit:
+        return [f"{label} {field} must be at most {limit} characters"]
+    if is_unsafe_metadata_line(value):
+        return [f"{label} {field} must not carry secrets, links, paths, or raw text"]
+    return []
+
+
+def is_sha256_hex(value: str) -> bool:
+    return len(value) == 64 and all(character in "0123456789abcdef" for character in value)
+
+
+def is_mapping_sequence(value: Any) -> bool:
+    return (
+        isinstance(value, Sequence)
+        and not isinstance(value, (str, bytes, bytearray))
+        and all(isinstance(row, Mapping) for row in value)
+    )
+
+
+def filter_store_records(
+    records: list[dict[str, Any]],
+    *,
+    run_id: str | None = None,
+    id_key: str | None = None,
+    id_value: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    if run_id is not None:
+        records = [record for record in records if str(record.get("run_id", "")) == run_id]
+    if id_key is not None and id_value is not None:
+        records = [record for record in records if str(record.get(id_key, "")) == id_value]
+    if limit is None:
+        return records
+    return [] if limit < 1 else records[-limit:]
+
+
+def record_age_seconds(recorded_at: str, now: str = "", *, unknown: int = -1) -> int:
+    recorded = parse_utc_stamp(recorded_at)
+    if recorded is None:
+        return unknown
+    reference = parse_utc_stamp(now) or datetime.now(timezone.utc)
+    age = int((reference - recorded).total_seconds())
+    return unknown if age < 0 else age
+
+
+def nested_status_boundary_errors(
+    value: object,
+    *,
+    allowed_statuses: frozenset[str] | set[str],
+    forbidden_claim_statuses: frozenset[str] | set[str],
+    claim_error_suffix: str,
+    path: str = "$",
+) -> list[str]:
+    errors: list[str] = []
+    if isinstance(value, dict):
+        for key, child in value.items():
+            child_path = f"{path}.{key}"
+            if path == "$" and key in {"status", "observation_status"}:
+                continue
+            if key == "status":
+                if str(child).casefold() not in allowed_statuses:
+                    errors.append(f"{child_path} must remain prepared or not_observed")
+            elif key.endswith("_status"):
+                if str(child).casefold() in forbidden_claim_statuses:
+                    errors.append(f"{child_path} {claim_error_suffix}")
+            errors.extend(
+                nested_status_boundary_errors(
+                    child,
+                    allowed_statuses=allowed_statuses,
+                    forbidden_claim_statuses=forbidden_claim_statuses,
+                    claim_error_suffix=claim_error_suffix,
+                    path=child_path,
+                )
+            )
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            errors.extend(
+                nested_status_boundary_errors(
+                    child,
+                    allowed_statuses=allowed_statuses,
+                    forbidden_claim_statuses=forbidden_claim_statuses,
+                    claim_error_suffix=claim_error_suffix,
+                    path=f"{path}[{index}]",
+                )
+            )
+    return errors

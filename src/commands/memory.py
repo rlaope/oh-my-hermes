@@ -117,7 +117,7 @@ from ..workflows.memory_migration import (
     write_memory_migration_ledger,
 )
 from ..workflows.memory_wiki_export import export_memory_wiki
-from .common import _paths, _print_json
+from .common import _has_generic_failure_signal, _paths, _print_json
 
 
 def cmd_memory_project_identity(args: argparse.Namespace) -> int:
@@ -1029,11 +1029,8 @@ def _memory_retire_exit_code(payload: Any) -> int:
     unit that failed -- are never success either, so this mapper cannot be
     passed by refusing everything or by ignoring everything.
     """
-    summary = payload if isinstance(payload, dict) else {}
-    if summary.get("refused") or summary.get("interrupted"):
-        return 1
-    units = summary.get("units")
-    if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
+    summary, failed = _has_generic_failure_signal(payload)
+    if failed:
         return 1
     if str(summary.get("target_record_id", "") or ""):
         skipped = summary.get("skipped")

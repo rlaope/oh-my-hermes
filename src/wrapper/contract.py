@@ -6755,27 +6755,34 @@ def _work_status_interaction(
     }, None)
 
 
-def _operating_brief_chat_response(
+def _card_chat_response(
     *,
-    selected: str,
+    workflow: str,
+    config: dict[str, object],
     policy_next_action: str,
     policy: dict[str, object],
     decision: dict[str, object],
     action: str,
     thread_key: str,
     workflow_explanation_reason: str,
-) -> dict[str, object] | None:
-    if selected in _WORKFLOW_OPERATIONS_CHAT_CARDS:
-        return None
-    workflow = selected if selected in _OPERATING_BRIEF_CHAT_CARDS else _OPERATING_BRIEF_WORKFLOW_BY_NEXT_ACTION.get(policy_next_action, "")
-    if not workflow:
-        return None
-    config = _OPERATING_BRIEF_CHAT_CARDS[workflow]
-    next_action = str(config["next_action"])
+    default_boundary: str,
+    apply_claim_suffix: bool = False,
+    ensure_not_execution: bool = False,
+    actions: list[dict[str, object]] | None = None,
+    extra_updates: dict[str, object] | None = None,
+) -> dict[str, object]:
     action_specs = config.get("actions", [])
-    actions = [_action_from_spec(spec) for spec in action_specs if isinstance(spec, dict)]
-    evidence_boundary = str(policy.get("evidence_boundary", "")) or "This prepared operating card is not observed work evidence."
-    extra_state = {
+    resolved_actions = (
+        actions if actions is not None else [_action_from_spec(spec) for spec in action_specs if isinstance(spec, dict)]
+    )
+    evidence_boundary = str(policy.get("evidence_boundary", "")) or default_boundary
+    if apply_claim_suffix:
+        claim_boundary_suffix = str(config.get("claim_boundary_suffix", "")).strip()
+        if claim_boundary_suffix and claim_boundary_suffix.lower() not in evidence_boundary.lower():
+            evidence_boundary = f"{evidence_boundary} {claim_boundary_suffix}".strip()
+    if ensure_not_execution and "execution" not in evidence_boundary.lower():
+        evidence_boundary = f"{evidence_boundary} It is not execution evidence.".strip()
+    extra_state: dict[str, object] = {
         "route_action": action,
         "confidence": decision.get("confidence", "low"),
         "selected_workflow": workflow,
@@ -6785,230 +6792,141 @@ def _operating_brief_chat_response(
         "recommended_flow": list(config.get("recommended_flow", [])),
         "evidence_not_observed": list(config.get("evidence_not_observed", [])),
     }
-    if workflow == "context":
-        extra_state["frontier_policy"] = decision_frontier_policy()
-    if workflow == "visual-qa":
-        extra_state.update(build_prepared_web_visual_qa_chat_state())
+    if extra_updates:
+        extra_state.update(extra_updates)
     return _chat_response(
         kind=str(config["kind"]),
         headline=str(config["headline"]),
         body=str(config["body"]),
         phase=str(config["phase"]),
-        next_action=next_action,
+        next_action=str(config["next_action"]),
         thread_key=thread_key,
-        actions=actions,
+        actions=resolved_actions,
         claim_boundary=evidence_boundary,
         extra_state=extra_state,
     )
 
+
+def _operating_brief_chat_response(
+    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
+    action: str, thread_key: str, workflow_explanation_reason: str,
+) -> dict[str, object] | None:
+    if selected in _WORKFLOW_OPERATIONS_CHAT_CARDS:
+        return None
+    workflow = selected if selected in _OPERATING_BRIEF_CHAT_CARDS else _OPERATING_BRIEF_WORKFLOW_BY_NEXT_ACTION.get(policy_next_action, "")
+    if not workflow:
+        return None
+    extra_updates: dict[str, object] = {}
+    if workflow == "context":
+        extra_updates["frontier_policy"] = decision_frontier_policy()
+    if workflow == "visual-qa":
+        extra_updates.update(build_prepared_web_visual_qa_chat_state())
+    return _card_chat_response(
+        workflow=workflow, config=_OPERATING_BRIEF_CHAT_CARDS[workflow], policy_next_action=policy_next_action,
+        policy=policy, decision=decision, action=action, thread_key=thread_key,
+        workflow_explanation_reason=workflow_explanation_reason,
+        default_boundary="This prepared operating card is not observed work evidence.",
+        extra_updates=extra_updates,
+    )
+
+
 def _review_quality_chat_response(
-    *,
-    selected: str,
-    policy_next_action: str,
-    policy: dict[str, object],
-    decision: dict[str, object],
-    action: str,
-    thread_key: str,
-    workflow_explanation_reason: str,
+    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
+    action: str, thread_key: str, workflow_explanation_reason: str,
 ) -> dict[str, object] | None:
     if selected not in _REVIEW_QUALITY_CHAT_CARDS:
         return None
-    config = _REVIEW_QUALITY_CHAT_CARDS[selected]
-    next_action = str(config["next_action"])
-    action_specs = config.get("actions", [])
-    actions = [_action_from_spec(spec) for spec in action_specs if isinstance(spec, dict)]
-    evidence_boundary = str(policy.get("evidence_boundary", "")) or "This prepared review card is not observed review evidence."
-    claim_boundary_suffix = str(config.get("claim_boundary_suffix", "")).strip()
-    if claim_boundary_suffix and claim_boundary_suffix.lower() not in evidence_boundary.lower():
-        evidence_boundary = f"{evidence_boundary} {claim_boundary_suffix}".strip()
-    extra_state = {
-        "route_action": action,
-        "confidence": decision.get("confidence", "low"),
-        "selected_workflow": selected,
-        "workflow_explanation_reason": workflow_explanation_reason,
-        "policy_next_action": policy_next_action,
-        "artifact_schema": str(config["artifact_schema"]),
-        "recommended_flow": list(config.get("recommended_flow", [])),
-        "evidence_not_observed": list(config.get("evidence_not_observed", [])),
-    }
-    if selected == "visual-qa":
-        extra_state.update(build_prepared_web_visual_qa_chat_state())
-    return _chat_response(
-        kind=str(config["kind"]),
-        headline=str(config["headline"]),
-        body=str(config["body"]),
-        phase=str(config["phase"]),
-        next_action=next_action,
-        thread_key=thread_key,
-        actions=actions,
-        claim_boundary=evidence_boundary,
-        extra_state=extra_state,
+    extra_updates = build_prepared_web_visual_qa_chat_state() if selected == "visual-qa" else None
+    return _card_chat_response(
+        workflow=selected, config=_REVIEW_QUALITY_CHAT_CARDS[selected], policy_next_action=policy_next_action,
+        policy=policy, decision=decision, action=action, thread_key=thread_key,
+        workflow_explanation_reason=workflow_explanation_reason,
+        default_boundary="This prepared review card is not observed review evidence.",
+        apply_claim_suffix=True, extra_updates=extra_updates,
     )
 
 
 def _meta_router_chat_response(
-    *,
-    selected: str,
-    policy_next_action: str,
-    policy: dict[str, object],
-    decision: dict[str, object],
-    action: str,
-    thread_key: str,
-    workflow_explanation_reason: str,
+    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
+    action: str, thread_key: str, workflow_explanation_reason: str,
 ) -> dict[str, object] | None:
     if selected not in _META_ROUTER_CHAT_CARDS:
         return None
-    config = _META_ROUTER_CHAT_CARDS[selected]
-    next_action = str(config["next_action"])
-    action_specs = config.get("actions", [])
-    actions = [_action_from_spec(spec) for spec in action_specs if isinstance(spec, dict)]
-    evidence_boundary = str(policy.get("evidence_boundary", "")) or (
-        "A meta-routing decision names the workflow(s) to run; it is not execution, review, CI, or merge evidence."
-    )
-    return _chat_response(
-        kind=str(config["kind"]),
-        headline=str(config["headline"]),
-        body=str(config["body"]),
-        phase=str(config["phase"]),
-        next_action=next_action,
-        thread_key=thread_key,
-        actions=actions,
-        claim_boundary=evidence_boundary,
-        extra_state={
-            "route_action": action,
-            "confidence": decision.get("confidence", "low"),
-            "selected_workflow": selected,
-            "workflow_explanation_reason": workflow_explanation_reason,
-            "policy_next_action": policy_next_action,
-            "artifact_schema": str(config["artifact_schema"]),
-            "recommended_flow": list(config.get("recommended_flow", [])),
-            "evidence_not_observed": list(config.get("evidence_not_observed", [])),
-        },
+    return _card_chat_response(
+        workflow=selected, config=_META_ROUTER_CHAT_CARDS[selected], policy_next_action=policy_next_action,
+        policy=policy, decision=decision, action=action, thread_key=thread_key,
+        workflow_explanation_reason=workflow_explanation_reason,
+        default_boundary="A meta-routing decision names the workflow(s) to run; it is not execution, review, CI, or merge evidence.",
     )
 
 
 def _delivery_runtime_chat_response(
-    *,
-    selected: str,
-    policy_next_action: str,
-    policy: dict[str, object],
-    decision: dict[str, object],
-    action: str,
-    thread_key: str,
-    workflow_explanation_reason: str,
+    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
+    action: str, thread_key: str, workflow_explanation_reason: str,
 ) -> dict[str, object] | None:
     if selected not in _DELIVERY_RUNTIME_CHAT_CARDS:
         return None
-    config = _DELIVERY_RUNTIME_CHAT_CARDS[selected]
-    next_action = str(config["next_action"])
-    action_specs = config.get("actions", [])
-    actions = [_action_from_spec(spec) for spec in action_specs if isinstance(spec, dict)]
-    evidence_boundary = str(policy.get("evidence_boundary", "")) or "This prepared delivery/runtime card is not observed execution evidence."
-    if "execution" not in evidence_boundary.lower():
-        evidence_boundary = f"{evidence_boundary} It is not execution evidence.".strip()
-    return _chat_response(
-        kind=str(config["kind"]),
-        headline=str(config["headline"]),
-        body=str(config["body"]),
-        phase=str(config["phase"]),
-        next_action=next_action,
-        thread_key=thread_key,
-        actions=actions,
-        claim_boundary=evidence_boundary,
-        extra_state={
-            "route_action": action,
-            "confidence": decision.get("confidence", "low"),
-            "selected_workflow": selected,
-            "workflow_explanation_reason": workflow_explanation_reason,
-            "policy_next_action": policy_next_action,
-            "artifact_schema": str(config["artifact_schema"]),
-            "recommended_flow": list(config.get("recommended_flow", [])),
-            "evidence_not_observed": list(config.get("evidence_not_observed", [])),
-        },
+    return _card_chat_response(
+        workflow=selected, config=_DELIVERY_RUNTIME_CHAT_CARDS[selected], policy_next_action=policy_next_action,
+        policy=policy, decision=decision, action=action, thread_key=thread_key,
+        workflow_explanation_reason=workflow_explanation_reason,
+        default_boundary="This prepared delivery/runtime card is not observed execution evidence.",
+        ensure_not_execution=True,
     )
 
 
 def _workflow_operations_chat_response(
-    *,
-    selected: str,
-    policy_next_action: str,
-    policy: dict[str, object],
-    decision: dict[str, object],
-    action: str,
-    thread_key: str,
-    workflow_explanation_reason: str,
+    *, selected: str, policy_next_action: str, policy: dict[str, object], decision: dict[str, object],
+    action: str, thread_key: str, workflow_explanation_reason: str,
 ) -> dict[str, object] | None:
     if selected not in _WORKFLOW_OPERATIONS_CHAT_CARDS:
         return None
     config = _WORKFLOW_OPERATIONS_CHAT_CARDS[selected]
-    next_action = str(config["next_action"])
-    action_specs = config.get("actions", [])
-    actions = [_action_from_spec(spec) for spec in action_specs if isinstance(spec, dict)]
+    actions = [_action_from_spec(spec) for spec in config.get("actions", []) if isinstance(spec, dict)]
     if selected == "agent-board":
+        agent_board_payloads: dict[str, dict[str, object]] = {
+            "prepare_agent_board_card": {
+                "tool_name": "omh_agent_board", "arguments": {"action": "prepare"},
+                "required_input": ["request_id", "coordination", "operation", "board", "profile", "arguments"],
+                "coordination_options": {"durable": "kanban", "bounded_research": "delegation"},
+                "execution_policy": "prepare_only",
+            },
+            "refresh_status": {
+                "tool_name": "omh_agent_board", "arguments": {"action": "status"},
+                "required_input": ["request_id"], "execution_policy": "read_only",
+            },
+            "show_status": {
+                "command_prefix": ["omh", "coding", "fanout", "status"],
+                "required_input": ["fanout_id"], "optional_input": ["unit_id"],
+                "wrapper_api": "omh.wrapper.contract.build_fanout_status_interaction",
+                "execution_policy": "read_only",
+            },
+        }
         for item in actions:
-            if item["id"] == "prepare_agent_board_card":
-                item["payload"] = {
-                    "tool_name": "omh_agent_board",
-                    "arguments": {"action": "prepare"},
-                    "required_input": ["request_id", "coordination", "operation", "board", "profile", "arguments"],
-                    "coordination_options": {"durable": "kanban", "bounded_research": "delegation"},
-                    "execution_policy": "prepare_only",
-                }
-            elif item["id"] == "refresh_status":
-                item["payload"] = {
-                    "tool_name": "omh_agent_board", "arguments": {"action": "status"},
-                    "required_input": ["request_id"], "execution_policy": "read_only",
-                }
-            elif item["id"] == "show_status":
-                item["payload"] = {
-                    "command_prefix": ["omh", "coding", "fanout", "status"],
-                    "required_input": ["fanout_id"], "optional_input": ["unit_id"],
-                    "wrapper_api": "omh.wrapper.contract.build_fanout_status_interaction",
-                    "execution_policy": "read_only",
-                }
-    if selected == "lifecycle-growth":
+            if item["id"] in agent_board_payloads:
+                item["payload"] = agent_board_payloads[str(item["id"])]
+    elif selected == "lifecycle-growth":
         for item in actions:
             if item["id"] == "prepare_lifecycle_growth":
                 item["payload"] = {
                     "command_prefix": ["omh", "runtime", "workflow-artifact", "lifecycle-growth"],
                     "operations": list(WORKFLOW_ARTIFACT_OPERATIONS["lifecycle-growth"]),
-                    "required_input": ["operation", "input"],
-                    "execution_policy": "metadata_only",
+                    "required_input": ["operation", "input"], "execution_policy": "metadata_only",
                 }
-    evidence_boundary = str(policy.get("evidence_boundary", "")) or "This prepared workflow operations card is not observed work evidence."
-    claim_boundary_suffix = str(config.get("claim_boundary_suffix", "")).strip()
-    if claim_boundary_suffix and claim_boundary_suffix.lower() not in evidence_boundary.lower():
-        evidence_boundary = f"{evidence_boundary} {claim_boundary_suffix}".strip()
-    extra_state = {
-        "route_action": action,
-        "confidence": decision.get("confidence", "low"),
-        "selected_workflow": selected,
-        "workflow_explanation_reason": workflow_explanation_reason,
-        "policy_next_action": policy_next_action,
-        "artifact_schema": str(config["artifact_schema"]),
-        "recommended_flow": list(config.get("recommended_flow", [])),
-        "evidence_not_observed": list(config.get("evidence_not_observed", [])),
-    }
+    extra_updates: dict[str, object] = {}
     if selected == "visual-qa":
-        extra_state.update(build_prepared_web_visual_qa_chat_state())
+        extra_updates.update(build_prepared_web_visual_qa_chat_state())
     if selected == "external-connector-readiness" and _route_is_realtime_voice_connector_request(decision):
-        extra_state["realtime_voice_trial"] = build_prepared_realtime_voice_chat_state()
-        extra_state["evidence_not_observed"] = [
-            "realtime voice trial execution",
-            "spoken turn observation",
-            "spoken tool action",
-            *extra_state["evidence_not_observed"],
+        extra_updates["realtime_voice_trial"] = build_prepared_realtime_voice_chat_state()
+        extra_updates["evidence_not_observed"] = [
+            "realtime voice trial execution", "spoken turn observation", "spoken tool action",
+            *list(config.get("evidence_not_observed", [])),
         ]
-    return _chat_response(
-        kind=str(config["kind"]),
-        headline=str(config["headline"]),
-        body=str(config["body"]),
-        phase=str(config["phase"]),
-        next_action=next_action,
-        thread_key=thread_key,
-        actions=actions,
-        claim_boundary=evidence_boundary,
-        extra_state=extra_state,
+    return _card_chat_response(
+        workflow=selected, config=config, policy_next_action=policy_next_action, policy=policy, decision=decision,
+        action=action, thread_key=thread_key, workflow_explanation_reason=workflow_explanation_reason,
+        default_boundary="This prepared workflow operations card is not observed work evidence.",
+        apply_claim_suffix=True, actions=actions, extra_updates=extra_updates,
     )
 
 
@@ -10149,9 +10067,19 @@ def _route_without_reason_code(route_payload: dict[str, object]) -> dict[str, ob
     return updated
 
 
-def _catalog_question_route_payload(route_payload: dict[str, object]) -> dict[str, object]:
+def _router_override_route_payload(
+    route_payload: dict[str, object],
+    *,
+    reason: str,
+    evidence_boundary: str,
+    matched: str,
+    next_action: str,
+    wrapper_guidance: str,
+    routing_instruction: str,
+) -> dict[str, object]:
     updated = _route_without_reason_code(route_payload)
     harness = primary_harness_for_skill(_ROUTER_SKILL)
+    score = max(10, _intish(updated.get("score", 0)))
     updated.update(
         {
             "action": "dispatch",
@@ -10159,22 +10087,22 @@ def _catalog_question_route_payload(route_payload: dict[str, object]) -> dict[st
             "candidate_harness": harness,
             "candidate_skill": _ROUTER_SKILL,
             "confidence": "high",
-            "reason": "Catalog question; show the OMH workflow picker instead of asking for shell command approval.",
+            "reason": reason,
             "recommendations": [
                 {
                     "confidence": "high",
-                    "evidence_boundary": "Skill picker routing is not plan acceptance, dispatch, execution, review, CI, or verification evidence.",
-                    "matched": ["catalog_question"],
-                    "next_action": "choose_skill",
+                    "evidence_boundary": evidence_boundary,
+                    "matched": [matched],
+                    "next_action": next_action,
                     "reasoning_demand": _reasoning_demand_for_skill(_ROUTER_SKILL),
-                    "score": max(10, _intish(updated.get("score", 0))),
+                    "score": score,
                     "skill": _ROUTER_SKILL,
-                    "wrapper_guidance": "Render the OMH workflow picker in chat; do not ask the user to approve `omh list` for catalog discovery.",
+                    "wrapper_guidance": wrapper_guidance,
                 }
             ],
-            "routing_instruction": "Show the OMH workflow picker for this catalog question.",
-            "routing_prompt_template": "Show the OMH workflow picker for this catalog question.\n\nUser message:\n{message}",
-            "score": max(10, _intish(updated.get("score", 0))),
+            "routing_instruction": routing_instruction,
+            "routing_prompt_template": f"{routing_instruction}\n\nUser message:\n{{message}}",
+            "score": score,
             "selected_harness": harness,
             "selected_skill": _ROUTER_SKILL,
             "threshold": "high",
@@ -10182,111 +10110,54 @@ def _catalog_question_route_payload(route_payload: dict[str, object]) -> dict[st
     )
     updated["route_explanation"] = route_explanation_payload(updated)
     return updated
+
+
+def _catalog_question_route_payload(route_payload: dict[str, object]) -> dict[str, object]:
+    return _router_override_route_payload(
+        route_payload,
+        reason="Catalog question; show the OMH workflow picker instead of asking for shell command approval.",
+        evidence_boundary="Skill picker routing is not plan acceptance, dispatch, execution, review, CI, or verification evidence.",
+        matched="catalog_question",
+        next_action="choose_skill",
+        wrapper_guidance="Render the OMH workflow picker in chat; do not ask the user to approve `omh list` for catalog discovery.",
+        routing_instruction="Show the OMH workflow picker for this catalog question.",
+    )
 
 
 def _omh_status_route_payload(route_payload: dict[str, object]) -> dict[str, object]:
-    updated = _route_without_reason_code(route_payload)
-    harness = primary_harness_for_skill(_ROUTER_SKILL)
-    updated.update(
-        {
-            "action": "dispatch",
-            "ambiguous": False,
-            "candidate_harness": harness,
-            "candidate_skill": _ROUTER_SKILL,
-            "confidence": "high",
-            "reason": "OMH status or next-action question; show probe-backed status instead of drafting a plan.",
-            "recommendations": [
-                {
-                    "confidence": "high",
-                    "evidence_boundary": "Status and roadmap output is local probe evidence only; it is not host plugin load, executor work, review, CI, or merge evidence.",
-                    "matched": ["omh_status_question"],
-                    "next_action": "show_status",
-                    "reasoning_demand": _reasoning_demand_for_skill(_ROUTER_SKILL),
-                    "score": max(10, _intish(updated.get("score", 0))),
-                    "skill": _ROUTER_SKILL,
-                    "wrapper_guidance": "Render the OMH status and capability roadmap in chat; do not ask for shell approval just to answer status.",
-                }
-            ],
-            "routing_instruction": "Show OMH status and next actions from the local probe roadmap.",
-            "routing_prompt_template": "Show OMH status and next actions from the local probe roadmap.\n\nUser message:\n{message}",
-            "score": max(10, _intish(updated.get("score", 0))),
-            "selected_harness": harness,
-            "selected_skill": _ROUTER_SKILL,
-            "threshold": "high",
-        }
+    return _router_override_route_payload(
+        route_payload,
+        reason="OMH status or next-action question; show probe-backed status instead of drafting a plan.",
+        evidence_boundary="Status and roadmap output is local probe evidence only; it is not host plugin load, executor work, review, CI, or merge evidence.",
+        matched="omh_status_question",
+        next_action="show_status",
+        wrapper_guidance="Render the OMH status and capability roadmap in chat; do not ask for shell approval just to answer status.",
+        routing_instruction="Show OMH status and next actions from the local probe roadmap.",
     )
-    updated["route_explanation"] = route_explanation_payload(updated)
-    return updated
 
 
 def _omh_quickstart_route_payload(route_payload: dict[str, object]) -> dict[str, object]:
-    updated = _route_without_reason_code(route_payload)
-    harness = primary_harness_for_skill(_ROUTER_SKILL)
-    updated.update(
-        {
-            "action": "dispatch",
-            "ambiguous": False,
-            "candidate_harness": harness,
-            "candidate_skill": _ROUTER_SKILL,
-            "confidence": "high",
-            "reason": "OMH first-use or post-setup question; show the quickstart card instead of drafting a plan.",
-            "recommendations": [
-                {
-                    "confidence": "high",
-                    "evidence_boundary": "Quickstart output is local setup and wrapper guidance only; it is not host plugin load, executor work, review, CI, or merge evidence.",
-                    "matched": ["omh_quickstart_question"],
-                    "next_action": "show_quickstart",
-                    "reasoning_demand": _reasoning_demand_for_skill(_ROUTER_SKILL),
-                    "score": max(10, _intish(updated.get("score", 0))),
-                    "skill": _ROUTER_SKILL,
-                    "wrapper_guidance": "Render the OMH quickstart card in chat; do not ask for shell approval just to answer first-use setup guidance.",
-                }
-            ],
-            "routing_instruction": "Show the OMH quickstart card and first-use Hermes prompts.",
-            "routing_prompt_template": "Show the OMH quickstart card and first-use Hermes prompts.\n\nUser message:\n{message}",
-            "score": max(10, _intish(updated.get("score", 0))),
-            "selected_harness": harness,
-            "selected_skill": _ROUTER_SKILL,
-            "threshold": "high",
-        }
+    return _router_override_route_payload(
+        route_payload,
+        reason="OMH first-use or post-setup question; show the quickstart card instead of drafting a plan.",
+        evidence_boundary="Quickstart output is local setup and wrapper guidance only; it is not host plugin load, executor work, review, CI, or merge evidence.",
+        matched="omh_quickstart_question",
+        next_action="show_quickstart",
+        wrapper_guidance="Render the OMH quickstart card in chat; do not ask for shell approval just to answer first-use setup guidance.",
+        routing_instruction="Show the OMH quickstart card and first-use Hermes prompts.",
     )
-    updated["route_explanation"] = route_explanation_payload(updated)
-    return updated
 
 
 def _omh_intro_route_payload(route_payload: dict[str, object]) -> dict[str, object]:
-    updated = _route_without_reason_code(route_payload)
-    harness = primary_harness_for_skill(_ROUTER_SKILL)
-    updated.update(
-        {
-            "action": "dispatch",
-            "ambiguous": False,
-            "candidate_harness": harness,
-            "candidate_skill": _ROUTER_SKILL,
-            "confidence": "high",
-            "reason": "OMH intro or usage question; show the compact Hermes-facing mental model before the full picker.",
-            "recommendations": [
-                {
-                    "confidence": "high",
-                    "evidence_boundary": "Context brief output is routing/help context only; it is not workflow execution, delivery, verification, review, CI, or merge evidence.",
-                    "matched": ["omh_intro_question"],
-                    "next_action": "show_context_brief",
-                    "reasoning_demand": _reasoning_demand_for_skill(_ROUTER_SKILL),
-                    "score": max(10, _intish(updated.get("score", 0))),
-                    "skill": _ROUTER_SKILL,
-                    "wrapper_guidance": "Render the OMH context brief first, then offer the workflow picker or quickstart card.",
-                }
-            ],
-            "routing_instruction": "Show the OMH context brief and offer the workflow picker as the next action.",
-            "routing_prompt_template": "Show the OMH context brief and offer the workflow picker as the next action.\n\nUser message:\n{message}",
-            "score": max(10, _intish(updated.get("score", 0))),
-            "selected_harness": harness,
-            "selected_skill": _ROUTER_SKILL,
-            "threshold": "high",
-        }
+    return _router_override_route_payload(
+        route_payload,
+        reason="OMH intro or usage question; show the compact Hermes-facing mental model before the full picker.",
+        evidence_boundary="Context brief output is routing/help context only; it is not workflow execution, delivery, verification, review, CI, or merge evidence.",
+        matched="omh_intro_question",
+        next_action="show_context_brief",
+        wrapper_guidance="Render the OMH context brief first, then offer the workflow picker or quickstart card.",
+        routing_instruction="Show the OMH context brief and offer the workflow picker as the next action.",
     )
-    updated["route_explanation"] = route_explanation_payload(updated)
-    return updated
 
 
 def _roadmap_next_actions(roadmap: dict[str, Any], *, limit: int) -> list[dict[str, object]]:

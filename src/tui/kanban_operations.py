@@ -50,14 +50,6 @@ from .width import truncate_line, wrap_line
 
 
 _FENCED_ENV_KEYS = WORKER_FENCE_VARS
-_DISPOSITION_VALUES = (
-    "read_only",
-    "interactive",
-    "guarded_write",
-    "supported_native_handoff",
-    "system_owned",
-    "unsupported",
-)
 
 
 @dataclass(frozen=True)

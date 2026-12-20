@@ -336,7 +336,6 @@ def reset_stashed_answers() -> None:
 SHELL_ROUND_END_TOOLS: Final = frozenset({"terminal", "execute_code"})
 SHELL_ROUND_END_KEY: Final = "omh_round_end"
 _LOG = logging.getLogger("omh.verify_hooks")
-_is_readonly_shell_command = is_readonly_shell_command
 
 
 def annotate_shell_round_end(*, tool_name: object, result: object, session_id: object,

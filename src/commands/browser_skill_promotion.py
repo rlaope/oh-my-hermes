@@ -28,7 +28,7 @@ from ..workflows.browser_skill_promotion_approval import BrowserSkillPromotionAp
 from ..workflows.browser_skill_promotion_plan import BrowserSkillPromotionPlanError
 from ..workflows.browser_workflow_learning import BrowserTraceError
 from ..workflows.skill_promotion_source import SkillPromotionSourceError
-from .common import _print_json
+from .common import _has_generic_failure_signal, _print_json
 
 
 # A promoted skill is visible only while its managed `SKILL.md` validates, so
@@ -56,11 +56,8 @@ def _skill_promotion_exit_code(payload: Any) -> int:
     refused or interrupted run, or a unit carrying a failure kind -- are never
     success either, so this mapper cannot be passed by ignoring them.
     """
-    summary = payload if isinstance(payload, dict) else {}
-    if summary.get("refused") or summary.get("interrupted"):
-        return 1
-    units = summary.get("units")
-    if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
+    summary, failed = _has_generic_failure_signal(payload)
+    if failed:
         return 1
     if str(summary.get("status", "")) in _PROMOTION_NOT_INSTALLED_STATUSES:
         return 1

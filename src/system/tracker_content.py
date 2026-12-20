@@ -15,7 +15,6 @@ TRACKER_ROUTE: Final = "github-event-ops"
 _MAX_INPUT_BYTES: Final = 72 * 1024
 _MAX_CONTENT_BYTES: Final = 64 * 1024
 _MAX_DEPTH: Final = 12
-_MAX_CONTENT_PARTS: Final = 3
 _SUPPORTED_EVENTS: Final = frozenset({"issues", "pull_request", "issue_comment"})
 _RESERVED_UNSUPPORTED_EVENTS: Final = frozenset({"pull_request_review_comment"})
 

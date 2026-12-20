@@ -18,7 +18,7 @@ from ..maintenance.profile_isolation import (
     compare_profile_isolation,
     parse_profile_ref,
 )
-from .common import _print_json
+from .common import _has_generic_failure_signal, _print_json
 
 
 def run_profile_isolation(args: argparse.Namespace) -> int:
@@ -79,13 +79,8 @@ def _profile_isolation_exit_code(report: Any) -> int:
     carrying a failure kind -- are never success either, so this mapper cannot
     be passed by ignoring them.
     """
-    summary = report if isinstance(report, dict) else {}
-    if summary.get("refused") or summary.get("interrupted"):
-        return 1
-    units = summary.get("units")
-    if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
-        return 1
-    if summary.get("leaked_surfaces"):
+    summary, failed = _has_generic_failure_signal(report)
+    if failed or summary.get("leaked_surfaces"):
         return 1
     return 3 if summary.get("unknown_surfaces") else 0
 

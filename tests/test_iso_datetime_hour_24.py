@@ -291,6 +291,10 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
         "omh.surfaces.hermes_processes", [lambda m: m._coerce_datetime]),
     ("src/surfaces/menubar_status.py", "_parse_datetime"): (
         "omh.surfaces.menubar_status", [lambda m: m._parse_datetime]),
+    ("src/system/local_store.py", "compact_utc_stamp"): (
+        "omh.system.local_store", [lambda m: m.compact_utc_stamp]),
+    ("src/system/local_store.py", "parse_utc_stamp"): (
+        "omh.system.local_store", [lambda m: m.parse_utc_stamp]),
     ("src/tui/panels.py", "_epoch"): ("omh.tui.panels", [lambda m: m._epoch]),
     ("src/workflows/_memory_lifecycle_scan.py", "parse_time"): (
         "omh.workflows._memory_lifecycle_scan", [lambda m: m.parse_time]),
@@ -298,8 +302,6 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
         "omh.workflows._memory_migration_reactivation_data", [lambda m: m._time]),
     ("src/workflows/_memory_store_validation.py", "parse_time"): (
         "omh.workflows._memory_store_validation", [lambda m: m.parse_time]),
-    ("src/workflows/approval_receipts.py", "_parse_stamp"): (
-        "omh.workflows.approval_receipts", [lambda m: m._parse_stamp]),
     ("src/workflows/decision_gate_receipts.py", "_timestamp"): (
         "omh.workflows.decision_gate_receipts", [lambda m: m._timestamp]),
     ("src/workflows/decision_gates.py", "_connector_receipt_errors"): (
@@ -309,7 +311,6 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
     ("src/workflows/external_action_readiness.py", "_parse_stamp"): (
         "omh.workflows.external_action_readiness", [lambda m: m._parse_stamp]),
     ("src/workflows/goal_journey.py", "_parse_time"): ("omh.workflows.goal_journey", [lambda m: m._parse_time]),
-    ("src/workflows/hermes_ops.py", "_stamp"): ("omh.workflows.hermes_ops", [lambda m: m._stamp]),
     ("src/workflows/lifecycle_growth_analysis.py", "_observed_time"): (
         "omh.workflows.lifecycle_growth_analysis", [lambda m: m._observed_time]),
     ("src/workflows/lifecycle_growth_configuration_values.py", "timestamp"): (
@@ -318,14 +319,9 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
         "omh.workflows.loop_executor_observations", [lambda m: m.observed_time]),
     ("src/workflows/loop_validation_primitives.py", "is_utc_rfc3339"): (
         "omh.workflows.loop_validation_primitives", [lambda m: m.is_utc_rfc3339]),
-    ("src/workflows/materials.py", "_stamp"): ("omh.workflows.materials", [lambda m: m._stamp]),
     ("src/workflows/memory_batches.py", "_parse_time"): ("omh.workflows.memory_batches", [lambda m: m._parse_time]),
     ("src/workflows/memory_sync_fidelity_validation.py", "observed_at"): (
         "omh.workflows.memory_sync_fidelity_validation", [lambda m: m.observed_at]),
-    ("src/workflows/operations.py", "_stamp"): ("omh.workflows.operations", [lambda m: m._stamp]),
-    ("src/workflows/paper_learning.py", "_stamp"): ("omh.workflows.paper_learning", [lambda m: m._stamp]),
-    ("src/workflows/plugin_catalog_snapshots.py", "_parse_stamp"): (
-        "omh.workflows.plugin_catalog_snapshots", [lambda m: m._parse_stamp]),
     ("src/workflows/product_discovery_artifacts.py", "_stamp"): (
         "omh.workflows.product_discovery_artifacts", [lambda m: lambda s: m._stamp(s, "observed_at")]),
     ("src/workflows/product_discovery_validation.py", "_time"): (
@@ -335,14 +331,10 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
     ("src/workflows/provider_profile_posture.py", "_host_observations"): (
         "omh.workflows.provider_profile_posture",
         [lambda m: lambda s: m._host_observations([{"kind": "host-kind", "reference": "host-ref", "observed_at": s}])]),
-    ("src/workflows/realtime_voice_trial_receipts.py", "_parse_stamp"): (
-        "omh.workflows.realtime_voice_trial_receipts", [lambda m: m._parse_stamp]),
     ("src/workflows/recurring_intents.py", "_valid_cron_binding_time"): (
         "omh.workflows.recurring_intents", [lambda m: m._valid_cron_binding_time]),
-    ("src/workflows/recurring_intents.py", "_stamp"): ("omh.workflows.recurring_intents", [lambda m: m._stamp]),
     ("src/workflows/rejected_decision_evidence.py", "_timestamp"): (
         "omh.workflows.rejected_decision_evidence", [lambda m: m._timestamp]),
-    ("src/workflows/research_department.py", "_stamp"): ("omh.workflows.research_department", [lambda m: m._stamp]),
     ("src/workflows/research_source_recovery.py", "_is_iso_timestamp"): (
         "omh.workflows.research_source_recovery", [lambda m: m._is_iso_timestamp]),
     ("src/workflows/sales_pipeline_gates.py", "parse_timestamp"): (
@@ -355,7 +347,6 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
         "omh.workflows.session_activity_receipts", [lambda m: m.parse_utc_stamp]),
     ("src/workflows/temporal_source_receipts.py", "_parse_stamp"): (
         "omh.workflows.temporal_source_receipts", [lambda m: m._parse_stamp]),
-    ("src/workflows/visual_summary.py", "_stamp"): ("omh.workflows.visual_summary", [lambda m: m._stamp]),
     ("src/workflows/web_qa_comparison.py", "_time"): ("omh.workflows.web_qa_comparison", [lambda m: m._time]),
     ("src/workflows/web_qa_motion_capture_store.py", "_utc"): (
         "omh.workflows.web_qa_motion_capture_store", [lambda m: lambda s: m._utc(s, "captured_at")]),
@@ -363,8 +354,6 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
         "omh.workflows.web_qa_observation", [lambda m: lambda s: m._utc(s, "captured_at")]),
     ("src/workflows/web_qa_observation_plan.py", "_utc_timestamp"): (
         "omh.workflows.web_qa_observation_plan", [lambda m: lambda s: m._utc_timestamp(s, "starts_at")]),
-    ("src/workflows/workspace_bindings.py", "_parse_stamp"): (
-        "omh.workflows.workspace_bindings", [lambda m: m._parse_stamp]),
 }
 
 

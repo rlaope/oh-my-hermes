@@ -10,7 +10,7 @@ from ..workflows.permission_rehearsal import (
     read_planned_calls,
     rehearse_planned_calls,
 )
-from .common import _paths, _print_json
+from .common import _has_generic_failure_signal, _paths, _print_json
 
 
 def cmd_ops_permission_rehearse(args: argparse.Namespace) -> int:
@@ -56,11 +56,8 @@ def _permission_rehearsal_exit_code(payload: Any) -> int:
     carrying a failure kind -- are never success either, so this mapper
     cannot be passed by ignoring them.
     """
-    summary = payload if isinstance(payload, dict) else {}
-    if summary.get("refused") or summary.get("interrupted"):
-        return 1
-    units = summary.get("units")
-    if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
+    summary, failed = _has_generic_failure_signal(payload)
+    if failed:
         return 1
     counts = summary.get("summary")
     if isinstance(counts, dict) and counts.get("refused"):

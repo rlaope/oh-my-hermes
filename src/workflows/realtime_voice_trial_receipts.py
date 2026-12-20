@@ -47,16 +47,15 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
 from typing import Any, Final
 
+from ..system.local_store import parse_utc_stamp as _parse_stamp
 from ..system.metadata_safety import (
     is_body_shaped_metadata_text,
     is_raw_pii_shaped,
     is_sensitive_metadata_text,
     require_opaque_metadata_ref,
 )
-from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 
 
 REALTIME_VOICE_TURN_SCHEMA_VERSION: Final = "realtime_voice_turn/v1"
@@ -1491,19 +1490,3 @@ def demo_realtime_voice_trials() -> dict[str, dict[str, Any]]:
         "telephony_streaming_fallback": fallback,
         "synthetic_smoke": synthetic,
     }
-
-
-def _parse_stamp(value: Any) -> datetime | None:
-    """An aware UTC datetime from an ISO-8601 timestamp, else None."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    text = value.strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = strict_fromisoformat(text)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)

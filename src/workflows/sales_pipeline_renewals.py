@@ -5,7 +5,6 @@ from collections import defaultdict
 from .sales_pipeline_gates import parse_date
 from .sales_pipeline_models import JsonObject, SalesPipelineContractError, SalesPipelineReviewInput
 
-_SIGNAL_FIELDS = ("health", "utilization", "support", "budget", "staffing")
 
 
 def build_sales_renewal_risk_annex(request: SalesPipelineReviewInput) -> JsonObject:

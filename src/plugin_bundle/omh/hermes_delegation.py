@@ -376,23 +376,34 @@ def mixture_chain_overrides_path(omh_home: str | Path | None = None) -> Path:
     return root / "routing" / "model-chains.json"
 
 
-def load_mixture_chain_overrides(
-    omh_home: str | Path | None = None,
-) -> tuple[dict[str, tuple[tuple[str, str], ...]], str]:
-    """Read the user's chain override document.
-
-    Returns ``(overrides, status)`` where status is ``absent``, ``applied``,
-    or ``invalid: <reason>``. Overrides map category name to a full
-    replacement chain; only categories the document names appear.
-    """
-    path = mixture_chain_overrides_path(omh_home)
+def _load_override_document(
+    path: Path,
+    parser: Any,
+    *,
+    empty: Any,
+    catch_recursion: bool = False,
+) -> tuple[Any, str]:
+    exc_types: tuple[type[BaseException], ...] = (
+        (OSError, UnicodeDecodeError, ValueError, RecursionError)
+        if catch_recursion
+        else (OSError, UnicodeDecodeError, ValueError)
+    )
     try:
         raw = _strict_json_loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {}, "absent"
-    except (OSError, UnicodeDecodeError, ValueError):
-        return {}, "invalid: unreadable JSON"
-    return parse_mixture_chain_overrides(raw)
+        return empty, "absent"
+    except exc_types:
+        return empty, "invalid: unreadable JSON"
+    return parser(raw)
+
+
+def load_mixture_chain_overrides(
+    omh_home: str | Path | None = None,
+) -> tuple[dict[str, tuple[tuple[str, str], ...]], str]:
+    """Read the user's chain override document."""
+    return _load_override_document(
+        mixture_chain_overrides_path(omh_home), parse_mixture_chain_overrides, empty={}
+    )
 
 
 def parse_mixture_chain_overrides(
@@ -1007,20 +1018,10 @@ def provider_entitlements_path(omh_home: str | Path | None = None) -> Path:
 def load_provider_entitlements(
     omh_home: str | Path | None = None,
 ) -> tuple[dict[str, Any] | None, str]:
-    """Read the operator's provider-entitlement document.
-
-    Returns ``(entitlements, status)`` where status is ``absent``,
-    ``applied``, or ``invalid: <reason>``; an absent or invalid document
-    yields ``None`` so callers apply no shaping rather than half a document.
-    """
-    path = provider_entitlements_path(omh_home)
-    try:
-        raw = _strict_json_loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None, "absent"
-    except (OSError, UnicodeDecodeError, ValueError):
-        return None, "invalid: unreadable JSON"
-    return parse_provider_entitlements(raw)
+    """Read the operator's provider-entitlement document."""
+    return _load_override_document(
+        provider_entitlements_path(omh_home), parse_provider_entitlements, empty=None
+    )
 
 
 def parse_provider_entitlements(raw: object) -> tuple[dict[str, Any] | None, str]:
@@ -1495,19 +1496,10 @@ def model_provider_routes_path(omh_home: str | Path | None = None) -> Path:
 def load_model_provider_routes(
     omh_home: str | Path | None = None,
 ) -> tuple[dict[str, tuple[str, str]], str]:
-    """Read the user's alias -> (provider, model) document.
-
-    Returns ``(routes, status)`` where status is ``absent``, ``applied``, or
-    ``invalid: <reason>``, matching `load_mixture_chain_overrides`.
-    """
-    path = model_provider_routes_path(omh_home)
-    try:
-        raw = _strict_json_loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}, "absent"
-    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
-        return {}, "invalid: unreadable JSON"
-    return parse_model_provider_routes(raw)
+    """Read the user's alias -> (provider, model) document."""
+    return _load_override_document(
+        model_provider_routes_path(omh_home), parse_model_provider_routes, empty={}, catch_recursion=True
+    )
 
 
 def parse_model_provider_routes(
@@ -2520,20 +2512,10 @@ def model_price_overrides_path(omh_home: str | Path | None = None) -> Path:
 def load_model_price_overrides(
     omh_home: str | Path | None = None,
 ) -> tuple[dict[str, tuple[float, float, float | None]], str]:
-    """Read the user's price override document.
-
-    Returns ``(overrides, status)`` where status is ``absent``, ``applied``,
-    or ``invalid: <reason>``, matching `load_mixture_chain_overrides`. An
-    invalid document is ignored entirely rather than half-applied.
-    """
-    path = model_price_overrides_path(omh_home)
-    try:
-        raw = _strict_json_loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}, "absent"
-    except (OSError, UnicodeDecodeError, ValueError):
-        return {}, "invalid: unreadable JSON"
-    return parse_model_price_overrides(raw)
+    """Read the user's price override document."""
+    return _load_override_document(
+        model_price_overrides_path(omh_home), parse_model_price_overrides, empty={}
+    )
 
 
 def parse_model_price_overrides(
