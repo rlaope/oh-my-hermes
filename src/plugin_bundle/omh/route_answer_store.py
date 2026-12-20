@@ -40,7 +40,7 @@ from typing import Any, Iterator, Mapping
 from .awareness_delivery import _awareness_delivery_lock
 from .route_answer_consistency import INVALID_ANSWER_VERDICT, invalid_answer_reasons
 from .route_question_mode import route_question_mode_fields
-from .todo_store import strip_control_characters
+from .todo_store import prune_directory_records, reject_symlink_ancestry, strip_control_characters
 
 ROUTE_ANSWER_SCHEMA_VERSION = "route_question_answer/v1"
 # The row shape the corpus scorer reads. Restated here as a literal because
@@ -456,47 +456,19 @@ def _record_lock(destination: Path, *, root: Path) -> Iterator[None]:
 
 
 def _reject_symlink_ancestry(path: Path, *, root: Path) -> None:
-    current = path
-    while True:
-        if current.is_symlink():
-            raise RouteAnswerStoreError(f"refusing symlinked route answer path: {current}")
-        if current == root or current == current.parent:
-            return
-        current = current.parent
+    reject_symlink_ancestry(path, root=root, error_type=RouteAnswerStoreError, label="route answer")
 
 
 def _prune_stale_records(omh_home: Path, *, keep: Path) -> None:
-    """Drop records older than the stale bound; best effort, never fatal.
-
-    Only regular files this module names -- records, its own temporary files,
-    and the lock files beside them -- directly inside the directory are
-    considered, and the record just written is always kept. A lock file goes
-    only once the record it guards is gone: past the stale bound with no
-    record beside it nothing can be mid-write on it, since a writer creating
-    a record holds a lock that is seconds old.
-    """
-    directory = route_answer_dir(omh_home)
-    now = datetime.now(timezone.utc).timestamp()
-    try:
-        entries = list(os.scandir(directory))
-    except OSError:
-        return
-    for entry in entries:
-        if entry.name == keep.name:
-            continue
-        if _LOCK_NAME.fullmatch(entry.name):
-            if (directory / entry.name[1:-len(".lock")]).exists():
-                continue
-        elif not (_RECORD_NAME.fullmatch(entry.name) or _TEMPORARY_NAME.fullmatch(entry.name)):
-            continue
-        try:
-            if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
-                continue
-            if now - entry.stat(follow_symlinks=False).st_mtime <= ROUTE_ANSWER_STALE_SECONDS:
-                continue
-            os.unlink(entry.path)
-        except OSError:
-            continue
+    """Drop records older than the stale bound; best effort, never fatal."""
+    prune_directory_records(
+        route_answer_dir(omh_home),
+        keep=keep,
+        stale_seconds=ROUTE_ANSWER_STALE_SECONDS,
+        lock_name=_LOCK_NAME,
+        record_name=_RECORD_NAME,
+        temporary_name=_TEMPORARY_NAME,
+    )
 
 
 def _validated_digest(value: object) -> str:

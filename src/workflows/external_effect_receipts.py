@@ -66,7 +66,7 @@ from ..system.append_only_store import (
     record_fingerprint,
     redacted_ref,
     reference_errors,
-    store_errors,
+    validate_append_only_store,
 )
 from ..system.local_store import file_lock, read_jsonl_objects, utc_now
 from ..plugin_bundle.omh.run_records import (
@@ -689,35 +689,16 @@ def receipt_contradicts_success_claim(
 
 
 def validate_external_effect_receipt_store(path: Path, *, run_id: str | None = None) -> dict[str, Any]:
-    """Validate the receipt store, optionally scoped to one run's records.
-
-    Unscoped (`run_id=None`) this is the store's own report: unparseable lines,
-    every record's schema, and the integrity of the supersede chain. A line
-    that does not parse belongs to no run -- it has no `run_id` to read -- so it
-    is the store's fault and is reported here, once, never against a run that
-    happened to be validated while it sat there.
-
-    Scoped to a run, only that run's records and their chain are considered, so
-    one bad line elsewhere cannot fault a run that has nothing to do with it.
-    """
-    receipts, read_errors = read_jsonl_objects(path)
-    receipt_count, errors = store_errors(
+    """Validate the receipt store, optionally scoped to one run's records."""
+    return validate_append_only_store(
         path,
-        receipts,
-        read_errors,
+        schema_version=EXTERNAL_EFFECT_RECEIPT_STORE_VALIDATION_SCHEMA_VERSION,
         run_id=run_id,
         validate_record=validate_external_effect_receipt,
         label=_LABEL,
+        count_key="receipt_count",
+        mint_failure_count=len(read_external_effect_mint_failures(path)),
     )
-    return {
-        "schema_version": EXTERNAL_EFFECT_RECEIPT_STORE_VALIDATION_SCHEMA_VERSION,
-        "path": str(path),
-        "run_id": run_id or "",
-        "ok": not errors,
-        "receipt_count": receipt_count,
-        "mint_failure_count": len(read_external_effect_mint_failures(path)),
-        "errors": errors,
-    }
 
 
 def external_effect_mint_failures_path(store_path: Path) -> Path:

@@ -702,18 +702,3 @@ export async function handleDeviceBridgeEvent(ev: BridgeEvent, respond: DeviceRe
 
   return false;
 }
-
-/** Test-only helper to reset in-memory queues between unit tests. */
-export function _resetUserDeviceForTest(): void {
-  currentState = null;
-  pendingQueue = [];
-  activeRespondFn = null;
-  hasDeclaredActive = false;
-  mutationEpoch = 0;
-  declareChain = Promise.resolve();
-  recentlyExpired.clear();
-  mockAuthority.grants.clear();
-  mockAuthority.audit = [];
-  mockAuthority.setMode("off");
-  notify();
-}

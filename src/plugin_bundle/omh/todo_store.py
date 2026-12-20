@@ -1354,22 +1354,16 @@ def _stamped_session_ref(path: Path) -> str:
     return strip_control_characters(record.get("session_ref", ""))[:MAX_TODO_SESSION_REF_CHARS]
 
 
-def _prune_session_records(omh_home: Path, *, keep: Path) -> None:
-    """Drop per-session records the reader would already treat as stale.
-
-    Best effort: a prune failure never fails the write that triggered it.
-    Only regular files this module names -- session records, its own
-    temporary files, and the lock files beside them -- directly inside the
-    session directory are considered, only once they are older than the stale
-    bound, and the record just written is always kept.
-
-    A lock file has one extra condition, because removing one that is still
-    coordinating writers would let two of them into the record at once: it
-    goes only when the record it guards is already gone. Past the stale bound
-    with no record beside it, nothing can be mid-write on it -- a writer
-    creating a record holds a lock that is seconds old, not a day.
-    """
-    directory = todo_session_dir(omh_home)
+def prune_directory_records(
+    directory: Path,
+    *,
+    keep: Path,
+    stale_seconds: float,
+    lock_name: re.Pattern[str],
+    record_name: re.Pattern[str],
+    temporary_name: re.Pattern[str],
+) -> None:
+    """Drop stale regular records, temp files, and orphaned locks directly under `directory`."""
     now = datetime.now(timezone.utc).timestamp()
     try:
         entries = list(os.scandir(directory))
@@ -1378,28 +1372,42 @@ def _prune_session_records(omh_home: Path, *, keep: Path) -> None:
     for entry in entries:
         if entry.name == keep.name:
             continue
-        if _LOCK_NAME.fullmatch(entry.name):
+        if lock_name.fullmatch(entry.name):
             if (directory / entry.name[1:-len(".lock")]).exists():
                 continue
-        elif not (
-            _SESSION_RECORD_NAME.fullmatch(entry.name) or _TEMPORARY_NAME.fullmatch(entry.name)
-        ):
+        elif not (record_name.fullmatch(entry.name) or temporary_name.fullmatch(entry.name)):
             continue
         try:
             if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
                 continue
-            if now - entry.stat(follow_symlinks=False).st_mtime <= TODO_STALE_SECONDS:
+            if now - entry.stat(follow_symlinks=False).st_mtime <= stale_seconds:
                 continue
             os.unlink(entry.path)
         except OSError:
             continue
 
 
-def _reject_symlink_ancestry(path: Path, *, root: Path) -> None:
+def _prune_session_records(omh_home: Path, *, keep: Path) -> None:
+    """Drop per-session records the reader would already treat as stale."""
+    prune_directory_records(
+        todo_session_dir(omh_home),
+        keep=keep,
+        stale_seconds=TODO_STALE_SECONDS,
+        lock_name=_LOCK_NAME,
+        record_name=_SESSION_RECORD_NAME,
+        temporary_name=_TEMPORARY_NAME,
+    )
+
+
+def reject_symlink_ancestry(path: Path, *, root: Path, error_type: type[Exception], label: str) -> None:
     current = path
     while True:
         if current.is_symlink():
-            raise TodoStoreError(f"refusing symlinked todo path: {current}")
+            raise error_type(f"refusing symlinked {label} path: {current}")
         if current == root or current == current.parent:
             return
         current = current.parent
+
+
+def _reject_symlink_ancestry(path: Path, *, root: Path) -> None:
+    reject_symlink_ancestry(path, root=root, error_type=TodoStoreError, label="todo")

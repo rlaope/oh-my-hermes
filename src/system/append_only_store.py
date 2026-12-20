@@ -41,7 +41,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .local_store import ensure_dir, ensure_file, file_lock, parse_utc_stamp
+from .local_store import ensure_dir, ensure_file, file_lock, parse_utc_stamp, read_jsonl_objects
 from .metadata_safety import is_sensitive_metadata_text, require_opaque_metadata_ref
 
 
@@ -394,6 +394,43 @@ def store_errors(
         )
     )
     return len(indexed), errors
+
+
+def validate_append_only_store(
+    path: Path,
+    *,
+    schema_version: str,
+    run_id: str | None,
+    validate_record: Callable[[dict[str, Any]], list[str]],
+    label: str,
+    count_key: str,
+    mint_failure_count: int,
+    id_key: str = "receipt_id",
+    link_key: str = "supersedes_receipt_ref",
+    noun: str = "receipt",
+) -> dict[str, Any]:
+    """Build the standard append-only store validation report."""
+    records, read_errors = read_jsonl_objects(path)
+    count, errors = store_errors(
+        path,
+        records,
+        read_errors,
+        run_id=run_id,
+        validate_record=validate_record,
+        label=label,
+        id_key=id_key,
+        link_key=link_key,
+        noun=noun,
+    )
+    return {
+        "schema_version": schema_version,
+        "path": str(path),
+        "run_id": run_id or "",
+        "ok": not errors,
+        count_key: count,
+        "mint_failure_count": mint_failure_count,
+        "errors": errors,
+    }
 
 
 def bounded_error_line(value: str, *, limit: int = 200) -> str:
