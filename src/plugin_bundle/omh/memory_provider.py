@@ -71,6 +71,7 @@ if RecallStatus is None:
 from . import compaction_work_state as _compaction_work_state
 from .hermes_memory import (
     entry_digest,
+    ExpiryReadWindow,
     HermesMemoryFile,
     count_record_expiry,
     demotion_origin_ref,
@@ -187,6 +188,7 @@ from .memory_open_reminders import (
     render_open_reminder,
     select_open_reminder,
 )
+from .memory_sqlite_index import directory_fingerprint
 from .memory_state_files import state_file_lock, write_text_atomic, write_text_locked
 from .memory_thread_parent import auto_thread_parent_channel
 from .tools.memory_tool import REMEMBER_TOOL_SCHEMA, REMEMBER_TOOL_NAME, omh_remember_handler
@@ -375,6 +377,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # with the pack and becomes `returned_to_host` only when prefetch runs;
         # it never claims the host delivered it or a model used it.
         self._read_window = RecordReadWindow()
+        self._expiry_window = ExpiryReadWindow(lambda path: directory_fingerprint(path, max_files=131072))
         self._prepared_receipt: dict[str, Any] | None = None
         self._served_receipt: dict[str, Any] | None = None
         # The one `omh reminder:` line the rendered pack asks about an open
@@ -1530,6 +1533,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
     def _forget_recalled(self) -> None:
         """The conversation no longer holds what was served: the next turns may serve it again."""
         self._read_window.clear()
+        self._expiry_window.checked = None
         self._recalled, self._recalled_blocks, self._pack_blocks_digest = {}, "", ""
 
     def _recall_policy(self) -> tuple[dict[str, object], bool]:
@@ -1782,8 +1786,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
     ) -> tuple[dict[str, object], dict[str, object], dict[str, int], tuple[HermesMemoryFile, ...]]:
         """The eviction plan, reason kwargs, and expiry counts for one evaluation.
 
-        The expiry scan is one glob plus a JSON parse per approved record and
-        runs at most once per evaluation. The retirement standing-check passes
+        An unchanged store whose earliest possible deadline lies beyond the
+        look-ahead needs only a metadata check. Otherwise expiry runs
+        once per evaluation. The retirement standing-check passes
         ``count_expiry=False``: expiry is a standing condition only retirement
         itself can clear, so counting it there would both waste the scan and
         block `_retire_stale_brief` forever.
@@ -1797,7 +1802,10 @@ class OmhMemoryProvider(_MemoryProviderBase):
             else {}
         )
         record_expiry = (
-            count_record_expiry(self._omh_home, now=moment)
+            count_record_expiry(
+                self._omh_home, now=moment,
+                _window=self._expiry_window if self._attended and not self._guest else None,
+            )
             if count_expiry and not self._shared_surface
             else {"expired": 0, "expiring_soon": 0}
         )

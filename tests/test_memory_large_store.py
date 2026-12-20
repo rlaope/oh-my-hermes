@@ -1,7 +1,8 @@
 """Scaling invariants for approved memory, including sensitive edits and cache pressure."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,6 +12,7 @@ from _local_package import load_local_package
 
 load_local_package()
 from memory_recall_fixture import GLOBAL, reviewed  # noqa: E402
+from omh.plugin_bundle.omh import hermes_memory
 from omh.plugin_bundle.omh import _governance_safety as safety  # noqa: E402
 from omh.plugin_bundle.omh import memory_recall_selector as selector, memory_records  # noqa: E402
 from omh.plugin_bundle.omh import memory_recall_support as support  # noqa: E402
@@ -160,3 +162,74 @@ class StoreReuseTests(unittest.TestCase):
             source.write_text("green", encoding="utf-8")
             self.assertNotIn("with-source", rendered_ids(live.render_pack(now=NOW)))
             self.assertFalse(live._read_window.memo.entries)
+
+
+class ExpiryReadTests(unittest.TestCase):
+    def test_attended_turn_skips_body_reads_only_while_no_deadline_can_fire(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, *reviewed("stable", scope=GLOBAL, summary="Stable quartzservice routing."))
+            live = provider(root)
+            directory = root / ".omh/memory/records"
+            supported = memory_records.directory_fingerprint(directory) is not None
+            with patch.object(hermes_memory, "_json_candidates", wraps=hermes_memory._json_candidates) as listing:
+                live.on_turn_start(1, "quartzservice")
+                self.assertIn("stable", rendered_ids(live.prefetch("quartzservice")))
+                if supported:
+                    self.assertNotIn("records", [call.args[0].name for call in listing.call_args_list])
+            now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+            legacy = directory / "legacy.json"
+            record = {"schema_version": "project_memory_record/v1", "review_status": "approved",
+                      "retention": {"expires_at": "2027-01-09T09:00:00+09:00"}}
+            legacy.write_text(json.dumps(record), encoding="utf-8")
+            def totals(day):
+                return live._evaluation_inputs("manual", now=now + timedelta(days=day))[2]
+            empty = {"expired": 0, "expiring_soon": 0}
+            self.assertEqual(totals(0), empty)
+            self.assertEqual(totals(1), {"expired": 0, "expiring_soon": 1})
+            self.assertEqual(totals(8), {"expired": 1, "expiring_soon": 0})
+            record["ttl"] = {"expires_at": ""}
+            legacy.write_text(json.dumps(record), encoding="utf-8")
+            self.assertEqual(totals(8), empty)
+            legacy.unlink()
+            self.assertEqual(totals(8), empty)
+            live.shutdown()
+
+    def test_impossible_utc_deadline_cannot_abort_the_other_reminders(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / "memory/records"
+            directory.mkdir(parents=True)
+            for key, expiry in (("over", "0001-01-01T00:00:00+09:00"), ("due", "2026-01-01T00:00:00Z")):
+                (directory / f"{key}.json").write_text(json.dumps({
+                    "schema_version": "project_memory_record/v1", "review_status": "approved",
+                    "ttl": {"expires_at": expiry},
+                }), encoding="utf-8")
+            self.assertEqual(hermes_memory.count_record_expiry(root, now=NOW), {"expired": 1, "expiring_soon": 0})
+
+    def test_due_or_repaired_records_recheck_approval_and_live_deadlines(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = datetime.now(timezone.utc)
+            record, review = reviewed(
+                "due", scope=GLOBAL, summary="Pending renewal for quartzservice.",
+                retention={"class": "standard", "admitted_at": now.isoformat(),
+                           "expires_at": (now + timedelta(days=2)).isoformat()},
+                revalidation={"deadline": "2099-01-01T00:00:00Z"},
+            )
+            _write(root, record, review)
+            live = provider(root)
+            def soon():
+                return live._evaluation_inputs("manual", now=now)[2]["expiring_soon"]
+            self.assertEqual(soon(), 1)
+            review_path = next((root / ".omh/memory/reviews").glob("*.json"))
+            review_path.unlink()
+            self.assertEqual(soon(), 0)
+            _write(root, record, review)
+            self.assertEqual(soon(), 1)
+            path = next((root / ".omh/memory/records").glob("*.json"))
+            path.write_text("{", encoding="utf-8")
+            self.assertEqual(soon(), 0)
+            _write(root, record, review)
+            self.assertEqual(soon(), 1)
+            live.shutdown()

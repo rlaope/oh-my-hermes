@@ -61,6 +61,13 @@ runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
   principal, perspective, pins, usage and the delivery budget are checked on
   every turn. Capture uses bounded hashed keys to rule out impossible matches.
   It reopens potential matches and checks their approvals before use.
+- **Expiry reminders**. An attended session can retain a records-directory
+  fingerprint and the earliest possible deadline across current and legacy
+  records, including those with missing reviews. With an unchanged fingerprint and no deadline in
+  the look-ahead window, there is nothing to count. Once a deadline
+  approaches, the provider checks the records and applicable reviews again.
+  This hint holds no record bodies and skips no delivery check. It is
+  disabled above 131,072 files or when a reliable scan is unavailable.
 - **Closet / Drawer, `wing`/`room`, and wiki export**: Credential-like text is
   rejected before any drawer write (`contains_credential_like_material`), and
   `read_drawer` refuses symlinks/junctions and never exposes a drawer unless
