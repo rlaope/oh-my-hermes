@@ -59,8 +59,9 @@ def parse_unified_diff(diff_text: str) -> list[FileDiffStats]:
         in_hunk = old_left > 0 or new_left > 0
         if line.startswith("diff --git "):
             old_left = new_left = 0
-            parts = line.split()
-            path = parts[3][2:] if len(parts) >= 4 and parts[3].startswith("b/") else parts[-1]
+            # Git leaves ordinary spaces unquoted in diff headers.
+            _, separator, destination = line.partition(" b/")
+            path = destination if separator else line.split()[-1]
             current = FileDiffStats(path=path)
             files.append(current)
             continue
