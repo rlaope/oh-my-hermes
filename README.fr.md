@@ -67,24 +67,29 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
   Si un provider refuse un modèle, la chaîne passe au suivant au lieu de rétrograder en silence.<br>
   `omh model` ouvre le sélecteur ; [voir quel modèle exécute chaque lane](docs/INSTALLATION.md#guided-model-setup).
 
-- **Des exécutions en graphe avec `/dag <tâche>`.**<br>
-  Votre objectif devient un graphe de petits nœuds, et ceux qui sont prêts tournent en parallèle.<br>
-  Un nœud suit le modèle et l'effort de sa catégorie ; deux nœuds parallèles n'écrivent jamais au même endroit.<br>
-  Un nœud distinct vérifie l'objectif, et les nœuds en échec sont réparés avant le rapport.
+- **Une mémoire à long terme fiable.**<br>
+  Rien n'est mémorisé en silence : chaque candidat est gardé, refusé ou reporté, avec une raison écrite.<br>
+  La session suivante reçoit un pack de rappel classé pour sa tâche et limité à un budget de tokens.<br>
+  Lors de la revue, OMH peut lire les fichiers de mémoire d’Hermes sans les modifier.
+
+- **Agents, DAG et Persistent.**<br>
+  **Agents** exécute des tâches indépendantes en parallèle et vous laisse guider chaque agent en cours de route.<br>
+  **DAG** demande les précisions nécessaires, planifie les étapes, lance en parallèle les tâches prêtes et vérifie le résultat.<br>
+  **Persistent** conserve le même objectif d’un essai à l’autre et change de stratégie si une correction échoue plusieurs fois.
+
+- **Édition de code avec LSP.**<br>
+  Le serveur de langage retrouve les définitions et les références et se charge de renommer les symboles.<br>
+  Lors du renommage, il tient compte des alias, des réexportations et des noms masqués par d’autres déclarations.<br>
+  LSP est désactivé par défaut. Pour l’utiliser, activez `lsp_tools` dans les paramètres du plugin OMH.
+
+- **OMH Native TUI (`omh`).**<br>
+  Lancez `/agents <tâche>`, puis suivez, guidez ou arrêtez chaque agent depuis la liste.<br>
+  `/dag` affiche en direct la progression de chaque étape, ses dépendances et le modèle utilisé.<br>
+  Consultez le temps écoulé, le nombre de cycles et l’état de la revue avec `/persistent status`. Vous pouvez mettre l’objectif en pause et le reprendre à tout moment.
 
 - **Des skills expertes à la demande.**<br>
   Plus d'une centaine de spécialistes `omh-*` : frontend, backend, Rust, revue de sécurité, contrôles de vérification.<br>
   Vous ne les appelez jamais ; le routeur charge les bons dans l'exécution sous forme d'appels d'outils.
-
-- **Une mémoire à long terme fiable.**<br>
-  Rien n'est mémorisé en silence : chaque candidat est gardé, refusé ou reporté, avec une raison écrite.<br>
-  La session suivante reçoit un pack de rappel classé pour sa tâche et limité à un budget de tokens.<br>
-  La mémoire propre d'Hermes n'est jamais lue ni modifiée.
-
-- **OMH Native.**<br>
-  `omh` seul ouvre la TUI d'OMH sur la gateway d'Hermes ; changez son style de lancement avec `/theme`.<br>
-  `/dag <tâche>` affiche le graphe en boîtes, puis un arbre de lanes en direct avec modèle, effort et tokens.<br>
-  Pilotez ou interrompez un agent depuis la liste, lancez une ligne shell avec `!`, revenez en arrière avec Esc Esc.
 
 - **Des preuves avant « terminé ».**<br>
   Chaque statut indique son étape et le degré de certitude d'OMH.<br>
