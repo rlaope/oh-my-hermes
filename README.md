@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Give Hermes a task. Follow each agent, check the result and keep the same goal across attempts.**
+**The agentic coding framework built for Hermes-Agent**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
@@ -75,9 +75,7 @@ omh setup
   You never call them; the router loads the right ones into the run as tool calls.
 
 - **Tuned for local models.**<br>
-  `omh local-setup` finds Ollama, llama.cpp, LM Studio or vLLM/MLX on your machine, checks `num_ctx`, and picks a `local-only` or `hybrid-saver` preset.<br>
-  On local sessions OMH recovers leaked tool calls, breaks repeat loops, flags "done" right after a failed test, and shows the closest lines when a patch misses.<br>
-  Measured across 12 open-weight models (348 runs): up to −57% tokens on `gpt-oss-20b` and 100% pass rates on `qwen4-35b-a3b` and `gemma-4-31b`; [recipes & tiers](https://omher.app/docs/local-models/).
+  `omh local-setup` finds Ollama, llama.cpp, LM Studio or vLLM/MLX on your machine, checks `num_ctx`, and picks a `local-only` or `hybrid-saver` preset. On local sessions OMH recovers leaked tool calls, breaks repeat loops, flags "done" right after a failed test, and shows the closest lines when a patch misses.
 
 - **Evidence before "done".**<br>
   Every status names its stage and how sure OMH is about it.<br>

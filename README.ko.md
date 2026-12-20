@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Hermes에게 일을 맡기고, 각 에이전트의 진행 상황과 검증 결과를 한눈에 확인하세요.**
+**Hermes-Agent를 위해 만든 에이전틱 코딩 프레임워크**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)

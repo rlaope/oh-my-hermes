@@ -227,6 +227,14 @@ and evidence obvious to a reviewer reading the PR without the chat history.
 - Never hand-edit a generated file or marked region: edit its producer,
   regenerate, and commit producer and output together (the map is in
   `CLAUDE.md`, Generated Artifacts Map; every gate is byte-exact).
+- **Do not edit `README.md` or localized `README.*.md` without explicit owner
+  approval.** Feature, workflow, and refactor PRs must leave root `README.md`
+  and `README.*.md` hero copy, taglines, feature bullets, and layout untouched
+  unless the user explicitly asks to change them (the sole exception is
+  regenerating the marked ULW inventory region via
+  `uv run python -m omh.cli docs ulw-inventory` when a skill surface changes).
+  If a change seems to warrant a README update, propose the exact wording in
+  chat or the PR body and wait for approval first.
 
 ## Coding Style
 
