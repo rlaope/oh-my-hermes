@@ -95,7 +95,7 @@ export function Composer({
   offline: boolean;
   onSend: (text: string) => void;
   /** Only manual, unadorned submissions are eligible for local controls. */
-  onDirectSend?: (text: string) => Promise<boolean>;
+  onDirectSend?: (text: string) => Promise<boolean> | undefined;
   /** Queue the follow-up for after the running turn instead of steering it (Ctrl+Enter while a turn runs). */
   onQueue?: (text: string) => void;
   /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. */
@@ -487,12 +487,14 @@ export function Composer({
     if (!good.length || !onSendFiles) {
       setErr(null);
       if (sentDesign.length > 0) clearDesignElements(bot.name);
-      if (onDirectSend && !forceQueue && !reply && !sentDesign.length && !recall.current && outText !== prefilledText.current
-          && (!outText.trimStart().startsWith("/") || /^\s*\/persistent(?:\s|$)/i.test(outText))) {
+      // No await for ordinary text. Its local row must precede a turn.start or delta arriving on the same tick.
+      const check = !forceQueue && !reply && !sentDesign.length && !recall.current && outText !== prefilledText.current
+        ? onDirectSend?.(outText) : undefined;
+      if (check) {
         const revision = textRevision.current;
         setSending(true);
         try {
-          if (!(await onDirectSend(outText))) onSend(outText);
+          if (!(await check)) onSend(outText);
           if (textRevision.current === revision) edit("");
         } catch (e) {
           setErr(e instanceof Error ? e.message : String(e));

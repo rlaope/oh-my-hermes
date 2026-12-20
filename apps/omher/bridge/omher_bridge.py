@@ -15045,6 +15045,18 @@ def persistent_contract():
     return _PERSISTENT_MODULE[0]
 
 
+def _persistent_saved(profile, stored) -> bool:
+    """A read-only reopen hint. An ordinary chat needs no extra request or controller."""
+    try:
+        home = omh_home_for(profile)
+        if not stored or not (home / "runtime" / "persistent").is_dir():
+            return False
+        contract = persistent_contract()
+        return bool(contract and contract.state_path(home, profile, stored).is_file())
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 def _persistent_queue_blocked(mode, pending) -> bool:
     """Hermes publishes its queued row even before replying to the submit that created it."""
     for row in pending:
@@ -15178,6 +15190,7 @@ class Conn:
         self.main_stored: str | None = None
         self.persistent: PersistentChat | None = None
         self.persistent_queued = False
+        self.persistent_epoch = 0  # a leave can beat the first optional module import
         # A committed main-chat pick and the profile target it was made against. Never persisted.
         self.main_pick: tuple[str, str, str, str, str] | None = None
         self.thread_create_lock = asyncio.Lock()
@@ -17084,6 +17097,14 @@ class Bridge:
                       "model": str(info.get("model") or bot["model"]), "provider": str(info.get("provider") or bot["provider"]),
                       "reasoning": str(info.get("reasoning_effort") or bot["reasoning"]),
                       "reasoning_wire": str(info.get("reasoning_effort_wire") or "")}
+            if self.local_desktop and not self.read_only and not existing_only:
+                if conn.persistent:
+                    restore = conn.persistent.driver.state in ("armed", "active", "waiting", "paused")
+                else:
+                    restore = await asyncio.to_thread(_persistent_saved, Path(bot["path"]),
+                                                      conn.last_reset_target or conn.main_stored)
+                if restore:
+                    result["persistent"] = True
             return Reply(result, replay)
 
         return await self._coalesce_chat_open(
@@ -17126,7 +17147,21 @@ class Bridge:
         text = p.get("text", "")
         if not isinstance(text, str) or (action == "input" and not text.strip()):
             raise BridgeError("bad_request", "Missing composer input")
+        if action == "leave":
+            mode = conn.persistent
+            if mode and mode.owner is not None and mode.owner is not ws:
+                raise BridgeError("busy", "Persistent Mode belongs to another window")
+            # A status lookup may have created the controller while an earlier input is still loading.
+            conn.persistent_epoch += 1
+            if not mode:
+                return {"handled": False}
+            mode.hold("Left Bot Chat")
+            mode.owner = None
+            return mode.view()
+        epoch = conn.persistent_epoch
         contract = _PERSISTENT_MODULE[0] if _PERSISTENT_MODULE else await asyncio.to_thread(persistent_contract)
+        if epoch != conn.persistent_epoch:
+            return {"handled": True}
         if p.get("session") != conn.main_id or ws not in self.clients or not conn.connected:
             raise BridgeError("not_found", "Bot Chat changed")
         if contract is None:
@@ -17146,16 +17181,10 @@ class Bridge:
                         mode.hold("New user input")
                     return {"handled": False}
             action, objective = parsed
-        if action == "leave" and not mode:
-            return {"handled": False}
         if not mode:
             mode = conn.persistent = PersistentChat(conn, contract)
         if mode.owner is not None and mode.owner is not ws:
             raise BridgeError("busy", "Persistent Mode belongs to another window")
-        if action == "leave":
-            mode.hold("Left Bot Chat")
-            mode.owner = None
-            return mode.view()
         if action in ("help", "invalid"):
             return mode.view(contract.HELP)
         if action == "status":

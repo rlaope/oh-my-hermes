@@ -12,6 +12,16 @@ type Request = OpMap["chat.persistent"]["params"];
 type View = OpMap["chat.persistent"]["result"];
 type Control = "pause" | "stop" | "resume";
 
+/** A broad prefilter only. The Python contract alone recognizes a command or grants a turn. */
+export function persistentCandidate(text: string, state?: View["state"]) {
+  const raw = text.trim();
+  if (/^\/?persistent(?:\s|$)/i.test(raw)) return true;
+  if (!raw || /^[!/$]/.test(raw)) return false;
+  if (state === "armed" || state === "active" || state === "waiting") return true;
+  if (raw.length > 4000) return false;
+  return /(?:\b(?:keep (?:working|going)|continue working|stop) until |때까지 |끝까지 |검증까지 |最後まで続けて|请一直执行直到完成)/i.test(raw.normalize("NFKC"));
+}
+
 export function persistentPoll(view: View, chat: Chat, blocked: boolean): "status" | "tick" | "pause" {
   if (blocked || chat.stale || chat.lost?.length || chat.queue?.length || chat.steering || chat.pendingTurn || chat.bgWaiting) return "pause";
   return view.state === "waiting" && !!view.ticket && !chat.turn ? "tick" : "status";
@@ -39,6 +49,7 @@ export function usePersistentChat(bot: string | null, chat: Chat | undefined, as
   const [view, setView] = useState<View | null>(null);
   const sequence = useRef(0);
   const generation = useRef(0);
+  const engaged = useRef(false);
   // Streaming updates replace the chat object many times per second. They must not reset the clock.
   const latest = useRef({ chat, asking });
   latest.current = { chat, asking };
@@ -47,12 +58,19 @@ export function usePersistentChat(bot: string | null, chat: Chat | undefined, as
     if (!session || !bot) return false;
     const id = ++sequence.current;
     const current = generation.current;
+    // A pending start already needs a leave, even before the bridge returns its admission.
+    const previous = engaged.current;
+    if (action === "input") engaged.current = true;
     try {
       const result = await request({ bot, session, action, ...options });
       if (generation.current !== current) return true;
-      if (!result?.handled) return false;
+      if (!result?.handled) {
+        if (id === sequence.current) engaged.current = previous;
+        return false;
+      }
       if (action === "input" && result.state === "unavailable") throw new Error(result.line);
       if (id === sequence.current) {
+        engaged.current = ["armed", "active", "waiting", "paused"].includes(result.state ?? "");
         const hidden = action === "status" && (result.state === "idle" || result.state === "unavailable");
         setView(hidden ? null : result);
       }
@@ -61,6 +79,7 @@ export function usePersistentChat(bot: string | null, chat: Chat | undefined, as
       if (generation.current !== current) return true;
       const code = (error as { code?: string })?.code;
       if (code === "unsupported" || code === "unknown_op") {
+        if (id === sequence.current) engaged.current = previous;
         if (action === "input" && /^\/?persistent(?:\s|$)/i.test(options.text?.trim() ?? "")) throw new Error(bridgeErrorText(error));
         return false;
       }
@@ -73,16 +92,17 @@ export function usePersistentChat(bot: string | null, chat: Chat | undefined, as
   useEffect(() => {
     setView(null);
     if (!bot || !session) return;
+    engaged.current = !!latest.current.chat?.persistent;
     const leave = () => {
       ++generation.current;
       ++sequence.current;
-      void request({ bot, session, action: "leave" }).catch(() => {});
+      if (engaged.current) void request({ bot, session, action: "leave" }).catch(() => {});
     };
     const visibility = () => {
       if (document.hidden) leave();
-      else void run("status");
+      else if (engaged.current) void run("status");
     };
-    if (!document.hidden) void run("status");
+    if (!document.hidden && engaged.current) void run("status");
     document.addEventListener("visibilitychange", visibility);
     return () => {
       document.removeEventListener("visibilitychange", visibility);
@@ -102,7 +122,8 @@ export function usePersistentChat(bot: string | null, chat: Chat | undefined, as
   }, [bot, session, view, run]);
 
   return {
-    input: bot && session ? (text: string) => run("input", { text, busy }) : undefined,
+    input: bot && session ? (text: string) => persistentCandidate(text, view?.state)
+      ? run("input", { text, busy }) : undefined : undefined,
     line: view && session && <PersistentLine view={view} control={(action) => void run(action, { busy })} dismiss={() => setView(null)} />,
   };
 }

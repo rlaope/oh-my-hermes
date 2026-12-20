@@ -5,6 +5,7 @@ import asyncio
 import os
 from pathlib import Path
 import sys
+import threading
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -44,6 +45,71 @@ class PersistentMode(BridgeCase):
         view = await self.request("status")
         self.assertEqual(view["state"], "waiting")
         return view["ticket"]
+
+    async def test_open_signals_restore_only_for_a_local_chat_with_saved_state(self):
+        async def opened():
+            return (await self.page.req("chat.open", bot="kami"))["result"]
+
+        self.assertNotIn("persistent", await opened())
+        self.assertIsNone(self.conn.persistent)
+        await self.request(text="/persistent start")
+        self.assertTrue((await opened())["persistent"])
+        self.conn.persistent = None  # a fresh bridge only has the controller's stored record
+        self.assertTrue((await opened())["persistent"])
+        self.assertIsNone(self.conn.persistent)
+        self.env.bridge.local_desktop = False
+        self.assertNotIn("persistent", await opened())
+
+    async def test_leaving_during_cold_contract_load_cancels_the_input(self):
+        contract = ob.persistent_contract()
+        loading, release = threading.Event(), threading.Event()
+
+        def delayed():
+            loading.set()
+            release.wait(3)
+            return contract
+
+        with mock.patch.object(ob, "_PERSISTENT_MODULE", []), mock.patch.object(ob, "persistent_contract", delayed):
+            start = asyncio.create_task(self.request(text="/persistent start Verify the build"))
+            try:
+                self.assertTrue(await asyncio.to_thread(loading.wait, 2))
+                await self.request("leave")
+            finally:
+                release.set()
+            self.assertTrue((await start)["handled"])
+        self.assertIsNone(self.conn.persistent)
+        self.assertFalse(self.gateway.find("prompt.submit"))
+
+    async def test_leave_cancels_a_cold_start_even_when_status_created_a_controller(self):
+        contract = ob.persistent_contract()
+        loading, release = threading.Event(), threading.Event()
+
+        def delayed():
+            loading.set()
+            release.wait(3)
+            return contract
+
+        with mock.patch.object(ob, "_PERSISTENT_MODULE", []), mock.patch.object(ob, "persistent_contract", delayed):
+            start = asyncio.create_task(self.request(text="/persistent start Verify the build"))
+            try:
+                self.assertTrue(await asyncio.to_thread(loading.wait, 2))
+                ob._PERSISTENT_MODULE.append(contract)
+                self.assertEqual((await self.request("status"))["state"], "idle")
+                self.assertEqual((await self.request("leave"))["state"], "idle")
+            finally:
+                release.set()
+            self.assertTrue((await start)["handled"])
+        self.assertEqual(self.conn.persistent.driver.state, "idle")
+        self.assertFalse(self.gateway.find("prompt.submit"))
+
+    async def test_foreign_leave_does_not_revoke_the_owner(self):
+        await self.request(text="/persistent start")
+        epoch = self.conn.persistent_epoch
+        other = await self.open(self.env)
+        response = await other.req("chat.persistent", bot="kami", session=MAIN_RUNTIME, action="leave")
+        self.assertEqual(response["error"]["code"], "busy")
+        self.assertEqual(self.conn.persistent_epoch, epoch)
+        self.assertEqual((await self.request("status"))["state"], "armed")
 
     async def test_only_local_human_input_can_arm_and_start(self):
         self.assertEqual(await self.request(text="How does persistent mode work?"), {"handled": False})

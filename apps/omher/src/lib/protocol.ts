@@ -1055,6 +1055,8 @@ export interface HelloResult {
 
 export interface ChatOpenResult {
   session_id: string;
+  /** Only a local Bot Chat with an existing Persistent Mode record needs a restore read. */
+  persistent?: boolean;
   messages: Msg[];
   running: boolean;
   /** Completed work in the running turn only. A label is a hint, never a step or a verdict. */
