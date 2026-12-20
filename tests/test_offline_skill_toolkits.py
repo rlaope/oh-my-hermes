@@ -164,6 +164,22 @@ class OfflineSkillToolkitsTests(unittest.TestCase):
             )
             self.assertNotIn(leaked, proc.stdout + proc.stderr)
 
+    def test_merge_danger_scan_preserves_destination_with_spaces(self) -> None:
+        spec = importlib.util.spec_from_file_location("merge_danger_paths", MERGE_DANGER_SCAN)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        self.addCleanup(sys.modules.pop, spec.name, None)
+        spec.loader.exec_module(module)
+        diff = ("diff --git a/old file.py b/new file.py\n"
+                "--- a/old file.py\t\n+++ b/new file.py\t\n@@ -1 +1 @@\n-old\n+new\n"
+                "diff --git a/gone file.py b/gone file.py\n"
+                "--- a/gone file.py\t\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n")
+        first, second = module.parse_unified_diff(diff)
+        self.assertEqual(first.path, "new file.py")
+        self.assertEqual(second.path, "gone file.py")
+        self.assertEqual((first.additions, second.deletions), (1, 1))
+
     def test_merge_danger_scan_counts_hunk_lines_that_look_like_file_headers(self) -> None:
         spec = importlib.util.spec_from_file_location("merge_danger_scan_under_test", MERGE_DANGER_SCAN)
         assert spec is not None and spec.loader is not None
