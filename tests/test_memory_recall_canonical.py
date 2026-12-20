@@ -28,6 +28,31 @@ from memory_recall_fixture import (
 
 
 class CanonicalRecallTests(unittest.TestCase):
+    def test_only_delivered_records_need_full_render_fields(self) -> None:
+        pairs = [reviewed(f"mem-{i:03}") for i in range(60)]
+        for query in ("release", "absenttoken"):
+            with self.subTest(query=query), patch.object(selector, "_recall_item", wraps=selector._recall_item) as project:
+                result = selection(pairs, query, limit=3)
+                self.assertEqual(len(included_ids(result)), 3)
+                self.assertEqual(project.call_count, 3)
+                self.assertEqual(result.exclusion_reason_counts, {"over_budget": 57})
+                self.assertNotIn('"index":', json.dumps(result.pack))
+                for entry in result.pack["excluded_records"]:
+                    self.assertEqual(entry["replay_evaluation"]["eligible"], True)
+                    self.assertEqual(entry["eligibility_reason"], entry["replay_evaluation"]["reason_code"])
+
+    def test_invalid_revision_never_hides_healthy_neighbors(self) -> None:
+        for malformed in ("broken", [], True, -1):
+            with self.subTest(revision=malformed):
+                invalid = reviewed("invalid")
+                invalid[0]["revision"] = malformed
+                result = selection([reviewed("valid"), invalid])
+                self.assertEqual(included_ids(result), ["valid"])
+                self.assertEqual(result.exclusion_reason_counts, {"invalid_revision": 1})
+                excluded = result.pack["excluded_records"][0]
+                self.assertEqual(excluded["revision"], 0)
+                self.assertIs(excluded["replay_evaluation"]["eligible"], False)
+
     def test_empty_required_scope_fails_closed(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")

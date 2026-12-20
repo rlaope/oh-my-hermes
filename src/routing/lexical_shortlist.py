@@ -36,6 +36,7 @@ import math
 import re
 import unicodedata
 
+from ..plugin_bundle.omh.text_fold import message_cache
 from ..coding.pi_family_interop import SCORING_ONLY_LEXICAL_TERMS
 from .localization import routing_terms
 from .recommend import held_back_trigger_tokens, shipped_latin_pack_phrases
@@ -277,7 +278,7 @@ def _index() -> _LexicalIndex:
     return _LexicalIndex(documents=tuple(documents), idf=idf, average_length=average_length)
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def lexical_ranking(message: str, drop_terms: frozenset[str] = frozenset()) -> tuple[tuple[str, float], ...]:
     """Every catalog skill that shares a content word with `message`, best first.
 
@@ -286,14 +287,14 @@ def lexical_ranking(message: str, drop_terms: frozenset[str] = frozenset()) -> t
     meant. Ties break on the skill name so the order is reproducible.
     """
     index = _index()
-    query = set(lexical_terms(message)) - drop_terms
+    query = sorted(term for term in set(lexical_terms(message)) - drop_terms if term in index.idf)
     if not query:
         return ()
     scored: list[tuple[str, float]] = []
     for name, weights, length in index.documents:
         norm = _K1 * (1.0 - _B + _B * length / index.average_length)
         score = 0.0
-        for term in sorted(query):
+        for term in query:
             frequency = weights.get(term)
             if frequency:
                 score += index.idf[term] * frequency * (_K1 + 1.0) / (frequency + norm)

@@ -9,9 +9,10 @@ patterns and wording here are OMH's own.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
 import re
 import unicodedata
+
+from .text_fold import message_cache
 
 
 _QUOTES = {"'": "'", '"': '"', "\u2018": "\u2019", "\u201c": "\u201d", "\u300c": "\u300d", "\u300e": "\u300f"}
@@ -126,7 +127,7 @@ def executable_routing_text(message: str) -> str:
     return reference_regions(message).executable_text
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def reference_regions(message: str) -> ReferenceRegions:
     """Shield quotes, exact-length inline backticks, backtick/tilde fences,
     block-quote lines, relay-header lines, and scheme URLs.

@@ -2108,6 +2108,7 @@ def _correct(
             derived_from=[record_id],
             correction_of=record_id,
             correction_revision=record.get("revision"),
+            hint_admits=lambda held: _in_session_scope(held, lens),
             principal_context=lens.principal_context if scope.get("kind") == "user" else None,
             subject=subject or record_subject(record),
             wing=wing or record_wing(record),

@@ -967,15 +967,20 @@ _COMMIT_SHA = re.compile(r"[0-9a-f]{40,64}")
 
 
 def _parse_diff_files(patch: str) -> list[dict]:
-    files, cur = [], None
+    files, cur, in_hunk = [], None, False
     for line in patch.splitlines():
         m = _DIFF_FILE.match(line)
         if m:
             cur = {"path": _unquote(m.group("q")) if m.group("q") is not None else m.group("p"), "add": 0, "del": 0}
             files.append(cur)
-        elif cur is not None and line.startswith("+") and not line.startswith("+++"):
+            in_hunk = False
+        elif cur is None:
+            continue
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line.startswith("+"):
             cur["add"] += 1
-        elif cur is not None and line.startswith("-") and not line.startswith("---"):
+        elif in_hunk and line.startswith("-"):
             cur["del"] += 1
     return files
 

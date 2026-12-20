@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from ..plugin_bundle.omh.text_fold import message_cache
 from ..plugin_bundle.omh.hermes_session_commands import (
     LOOP_NORTH_STAR_PHRASES,
     LOOP_NORTH_STAR_TOKENS,
@@ -7030,7 +7031,7 @@ def _bare_invocation_is_outscored(message: str, candidate: str, query: RoutingQu
     return _bare_invocation_is_outscored_cached(_RawMessageKey(message, query), candidate)
 
 
-@lru_cache(maxsize=512)
+@message_cache(maxsize=512, text_size=lambda key, candidate: max(len(key.raw), len(key.original)))
 def _bare_invocation_is_outscored_cached(key: _RawMessageKey, candidate: str) -> bool:
     from .recommend import scored_field_winner_without_explicit_invocation
 
@@ -7132,6 +7133,8 @@ def _contains_run_cue(message: str) -> bool:
 
 def _invocation_token(word: str) -> str:
     token = word.strip(":,.!?~…'\"()[]").lower()
+    if token.isascii():
+        return token
     for particle in KOREAN_NOUN_PARTICLES:
         if token.endswith(particle) and len(token) > len(particle):
             return token[: -len(particle)]
@@ -7196,7 +7199,7 @@ def active_routing_guard_rules(
     return _active_routing_guard_rules_cached(normalized_query, frozenset(query_tokens), loop_timer)
 
 
-@lru_cache(maxsize=512)
+@message_cache(maxsize=512)
 def _active_routing_guard_rules_cached(
     normalized_query: str,
     query_tokens: frozenset[str],
@@ -11378,17 +11381,16 @@ def _app_work_spec_item(words: list[str], normalized_query: str) -> tuple[bool, 
     """(an app name naming its item, that item read as "this/the/that <app> <noun>")."""
     item = read = False
     has_key = bool(_APP_WORK_ISSUE_KEY.search(normalized_query))
+    apps = _normalized_phrase_options(_APP_WORK_SPEC_APPS_KO)
+    excluded = _normalized_phrase_options(_APP_WORK_SPEC_APPS_KO_NOT)
+    nouns = _normalized_phrase_options(_APP_WORK_SPEC_NOUNS_KO)
     for index, word in enumerate(words):
         english = word in _APP_WORK_SPEC_APPS
-        korean = any(word.startswith(normalized_phrase(name)) for name in _APP_WORK_SPEC_APPS_KO) and not any(
-            word.startswith(normalized_phrase(name)) for name in _APP_WORK_SPEC_APPS_KO_NOT
-        )
+        korean = word.startswith(apps) and not word.startswith(excluded)
         if not (english or korean):
             continue
         following = words[index + 1] if index + 1 < len(words) else ""
-        noun = following in _APP_WORK_SPEC_NOUNS or any(
-            following.startswith(normalized_phrase(name)) for name in _APP_WORK_SPEC_NOUNS_KO
-        )
+        noun = following in _APP_WORK_SPEC_NOUNS or following.startswith(nouns)
         if noun or (has_key and english):
             item = True
             if index > 0 and words[index - 1] in _APP_WORK_READING_DETERMINERS:
@@ -11400,6 +11402,7 @@ def _app_work_pr_named(words: list[str]) -> bool:
     return any(_is_pr_word(words, index) for index in range(len(words)))
 
 
+@message_cache(maxsize=0)
 def app_work_intake_guard_applies(normalized_query: str) -> bool:
     """An app item and the work it should become: a spec to a PR, a mail to a task, an alert to a fix."""
     if _contains_phrase(normalized_query, _APP_WORK_BLOCKERS):
@@ -11718,7 +11721,9 @@ def _explicit_delivery_or_implementation_requested(normalized_query: str, query_
     )
 
 
-@lru_cache(maxsize=16384)
+# A full route checks hundreds of phrase sets against the same two strings.
+# Hold the shared keys through this request so sibling guards can reuse them.
+@message_cache(maxsize=16384, request_maxsize=512)
 def _contains_phrase(normalized_query: str, phrases: tuple[str, ...] | frozenset[str]) -> bool:
     for phrase in _normalized_phrase_options(phrases):
         if phrase in normalized_query:

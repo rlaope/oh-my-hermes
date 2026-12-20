@@ -50,6 +50,7 @@ from .memory_recall_selector import MemoryRecallSelection, select_memory_recall
 from .memory_recall_support import PROJECT_MEMORY_RECALL_PACK_SCHEMA_VERSION, point_in_time_cue, query_names_record_topic
 from .memory_sqlite_index import DEFAULT_SEMANTIC_THRESHOLD, load_cached_json_dir
 from .memory_store_io import atomic_write_json, guard_store_write
+from .memory_subject_reviews import subject_review_guards
 
 DEFAULT_RECORD_RENDER_BUDGET_CHARS = 2400
 DEFAULT_RECORD_LIMIT = 6
@@ -129,6 +130,8 @@ class RecordStoreSnapshot:
     write_cache: bool = True
     # Owning `<home>/memory` directory per winning record_id (multi-home safe).
     record_memory_dirs: tuple[tuple[str, Path], ...] = ()
+    # A prior review can withhold obsolete facts, never supply a record.
+    subject_guards: tuple[dict[str, Any], ...] = ()
 
 
 def _read_reviews(
@@ -161,6 +164,7 @@ def _reviewed_records(
     *,
     unreadable: list[str] | None = None,
     write_cache: bool = True,
+    missing_reviews: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Read v2/v3 reviewed records incrementally via ``index.sqlite``, falling back to JSON scan."""
     cached = load_cached_json_dir(
@@ -172,18 +176,20 @@ def _reviewed_records(
         write_cache=write_cache,
     )
     if cached is None:
-        return _direct_reviewed_records(home, reviews, unreadable=unreadable)
+        return _direct_reviewed_records(home, reviews, unreadable=unreadable, missing_reviews=missing_reviews)
     records: list[dict[str, Any]] = []
     for data in cached:
-        if not isinstance(data, dict) or data.get("schema_version") not in {
+        if not isinstance(data, dict) or data.get("schema_version") not in (
             PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
             PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
-        }:
+        ):
             continue
         admission = data.get("admission") if isinstance(data.get("admission"), dict) else {}
         review_id = admission.get("review_id") if isinstance(admission, dict) else None
         if isinstance(review_id, str) and review_id in reviews:
             records.append(data)
+        elif missing_reviews is not None and data.get("subject"):
+            missing_reviews.append(data)
     return records
 
 
@@ -254,11 +260,19 @@ def read_record_store_snapshot(
     pins: set[str] = set()
     memory_dirs: list[Path] = []
     record_memory_dirs: list[tuple[str, Path]] = []
+    guards: list[dict[str, Any]] = []
     for home in homes:
         memory_dir = Path(home).expanduser() / "memory"
         memory_dirs.append(memory_dir)
         home_reviews = _read_reviews(memory_dir / "reviews", unreadable=unreadable, write_cache=write_cache)
-        for record in _reviewed_records(memory_dir, home_reviews, unreadable=unreadable, write_cache=write_cache):
+        missing: list[dict[str, Any]] = []
+        local_records = _reviewed_records(
+            memory_dir, home_reviews, unreadable=unreadable, write_cache=write_cache, missing_reviews=missing,
+        )
+        guards.extend(subject_review_guards(
+            memory_dir.parent, local_records + missing if missing else local_records, home_reviews, write_cache=write_cache,
+        ))
+        for record in local_records:
             record_id = str(record.get("record_id", "") or "")
             if record_id and record_id not in seen:
                 seen.add(record_id)
@@ -281,6 +295,9 @@ def read_record_store_snapshot(
         memory_dirs=tuple(memory_dirs),
         write_cache=write_cache,
         record_memory_dirs=tuple(record_memory_dirs),
+        # The selector resolves these after scope, principal and perspective.
+        # An unrelated same-ID record in another home cannot clear a guard.
+        subject_guards=tuple(guards),
     )
 
 
@@ -360,6 +377,7 @@ def select_prefetch_records(
         required_scope_kinds=required_scope_kinds,
         inspection=False,
         review_resolver=snapshot.reviews,
+        subject_guards=snapshot.subject_guards,
         operation_states=snapshot.operation_states,
         policy=policy,
         usage=snapshot.usage,
@@ -859,7 +877,7 @@ def _read_json_object(path: Path) -> dict[str, Any] | None:
         if path.is_symlink() or not path.is_file():
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
 

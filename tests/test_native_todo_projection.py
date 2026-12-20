@@ -40,7 +40,6 @@ load_local_package()
 
 from omh.plugin_bundle.omh.awareness import PLAN_TODO_DECLARATION_RULE
 from omh.plugin_bundle.omh.engagement_nudges import PLAN_NUDGE_TEXT
-from omh.plugin_bundle.omh.hooks.llm_hooks import _todo_stall_status
 from omh.plugin_bundle.omh.hooks.tool_hooks import post_tool_call
 from omh.plugin_bundle.omh import native_todo
 from omh.plugin_bundle.omh.native_todo import (
@@ -61,6 +60,7 @@ from omh.plugin_bundle.omh.todo_reconciliation import (
     TODO_CONTINUATION_RULE,
     open_todo_reminder,
     plan_continuation_reading,
+    todo_reminder_reading,
 )
 from omh.plugin_bundle.omh.todo_store import (
     MAX_TODO_ITEMS,
@@ -863,8 +863,9 @@ class GuardsReadOneRecordTest(_NativeTodoHomeTest):
         self.age(minutes=60)
         self.age(minutes=60, session=OTHER_SESSION)
 
-        native_stall = _todo_stall_status(str(self.home), str(self.hermes), SESSION)
-        omh_stall = _todo_stall_status(str(self.home), str(self.hermes), OTHER_SESSION)
+        homes = {"omh_home": str(self.home), "hermes_home": str(self.hermes)}
+        native_stall = todo_reminder_reading(**homes, session_ref=SESSION).stall_status
+        omh_stall = todo_reminder_reading(**homes, session_ref=OTHER_SESSION).stall_status
         self.assertEqual(native_stall, "unchanged")
         self.assertEqual(native_stall, omh_stall)
 

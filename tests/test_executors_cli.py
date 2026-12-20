@@ -106,6 +106,25 @@ class ExecutorsCliTests(unittest.TestCase):
         self.assertFalse(listing["probed"])
         self.assertNotIn("devin", {entry["id"] for entry in listing["available_presets"]})
 
+    def test_list_explains_unsupported_launch_only_in_text_without_probing(self) -> None:
+        args = ["--omh-home", str(self.home), "coding", "executors", "list"]
+        gate = "omh.coding.user_executors.USER_EXECUTOR_LAUNCH_SUPPORTED"
+        with mock.patch("shutil.which") as which, mock.patch("subprocess.Popen") as spawn:
+            with mock.patch(gate, True):
+                status, supported, _ = run_cli(args)
+                self.assertEqual(status, 0)
+                expected_json = run_cli([*args, "--json"])
+            with mock.patch(gate, False):
+                status, unsupported, _ = run_cli(args)
+                self.assertEqual(status, 0)
+                self.assertEqual(run_cli([*args, "--json"]), expected_json)
+            which.assert_not_called()
+            spawn.assert_not_called()
+        self.assertIn("omh coding executors check", supported)
+        self.assertIn("cannot run them on this platform", unsupported)
+        self.assertNotIn("omh coding executors check", unsupported)
+        self.assertEqual(unsupported.splitlines()[:-1], supported.splitlines()[:-1])
+
     def test_agy_is_listed_but_only_enabled_by_add(self) -> None:
         path = self.home / "routing" / "executors.toml"
         with mock.patch("shutil.which") as which, mock.patch("subprocess.Popen") as spawn:

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from functools import lru_cache
 
+from ..plugin_bundle.omh.text_fold import message_cache
 from ..skills.catalog import routable_definitions
 from ..skills.catalog_types import omh_skill_display_name
 from ..quality.specialist_work import build_specialist_work_quality_contract
@@ -291,7 +292,7 @@ def build_workflow_route_plan(
     )
 
 
-@lru_cache(maxsize=2048)
+@message_cache(maxsize=2048)
 def _build_workflow_route_plan_cached(
     message: str,
     recommendation_signature: tuple[tuple[str, int, str, tuple[str, ...]], ...],

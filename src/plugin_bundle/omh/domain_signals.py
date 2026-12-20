@@ -3,7 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 import re
-import unicodedata
+
+from .text_fold import message_cache, routing_text_scope, fold_for_match as _fold_for_match
 
 
 @dataclass(frozen=True)
@@ -474,6 +475,8 @@ def specialist_domain_route_signal(message: str) -> DomainRouteSignal | None:
     return signals[0] if signals else None
 
 
+@routing_text_scope()
+@message_cache(maxsize=0)
 def specialist_domain_route_signals(message: str) -> tuple[DomainRouteSignal, ...]:
     """Return every positive catalog-domain signal in declaration order."""
     if _is_prose_only_domain_reference(message):
@@ -495,6 +498,7 @@ def specialist_domain_route_signals(message: str) -> tuple[DomainRouteSignal, ..
     )
 
 
+@routing_text_scope()
 def excluded_specialist_domain_skills(message: str) -> frozenset[str]:
     """Return domain skills whose only matching cues are locally negated."""
     positive_skills = {signal.skill for signal in specialist_domain_route_signals(message)}
@@ -513,6 +517,7 @@ def excluded_specialist_domain_skills(message: str) -> frozenset[str]:
     return frozenset(matched_skills - positive_skills)
 
 
+@routing_text_scope()
 def specialist_domain_operator_override(
     message: str,
     signal: DomainRouteSignal | None = None,
@@ -560,7 +565,10 @@ def _contains_cue_phrase(message: str, cue: str) -> bool:
     text = _fold_for_match(message)
     phrase = _fold_for_match(cue)
     if _CUE_PHRASE_WORD_SHAPE.fullmatch(phrase):
-        return _bounded_cue_phrase_pattern(phrase).search(text) is not None
+        # Only spaces become flexible separators. If the first literal is
+        # absent, skip an expensive bounded regex scan of the whole relay.
+        pattern = _bounded_cue_phrase_pattern(phrase)
+        return phrase.partition(" ")[0] in text and pattern.search(text) is not None
     return phrase in text or _compact(phrase) in _compact(text)
 
 
@@ -583,7 +591,7 @@ def _english_tokens(value: str) -> tuple[str, ...]:
     return canonical_domain_tokens(_fold_for_match(value))
 
 
-@lru_cache(maxsize=64)
+@message_cache(maxsize=64)
 def _clause_tokens(message: str) -> tuple[tuple[str, ...], ...]:
     # One message is read against about 190 cues; its clauses are the same
     # for every cue, so they are split and tokenized once per message.
@@ -599,21 +607,7 @@ def _locally_negated(tokens: tuple[str, ...], start: int) -> bool:
     return domain_tokens_are_locally_negated(tokens, start)
 
 
-@lru_cache(maxsize=1024)
-def _fold_for_match(value: str) -> str:
-    # Cached: every cue check folds the whole message again, and a long
-    # non-ASCII message (Korean, a relayed result) costs milliseconds per fold.
-    if type(value) is str and value.isascii():
-        return value.casefold()
-    normalized = unicodedata.normalize("NFKC", value).casefold()
-    if type(normalized) is str and normalized.isascii():
-        return normalized
-    decomposed = unicodedata.normalize("NFKD", normalized)
-    combining = unicodedata.combining
-    return "".join([char for char in decomposed if not combining(char)])
-
-
-@lru_cache(maxsize=1024)
+@message_cache(maxsize=1024)
 def _compact(value: str) -> str:
     return "".join(character for character in value if character.isalnum())
 

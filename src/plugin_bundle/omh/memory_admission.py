@@ -51,6 +51,7 @@ from .memory_governance import (
 )
 from .memory_principals import build_memory_identity, parse_principal_context
 from .memory_recall_selector import _evaluate_memory_artifact as _shared_evaluate_memory_artifact
+from .memory_subject_reviews import subject_review_guards
 from .memory_recall_support import (
     DEFAULT_MEMORY_ATTENTION_TIER,
     MAX_RETENTION_DAYS,
@@ -90,6 +91,7 @@ from .memory_store_io import (
     StoreLock,
     assert_under_memory_root,
     atomic_write_json,
+    iter_project_memory_candidates,
     read_project_memory_candidates,
     memory_capture_lock_path,
     memory_dir,
@@ -454,19 +456,20 @@ def capture_project_memory_candidate(
     # `approve_project_memory_candidate` is a different file, so holding this
     # one across the call is not a re-entry.
     with lock(memory_capture_lock_path(omh_home)):
-        confined = _records_in_confinement(omh_home, candidate)
-        if on_duplicate == "skip":
-            # The model-driven capture path: a candidate stamped duplicate_of
-            # would wait for a reviewer who is not in that loop, so it names the
-            # record already held and persists nothing -- but only a record held
-            # under the SAME confinement counts as held. The review-first stamp
-            # below may point across scopes because a reviewer sees it; here
-            # nothing is persisted, and a match in another project or for another
-            # principal would never be recalled under this lens, so it is not
-            # "already remembered" and the capture goes through.
-            duplicate_of = _duplicate_in(confined, candidate)
-        else:
-            duplicate_of = _find_duplicate_record(omh_home, str(candidate.get("summary", "")))
+        # One scan for the reviewer and the session. Only the reviewer can
+        # see a match outside the current confinement.
+        # A review card still flags unverified copies. Demotion must keep
+        # the Hermes original when its only match is not replayable.
+        verify_match = on_duplicate == "skip" and source != "hermes_demotion"
+        records = _capture_records(
+            omh_home, verify_summary=str(candidate.get("summary", "")) if verify_match else "", lock=lock
+        )
+        confined = _records_in_confinement(omh_home, candidate, records=records)
+        # A skipped capture or correction returns the held id directly, so
+        # its match must pass the same session lens as a suggested id.
+        if hint_admits is not None:
+            confined = [record for record in confined if hint_admits(record)]
+        duplicate_of = _duplicate_in(confined if on_duplicate == "skip" else records, candidate)
         if duplicate_of and on_duplicate == "skip":
             return {
                 "schema_version": PROJECT_MEMORY_CAPTURE_SCHEMA_VERSION,
@@ -490,14 +493,11 @@ def capture_project_memory_candidate(
         # are not hints. Both read structured values -- a declared subject, a
         # set of stemmed terms -- and neither decides that two records state
         # the same fact; the model does, with `correct`.
-        # A caller acting for a session passes its lens as `hint_admits`, so a
-        # hint can only name a record that session could recall itself: on a
-        # shared surface a record the lens refuses must not come back through
-        # a capture result, id or summary.
         not_a_hint = {*_string_list(candidate.get("derived_from", [])), duplicate_of}
-        hintable = [record for record in confined if hint_admits is None or hint_admits(record)]
-        subject_held_by = _subject_holder(hintable, subject, skip=not_a_hint) if subject else ""
-        similar = _similar_wording(hintable, str(candidate.get("summary", "")), skip=not_a_hint)
+        subject_held_by = _subject_holder(confined, subject, skip=not_a_hint) if subject else ""
+        similar = _similar_wording(confined, str(candidate.get("summary", "")), skip=not_a_hint)
+        # Release the store snapshot before reading candidates and reviews.
+        del records, confined
         # Relative-time prose is detected on the summary as it will be STORED
         # (post-redaction), because that is the text that will lie later. The
         # verdict rides on the candidate for the review card, and it suppresses
@@ -838,6 +838,8 @@ def approve_project_memory_candidate(
         }
         write_project_memory_candidate_unlocked(omh_home, candidate)
         write_project_memory_review_decision(omh_home, review)
+        if record_subject(record):
+            subject_review_guards(omh_home, [record], {review_id: review}, write_cache=True)
         correction_of = str(candidate.get("correction_of", "") or "")
         supersession = (
             _supersede_corrected_record_unlocked(
@@ -921,16 +923,46 @@ def _find_duplicate_record(omh_home: Path, summary: str, *, now: datetime | None
     denied auto-approval by its own dying predecessor. One identity for "the
     same fact": recall's `duplicate_record` reads the same key function.
     """
-    key = normalized_summary_key(summary)
-    if not _matchable_summary_key(key):
-        return ""
+    return _duplicate_in(_capture_records(omh_home, now=now), {"summary": summary})
+
+
+def _capture_records(
+    omh_home: Path, *, verify_summary: str = "", now: datetime | None = None, lock: StoreLock = memory_store_lock
+) -> list[dict[str, Any]]:
+    """A failed approval can leave a record without the review that makes it usable.
+
+    Check review evidence only for exact matches. Wait out a concurrent
+    approval before reading the reviews. A retry goes through today's full
+    capture policy, never filling in or approving an orphan's review. An
+    intact but stale or archived copy still counts as held.
+    """
     now = now if now is not None else datetime.now(timezone.utc)
+    key = normalized_summary_key(verify_summary)
+    reviews = None
+    records = []
     for record in read_project_memory_records(omh_home):
         if _classify_record_expiry(record, now=now) == "expired":
             continue
-        if normalized_summary_key(str(record.get("summary", ""))) == key:
-            return str(record.get("record_id", ""))
-    return ""
+        if _matchable_summary_key(key) and normalized_summary_key(str(record.get("summary", ""))) == key:
+            admission = record.get("admission")
+            review_id = admission.get("review_id") if isinstance(admission, dict) else None
+            if not isinstance(review_id, str) or not review_id:
+                continue
+            if reviews is None:
+                with lock(memory_index_path(omh_home)):
+                    reviews = project_memory_review_resolver(omh_home)
+            try:
+                evaluation = _shared_evaluate_memory_artifact(record, now=now, review_resolver=reviews)
+            except (TypeError, ValueError, OverflowError):
+                # A malformed stored field (e.g. a non-numeric revision)
+                # cannot establish a duplicate or abort the new capture.
+                continue
+            if not evaluation["admission_mode"] or evaluation["reason_code"] in {
+                "payload_digest_mismatch", "review_not_found", "review_identity_mismatch", "review_payload_mismatch"
+            }:
+                continue
+        records.append(record)
+    return records
 
 
 def _matchable_summary_key(key: str) -> bool:
@@ -943,7 +975,13 @@ def _matchable_summary_key(key: str) -> bool:
     return bool(key) and key != "[redacted]"
 
 
-def _records_in_confinement(omh_home: Path, candidate: dict[str, object], *, now: datetime | None = None) -> list[dict[str, Any]]:
+def _records_in_confinement(
+    omh_home: Path,
+    candidate: dict[str, object],
+    *,
+    now: datetime | None = None,
+    records: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Non-expired records in the candidate's own confinement, in store order.
 
     The cross-scope match `_find_duplicate_record` returns is a reviewer's
@@ -960,14 +998,13 @@ def _records_in_confinement(omh_home: Path, candidate: dict[str, object], *, now
     an older value cannot resurface when the newest expires. A hint names only
     a live record, because its only use is a `correct` that acts on it.
     """
-    now = now if now is not None else datetime.now(timezone.utc)
+    if records is None:
+        records = _capture_records(omh_home, now=now)
     scope = candidate.get("scope") if isinstance(candidate.get("scope"), dict) else {}
     principal = _subject_principal(candidate)
     audience = _audience_key(candidate)
     confined: list[dict[str, Any]] = []
-    for record in read_project_memory_records(omh_home):
-        if _classify_record_expiry(record, now=now) == "expired":
-            continue
+    for record in records:
         record_scope = record.get("scope") if isinstance(record.get("scope"), dict) else {}
         if record_scope != scope or _subject_principal(record) != principal or _audience_key(record) != audience:
             continue
@@ -1006,7 +1043,7 @@ def _retire_held_recaptures(
     with lock(memory_index_path(omh_home)):
         held = [
             earlier
-            for earlier in read_project_memory_candidates(omh_home)
+            for earlier in iter_project_memory_candidates(omh_home)
             if str(earlier.get("candidate_id", "")) != successor_id
             and str(earlier.get("status", "")) in _HELD_CANDIDATE_STATUSES
             and not str(earlier.get("lifecycle", "") or "")

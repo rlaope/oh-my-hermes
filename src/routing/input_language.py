@@ -27,6 +27,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from ..plugin_bundle.omh.text_fold import message_cache
+
 
 INPUT_LANGUAGE_SCHEMA_VERSION = "routing_input_language/v1"
 
@@ -76,7 +78,7 @@ def script_of_character(character: str) -> str:
     return SCRIPT_UNKNOWN
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def detect_input_script(message: str) -> str:
     """Return the dominant script of `message`.
 
