@@ -44,6 +44,11 @@ omh setup
 
 ## What you get
 
+- **OMH Native TUI (`omh`).**<br>
+  Bare `omh` opens OMH's own TUI on Hermes' gateway; switch its launch look with `/theme`.<br>
+  `/dag-ulw` prints the box graph, then a live lane tree with each lane's model, effort and tokens.<br>
+  Steer or interrupt an agent from the agent list, run a `!` shell line, and rewind with Esc Esc.
+
 - **The right model for every lane.**<br>
   Each lane is tagged with a work category: `ultrabrain`, `deep`, `visual-engineering`, `quick` and more.<br>
   The category picks that lane's model chain and reasoning effort, and you can edit every chain.<br>
@@ -74,11 +79,6 @@ omh setup
   The next session gets a recall pack ranked for its task and cut to a token budget.<br>
   Hermes-owned memory files are not directly modified; memory review can inspect them read-only.
 
-- **OMH Native.**<br>
-  Bare `omh` opens OMH's own TUI on Hermes' gateway; switch its launch look with `/theme`.<br>
-  `/dag-ulw` prints the box graph, then a live lane tree with each lane's model, effort and tokens.<br>
-  Steer or interrupt an agent from the agent list, run a `!` shell line, and rewind with Esc Esc.
-
 - **Evidence before "done".**<br>
   Every status names its stage and how sure OMH is about it.<br>
   `Plan · not run` · `Code · reported done` · `Test · verified`<br>
@@ -92,7 +92,7 @@ omh setup
 
 <a href="https://omher.app/#omher"><img src="assets/omher-hero.webp" alt="The omher desktop app in dark mode: sidebar with Tasks, Needs you, bots Kami (with live threads and per-bot Thread mode), Friren, Juno and Pip, and TERMINALS for web-app running Claude Code and Codex; Kami's main chat with Slack, Discord and GitHub links over the frosted composer; and the right Plans panel showing the live six-node Docs dark mode DAG graph and Node details" width="1000"></a>
 
-Your Hermes bots and coding agents, in one window — with per-bot Thread mode, inline thread answer previews, and canonical `/new` · `/undo` session controls.
+Your Hermes bots in one window — live `/dag-ulw` plans, per-bot Thread mode, inline thread answer previews, canonical `/new` · `/undo` session controls, plus built-in terminal panes when you want them.
 
 [Try live preview →](https://omher.app/#omher) · [macOS (Apple silicon)](https://omher.app/#omher) · [macOS (Intel)](https://omher.app/#omher) · [Linux](https://omher.app/#omher) · [Windows](https://omher.app/#omher) · [All releases →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
 

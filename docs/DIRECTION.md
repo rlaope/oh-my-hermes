@@ -2,13 +2,29 @@
 
 ## Product Thesis
 
-OMH is a Hermes-native wrapper orchestration layer.
+OMH is a Hermes-native operating and orchestration layer.
 
-It should make Hermes feel mature in chat surfaces without pretending Hermes is
-the main coding executor. The product is not a clone of a Codex-side workflow
-runtime. It borrows the discipline of staged workflows, local state, and
-evidence gates, then translates that discipline into Hermes-native chat,
-planning, status, and handoff contracts.
+Its primary user-facing surface and core value are the **OMH Native TUI** (bare
+`omh` over Hermes' own gateway) and Hermes-native orchestration: `/dag-ulw`
+parallel multi-model DAGs, category model chains, specialist skills,
+local-model middleware, reviewed project memory, and evidence-gated
+verification. The companion desktop app (`omher`) is a desktop surface for your
+Hermes bots, work threads, Multi-Bot Rooms, and live `/dag-ulw` plans.
+
+**Positioning boundary (do not drift):**
+- Never frame `omher`'s embedded `TERMINALS` sidebar (running Claude Code,
+  Codex, or another shell CLI) as the main value proposition of OMH or `omher`.
+  It is a plain terminal convenience alongside your Hermes bots, not a pitch to
+  sell "Claude Code & Codex live".
+- Public demos, launch clips, and screenshots should feature real `omh` TUI
+  runs (or real Hermes / `/dag-ulw` runs on real repositories), never
+  `site/app-preview/` mock fixture data presented as a live product demo.
+
+It should make Hermes feel mature in terminal, desktop, and chat surfaces
+without turning OMH into a hidden Hermes runtime patch or a clone of a
+Codex-side workflow runtime. It borrows the discipline of staged workflows,
+local state, and evidence gates, then translates that discipline into
+Hermes-native TUI, chat, planning, status, and handoff contracts.
 
 The product should feel like a safe fit for an existing Hermes workflow, not a
 separate CLI-first tool that users must learn before they get value. Assume many
@@ -45,9 +61,11 @@ The goal is parity of seriousness, not parity of implementation shape.
 
 ## Command Audience
 
-OMH is chat-first for people and command-addressable for agents. The normal
-human shell surface is intentionally small:
+OMH is TUI- and chat-first for people and command-addressable for agents. The
+normal human shell surface is intentionally small:
 
+- `omh` opens the OMH Native TUI over Hermes' gateway (the primary interactive
+  surface for `/dag-ulw`, live lane trees, steering, and `/theme`).
 - `omh setup` connects OMH to Hermes and repairs managed setup.
 - `omh update` refreshes the command package and managed skills.
 - `omh doctor` checks health and explains the next repair action.
