@@ -317,6 +317,15 @@ class CostReceiptTest(unittest.TestCase):
         self.assertEqual(children["priced_tokens"], 10_000)
         self.assertEqual(children["cost_bases"], ["Hermes included"])
 
+    def test_malformed_fanout_groups_do_not_hide_valid_usage(self) -> None:
+        for index, fields in enumerate(({"units": 1}, {"failure_recovery": ["bad"]},
+                                        {"failure_recovery": {"decisions": 1}})):
+            _write_summary(self.omh_home, f"fanout-{index:012d}",
+                           {"origin_session_id": CONTINUED, **fields}, mtime=SESSION_START + 7200)
+        receipt = self._receipt()
+        self.assertAlmostEqual(receipt["sources"]["fanout_units"]["cost_usd"], 0.15)
+        self.assertEqual(receipt["sources"]["fanout_units"]["count"], 4)
+
     def test_fanout_units_are_attributed_by_their_recorded_origin_only(self) -> None:
         fanout = self._receipt()["sources"]["fanout_units"]
         # api (0.12) + docs (unpriced) + ui (missing) + the Hermes-lane attempt (0.03).
