@@ -62,7 +62,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         if path.stat().st_size > _MAX_RECORD_BYTES:
             return None
         parsed = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 
