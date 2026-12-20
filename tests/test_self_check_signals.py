@@ -171,6 +171,17 @@ class FieldSignals(unittest.TestCase):
             self.assertEqual(rows["cron_duplicate"]["actual"], "duplicate_completion")
             self.assertEqual(rows["cron_delivery"]["actual"], "delivery_failed")
 
+    def test_tail_starting_exactly_at_blocked_event_keeps_it(self):
+        path = self.omh / "runtime" / "plugin_host_observations.jsonl"
+        path.parent.mkdir(parents=True)
+        event = {"event": "hook_call", "schema_version": "omh_plugin_host_observation/v1"}
+        tail = b"".join(json.dumps(dict(event, status=s)).encode() + b"\n" for s in ("blocked", "observed"))
+        with patch.object(field, "_JOURNAL_BYTES", len(tail)):
+            path.write_bytes(b"{}\n" + tail)
+            self.assertEqual(self.rows()["plugin_hooks"]["actual"], "hook_blocked")
+            path.write_bytes(b"prefix" + tail)
+            self.assertEqual(self.rows()["plugin_hooks"]["status"], "passed")
+
     def test_journal_uses_only_explicit_home_and_bounded_hook_events(self):
         path = self.omh / "runtime" / "plugin_host_observations.jsonl"
         path.parent.mkdir(parents=True)
