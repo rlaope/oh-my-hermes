@@ -288,6 +288,34 @@ test("work poses follow unfinished tools only, with a single live face and stati
   for (const where of [rowFace, tl]) await expect(where.locator("[data-pose]")).toHaveCount(0);
 });
 
+test("a pose change cross-fades, the end settles, and an answer mid-turn keeps the live face", async ({ page }) => {
+  await page.goto("/");
+  const bot = page.getByTestId("bot-kami");
+  const tl = page.getByTestId("timeline");
+  await expect(bot).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("composer").fill("Check the docs build");
+  await page.keyboard.press("Enter");
+  const rowFace = bot.locator(".ui-ring-w");
+  await emit({ event: "tool.start", bot: "kami", tool_id: "a", name: "terminal", detail: "demo" });
+  await expect(rowFace.locator('.wp[data-pose="run"]')).toBeVisible();
+  await emit({ event: "tool.end", bot: "kami", tool_id: "a", name: "terminal", ok: true },
+    { event: "tool.start", bot: "kami", tool_id: "b", name: "read_file", detail: "demo" });
+  // the outgoing pose stays under the new one for the fade, then goes
+  await expect(rowFace.locator('.wp[data-pose="read"] .wp-out[data-pose="run"]')).toHaveCount(1);
+  await expect(rowFace.locator(".wp-out")).toHaveCount(0);
+  // an answer lands mid-turn and the bot keeps working: the bubble's face is the live one
+  await emit({ event: "message", bot: "kami", id: "mid-1", text: "The config points at a renamed file." });
+  await emit({ event: "tool.end", bot: "kami", tool_id: "b", name: "read_file", ok: true },
+    { event: "tool.start", bot: "kami", tool_id: "c", name: "patch", detail: "demo" });
+  await expect(tl.getByTestId("bubble-bot").last().locator('.wp[data-pose="write"]')).toBeVisible();
+  await expect(tl.locator(".wp[data-pose]")).toHaveCount(1);
+  // the work ends: the pose settles into the resting face instead of vanishing in one frame
+  await emit({ event: "tool.end", bot: "kami", tool_id: "c", name: "patch", ok: true }, { event: "turn.end", bot: "kami", outcome: "done" });
+  await expect(rowFace.locator('.wp[data-settle="write"]')).toHaveCount(1);
+  await expect(rowFace.locator(".wp")).toHaveCount(0);
+  for (const where of [rowFace, tl]) await expect(where.locator("[data-pose]")).toHaveCount(0);
+});
+
 test("incomplete lines keep the live face awake without refreshing the transcript", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
