@@ -561,6 +561,15 @@ def _connect_writable(
     return None
 
 
+def _cached_files(conn: sqlite3.Connection, kind: str) -> dict[str, tuple[int, int, int, int, str, str]]:
+    """Keep one copy of the raw rows. Callers drop each as they decode it."""
+    rows = conn.execute(
+        "SELECT filename, mtime_ns, size, ino, ctime_ns, status, payload_json FROM indexed_files WHERE kind = ?",
+        (kind,),
+    )
+    return {row[0]: row[1:] for row in rows}
+
+
 def _try_readonly_cached_dir(
     memory_dir: Path,
     db_path: Path,
@@ -581,10 +590,7 @@ def _try_readonly_cached_dir(
     try:
         if not _schema_is_current(conn):
             return None
-        rows = conn.execute(
-            "SELECT filename, mtime_ns, size, ino, ctime_ns, status, payload_json FROM indexed_files WHERE kind = ?",
-            (kind,),
-        ).fetchall()
+        cached = _cached_files(conn, kind)
     except sqlite3.Error:
         return None
     finally:
@@ -592,21 +598,17 @@ def _try_readonly_cached_dir(
             conn.close()
         except sqlite3.Error:
             pass
-    cached = {
-        str(filename): (int(mtime_ns), int(size), int(ino), int(ctime_ns), str(status), str(payload_json))
-        for filename, mtime_ns, size, ino, ctime_ns, status, payload_json in rows
-    }
     results: list[dict[str, Any]] = []
     unreadable_names = list(stat_unreadable)
     for filename, mtime_ns, size, ino, ctime_ns in entries:
-        row = cached.get(filename)
+        row = cached.pop(filename, None)
         if row is not None and row[0] == mtime_ns and row[1] == size and row[2] == ino and row[3] == ctime_ns:
             if row[4] != "ok":
                 unreadable_names.append(filename)
                 continue
             try:
                 data = json.loads(row[5])
-            except ValueError:
+            except (ValueError, TypeError, RecursionError):
                 data = None
             else:
                 if isinstance(data, dict):
@@ -617,7 +619,7 @@ def _try_readonly_cached_dir(
             if path.is_symlink() or not path.is_file():
                 continue
             _, data = _read_json_file(path)
-        except (OSError, UnicodeDecodeError, ValueError):
+        except (OSError, ValueError, RecursionError):
             unreadable_names.append(filename)
             continue
         if isinstance(data, dict):
@@ -639,50 +641,30 @@ def _sync_kind_on_connection(
     unreadable: list[str] | None,
 ) -> list[dict[str, Any]]:
     """Incrementally sync one directory kind (``records`` or ``reviews``) inside ``conn``."""
-    existing_rows = conn.execute(
-        "SELECT filename, mtime_ns, size, ino, ctime_ns, status, payload_json FROM indexed_files WHERE kind = ?",
-        (kind,),
-    ).fetchall()
-    cached: dict[str, tuple[int, int, int, int, str, str]] = {
-        str(filename): (int(mtime_ns), int(size), int(ino), int(ctime_ns), str(status), str(payload_json))
-        for filename, mtime_ns, size, ino, ctime_ns, status, payload_json in existing_rows
-    }
-    disk_names = {filename for filename, *_ in entries}
-    deleted = sorted(set(cached) - disk_names)
-
+    cached = _cached_files(conn, kind)
     to_upsert: list[tuple[str, str, int, int, int, int, str, str]] = []
-    fts_delete_filenames: list[str] = list(deleted)
+    fts_delete_filenames: list[str] = []
     fts_insert_rows: list[tuple[str, str, str]] = []
     deleted_record_ids: list[str] = []
 
-    if kind == "records" and deleted:
-        for filename in deleted:
-            old_row = cached.get(filename)
-            if old_row and old_row[4] == "ok" and old_row[5]:
-                try:
-                    old_data = json.loads(old_row[5])
-                except ValueError:
-                    old_data = None
-                if isinstance(old_data, dict):
-                    old_id = str(old_data.get("record_id", "") or "")
-                    if old_id:
-                        deleted_record_ids.append(old_id)
-
-    parsed_by_name: dict[str, dict[str, Any] | None] = {}
+    # Directory metadata already has the canonical sort order. Append
+    # directly so parsed rows do not need a second filename index.
+    results: list[dict[str, Any]] = []
     unreadable_names: list[str] = list(stat_unreadable)
 
     for filename, mtime_ns, size, ino, ctime_ns in entries:
-        old = cached.get(filename)
+        old = cached.pop(filename, None)
         if old is not None and old[0] == mtime_ns and old[1] == size and old[2] == ino and old[3] == ctime_ns:
             if old[4] != "ok":
                 unreadable_names.append(filename)
                 continue
             try:
                 data = json.loads(old[5])
-            except ValueError:
+            except (ValueError, TypeError, RecursionError):
                 data = None
             else:
-                parsed_by_name[filename] = data if isinstance(data, dict) else None
+                if isinstance(data, dict):
+                    results.append(data)
                 continue
         # New or modified file (or corrupt cached payload): read from canonical JSON.
         path = directory / filename
@@ -690,7 +672,7 @@ def _sync_kind_on_connection(
             if path.is_symlink() or not path.is_file():
                 continue
             raw_text, data = _read_json_file(path)
-        except (OSError, UnicodeDecodeError, ValueError):
+        except (OSError, ValueError, RecursionError):
             unreadable_names.append(filename)
             to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "unreadable", ""))
             if kind == "records":
@@ -698,16 +680,31 @@ def _sync_kind_on_connection(
             continue
         to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "ok", raw_text))
         if isinstance(data, dict):
-            parsed_by_name[filename] = data
+            results.append(data)
             if kind == "records":
                 fts_delete_filenames.append(filename)
                 record_id = str(data.get("record_id", "") or "")
                 if record_id:
                     fts_insert_rows.append((record_id, filename, record_fts_text(data)))
-        else:
-            parsed_by_name[filename] = None
-            if kind == "records":
-                fts_delete_filenames.append(filename)
+        elif kind == "records":
+            fts_delete_filenames.append(filename)
+
+    # Only cached rows absent from the scan remain.
+    deleted = list(cached)
+    if kind == "records":
+        fts_delete_filenames.extend(deleted)
+        for filename in deleted:
+            old = cached[filename]
+            if old[4] != "ok" or not old[5]:
+                continue
+            try:
+                old_data = json.loads(old[5])
+            except (TypeError, ValueError, RecursionError):
+                continue
+            if isinstance(old_data, dict):
+                old_id = str(old_data.get("record_id", "") or "")
+                if old_id:
+                    deleted_record_ids.append(old_id)
 
     if deleted or to_upsert:
         conn.execute("PRAGMA journal_mode = WAL")
@@ -728,11 +725,12 @@ def _sync_kind_on_connection(
                     to_upsert,
                 )
             if kind == "records" and fts5_enabled:
-                if fts_delete_filenames:
-                    conn.executemany(
-                        "DELETE FROM records_fts WHERE filename = ?",
-                        [(filename,) for filename in fts_delete_filenames],
-                    )
+                # FTS5 stores filename UNINDEXED. A separate DELETE per
+                # changed file would scan the entire table for each one.
+                for offset in range(0, len(fts_delete_filenames), 256):
+                    batch = fts_delete_filenames[offset : offset + 256]
+                    placeholders = ",".join("?" for _ in batch)
+                    conn.execute(f"DELETE FROM records_fts WHERE filename IN ({placeholders})", batch)
                 if fts_insert_rows:
                     conn.executemany(
                         "INSERT INTO records_fts (record_id, filename, tokens) VALUES (?, ?, ?)",
@@ -748,11 +746,6 @@ def _sync_kind_on_connection(
         key = _name_sort_key()
         unreadable.extend(sorted(unreadable_names, key=key) if key is not None else sorted(unreadable_names))
 
-    results: list[dict[str, Any]] = []
-    for filename, *_ in entries:
-        item = parsed_by_name.get(filename)
-        if isinstance(item, dict):
-            results.append(item)
     return results
 
 

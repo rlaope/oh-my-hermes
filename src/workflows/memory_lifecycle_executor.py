@@ -5,8 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ..plugin_bundle.omh.memory_recall_support import record_subject
+from ..plugin_bundle.omh.memory_subject_reviews import subject_review_guards
 from ..system.paths import OmhPaths
 from ._memory_lifecycle_model import LifecycleMutation, LifecyclePlan
+from ._memory_lifecycle_scan import read_json
 from .memory_lifecycle import make_lifecycle_receipt
 from .memory_store import OperationPreflight, run_memory_operation
 
@@ -26,11 +29,30 @@ def execute_memory_lifecycle(paths: OmhPaths, plan: LifecyclePlan, *, preflight:
         raise ValueError("lifecycle_operation_mismatch")
     if operation.get("state") != "completed":
         return {"operation_id": plan.operation_id, "state": str(operation.get("state", ""))}
+    if plan.operation_type == "reapprove":
+        _remember_subject_reapproval(paths, steps)
     outcomes = [_outcome(step) for step in operation["steps"]]
     receipt = make_lifecycle_receipt(plan, outcomes)
     receipt["created_at"] = str(operation["created_at"])
     receipt["completed_at"] = str(operation["updated_at"])
     return {"receipt": receipt}
+
+
+def _remember_subject_reapproval(paths: OmhPaths, steps: list[dict[str, Any]]) -> None:
+    """A completed operation can be replayed after its files have changed."""
+    writes = {step["scope"]: step for step in steps if step["action"] == "write_json"}
+    if "record" not in writes or "review" not in writes or not record_subject(writes["record"]["payload"]):
+        return
+    try:
+        record, _ = read_json(paths.memory_dir, writes["record"]["target"])
+        review, _ = read_json(paths.memory_dir, writes["review"]["target"])
+    except (ValueError, RecursionError):
+        return
+    if not record or not review or record != writes["record"]["payload"] or review != writes["review"]["payload"]:
+        return
+    review_id = review.get("review_id")
+    if isinstance(review_id, str) and review_id:
+        subject_review_guards(paths.omh_home, [record], {review_id: review}, write_cache=True)
 
 
 def lifecycle_operation_steps(plan: LifecyclePlan) -> list[dict[str, Any]]:

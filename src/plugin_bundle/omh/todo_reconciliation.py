@@ -81,7 +81,7 @@ own coordinates and the answer already produced, never with a message.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NamedTuple
 
 from .dispatch_outcomes import _parse_timestamp, unacknowledged_outcomes
 from .todo_evidence import (
@@ -459,6 +459,13 @@ CONTINUATION_CLAIM_STALLED_FACT = "the plan checklist is recorded unchanged"
 CONTINUATION_CLAIM_OUTSTANDING_FACT = "{count} finished dispatch{plural} unacknowledged on the plan"
 
 
+class TodoReminder(NamedTuple):
+    text: str
+    answer_first: bool
+    unacknowledged: int
+    stall_status: str
+
+
 def open_todo_reminder(
     *,
     omh_home: str = "",
@@ -469,13 +476,29 @@ def open_todo_reminder(
     turn_display_kind: object = "",
     count_turn: bool = False,
 ) -> str:
-    """The per-turn plan line, plus any dispatch outcome nobody wrote down.
+    """Render the reminder without exposing the hook's accompanying decisions."""
+    return todo_reminder_reading(
+        omh_home=omh_home, hermes_home=hermes_home, session_ref=session_ref,
+        outcomes=outcomes, user_message=user_message, turn_display_kind=turn_display_kind,
+        count_turn=count_turn,
+    ).text
 
-    ``session_ref`` is the session whose turn is starting; its own plan is
-    the one a completion claim must reconcile against, never another
-    session's. ``outcomes`` lets a caller that already read them (the hook
-    also needs the count for its honesty check) hand them in rather than
-    making this scan the runtime a second time on the same turn.
+
+def todo_reminder_reading(
+    *,
+    omh_home: str = "",
+    hermes_home: str = "",
+    session_ref: str = "",
+    outcomes: list[dict[str, Any]] | None = None,
+    user_message: str = "",
+    turn_display_kind: object = "",
+    count_turn: bool = False,
+) -> TodoReminder:
+    """Read one plan for the reminder, dispatch outcomes and continuation guard.
+
+    A session can change its checklist while the hook is running. Take its
+    projection once per invocation so the guard follows the exact branch
+    and stall verdict rendered above it. Keep no snapshot between turns.
 
     ``user_message`` is the message the host says opened this turn, and the
     only thing taken from it is whether there is one (``turn_opened_by_message``
@@ -490,69 +513,24 @@ def open_todo_reminder(
     every other caller renders the full rule and records nothing, keeping this
     function a pure read for anyone inspecting a plan out of band.
     """
-    lines: list[str] = []
+    todo = _read_plan(omh_home, hermes_home, session_ref)
+    if not todo:
+        return TodoReminder("", False, 0, "")
+    if outcomes is None:
+        outcomes = _plan_outcomes(todo, omh_home, hermes_home, session_ref)
     head, answer_first = _open_plan_line(
-        omh_home=omh_home,
+        todo=todo,
         hermes_home=hermes_home,
         session_ref=session_ref,
         user_message=user_message,
         turn_display_kind=turn_display_kind,
         count_turn=count_turn,
     )
-    if head:
-        lines.append(head)
-    lines.extend(
-        _dispatch_outcome_lines(
-            unacknowledged_outcomes(omh_home, hermes_home, session_ref)
-            if outcomes is None
-            else outcomes,
-            after_answer=answer_first,
-        )
-    )
-    return "\n".join(lines)
-
-
-def answer_first_turn(
-    *,
-    user_message: str = "",
-    turn_display_kind: object = "",
-    omh_home: str = "",
-    hermes_home: str = "",
-    session_ref: str = "",
-) -> bool:
-    """Whether this turn's plan line is the answer-first variant.
-
-    The one place the question is asked, so the hook's decision to hold the
-    continuation-claim finding back cannot drift from the line that made the
-    claim. It re-reads the plan rather than taking a record, because the only
-    caller already pays for that read inside `open_todo_reminder` and passing
-    a record through would put the same projection in two signatures.
-    """
-    try:
-        todo = read_omh_todo(omh_home or None, hermes_home or None, session_ref=session_ref)
-    except _READ_FAILURES:
-        return False
-    unverified = unverified_done_items(todo, hermes_home=hermes_home, session_ref=session_ref)
-    return _answer_first_variant(todo, user_message, turn_display_kind, unverified)
-
-
-def _answer_first_variant(
-    todo: dict[str, Any],
-    user_message: str,
-    turn_display_kind: object = "",
-    unverified: list[dict[str, Any]] | None = None,
-) -> bool:
-    """The branch test `_open_plan_line` applies, factored out so both read it.
-
-    Order matters and mirrors the rendering below: no open work means no
-    plan line at all, a live deferral outranks the message, and a blocked next
-    item vetoes the deferral and hands the turn back to the message branch.
-    """
-    if not isinstance(todo, dict) or open_plan_position(todo, unverified) is None:
-        return False
-    if plan_deferral_reason(todo) and not recorded_blocked_reason(next_open_item(todo, unverified)):
-        return False
-    return turn_opened_by_person(user_message, turn_display_kind)
+    lines = [head] if head else []
+    lines.extend(_dispatch_outcome_lines(outcomes, after_answer=answer_first))
+    stall = todo.get("stall")
+    status = str(stall.get("status", "")) if isinstance(stall, dict) else ""
+    return TodoReminder("\n".join(lines), answer_first, len(outcomes), status)
 
 
 def plan_is_established(todo: dict[str, Any]) -> bool:
@@ -852,6 +830,24 @@ def plan_deferral_reason(todo: dict[str, Any]) -> str:
 _READ_FAILURES = (OSError, RuntimeError, ValueError, TypeError)
 
 
+def _read_plan(omh_home: str, hermes_home: str, session_ref: str) -> dict[str, Any]:
+    try:
+        todo = read_omh_todo(omh_home or None, hermes_home or None, session_ref=session_ref)
+    except _READ_FAILURES:
+        return {}
+    return todo if isinstance(todo, dict) else {}
+
+
+def _plan_outcomes(
+    todo: dict[str, Any], omh_home: str, hermes_home: str, session_ref: str
+) -> list[dict[str, Any]]:
+    # A fanout read can fail independently. It must not silence the plan line.
+    try:
+        return unacknowledged_outcomes(omh_home, hermes_home, session_ref, todo=todo)
+    except _READ_FAILURES:
+        return []
+
+
 def plan_continuation_reading(
     *, omh_home: str = "", hermes_home: str = "", session_ref: str = ""
 ) -> tuple[str, str]:
@@ -892,17 +888,10 @@ def plan_continuation_parts(
     next item, or only dispatch-outcome lines). It is the number the OMH TUI
     words its catch row with, read from the same position the line printed.
     """
-    # Dropping the dispatch lines with the plan is not a second F3:
-    # `unacknowledged_outcomes` opens with this same `read_omh_todo` call and
-    # needs the record it returns -- status, `updated_at` as the baseline, and
-    # the item text that says which outcomes are already named -- so a plan
-    # read that fails leaves it nothing to report either. Measured across a
-    # control and eight faults: no fault yields a row here.
-    try:
-        todo = read_omh_todo(omh_home or None, hermes_home or None, session_ref=session_ref)
-    except _READ_FAILURES:
-        return "", "", 0
-    if not isinstance(todo, dict):
+    # Dispatches need the same record's timestamp and item text to tell
+    # which outcomes are unacknowledged. Without it neither line can speak.
+    todo = _read_plan(omh_home, hermes_home, session_ref)
+    if not todo:
         return "", "", 0
     # Every write through `todo_store` restamps this, so it moves on any plan
     # edit rather than only on a completed item -- which is the notion of
@@ -946,15 +935,7 @@ def plan_continuation_parts(
             else TODO_CONTINUATION_RULE
         )
         lines.append(f"{head}. {rule}")
-    # Read in its own guard, not folded into the one above: the two lines are
-    # independent obligations, so a failed outcome read must not take the plan
-    # line with it. `unacknowledged_outcomes` says it never raises and swallows
-    # its own read, but it expands the home a second time afterwards, and that
-    # expansion is outside its guard.
-    try:
-        outcomes = unacknowledged_outcomes(omh_home, hermes_home, session_ref)
-    except _READ_FAILURES:
-        outcomes = []
+    outcomes = _plan_outcomes(todo, omh_home, hermes_home, session_ref)
     lines.extend(_dispatch_outcome_lines(outcomes))
     if not lines:
         return "", stamp, 0
@@ -964,7 +945,7 @@ def plan_continuation_parts(
 
 def _open_plan_line(
     *,
-    omh_home: str,
+    todo: dict[str, Any],
     hermes_home: str,
     session_ref: str,
     user_message: str = "",
@@ -977,7 +958,6 @@ def _open_plan_line(
     dispatch block's head depends on which variant this chose, and a second
     copy of the branch test would let the two disagree about the same turn.
     """
-    todo = read_omh_todo(omh_home or None, hermes_home or None, session_ref=session_ref)
     unverified = unverified_done_items(todo, hermes_home=hermes_home, session_ref=session_ref)
     position = open_plan_position(todo, unverified)
     if position is None:

@@ -55,6 +55,7 @@ from .memory_recall_support import (
     _RECALL_SCORE_SCALE,
     _TEMPORAL_RELEVANCE_BANDS,
     _REVIEW_DUE_SOON_DAYS,
+    _approval_order,
     _attach_recall_ranking,
     _attention_disclosure,
     _cadence_value,
@@ -66,7 +67,8 @@ from .memory_recall_support import (
     _normalize_evaluator_timestamps,
     _ranking_field,
     _ranking_flag,
-    _recall_evidence_fields,
+    _normalize_tags,
+    _redact_admitted_text,
     _recall_exclusion,
     _recall_item,
     _record_attention_tier,
@@ -82,6 +84,7 @@ from .memory_recall_support import (
     recall_pack_policy,
     record_subject,
 )
+from .memory_subject_reviews import has_subject_review
 from .memory_sqlite_index import (
     DEFAULT_SEMANTIC_THRESHOLD,
     compute_semantic_scores,
@@ -210,6 +213,7 @@ def effective_recall_configuration() -> dict[str, object]:
             "record_type_weight": _RECALL_BM25_RECORD_TYPE_WEIGHT,
             "score_scale": _RECALL_SCORE_SCALE,
             "stemmer": "light_english_suffix/v1",
+            "prose_acronyms": "named_half_of_uppercase_pair/v1",
             "record_type_needs_content_hit": True,
             "stemmed_only_overlap": "counts_when_the_pack_has_an_unstemmed_match/v1",
             "temporal_relevance_bands": _TEMPORAL_RELEVANCE_BANDS,
@@ -225,6 +229,7 @@ def effective_recall_configuration() -> dict[str, object]:
             },
         },
         "temporal_recency_weight": 2.0,
+        "approval_order": "utc_instant_naive_as_utc_unknown_oldest/v1",
         "age_tier_bounds_days": list(_AGE_TIER_BOUNDS_DAYS),
         "age_tier_weights": list(_AGE_TIER_WEIGHTS),
         "attention_rank": dict(sorted(_MEMORY_ATTENTION_RANK.items())),
@@ -239,7 +244,7 @@ def effective_recall_configuration() -> dict[str, object]:
         # what makes a report built before either existed refuse comparison.
         "query_fallback": "active_tier_unless_unstemmed_common_terms_only/v2",
         "duplicate_collapse": "normalized_exact_match/v1",
-        "subject_collapse": "newest_non_retired_per_scope_subject/v2",
+        "subject_collapse": "newest_reviewed_per_scope_subject_with_loss_guard/v3",
         "subject_score_transfer": "kept_record_shares_a_query_term/v1",
     }
 
@@ -295,9 +300,26 @@ def _current_subject_holders(pool: list[dict[str, Any]]) -> dict[tuple[str, str,
     return {group: str(newest_record(members).get("record_id", "")) for group, members in groups.items()}
 
 
+_Candidate = tuple[dict[str, Any], dict[str, object], dict[str, object], str, bool]
+
+
+def _rank_item(index: int, candidate: _Candidate, score: int) -> dict[str, Any]:
+    """Only fields used before the budget cut. Never return this internal row."""
+    record, evaluation, _, tier, _ = candidate
+    return {
+        "index": index,
+        "record_id": _redacted_metadata_label(record.get("record_id", "")),
+        "summary": _redact_admitted_text(str(record.get("summary", ""))),
+        "approved_at": _redact_admitted_text(str(record.get("approved_at", ""))),
+        "admission_mode": evaluation.get("admission_mode", ""),
+        "attention_tier": tier,
+        "score": score,
+    }
+
+
 def _collapse_duplicate_summaries(
-    included: list[dict[str, object]], *, pins: set[str]
-) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    included: list[dict[str, Any]], candidates: list[_Candidate], *, pins: set[str]
+) -> tuple[list[dict[str, Any]], list[dict[str, object]]]:
     """One pack slot per normalized summary; the others are named, not dropped.
 
     Two approved records saying the same thing would spend two slots of the
@@ -320,27 +342,22 @@ def _collapse_duplicate_summaries(
         # first makes the smaller id win an equal (pinned, approved_at) pair.
         kept = max(
             sorted(group, key=lambda item: str(item.get("record_id", ""))),
-            key=lambda item: (str(item.get("record_id", "")) in pins, str(item.get("approved_at", ""))),
+            key=lambda item: (str(item.get("record_id", "")) in pins, _approval_order(item)),
         )
         for item in group:
             if item is not kept:
                 keep_by_id[str(item.get("record_id", ""))] = str(kept.get("record_id", ""))
-    remaining: list[dict[str, object]] = []
+    remaining: list[dict[str, Any]] = []
     duplicates: list[dict[str, object]] = []
     for item in included:
         record_id = str(item.get("record_id", ""))
         if record_id not in keep_by_id:
             remaining.append(item)
             continue
-        duplicates.append(
-            {
-                "record_id": record_id,
-                "reason": "duplicate_record",
-                "duplicate_of": keep_by_id[record_id],
-                "staleness": item.get("staleness", {"state": "not_checked"}),
-                **_recall_evidence_fields(item.get("replay_evaluation")),
-            }
-        )
+        record, evaluation, staleness, _, _ = candidates[item["index"]]
+        entry = _recall_exclusion(record, evaluation, staleness=staleness, reason="duplicate_record")
+        entry["duplicate_of"] = keep_by_id[record_id]
+        duplicates.append(entry)
     return remaining, duplicates
 
 
@@ -495,10 +512,6 @@ def _resolve_graph_hops(
     )
     if not scope_keys:
         return {}
-    owner_dirs: dict[str, str] = {}
-    if record_memory_dirs:
-        for rid, owner in record_memory_dirs.items():
-            owner_dirs[str(rid)] = os.path.abspath(Path(owner).expanduser())
     seen_dirs: set[str] = set()
     hops: dict[str, int] = {}
     for raw_dir in memory_dirs:
@@ -528,7 +541,9 @@ def _resolve_graph_hops(
                 rid = str(raw_id or "")
                 if not rid:
                     continue
-                if owner_dirs and rid in owner_dirs and owner_dirs[rid] != dir_key:
+                # Normalize only graph hits. Most stores have no graph at all.
+                owner = record_memory_dirs.get(rid) if record_memory_dirs else None
+                if owner is not None and os.path.abspath(Path(owner).expanduser()) != dir_key:
                     continue
                 prev = hops.get(rid)
                 if prev is None or hop < prev:
@@ -571,6 +586,7 @@ def select_memory_recall(
     memory_dirs: Sequence[Any] = (),
     record_memory_dirs: Mapping[str, Any] | None = None,
     write_cache: bool = True,
+    subject_guards: Sequence[dict[str, Any]] = (),
 ) -> MemoryRecallSelection:
     """One read-only eligibility/ranking/budget contract for every recall surface.
 
@@ -668,9 +684,9 @@ def select_memory_recall(
         )
     pins = set(pins or ())
     usage = usage or {}
-    included: list[dict[str, object]] = []
-    excluded: list[dict[str, object]] = []
-    no_overlap_active: list[tuple[dict[str, object], dict[str, Any], dict[str, object], dict[str, object], int]] = []
+    included: list[dict[str, Any]] = []
+    ordered_exclusions: list[dict[str, object] | int] = []
+    no_overlap_active: list[int] = []
     archived_excluded = 0
     # Relevance is scored against the whole eligible candidate set (length is
     # normalized against its average summary), so the first pass
@@ -678,7 +694,7 @@ def select_memory_recall(
     # step; the second pass resolves the steps in store order, which keeps the
     # order of `excluded_records` exactly what one pass produced.
     steps: list[tuple[str, Any]] = []
-    candidates: list[tuple[dict[str, Any], dict[str, object], dict[str, object], str, bool]] = []
+    candidates: list[_Candidate] = []
     # Every lens-admitted record that declares a subject, whatever its tier or
     # eligibility: the subject collapse decides "current" over all of them.
     subject_pool: list[dict[str, Any]] = []
@@ -702,10 +718,11 @@ def select_memory_recall(
         if not _record_perspective_matches(record, observer=observer, observed=observed):
             hidden_exclusions["perspective_mismatch"] += 1
             continue
-        if record_subject(record):
-            subject_pool.append(record)
+        subject = record_subject(record)
         attention_tier = _record_attention_tier(record, override=attention_override)
         if attention_tier == "archive" and not include_archived:
+            if subject and has_subject_review(record, review_resolver):
+                subject_pool.append(record)
             # Archive is an attention tier, not a deletion. The record stays
             # in `records/`, stays readable, and returns to any pack built
             # with include_archived -- but it leaves the default working
@@ -732,6 +749,11 @@ def select_memory_recall(
             stale_override=stale_override,
             run_id=run_id,
         )
+        # An eligible replay has already verified the review and digest.
+        # Expired and stale replacements still hold their subject, but
+        # an unreviewed artifact cannot suppress an approved neighbor.
+        if subject and (evaluation["eligible"] or has_subject_review(record, review_resolver)):
+            subject_pool.append(record)
         staleness = _record_staleness(record, now=now, due_soon_days=_cadence_value(policy, "due_soon_days"))
         # Source-evidence freshness gates recall exactly like the time
         # deadline does. The shared evaluator only knows deadlines, so the
@@ -767,6 +789,25 @@ def select_memory_recall(
             continue
         steps.append(("candidate", len(candidates)))
         candidates.append((record, evaluation, staleness, attention_tier, False))
+    # A review that was verified in this store and has since disappeared
+    # can only withhold earlier values in the same lens. Its ID and text
+    # must never enter the candidate set, receipt or score transfer.
+    guarded_holders: set[tuple[tuple[str, str, str], str]] = set()
+    visible_holders = {
+        (_subject_group(record), str(record["record_id"])) for record in subject_pool
+    } if subject_guards else set()
+    for guard in subject_guards:
+        if (scopes or not inspection) and guard.get("scope") not in scopes:
+            continue
+        if not _record_perspective_matches(guard, observer=observer, observed=observed):
+            continue
+        decision = principal_recall_decision(
+            guard, parsed_principal, shared_surface=shared_surface, channel_scopes=channel_scopes,
+        )
+        group = _subject_group(guard)
+        if decision["allowed"] and group is not None and (group, guard["record_id"]) not in visible_holders:
+            subject_pool.append(guard)
+            guarded_holders.add((group, str(guard["record_id"])))
     holders = _current_subject_holders(subject_pool)
     replaced_by: dict[int, str] = {}
     group_members: dict[tuple[str, str, str], list[int]] = {}
@@ -850,10 +891,10 @@ def select_memory_recall(
         return rid in resolved_graph_hops
 
     raw_unqueried = not _memory_query_split(query)[0]
-    any_semantic_match = bool(str(query or "").strip()) and any(
+    any_semantic_match = bool(resolved_semantic) and any(
         semantic_match(index) for index in range(len(candidates)) if index not in replaced_by
     )
-    any_graph_match = bool(str(query or "").strip()) and any(
+    any_graph_match = bool(resolved_graph_hops) and any(
         graph_match(index) for index in range(len(candidates)) if index not in replaced_by
     )
     if raw_unqueried and (any_semantic_match or any_graph_match):
@@ -880,16 +921,21 @@ def select_memory_recall(
 
     for kind, value in steps:
         if kind == "excluded":
-            excluded.append(value)
+            ordered_exclusions.append(value)
             continue
         record, evaluation, staleness, attention_tier, inspection_only = candidates[value]
         score = scores[value]
         record_id = str(record.get("record_id", ""))
         if value in replaced_by:
+            if guarded_holders and (_subject_group(record), replaced_by[value]) in guarded_holders:
+                ordered_exclusions.append(_recall_exclusion(
+                    record, evaluation, staleness=staleness, reason="subject_review_missing",
+                ))
+                continue
             exclusion = _recall_exclusion(record, evaluation, staleness=staleness, reason="superseded_by_subject")
             exclusion["superseded_by"] = _redacted_metadata_label(replaced_by[value])
             exclusion["subject"] = record_subject(record)
-            excluded.append(exclusion)
+            ordered_exclusions.append(exclusion)
             continue
         if inspection_only:
             if not query or overlaps(value) or record_id in pins:
@@ -899,28 +945,29 @@ def select_memory_recall(
                         score,
                         _GRAPH_DIRECT_RESCUE_SCORE if resolved_graph_hops[record_id] == 0 else _GRAPH_HOP1_RESCUE_SCORE,
                     )
-                included.append(
-                    _recall_item(record, score=score, staleness=staleness, evaluation=evaluation, attention_tier=attention_tier)
-                )
+                included.append(_rank_item(value, candidates[value], score))
                 continue
-            excluded.append(_recall_exclusion(record, evaluation, staleness=staleness))
+            ordered_exclusions.append(_recall_exclusion(record, evaluation, staleness=staleness))
             continue
         # A pinned anchor is always in context: it skips only the
         # no_query_overlap cut, never an eligibility check above.
         if not query_fallback and unqueried and not semantic_match(value) and not graph_match(value) and record_id not in pins:
-            excluded.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="no_query_overlap"))
+            ordered_exclusions.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="no_query_overlap"))
             continue
         if query and not overlaps(value) and record_id not in pins:
             if common_only[value]:
                 # It met the query only on words most candidates hold
                 # (`_store_common_terms`): named apart, and never readmitted.
-                excluded.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="common_terms_only"))
+                ordered_exclusions.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="common_terms_only"))
                 common_terms_only_excluded = True
                 continue
-            exclusion = _recall_exclusion(record, evaluation, staleness=staleness, reason="no_query_overlap")
-            excluded.append(exclusion)
-            if attention_tier == "active":
-                no_overlap_active.append((exclusion, record, evaluation, staleness, max(score, 1)))
+            if query_fallback and attention_tier == "active":
+                # Preserve exclusion order without materializing a full audit
+                # row that the active-tier fallback would immediately discard.
+                no_overlap_active.append(value)
+                ordered_exclusions.append(value)
+            else:
+                ordered_exclusions.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="no_query_overlap"))
             continue
         if query and graph_match(value) and not lexical_overlaps(value) and not semantic_match(value) and record_id not in pins:
             graph_rescued_ids.add(record_id)
@@ -928,7 +975,7 @@ def select_memory_recall(
                 score,
                 _GRAPH_DIRECT_RESCUE_SCORE if resolved_graph_hops[record_id] == 0 else _GRAPH_HOP1_RESCUE_SCORE,
             )
-        included.append(_recall_item(record, score=score, staleness=staleness, evaluation=evaluation, attention_tier=attention_tier))
+        included.append(_rank_item(value, candidates[value], score))
     # A chat message that shares no token with any record used to hand the
     # model an empty pack while approved active memories sat in the store,
     # every such turn. When the query matched nothing at all -- no pin, no
@@ -952,34 +999,40 @@ def select_memory_recall(
     fallback_served: dict[str, object] | None = None
     common_overlap = common_terms_only_excluded and unstemmed_somewhere
     if query_fallback and query and not included and no_overlap_active and not common_overlap:
-        readmitted = {id(entry) for entry, *_ in no_overlap_active}
-        excluded = [entry for entry in excluded if id(entry) not in readmitted]
         included = [
-            _recall_item(record, score=score, staleness=staleness, evaluation=evaluation, attention_tier="active")
-            for _, record, evaluation, staleness, score in no_overlap_active
+            _rank_item(index, candidates[index], max(scores[index], 1))
+            for index in no_overlap_active
         ]
         fallback_served = {"mode": "active_tier", "reason": "no_query_overlap", "readmitted_count": len(included)}
-    included, duplicates = _collapse_duplicate_summaries(included, pins=pins)
+    # An integer is an active candidate awaiting the fallback decision.
+    # Preserve store order even when these are mixed with stale exclusions.
+    excluded: list[dict[str, object]] = []
+    for entry in ordered_exclusions:
+        if isinstance(entry, dict):
+            excluded.append(entry)
+        elif not fallback_served:
+            record, evaluation, staleness, _, _ = candidates[entry]
+            excluded.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="no_query_overlap"))
+    included, duplicates = _collapse_duplicate_summaries(included, candidates, pins=pins)
     excluded.extend(duplicates)
-    candidates_by_id = {str(candidate[0].get("record_id", "")): candidate for candidate in candidates}
     # A pack the query did not answer (the active-tier fallback, or no query
     # terms at all) is one a live turn withholds rather than shows; the
     # conversation's held records leave it only after the budget cut, so a
     # held record never pulls a further one into the list.
     unanswered = bool(fallback_served) or unqueried
 
-    def without_held(items: list[dict[str, object]]) -> list[dict[str, object]]:
+    def without_held(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Drop what the conversation holds: shown at this revision, or withheld by an unanswered pack."""
-        fresh: list[dict[str, object]] = []
+        fresh: list[dict[str, Any]] = []
         for item in items:
             record_id = str(item.get("record_id", ""))
-            candidate = candidates_by_id.get(record_id)
+            candidate = candidates[item["index"]]
             held = (session_served or {}).get(record_id)
-            revision = recall_revision(candidate[0]) if candidate is not None and held else ""
-            if candidate is not None and held == revision:
+            revision = recall_revision(candidate[0]) if held else ""
+            if held == revision:
                 excluded.append(_recall_exclusion(candidate[0], candidate[1], staleness=candidate[2], reason="served_this_session"))
                 continue
-            if candidate is not None and unanswered and held == f"listed:{revision}" and record_id not in pins:
+            if unanswered and held == f"listed:{revision}" and record_id not in pins:
                 excluded.append(_recall_exclusion(candidate[0], candidate[1], staleness=candidate[2], reason="listed_this_session"))
                 continue
             fresh.append(item)
@@ -993,7 +1046,6 @@ def select_memory_recall(
         included = without_held(included)
     recency_weight = 2.0 if query_intent == "temporal" else _RECALL_RRF_WEIGHTS["recency"]
     lexical_coverage_by_id = {str(candidate[0].get("record_id", "")): coverage[index] for index, candidate in enumerate(candidates)}
-    lexical_scores_by_id = {str(candidate[0].get("record_id", "")): scores[index] for index, candidate in enumerate(candidates)}
     _attach_recall_ranking(
         included,
         usage,
@@ -1011,7 +1063,7 @@ def select_memory_recall(
         _apply_hybrid_rrf_ranking(
             included,
             lexical_coverage=lexical_coverage_by_id,
-            lexical_scores=lexical_scores_by_id,
+            lexical_scores={str(candidate[0].get("record_id", "")): scores[index] for index, candidate in enumerate(candidates)},
             semantic_scores=resolved_semantic,
             semantic_threshold=semantic_threshold,
             recency_weight=recency_weight,
@@ -1058,7 +1110,8 @@ def select_memory_recall(
     # never displaces a higher-priority one. Cut records are recorded as
     # over_budget rather than dropped silently -- the pack must be able to say
     # "this is not everything".
-    kept: list[dict[str, object]] = []
+    kept: list[dict[str, Any]] = []
+    kept_tags: list[tuple[set[str], str]] = []
     kept_chars = 0
     budget_exhausted = False
     for item in included:
@@ -1068,27 +1121,34 @@ def select_memory_recall(
             over_chars = max_chars is not None and kept_chars + summary_chars > max_chars
             budget_exhausted = over_records or over_chars
         if budget_exhausted:
-            entry = {
-                "record_id": str(item.get("record_id", "")),
-                "reason": "over_budget",
-                "staleness": item.get("staleness", {"state": "not_checked"}),
-                **_recall_evidence_fields(item.get("replay_evaluation")),
-            }
+            record, evaluation, staleness, _, _ = candidates[item["index"]]
+            entry = _recall_exclusion(record, evaluation, staleness=staleness, reason="over_budget")
             # A cut record that shares a tag with a KEPT record may be the
             # other side of a same-topic disagreement; without this hint the
             # surviving record silently "wins" until curation runs. The hint
             # names the sibling only -- it never re-adds the record past the
             # budget and never guesses which side is right.
-            cut_tags = {str(tag) for tag in item.get("tags", []) or []}
-            for kept_item in kept:
-                if cut_tags & {str(tag) for tag in kept_item.get("tags", []) or []}:
-                    entry["sibling_included"] = str(kept_item.get("record_id", ""))
+            cut_tags = _normalize_tags(record.get("tags", []))
+            for tags, sibling in kept_tags:
+                if not tags.isdisjoint(cut_tags):
+                    entry["sibling_included"] = sibling
                     break
             excluded.append(entry)
             continue
         kept.append(item)
+        record = candidates[item["index"]][0]
+        kept_tags.append((set(_normalize_tags(record.get("tags", []))), str(item["record_id"])))
         kept_chars += summary_chars
-    included = without_held(kept) if session_served and unanswered else kept
+    if session_served and unanswered:
+        kept = without_held(kept)
+    # Only the kept prefix needs a full record projection. Discard the ranking
+    # rows (and their private indexes) before returning the public pack.
+    included = []
+    for item in kept:
+        record, evaluation, staleness, tier, _ = candidates[item["index"]]
+        delivered = _recall_item(record, score=item["score"], staleness=staleness, evaluation=evaluation, attention_tier=tier)
+        delivered["ranking"] = item["ranking"]
+        included.append(delivered)
     pack = {
         "schema_version": PROJECT_MEMORY_RECALL_PACK_SCHEMA_VERSION,
         "enabled": True,

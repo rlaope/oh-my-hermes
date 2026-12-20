@@ -102,11 +102,13 @@ class DomainCueMessageReadOnceTest(unittest.TestCase):
         # Two cues that both match, so the clause read is reached twice for one message.
         message = LONG_RELAYED + "\nthen run a finance analysis of the budget variance"
         domain_signals._clause_tokens.cache_clear()
-        signals = domain_signals.specialist_domain_route_signals(message)
+        with mock.patch.object(
+            domain_signals, "_CLAUSE_SEPARATOR_PATTERN", wraps=domain_signals._CLAUSE_SEPARATOR_PATTERN
+        ) as separator:
+            signals = domain_signals.specialist_domain_route_signals(message)
         self.assertIn("finance-analysis", [signal.skill for signal in signals])
-        info = domain_signals._clause_tokens.cache_info()
-        self.assertEqual(info.misses, 1)
-        self.assertGreater(info.hits, 0)
+        separator.split.assert_called_once()
+        self.assertEqual(domain_signals._clause_tokens.cache_info().currsize, 0)
 
     def test_the_cached_fold_matches_the_uncached_one(self) -> None:
         uncached = domain_signals._fold_for_match.__wrapped__

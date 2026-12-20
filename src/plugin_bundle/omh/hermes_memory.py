@@ -269,22 +269,31 @@ def text_tokens(text: str) -> frozenset[str]:
 
 def similarity(left: str, right: str) -> float:
     """Jaccard overlap of two memory texts, 0.0 when either side has no tokens."""
-    left_tokens = text_tokens(left)
-    right_tokens = text_tokens(right)
-    union = left_tokens | right_tokens
-    if not union:
-        return 0.0
-    return len(left_tokens & right_tokens) / len(union)
+    return _overlap(text_tokens(left), text_tokens(right))
+
+
+def _overlap(left: frozenset[str], right: frozenset[str]) -> float:
+    common = len(left & right)
+    return common / (len(left) + len(right) - common) if common else 0.0
 
 
 def nearest_entry(text: str, entries: tuple[str, ...] | list[str]) -> tuple[int, float]:
     """Index and score of the entry closest to ``text``; ``(-1, 0.0)`` when none."""
+    return _nearest_entry(text, [text_tokens(entry) for entry in entries])
+
+
+def _nearest_entry(text: str, token_sets: list[frozenset[str]]) -> tuple[int, float]:
+    if not token_sets:
+        return -1, 0.0
+    tokens = text_tokens(text)
     best_index = -1
     best_score = 0.0
-    for index, entry in enumerate(entries):
-        score = similarity(text, entry)
+    for index, entry in enumerate(token_sets):
+        score = _overlap(tokens, entry)
         if score > best_score:
             best_index, best_score = index, score
+            if score == 1.0:
+                break
     return best_index, best_score
 
 
@@ -339,6 +348,7 @@ def _reviewed_records(
     *,
     unreadable: list[str] | None = None,
     legacy_approved: list[dict[str, Any]] | None = None,
+    missing_reviews: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     try:
@@ -352,21 +362,23 @@ def _reviewed_records(
             if path.is_symlink() or not path.is_file():
                 continue
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
+        except (OSError, ValueError, RecursionError):
             if unreadable is not None:
                 unreadable.append(path.name)
             continue
         if legacy_approved is not None and _legacy_approved(data):
             legacy_approved.append(data)
-        if not isinstance(data, dict) or data.get("schema_version") not in {
+        if not isinstance(data, dict) or data.get("schema_version") not in (
             PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
             PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
-        }:
+        ):
             continue
         admission = data.get("admission") if isinstance(data.get("admission"), dict) else {}
         review_id = admission.get("review_id") if isinstance(admission, dict) else None
         if isinstance(review_id, str) and review_id in reviews:
             records.append(data)
+        elif missing_reviews is not None and data.get("subject"):
+            missing_reviews.append(data)
     return records
 
 
@@ -413,7 +425,7 @@ def _read_reviews(directory: Path, *, unreadable: list[str] | None = None) -> di
             if path.is_symlink() or not path.is_file():
                 continue
             review = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
+        except (OSError, ValueError, RecursionError):
             if unreadable is not None:
                 unreadable.append(path.name)
             continue
@@ -531,9 +543,12 @@ def build_hermes_memory_bridge(omh_home: str | Path, hermes_home: str | Path) ->
     already_present: list[dict[str, object]] = []
     promotable: list[dict[str, object]] = []
     matched_entries: set[int] = set()
+    # Reuse the native entries only for this bridge read. The next call
+    # must observe any edits to MEMORY.md, even when the size is unchanged.
+    entry_tokens = [text_tokens(entry) for entry in entries] if records else []
     for record in records:
         summary = str(record.get("summary", "") or "")
-        index, score = nearest_entry(summary, entries)
+        index, score = _nearest_entry(summary, entry_tokens)
         row: dict[str, object] = {
             "record_id": str(record.get("record_id", "")),
             "summary_length": len(summary),

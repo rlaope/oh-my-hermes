@@ -169,6 +169,22 @@ class SafetyAndEvaluationTests(unittest.TestCase):
                 self.assertFalse(result["eligible"])
                 self.assertEqual(result["reason_code"], reason_code)
 
+    def test_structured_values_in_string_fields_fail_closed(self) -> None:
+        for field, reason in (
+            ("schema_version", "unsupported_schema"),
+            ("state", "admission_state_invalid"),
+            ("review_id", "review_not_found"),
+        ):
+            for value in (["bad"], {"bad": "value"}):
+                with self.subTest(field=field, value=value):
+                    artifact, review = _approved_artifact()
+                    target = artifact if field == "schema_version" else artifact["admission"]
+                    assert isinstance(target, dict)
+                    target[field] = value
+                    result = _evaluate(artifact, review)
+                    self.assertFalse(result["eligible"])
+                    self.assertEqual(result["reason_code"], reason)
+
     def test_invalid_admission_state_fails_closed_without_echoing_unsafe_input(self) -> None:
         unsafe_states = (
             "QwertyuiopaAsdfghjklmObservationContext",

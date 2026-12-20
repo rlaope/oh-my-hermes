@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
+import json
 import re
 import unicodedata
 from typing import Any, Mapping
 
+from ..plugin_bundle.omh.text_fold import message_cache, routing_text_scope
 from ..workflows.loop_command import explicit_loop_invocation_signal
 from ..ingress import CHAT_SOURCES, MESSAGING_CHAT_SOURCES, extract_message_text
 from ..system.tracker_content import normalize_tracker_content
@@ -1835,6 +1838,7 @@ def _render_routing_prompt_from_turn(route: dict[str, object], request: str, tur
     route["routing_prompt"] = prompt[: len(prompt) - len(request)] + turn
 
 
+@routing_text_scope()
 def _enriched_route(
     message: str,
     source: str,
@@ -1847,13 +1851,10 @@ def _enriched_route(
 ) -> dict[str, object]:
     """The cached decision plus everything every consumer must see.
 
-    Both public entries route through here on purpose. The public payload path
-    used to call `_route_chat_message_cached` directly, skipping this block --
-    so the wrapper contract, and therefore every messenger behind the
-    `omh_interact` tool, never received `input_language`, the model-selection
-    `candidate_handoff`, or skill governance. The candidate-handoff feature was
-    invisible on the one surface it was built for, found when a mocked Slack QA
-    pass compared the tool payload against a direct router call.
+    Both public entries share the static route details, including the
+    input language and candidate handoff. Resolve the active design context
+    before any cache lookup, and apply current policy to a private copy
+    afterwards so one profile's restrictions never become another's.
 
     Both decide on the person's own words (`person_request_text`): the
     trigger note, reply pointer, backfill and, from a messaging source, the
@@ -1869,11 +1870,21 @@ def _enriched_route(
         source=source,
         min_confidence=min_confidence,
         context=active_design_direction_iteration,
-    ) or _clone_jsonish(
-        _route_chat_message_cached(
-            request, source, limit, min_confidence, message.strip() if host_context_removed(message) else request
-        )
     )
+    if route:
+        _add_route_details(route, request, message)
+    else:
+        route = _clone_jsonish(
+            _route_chat_message_cached(request, source, limit, min_confidence, "" if message == request else message)
+        )
+    if disabled_skills:
+        # Last, so a turned-off skill is taken out of every list built above
+        # (`capability_off`); a home with nothing off never reaches it.
+        route = route_without_disabled_skills(route, disabled_skills, message=message)
+    return _apply_skill_governance(route, skill_policy)
+
+
+def _add_route_details(route: dict[str, object], request: str, message: str) -> None:
     _render_routing_prompt_from_turn(route, request, message)
     # Attach the input script here rather than at each ChatRouteDecision site so
     # every route -- fast path, catalog path, and full scoring -- reports it.
@@ -1986,11 +1997,6 @@ def _enriched_route(
                 f"Routing reason: {route.get('reason', '')}"
             )
     route["route_decision"] = build_route_decision_contract(route)
-    if disabled_skills:
-        # Last, so a turned-off skill is taken out of every list built above
-        # (`capability_off`); a home with nothing off never reaches it.
-        route = route_without_disabled_skills(route, disabled_skills, message=message)
-    return _apply_skill_governance(route, skill_policy)
 
 
 def route_question_decline_reason(route: Mapping[str, object], message: str) -> str:
@@ -2255,8 +2261,67 @@ def _with_canonical_display_names(routing_message: str) -> str:
     return canonical
 
 
-@lru_cache(maxsize=8192)
+def _repeat_route(message: str, route: dict[str, object]) -> Callable[[str], dict[str, object]] | None:
+    """Keep only a bounded route template, without the raw or executable message.
+
+    The router embeds the request in its prompt and can use the masked
+    request in each recommendation. Reattach those exact strings from the
+    next call. No magic placeholder can collide with user-provided content.
+    """
+    metadata = _clone_jsonish(route)
+    executable = executable_routing_text(message)
+    prompts = [(None, metadata, "routing_prompt")]
+    prompts.extend(
+        (index, row, "suggested_prompt")
+        for index, row in enumerate(metadata.get("recommendations", ())) if isinstance(row, dict)
+    )
+    fields: list[tuple[int | None, str, bool]] = []
+    for index, row, key in prompts:
+        prompt = row.get(key)
+        if not isinstance(prompt, str) or not prompt:
+            continue
+        if prompt.endswith(message):
+            body = message
+        elif executable and prompt.endswith(executable):
+            body = executable
+        elif len(prompt) > 2048:
+            return None
+        else:
+            continue
+        fields.append((index, key, body != message))
+        row[key] = prompt[:-len(body)]
+    encoded = json.dumps(metadata, ensure_ascii=False)
+    if len(encoded) > 32768 or any(
+        body and json.dumps(body, ensure_ascii=False)[1:-1] in encoded for body in (message, executable)
+    ):
+        return None
+
+    def render(text: str) -> dict[str, object]:
+        masked = executable_routing_text(text) if any(item[2] for item in fields) else ""
+        result = _clone_jsonish(metadata)
+        for index, key, use_masked in fields:
+            target = result if index is None else result["recommendations"][index]
+            target[key] += masked if use_masked else text
+        return result
+
+    return render
+
+
+@message_cache(
+    maxsize=8192, repeat=_repeat_route,
+    text_size=lambda request, source, limit, min_confidence, turn="": max(len(request), len(turn)),
+)
 def _route_chat_message_cached(
+    request: str, source: str, limit: int, min_confidence: str, turn: str = "",
+) -> dict[str, object]:
+    message = turn or request
+    original = message.strip() if host_context_removed(message) else request
+    route = _classify_route(request, source, limit, min_confidence, original)
+    _add_route_details(route, request, message)
+    return route
+
+
+def _classify_route(
     message: str,
     source: str,
     limit: int,
@@ -2973,7 +3038,7 @@ def _route_chat_message_cached(
     return decision.to_dict()
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _public_chat_route_payload_cached(
     message: str,
     source: str,
@@ -7225,7 +7290,7 @@ def _bounded_direct_blocker_scope(routing_message: str, query: RoutingQuery) -> 
     return scoped
 
 
-@lru_cache(maxsize=1)
+@message_cache(maxsize=1)
 def _invoked_status_word(routing_message: str, skill: str) -> bool:
     """Whether a sigil invokes ``skill`` and the words after it ask how its run stands (`invoked_instruction`)."""
     text = routing_message.strip()
@@ -7632,22 +7697,24 @@ def _verb_invoked_public_display_name(message: str, names: set[str]) -> str | No
         for display_name, canonical_name in _canonical_skill_by_display_name().items()
         if canonical_name in names and display_name != canonical_name
     }
-    words = [_invocation_token(word) for word in message.strip().split()]
-    for index, word in enumerate(words[:-1]):
-        if word in _VERB_INVOCATION_LEADING_FILLERS:
-            continue
-        if word not in _VERB_INVOCATION_CUES:
-            return None
-        display_name = words[index + 1]
-        canonical_name = public_names.get(display_name)
-        if (
-            canonical_name is not None
-            and _verb_invocation_name_is_distinctive(display_name)
-            and not _explicit_skill_candidate_is_negated(message, display_name, canonical_name)
-        ):
-            return canonical_name
-        return None
+    display_name = _verb_invocation_candidate(message)
+    canonical_name = public_names.get(display_name)
+    if (
+        canonical_name is not None
+        and _verb_invocation_name_is_distinctive(display_name)
+        and not _explicit_skill_candidate_is_negated(message, display_name, canonical_name)
+    ):
+        return canonical_name
     return None
+
+
+def _verb_invocation_candidate(message: str) -> str:
+    """Only the first non-filler and its next word can invoke a skill."""
+    words = (_invocation_token(match.group()) for match in re.finditer(r"\S+", message))
+    for word in words:
+        if word not in _VERB_INVOCATION_LEADING_FILLERS:
+            return next(words, "") if word in _VERB_INVOCATION_CUES else ""
+    return ""
 
 
 def _verb_invoked_skill_name(message: str, names: set[str]) -> str | None:
@@ -7665,22 +7732,15 @@ def _verb_invoked_skill_name(message: str, names: set[str]) -> str | None:
       (`_verb_invocation_name_is_distinctive`), so "use plan b for the
       rollout" never promotes `plan`.
     """
-    words = [_invocation_token(word) for word in message.strip().split()]
-    for index, word in enumerate(words[:-1]):
-        if word in _VERB_INVOCATION_LEADING_FILLERS:
-            continue
-        if word not in _VERB_INVOCATION_CUES:
-            return None
-        candidate = words[index + 1]
-        if (
-            candidate in names
-            and _verb_invocation_name_is_distinctive(candidate)
-            and candidate not in SKILL_INVOCATION_MARKERS
-            and candidate not in OMH_INVOCATION_MARKERS
-            and not _explicit_skill_candidate_is_negated(message, candidate)
-        ):
-            return candidate
-        return None
+    candidate = _verb_invocation_candidate(message)
+    if (
+        candidate in names
+        and _verb_invocation_name_is_distinctive(candidate)
+        and candidate not in SKILL_INVOCATION_MARKERS
+        and candidate not in OMH_INVOCATION_MARKERS
+        and not _explicit_skill_candidate_is_negated(message, candidate)
+    ):
+        return candidate
     return None
 
 
@@ -7879,7 +7939,7 @@ def _is_eligible_specific_capability_recommendation(recommendation: dict[str, ob
     return bool(next_action and next_action != "clarify_or_route")
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _is_broad_capability_catalog_question(message: str) -> bool:
     text = message.strip().lower()
     if any(phrase in text for phrase in _BROAD_CAPABILITY_CATALOG_PHRASES):
@@ -7923,7 +7983,7 @@ def _specific_capability_phrase_map() -> tuple[_SpecificCapabilityPhrase, ...]:
     return tuple(entries)
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _specific_capability_named_hits(message: str) -> tuple[str, ...]:
     text = message.strip().lower()
     matches: list[tuple[int, int, int, str]] = []
@@ -7942,7 +8002,7 @@ def _specific_capability_named_hits(message: str) -> tuple[str, ...]:
     return tuple(selected)
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _specific_capability_alias_hit(message: str) -> tuple[str, str]:
     text = message.strip().lower()
     if not _is_specific_capability_question_shape(text):
@@ -7984,7 +8044,7 @@ def _specific_capability_alias_phrase_map() -> tuple[_SpecificCapabilityPhrase, 
     return tuple(entries)
 
 
-@lru_cache(maxsize=8192)
+@message_cache(maxsize=8192)
 def _specific_capability_exact_id_hit(message: str) -> str | None:
     text = message.strip().lower()
     hits: list[str] = []
@@ -8790,8 +8850,13 @@ def _contains_direct_answer_blocker(text: str) -> bool:
     return _contains_marker(text, _DIRECT_ANSWER_BLOCKERS)
 
 
+@message_cache(maxsize=0)
+def _marker_words(text: str) -> str:
+    return f" {' '.join(''.join(character if character.isalnum() else ' ' for character in text).split())} "
+
+
 def _contains_marker(text: str, markers: tuple[str, ...]) -> bool:
-    word_text = f" {' '.join(''.join(character if character.isalnum() else ' ' for character in text).split())} "
+    word_text = _marker_words(text)
     for marker in markers:
         if marker.isascii() and marker.replace("-", "").replace(" ", "").isalnum():
             if f" {marker} " in word_text:

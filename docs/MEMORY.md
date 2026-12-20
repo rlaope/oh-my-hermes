@@ -1477,6 +1477,28 @@ or restored. Each other eligible record is excluded as
 `selection.subject_superseded` (at most 16; the count in
 `exclusion_reason_counts` is never cut).
 
+If the newest record is still on disk but its review is missing or its
+review digest or identity is damaged, recall withholds the previously
+replaced value as `subject_review_missing`. This also applies to pinned
+values. Restoring the matching review or approving a newer replacement
+makes the current value available again. Retiring the record removes it
+from this comparison.
+
+A successful approval or reapproval stores a fingerprint in the same
+home's `memory/subject-reviews.json`. A writable snapshot can populate
+these fingerprints for existing records with matching reviews. Each entry
+contains hashes of the record ID, reviewed payload and subject metadata
+including approval time, scope, perspective and identity. A fingerprint
+can only withhold an older value inside the caller's lens. It cannot
+authorize replay, reconstruct a missing review or reveal the missing
+holder's ID in a prefetch receipt. Read-only lookups leave the file alone.
+
+If the review was already missing before a fingerprint could be saved,
+or both files are lost, the store cannot distinguish an approved change
+from an interrupted write. Restore the original review from a trusted
+backup or approve the current value again. An unverified file alone
+cannot hide a reviewed fact.
+
 The current record takes the best coverage and relevance score in its group
 only when it shares a query term itself, a store-common one included. A query
 worded like the old value still finds a current value that shares some of its

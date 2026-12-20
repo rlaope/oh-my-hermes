@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import re
-
-from functools import lru_cache
 import unicodedata
 
+from ..plugin_bundle.omh.text_fold import message_cache
 from .visual_qa_cues import BROWSER_VISUAL_QA_PHRASES
 
 _EXPLICIT_CATALOG_PHRASES = (
@@ -641,7 +640,7 @@ _OPERATOR_ACTION_QUESTION_MARKERS = (
 )
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def is_skill_catalog_question(message: str) -> bool:
     lowered = message.strip().lower()
     if not lowered:
@@ -688,7 +687,7 @@ def is_skill_catalog_question(message: str) -> bool:
     return has_context and len(words) <= 4 and _contains_catalog_token(search_texts, _PLURAL_CATALOG_WORDS)
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def is_file_or_text_lookup_question(message: str) -> bool:
     lowered = message.strip().lower()
     if not lowered:
@@ -696,7 +695,7 @@ def is_file_or_text_lookup_question(message: str) -> bool:
     return _is_file_or_text_search_question(_catalog_search_texts(lowered))
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def is_catalog_without_shell_question(message: str) -> bool:
     lowered = message.strip().lower()
     if not lowered:
@@ -713,7 +712,7 @@ def is_catalog_without_shell_question(message: str) -> bool:
     )
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def _catalog_search_texts(lowered: str) -> tuple[str, ...]:
     folded = "".join(
         character for character in unicodedata.normalize("NFKD", lowered) if not unicodedata.combining(character)
@@ -810,7 +809,7 @@ def _is_workflow_learning_feedback(search_texts: tuple[str, ...]) -> bool:
     return _contains_catalog_token(search_texts, _WORKFLOW_LEARNING_FEEDBACK_MARKERS)
 
 
-@lru_cache(maxsize=4096)
+@message_cache(maxsize=4096)
 def is_native_entrypoint_question(message: str) -> bool:
     lowered = message.strip().lower()
     if not lowered:
@@ -830,6 +829,6 @@ def _is_operator_action_question(search_texts: tuple[str, ...]) -> bool:
     )
 
 
-@lru_cache(maxsize=16384)
+@message_cache(maxsize=16384, text_size=lambda search_texts, tokens: max(map(len, search_texts), default=0))
 def _contains_catalog_token(search_texts: tuple[str, ...], tokens: tuple[str, ...]) -> bool:
     return any(token in text for text in search_texts for token in tokens)

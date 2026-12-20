@@ -22,6 +22,7 @@ from ..plugin_bundle.omh.hermes_memory import build_hermes_memory_bridge as _bun
 from ..plugin_bundle.omh.hermes_memory import build_memory_demotion_plan as _bundle_demotion_plan
 from ..plugin_bundle.omh.hermes_memory import classify_record_expiry as _classify_record_expiry
 from ..plugin_bundle.omh.memory_dreaming import profile_states_dir as _profile_states_dir
+from ..plugin_bundle.omh.memory_subject_reviews import subject_review_guards
 from ..plugin_bundle.omh.memory_prefetch_receipt import prefetch_receipt_path as _prefetch_receipt_path
 from ..plugin_bundle.omh.memory_prefetch_receipt import read_prefetch_receipt as _read_prefetch_receipt
 from ..plugin_bundle.omh.memory_open_reminders import (
@@ -1013,14 +1014,22 @@ def build_project_memory_status(paths: OmhPaths) -> dict[str, object]:
     records, unreadable_records = scan_project_memory_records(paths)
     reviews = _read_project_memory_reviews(paths)
     now = datetime.now(timezone.utc)
-    evaluations = [_evaluate_memory_artifact(record, paths=paths, now=now, review_resolver=_project_memory_review_resolver(paths)) for record in records]
-    # `unresolved_expired` is the evaluator's other expiry -- a question that
-    # died past its open ceiling -- and counts here exactly like `expired_*`.
-    expired_records = sum(
-        1
-        for evaluation in evaluations
-        if str(evaluation["reason_code"]).startswith("expired_") or str(evaluation["reason_code"]) == "unresolved_expired"
-    )
+    # Count and evaluate the same review snapshot. Rereading the directory
+    # per record made status quadratic and could mix different review states.
+    resolver = _store.index_project_memory_reviews(reviews)
+    operations = _recall_operation_states(paths, records)
+    expired_records = eligible_records = legacy_reviews = 0
+    for record in records:
+        evaluation = _shared_evaluate_memory_artifact(
+            record, operation_states=operations, now=now, review_resolver=resolver,
+        )
+        reason = str(evaluation["reason_code"])
+        if reason.startswith("expired_") or reason == "unresolved_expired":
+            expired_records += 1
+        if evaluation["eligible"]:
+            eligible_records += 1
+        if reason == "review_required_legacy":
+            legacy_reviews += 1
     candidate_status_counts: dict[str, int] = {}
     for candidate in candidates:
         status = _redact_admitted_text(str(candidate.get("status", "unknown")))
@@ -1045,9 +1054,9 @@ def build_project_memory_status(paths: OmhPaths) -> dict[str, object]:
             "principal_bound_records": sum(1 for record in records if record.get("schema_version") == PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION),
             "legacy_identity_unbound_records": sum(1 for record in records if record.get("schema_version") != PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION),
             "expired_records": expired_records,
-            "eligible_records": sum(1 for evaluation in evaluations if evaluation["eligible"]),
-            "ineligible_records": sum(1 for evaluation in evaluations if not evaluation["eligible"]),
-            "review_required_legacy": sum(1 for evaluation in evaluations if evaluation["reason_code"] == "review_required_legacy"),
+            "eligible_records": eligible_records,
+            "ineligible_records": len(records) - eligible_records,
+            "review_required_legacy": legacy_reviews,
             # Record files on disk that this build cannot admit. They used to be
             # dropped by the reader with no count anywhere, so a store that had
             # silently shrunk looked exactly like a smaller store.
@@ -1294,12 +1303,14 @@ def build_project_memory_recall_pack(
         allowed_scopes = [{"kind": str(scope_kind or ""), "ref": str(scope_ref or "")}]
     required = required_scope_kinds if required_scope_kinds is not None else ((scope_kind,) if scope_kind else ("project",))
     records = _read_project_memory_records(paths)
+    reviews = _project_memory_review_resolver(paths)
     return select_memory_recall(
         records, query,
         allowed_scopes=allowed_scopes,
         required_scope_kinds=required,
         inspection=inspection,
-        review_resolver=_project_memory_review_resolver(paths),
+        review_resolver=reviews,
+        subject_guards=subject_review_guards(paths.omh_home, records, reviews, write_cache=False),
         operation_states=_recall_operation_states(paths, records),
         policy=read_project_memory_policy(paths),
         usage=read_recall_usage(paths),
