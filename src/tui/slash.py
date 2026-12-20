@@ -433,6 +433,10 @@ def completions(prefix: str, catalog_pairs: Iterable[tuple[str, str]] = ()) -> l
         gateway.append(Completion(name, summary))
     offered = local + gateway
     leading = [completion for completion in offered if completion.name.lower().startswith(key)]
+    if key == "a":
+        # Keep the one-key approvals shortcut ahead of the new local entry.
+        # Typing /ag is specific enough to prefer Agents.
+        leading.sort(key=lambda row: row.name == "agents")
     inner = [
         completion for completion in offered if key in completion.name.lower() and not completion.name.lower().startswith(key)
     ]

@@ -29,7 +29,8 @@ HERMES_NAMES = (
 ).split()
 HERMES_CATALOG = {**CATALOG, "pairs": [*CATALOG["pairs"], *([f"/{name}", f"Hermes' /{name}"] for name in HERMES_NAMES)]}
 # The only 1-3 character prefixes whose top `/` menu row this change moves, each with its new top row.
-INTENDED_TOP_ROWS = {"res": "resume"}
+# /ag now selects Agents. The shorter /a keeps the original approvals command.
+INTENDED_TOP_ROWS = {"res": "resume", "ag": "agents", "age": "agents"}
 
 
 def main_top(prefix: str, pairs: list[tuple[str, str]]) -> str:
