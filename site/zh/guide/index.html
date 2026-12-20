@@ -452,7 +452,7 @@ kbd{margin:0 2px}
 #mobile .g-step .cmd code{white-space:normal}
 
 </style>
-<title>Oh My Hermes 入门指南：安装、模型路由与工作流</title><link rel="canonical" href="https://omher.app/zh/guide/"><meta property="og:title" content="Oh My Hermes 入门指南：安装、模型路由与工作流"><meta name="twitter:title" content="Oh My Hermes 入门指南：安装、模型路由与工作流"><meta name="description" content="从安装和设置开始了解 Oh My Hermes（OMH）：配置工作类别与模型链，区分规划和 dag-ulw 图工程，查看更新维护机制，并认识 OMH 终端界面和 omher 桌面应用各自负责的功能与边界。"><meta property="og:description" content="从安装和设置开始了解 Oh My Hermes（OMH）：配置工作类别与模型链，区分规划和 dag-ulw 图工程，查看更新维护机制，并认识 OMH 终端界面和 omher 桌面应用各自负责的功能与边界。"><meta name="twitter:description" content="从安装和设置开始了解 Oh My Hermes（OMH）：配置工作类别与模型链，区分规划和 dag-ulw 图工程，查看更新维护机制，并认识 OMH 终端界面和 omher 桌面应用各自负责的功能与边界。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/guide/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"入门指南","item":"https://omher.app/zh/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+<title>Oh My Hermes 入门指南：安装、模型路由与工作流</title><link rel="canonical" href="https://omher.app/zh/guide/"><meta property="og:title" content="Oh My Hermes 入门指南：安装、模型路由与工作流"><meta name="twitter:title" content="Oh My Hermes 入门指南：安装、模型路由与工作流"><meta name="description" content="了解如何安装 Oh My Hermes、选择模型，以及如何在 Agents、DAG 和 Persistent 之间做出选择。查看 OMH 终端和 omher 桌面应用的使用示例。"><meta property="og:description" content="了解如何安装 Oh My Hermes、选择模型，以及如何在 Agents、DAG 和 Persistent 之间做出选择。查看 OMH 终端和 omher 桌面应用的使用示例。"><meta name="twitter:description" content="了解如何安装 Oh My Hermes、选择模型，以及如何在 Agents、DAG 和 Persistent 之间做出选择。查看 OMH 终端和 omher 桌面应用的使用示例。"><meta property="og:image:alt" content="Oh My Hermes 并行智能体与任务验证"><meta name="twitter:image:alt" content="Oh My Hermes 并行智能体与任务验证"><meta property="og:url" content="https://omher.app/zh/guide/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"入门指南","item":"https://omher.app/zh/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
 <body class="guide-page">
 <div class="prog" data-prog></div>
 
@@ -473,7 +473,7 @@ kbd{margin:0 2px}
   <a href="#what">01<i data-i18n="guide.toc.what">能做什么</i></a>
   <a href="#install">02<i data-i18n="guide.toc.install">安装</i></a>
   <a href="#routing">03<i data-i18n="guide.toc.routing">类别</i></a>
-  <a href="#dag">04<i data-i18n="guide.toc.dag">规划 · dag-ulw</i></a>
+  <a href="#dag">04<i data-i18n="guide.toc.dag">Agents · DAG</i></a>
   <a href="#fresh">05<i data-i18n="guide.toc.fresh">始终最新</i></a>
   <a href="#tui">06<i data-i18n="guide.toc.tui">omh 终端界面</i></a>
   <a href="#omher">07<i data-i18n="guide.toc.omher">omher 桌面应用</i></a>
@@ -503,7 +503,7 @@ kbd{margin:0 2px}
   <div class="rv"><div class="kicker caps"><b>01</b></div><h2 id="what-t" data-i18n="guide.what.title">OMH 能做什么</h2></div>
   <div class="g-three g-four">
     <article class="g-card rv" style="--c:var(--violet)"><nav class="locale-breadcrumb" aria-label="首页"><a href="/zh/">首页</a><span aria-hidden="true"> / </span><span aria-current="page">入门指南</span></nav><div class="g-card__ic"><svg viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.2"/><circle cx="5" cy="18" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7.2 6.4c5 .6 4.6 5.2 9.6 5.6M7.2 17.6c5-.6 4.6-5.2 9.6-5.6"/></svg></div><h3 data-i18n="guide.what.c1.t">按类别选模型</h3><p data-i18n-html="guide.what.c1.d">每个工作分支都有一个类别，例如 <code>quick</code> 或 <code>deep</code>；类别决定模型及其推理强度（effort）。</p></article>
-    <article class="g-card rv" style="--c:var(--pink)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="6" height="5" rx="1.5"/><rect x="15" y="3.5" width="6" height="5" rx="1.5"/><rect x="9" y="15.5" width="6" height="5" rx="1.5"/><path d="M6 8.5v2.5c0 1.5 1 2.5 2.5 2.5H12v2M18 8.5v2.5c0 1.5-1 2.5-2.5 2.5H12"/></svg></div><h3 data-i18n="guide.what.c2.t">dag-ulw 并行运行</h3><p data-i18n-html="guide.what.c2.d">输入 <code>/dag-ulw</code> 加上目标，它会拆成小步骤，就绪的并行运行，最后由单独一步检查结果。</p></article>
+    <article class="g-card rv" style="--c:var(--pink)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="6" height="5" rx="1.5"/><rect x="15" y="3.5" width="6" height="5" rx="1.5"/><rect x="9" y="15.5" width="6" height="5" rx="1.5"/><path d="M6 8.5v2.5c0 1.5 1 2.5 2.5 2.5H12v2M18 8.5v2.5c0 1.5-1 2.5-2.5 2.5H12"/></svg></div><h3 data-i18n="guide.what.c2.t">DAG 并行运行</h3><p data-i18n-html="guide.what.c2.d">输入 <code>/dag</code> 加上目标，它会拆成小步骤，就绪的并行运行，最后由单独一步检查结果。</p></article>
     <article class="g-card rv" style="--c:var(--peach)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><path d="M12 3l2.4 5.1 5.6.7-4.1 3.8 1.1 5.5L12 15.4 7 18.1l1.1-5.5L4 8.8l5.6-.7z"/></svg></div><h3 data-i18n="guide.what.c3.t">专家技能</h3><p data-i18n="guide.what.c3.d">前端、后端、Rust、安全审查等 100 多个专家技能。不用你点名，路由器会把合适的带进来。</p><a class="g-more" href="/docs/skills/" data-locale-fixed="" lang="en" hreflang="en">技能 →<span class="locale-fallback"> (英文参考文档)</span></a></article>
     <article class="g-card rv" style="--c:var(--lime)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><path d="M12 4c-3.5 0-6 2.3-6 5.2 0 1.6.8 2.9 1.9 3.8V16h8.2v-3c1.1-.9 1.9-2.2 1.9-3.8C18 6.3 15.5 4 12 4z"/><path d="M9.5 19h5M10 16v3M14 16v3"/></svg></div><h3 data-i18n="guide.what.c4.t">长期项目记忆</h3><p data-i18n="guide.what.c4.d">不会悄悄记住任何东西：每个候选都会写明理由，记住、拒绝或暂缓。下一个会话只拿到与任务相关的记忆，并控制在 token 预算内。</p><a class="g-more" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/MEMORY.md" data-locale-fixed="">长期项目记忆 ↗</a></article>
   </div>
@@ -578,11 +578,11 @@ kbd{margin:0 2px}
 </section>
 
 <section class="s" id="dag" aria-labelledby="dag-t">
-  <div class="rv"><div class="kicker caps"><b>04</b></div><h2 id="dag-t" data-i18n="guide.dag.title">规划与 dag-ulw</h2></div>
+  <div class="rv"><div class="kicker caps"><b>04</b></div><h2 id="dag-t" data-i18n="guide.dag.title">Agents、DAG 和 Persistent</h2></div>
   <div class="g-pd">
     <div class="rv">
-      <h3><span data-i18n="guide.dag.plan.t">规划</span><span>ulw-plan · ulw-work</span></h3>
-      <p data-i18n-html="guide.dag.plan.d"><code>ulw-plan</code> 写出清单并确认，<code>ulw-work</code> 照着清单去做。</p>
+      <h3><span data-i18n="guide.dag.plan.t">Agents</span><span>ulw-plan · /agents</span></h3>
+      <p data-i18n-html="guide.dag.plan.d">先用 <code>ulw-plan</code> 确定计划，然后在 <code>/agents</code> 后写上任务来分工。可以分别查看进度并追加指示。</p>
       <ol class="g-list">
         <li data-i18n="guide.dag.n.read">阅读代码</li>
         <li data-i18n="guide.dag.n.repro">复现问题</li>
@@ -591,10 +591,10 @@ kbd{margin:0 2px}
       </ol>
     </div>
     <div class="rv">
-      <h3><span data-i18n="guide.dag.dag.t">dag-ulw</span></h3>
-      <p data-i18n-html="guide.dag.dag.d"><code>dag-ulw</code> 把清单变成流程图。只有依赖前一步的步骤要等，其余同时运行。最后由单独一步核对目标，失败的步骤修好之后才给你报告。</p>
-      <div class="g-prompt" aria-hidden="true"><b>❯</b><i>/dag-ulw</i><span data-i18n="guide.dag.prompt">修复登录缺陷</span></div>
-      <svg class="g-graph" viewbox="-40 0 840 330" role="img" aria-label="dag-ulw 任务图：阅读代码与复现问题同时进行，然后修复、编写测试，再由独立步骤核对目标；如果检查失败，就再次修复" data-gdag>
+      <h3><span data-i18n="guide.dag.dag.t">DAG</span></h3>
+      <p data-i18n-html="guide.dag.dag.d">在 <code>/dag</code> 后写上任务。独立的步骤可以同时进行，有依赖的步骤会等待所需的结果。最后的验证可以让失败的步骤回到修复环节。单独输入 <code>/dag</code> 即可查看任务图。</p>
+      <div class="g-prompt" aria-hidden="true"><b>❯</b><i>/dag</i><span data-i18n="guide.dag.prompt">修复登录 bug</span></div>
+      <svg class="g-graph" viewbox="-40 0 840 330" role="img" aria-label="DAG 任务图：阅读代码与复现问题同时进行，然后修复、编写测试，再由独立步骤核对目标；如果检查失败，就再次修复" data-gdag>
   <defs>
     <linearGradient id="gEdge" x1="0" x2="1"><stop offset="0" stop-color="#d08cf2"/><stop offset=".5" stop-color="#f27bb6"/><stop offset="1" stop-color="#f4a462"/></linearGradient>
     <marker id="gArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#a29bb0"/></marker>
@@ -610,7 +610,7 @@ kbd{margin:0 2px}
   <text class="g-back__t" x="525" y="300" text-anchor="middle" data-i18n="guide.dag.back">检查失败就再修一次</text>
   <g class="n" data-n="read" transform="translate(52 26)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">等待</text><text x="18" y="58" data-i18n="guide.dag.n.read">阅读代码</text></g><g class="n" data-n="repro" transform="translate(52 182)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">等待</text><text x="18" y="58" data-i18n="guide.dag.n.repro">复现问题</text></g><g class="n" data-n="fix" transform="translate(270 104)"><rect width="140" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">等待</text><text x="18" y="58" data-i18n="guide.dag.n.fix">修复</text></g><g class="n" data-n="test" transform="translate(448 104)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">等待</text><text x="18" y="58" data-i18n="guide.dag.n.test">写测试</text></g><g class="n verify" data-n="verify" transform="translate(636 104)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">等待</text><text x="18" y="58" data-i18n="guide.dag.n.verify">核对目标</text></g>
 </svg>
-      <svg class="g-graph g-graph--v" viewbox="0 0 340 580" role="img" aria-label="dag-ulw 任务图：阅读代码与复现问题同时进行，然后修复、编写测试，再由独立步骤核对目标；如果检查失败，就再次修复" data-gdag>
+      <svg class="g-graph g-graph--v" viewbox="0 0 340 580" role="img" aria-label="DAG 任务图：阅读代码与复现问题同时进行，然后修复、编写测试，再由独立步骤核对目标；如果检查失败，就再次修复" data-gdag>
   <defs>
     <marker id="gArrV" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#a29bb0"/></marker>
     <marker id="gArrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#f4a462"/></marker>
@@ -627,7 +627,7 @@ kbd{margin:0 2px}
 </svg>
     </div>
   </div>
-  <p class="g-tip rv" data-i18n-html="guide.dag.tip">拿不准用哪个？输入 <code>/dag-ulw</code>，后面写上你想做的事就行。</p>
+  <p class="g-tip rv" data-i18n-html="guide.dag.tip">如果可能需要更换计划，请在 <code>/persistent start</code> 后写上目标，保留每次尝试的进度。如果要关闭终端窗口，改用 <code>/persistent background</code> 加上目标，等任务 ID 出现后再关闭。保持 Hermes 网关运行。</p>
 </section>
 
 <section class="s g-fresh" id="fresh" aria-labelledby="fresh-t">
@@ -643,7 +643,7 @@ kbd{margin:0 2px}
 <section class="s" id="tui" aria-labelledby="tui-t">
   <div class="g-split">
     <div class="g-vid rv">
-      <video muted loop playsinline preload="none" poster="/assets/omh-dag-ulw-tui-poster.webp" data-gvid aria-label="OMH 终端界面运行 /dag-ulw：先绘制方框任务图，各工作分支使用自己的模型运行，最终均被接受">
+      <video muted loop playsinline preload="none" poster="/assets/omh-dag-ulw-tui-poster.webp" data-gvid aria-label="OMH 终端界面运行 DAG：先绘制方框任务图，各工作分支使用自己的模型运行，最终均被接受">
         <source src="/assets/omh-dag-ulw-tui.webm" type="video/webm">
         <source src="/assets/omh-dag-ulw-tui.mp4" type="video/mp4">
       </video>
@@ -651,7 +651,7 @@ kbd{margin:0 2px}
     <div class="rv">
       <div class="kicker caps"><b>06</b></div>
       <h2 id="tui-t" data-i18n-html="guide.tui.title"><code>omh</code> 终端界面</h2>
-      <p class="body" data-i18n-html="guide.tui.body">直接运行 <code>omh</code>，会在 Hermes 上打开 OMH 自己的终端界面。所有模型调用和审批仍由 Hermes 负责，OMH 只负责界面。<code>/dag-ulw</code> 先绘制任务图，再显示实时工作分支树，列出各分支的模型、effort 和 token 数。</p>
+      <p class="body" data-i18n-html="guide.tui.body">直接运行 <code>omh</code>，会在 Hermes 上打开 OMH 自己的终端界面。所有模型调用和审批仍由 Hermes 负责，OMH 只负责界面。<code>/dag</code> 先绘制任务图，再显示实时工作分支树，列出各分支的模型、effort 和 token 数。</p>
       <ul class="g-keys">
         <li><kbd>/theme</kbd><span data-i18n="guide.tui.k.theme">切换启动界面风格</span></li>
         <li><kbd>! ls</kbd><span data-i18n="guide.tui.k.shell">运行一行 shell 命令</span></li>
@@ -664,7 +664,7 @@ kbd{margin:0 2px}
 
 <section class="s g-omher" id="omher" aria-labelledby="omher-t">
   <div class="rv"><div class="kicker caps"><b>07</b></div><h2 id="omher-t" data-i18n="guide.omher.title">omher 桌面应用（beta）</h2><p class="body" data-i18n-html="guide.omher.body">ADE 就是智能体开发环境。左边是 Hermes 机器人和各自的工作线程，中间是聊天；终端像 VS Code 一样，用 <kbd>Ctrl</kbd> <kbd>`</kbd> 在底部面板打开。</p></div>
-  <figure class="g-shot rv" style="margin-bottom:0"><img src="/assets/omher-app-window.webp" width="1817" height="1109" loading="lazy" alt="omher 桌面应用：机器人 Kami 有三个工作线程，一个由 Claude Code 处理中，一个等待你处理，一个已完成；下方终端区按文件夹显示名称、路径和分支，包括 api-server 中的 Codex 与 Claude Code 分栏、oh-my-hermes 中运行 /dag-ulw 计划的 OMH 会话，以及 tern-web 中的 Claude Code；中间聊天区的 Kami 回答追问并标注各步骤耗时。"></figure>
+  <figure class="g-shot rv" style="margin-bottom:0"><img src="/assets/omher-app-window.webp" width="1817" height="1109" loading="lazy" alt="omher 桌面应用：机器人 Kami 有三个工作线程，一个由 Claude Code 处理中，一个等待你处理，一个已完成；下方终端区按文件夹显示名称、路径和分支，包括 api-server 中的 Codex 与 Claude Code 分栏、oh-my-hermes 中运行 DAG 计划的 OMH 会话，以及 tern-web 中的 Claude Code；中间聊天区的 Kami 回答追问并标注各步骤耗时。"></figure>
   <div class="g-omher__acts rv">
     <p data-i18n="guide.omher.one">一条命令装好 Hermes（若没有）、OMH 和应用。</p>
     <div class="cmd"><div><span class="p">$</span><code>curl -fsSL https://omher.app/omher | sh</code></div><button class="copy" type="button" data-copy-text="curl -fsSL https://omher.app/omher | sh" data-i18n="hero.copy">复制</button></div>
@@ -709,7 +709,7 @@ kbd{margin:0 2px}
 
 <script src="/i18n.js"></script>
 <script src="/guide/guide-i18n.js"></script>
-<script>Object.entries({"hero.lead":"你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。它绝不修改或替代 Hermes，也不会把仅有计划的工作报告为完成。","feat.models.title":"每个工作分支，都有合适的模型。","feat.models.body":"每个工作分支都有工作类别：\u003ccode>ultrabrain\u003c/code>、\u003ccode>deep\u003c/code>、\u003ccode>visual-engineering\u003c/code>、\u003ccode>quick\u003c/code> 等。类别决定该分支的模型链和推理强度，每条模型链都可编辑。提供商拒绝某个模型时，会转到链中的下一个模型，而不是悄悄降级。","feat.models.link":"查看各工作分支使用的模型","feat.memory.title":"值得信赖的长期项目记忆。","feat.native.body":"直接运行 \u003ccode>omh\u003c/code>，会通过 Hermes 网关打开 OMH 自己的终端界面；用 \u003ccode>/theme\u003c/code> 切换启动外观。\u003ccode>/dag-ulw\u003c/code> 先输出方框任务图，再显示实时工作分支树，包含各分支的模型、effort 和 token 数。可在智能体列表中引导或中断智能体，用 \u003ccode>!\u003c/code> 执行一行 shell 命令，并用 Esc Esc 回退。","feat.evidence.body":"每个状态都说明所处阶段及 OMH 的确定程度。只有测试、审查或 CI 门禁实际通过，运行才算经过验证。","ev.plan.body":"提示词或计划已就绪，尚未执行任何工作。","ev.running.body":"执行器正在运行，OMH 正在观察其进展。","ev.reported.body":"执行器报告已完成，但结果尚未检查。","ev.verified.body":"测试、审查或 CI 门禁已实际通过。","dag.caption":"OMH 终端界面的真实录屏：七个工作分支、四层，每个分支最终都被接受。","dag.graph.caption":"根据演示运行绘制的示意图。悬停或聚焦某个工作分支，可查看其等待的依赖及后续连接。","install.doctor.note":"之后用 \u003ccode>omh update\u003c/code> 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。","sponsors.opengateway":"通过一个兼容 OpenAI 的端点接入多家模型提供商，并自动进行故障切换。感谢对开源的支持。","models.title":"每个工作分支使用各自的模型","models.lead":"十九个类别各有一条有序模型链。\u003ccode>omh model\u003c/code> 打开选择器：方向键选择类别，左右键更换首选模型，减号和加号调整 effort。在 OMH 终端界面中，\u003ccode>/omh-model\u003c/code> 会打开同一个选择器。","route.state.owner_default":"没有符合条件的候选，所选执行者保留其默认模型。","chain.title":"内置模型链及其顺序","chain.edit":"每条模型链都可自行重新排序。编辑 \u003ccode>~/.omh/routing/model-chains.json\u003c/code>，再运行 \u003ccode>omh model-chains show\u003c/code>，输出当前生效的配置。","chain.review-deep":"由另一个模型尝试找出变更中的问题","chain.swarm":"多个工作者并行处理互不重叠的部分","chain.forensics":"追查实时症状或已捕获追踪记录的根因","ulw.lead":"十条面向长期目标的工作分支。用自然语言说出触发词，其余交给 Hermes 路由。","ulw.context.title":"术语对齐","ulw.interview.title":"深度访谈","ulw.research.title":"调研","ulw.research.body":"参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。","ulw.work.body":"把已接受的计划拆成互不重叠的工作分支，各有负责人、验收标准和验证。两个分支绝不编辑同一个文件。","ulw.loop.title":"目标循环","footer.definition":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","dag.graph.done":"七个工作分支全部被接受","nav.star":"加星标","nav.star.label":"在 GitHub 上为 oh-my-hermes 加星标","nav.star.stars":"{n} 个星标","guide.toc.dag":"规划 · dag-ulw","guide.toc.tui":"omh 终端界面","guide.toc.omher":"omher 桌面应用","guide.lede":"OMH 是构建在 \u003ca href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent\u003c/a> 之上的工作层。你照常与 Hermes 对话；OMH 将工作拆成多个分支，让各分支使用适合自己的模型同时运行。","guide.what.c1.d":"每个工作分支都有一个类别，例如 \u003ccode>quick\u003c/code> 或 \u003ccode>deep\u003c/code>；类别决定模型及其推理强度（effort）。","guide.what.c4.t":"长期项目记忆","guide.install.s3.d":"打开选择器，每个类别一行，用方向键切换模型和推理强度。","guide.dag.title":"规划与 dag-ulw","guide.dag.plan.t":"规划","guide.dag.prompt":"修复登录缺陷","guide.tui.title":"\u003ccode>omh\u003c/code> 终端界面","guide.tui.body":"直接运行 \u003ccode>omh\u003c/code>，会在 Hermes 上打开 OMH 自己的终端界面。所有模型调用和审批仍由 Hermes 负责，OMH 只负责界面。\u003ccode>/dag-ulw\u003c/code> 先绘制任务图，再显示实时工作分支树，列出各分支的模型、effort 和 token 数。","guide.omher.title":"omher 桌面应用（beta）","guide.more.evidence":"只有测试、审查或 CI 实际通过，运行才算经过验证。","guide.more.lsp":"定义、引用和重命名来自语言服务器，而不是文本搜索。默认关闭。"}).forEach(function(e){window.OMH_I18N.strings[e[0]]["zh"]=e[1];});</script><script src="/app.js"></script>
+<script>Object.entries({"hero.lead":"你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。它绝不修改或替代 Hermes，也不会把仅有计划的工作报告为完成。","feat.models.title":"每个工作分支，都有合适的模型。","feat.models.body":"每个工作分支都有工作类别：\u003ccode>ultrabrain\u003c/code>、\u003ccode>deep\u003c/code>、\u003ccode>visual-engineering\u003c/code>、\u003ccode>quick\u003c/code> 等。类别决定该分支的模型链和推理强度，每条模型链都可编辑。提供商拒绝某个模型时，会转到链中的下一个模型，而不是悄悄降级。","feat.models.link":"查看各工作分支使用的模型","feat.memory.title":"值得信赖的长期项目记忆。","feat.native.body":"直接运行 \u003ccode>omh\u003c/code>，会通过 Hermes 网关打开 OMH 自己的终端界面；用 \u003ccode>/theme\u003c/code> 切换启动外观。\u003ccode>/dag\u003c/code> 先输出方框任务图，再显示实时工作分支树，包含各分支的模型、effort 和 token 数。可在智能体列表中引导或中断智能体，用 \u003ccode>!\u003c/code> 执行一行 shell 命令，并用 Esc Esc 回退。","feat.evidence.body":"每个状态都说明所处阶段及 OMH 的确定程度。只有测试、审查或 CI 门禁实际通过，运行才算经过验证。","ev.plan.body":"提示词或计划已就绪，尚未执行任何工作。","ev.running.body":"执行器正在运行，OMH 正在观察其进展。","ev.reported.body":"执行器报告已完成，但结果尚未检查。","ev.verified.body":"测试、审查或 CI 门禁已实际通过。","dag.caption":"OMH 终端界面的真实录屏：七个工作分支、四层，每个分支最终都被接受。","dag.graph.caption":"根据演示运行绘制的示意图。悬停或聚焦某个工作分支，可查看其等待的依赖及后续连接。","install.doctor.note":"之后用 \u003ccode>omh update\u003c/code> 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。","sponsors.opengateway":"通过一个兼容 OpenAI 的端点接入多家模型提供商，并自动进行故障切换。感谢对开源的支持。","models.title":"每个工作分支使用各自的模型","models.lead":"十九个类别各有一条有序模型链。\u003ccode>omh model\u003c/code> 打开选择器：方向键选择类别，左右键更换首选模型，减号和加号调整 effort。在 OMH 终端界面中，\u003ccode>/omh-model\u003c/code> 会打开同一个选择器。","route.state.owner_default":"没有符合条件的候选，所选执行者保留其默认模型。","chain.title":"内置模型链及其顺序","chain.edit":"每条模型链都可自行重新排序。编辑 \u003ccode>~/.omh/routing/model-chains.json\u003c/code>，再运行 \u003ccode>omh model-chains show\u003c/code>，输出当前生效的配置。","chain.review-deep":"由另一个模型尝试找出变更中的问题","chain.swarm":"多个工作者并行处理互不重叠的部分","chain.forensics":"追查实时症状或已捕获追踪记录的根因","ulw.context.title":"术语对齐","ulw.interview.title":"深度访谈","ulw.research.title":"调研","ulw.research.body":"参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。","footer.definition":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","dag.graph.done":"七个工作分支全部被接受","nav.star":"加星标","nav.star.label":"在 GitHub 上为 oh-my-hermes 加星标","nav.star.stars":"{n} 个星标","guide.toc.tui":"omh 终端界面","guide.toc.omher":"omher 桌面应用","guide.lede":"OMH 是构建在 \u003ca href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent\u003c/a> 之上的工作层。你照常与 Hermes 对话；OMH 将工作拆成多个分支，让各分支使用适合自己的模型同时运行。","guide.what.c1.d":"每个工作分支都有一个类别，例如 \u003ccode>quick\u003c/code> 或 \u003ccode>deep\u003c/code>；类别决定模型及其推理强度（effort）。","guide.what.c4.t":"长期项目记忆","guide.install.s3.d":"打开选择器，每个类别一行，用方向键切换模型和推理强度。","guide.tui.title":"\u003ccode>omh\u003c/code> 终端界面","guide.tui.body":"直接运行 \u003ccode>omh\u003c/code>，会在 Hermes 上打开 OMH 自己的终端界面。所有模型调用和审批仍由 Hermes 负责，OMH 只负责界面。\u003ccode>/dag\u003c/code> 先绘制任务图，再显示实时工作分支树，列出各分支的模型、effort 和 token 数。","guide.omher.title":"omher 桌面应用（beta）","guide.more.evidence":"只有测试、审查或 CI 实际通过，运行才算经过验证。","guide.more.lsp":"定义、引用和重命名来自语言服务器，而不是文本搜索。默认关闭。"}).forEach(function(e){window.OMH_I18N.strings[e[0]]["zh"]=e[1];});</script><script src="/app.js"></script>
 <script src="/guide/guide.js"></script>
 </body>
 </html>

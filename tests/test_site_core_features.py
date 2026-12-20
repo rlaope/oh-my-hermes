@@ -178,7 +178,12 @@ class SiteCoreFeaturesTests(unittest.TestCase):
         h1 = extract(r"<h1>(.*?)</h1>", self.dag)
         for value in (title, h1):
             self.assertIn("Graph Engineering", value)
-            self.assertIn("dag-ulw", value)
+            self.assertIn("DAG", value)
+            self.assertNotIn("dag-ulw", value)
+        self.assertIn("<code>/dag</code> alone", self.dag)
+        self.assertIn("<code>/dag-ulw</code>", self.dag)
+        self.assertIn("<code>dag ulw</code>", self.dag)
+        self.assertIn("<code>/agents</code>", self.dag)
         text = plain(self.dag)
         for concept in ("does not spawn or execute children", "parent", "fast", "write scope", "repair", "codegraph", "memory graph"):
             self.assertIn(concept, text)

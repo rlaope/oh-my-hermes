@@ -99,6 +99,11 @@ O Hermes pode usar outros modelos para resumir o contexto ou fazer revisões em 
 
 Não. Descreva o resultado que você quer e o Hermes poderá usar o OMH para encontrar uma habilidade adequada. Uma habilidade é um conjunto de instruções para um tipo de tarefa. Se já souber qual quer usar, mencione o nome no pedido. Veja como o Hermes escolhe as habilidades (em inglês).
 
+<https://omher.app/pt-br/faq/#workflows>
+## Quando usar Agents, DAG ou Persistent?
+
+Use Agents para dividir o trabalho e orientar cada agente. Escolha DAG (em inglês) quando uma etapa depender de outra, como criar uma API antes de conectar a interface. Goal acompanha um objetivo em uma conversa. Persistent (em inglês) mantém o objetivo mesmo se uma verificação falhar e o plano mudar. Para o trabalho continuar depois que você fechar o terminal do OMH, digite /persistent background seguido da tarefa.
+
 <https://omher.app/pt-br/faq/#resume-work>
 ## Como retomo no omher uma tarefa que comecei no terminal?
 

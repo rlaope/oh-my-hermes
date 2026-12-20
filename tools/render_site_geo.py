@@ -31,6 +31,8 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+from omh.catalogs.skill_display_names import workflow_title
+
 try:
     from site_faq.languages import FAQ_ONLY, LOCALES, TRANSLATIONS
 except ModuleNotFoundError:  # Imported from the repository root rather than run as a script.
@@ -124,8 +126,7 @@ def stamp_counts(site: Path, names: list[str]) -> dict[str, str]:
         out[rel] = new
     home = out["index.html"]
     # The animation shows workflow names. Keep the on-disk IDs for catalog lookups.
-    labels = {"dag-ulw": "DAG", "ulw-work": "Agents", "ulw-loop": "Persistent"}
-    array = "const SKILLS = " + json.dumps([labels.get(n, n) for n in names], ensure_ascii=False) + ";"
+    array = "const SKILLS = " + json.dumps([workflow_title(n) for n in names], ensure_ascii=False) + ";"
     home, hits = SKILL_ARRAY.subn(lambda _m: array, home)
     if hits != 1:
         raise SystemExit(f"index.html: expected one `const SKILLS = [...]`, found {hits}")

@@ -20,7 +20,7 @@
 </section><section class="docs-section" id="questions"><h2>从你当前的问题入手</h2>
 <p><strong>“为什么请求进入了错误的工作流？”</strong>先阅读<a href="/docs/skill-router/">技能路由</a>，再检查技能是否实际加载。如果只是想浏览可用流程，请查看<a href="/docs/skills/">技能目录</a>。目录条目说明有什么，并不解释某次请求为何匹配到它。</p>
 <p><strong>“为什么忘记了项目规则？”</strong>按照<a href="/docs/memory/#diagnosis">召回诊断</a>，从存储、审核，逐步检查到选择、宿主上下文和使用情况。更换模型链不能修复作用域设置错误的记录。</p>
-<p><strong>“需要构建多个部分，但不能发生编辑冲突。”</strong>使用<a href="/docs/dag-ulw/">dag-ulw 图工程</a>管理依赖、独立写入范围和验证。如果持续目标需要反复循环，而非并行节点，请阅读<a href="/docs/loop/">循环指南</a>。</p>
+<p><strong>“我想同时修改多个部分，避免冲突。”</strong> 如需分工和分别指导，可用 Agents。若步骤存在依赖，请查看 <a href="/docs/dag-ulw/">DAG</a>。如果验证失败后可能需要换个计划，请参阅 <a href="/docs/loop/">Persistent 指南</a>。</p>
 <p><strong>“想在另一种窗口里处理同样的工作。”</strong>终端会话可选择 <a href="/docs/tui/">OMH 终端界面</a>，桌面应用可选择 <a href="/desktop/download/">omher</a>。安装后工具缺失，应进行<a href="/docs/plugin/">插件诊断</a>，而不是新建任务图。</p>
 </section><section class="docs-section" id="evidence"><h2>在正确的边界上判断结果</h2>
 <p>假设一次迁移请求召回了审核过的回滚决策，选中了规划工作流，并形成任务图。召回的记录是上下文，选中的工作流是指导，任务图是计划和状态记录。只有后续宿主调用和针对各项标准的验证，才能确认实际完成了什么。</p>

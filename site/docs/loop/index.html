@@ -55,7 +55,7 @@
     </header>
 
     <main class="feature-shell" id="content" tabindex="-1">
-      <header class="feature-hero feature-hero--loop">
+      <header class="feature-hero">
         <p class="eyebrow">Long-running goals</p>
         <h1>Persistent</h1>
         <p>Keep one objective as the work changes. For example, if sign-in works again but expired
@@ -73,7 +73,10 @@
           <p>Use Goal to follow an objective in one conversation. Choose Agents for work you can divide
             and steer, or DAG when some steps depend on others. Persistent carries the objective across
             multiple plans and worker sessions. It includes the research, planning and review cycle
-            previously called <code>ulw-loop</code>. The earlier names <code>/ulw-work</code>, <code>/dag-ulw</code> and <code>/ulw-loop</code> remain available for compatibility.</p>
+            previously called <code>ulw-loop</code>.</p>
+          <p>Earlier commands still work. Use <code>/ulw-work</code> for Agents and <code>/dag-ulw</code>
+            for DAG. In the OMH terminal or local omher chat, <code>/ulw-loop</code> with a task starts
+            Persistent in the foreground. Choose background work explicitly when you need it.</p>
           <ul class="docs-list">
             <li>In the OMH terminal or local omher Bot Chat, try <code>/persistent start Fix the login tests and verify the build</code>. Keep the conversation open for this foreground task.</li>
             <li>To close the window, use <code>/persistent background</code> followed by a self-contained task. Specify a lasting location for saved files. Wait for the task ID, then check it from the same profile with <code>/persistent status &lt;task-id&gt;</code>.</li>

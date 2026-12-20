@@ -94,7 +94,7 @@ class SiteFaqTests(unittest.TestCase):
         self.assertEqual(renderer.render(source), source)
         ids = [item["id"] for item in _page().items]
         self.assertEqual(ids, [key for group in GROUPS for key in group])
-        self.assertEqual(len(ids), 24)
+        self.assertEqual(len(ids), 25)
         self.assertEqual([q["url"] for q in _graph(_page())["FAQPage"]["mainEntity"]],
                          [CANONICAL + "#" + key for key in ids])
         self.assertEqual([a for a in _page().anchors if a.startswith("#") and a != "#content"],
@@ -113,6 +113,8 @@ class SiteFaqTests(unittest.TestCase):
     def test_support_and_release_guidance(self):
         answers = {item["id"]: item["a"] for item in _page().items}
         self.assertIn("omh doctor", answers["setup-check"])
+        for term in ("Agents", "DAG", "Persistent", "Goal", "/persistent background"):
+            self.assertIn(term, answers["workflows"])
         self.assertIn("development branch", answers["diagnostics"])
         self.assertIn("v5.0.7", answers["diagnostics"])
         self.assertIn("tokens", answers["safe-report"])

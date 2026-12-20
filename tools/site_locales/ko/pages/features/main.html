@@ -20,7 +20,7 @@
 </section><section class="docs-section" id="questions"><h2>지금 궁금한 질문부터 시작하세요</h2>
 <p><strong>“왜 요청이 엉뚱한 워크플로로 갔나요?”</strong> <a href="/docs/skill-router/">skill routing</a>을 읽고 실제 skill 로드를 확인하세요. 사용 가능한 절차를 둘러보기만 하려면 <a href="/docs/skills/">skill 목록</a>을 이용하세요. 목록 항목은 무엇이 있는지 설명할 뿐, 특정 요청이 왜 일치했는지는 설명하지 않습니다.</p>
 <p><strong>“왜 프로젝트 규칙을 잊었나요?”</strong> 저장과 검토부터 선택, host 맥락, 실제 사용까지 <a href="/docs/memory/#diagnosis">recall 진단</a>을 순서대로 확인하세요. model chain을 바꿔도 범위가 잘못 지정된 기록은 고쳐지지 않습니다.</p>
-<p><strong>“여러 부분을 수정 충돌 없이 만들어야 합니다.”</strong> 의존성, 독립된 쓰기 범위, 검증에는 <a href="/docs/dag-ulw/">dag-ulw 그래프 엔지니어링</a>을 사용하세요. 병렬 노드보다 반복 주기가 필요한 지속적인 목표라면 <a href="/docs/loop/">loop 가이드</a>를 읽으세요.</p>
+<p><strong>“여러 부분을 충돌 없이 수정하고 싶어요.”</strong> 작업별로 담당자를 정하고 지시할 때는 Agents를 쓰세요. 앞선 결과가 필요한 작업에는 <a href="/docs/dag-ulw/">DAG</a>가 적합합니다. 검증에 실패해 계획을 바꿔야 할 수 있다면 <a href="/docs/loop/">Persistent 안내서</a>를 확인하세요.</p>
 <p><strong>“같은 작업을 다른 창에서 하고 싶습니다.”</strong> 터미널 세션은 <a href="/docs/tui/">TUI</a>, 데스크톱 앱은 <a href="/desktop/download/">omher</a>를 선택하세요. 설치 후 도구가 없다면 새 작업 그래프가 아니라 <a href="/docs/plugin/">플러그인 진단</a>으로 확인해야 합니다.</p>
 </section><section class="docs-section" id="evidence"><h2>올바른 경계에서 결과를 판단하세요</h2>
 <p>마이그레이션 요청이 검토된 롤백 결정을 recall하고, 계획 워크플로를 선택한 뒤 그래프로 구성된다고 가정해 보겠습니다. recall된 기록은 맥락이고, 선택한 워크플로는 안내이며, 그래프는 계획과 상태 기록입니다. 실제로 한 일은 이후의 host 호출과 기준별 검증으로만 확인할 수 있습니다.</p>

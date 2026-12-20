@@ -16,6 +16,8 @@ import json
 from pathlib import Path
 import re
 
+from omh.catalogs.skill_display_names import workflow_title
+
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
 PAGE = ROOT / "site" / "docs" / "skills" / "index.html"
@@ -199,7 +201,7 @@ def _inline(text: str, names: set[str], href: dict[str, str] | None = None) -> s
     out: list[str] = []
     for index, piece in enumerate(re.split(r"`([^`]+)`", text)):
         if index % 2:
-            code = html.escape(piece)
+            code = html.escape(workflow_title(piece) if excluded(piece) else piece)
             if piece in names:
                 target = html.escape((href or {}).get(piece, f"#{piece}"))
                 out.append(f'<a class="skill-ref" href="{target}"><code>{code}</code></a>')

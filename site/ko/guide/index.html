@@ -452,7 +452,7 @@ kbd{margin:0 2px}
 #mobile .g-step .cmd code{white-space:normal}
 
 </style>
-<title>Oh My Hermes 시작 가이드 · 설치, model과 dag-ulw</title><link rel="canonical" href="https://omher.app/ko/guide/"><meta property="og:title" content="Oh My Hermes 시작 가이드 · 설치, model과 dag-ulw"><meta name="twitter:title" content="Oh My Hermes 시작 가이드 · 설치, model과 dag-ulw"><meta name="description" content="Oh My Hermes의 역할과 설치 방법을 안내합니다. 작업별 category와 model 선택, plan과 dag-ulw의 차이, 업데이트와 호환성 검사, omh TUI와 omher 데스크톱 앱을 한국어로 설명합니다."><meta property="og:description" content="Oh My Hermes의 역할과 설치 방법을 안내합니다. 작업별 category와 model 선택, plan과 dag-ulw의 차이, 업데이트와 호환성 검사, omh TUI와 omher 데스크톱 앱을 한국어로 설명합니다."><meta name="twitter:description" content="Oh My Hermes의 역할과 설치 방법을 안내합니다. 작업별 category와 model 선택, plan과 dag-ulw의 차이, 업데이트와 호환성 검사, omh TUI와 omher 데스크톱 앱을 한국어로 설명합니다."><meta property="og:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta name="twitter:image:alt" content="Oh My Hermes: AI 동료와 연결되는 ultrawork 에이전트"><meta property="og:url" content="https://omher.app/ko/guide/"><meta property="og:locale" content="ko_KR"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"홈","item":"https://omher.app/ko/"},{"@type":"ListItem","position":2,"name":"시작 가이드","item":"https://omher.app/ko/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+<title>Oh My Hermes 시작 가이드 · 설치, model과 DAG</title><link rel="canonical" href="https://omher.app/ko/guide/"><meta property="og:title" content="Oh My Hermes 시작 가이드 · 설치, model과 DAG"><meta name="twitter:title" content="Oh My Hermes 시작 가이드 · 설치, model과 DAG"><meta name="description" content="Oh My Hermes를 설치하고 모델을 고르는 법, Agents, DAG, Persistent의 차이와 사용 예시를 안내합니다. OMH 터미널과 omher 데스크톱 앱에서 작업을 이어가는 방법도 확인하세요."><meta property="og:description" content="Oh My Hermes를 설치하고 모델을 고르는 법, Agents, DAG, Persistent의 차이와 사용 예시를 안내합니다. OMH 터미널과 omher 데스크톱 앱에서 작업을 이어가는 방법도 확인하세요."><meta name="twitter:description" content="Oh My Hermes를 설치하고 모델을 고르는 법, Agents, DAG, Persistent의 차이와 사용 예시를 안내합니다. OMH 터미널과 omher 데스크톱 앱에서 작업을 이어가는 방법도 확인하세요."><meta property="og:image:alt" content="Oh My Hermes의 병렬 에이전트와 작업 검증"><meta name="twitter:image:alt" content="Oh My Hermes의 병렬 에이전트와 작업 검증"><meta property="og:url" content="https://omher.app/ko/guide/"><meta property="og:locale" content="ko_KR"><link rel="alternate" hreflang="en" href="https://omher.app/guide/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/"><link rel="alternate" hreflang="x-default" href="https://omher.app/guide/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"홈","item":"https://omher.app/ko/"},{"@type":"ListItem","position":2,"name":"시작 가이드","item":"https://omher.app/ko/guide/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
 <body class="guide-page">
 <div class="prog" data-prog></div>
 
@@ -473,7 +473,7 @@ kbd{margin:0 2px}
   <a href="#what">01<i data-i18n="guide.toc.what">하는 일</i></a>
   <a href="#install">02<i data-i18n="guide.toc.install">설치</i></a>
   <a href="#routing">03<i data-i18n="guide.toc.routing">category</i></a>
-  <a href="#dag">04<i data-i18n="guide.toc.dag">plan · dag-ulw</i></a>
+  <a href="#dag">04<i data-i18n="guide.toc.dag">Agents · DAG</i></a>
   <a href="#fresh">05<i data-i18n="guide.toc.fresh">늘 최신</i></a>
   <a href="#tui">06<i data-i18n="guide.toc.tui">omh TUI</i></a>
   <a href="#omher">07<i data-i18n="guide.toc.omher">omher desktop</i></a>
@@ -503,7 +503,7 @@ kbd{margin:0 2px}
   <div class="rv"><div class="kicker caps"><b>01</b></div><h2 id="what-t" data-i18n="guide.what.title">OMH가 하는 일</h2></div>
   <div class="g-three g-four">
     <article class="g-card rv" style="--c:var(--violet)"><nav class="locale-breadcrumb" aria-label="홈"><a href="/ko/">홈</a><span aria-hidden="true"> / </span><span aria-current="page">시작 가이드</span></nav><div class="g-card__ic"><svg viewBox="0 0 24 24"><circle cx="5" cy="6" r="2.2"/><circle cx="5" cy="18" r="2.2"/><circle cx="19" cy="12" r="2.2"/><path d="M7.2 6.4c5 .6 4.6 5.2 9.6 5.6M7.2 17.6c5-.6 4.6-5.2 9.6-5.6"/></svg></div><h3 data-i18n="guide.what.c1.t">category별 model</h3><p data-i18n-html="guide.what.c1.d">lane마다 <code>quick</code>, <code>deep</code> 같은 category가 붙고, category가 model과 생각의 깊이(effort)를 정합니다.</p></article>
-    <article class="g-card rv" style="--c:var(--pink)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="6" height="5" rx="1.5"/><rect x="15" y="3.5" width="6" height="5" rx="1.5"/><rect x="9" y="15.5" width="6" height="5" rx="1.5"/><path d="M6 8.5v2.5c0 1.5 1 2.5 2.5 2.5H12v2M18 8.5v2.5c0 1.5-1 2.5-2.5 2.5H12"/></svg></div><h3 data-i18n="guide.what.c2.t">dag-ulw 병렬 실행</h3><p data-i18n-html="guide.what.c2.d"><code>/dag-ulw</code>에 목표를 적으면 작은 단계로 쪼개지고, 준비된 단계부터 동시에 돌며, 마지막에 별도 단계가 결과를 확인합니다.</p></article>
+    <article class="g-card rv" style="--c:var(--pink)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><rect x="3" y="3.5" width="6" height="5" rx="1.5"/><rect x="15" y="3.5" width="6" height="5" rx="1.5"/><rect x="9" y="15.5" width="6" height="5" rx="1.5"/><path d="M6 8.5v2.5c0 1.5 1 2.5 2.5 2.5H12v2M18 8.5v2.5c0 1.5-1 2.5-2.5 2.5H12"/></svg></div><h3 data-i18n="guide.what.c2.t">DAG 병렬 실행</h3><p data-i18n-html="guide.what.c2.d"><code>/dag</code>에 목표를 적으면 작은 단계로 쪼개지고, 준비된 단계부터 동시에 돌며, 마지막에 별도 단계가 결과를 확인합니다.</p></article>
     <article class="g-card rv" style="--c:var(--peach)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><path d="M12 3l2.4 5.1 5.6.7-4.1 3.8 1.1 5.5L12 15.4 7 18.1l1.1-5.5L4 8.8l5.6-.7z"/></svg></div><h3 data-i18n="guide.what.c3.t">전문 skill</h3><p data-i18n="guide.what.c3.d">프론트엔드, 백엔드, Rust, 보안 리뷰 등 100개가 넘는 전문 skill. 부를 필요 없이 router가 맞는 skill을 붙입니다.</p><a class="g-more" href="/docs/skills/" data-locale-fixed="" lang="en" hreflang="en">skill 목록 →<span class="locale-fallback"> (영문 문서)</span></a></article>
     <article class="g-card rv" style="--c:var(--lime)"><div class="g-card__ic"><svg viewBox="0 0 24 24"><path d="M12 4c-3.5 0-6 2.3-6 5.2 0 1.6.8 2.9 1.9 3.8V16h8.2v-3c1.1-.9 1.9-2.2 1.9-3.8C18 6.3 15.5 4 12 4z"/><path d="M9.5 19h5M10 16v3M14 16v3"/></svg></div><h3 data-i18n="guide.what.c4.t">장기 메모리</h3><p data-i18n="guide.what.c4.d">조용히 기억하지 않습니다. 기억할 후보마다 남기기·거절·보류를 이유와 함께 적습니다. 다음 세션은 그 작업에 맞는 기억만 토큰 예산 안에서 받습니다.</p><a class="g-more" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/MEMORY.md" data-locale-fixed="">장기 메모리 ↗</a></article>
   </div>
@@ -578,11 +578,11 @@ kbd{margin:0 2px}
 </section>
 
 <section class="s" id="dag" aria-labelledby="dag-t">
-  <div class="rv"><div class="kicker caps"><b>04</b></div><h2 id="dag-t" data-i18n="guide.dag.title">plan과 dag-ulw</h2></div>
+  <div class="rv"><div class="kicker caps"><b>04</b></div><h2 id="dag-t" data-i18n="guide.dag.title">Agents, DAG, Persistent</h2></div>
   <div class="g-pd">
     <div class="rv">
-      <h3><span data-i18n="guide.dag.plan.t">plan</span><span>ulw-plan · ulw-work</span></h3>
-      <p data-i18n-html="guide.dag.plan.d"><code>ulw-plan</code>이 목록을 만들어 합의하고, <code>ulw-work</code>가 그 목록대로 진행합니다.</p>
+      <h3><span data-i18n="guide.dag.plan.t">Agents</span><span>ulw-plan · /agents</span></h3>
+      <p data-i18n-html="guide.dag.plan.d"><code>ulw-plan</code>으로 계획을 정합니다. <code>/agents</code> 뒤에 할 일을 적으면 에이전트들이 나눠 맡습니다. 진행 상황을 보며 개별적으로 지시할 수 있습니다.</p>
       <ol class="g-list">
         <li data-i18n="guide.dag.n.read">코드 읽기</li>
         <li data-i18n="guide.dag.n.repro">재현하기</li>
@@ -591,10 +591,10 @@ kbd{margin:0 2px}
       </ol>
     </div>
     <div class="rv">
-      <h3><span data-i18n="guide.dag.dag.t">dag-ulw</span></h3>
-      <p data-i18n-html="guide.dag.dag.d"><code>dag-ulw</code>는 목록을 순서도로 바꿉니다. 앞 단계가 필요한 것만 기다리고 나머지는 동시에 실행됩니다. 마지막에 별도 단계가 목표를 확인하고, 실패한 단계는 고친 뒤 보고합니다.</p>
-      <div class="g-prompt" aria-hidden="true"><b>❯</b><i>/dag-ulw</i><span data-i18n="guide.dag.prompt">로그인 버그 고쳐줘</span></div>
-      <svg class="g-graph" viewbox="-40 0 840 330" role="img" aria-label="dag-ulw 그래프: 코드 읽기와 재현을 동시에 진행한 뒤 수정하고 테스트를 작성합니다. 별도 단계가 목표를 확인하며, 실패하면 다시 수정합니다." data-gdag>
+      <h3><span data-i18n="guide.dag.dag.t">DAG</span></h3>
+      <p data-i18n-html="guide.dag.dag.d"><code>/dag</code> 뒤에 할 일을 적으세요. 독립적인 단계는 동시에 실행하고, 앞선 결과가 필요하면 기다립니다. 마지막 검증에서 실패한 단계는 다시 고칠 수 있습니다. <code>/dag</code>만 입력하면 그래프를 봅니다.</p>
+      <div class="g-prompt" aria-hidden="true"><b>❯</b><i>/dag</i><span data-i18n="guide.dag.prompt">로그인 버그 고쳐줘</span></div>
+      <svg class="g-graph" viewbox="-40 0 840 330" role="img" aria-label="DAG 그래프: 코드 읽기와 재현을 동시에 진행한 뒤 수정하고 테스트를 작성합니다. 별도 단계가 목표를 확인하며, 실패하면 다시 수정합니다." data-gdag>
   <defs>
     <linearGradient id="gEdge" x1="0" x2="1"><stop offset="0" stop-color="#d08cf2"/><stop offset=".5" stop-color="#f27bb6"/><stop offset="1" stop-color="#f4a462"/></linearGradient>
     <marker id="gArr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#a29bb0"/></marker>
@@ -610,7 +610,7 @@ kbd{margin:0 2px}
   <text class="g-back__t" x="525" y="300" text-anchor="middle" data-i18n="guide.dag.back">확인이 실패하면 다시 고침</text>
   <g class="n" data-n="read" transform="translate(52 26)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">대기</text><text x="18" y="58" data-i18n="guide.dag.n.read">코드 읽기</text></g><g class="n" data-n="repro" transform="translate(52 182)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">대기</text><text x="18" y="58" data-i18n="guide.dag.n.repro">재현하기</text></g><g class="n" data-n="fix" transform="translate(270 104)"><rect width="140" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">대기</text><text x="18" y="58" data-i18n="guide.dag.n.fix">고치기</text></g><g class="n" data-n="test" transform="translate(448 104)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">대기</text><text x="18" y="58" data-i18n="guide.dag.n.test">테스트 쓰기</text></g><g class="n verify" data-n="verify" transform="translate(636 104)"><rect width="150" height="76" rx="14"/><circle cx="20" cy="24" r="5.5"/><text class="st" x="34" y="28.5" data-i18n="guide.dag.wait">대기</text><text x="18" y="58" data-i18n="guide.dag.n.verify">목표 확인</text></g>
 </svg>
-      <svg class="g-graph g-graph--v" viewbox="0 0 340 580" role="img" aria-label="dag-ulw 그래프: 코드 읽기와 재현을 동시에 진행한 뒤 수정하고 테스트를 작성합니다. 별도 단계가 목표를 확인하며, 실패하면 다시 수정합니다." data-gdag>
+      <svg class="g-graph g-graph--v" viewbox="0 0 340 580" role="img" aria-label="DAG 그래프: 코드 읽기와 재현을 동시에 진행한 뒤 수정하고 테스트를 작성합니다. 별도 단계가 목표를 확인하며, 실패하면 다시 수정합니다." data-gdag>
   <defs>
     <marker id="gArrV" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#a29bb0"/></marker>
     <marker id="gArrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#f4a462"/></marker>
@@ -627,7 +627,7 @@ kbd{margin:0 2px}
 </svg>
     </div>
   </div>
-  <p class="g-tip rv" data-i18n-html="guide.dag.tip">뭘 써야 할지 모르겠으면 <code>/dag-ulw</code> 뒤에 하고 싶은 말만 적으세요.</p>
+  <p class="g-tip rv" data-i18n-html="guide.dag.tip">계획을 바꿔도 계속할 일은 <code>/persistent start</code> 뒤에 목표를 적으세요. 터미널 창을 닫을 예정이면 <code>/persistent background</code> 뒤에 목표를 적고 작업 ID가 나올 때까지 기다리세요. Hermes 게이트웨이는 켜 두세요.</p>
 </section>
 
 <section class="s g-fresh" id="fresh" aria-labelledby="fresh-t">
@@ -643,7 +643,7 @@ kbd{margin:0 2px}
 <section class="s" id="tui" aria-labelledby="tui-t">
   <div class="g-split">
     <div class="g-vid rv">
-      <video muted loop playsinline preload="none" poster="/assets/omh-dag-ulw-tui-poster.webp" data-gvid aria-label="/dag-ulw를 실행하는 OMH TUI: 박스 그래프를 그린 뒤 각 lane이 해당 model로 실행되고 accepted로 끝납니다">
+      <video muted loop playsinline preload="none" poster="/assets/omh-dag-ulw-tui-poster.webp" data-gvid aria-label="DAG를 실행하는 OMH TUI: 박스 그래프를 그린 뒤 각 lane이 해당 model로 실행되고 accepted로 끝납니다">
         <source src="/assets/omh-dag-ulw-tui.webm" type="video/webm">
         <source src="/assets/omh-dag-ulw-tui.mp4" type="video/mp4">
       </video>
@@ -651,7 +651,7 @@ kbd{margin:0 2px}
     <div class="rv">
       <div class="kicker caps"><b>06</b></div>
       <h2 id="tui-t" data-i18n-html="guide.tui.title"><code>omh</code> TUI</h2>
-      <p class="body" data-i18n-html="guide.tui.body"><code>omh</code>만 치면 내 Hermes 위에서 OMH 전용 터미널이 열립니다. model 호출과 승인은 그대로 Hermes가 하고, 화면만 OMH 것입니다. <code>/dag-ulw</code>는 그래프를 그린 뒤 lane마다 model·effort·토큰이 보이는 실시간 트리를 띄웁니다.</p>
+      <p class="body" data-i18n-html="guide.tui.body"><code>omh</code>만 치면 내 Hermes 위에서 OMH 전용 터미널이 열립니다. model 호출과 승인은 그대로 Hermes가 하고, 화면만 OMH 것입니다. <code>/dag</code>는 그래프를 그린 뒤 lane마다 model·effort·토큰이 보이는 실시간 트리를 띄웁니다.</p>
       <ul class="g-keys">
         <li><kbd>/theme</kbd><span data-i18n="guide.tui.k.theme">시작 화면 스타일 바꾸기</span></li>
         <li><kbd>! ls</kbd><span data-i18n="guide.tui.k.shell">셸 명령 한 줄 실행</span></li>
@@ -664,7 +664,7 @@ kbd{margin:0 2px}
 
 <section class="s g-omher" id="omher" aria-labelledby="omher-t">
   <div class="rv"><div class="kicker caps"><b>07</b></div><h2 id="omher-t" data-i18n="guide.omher.title">omher desktop (beta)</h2><p class="body" data-i18n-html="guide.omher.body">ADE는 에이전트 개발 환경입니다. 왼쪽엔 Hermes 봇과 봇별 작업 스레드, 가운데엔 채팅이 있고, 터미널은 VS Code처럼 <kbd>Ctrl</kbd> <kbd>`</kbd>로 아래 패널에 엽니다.</p></div>
-  <figure class="g-shot rv" style="margin-bottom:0"><img src="/assets/omher-app-window.webp" width="1817" height="1109" loading="lazy" alt="omher 데스크톱 앱: 봇 Kami의 작업 스레드 세 개 중 하나는 Claude Code로 실행 중이고, 하나는 사용자 응답을 기다리며, 하나는 완료됐습니다. 아래 TERMINALS에는 경로와 branch를 표시한 폴더가 있습니다. api-server의 Codex·Claude Code 분할 화면, oh-my-hermes에서 /dag-ulw 계획을 실행하는 OMH 세션, tern-web의 Claude Code가 보입니다. 가운데 Kami 채팅은 단계별 소요 시간과 함께 후속 질문에 답합니다."></figure>
+  <figure class="g-shot rv" style="margin-bottom:0"><img src="/assets/omher-app-window.webp" width="1817" height="1109" loading="lazy" alt="omher 데스크톱 앱: 봇 Kami의 작업 스레드 세 개 중 하나는 Claude Code로 실행 중이고, 하나는 사용자 응답을 기다리며, 하나는 완료됐습니다. 아래 TERMINALS에는 경로와 branch를 표시한 폴더가 있습니다. api-server의 Codex·Claude Code 분할 화면, oh-my-hermes에서 DAG 계획을 실행하는 OMH 세션, tern-web의 Claude Code가 보입니다. 가운데 Kami 채팅은 단계별 소요 시간과 함께 후속 질문에 답합니다."></figure>
   <div class="g-omher__acts rv">
     <p data-i18n="guide.omher.one">명령 한 줄로 Hermes(없을 때), OMH, 앱까지 설치합니다.</p>
     <div class="cmd"><div><span class="p">$</span><code>curl -fsSL https://omher.app/omher | sh</code></div><button class="copy" type="button" data-copy-text="curl -fsSL https://omher.app/omher | sh" data-i18n="hero.copy">복사</button></div>
@@ -709,7 +709,7 @@ kbd{margin:0 2px}
 
 <script src="/i18n.js"></script>
 <script src="/guide/guide-i18n.js"></script>
-<script>Object.entries({"chain.head.category":"category","chain.head.effort":"reasoning effort","chain.note":"그 결과물은 준비된 routing 설정일 뿐이며, 제공자 가용성·자격 증명·디스패치·실행의 증거가 아닙니다.","chain.review-deep":"다른 model이 diff를 깨뜨려 보는 검토","chain.unspecified-high":"기본 작업 model","footer.definition":"Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 일의 종류마다 model chain을 두고, 서브에이전트를 병렬로 돌리고, 전문 skill을 쓰고, 검증된 결과만 완료로 보고합니다. omher는 그 데스크톱 앱입니다.","guide.fresh.body":"새 model이나 새 Hermes가 나오면 그냥 따라가지 않습니다. 돌아가는지 확인한 다음에 바꿉니다.","guide.fresh.c1.d":"먼저 router가 그 model을 알아보는지, provider가 어떤 effort 단계를 받아 주는지 확인합니다. 그다음에야 category 목록에 들어갑니다.","guide.fresh.c1.t":"새 model","guide.fresh.c3.d":"외부 작업을 참고한 skill은 어느 커밋을 보고 검토했는지 기록합니다. 원본이 바뀌면 반영하거나 거절하고 그 결정을 남기며, 결정 기록이 빠지면 CI가 막습니다.","guide.fresh.c3.t":"skill 출처","guide.install.s2.d":"skill을 설치하고 OMH를 Hermes에 등록합니다.","guide.install.s3.d":"category마다 한 줄씩 나오는 피커가 열립니다. 화살표 키로 model과 effort를 바꿉니다.","guide.install.s3.t":"model 고르기","guide.lede":"OMH는 \u003ca href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent\u003c/a> 위에 얹는 운영층입니다. 대화는 그대로 Hermes와 하고, OMH가 일을 여러 줄(lane)로 나눠 줄마다 맞는 model로 동시에 돌립니다.","guide.route.body":"category는 일의 종류입니다. category마다 model 순서가 정해져 있습니다. 1순위, 그다음 2순위.","guide.route.docs":"model routing 자세히","guide.route.note":"보이는 model은 지금 기본값입니다. 내 설정은 \u003ccode>omh model\u003c/code>에서 확인하고, 목록은 모두 직접 바꿀 수 있습니다.","guide.route.rule":"provider가 model을 거절하면 목록의 다음 model이 이어받습니다. 몰래 더 약한 model로 바꾸지 않습니다.","guide.route.title":"category와 model routing","guide.toc.routing":"category","guide.tui.body":"\u003ccode>omh\u003c/code>만 치면 내 Hermes 위에서 OMH 전용 터미널이 열립니다. model 호출과 승인은 그대로 Hermes가 하고, 화면만 OMH 것입니다. \u003ccode>/dag-ulw\u003c/code>는 그래프를 그린 뒤 lane마다 model·effort·토큰이 보이는 실시간 트리를 띄웁니다.","guide.what.c1.d":"lane마다 \u003ccode>quick\u003c/code>, \u003ccode>deep\u003c/code> 같은 category가 붙고, category가 model과 생각의 깊이(effort)를 정합니다.","guide.what.c1.t":"category별 model","guide.what.c3.d":"프론트엔드, 백엔드, Rust, 보안 리뷰 등 100개가 넘는 전문 skill. 부를 필요 없이 router가 맞는 skill을 붙입니다.","guide.what.c3.t":"전문 skill","install.doctor.note":"나중에 \u003ccode>omh update\u003c/code>로 갱신합니다. 명령을 설치한 installer로 업그레이드한 뒤, 관리 skill과 플러그인 번들, Hermes 등록을 새로 고칩니다.","route.state.choice":"직접 지정한 model을 쓸 수 없습니다. 임의로 대체하지 않습니다.","route.state.owner_default":"적합한 후보가 없습니다. 선택한 owner의 기본 model을 유지합니다.","route.state.resolved":"확인된 model이 선택되었습니다.","ulw.lead":"10개의 장기 레인. 평범한 말로 트리거만 말하면 나머지는 Hermes가 routing합니다."}).forEach(function(e){window.OMH_I18N.strings[e[0]]["ko"]=e[1];});</script><script src="/app.js"></script>
+<script>Object.entries({"chain.head.category":"category","chain.head.effort":"reasoning effort","chain.note":"그 결과물은 준비된 routing 설정일 뿐이며, 제공자 가용성·자격 증명·디스패치·실행의 증거가 아닙니다.","chain.review-deep":"다른 model이 diff를 깨뜨려 보는 검토","chain.unspecified-high":"기본 작업 model","footer.definition":"Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인입니다. 일의 종류마다 model chain을 두고, 서브에이전트를 병렬로 돌리고, 전문 skill을 쓰고, 검증된 결과만 완료로 보고합니다. omher는 그 데스크톱 앱입니다.","guide.fresh.body":"새 model이나 새 Hermes가 나오면 그냥 따라가지 않습니다. 돌아가는지 확인한 다음에 바꿉니다.","guide.fresh.c1.d":"먼저 router가 그 model을 알아보는지, provider가 어떤 effort 단계를 받아 주는지 확인합니다. 그다음에야 category 목록에 들어갑니다.","guide.fresh.c1.t":"새 model","guide.fresh.c3.d":"외부 작업을 참고한 skill은 어느 커밋을 보고 검토했는지 기록합니다. 원본이 바뀌면 반영하거나 거절하고 그 결정을 남기며, 결정 기록이 빠지면 CI가 막습니다.","guide.fresh.c3.t":"skill 출처","guide.install.s2.d":"skill을 설치하고 OMH를 Hermes에 등록합니다.","guide.install.s3.d":"category마다 한 줄씩 나오는 피커가 열립니다. 화살표 키로 model과 effort를 바꿉니다.","guide.install.s3.t":"model 고르기","guide.lede":"OMH는 \u003ca href=\"https://github.com/NousResearch/hermes-agent\">Hermes Agent\u003c/a> 위에 얹는 운영층입니다. 대화는 그대로 Hermes와 하고, OMH가 일을 여러 줄(lane)로 나눠 줄마다 맞는 model로 동시에 돌립니다.","guide.route.body":"category는 일의 종류입니다. category마다 model 순서가 정해져 있습니다. 1순위, 그다음 2순위.","guide.route.docs":"model routing 자세히","guide.route.note":"보이는 model은 지금 기본값입니다. 내 설정은 \u003ccode>omh model\u003c/code>에서 확인하고, 목록은 모두 직접 바꿀 수 있습니다.","guide.route.rule":"provider가 model을 거절하면 목록의 다음 model이 이어받습니다. 몰래 더 약한 model로 바꾸지 않습니다.","guide.route.title":"category와 model routing","guide.toc.routing":"category","guide.tui.body":"\u003ccode>omh\u003c/code>만 치면 내 Hermes 위에서 OMH 전용 터미널이 열립니다. model 호출과 승인은 그대로 Hermes가 하고, 화면만 OMH 것입니다. \u003ccode>/dag\u003c/code>는 그래프를 그린 뒤 lane마다 model·effort·토큰이 보이는 실시간 트리를 띄웁니다.","guide.what.c1.d":"lane마다 \u003ccode>quick\u003c/code>, \u003ccode>deep\u003c/code> 같은 category가 붙고, category가 model과 생각의 깊이(effort)를 정합니다.","guide.what.c1.t":"category별 model","guide.what.c3.d":"프론트엔드, 백엔드, Rust, 보안 리뷰 등 100개가 넘는 전문 skill. 부를 필요 없이 router가 맞는 skill을 붙입니다.","guide.what.c3.t":"전문 skill","install.doctor.note":"나중에 \u003ccode>omh update\u003c/code>로 갱신합니다. 명령을 설치한 installer로 업그레이드한 뒤, 관리 skill과 플러그인 번들, Hermes 등록을 새로 고칩니다.","route.state.choice":"직접 지정한 model을 쓸 수 없습니다. 임의로 대체하지 않습니다.","route.state.owner_default":"적합한 후보가 없습니다. 선택한 owner의 기본 model을 유지합니다.","route.state.resolved":"확인된 model이 선택되었습니다."}).forEach(function(e){window.OMH_I18N.strings[e[0]]["ko"]=e[1];});</script><script src="/app.js"></script>
 <script src="/guide/guide.js"></script>
 </body>
 </html>
