@@ -51,20 +51,20 @@ _CHINESE_NUMERALS = {
     "十五": 15,
 }
 
-_README_TABLE_ROW = re.compile(r"^\| ⚡ `(?:ulw-|dag-ulw`)", re.MULTILINE)
+_README_TABLE_ROW = re.compile(r"^\| ⚡ `(?:ulw-[a-z-]+|Agents|DAG|Persistent)` \|", re.MULTILINE)
 
 _README_COUNT_PATTERNS = {
-    "README.md": re.compile(r"\b([A-Z][a-z]+) `ulw-` workflows\."),
-    "README.ko.md": re.compile(r"\b(\d+)개의 `ulw-` workflow\."),
-    "README.ja.md": re.compile(r"\b(\d+) 個の `ulw-` workflow。"),
-    "README.zh.md": re.compile(r"([八九十一二三四五]+)个 `ulw-` workflow。"),
+    "README.md": re.compile(r"\b([A-Z][a-z]+) workflows\."),
+    "README.ko.md": re.compile(r"\b(\d+)개의 워크플로\."),
+    "README.ja.md": re.compile(r"\b(\d+) 個のワークフロー。"),
+    "README.zh.md": re.compile(r"([八九十一二三四五]+)种工作流。"),
 }
 
 _SITE_LEAD_PATTERNS = {
-    "en": re.compile(r"^([A-Z][a-z]+) long-horizon lanes\."),
-    "ko": re.compile(r"^(\d+)개의 장기 레인\."),
-    "ja": re.compile(r"^(\d+) の長期レーン。"),
-    "zh": re.compile(r"^([八九十一二三四五]+)条长周期车道。"),
+    "en": re.compile(r"^([A-Z][a-z]+) workflows for planning, execution and review\."),
+    "ko": re.compile(r"^(\d+)개의 워크플로로"),
+    "ja": re.compile(r"^(\d+) 種類のワークフローで"),
+    "zh": re.compile(r"^([八九十一二三四五]+)种工作流，"),
 }
 
 
@@ -114,7 +114,7 @@ class UlwCountGateTest(unittest.TestCase):
     def test_site_html_fallback_states_engine_count(self) -> None:
         expected = len(ulw_inventory_payload()["canonical_engines"])
         html = Path("site/index.html").read_text(encoding="utf-8")
-        match = re.search(r'data-i18n="ulw\.lead">([A-Z][a-z]+) long-horizon lanes\.', html)
+        match = re.search(r'data-i18n="ulw\.lead">([A-Z][a-z]+) workflows for planning, execution and review\.', html)
         self.assertIsNotNone(match, "site/index.html: ulw.lead fallback sentence not found")
         stated = _numeral_to_int("site/index.html ulw.lead", match.group(1))
         self.assertEqual(

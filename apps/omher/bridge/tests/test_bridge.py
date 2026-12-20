@@ -1938,6 +1938,19 @@ class GoalCommand(BridgeCase):
             self.assertTrue(note["text"].startswith("\u2299 Goal set (20-turn budget): search spacex"), note)
             self.assertLess([m for m, _ in c.calls].index("slash.exec"), [m for m, _ in c.calls].index("prompt.submit"))
 
+    async def test_goal_notice_is_not_the_admitted_turn(self):
+        async with Env(answers={"slash.exec": GOAL_SET}) as env:
+            s = await self.open(env)
+            await s.req("chat.open", bot="kami")
+            r = await s.req("chat.send", bot="kami", text="/goal search spacex")
+            env.clients["kami"].push("message.start", {}, admission_id="adm1")
+            await s.until(lambda ev: sum(e["event"] == "turn.start" for e in ev) == 2)
+            note, work = [e for e in s.events if e["event"] == "turn.start"]
+            self.assertIs(note.get("goal_pending"), True)
+            self.assertNotIn("admission_key", note)
+            self.assertNotIn("admission_id", work)
+            self.assertEqual(work.get("admission_key"), r["result"]["admission_key"])
+
     async def test_goal_status_answers_and_starts_no_turn(self):
         async with Env(answers={"slash.exec": GOAL_STATUS}) as env:
             s = await self.open(env)
@@ -1948,6 +1961,7 @@ class GoalCommand(BridgeCase):
             self.assertEqual(c.find("prompt.submit"), [])
             await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
             self.assertEqual([e["text"] for e in s.events if e["event"] == "message"], [GOAL_STATUS["output"]])
+            self.assertIs(next(e for e in s.events if e["event"] == "turn.start").get("goal_pending"), False)
 
     async def test_a_gateway_without_slash_exec_gets_the_text_as_typed(self):
         async with Env(lacks=("slash.exec",)) as env:

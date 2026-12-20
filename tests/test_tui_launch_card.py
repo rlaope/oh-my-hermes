@@ -217,8 +217,15 @@ class SkillRowTests(unittest.TestCase):
                                        ("ship", ("omh-code-review",)), ("other", ("omh-lone",))))
         self.assertEqual((rows.omh, rows.hermes, rows.hermes_categories), (5, 2, ("creative", "devops")))
         card = texts(launch_card(DEFAULT_LAUNCH, CardTests.FACTS, paint(), 150, 40, rows))
-        self.assertTrue([row for row in card if "ulw      dag-ulw" in row], card)
+        self.assertTrue([row for row in card if "flows    DAG" in row], card)
         self.assertTrue([row for row in card if "hermes   creative" in row], card)
+
+    def test_launch_names_are_public_but_the_cached_installation_ids_stay_intact(self) -> None:
+        installed = ("dag-ulw", "ulw-work", "ulw-loop", "ulw-plan")
+        rows = skill_rows({"guide": installed}, members=lambda: (("ship", installed),))
+        self.assertEqual(rows.groups, (("ulw", installed),))
+        line = " ".join(texts(grid(rows.groups, 140, 1, paint()))[0].split())
+        self.assertEqual(line, "flows DAG Agents Persistent ulw-plan")
 
     def test_names_show_whole_in_columns_and_a_full_group_ends_with_how_many_more(self) -> None:
         names = ("omh-a-name-wider-than-one-column-x",) + tuple(f"omh-skill-number-{index}" for index in range(30))
@@ -294,7 +301,7 @@ class LaunchTests(unittest.TestCase):
         run.info()
         screen = "\n".join(run.screen())
         self.assertNotIn("loading…", screen)
-        self.assertIn("dag-ulw", screen)
+        self.assertIn("DAG", screen)
         self.assertIn("hermes   creative", screen)
         # Every skill is found by typing / (the completion menu); Hermes' /skills only prints its help here.
         self.assertIn("type / to find one", screen)
@@ -308,7 +315,7 @@ class LaunchTests(unittest.TestCase):
         self.assertNotIn("0 installed", screen)
         self.assertNotIn("stale path", screen)
         run.info()
-        self.assertIn("dag-ulw", "\n".join(run.screen()))
+        self.assertIn("DAG", "\n".join(run.screen()))
 
     def test_missing_or_malformed_skills_settle_in_every_look_and_late_info_still_works(self) -> None:
         run = Launched()
@@ -329,7 +336,7 @@ class LaunchTests(unittest.TestCase):
                     self.assertTrue(all(line_width(line) <= 100 for line in rows))
                 self.assertIn("unavailable", "\n".join(texts(run.app._launch_preview(100))))
         run.info()
-        self.assertIn("dag-ulw", "\n".join(run.screen()))
+        self.assertIn("DAG", "\n".join(run.screen()))
 
     def test_the_first_prompt_does_not_freeze_a_loading_message_in_scrollback(self) -> None:
         run = Launched()
@@ -375,7 +382,7 @@ class LaunchTests(unittest.TestCase):
                 run.info({})
                 self.assertIn("none reported" if warning else expected, "\n".join(run.screen()))
                 run.info()
-                self.assertIn("dag-ulw", "\n".join(run.screen()))
+                self.assertIn("DAG", "\n".join(run.screen()))
 
     def test_the_last_session_goes_into_the_card_instead_of_a_notice(self) -> None:
         run = Launched()
@@ -638,7 +645,7 @@ class SnapshotTests(unittest.TestCase):
         run = Launched(env={"OMH_HOME": str(home), "HERMES_HOME": HERMES}, profile="default")
         run.info()
         screen = "\n".join(run.screen())
-        self.assertIn("dag-ulw", screen)
+        self.assertIn("DAG", screen)
         self.assertNotIn("last-known", screen)
         self.assertIsNone(kept(home))
         write_snapshot(home, HERMES, "default", skill_rows(SKILLS))  # called directly too: it never raises
@@ -944,7 +951,7 @@ class NarrowDiscoveryAndThemeDetailTests(unittest.TestCase):
                     joined = "\n".join(texts(lines))
                     self.assertIn("type / to find one", joined)
                     if look == "graphite" or width != 60:
-                        for key in ("/dag-ulw", "/resume", "/theme", "/bots", "?"):
+                        for key in ("/dag", "/resume", "/theme", "/bots", "?"):
                             self.assertIn(key, joined)
                     if width <= 60 and room >= 8:
                         self.assertIn("+1 more", joined)  # single-column shows first item + overflow count
@@ -1001,7 +1008,7 @@ class NarrowDiscoveryAndThemeDetailTests(unittest.TestCase):
                     self.assertIn(f"skills {expected}", "\n".join(rows))
                 short = "\n".join(texts(launch_card("spectrum", CardTests.FACTS, p, width, 8, skills)))
                 self.assertIn("skills 9 installed · +2 groups", short)
-                self.assertIn("dag-ulw", short)
+                self.assertIn("DAG", short)
                 self.assertNotIn("omh-code-review", short)
 
     def test_keys_line_retains_all_essential_keys_in_narrow_boxed_and_ruled_widths(self) -> None:
@@ -1014,9 +1021,9 @@ class NarrowDiscoveryAndThemeDetailTests(unittest.TestCase):
                     line = keys_line(p, width)
                     text = line_text(line)
                     self.assertLessEqual(line_width(line), width)
-                    for key in ("/dag-ulw", "/resume", "/theme", "/bots", "?"):
+                    for key in ("/dag", "/resume", "/theme", "/bots", "?"):
                         self.assertIn(key, text)
-            self.assertEqual(line_text(keys_line(p, 34)), "/dag-ulw /resume /theme /bots ?")
+            self.assertEqual(line_text(keys_line(p, 34)), "/dag /resume /theme /bots ?")
 
     def test_launch_picker_detail_toggle_reveals_full_description_at_narrow_widths(self) -> None:
         from omh.tui.keys import CHAR, Key

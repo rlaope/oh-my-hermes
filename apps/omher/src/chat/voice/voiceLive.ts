@@ -1,8 +1,8 @@
 // GPT-Live full-duplex WebRTC transport (BOUNDARY rule 99), matching Hermes v1.0.0's `speech/voice/live.py`
 // and `apps/desktop/src/lib/voice-live.ts`. The OpenAI API key stays on the person's own Hermes gateway:
-// omher only sends the SDP offer + bounded text history to `voice.live_session` and receives `{ session_id, sdp }`.
-// Every `session.delegation.created` becomes a normal Hermes turn (`surface: "voice-live"`) and Hermes' answer
-// streams back via `session.commentary.append` for the live voice to paraphrase aloud.
+// omher only sends the SDP offer + bounded text history to `voice.live_session` and receives the session id, SDP and optional wire dialect.
+// The call controller assembles a settled request before submitting a Hermes turn (`surface: "voice-live"`). Its answer
+// streams back over the negotiated data channel for the live voice to paraphrase aloud.
 import type { VoiceLiveHistoryMessage, VoiceLiveSessionResult } from "../../lib/protocol";
 import { setLiveSpeechTap } from "./speech";
 
@@ -16,6 +16,7 @@ export interface LiveTranscriptFragment {
 interface LiveServerEvent {
   type: string;
   event_id?: string;
+  item?: { type?: unknown; target?: unknown; id?: unknown; text?: unknown };
   delta?: string;
   start_ms?: number;
   end_ms?: number;
@@ -27,6 +28,7 @@ interface LiveServerEvent {
 }
 
 export interface VoiceLiveHandlers {
+  onReady?: () => void;
   onDelegation: (delegationId: string, context: LiveTranscriptFragment[]) => void;
   onError: (message: string, fatal: boolean) => void;
   onClosed: (reason: string, usageSeconds: number | null) => void;
@@ -35,10 +37,11 @@ export interface VoiceLiveHandlers {
 }
 
 const CLOSE_TIMEOUT_MS = 15_000;
+const CHANNEL_OPEN_TIMEOUT_MS = 15_000;
 const ICE_GATHER_TIMEOUT_MS = 10_000;
 const APPEND_CHAR_LIMIT = 1_400;
-const CONTEXT_WINDOW_MS = 5 * 60_000;
-const CONTEXT_MAX_FRAGMENTS = 80;
+export const CONTEXT_WINDOW_MS = 5 * 60_000;
+export const CONTEXT_MAX_FRAGMENTS = 80;
 
 /** Split a reply into append-sized chunks on sentence boundaries (under OpenAI Live's 500-token cap). */
 export function chunkForCommentary(text: string, limit = APPEND_CHAR_LIMIT): string[] {
@@ -104,29 +107,45 @@ export function delegationPrompt(context: LiveTranscriptFragment[]): { context: 
     .map((t) => `${t.speaker === "user" ? "User" : "Voice assistant"}: ${t.text.replace(/\s+/g, " ").trim()}`)
     .filter((line) => !line.endsWith(": "))
     .join("\n");
-  return { context: transcript, prompt: prompt || transcript.slice(-400) };
+  return { context: transcript, prompt };
 }
 
-async function waitForIceGathering(connection: RTCPeerConnection): Promise<void> {
-  if (connection.iceGatheringState === "complete") return;
-  await new Promise<void>((resolve, reject) => {
-    const timer = window.setTimeout(() => {
-      connection.removeEventListener("icegatheringstatechange", onState);
-      resolve();
-    }, ICE_GATHER_TIMEOUT_MS);
-    const onState = () => {
-      if (connection.iceGatheringState !== "complete") return;
+// Codex limits each context append to 500 UTF-8 bytes, not characters.
+function splitFrameless(text: string): string[] {
+  const encoder = new TextEncoder();
+  const parts: string[] = [];
+  let start = 0;
+  let offset = 0;
+  let bytes = 0;
+  for (const point of text) {
+    const size = encoder.encode(point).length;
+    if (bytes + size > 500) {
+      parts.push(text.slice(start, offset));
+      start = offset;
+      bytes = 0;
+    }
+    offset += point.length;
+    bytes += size;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function waitForIceGathering(connection: RTCPeerConnection, signal: AbortSignal): Promise<void> {
+  if (connection.iceGatheringState === "complete" || signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = () => {
       window.clearTimeout(timer);
       connection.removeEventListener("icegatheringstatechange", onState);
+      signal.removeEventListener("abort", done);
       resolve();
     };
+    const onState = () => {
+      if (connection.iceGatheringState === "complete") done();
+    };
+    const timer = window.setTimeout(done, ICE_GATHER_TIMEOUT_MS);
     connection.addEventListener("icegatheringstatechange", onState);
-    connection.addEventListener("connectionstatechange", () => {
-      if (connection.connectionState === "failed") {
-        window.clearTimeout(timer);
-        reject(new Error("WebRTC connection failed"));
-      }
-    });
+    signal.addEventListener("abort", done);
   });
 }
 
@@ -137,9 +156,13 @@ export class VoiceLiveSession {
   private peer: RTCPeerConnection | null = null;
   private events: RTCDataChannel | null = null;
   private microphone: MediaStream | null = null;
+  private muted = false;
   private closeTimer: number | null = null;
+  // Abort media and negotiation immediately; keep the channel for session.closed usage.
+  private readonly lifetime = new AbortController();
   private finalized = false;
-  private started = false;
+  private ready = false;
+  private frameless = false;
   private eventCounter = 0;
   private transcript: LiveTranscriptFragment[] = [];
   private speakingProbe: number | null = null;
@@ -160,7 +183,7 @@ export class VoiceLiveSession {
   }
 
   get connected(): boolean {
-    return this.started && this.events?.readyState === "open";
+    return !this.lifetime.signal.aborted && this.ready && this.events?.readyState === "open";
   }
 
   private nextEventId(prefix: string): string {
@@ -170,8 +193,12 @@ export class VoiceLiveSession {
 
   private send(event: Record<string, unknown>): boolean {
     if (!this.events || this.events.readyState !== "open") return false;
-    this.events.send(JSON.stringify(event));
-    return true;
+    try {
+      this.events.send(JSON.stringify(event));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   contextWindow(): LiveTranscriptFragment[] {
@@ -182,18 +209,34 @@ export class VoiceLiveSession {
   }
 
   async start(history: VoiceLiveHistoryMessage[]): Promise<void> {
-    if (this.peer) throw new Error("GPT-Live session already started");
+    if (this.peer || this.lifetime.signal.aborted) throw new Error("GPT-Live session already started");
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection !== "function") {
       throw new DOMException("WebRTC voice is unavailable in this window", "NotSupportedError");
     }
 
     const connection = new RTCPeerConnection();
     this.peer = connection;
+    try {
+      await this.connect(connection, history);
+    } catch (error) {
+      if (this.lifetime.signal.aborted) return;
+      // start's caller reports the actual failure; don't also signal a remote hangup.
+      this.dispose();
+      throw error;
+    }
+  }
 
+  private async connect(connection: RTCPeerConnection, history: VoiceLiveHistoryMessage[]): Promise<void> {
+    const { signal } = this.lifetime;
     connection.addEventListener("track", (event) => {
+      if (signal.aborted) return;
       const stream = new MediaStream([event.track]);
       this.audio.srcObject = stream;
-      void this.audio.play().catch(() => {});
+      void this.audio.play().catch(() => {
+        if (!signal.aborted && this.audio.srcObject === stream) {
+          this.handlers.onError("Voice playback failed. Please check the chat.", true);
+        }
+      });
       this.armSpeakingProbe(stream);
     });
     connection.addEventListener("connectionstatechange", () => {
@@ -202,31 +245,68 @@ export class VoiceLiveSession {
       }
     });
 
-    this.microphone = await navigator.mediaDevices.getUserMedia({
+    const microphone = await navigator.mediaDevices.getUserMedia({
       audio: { autoGainControl: true, echoCancellation: true, noiseSuppression: true },
     });
-    for (const track of this.microphone.getAudioTracks()) {
-      connection.addTrack(track, this.microphone);
+    if (signal.aborted) {
+      microphone.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    this.microphone = microphone;
+    const micEnded = () => {
+      if (!signal.aborted) this.finish("connection_lost", null);
+    };
+    for (const track of microphone.getAudioTracks()) {
+      track.addEventListener("ended", micEnded, { signal });
+      if (track.readyState === "ended") return micEnded();
+      if (this.muted) track.enabled = false;
+      connection.addTrack(track, microphone);
     }
 
     const events = connection.createDataChannel("oai-events");
     this.events = events;
+
     events.addEventListener("message", ({ data }) => this.handleEvent(String(data)));
     events.addEventListener("close", () => {
       if (!this.finalized) this.finish("connection_lost", null);
     });
 
     const offer = await connection.createOffer();
+    if (signal.aborted) return;
     await connection.setLocalDescription(offer);
-    await waitForIceGathering(connection);
+    if (signal.aborted) return;
+    await waitForIceGathering(connection, signal);
+    if (signal.aborted) return;
 
     const sdp = connection.localDescription?.sdp;
     if (!sdp) throw new Error("Missing local SDP offer");
 
     const response = await this.exchangeSdp(sdp, history);
+    if (signal.aborted) return;
     if (!response?.sdp) throw new Error("GPT-Live session creation failed");
+    this.frameless = response.protocol === "frameless_bidi";
     this.sessionId = response.session_id || null;
     await connection.setRemoteDescription({ sdp: response.sdp, type: "answer" });
+    if (signal.aborted) return;
+
+    // Open can race the SDP promise, and not every dialect emits session.started.
+    let timer: number | undefined;
+    const cancelStartup = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      events.removeEventListener("open", onOpen);
+      signal.removeEventListener("abort", cancelStartup);
+    };
+    const onOpen = () => {
+      if (signal.aborted || events.readyState !== "open") return;
+      cancelStartup();
+      this.ready = true;
+      if (this.muted) this.setMuted(true);
+      this.handlers.onReady?.();
+    };
+    if (events.readyState === "open") return onOpen();
+    timer = window.setTimeout(() => this.finish("connection_lost", null), CHANNEL_OPEN_TIMEOUT_MS);
+    signal.addEventListener("abort", cancelStartup);
+    events.addEventListener("open", onOpen);
   }
 
   private armSpeakingProbe(stream: MediaStream): void {
@@ -271,16 +351,29 @@ export class VoiceLiveSession {
     } catch {
       return;
     }
+    if (this.finalized || (this.lifetime.signal.aborted && event?.type !== "session.closed")) return;
+    if (!event || typeof event.type !== "string") return;
+    if (this.frameless) {
+      const item = event.item;
+      if (event.type === "delegation.created") {
+        if (item?.type !== "delegation" || item.target !== "client" || typeof item.id !== "string" || !item.id.trim()) return;
+        event = { type: "session.delegation.created", delegation: { type: "delegation", target: "client", id: item.id } };
+      } else if (event.type === "input_transcript.added" || event.type === "output_transcript.added") {
+        if (typeof item?.text !== "string") return;
+        event.type = event.type === "input_transcript.added" ? "session.input_transcript.delta" : "session.output_transcript.delta";
+        event.delta = item.text;
+      }
+    }
     switch (event.type) {
       case "session.started":
-        this.started = true;
         this.sessionId = event.session?.id ?? this.sessionId;
         return;
       case "session.input_transcript.delta":
       case "session.output_transcript.delta": {
+        if (typeof event.delta !== "string") return;
         const fragment: LiveTranscriptFragment = {
           speaker: event.type === "session.input_transcript.delta" ? "user" : "assistant",
-          text: event.delta ?? "",
+          text: event.delta,
           startMs: event.start_ms ?? 0,
           endMs: event.end_ms ?? Date.now(),
         };
@@ -291,7 +384,8 @@ export class VoiceLiveSession {
       }
       case "session.delegation.created": {
         const id = event.delegation?.id;
-        if (id) {
+        const target = event.delegation?.target;
+        if (typeof id === "string" && id.trim() && (target === undefined || target === "client")) {
           this.activeDelegationId = id;
           this.handlers.onDelegation(id, this.contextWindow());
         }
@@ -310,70 +404,97 @@ export class VoiceLiveSession {
     }
   }
 
-  think(delegationId: string | null, content: string): void {
-    const text = content.replace(/\s+/g, " ").trim().slice(0, APPEND_CHAR_LIMIT);
-    if (text) {
-      this.send({
-        type: "session.thinking.append",
-        event_id: this.nextEventId("think"),
-        delegation_id: delegationId,
-        content: text,
-      });
+  // Mirror Hermes Desktop's voice-live-wire.ts contract without importing its Electron app.
+  // Split before the legacy UTF-16 slicing so a surrogate pair cannot straddle two frames.
+  private append(delegationId: string | null, content: string, progress: boolean): boolean {
+    const text = content.replace(/\s+/g, " ").trim();
+    if (!text || this.lifetime.signal.aborted) return false;
+    const chunks = this.frameless ? splitFrameless(text)
+      : progress ? [text.slice(0, APPEND_CHAR_LIMIT)] : chunkForCommentary(text);
+    for (const chunk of chunks) {
+      const event_id = this.nextEventId(progress ? "think" : "say");
+      const sent = this.frameless
+        ? this.send({
+          ...(delegationId ? { type: "delegation.context.append", delegation_item_id: delegationId }
+            : { type: "session.context.append" }),
+          event_id,
+          channel: progress ? "commentary" : "speakable",
+          content: [{ type: "input_text", text: chunk }],
+        })
+        : this.send({
+          type: progress ? "session.thinking.append" : "session.commentary.append",
+          event_id, delegation_id: delegationId, content: chunk,
+        });
+      if (!sent) return false;
     }
+    return true;
   }
 
-  speak(delegationId: string | null, content: string): void {
-    for (const chunk of chunkForCommentary(content)) {
-      this.send({
-        type: "session.commentary.append",
-        event_id: this.nextEventId("say"),
-        delegation_id: delegationId,
-        content: chunk,
-      });
-    }
+  think(delegationId: string | null, content: string): boolean {
+    return this.append(delegationId, content, true);
+  }
+
+  speak(delegationId: string | null, content: string): boolean {
+    return this.append(delegationId, content, false);
   }
 
   setMuted(muted: boolean): void {
+    if (this.lifetime.signal.aborted) return;
+    this.muted = muted;
     for (const track of this.microphone?.getAudioTracks() ?? []) track.enabled = !muted;
     this.send({
-      type: muted ? "session.input_audio.mute" : "session.input_audio.unmute",
+      type: this.frameless ? (muted ? "input_audio.pause" : "input_audio.resume")
+        : (muted ? "session.input_audio.mute" : "session.input_audio.unmute"),
       event_id: this.nextEventId(muted ? "mute" : "unmute"),
     });
   }
 
   close(): void {
-    if (this.finalized) return;
+    if (this.lifetime.signal.aborted) return;
+    this.stopMedia();
     if (!this.send({ type: "session.close" })) {
       this.finish("close_requested", null);
       return;
     }
-    this.closeTimer = window.setTimeout(() => this.finish("close_requested", null), CLOSE_TIMEOUT_MS);
+    if (!this.finalized) {
+      this.closeTimer = window.setTimeout(() => this.finish("close_requested", null), CLOSE_TIMEOUT_MS);
+    }
   }
 
-  private finish(reason: string, usageSeconds: number | null): void {
-    if (this.finalized) return;
-    this.finalized = true;
-    if (this.closeTimer !== null) {
-      window.clearTimeout(this.closeTimer);
-      this.closeTimer = null;
-    }
+  private stopMedia(): void {
+    if (this.lifetime.signal.aborted) return;
+    this.lifetime.abort();
     if (this.speakingProbe !== null) {
       window.clearInterval(this.speakingProbe);
       this.speakingProbe = null;
     }
-    setLiveSpeechTap(null);
+    if (this.analyser) setLiveSpeechTap(null);
     this.analyser?.disconnect();
     this.analyser = null;
     void this.audioContext?.close().catch(() => {});
     this.audioContext = null;
     this.microphone?.getTracks().forEach((tr) => tr.stop());
     this.microphone = null;
+    this.audio.srcObject = null;
+    this.audio.pause();
+  }
+
+  private dispose(): void {
+    this.finalized = true;
+    this.stopMedia();
+    if (this.closeTimer !== null) {
+      window.clearTimeout(this.closeTimer);
+      this.closeTimer = null;
+    }
     this.events?.close();
     this.events = null;
     this.peer?.close();
     this.peer = null;
-    this.audio.srcObject = null;
-    this.audio.pause();
+  }
+
+  private finish(reason: string, usageSeconds: number | null): void {
+    if (this.finalized) return;
+    this.dispose();
     this.handlers.onClosed(reason, usageSeconds);
   }
 }

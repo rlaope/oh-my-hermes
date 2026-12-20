@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "6af778e59be2504908fdf6793e88d31bb5b187a6",
+  "source_commit": "089d59ee14181274c62cee5de3d2e89fd34ef154",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -29,7 +29,6 @@
     "chain.title": "同梱のモデルチェーンとその順序",
     "chain.edit": "すべてのチェーンは自分で並べ替えられます。<code>~/.omh/routing/model-chains.json</code> を編集し、<code>omh model-chains show</code> で有効な内容を表示します。",
     "install.doctor.note": "後から更新するには <code>omh update</code> を使います。コマンドを管理するインストーラーでアップグレードした後、管理対象スキル、プラグインバンドル、Hermes への登録を更新します。",
-    "ulw.lead": "10 の長期作業レーンがあります。自然な言葉でトリガーを伝えると、その後は Hermes がルーティングします。",
     "ulw.context.tag": "プロジェクト用語の統一",
     "ulw.context.title": "用語の確認",
     "ulw.context.body": "計画と引き継ぎの前に、リポジトリで使う用語を揃えます。",
@@ -38,11 +37,8 @@
     "ulw.research.title": "調査",
     "ulw.research.body": "固定した参照先の実装と、出典付きの最新ウェブ情報を調査し、主張を検証します。",
     "ulw.plan.body": "事実、選択肢、リスク、受け入れ基準、引き継ぎを、レビューゲート付きの合意形成型計画にまとめます。",
-    "ulw.work.tag": "並列での成果物作成",
-    "ulw.work.body": "承認済みの計画を重ならないレーンに分け、各レーンに担当・基準・検証を設けます。二つのレーンが同じファイルを編集することはありません。",
     "ulw.maestro.tag": "外部担当への引き継ぎ",
     "ulw.maestro.body": "Claude Code または Codex を実際に起動し、実行中も方向修正できるセッションで作業を進めます。",
-    "ulw.loop.body": "ヒアリング → 計画 → 調査 → 作成 → レビューを、実際のゲートを通過するまで繰り返します。",
     "ulw.qa.body": "厳しいシナリオ、エンドツーエンド実行、リリース QA、修正ループを、明示的な証拠に基づいて行います。",
     "ulw.perf.body": "実際に遅い箇所、リーク、高コストな箇所を特定し、計測済みのホットパスを一つずつ修正します。",
     "footer.definition": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
@@ -52,7 +48,6 @@
     "guide.install.s2.d": "スキルをインストールし、OMH を Hermes に登録します。",
     "guide.install.s3.d": "カテゴリごとに 1 行の選択画面が開きます。矢印キーでモデルと effort を変更します。",
     "guide.route.body": "カテゴリは作業の種類です。各カテゴリでは、第一候補から次の候補へ、モデルの順序を保持します。",
-    "guide.dag.tip": "迷ったら <code>/dag-ulw</code> と、やりたいことを入力してください。",
     "guide.fresh.you": "ユーザーは <code>omh update</code> を実行するだけです。",
     "guide.tui.title": "<code>omh</code> のターミナル UI",
     "guide.omher.title": "omher デスクトップ（beta）",
@@ -66,18 +61,18 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "192b7c0aff6ab34967e9a8d937b1a43fd1ecd898b1fd538043abe4d760adfb99",
-        "site/i18n.js": "62b58c5a113bfa62cd7ade6cbac225c8f5714cd47ad1b3523c222dd73384c47c"
+        "site/index.html": "4220c2b0aefe3fb172883aca70dd9a900ddac7d2ff7312ecbd61b76d4d33e0de",
+        "site/i18n.js": "067adfa684b8c2b08292f595b5fc654672bf7bcd7fb7e1572a02e243efdf2ce1"
       },
       "metadata": {
-        "title": "Oh My Hermes（OMH）｜Hermes の ultrawork エージェントとデスクトップ",
+        "title": "Oh My Hermes（OMH）｜Hermes の並列エージェントとデスクトップアプリ",
         "description": "Oh My Hermes（OMH）は Hermes Agent 向けのオープンソースプラグインです。作業別モデルチェーン、並列サブエージェント、専門スキル、検証済みの結果をつなぎ、デスクトップアプリ omher も提供します。",
         "breadcrumb_name": "ホーム",
         "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
         "jsonld_strings": {
           "/0/@graph/0/description": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
           "/0/@graph/1/description": "Oh My Hermes（OMH）は、Hermes Agent 向けのオープンソースプラグインです。作業の種類ごとのモデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。omher はそのデスクトップアプリです。",
-          "/0/@graph/1/slogan": "あなたとつながる AI の仲間を備えた ultrawork エージェントです。",
+          "/0/@graph/1/slogan": "一つの目標に向かって、エージェントがチームで協力します。",
           "/0/@graph/2/description": "omher は、Oh My Hermes プロジェクトが提供する、Hermes Agent ボット向けのオープンソースデスクトップアプリです。Hermes のボットとコーディングエージェントを一つのウィンドウで使えます。"
         }
       },
@@ -86,27 +81,27 @@
         {
           "selector": ".show__step",
           "expect": {
-            "text": "01 · /dag-ulwscroll"
+            "text": "01 · DAGscroll"
           },
-          "inner_html": "<span>01 · /dag-ulw</span><span data-sstep>スクロール</span>"
+          "inner_html": "<span>01 · DAG</span><span data-sstep>スクロール</span>"
         },
         {
           "selector": "#h1",
           "expect": {
-            "text": "The ultrawork agent with AI coworkers wired into you."
+            "text": "One goal. A team of agents working together."
           },
-          "inner_html": "あなたとつながる <span class=\"spec\">AI の仲間</span>を備えた ultrawork エージェントです。",
+          "inner_html": "一つの目標に向かって、<span class=\"spec\">エージェントがチームで</span>協力します。",
           "data_tw": [
             [
-              "あなたとつながる ",
+              "一つの目標に向かって、",
               ""
             ],
             [
-              "AI の仲間",
+              "エージェントがチームで",
               "spec"
             ],
             [
-              "を備えた ultrawork エージェントです。",
+              "協力します。",
               ""
             ]
           ]
@@ -617,7 +612,7 @@
         {
           "selector": ".rail",
           "expect": {
-            "text": "01/dag-ulw 02Lanes 03Evidence 04ulw-* 05Skills 06Install 07Kami 08Community"
+            "text": "01DAG 02Lanes 03Evidence 04Workflows 05Skills 06Install 07Kami 08Community"
           },
           "attrs": {
             "aria-label": "セクション"
@@ -629,7 +624,7 @@
             "text": ""
           },
           "attrs": {
-            "alt": "omher：Kami がリリース日の依頼を自分の名前の下に 3 スレッドへ分けています。一つは Claude Code と作業中、一つはユーザー待ち、一つは完了です。下の TERMINALS にはパスとブランチ付きのフォルダーが並び、api-server の Codex と Claude Code の左右分割、oh-my-hermes で /dag-ulw 計画を実行する OMH セッションが、それぞれの CLI ロゴとともに表示されます。上部には Tasks があります。"
+            "alt": "omher：Kami がリリース日の依頼を自分の名前の下に 3 スレッドへ分けています。一つは Claude Code と作業中、一つはユーザー待ち、一つは完了です。下の TERMINALS にはパスとブランチ付きのフォルダーが並び、api-server の Codex と Claude Code の左右分割、oh-my-hermes で DAG 計画を実行する OMH セッションが、それぞれの CLI ロゴとともに表示されます。上部には Tasks があります。"
           }
         },
         {
@@ -662,10 +657,10 @@
         {
           "selector": "#run",
           "expect": {
-            "text": "01 · /dag-ulwscroll A real recording of the OMH TUI · 7 lanes · 4 layers · every lane acceptedPause The graph from the demo runLayer 1 of 4"
+            "text": "01 · DAGscroll A real recording of the OMH TUI · 7 lanes · 4 layers · every lane acceptedPause The graph from the demo runLayer 1 of 4"
           },
           "attrs": {
-            "aria-label": "実際の /dag-ulw 実行"
+            "aria-label": "実際の DAG 実行"
           }
         },
         {
@@ -738,7 +733,6 @@
       "runtime_strings": {
         "hi.": "こんにちは。",
         "i run the lanes.": "作業レーンを動かします。",
-        "/dag-ulw? i got it.": "/dag-ulw ですか？任せてください。",
         "need something?": "何か必要ですか？",
         "{skill_count} skills. i know them all.": "{skill_count} のスキルをすべて知っています。",
         "hm?": "はい？",
@@ -782,19 +776,20 @@
         "3D sim viewer": "3D シミュレーションビューアー",
         "Gait controller": "歩行コントローラー",
         "Sim UI": "シミュレーション UI",
-        "Integration": "統合"
+        "Integration": "統合",
+        "DAG? i got it.": "DAG ですか？任せてください。"
       }
     },
     "/guide/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/guide/index.html": "50d604a5317bf9170c5f873b107929aa8e0fb3613c451752b6c972f1c4af81c6",
-        "site/i18n.js": "62b58c5a113bfa62cd7ade6cbac225c8f5714cd47ad1b3523c222dd73384c47c",
-        "site/guide/guide-i18n.js": "0b98dcba7e78f55a139e0d1428dfd5bcbd0316676c780b81dbc13b66acfd52be"
+        "site/guide/index.html": "0cb80d871708f7df0c662955f39ff90efe20835e3f2635f252b5ea3fb96ea011",
+        "site/i18n.js": "067adfa684b8c2b08292f595b5fc654672bf7bcd7fb7e1572a02e243efdf2ce1",
+        "site/guide/guide-i18n.js": "f0409434a94bc5dd97d2607f0715429a462141ca1ae9ca8bf10d5d4fff8e897d"
       },
       "metadata": {
         "title": "スタートガイド｜Oh My Hermes",
-        "description": "Oh My Hermes の導入、モデルの選択、dag-ulw による並列作業、更新、ターミナル UI、omher デスクトップの基本を紹介します。Hermes が管理する実行と、OMH が準備する指針を区別して説明します。",
+        "description": "Oh My Hermes の導入手順、モデルの選び方、Agents、DAG、Persistent の使い分けを紹介します。OMH ターミナルと omher デスクトップアプリで使える機能も確認できます。",
         "breadcrumb_name": "スタートガイド",
         "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
         "jsonld_strings": {}
@@ -852,7 +847,7 @@
         {
           "selector": ".rail",
           "expect": {
-            "text": "01What it does 02Install 03Categories 04plan · dag-ulw 05Always current 06omh TUI 07omher desktop 08omh-mobile 09More"
+            "text": "01What it does 02Install 03Categories 04Agents · DAG 05Always current 06omh TUI 07omher desktop 08omh-mobile 09More"
           },
           "attrs": {
             "aria-label": "セクション"
@@ -873,7 +868,7 @@
             "text": "same time if the check fails, fix again waitingRead the codewaitingReproducewaitingFixwaitingWrite a testwaitingCheck the goal"
           },
           "attrs": {
-            "aria-label": "dag-ulw のグラフ：コードの確認と再現を同時に行い、修正、テスト作成へ進み、別の手順で目標を確認します。失敗した場合は修正を再実行します。"
+            "aria-label": "DAG のグラフ：コードの確認と再現を同時に行い、修正、テスト作成へ進み、別の手順で目標を確認します。失敗した場合は修正を再実行します。"
           }
         },
         {
@@ -882,16 +877,16 @@
             "text": "same time if the check fails, fix again waitingRead the codewaitingReproducewaitingFixwaitingWrite a testwaitingCheck the goal"
           },
           "attrs": {
-            "aria-label": "dag-ulw のグラフ：コードの確認と再現を同時に行い、修正、テスト作成へ進み、別の手順で目標を確認します。失敗した場合は修正を再実行します。"
+            "aria-label": "DAG のグラフ：コードの確認と再現を同時に行い、修正、テスト作成へ進み、別の手順で目標を確認します。失敗した場合は修正を再実行します。"
           }
         },
         {
-          "selector": "[aria-label=\"The OMH TUI running /dag-ulw: the box graph is drawn, then every lane runs on its own model and ends accepted\"]",
+          "selector": "[aria-label=\"The OMH TUI running DAG: the box graph is drawn, then every lane runs on its own model and ends accepted\"]",
           "expect": {
             "text": ""
           },
           "attrs": {
-            "aria-label": "/dag-ulw を実行する OMH ターミナル UI です。ボックス型グラフを描画した後、各レーンがそれぞれのモデルで動作し、受け入れ済みになります。"
+            "aria-label": "DAG を実行する OMH ターミナル UI です。ボックス型グラフを描画した後、各レーンがそれぞれのモデルで動作し、受け入れ済みになります。"
           }
         },
         {
@@ -900,7 +895,7 @@
             "text": ""
           },
           "attrs": {
-            "alt": "omher デスクトップアプリです。ボット Kami の 3 つの作業スレッドは、一つが Claude Code と実行中、一つがユーザー待ち、一つが完了です。下の TERMINALS にはパスとブランチ付きのフォルダーが並び、api-server の Codex と Claude Code の分割、oh-my-hermes で /dag-ulw 計画を実行する OMH セッション、tern-web の Claude Code が表示されます。中央の Kami のチャットは、追加質問に各手順の時間とともに回答しています。"
+            "alt": "omher デスクトップアプリです。ボット Kami の 3 つの作業スレッドは、一つが Claude Code と実行中、一つがユーザー待ち、一つが完了です。下の TERMINALS にはパスとブランチ付きのフォルダーが並び、api-server の Codex と Claude Code の分割、oh-my-hermes で DAG 計画を実行する OMH セッション、tern-web の Claude Code が表示されます。中央の Kami のチャットは、追加質問に各手順の時間とともに回答しています。"
           }
         },
         {
@@ -929,7 +924,7 @@
     "/desktop/": {
       "mode": "partial",
       "source_files": {
-        "site/desktop/index.html": "2c71c5939efd17d58d710c83ac5a937dc37ea6f04319b53455e5dad2ef1a07c9"
+        "site/desktop/index.html": "6661b9d353108709cd0667d89ed1728901a6437a117fd721d55dc536ab03155d"
       },
       "metadata": {
         "title": "omher｜Hermes Agent ボットのデスクトップアプリ",
@@ -959,11 +954,11 @@
     "/features/": {
       "mode": "partial",
       "source_files": {
-        "site/features/index.html": "f51287d41459588ef17ffe82576036eae6a4d2c12e8197371667bb06c8fb01d2"
+        "site/features/index.html": "c4a663bc57281aad32cd60ddba780a2f96bd7a9345a267b71a597004432f148b"
       },
       "metadata": {
         "title": "OMH の機能｜ワークフロー・メモリ・モデル・フロントエンド",
-        "description": "OMH のワークフロー選択、長期プロジェクトメモリ、モデルチェーン、ターミナル UI、omher、dag-ulw の役割を比較します。準備と実際の実行を区別し、困っていることに合うガイドを案内します。",
+        "description": "OMH のワークフロー選択、長期プロジェクトメモリ、モデルチェーン、ターミナル UI、omher、DAG の役割を比較します。準備と実際の実行を区別し、困っていることに合うガイドを案内します。",
         "breadcrumb_name": "OMH の機能",
         "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
         "jsonld_strings": {}
@@ -974,7 +969,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "483b806dc5301122cc0858a194cc80a1e899033731e8b1a8b17a67936bc989b3"
+        "site/faq/index.html": "85d742d2222db64ea091bdc1b2abdbd42d7018435028239a67f11e8973394ce6"
       },
       "metadata": {
         "title": "Oh My Hermes よくある質問｜インストール、更新、作業の再開",
@@ -1070,6 +1065,11 @@
           "answer_html": "<p>いいえ。スキルとは、特定の作業の進め方をまとめた手順書です。欲しい結果を伝えれば、Hermes が OMH を使って適したスキルを探せます。使いたいスキルが決まっている場合は、依頼の中で名前を指定してください。詳しくは<a href=\"/docs/skill-router/\">スキルの選び方</a>をご覧ください。</p>"
         },
         {
+          "id": "workflows",
+          "question": "Agents、DAG、Persistent はどう使い分けますか？",
+          "answer_html": "<p>作業を分けて個別に指示するなら Agents を使います。API を作ってから画面につなぐなど、順序が重要なときは <a href=\"/docs/dag-ulw/\">DAG</a> が適しています。Goal は一つの会話の中で目標を追います。<a href=\"/docs/loop/\">Persistent</a> なら、検証に失敗して計画が変わっても同じ目標を引き継げます。OMH ターミナルを閉じた後も続けるには、<code>/persistent background</code> に続けて作業を入力してください。</p>"
+        },
+        {
           "id": "resume-work",
           "question": "ターミナルの作業をデスクトップで再開するにはどうすればよいですか？",
           "answer_html": "<p>omher で同じ Hermes プロファイルを開き、「ターミナルで進めていた作業を続けて」と頼んでください。Hermes は最近のローカル作業の計画やチェックポイントを探します。共有チャンネルと定期実行ジョブは対象外です。OMH v5.0.7 ではローカルとして記録されたセッションを見つけられないことがあります。両方のプロファイルとバージョンを確認し、<a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md#picking-work-up-on-another-surface\">引き継ぎの条件</a>をご覧ください。</p>"
@@ -1127,7 +1127,7 @@
     "/docs/memory/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/memory/index.html": "9a8f254078aeaf9e0ec0186fc014af11e80e532a96b1c62c608cd2c90164e5c6"
+        "site/docs/memory/index.html": "2edcb7b110a57da0142c24868c94837ba907170a4c7d9fe8c884b4b49f4f9d01"
       },
       "metadata": {
         "title": "OMH 長期プロジェクトメモリ｜Hermes Agent",
@@ -1151,7 +1151,7 @@
     "/docs/skill-router/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/skill-router/index.html": "2287fa38aaccb49da849debbc5875c5da31a742c36c28fe20798a61ccd32ad67"
+        "site/docs/skill-router/index.html": "34ee6c3467ad5c872e9d5a8f672946df064a5e3c72ef8d53d0b1534ca9812420"
       },
       "metadata": {
         "title": "OMH スキルルーター｜Hermes Agent のワークフロー選択",
@@ -1175,7 +1175,7 @@
     "/docs/plugin/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/plugin/index.html": "954c8215d11d2f536265ce6a3bef6a7229629e4b09d77dc0a70e0d2540bf9434"
+        "site/docs/plugin/index.html": "3f7681d62b1d0814d64b29924faeabeb217ca4e280d07ad8d6831f47f3637469"
       },
       "metadata": {
         "title": "OMH プラグイン｜Hermes Agent への導入と互換性",
@@ -1199,7 +1199,7 @@
     "/docs/tui/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/tui/index.html": "0fec00865e9b8db9ac6f509824baa2724dc116cefaa37e11ca63c0cdb20ff707"
+        "site/docs/tui/index.html": "587a2b24741066f55f4ceea3f313371b1d1efe455db734a7d8eac5d53f55b433"
       },
       "metadata": {
         "title": "OMH ターミナル UI｜セッション・グラフ操作・復旧",
@@ -1210,7 +1210,7 @@
       },
       "faq": [
         {
-          "question": "Esc は dag-ulw のすべての子を停止しますか？",
+          "question": "Esc は DAG のすべての子を停止しますか？",
           "answer_html": "<p>いいえ。停止キーとして使う場合、Esc が止めるのは親のターンだけで、実行中の子は続行する場合があります。その実行を止めるには、確認付きの実行一時停止操作を使ってください。</p>"
         },
         {
@@ -1223,27 +1223,27 @@
     "/docs/dag-ulw/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/dag-ulw/index.html": "594f3e649db4a7730c3ae834fa36cfc0b10a55d8d4cdbe518d7e5aab0dfe6840"
+        "site/docs/dag-ulw/index.html": "2806f8e245b5471dd34114cc5088b0ccf923fc7b9aa8de677eb157732e32f6c0"
       },
       "metadata": {
-        "title": "dag-ulw によるグラフエンジニアリング｜Oh My Hermes",
-        "description": "dag-ulw は目標を依存関係、独立した書き込み範囲、検証付きのタスクグラフにまとめます。Hermes による子への委譲、並列実行、引き継ぎファイル、修復と検証のルール、使わないほうがよい場合を説明します。",
-        "breadcrumb_name": "dag-ulw",
+        "title": "DAG によるグラフエンジニアリング｜Oh My Hermes",
+        "description": "DAG は目標を依存関係、独立した書き込み範囲、検証付きのタスクグラフにまとめます。Hermes による子への委譲、並列実行、引き継ぎファイル、修復と検証のルール、使わないほうがよい場合を説明します。",
+        "breadcrumb_name": "DAG",
         "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
         "jsonld_strings": {}
       },
       "faq": [
         {
-          "question": "Hermes Agent は dag-ulw でサブエージェントをどのように並列実行しますか？",
+          "question": "Hermes Agent は DAG でサブエージェントをどのように並列実行しますか？",
           "answer_html": "<p>Hermes は作業をグラフとして計画し、OMH の <code>omh_dag</code> ツールで記録します。依存関係が確定したノードは実行可能になり、実行可能なノードは同時に動きます。各ノードは Hermes の <code>delegate_task</code> の子として、作業カテゴリのモデルに振り分けられます。同時実行できるノード同士は、書き込み範囲を共有しません。</p>"
         },
         {
-          "question": "dag-ulw を使わないほうがよいのはどのような場合ですか？",
-          "answer_html": "<p>担当者が一人、確認が一つの小さな変更には使いません。その場合は Hermes が直接実行します。計画自体が未確定なら <code>ulw-plan</code>、ファイルによる引き継ぎではなく作業者同士が実行中に対話する必要があるなら <code>ulw-work</code> を使います。</p>"
+          "question": "DAG を使わないほうがよいのはどのような場合ですか？",
+          "answer_html": "<p>担当者が一人、確認が一つの小さな変更には使いません。その場合は Hermes が直接実行します。計画自体が未確定なら <code>ulw-plan</code>、ファイルによる引き継ぎではなく作業者同士が実行中に対話する必要があるなら <code>Agents</code> を使います。</p>"
         },
         {
-          "question": "dag-ulw は Codex や Claude Code などの外部コーディング CLI を呼び出しますか？",
-          "answer_html": "<p>dag-ulw を開始する同じ依頼の中で、そのコーディング担当を指定した場合に限ります。指定しなければ、すべてのノードは Hermes 自身のサブエージェントとして動作し、外部 CLI は実行されません。</p>"
+          "question": "DAG は Codex や Claude Code などの外部コーディング CLI を呼び出しますか？",
+          "answer_html": "<p>DAG を開始する同じ依頼の中で、そのコーディング担当を指定した場合に限ります。指定しなければ、すべてのノードは Hermes 自身のサブエージェントとして動作し、外部 CLI は実行されません。</p>"
         }
       ],
       "main_html": "pages/docs/dag-ulw/main.html"

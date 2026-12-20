@@ -28,6 +28,7 @@ SESSION = "20261105_101010_abc123"
 KEY = "20261105_101010_abc123-0123456789abcdef"
 
 STORE_TARGETS = {
+    "persistent/": "runtime/persistent/checkpoint.json",
     "journal/": "runtime/journal/decision_gates.jsonl",
     "delegation/": f"runtime/delegation/{KEY}.json",
     "dag/": f"runtime/dag/{KEY}/run-a.json",

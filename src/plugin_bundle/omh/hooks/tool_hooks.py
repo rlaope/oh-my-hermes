@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import pr_delivery, runtime_paths
+from .. import persistent_worker, pr_delivery, runtime_paths
 from ..delegation_ledger import observe_delegate_call
 from ..engagement_nudges import observe_engagement_outcome
 
@@ -218,6 +218,10 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     """Return only host-supported pre-tool directives."""
     timing = _PreToolTiming()
     directive = _pre_tool_call(kwargs, timing)
+    # Hermes resolves approve after this hook and can dispatch without another preflight.
+    # Catch every early approval path, including tool rules and the repeat guard.
+    if directive and directive.get("action") == "approve":
+        directive = persistent_worker.approval_hold(kwargs) or directive
     timing.report()
     return directive
 
@@ -374,6 +378,7 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
         tool_input=tool_input,
         task_id=kwargs.get("task_id"),
         omh_home=omh_home,
+        hermes_home=hermes_home,
     )
     if evidence_directive is not None:
         return _route_gated(_veto_over_ask(evidence_directive, pending_ask), **route_gate)
@@ -564,6 +569,9 @@ def _pre_tool_call(kwargs: dict[str, object], timing: _PreToolTiming) -> dict[st
     # dispatch, so the errors of the files importing what it edits are
     # recorded now, before the edit lands (`impact_check`). Off by default;
     # it returns at once for every other tool.
+    worker = persistent_worker.before(hermes_home, omh_home, kwargs, tool_input)
+    if worker is not None:
+        return worker
     timing.enter("impact_baseline")
     baseline_before_edit(kwargs, tool_input)
     # Tick the parallel-shot ledger and, when the host supplies a
@@ -623,6 +631,7 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
         hermes_home = str(runtime_paths.plugin_home(kwargs.get("hermes_home"), hermes=True))
     except (runtime_paths.RuntimeBindingError, OSError, RuntimeError) as exc:
         return runtime_binding_degradation(exc)
+    persistent_worker.after(hermes_home, omh_home, kwargs, _tool_arguments(kwargs))
     _ = observe_plugin_hook_call("post_tool_call", kwargs)
     observe_engagement_outcome(
         tool_name=kwargs.get("tool_name"), result=kwargs.get("result"),

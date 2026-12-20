@@ -111,13 +111,13 @@ class LaunchResumeTests(Home):
     def test_an_open_dag_run_goes_on_after_a_turn_that_completed(self) -> None:
         record_turn_end(self.home, STORED, TURN_DONE, 1.0)  # a run's parent turn ends while the run waits
         app, client, now = launched(self.home, run=("ready_idle", "feat", ["a", "b", "c"]))
-        self.assertIn(resuming("dag-ulw run feat has 3 ready nodes"), notices(app))
+        self.assertIn(resuming("DAG run feat has 3 ready nodes"), notices(app))
         wait_out(app, now)
         self.assertEqual(sent(client), ["continue"])
 
     def test_a_session_no_tui_recorded_goes_on_for_its_open_run(self) -> None:
         app, client, now = launched(self.home, run=("lost", "feat", ["a"]))
-        self.assertIn(resuming("dag-ulw run feat has 1 node a restart ended"), notices(app))
+        self.assertIn(resuming("DAG run feat has 1 node a restart ended"), notices(app))
         wait_out(app, now)
         self.assertEqual(sent(client), ["continue"])
 
@@ -213,7 +213,7 @@ class SwitchResumeTests(Home):
 
     def test_a_switch_to_a_session_with_an_open_run_goes_on(self) -> None:
         app, client, now = self.switched(run=("parked_due", "feat", ["a"]))
-        self.assertIn(resuming("dag-ulw run feat has 1 parked node due"), notices(app))
+        self.assertIn(resuming("DAG run feat has 1 parked node due"), notices(app))
         wait_out(app, now)
         self.assertEqual(sent(client), ["continue"])
 
@@ -332,7 +332,7 @@ class RunWhyTests(unittest.TestCase):
         for reason in RESUMABLE_REASONS:
             with self.subTest(reason=reason):
                 said = resume_run_why(reason, "feat", ["a", "b"])
-                self.assertIn("dag-ulw run feat", said)
+                self.assertIn("DAG run feat", said)
                 self.assertIn("2 ", said)
         self.assertEqual(resume_run_why("needs_repair", "feat", ["a"]), "")
         self.assertEqual(resume_run_why("stuck", "feat", ["a"]), "")
@@ -354,7 +354,7 @@ class RealRunRecordTests(unittest.TestCase):
                        "OMH_TUI_WALLPAPER": "0", "OMH_TUI_UPDATE_CHECK": "0"}
             app = App(ScriptedTerminal(24, 80), client, environ, poller=FakePoller(), clock=lambda: now[0])  # type: ignore[arg-type]
             app.startup()
-            self.assertIn(resuming("dag-ulw run feat has 3 ready nodes"), notices(app))
+            self.assertIn(resuming("DAG run feat has 3 ready nodes"), notices(app))
             wait_out(app, now)
             self.assertEqual(sent(client), ["continue"])
 

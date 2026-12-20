@@ -4,13 +4,14 @@ import hashlib
 import re
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
 from ..local_store import (
     append_jsonl_locked,
     atomic_write_json,
+    compact_utc_stamp,
     ensure_dir,
     file_lock,
     is_directory_link,
@@ -19,7 +20,6 @@ from ..local_store import (
     utc_now,
 )
 from ..paths import OmhPaths
-from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 
 
 PAPER_LEARNING_CARD_SCHEMA_VERSION = "paper_learning_card/v1"
@@ -953,17 +953,7 @@ def _valid_paper_id(value: str) -> bool:
 
 
 def _stamp(value: datetime | str | None) -> str:
-    if value is None:
-        value = datetime.now(timezone.utc)
-    if isinstance(value, str):
-        try:
-            parsed = strict_fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return _slugify(value)[:32] or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        return _stamp(parsed)
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return compact_utc_stamp(value, fallback_slug=_slugify)
 
 
 def _slugify(value: str) -> str:

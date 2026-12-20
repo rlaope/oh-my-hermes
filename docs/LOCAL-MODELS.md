@@ -21,7 +21,11 @@ or `plugins.entries.omh.settings.local_profile`):
 1. **Lean tool surface (`local-lean`):** exposes 5 core OMH tools (`omh_todo`,
    `omh_status`, `omh_memory`, `omh_recommend`, `omh_delegate_route`) instead of
    the full eager schema list, protecting small context windows and KV prefill
-   latency.
+   latency. An enrolled Persistent Mode background worker with a live
+   claim also has access to `omh_dag` when tool selection is automatic.
+   A deliberate `local_toolset: lean` or `OMH_LOCAL_TOOLSET=lean` keeps
+   the five-tool limit. Use `full` for interactive DAG work in a local
+   profile.
 2. **Wire-safety and tool-call repair middleware (`local_middleware.py`):**
    - In lean local chat requests, shortens descriptions for recognized stock
      Hermes `read_file`, `search_files`, `patch` and `write_file` declarations.
@@ -359,7 +363,7 @@ How a preset fills the 19 categories:
   allowed rung below it).
 - **Fast model** (`--fast-model`, defaults to the main model) takes 5 lanes:
   `quick`, `simple-work`, `writing`, `unspecified-low` and `swarm`, at `low`
-  effort. dag-ulw fanout children and other small parallel units land here.
+  effort. DAG fanout children and other small parallel units land here.
 - **`hybrid-saver`** puts `--cloud-model` first on the 14 heavy lanes with the
   local model as fallback, and the local model first on the 5 fast lanes with
   the cloud model as fallback.

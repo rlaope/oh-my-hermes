@@ -61,6 +61,22 @@ class LocalChecks(unittest.TestCase):
         result = self.accept()
         self.assertEqual((result["status"], result.get("reason")), ("refused", "criteria_evidence_" + reason))
 
+    def test_unreadable_receipt_blocks_settlement_until_restored(self):
+        self.open_check()
+        self.assertTrue(self.probe()["passed"])
+        store = self.home.omh / "runtime" / receipts.EVIDENCE_STORE_DIR
+        path, = store.glob("*/feat/api.json")
+        original = path.read_bytes()
+        valid = json.loads(original)
+        for malformed in (json.dumps(dict(valid, status=[])), json.dumps(dict(valid, source={})),
+                          "[" * 10000 + "]" * 10000):
+            with self.subTest(size=len(malformed)):
+                path.write_text(malformed, encoding="utf-8")
+                self.refused("missing")
+                self.assertEqual(path.read_text(encoding="utf-8"), malformed)
+        path.write_bytes(original)
+        self.assertEqual(self.accept()["verdict"], "verified")
+
     def test_met_line_without_receipt_is_refused(self):
         self.fixture.write_text(PASS.replace("True(True)", "True(False)"), encoding="utf-8")
         self.assertFalse(self.probe()["passed"])  # Before define, outside any open attempt.
@@ -130,6 +146,30 @@ class LocalChecks(unittest.TestCase):
         self.assertTrue(self.probe()["passed"])
         self.assertEqual(self.accept()["verdict"], "verified")
 
+    def test_verbose_unittest_description_with_class_skip(self):
+        self.fixture.write_text("""import unittest
+class Gate(unittest.TestCase):
+    def test_gate(self):
+        'Checks the export format.'
+        self.assertTrue(True)
+
+class OptionalGate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        raise unittest.SkipTest("optional")
+
+    def test_extra(self): pass
+""", encoding="utf-8")
+        self.open_check(check=CHECK + " -v")
+        result = self.probe(command=CHECK + " -v")
+        self.assertIn("Checks the export format. ... ok", result["output_tail"])
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_verbose_unittest_unpaired_description_cannot_supply_a_pass(self):
+        tail = "setUpClass (other.Optional) ... skipped 'optional'\n" + "-" * 70 + "\nRan 1 test in 0.01s\n\nOK (skipped=1)"
+        self.assertTrue(evidence_tool.unittest_none_executed("unrelated log ... ok\n" + tail))
+
     def test_unittest_class_skip_does_not_hide_a_passing_test(self):
         self.fixture.write_text(PASS + """
 class Unavailable(unittest.TestCase):
@@ -150,6 +190,15 @@ class Unavailable(unittest.TestCase):
         self.assertTrue(self.probe(truncate=48)["passed"])
         self.assertEqual(self.accept()["verdict"], "verified")
 
+    def test_unittest_logging_pytest_summary_keeps_observed_pass(self):
+        self.fixture.write_text(PASS + "print('1 skipped in 0.02s')\n", encoding="utf-8")
+        self.open_check()
+        result = self.probe()
+        self.assertIn("1 skipped", result["output_tail"])
+        self.assertTrue(result["passed"], result)
+        settled = self.accept()
+        self.assertEqual(settled.get("verdict"), "verified", settled)
+
     def test_pytest_receipt_uses_full_output_before_truncation(self):
         with patch.object(evidence_tool, "_allowlist", return_value=("pytest",)):
             self.open_check(check="pytest")
@@ -164,7 +213,7 @@ class Unavailable(unittest.TestCase):
                 self.assertEqual(result["output_tail"], "s")
                 self.refused("skipped")
                 self.assertFalse(result["passed"])
-                run["output"] = "1 passed, 1 skipped in 0.02s"
+                run["output"] = "Ran 0 tests in 0.001s\n\nOK\n1 passed, 1 skipped in 0.02s"
                 self.assertTrue(self.probe(command="pytest", truncate=18)["passed"])
                 self.assertEqual(self.accept()["verdict"], "verified")
 
@@ -180,6 +229,39 @@ class Unavailable(unittest.TestCase):
         for prefix in ("test_old (other.Gate.test_old) ... ok\ns", ".s\n" + tail + "\ns"):
             with self.subTest(prefix=prefix):
                 self.assertTrue(evidence_tool.unittest_none_executed(prefix + "\n" + "-" * 70 + "\n" + tail))
+
+    def test_quiet_pytest_progress_without_summary(self):
+        with patch.object(evidence_tool, "_allowlist", return_value=("pytest",)):
+            self.open_check(check="pytest -qq")
+            run = {"outcome": "exited", "exit_code": 0, "output": "s    [100%]\n"}
+            real = evidence_tool.run_verification_command
+
+            def runner(tokens, **kwargs):
+                return run if tokens == ["pytest", "-qq"] else real(tokens, **kwargs)
+
+            with patch.object(evidence_tool, "run_verification_command", side_effect=runner):
+                result = self.probe(command="pytest -qq", truncate=1)
+                self.refused("skipped")
+                self.assertFalse(result["passed"])
+                run["output"] = ".sss [ 50%]\nssss [100%]\n"
+                self.assertTrue(self.probe(command="pytest -qq")["passed"])
+                self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_quiet_pytest_uses_last_progress_block(self):
+        for output in ("1 passed\ns [100%]", ". [100%]\ns [100%]", "ss [ 50%]\nsx [100%]"):
+            with self.subTest(output=output):
+                self.assertTrue(evidence_tool.pytest_none_executed(output))
+        self.assertFalse(evidence_tool.pytest_none_executed("s [100%]\n1 passed in 0.01s"))
+
+    def test_pytest_color_classic_and_count_output(self):
+        for output in ("s\n", "sx\n", "s [1/1]", "ss [ 2/4]\nss [4/4]", ". [1/1]\ns [1/1]",
+                       "\x1b[33ms\x1b[0m\x1b[33m   [100%]\x1b[0m\n",
+                       "\x1b[1m1 skipped\x1b[0m in 0.02s"):
+            with self.subTest(output=output):
+                self.assertTrue(evidence_tool.pytest_none_executed(output))
+        for output in (".s\n", ".s [ 2/4]\nss [4/4]", "\x1b[32m1 passed\x1b[0m, 1 skipped"):
+            with self.subTest(output=output):
+                self.assertFalse(evidence_tool.pytest_none_executed(output))
 
     def test_untracked_middle_edit_invalidates_pass(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)

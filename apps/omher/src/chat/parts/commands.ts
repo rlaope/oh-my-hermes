@@ -3,6 +3,8 @@
 // how the composer narrows them as the person types. Lists run to several hundred entries: the menu shows at most
 // MENU_MAX rows and says how many more match.
 
+import { t, type Lang } from "../../i18n";
+
 export interface AgentCommand {
   name: string;
   description: string;
@@ -33,6 +35,22 @@ export function parseCommands(raw: unknown): AgentCommand[] {
     });
   }
   return out;
+}
+
+/** Local Bot Chat already knows its installed skills. Offer the public shortcuts only there.
+ * Hermes owns existing command names. A client without the matching skills keeps its own menu. */
+export function workflowMenu(commands: AgentCommand[], skills: readonly string[], language: Lang): AgentCommand[] {
+  const rows: AgentCommand[] = [];
+  for (const [id, name, key, hint] of [
+    ["ulw-work", "agents", "cmp.workflowAgents", "<task>"],
+    ["dag-ulw", "dag", "cmp.workflowDag", "<task>"],
+    ["ulw-loop", "persistent", "cmp.workflowPersistent", "start <goal>"],
+  ] as const) {
+    if (skills.includes(id) && !commands.some((c) => c.prefix === "/" && c.name.toLowerCase() === name)) {
+      rows.push({ name, description: t(key, undefined, language), hint, kind: "command", prefix: "/" });
+    }
+  }
+  return rows.length ? [...rows, ...commands] : commands;
 }
 
 /** Rows the `/` menu shows at most; typing narrows the list. */

@@ -1,0 +1,332 @@
+"""Walk real DAG and tool hooks against a disposable native board and profile."""
+from __future__ import annotations
+
+from contextlib import closing
+import json
+import os
+import sqlite3
+import time
+from types import SimpleNamespace as NS
+import unittest
+from unittest.mock import patch
+
+from _local_package import load_local_package
+
+load_local_package()
+
+from _delegation_state import PARENT, homes, stop  # noqa: E402
+from omh.plugin_bundle.omh import (  # noqa: E402
+    dag_run, local_runtime, persistent, persistent_background, persistent_chat, persistent_claim,
+    persistent_objectives as obj, persistent_worker,
+)
+from omh.plugin_bundle.omh.hooks.verify_hooks import pre_verify  # noqa: E402
+from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call, post_tool_call  # noqa: E402
+from test_dag_repair_budget_and_continuation import _exhaust_verifier, _write_settings  # noqa: E402
+from test_dag_run_rules import calls_by_node, record_of  # noqa: E402
+from test_dag_tool import call, child_started, handoff, node, slots_table  # noqa: E402
+
+
+def finish_plan(test, home, run):
+    result = call(action="ready", run=run)
+    for name in ("isolate", "resolve", "review", "verify"):
+        test.assertEqual(list(calls_by_node(result)), [name], result)
+        if name == "verify":
+            check = next(n for n in record_of(home, run)["nodes"] if n["id"] == name)
+            token = dag_run.attempt_token(check)
+            handoff(home, run, name, "\n".join(f"CRITERION c{i} #{token}: met - check {i}" for i in (1, 2)))
+        else:
+            child_started(home, run, name)
+            stop(home, f"child-{name}", now=time.time())
+            handoff(home, run, name)
+        result = call(action="settle", run=run, node=name, outcome="accepted")
+    test.assertEqual(result["verdict"], "verified")
+    return result
+
+
+class ForegroundChain(unittest.TestCase):
+    def test_live_controller_tracks_the_successor_after_reopen_without_resubmitting_the_original(self):
+        home = self.enterContext(homes())
+        mode = persistent.Persistent(home.omh, home.hermes, PARENT)
+        self.assertTrue(mode.command("start", "Fix the private objective"))
+        self.assertTrue(mode.admitted())
+        mode.observe("omh_dag", _exhaust_verifier(home))
+        mode.finish("Persistent: complete")
+        self.assertEqual(mode.state, "waiting")
+        self.assertIn("isolate-regression", mode.line())
+        saved = json.loads(mode._path.read_text())
+        self.assertNotIn("private objective", str(saved))
+        self.assertEqual(len(saved["runs"]), 2)
+        run = saved["runs"][-1]
+        self.assertEqual(saved["history"][-1]["unresolved"], ["c2"])
+        reopened = persistent.Persistent(home.omh, home.hermes, PARENT)
+        self.assertEqual(reopened.state, "paused")
+        prompt = reopened.command("resume")
+        self.assertIn(run, prompt)
+        self.assertNotIn("private objective", prompt)
+        self.assertTrue(reopened.admitted())
+        reopened.observe("omh_dag", finish_plan(self, home, run))
+        reopened.finish("Persistent: complete")
+        self.assertEqual(reopened.state, "done")
+        self.assertEqual(reopened.status()["review"], "passed")
+
+    def test_budget_and_deliberate_stop_prevent_new_plans(self):
+        for stop_first in (False, True):
+            with self.subTest(stop_first=stop_first), homes() as home:
+                _write_settings(home, persistent_max_rounds=10 if stop_first else 1)
+                mode = persistent.Persistent(home.omh, home.hermes, PARENT)
+                mode.command("start", "Check")
+                self.assertTrue(mode.admitted())
+                mode.observe("omh_dag", _exhaust_verifier(home))
+                if stop_first:
+                    persistent.Persistent(home.omh, home.hermes, PARENT).command("stop")
+                mode.finish("Persistent: continue")
+                self.assertEqual([r["run"] for r, _ in dag_run.session_runs(home.omh, PARENT)], ["feat"])
+
+
+class ObjectiveWorker(unittest.TestCase):
+    def setUp(self):
+        self.h = self.enterContext(homes())
+        self.db = self.h.hermes / "kanban.db"
+        self.task = "t_0123abcd"
+        self.enterContext(patch.dict(os.environ, {"HERMES_KANBAN_HOME": str(self.h.hermes),
+                                                  "OMH_KANBAN_DAG_GUARD": "off"}))
+        _write_settings(self.h, persistent_max_rounds=4)
+        argv, self.body = persistent_background.prepare(self.h.hermes, "default", "sender", "PRIVATE_ASK")
+        self.key = argv[argv.index("--idempotency-key") + 1]
+        self.change("CREATE TABLE tasks (id, idempotency_key, status, current_run_id, claim_lock, assignee, goal_mode, body)")
+        self.change("INSERT INTO tasks VALUES (?, ?, 'running', 11, 'token', 'default', 1, ?)",
+                    self.task, self.key, self.body)
+        self.enterContext(patch.dict(os.environ, {
+            "HERMES_KANBAN_TASK": self.task, "HERMES_KANBAN_BOARD": "default",
+            "HERMES_KANBAN_DB": str(self.db), "HERMES_KANBAN_RUN_ID": "11",
+            "HERMES_KANBAN_CLAIM_LOCK": "token", "HERMES_KANBAN_GOAL_MODE": "1"}))
+        self.owned = self.enterContext(patch.object(persistent_claim, "_owned", return_value=self.task))
+        self.call_id = 0
+
+    def change(self, sql, *args):
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute(sql, args)
+            db.commit()
+
+    def checkpoint(self):
+        return obj.snapshot(self.h.hermes, "default", self.key)
+
+    def messenger_status(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            db.row_factory = sqlite3.Row
+            task = NS(**dict(db.execute("SELECT * FROM tasks").fetchone()))
+        kb = NS(kanban_db_path=lambda **kwargs: self.db)
+        return persistent_chat._status(kb, self.h.hermes, "default", task, self.checkpoint())
+
+    def turn(self, number, session=PARENT):
+        return persistent_worker.turn(str(self.h.hermes), str(self.h.omh), session, f"turn-{number}")
+
+    def before(self, tool, args=None):
+        self.call_id += 1
+        self.current = dict(session_id=PARENT, turn_id="turn-1", tool_call_id=str(self.call_id),
+                            tool_name=tool, args=args or {}, **self.h.hooks())
+        return pre_tool_call(**self.current)
+
+    def after(self, result):
+        post_tool_call(**self.current, status="success", result=json.dumps(result))
+
+    def switch(self):
+        self.change("UPDATE tasks SET current_run_id=12, claim_lock='replacement'")
+        os.environ.update(HERMES_KANBAN_RUN_ID="12", HERMES_KANBAN_CLAIM_LOCK="replacement")
+
+    def test_restart_keeps_one_clock_and_budget_across_different_sessions(self):
+        self.assertIn(persistent.CYCLE_GUIDANCE, self.turn(1)["context"])
+        self.assertIn("1/4", self.turn(1)["context"])
+        first = self.checkpoint()
+        self.switch()
+        self.assertIn("Recovered", self.turn(2, "next-session")["context"])
+        row = self.checkpoint()
+        self.assertEqual(row["sessions"], [PARENT, "next-session"])
+        self.assertEqual(row["started"], first["started"])
+        self.assertEqual(row["turns"], 2)
+        self.assertNotIn("PRIVATE_ASK", str(row))
+        self.assertNotIn("replacement", str(row))
+        self.turn(3, "next-session")
+        self.turn(4, "next-session")
+        self.assertEqual(self.turn(5, "next-session")["action"], "block")
+        self.assertEqual(self.checkpoint()["state"], "paused")
+        with self.assertRaises(ValueError):
+            obj.control(self.h.hermes, "default", self.key, "resume")
+
+    def test_surviving_foreign_dispatch_and_unenrolled_workers_do_not_gain_authority(self):
+        self.turn(1)
+        self.change("UPDATE tasks SET claim_lock='other'")
+        self.assertEqual(self.turn(2)["action"], "block")
+        self.assertEqual(self.before("kanban_complete")["action"], "block")
+        self.change("UPDATE tasks SET idempotency_key='other'")
+        self.assertIsNone(self.turn(2))
+        self.assertIsNone(self.before("kanban_complete"))
+        self.assertEqual(self.checkpoint()["turns"], 1)
+
+    def test_no_automation_on_cancelled_consent_or_unknown_checkpoint(self):
+        self.turn(1)
+        _write_settings(self.h, persistent_mode="off")
+        self.assertEqual(self.before("write_file", {"path": "foo.py"})["action"], "block")
+        self.assertEqual(self.checkpoint()["state"], "paused")
+        self.assertIsNone(self.before("kanban_block"))
+        obj.control(self.h.hermes, "default", self.key, "stop")
+        _write_settings(self.h, persistent_mode="explicit")
+        self.assertEqual(self.turn(2)["action"], "block")
+        self.assertEqual(self.checkpoint()["state"], "stopped")
+        with self.assertRaises(ValueError):
+            obj.control(self.h.hermes, "default", self.key, "resume")
+
+    def test_interrupted_mutation_and_lost_receipt_cannot_be_replayed(self):
+        self.turn(1)
+        self.assertIsNone(self.before("write_file", {"path": "file.py"}))
+        self.assertEqual(len(self.checkpoint()["pending"]), 1)
+        self.switch()
+        self.after({"bytes_written": 20})
+        self.assertEqual(len(self.checkpoint()["pending"]), 1)
+        self.assertEqual(self.turn(2, "new")["action"], "block")
+        self.assertEqual(self.checkpoint()["state"], "paused")
+
+    def test_model_cannot_overwrite_its_own_objective_or_complete_unreviewed_changes(self):
+        self.turn(1)
+        for path in (self.h.hermes / "omh-persistent" / "chats" / "a.json",
+                     self.h.hermes / "omh-persistent" / "a.json",
+                     self.h.omh / "runtime" / "persistent" / "a.json"):
+            self.assertEqual(self.before("write_file", {"path": str(path)})["action"], "block")
+        self.assertIsNone(self.before("write_file", {"path": "test.py"}))
+        self.after({"bytes_written": 8})
+        self.assertTrue(self.checkpoint()["code"])
+        for name in ("kanban_complete", "kanban_request_review", "kanban_create"):
+            self.assertEqual(self.before(name)["action"], "block")
+        self.assertIsNone(self.before("kanban_block"))
+
+    def test_chat_counts_only_confirmed_work_in_the_exact_worker_dispatch(self):
+        self.turn(1)
+        slots_table(self.h)
+        self.assertIsNone(self.before("omh_dag", {"action": "define", "run": "feat"}))
+        self.after(call(action="define", run="feat", nodes=[
+            node("api", scope=("src/api.py",)), node("verify", role="verify", depends_on=("api",))]))
+        handoff(self.h, "feat", "api")
+        self.assertIsNone(self.before("omh_dag", {"action": "settle", "run": "feat"}))
+        self.after(call(action="settle", run="feat", node="api", outcome="accepted"))
+        status = self.messenger_status()
+        self.assertIn("🟢 Persistent · 🟣 DAG · 1/2 done", status)
+        self.assertIn("1/4 turns used", status)
+        for private in ("PRIVATE_", "feat", self.task, self.key, PARENT):
+            self.assertNotIn(private, status)
+        with patch.dict(os.environ, {"OMH_SUBAGENT_GRAPH": "off"}):
+            self.assertNotIn("DAG", self.messenger_status())
+        with obj.checkpoint(self.h.hermes, "default", self.key) as row:
+            row["sessions"].append("other")
+            row["active_session"] = "other"
+        self.assertNotIn("DAG", self.messenger_status())
+        with obj.checkpoint(self.h.hermes, "default", self.key) as row:
+            row["active_session"] = PARENT
+        self.assertIn("DAG", self.messenger_status())
+        path = dag_run.record_path(self.h.omh, PARENT, "feat")
+        original = path.read_bytes()
+        for field, value in (("kanban_dispatch", "f" * 64), ("session_id", "elsewhere"),
+                             ("run", "different"), ("defined_at", 1.0), ("digest", "e" * 16)):
+            altered = dict(json.loads(original), **{field: value})
+            path.write_text(json.dumps(altered))
+            self.assertNotIn("DAG", self.messenger_status(), field)
+        path.write_bytes(original)
+        self.switch()
+        self.assertNotIn("DAG", self.messenger_status())
+        self.assertIn("waiting for worker confirmation", self.messenger_status())
+
+    def test_replanning_preserves_every_obligation_and_checks_fresh_review_before_native_success(self):
+        self.turn(1)
+        self.assertIsNone(self.before("omh_dag", {"action": "settle", "run": "feat"}))
+        result = _exhaust_verifier(self.h)
+        self.assertEqual(result["state"], "stopped")
+        self.after(result)
+        row = self.checkpoint()
+        self.assertEqual(row["attempts"], 1, row)
+        self.assertEqual(row["strategy"], "isolate-regression")
+        self.assertEqual(row["runs"][1]["unresolved"], ["c2"])
+        run = row["runs"][1]["run"]
+        self.assertNotIn("PRIVATE_", str(row))
+        self.assertEqual(record_of(self.h, run)["kanban_dispatch"], row["dispatch"])
+        status = self.messenger_status()
+        self.assertIn("🟢 Persistent · 🟣 DAG · 4 tasks planned", status)
+        self.assertIn("isolating the failure", status)
+        self.assertNotIn(run, status)
+        hint = pre_verify(session_id=PARENT, attempt=0, **self.h.hooks())
+        self.assertEqual(hint["action"], "continue")
+        self.assertIn("action=ready run=" + run, hint["message"])
+        self.assertEqual(self.before("kanban_complete")["action"], "block")
+        self.assertIn(run, self.turn(2)["context"])
+        self.assertEqual(self.checkpoint()["attempts"], 1)
+        self.assertIsNone(self.before("omh_dag", {"action": "settle", "run": run}))
+        self.after(finish_plan(self, self.h, run))
+        # The inner DAG has finished while the outer objective still needs a receipt.
+        self.assertNotIn("DAG", self.messenger_status())
+        self.assertNotIn("completed", self.messenger_status())
+        self.assertIsNone(self.before("kanban_complete"))
+        self.assertEqual(self.checkpoint()["review"], "passed")
+        self.assertEqual(self.checkpoint()["state"], "running")
+        self.change("UPDATE tasks SET status='done', current_run_id=NULL, claim_lock=NULL")
+        self.after({"ok": True})
+        self.assertEqual(self.checkpoint()["state"], "completed")
+        self.assertIn("verification and independent review passed", self.messenger_status())
+        self.assertEqual(len(self.checkpoint()["runs"]), 2)
+
+    def test_missing_metadata_or_edited_task_does_not_start_a_worker(self):
+        self.change("UPDATE tasks SET body='changed after admission'")
+        self.assertEqual(self.turn(1)["action"], "block")
+        self.change("UPDATE tasks SET body=?", self.body)
+        path = next((self.h.hermes / "omh-persistent").glob("*.json"))
+        path.write_text("{}")
+        self.assertEqual(self.turn(1)["action"], "block")
+        path.unlink()
+        self.assertEqual(self.turn(1)["action"], "block")
+
+    def test_early_host_approval_cannot_skip_the_checkpoint_or_allow_an_unattended_write(self):
+        self.turn(1)
+        ask = {"action": "approve", "message": "Confirm this write"}
+        with patch("omh.plugin_bundle.omh.hooks.tool_hooks._rule_directive_or_recorded_fault", return_value=ask):
+            refusal = self.before("write_file", {"path": "sample.py"})
+            self.assertEqual(refusal["action"], "block")
+            self.assertIn("human decision", refusal["message"])
+            self.assertIn("approval needed", self.messenger_status())
+            self.assertEqual(self.checkpoint()["state"], "paused")
+            self.assertEqual(self.checkpoint()["pending"], [])
+            _write_settings(self.h, persistent_mode="off")
+            self.assertEqual(self.before("write_file", {"path": "sample.py"})["action"], "block")
+            self.owned.return_value = ""
+            self.assertEqual(self.before("write_file", {"path": "sample.py"})["action"], "approve")
+        self.owned.return_value = self.task
+        self.assertEqual(self.before("kanban_complete")["action"], "block")
+
+    def test_auto_local_worker_gets_only_the_dag_tool_and_an_explicit_lean_setting_wins(self):
+        def enabled(name):
+            return local_runtime.local_tool_enabled(name, hermes_home=self.h.hermes)
+
+        with patch.dict(os.environ, {"OMH_LOCAL_PROFILE": "on", "OMH_LOCAL_TOOLSET": "auto"}):
+            self.assertTrue(enabled("omh_dag"))
+            self.assertFalse(enabled("omh_jev_ask"))
+            os.environ["OMH_LOCAL_TOOLSET"] = "lean"
+            self.assertFalse(enabled("omh_dag"))
+            del os.environ["OMH_LOCAL_TOOLSET"]
+            _write_settings(self.h, local_toolset="lean")
+            self.assertFalse(enabled("omh_dag"))
+            _write_settings(self.h, persistent_mode="off")
+            self.assertFalse(enabled("omh_dag"))
+            _write_settings(self.h, persistent_mode="explicit")
+            self.owned.return_value = ""
+            self.assertFalse(enabled("omh_dag"))
+            self.owned.return_value = self.task
+            self.change("UPDATE tasks SET idempotency_key='unrelated'")
+            self.assertFalse(enabled("omh_dag"))
+
+    def test_spend_cap_added_after_admission_holds_the_next_worker_operation(self):
+        self.turn(1)
+        _write_settings(self.h, persistent_max_spend_usd=5)
+        self.assertEqual(self.before("write_file", {"path": "test.py"})["action"], "block")
+        self.assertEqual(self.checkpoint()["state"], "paused")
+
+    def test_no_new_execution_on_time_limit(self):
+        self.turn(1)
+        with patch.object(time, "time", return_value=self.checkpoint()["started"] + 7201):
+            self.assertEqual(self.turn(2)["action"], "block")
+        self.assertEqual(self.checkpoint()["turns"], 1)

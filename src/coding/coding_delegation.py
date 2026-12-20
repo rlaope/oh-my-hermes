@@ -2905,97 +2905,68 @@ def _executor_prompting_contract(
     )
 
 
-def _codex_session_observation_contract() -> dict[str, object]:
+def _session_observation_contract(
+    *,
+    schema_version: str,
+    profile: str,
+    label: str,
+    identity_fields: list[str],
+    status_fields: list[str],
+    final_answer_rule: str,
+    event_filter_rule: str,
+    observed_state_owner: list[str],
+    not_implemented: list[str],
+) -> dict[str, object]:
     return {
-        "schema_version": CODEX_SESSION_OBSERVATION_CONTRACT_SCHEMA_VERSION,
-        "profile": "codex",
+        "schema_version": schema_version,
+        "profile": profile,
         "status": "prepared_not_observed",
-        "identity_fields": ["thread_id", "turn_id", "cwd", "git_sha", "executor_profile"],
-        "status_fields": [
-            "thread_status.type",
-            "thread_status.active_flags",
-            "turn_status",
-            "turn_error.message",
-            "approval_requests",
-            "user_input_requests",
-        ],
+        "identity_fields": identity_fields,
+        "status_fields": status_fields,
         "completion_statuses": ["completed"],
         "blocker_statuses": ["interrupted", "failed", "inProgress", "waitingOnApproval", "waitingOnUserInput"],
-        "final_answer_rule": (
-            "Use the full final agent message or executor result when observed; do not use truncated "
-            "list/read previews as the completion answer."
-        ),
+        "final_answer_rule": final_answer_rule,
         "approval_rule": (
             "Approval or user-input waits are blockers until an explicit observed approval, rejection, or input "
             "is recorded; never auto-approve from a prepared handoff. A compaction or session resume is never "
             "that observed approval."
         ),
-        "event_filter_rule": "Observe only events for the matching thread and turn identifiers.",
-        "observed_state_owner": [
-            "runtime_observation/v1",
-            "executor_session/v1",
-            "coding_lifecycle",
-            "coding_briefing/v1",
-        ],
-        "not_implemented": [
-            "websocket_client",
-            "host_token_lookup",
-            "polling_connector",
-            "appserver_dispatch",
-            "auto_approval",
-        ],
+        "event_filter_rule": event_filter_rule,
+        "observed_state_owner": observed_state_owner,
+        "not_implemented": not_implemented,
         "claim_boundary": (
-            "This is a prepared Codex session observation requirement, not live telemetry or completion evidence. "
+            f"This is a prepared {label} session observation requirement, not live telemetry or completion evidence. "
             "Observed execution state must be recorded through OMH runtime, executor-session, lifecycle, or briefing evidence."
         ),
     }
+
+
+def _codex_session_observation_contract() -> dict[str, object]:
+    return _session_observation_contract(
+        schema_version=CODEX_SESSION_OBSERVATION_CONTRACT_SCHEMA_VERSION,
+        profile="codex",
+        label="Codex",
+        identity_fields=["thread_id", "turn_id", "cwd", "git_sha", "executor_profile"],
+        status_fields=["thread_status.type", "thread_status.active_flags", "turn_status", "turn_error.message", "approval_requests", "user_input_requests"],
+        final_answer_rule="Use the full final agent message or executor result when observed; do not use truncated list/read previews as the completion answer.",
+        event_filter_rule="Observe only events for the matching thread and turn identifiers.",
+        observed_state_owner=["runtime_observation/v1", "executor_session/v1", "coding_lifecycle", "coding_briefing/v1"],
+        not_implemented=["websocket_client", "host_token_lookup", "polling_connector", "appserver_dispatch", "auto_approval"],
+    )
 
 
 def _claude_code_session_observation_contract() -> dict[str, object]:
-    return {
-        "schema_version": CLAUDE_CODE_SESSION_OBSERVATION_CONTRACT_SCHEMA_VERSION,
-        "profile": "claude-code",
-        "status": "prepared_not_observed",
-        "identity_fields": ["session_id", "turn_id", "cwd", "git_sha", "executor_profile", "project_path"],
-        "status_fields": [
-            "session_status",
-            "turn_status",
-            "tool_use_status",
-            "approval_requests",
-            "user_input_requests",
-            "subagent_status",
-            "slash_command_invocations",
-        ],
-        "completion_statuses": ["completed"],
-        "blocker_statuses": ["interrupted", "failed", "inProgress", "waitingOnApproval", "waitingOnUserInput"],
-        "final_answer_rule": (
-            "Use the full final Claude Code message or executor result when observed; do not use truncated "
-            "list/read previews as the completion answer."
-        ),
-        "approval_rule": (
-            "Approval or user-input waits are blockers until an explicit observed approval, rejection, or input "
-            "is recorded; never auto-approve from a prepared handoff. A compaction or session resume is never "
-            "that observed approval."
-        ),
-        "event_filter_rule": "Observe only events for the matching Claude Code session and turn identifiers.",
-        "observed_state_owner": [
-            "executor_session/v1",
-            "wrapper_session",
-            "coding_lifecycle",
-            "coding_briefing/v1",
-        ],
-        "not_implemented": [
-            "claude_code_log_reader",
-            "session_log_connector",
-            "mcp_host_polling",
-            "prompt_dispatch",
-            "auto_approval",
-        ],
-        "claim_boundary": (
-            "This is a prepared Claude Code session observation requirement, not live telemetry or completion evidence. "
-            "Observed execution state must be recorded through OMH runtime, executor-session, lifecycle, or briefing evidence."
-        ),
-    }
+    return _session_observation_contract(
+        schema_version=CLAUDE_CODE_SESSION_OBSERVATION_CONTRACT_SCHEMA_VERSION,
+        profile="claude-code",
+        label="Claude Code",
+        identity_fields=["session_id", "turn_id", "cwd", "git_sha", "executor_profile", "project_path"],
+        status_fields=["session_status", "turn_status", "tool_use_status", "approval_requests", "user_input_requests", "subagent_status", "slash_command_invocations"],
+        final_answer_rule="Use the full final Claude Code message or executor result when observed; do not use truncated list/read previews as the completion answer.",
+        event_filter_rule="Observe only events for the matching Claude Code session and turn identifiers.",
+        observed_state_owner=["executor_session/v1", "wrapper_session", "coding_lifecycle", "coding_briefing/v1"],
+        not_implemented=["claude_code_log_reader", "session_log_connector", "mcp_host_polling", "prompt_dispatch", "auto_approval"],
+    )
 
 
 def _local_capability_report_contract(profile: str) -> dict[str, object]:

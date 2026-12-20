@@ -354,7 +354,6 @@ _UNIT_STATE_UNKNOWN = "unknown"
 # Where a row's `unit_state` came from, so a reader can tell a live reading
 # from a post-exit record from no reading at all. A marker with no reading yet
 # is still the live source: its state is `unknown`, never a summary's word.
-_PROGRESS_SOURCES = ("inflight_marker", "dispatch_summary", "none")
 
 
 def _apply_unit_progress(paths: OmhPaths, fanout_id: str, units: list[dict[str, Any]]) -> None:

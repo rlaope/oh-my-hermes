@@ -459,7 +459,7 @@ class ParentScopeGuardTests(unittest.TestCase):
                 blocked = self.write(home, "src/api.py")
                 self.assertIsNotNone(blocked, "a fast verifier's parent wrote outside its node's guard")
                 self.assertEqual(blocked["action"], "block")
-                self.assertIn("dag-ulw node check in run feat", blocked["message"])
+                self.assertIn("DAG node check in run feat", blocked["message"])
                 # Its own handoff, inside the run's runtime dir, is the one write it may make.
                 self.assertIsNone(self.write(home, str(dag_run.handoff_path(home.omh, PARENT, "feat", "check"))))
                 if "write_scope" in restriction:

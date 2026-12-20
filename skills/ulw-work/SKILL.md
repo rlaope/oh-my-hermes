@@ -13,9 +13,9 @@ metadata:
     related_skills: [omh-plan, ulw-plan, omh-decision-prototype, ulw-loop]
 ---
 
-# Ultrawork
+# Agents
 
-This is a Hermes-native `ultrawork` workflow skill.
+Use `/agents <task>` in OMH to coordinate workers. The installed skill is `ulw-work`. In messenger replies, let OMH show Agents progress once. Report decisions and blockers in plain language. Only a recorded DAG has a DAG progress count.
 
 ## Why This Exists
 

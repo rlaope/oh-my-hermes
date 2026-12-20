@@ -442,10 +442,6 @@ ACCOUNT_CREDENTIAL_BOUNDARY = (
     "variable *name* matching the provider-posture shape, or an opaque handle — and the credential "
     "boundary of handoff_safety_contract/v1 is what refuses anything else."
 )
-_ACCOUNT_CREDENTIAL_ENFORCERS = (
-    "omh.quality.safety_preflight.RULE_SECRETS_ABSENT",
-    "omh.system.metadata_safety.is_sensitive_metadata_text",
-)
 # Rendered onto chat cards, so the statements never carry a bare `omh ` token:
 # the card tests assert that no internal command-shaped string reaches a user,
 # and "OMH cannot..." reads as one. The wrapper is named as "this wrapper"

@@ -47,8 +47,8 @@ USE_CASES = {
         "guides": (
             ("/docs/executor-handoff/", "Executor handoff", "How Hermes prepares coding work for a chosen owner."),
             ("/docs/intent-to-plan/", "Intent to plan", "Clarify and plan before any code is written."),
-            ("/docs/dag-ulw/", "dag-ulw", "Run a large job as a graph of parallel subagents."),
-            ("/docs/loop/", "Loop", "Goal cycles for work whose right implementation is not known upfront."),
+            ("/docs/dag-ulw/", "DAG", "Run a large job as a graph of parallel subagents."),
+            ("/docs/loop/", "Persistent", "Carry one goal through changes of strategy and a fresh verification."),
         ),
     },
     "company-ops": {
@@ -65,7 +65,7 @@ USE_CASES = {
         "examples": ("omh-ops-review", "omh-meeting-brief", "omh-people-ops"),
         "guides": (
             ("/docs/product-ops/", "Company and product ops", "Customer signals, meetings, strategy, and operating reviews."),
-            ("/docs/loop/", "Loop", "Recurring goals that wait, resume, and stop on evidence."),
+            ("/docs/loop/", "Persistent", "Follow a long-running goal across attempts and check what finished."),
         ),
     },
     "research": {

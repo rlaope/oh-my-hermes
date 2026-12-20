@@ -12,6 +12,7 @@ import sys
 from typing import Callable
 
 from omh.installer import OmhError
+from omh.system.local_store import unique_json_object as _unique_object
 from omh.workflows.browser_workflow_learning_store import resolved_browser_workflow_trace_reference
 from omh.workflows.web_qa_comparison import compare_web_qa_observations
 from omh.workflows.web_qa_motion_capture_store import (
@@ -284,15 +285,6 @@ def _valid_cell_id(value: str) -> str:
     if not _CELL_ID.fullmatch(value):
         raise argparse.ArgumentTypeError("cell_id must be a planned matrix cell identity")
     return value
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON key")
-        result[key] = value
-    return result
 
 
 def _reject_constant(value: str) -> object:

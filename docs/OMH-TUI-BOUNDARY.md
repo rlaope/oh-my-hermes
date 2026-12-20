@@ -278,7 +278,9 @@ This applies only while this terminal is open.
 
 In the main composer, type `/persistent start Fix the failing tests`. To
 supply the objective in the next message, enter `/persistent start` alone.
-By default only an explicit slash command can start the mode. Set
+The directly typed legacy `/ulw-loop <goal>` shares this foreground
+controller. It cannot queue a background task. By default only an
+explicit slash command can start the mode. Set
 `plugins.entries.omh.settings.persistent_mode` in this profile's
 `config.yaml` to `natural` to also accept direct requests such as “Fix the
 build and keep working until all tests pass”. Use `explicit` for the
@@ -324,12 +326,22 @@ objective and task instructions. Include the context the worker needs.
 Hermes deletes scratch files after completion. Specify where to save
 deliverables you want to keep.
 Repeated identical requests in that session use the same idempotency key.
-The profile's round and time limits apply. A foreground spend limit or a
-disabled Kanban dispatcher prevents submission.
+The profile's round and time limits apply across worker sessions. The
+shared OMH worker tracks the objective in a metadata-only checkpoint
+under `<Hermes profile>/omh-persistent/`. Hermes counts failures against
+`--max-retries 2`, allowing one retry after the initial attempt. The
+replacement checks the live claim, budget and any unresolved writes.
+A foreground spend limit or a disabled dispatcher prevents submission.
 
 Wait for a task ID and status before closing the window. A receipt confirms
 the card's state. Keep the Hermes gateway running so its Kanban dispatcher
-can run the worker. Use `/kanban` to check the task. Foreground controls
+can run the worker. From any local session in the same profile, use
+`/persistent status <task-id> [board]` to check the strategy, budget,
+replans, DAGs, sessions and criteria to recheck. The receipt names the
+original board. Omitting it selects the current board. The lookup runs
+off the UI thread, reads one matching Kanban card and its checkpoint,
+and never starts or resumes work. It stays available with
+`persistent_mode: off`. Use `/kanban` for the full card. Foreground controls
 such as `/persistent stop` and changing the profile setting do not cancel
 an existing task. Manage that task in Hermes Kanban. OMH never starts a
 service, retries an uncertain submission or sends it to chat on failure.
@@ -515,6 +527,36 @@ whose image store is not the main screen's: it is written once the main screen
 is back, and the pager shows a kitty preview as its caption only.
 
 ## Agent views
+
+In the composer, `/agents <task>` or `Agents: <task>` selects Agents.
+`/dag <task>` or `DAG: <task>` selects DAG. Only the slash command's opening marker
+changes before submission. The colon forms travel as ordinary chat
+and the router recognizes them at the start of the request. The installed commands `/ulw-work` and
+`/dag-ulw` continue to work. The bare commands keep their earlier
+behavior. `/agents` points to the Hermes dashboard and `/dag` opens the
+graph. A task-bearing DAG marker uses the same violet gradient as
+`dag ulw`. A bare graph lookup and a mention in ordinary prose do not
+activate the new marker.
+
+A cyan preview marks an Agents request. Its three highlights move together.
+A leading `agents` followed by a direct work request also gets this preview.
+It stays ordinary chat. Use `Agents: <task>` to select the workflow without a
+slash. A mint highlight travels around the two composer rules for a
+Persistent objective. This includes the next goal after `/persistent start`
+and recognized plain-language requests on profiles with
+`persistent_mode: natural`. The preview never starts a turn, rewrites the
+message, changes profile settings or grants background execution.
+
+Ordinary mentions, help and status queries, masked input, paste chips and
+unaccepted suggestions do not get these previews. The highlights move only
+with motion enabled and sufficient truecolor contrast. On a monochrome
+terminal the heavier rules and bold marker still identify a request.
+Running independent worker titles use cyan and the live Persistent label
+uses mint where animation is available. DAG nodes keep their violet styling.
+
+The view follows the observed workers and dependencies. A group of
+independent workers remains a list. A dependency or nested delegation
+shows the tree. Neither view depends on the name the person typed.
 
 The subagent views (the agent view under the info line, always expanded while
 there are agents, as the owner asked on 2026-10-21; the list Down opens on its
@@ -902,7 +944,7 @@ bare `/model` lists them first, and without an OMH home nothing is kept); local
 `/sessions` read receipts in `<omh_home>/tui/session_seen.db` (`src/tui/session_seen_store.py`:
 scoped by OS user, Hermes root, profile, store identity, and conversation
 lineage, holding only opaque row/message IDs and `display_identity` hashes,
-never message text); the open dag-ulw run's record, only on
+never message text); the open DAG run's record, only on
 the person's pause, single-child stop or resume key on its tree ([Agent views](#agent-views): the pause and the
 children asked to stop, under the record's own lock, and with no OMH home or stored session nothing is read or
 written); and a fallback marker at the

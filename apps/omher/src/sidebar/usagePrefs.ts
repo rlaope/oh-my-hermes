@@ -104,10 +104,6 @@ export function resetUsagePrefs(): void {
   writeUsagePrefs(DEFAULT_PREFS);
 }
 
-export function resetUsagePrefsCacheForTest(): void {
-  cached = null;
-}
-
 function subscribe(fn: () => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);

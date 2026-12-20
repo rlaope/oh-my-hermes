@@ -110,7 +110,6 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Final
 
@@ -118,20 +117,20 @@ from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
     append_sidecar_line,
     append_store_line,
+    bounded_error_line,
     closed_vocabulary_value,
     digest_ref,
     latest_record_in,
     mint_record_id,
     opaque_ref,
+    record_age_seconds,
     record_fingerprint,
     redacted_ref,
     reference_errors,
-    store_errors,
+    validate_append_only_store,
 )
 from ..system.local_store import file_lock, read_jsonl_objects, utc_now
-from ..system.metadata_safety import is_sensitive_metadata_text
 from ..system.paths import OmhPaths, expand_path
-from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 
 
 WORKSPACE_BINDING_SCHEMA_VERSION: Final[str] = "workspace_binding_guard/v1"
@@ -1091,21 +1090,8 @@ def active_workspace_bindings(bindings: Sequence[Mapping[str, Any]]) -> list[dic
 
 
 def binding_age_seconds(recorded_at: str, now: str = "") -> int:
-    """How old a binding record is, computed now, or `UNKNOWN_AGE_SECONDS`.
-
-    A stamp that does not parse and a stamp in the future both return
-    `UNKNOWN_AGE_SECONDS`: neither can be shown to be inside the window, and
-    clamping a future stamp to zero would make "edit the timestamp forward" a
-    way to hold a workspace indefinitely from disk.
-    """
-    recorded = _parse_stamp(recorded_at)
-    if recorded is None:
-        return UNKNOWN_AGE_SECONDS
-    reference = _parse_stamp(now) or datetime.now(timezone.utc)
-    age = int((reference - recorded).total_seconds())
-    if age < 0:
-        return UNKNOWN_AGE_SECONDS
-    return age
+    """How old a binding record is, computed now, or `UNKNOWN_AGE_SECONDS`."""
+    return record_age_seconds(recorded_at, now, unknown=UNKNOWN_AGE_SECONDS)
 
 
 def binding_is_stale(binding: Mapping[str, Any], now: str = "") -> bool:
@@ -1115,35 +1101,19 @@ def binding_is_stale(binding: Mapping[str, Any], now: str = "") -> bool:
 
 
 def validate_workspace_binding_store(path: Path, *, run_id: str | None = None) -> dict[str, Any]:
-    """Validate the binding store, optionally scoped to one run's records.
-
-    Unscoped (`run_id=None`) this is the store's own report: unparseable lines,
-    every record's schema, and the integrity of the supersede chain. That chain
-    is what makes "which record holds this workspace" answerable, so a fork in
-    it is not a cosmetic fault -- it is two records both claiming to be the
-    current state of one directory.
-    """
-    bindings, read_errors = read_jsonl_objects(path)
-    binding_count, errors = store_errors(
+    """Validate the binding store, optionally scoped to one run's records."""
+    return validate_append_only_store(
         path,
-        bindings,
-        read_errors,
+        schema_version=WORKSPACE_BINDING_STORE_VALIDATION_SCHEMA_VERSION,
         run_id=run_id,
         validate_record=validate_workspace_binding,
         label=_LABEL,
+        count_key="binding_count",
+        mint_failure_count=len(read_workspace_binding_mint_failures(path)),
         id_key="record_id",
         link_key="supersedes_binding_ref",
         noun="binding",
     )
-    return {
-        "schema_version": WORKSPACE_BINDING_STORE_VALIDATION_SCHEMA_VERSION,
-        "path": str(path),
-        "run_id": run_id or "",
-        "ok": not errors,
-        "binding_count": binding_count,
-        "mint_failure_count": len(read_workspace_binding_mint_failures(path)),
-        "errors": errors,
-    }
 
 
 def workspace_binding_mint_failures_path(store_path: Path) -> Path:
@@ -1417,7 +1387,7 @@ def _append_mint_failure(
             "binding_id": str(request.get("binding_id", "")),
             "handoff_ref": str(request.get("handoff_ref", "")),
             "owner": str(request.get("owner", "")),
-            "error": _bounded_error(error),
+            "error": bounded_error_line(error),
         },
     )
 
@@ -1441,29 +1411,8 @@ def _rendered_workspace_ref(value: Any) -> str:
     return text if _WORKSPACE_REF.fullmatch(text) else ""
 
 
-def _parse_stamp(value: str) -> datetime | None:
-    text = str(value or "").strip()
-    if not text:
-        return None
-    try:
-        parsed = strict_fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
-
-
 def _opaque(value: str, *, field: str) -> str:
     return opaque_ref(value, field=field, error=WorkspaceBindingError)
-
-
-def _bounded_error(value: str) -> str:
-    """One bounded, secret-free line for the failure log."""
-    raw = " ".join(str(value or "").split())
-    if not raw:
-        return ""
-    if is_sensitive_metadata_text(raw):
-        return "[redacted]"
-    return raw[:200]
 
 
 def _record_id(recorded_at: str, binding_id_value: str, state: str) -> str:

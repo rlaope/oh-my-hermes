@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+import hashlib
+from importlib.resources import files
+import json
 from pathlib import Path
 import re
 
@@ -59,6 +62,81 @@ def checked_support_path(root: Path, relative: str) -> Path:
     if candidate.exists() and not candidate.is_file():
         raise ValueError(f"support destination is not a file: {candidate}")
     return candidate
+
+
+def build_original_toolkit_provenance(
+    toolkit_dir: str, resources: tuple[str, ...], *, schema: str, package_files=None
+) -> dict[str, object]:
+    """Generate hashes for reviewed original resources; this does not write them."""
+    root = (package_files or files)("omh.skills").joinpath(toolkit_dir)
+    entries = {}
+    for relative in resources:
+        if relative == "upstream-manifest.json":
+            continue
+        sha256 = hashlib.sha256(root.joinpath(relative).read_bytes()).hexdigest()
+        entries[relative] = {
+            "local_sha256": sha256,
+            "source_sha256": sha256,
+            "source_path": f"src/skills/{toolkit_dir}/{relative}",
+            "classification": "original_omh",
+            "upstream": [],
+            "license": "MIT",
+            "copyright": "Copyright (c) 2026 oh-my-hermes contributors",
+            "modification_notice": "Original OMH helper, synthetic example or guidance; no upstream source copied.",
+        }
+    return {
+        "schema": schema,
+        "repository": "https://github.com/rlaope/oh-my-hermes",
+        "revision": None,
+        "revision_note": "Original uncommitted resources identified by content hashes; not attributed to an upstream revision.",
+        "license": "MIT",
+        "self_hash": "excluded; outer distribution inventories hash this manifest",
+        "files": entries,
+    }
+
+
+def load_toolkit_support_templates(
+    skill_name: str,
+    toolkit_dir: str,
+    resources: tuple[str, ...],
+    *,
+    label: str,
+    prefix: str = "toolkit/",
+    normalize_crlf: bool = False,
+    provenance_schema: str | None = None,
+    provenance_label: str | None = None,
+    package_files=None,
+) -> list[SkillSupportTemplate]:
+    root = (package_files or files)("omh.skills").joinpath(toolkit_dir)
+    texts: dict[str, str] = {}
+    for relative in resources:
+        with root.joinpath(relative).open("rb") as stream:
+            raw = stream.read(1_048_577)
+        if len(raw) > 1_048_576:
+            raise ValueError(f"{label} toolkit resource exceeds size limit")
+        text = raw.decode("utf-8")
+        texts[relative] = text.replace("\r\n", "\n") if normalize_crlf else text
+    if provenance_schema is not None:
+        plabel = provenance_label or label
+        provenance = json.loads(texts["upstream-manifest.json"])
+        expected = set(resources) - {"upstream-manifest.json"}
+        if (
+            not isinstance(provenance, dict)
+            or provenance.get("schema") != provenance_schema
+            or not isinstance(provenance.get("files"), dict)
+            or set(provenance["files"]) != expected
+        ):
+            raise ValueError(f"invalid closed {plabel} provenance inventory")
+        for relative in expected:
+            entry = provenance["files"][relative]
+            if (
+                not isinstance(entry, dict)
+                or hashlib.sha256(texts[relative].encode("utf-8")).hexdigest() != entry.get("local_sha256")
+            ):
+                raise ValueError(f"{plabel} provenance digest mismatch: {relative}")
+    return validate_support_templates(
+        [SkillSupportTemplate(skill_name, prefix + relative, texts[relative]) for relative in resources]
+    )
 
 
 def builtin_skill_support_templates():

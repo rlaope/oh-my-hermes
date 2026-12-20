@@ -2099,8 +2099,11 @@ def counts(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) 
     }
 
 
+DAG_CHAT_LABEL: Final = "🟣 DAG"
+
+
 def status_line(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], *, added: str = "",
-                now: float | None = None, limits: Limits = DEFAULT_LIMITS) -> str:
+                now: float | None = None, limits: Limits = DEFAULT_LIMITS, messenger: bool = False) -> str:
     """The one line a messenger reply carries on a completion turn: ``DAG <name> · 3/6 done · 2 running``.
 
     A fast run says so after the name: ``DAG <name> · fast · 3/6 done``.
@@ -2110,7 +2113,7 @@ def status_line(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, An
     with its age: ``1 open past 1h (Docs body 2h 10m)``.
     """
     tally = counts(record, derived)
-    parts = [f"DAG {record['name']}"]
+    parts = [f"{DAG_CHAT_LABEL if messenger else 'DAG'} {record['name']}"]
     if record.get("fast"):
         # A fast run says so where the parent reads the line: its verify node is the parent's own turn.
         parts.append("fast")

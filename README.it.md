@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Il pacchetto all-in-one per Hermes Agent. Installalo una volta, poi digita semplicemente `dag-ulw`.**
+**Il framework di coding agentico creato per Hermes-Agent**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
@@ -67,24 +67,29 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
   Se un provider rifiuta un modello, la catena passa al successivo invece di declassare in silenzio.<br>
   `omh model` apre il selettore; [guarda quale modello esegue ogni lane](docs/INSTALLATION.md#guided-model-setup).
 
-- **Esecuzioni a grafo con `/dag-ulw`.**<br>
-  Il tuo obiettivo diventa un grafo di piccoli nodi, e quelli pronti girano in parallelo.<br>
-  Ogni nodo usa modello e sforzo della sua categoria; nodi in parallelo non scrivono mai nello stesso ambito.<br>
-  Un nodo separato verifica l'obiettivo, e i nodi falliti vengono riparati prima del report.
+- **Memoria a lungo termine di cui fidarti.**<br>
+  Niente viene ricordato in silenzio: ogni candidato è tenuto, rifiutato o rinviato con un motivo scritto.<br>
+  La sessione successiva riceve ricordi ordinati per il suo compito, entro un budget di token.<br>
+  Durante la revisione, OMH può leggere i file di memoria di Hermes senza modificarli.
+
+- **Agents, DAG e Persistent.**<br>
+  **Agents** esegue attività indipendenti in parallelo e ti permette di guidare ogni agente mentre lavora.<br>
+  **DAG** chiede i dettagli mancanti, pianifica i passaggi, avvia in parallelo le attività pronte e verifica il risultato.<br>
+  **Persistent** mantiene lo stesso obiettivo tra un tentativo e l’altro e cambia strategia se una correzione fallisce più volte.
+
+- **Modifica del codice con LSP.**<br>
+  Il server di linguaggio trova definizioni e riferimenti e si occupa di rinominare i simboli.<br>
+  Quando rinomina un simbolo, tiene conto degli alias, delle riesportazioni e dei nomi nascosti da altre dichiarazioni.<br>
+  LSP è disattivato per impostazione predefinita. Per usarlo, attiva `lsp_tools` nelle impostazioni del plugin OMH.
+
+- **OMH Native TUI (`omh`).**<br>
+  Inizia con `/agents <attività>`. Dall’elenco puoi seguire, guidare o fermare ciascun agente.<br>
+  `/dag` mostra in tempo reale l’avanzamento di ogni passaggio, le sue dipendenze e il modello che usa.<br>
+  Con `/persistent status` controlli il tempo trascorso, il numero di cicli e lo stato della revisione. Puoi sospendere e riprendere il lavoro sull’obiettivo quando vuoi.
 
 - **Skill esperte su richiesta.**<br>
   Oltre cento specialisti `omh-*`: frontend, backend, Rust, security review, gate di verifica.<br>
   Non li chiami mai tu; il router carica quelli giusti nell'esecuzione come chiamate di tool.
-
-- **Memoria a lungo termine di cui fidarti.**<br>
-  Niente viene ricordato in silenzio: ogni candidato è tenuto, rifiutato o rinviato con un motivo scritto.<br>
-  La sessione successiva riceve ricordi ordinati per il suo compito, entro un budget di token.<br>
-  La memoria di Hermes non viene mai letta né modificata.
-
-- **OMH Native.**<br>
-  `omh` da solo apre la TUI di OMH sul gateway di Hermes; cambia il look di avvio con `/theme`.<br>
-  `/dag-ulw` stampa il grafo a riquadri, poi un albero di lane dal vivo con modello, sforzo e token.<br>
-  Guida o interrompi un agente dalla lista agenti, esegui una riga di shell con `!` e torna indietro con Esc Esc.
 
 - **Prove prima del “fatto”.**<br>
   Ogni stato indica la sua fase e quanto OMH ne è sicuro.<br>
@@ -95,7 +100,15 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 ## Graph Engineering
 
-**Digita `/dag-ulw` e diventi un maestro dell'ingegneria dei grafi.**
+**Suddividi il lavoro in fasi e verifica il risultato.**
+
+```text
+/dag crea l’API, collega l’interfaccia e verifica entrambe
+```
+
+**Agents** · `/agents <attività>`<br>
+**DAG** · `/dag <attività>`<br>
+**Persistent** · `/persistent start <obiettivo>`
 
 Il tuo obiettivo diventa un grafo di piccoli nodi che girano in parallelo, ognuno sul proprio modello.<br>
 Un nodo separato verifica l'obiettivo prima che tu riceva il report.

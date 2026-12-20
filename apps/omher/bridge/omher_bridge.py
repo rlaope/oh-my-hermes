@@ -1292,7 +1292,6 @@ _SHIP_REMOTE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _SHIP_BRANCH = re.compile(r"[^\s~^:?*\[\\\x00-\x1f\x7f]{1,200}")
 _SHIP_GITHUB = re.compile(r"(?:https://(?:[^@/\s]+@)?github\.com/|ssh://git@github\.com(?::22)?/|git@github\.com:)"
                           r"([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?")
-_SHIP_PR_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}/pull/[0-9]{1,10}(?![0-9])")
 _SHIP_CRED = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s]+@")  # user:token@ in a remote address git or gh may echo
 _SHIP_LOCK = threading.Lock()                  # one write at a time; a second press while one runs is refused
 
@@ -7586,14 +7585,17 @@ def _voice_live_status_shape(data: dict) -> dict:
 
 
 def _voice_live_session_shape(data: dict) -> dict:
-    """Project only session_id and SDP answer from Hermes' POST /api/audio/voice-live/session."""
+    """Expose only the session id, SDP answer and known non-default data-channel dialect."""
     transport = data.get("transport") if isinstance(data.get("transport"), dict) else {}
     sdp = transport.get("sdp")
     if not isinstance(sdp, str) or not sdp.strip() or len(sdp) > VOICE_SDP_MAX:
         raise VoiceError("voice_failed", "Hermes' GPT-Live answer held no valid SDP.")
     session = data.get("session") if isinstance(data.get("session"), dict) else {}
     sid = _platform_text(session.get("id"), 128) if isinstance(session.get("id"), str) else ""
-    return {"session_id": sid, "sdp": sdp}
+    result = {"session_id": sid, "sdp": sdp}
+    if data.get("protocol") == "frameless_bidi":
+        result["protocol"] = "frameless_bidi"
+    return result
 
 
 def _voice_text(value) -> str:
@@ -7679,30 +7681,6 @@ def cloud_ticket_for(home: Path) -> tuple[str, str]:
         raise CloudError("cloud_refused", f"Hermes did not give omher a ticket for this request ({reason}).")
     if not isinstance(ticket, str) or not ticket:
         raise CloudError("cloud_refused", "Hermes did not give omher a ticket for this request.")
-    return str(endpoint.api_origin), ticket
-
-
-def voice_ws_ticket_for(home: Path) -> tuple[str, str]:
-    """(api_origin, ticket) for one loopback audio WebSocket stream (`/api/audio/transcribe-stream` or
-    `/api/audio/speak-stream`): same ready owner discovery, with a single-use `interactive` ticket presented via the
-    gateway subprotocol as Hermes requires (hermes_cli/dashboard_auth/native_http.py). Never logged or sent to the UI."""
-    why = voice_supported()
-    if why:
-        raise VoiceError("voice_unsupported", why)
-    from hermes_cli import gateway_runtime
-    from hermes_cli.gateway_runtime_attach import mint_ticket
-    home = gateway_runtime.gateway_profile_home(home)
-    found = gateway_runtime.discover_gateway_endpoint(home)
-    endpoint = getattr(found, "endpoint", None)
-    if getattr(found, "state", None) != "ready" or endpoint is None:
-        raise VoiceError("voice_not_ready", "This bot's Hermes gateway is not ready yet. Try again in a moment.")
-    try:
-        ticket = mint_ticket(home, endpoint, purpose="interactive")
-    except (RuntimeError, ValueError, OSError) as e:
-        reason = _platform_text(getattr(e, "reason", ""), 80) or type(e).__name__
-        raise VoiceError("voice_refused", f"Hermes did not give omher a ticket for this stream ({reason}).")
-    if not isinstance(ticket, str) or not VOICE_TICKET.fullmatch(ticket):
-        raise VoiceError("voice_refused", "Hermes did not give omher a ticket for this stream.")
     return str(endpoint.api_origin), ticket
 
 
@@ -9049,11 +9027,6 @@ def _local_ts(text, tz=None) -> float | None:
     except (TypeError, ValueError):
         return None
     return (dt.replace(tzinfo=tz) if tz is not None else dt).timestamp()
-
-
-def _clip(text: str, n: int) -> str:
-    text = " ".join(str(text or "").split())
-    return text if len(text) <= n else text[: n - 1] + "…"
 
 
 def read_task_log(path: Path) -> dict:
@@ -15073,6 +15046,16 @@ class FolderChat:
         return {i for i in (self.runtime_id, self.stored_id) if i}
 
 
+def _workflow_task(text: str) -> str:
+    """Use the same task grammar and installed command names as the OMH terminal."""
+    try:
+        _ensure_omh_importable()
+        from omh.plugin_bundle.omh.workflow_commands import expand_workflow_command
+    except ImportError:  # Hermes-only installations and older OMH keep their own slash commands.
+        return text
+    return expand_workflow_command(text)
+
+
 _PERSISTENT_MODULE: list = []
 
 
@@ -16283,7 +16266,8 @@ class Bridge:
                                    dag_open=run["state"] == "running" and not run.get("stale"))
         return {"text": text, "source": "state"} if text else None
 
-    async def _begin_turn(self, conn: Conn, chat: FolderChat | None = None) -> None:
+    async def _begin_turn(self, conn: Conn, chat: FolderChat | None = None, *,
+                          admission_id=None, goal_pending: bool | None = None) -> None:
         t = chat or conn
         t.turn_seen = self.clock()
         t.bg_waiting = 0
@@ -16291,7 +16275,8 @@ class Bridge:
             t.in_turn = True
             t.next.reset()  # rule 96: a new turn's reply streams from nothing
             client = conn.client
-            await self._chat_emit(conn, chat, "turn.start")
+            await self._chat_emit(conn, chat, "turn.start", **_admission_key(admission_id),
+                                  **({"goal_pending": goal_pending} if goal_pending is not None else {}))
             if chat is None and conn.client is client:
                 await self.emit("bot.status", conn.name, status="online", running=True)
 
@@ -16487,7 +16472,8 @@ class Bridge:
                     conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = io.StringIO(), set(), None, "", 0
                     conn.split_over, conn.split_unasked, conn.split_steers, conn.split_slot = set(), set(), [], 0
                     self._split_start(conn, aid)
-            await self._begin_turn(conn, chat)
+            # Use the same envelope/payload precedence as PersistentChat.observe.
+            await self._begin_turn(conn, chat, admission_id=aid or p.get("admission_id"))
             if chat is None and conn.persistent and not t.waking:
                 await self._stop_persistent_admission(conn, conn.persistent)
         elif typ == "session.info" and isinstance(p.get("pending"), list):
@@ -17233,8 +17219,9 @@ class Bridge:
                 or self.conns.get(bot) is not conn or Path(conn.bot["path"]) != profile
                 or client is not conn.client or stored != (conn.last_reset_target or conn.main_stored)):
             raise BridgeError("not_found", "Bot Chat changed")
+        explicit = action == "input" and bool(re.match(r"^/(?:persistent|ulw-loop)(?:\s|$)", text.strip(), re.I))
         if contract is None:
-            if action == "input" and not re.match(r"^/persistent(?:\s|$)", text.strip(), re.I):
+            if action == "input" and not explicit:
                 return {"handled": False}
             return {"handled": True, "state": "unavailable",
                     "line": "Update oh-my-hermes and restart omher to use Persistent Mode."}
@@ -17242,6 +17229,10 @@ class Bridge:
         objective = ""
         if action == "input":
             parsed = contract.parse(text, policy=policy)
+            if parsed is None and explicit:
+                # An old controller without the loop alias must not send that control as a normal skill.
+                return {"handled": True, "state": "unavailable",
+                        "line": "Update oh-my-hermes and restart omher to use Persistent Mode."}
             if parsed is None:
                 if (policy != "off" and mode and mode.driver.state == "armed" and mode.owner is ws
                         and not text.lstrip().startswith(("/", "!", "$"))):
@@ -17251,6 +17242,28 @@ class Bridge:
                         mode.hold("New user input")
                     return {"handled": False}
             action, objective = parsed
+        if action == "task":
+            # Rule 110. Only the parsed composer text can specify a card or board.
+            if mode and mode.owner is not None and mode.owner is not ws:
+                raise BridgeError("busy", "Persistent Mode belongs to another window")
+            expected = self.home if bot == "default" else self.home / "profiles" / bot
+            if profile != expected or Path(self._profile_bot(p)["path"]) != expected:
+                raise BridgeError("not_found", "Bot profile changed")
+            try:
+                from omh.plugin_bundle.omh.persistent_background import task_status
+            except ImportError:
+                raise BridgeError("unsupported", "Update oh-my-hermes to inspect a background task.") from None
+            line = await asyncio.to_thread(task_status, profile, bot, objective, board_root=self.home)
+            if (epoch != conn.persistent_epoch or p.get("session") != conn.main_id or ws not in self.clients
+                    or self.conns.get(bot) is not conn or client is not conn.client or not conn.connected
+                    or Path(conn.bot["path"]) != profile or stored != (conn.last_reset_target or conn.main_stored)
+                    or conn.persistent is not mode):
+                raise BridgeError("not_found", "Bot Chat changed")
+            # Keep existing foreground controls but never arm a run or mint a waiting ticket on this read.
+            if mode and mode.driver.state in ("active", "waiting", "armed", "paused"):
+                return {"handled": True, "line": f"{line} Foreground controls apply to this chat.",
+                        "state": mode.driver.state, **({"ticket": mode.ticket} if mode.ticket else {})}
+            return {"handled": True, "line": line}
         if not mode:
             mode = conn.persistent = PersistentChat(conn, contract)
         if mode.owner is not None and mode.owner is not ws:
@@ -17315,7 +17328,7 @@ class Bridge:
                     raise BridgeError("not_found", "Bot profile changed")
                 try:
                     board = await asyncio.to_thread(_persistent_board, self.home)
-                    prepared = await asyncio.to_thread(persistent_background.prepare, profile, bot, mode.stored, objective)
+                    prepared = await asyncio.to_thread(persistent_background.prepare, profile, bot, mode.stored, objective, board=board)
                 except ValueError as exc:
                     raise BridgeError("bad_request", str(exc)) from None
             if (mode.revision != revision or mode.owner is not ws or ws not in self.clients
@@ -17397,6 +17410,8 @@ class Bridge:
             if not chat.her_primed:
                 text = f"{HER_NOTE}\n\n{text.strip()}"
                 her_prime = True
+        if command and self.local_desktop and chat is None and re.match(r"^/(?:dag|agents)[ \t]+\S", text.lstrip(), re.I):
+            text = await asyncio.to_thread(_workflow_task, text)
         stripped_cmd = text.lstrip()
         if command and RESET_COMMAND.match(stripped_cmd) is not None:
             try:
@@ -18105,10 +18120,11 @@ class Bridge:
         kick = res.get("message") if res.get("type") == "send" and isinstance(res.get("message"), str) else ""
         note = res.get("notice") if res.get("type") == "send" else res.get("output")
         if isinstance(note, str) and note.strip():
-            await self._command_note(conn, chat, note.strip(), aside)
+            await self._command_note(conn, chat, note.strip(), aside, goal_pending=None if aside else bool(kick.strip()))
         return kick if kick.strip() else ""
 
-    async def _command_note(self, conn: Conn, chat: FolderChat | None, text: str, aside: str = "") -> None:
+    async def _command_note(self, conn: Conn, chat: FolderChat | None, text: str, aside: str = "", *,
+                            goal_pending: bool | None = None) -> None:
         """A command's answer that runs no turn, shown as the bot's message the way its turn used to show it.
         ``aside`` (the command as typed, from ``chat.command`` while the turn runs): ``command.output`` instead, which
         the app places above the running answer under that command; a ``message`` then would stand for that answer."""
@@ -18118,7 +18134,7 @@ class Bridge:
         opened = not (chat or conn).in_turn
         client = conn.client
         if opened:
-            await self._begin_turn(conn, chat)
+            await self._begin_turn(conn, chat, goal_pending=goal_pending)
             if conn.client is not client:
                 return
         await self._chat_emit(conn, chat, "message", id=uuid.uuid4().hex, text=text)
@@ -21455,8 +21471,7 @@ class Bridge:
         )
         return {"approved": bool(res.get("approved", True))}
 
-    async def op_rooms_retry(self, p) -> dict:
-        """Retry an indeterminate hosted room task via Hermes `groups.retry` (rule 87)."""
+    async def _op_rooms_task_action(self, p, rpc: str, result_key: str) -> dict:
         rid = p.get("room_id")
         task_id = p.get("task_id")
         if not isinstance(rid, str) or not rid.strip():
@@ -21470,26 +21485,16 @@ class Bridge:
         if isinstance(gen, int) and not isinstance(gen, bool):
             kwargs["execution_generation"] = gen
         conn = await self._conn(p.get("bot"))
-        res = await self._call_group_rpc(conn, "groups.retry", **kwargs)
-        return {"retried": bool(res.get("retried", True))}
+        res = await self._call_group_rpc(conn, rpc, **kwargs)
+        return {result_key: bool(res.get(result_key, True))}
+
+    async def op_rooms_retry(self, p) -> dict:
+        """Retry an indeterminate hosted room task via Hermes `groups.retry` (rule 87)."""
+        return await self._op_rooms_task_action(p, "groups.retry", "retried")
 
     async def op_rooms_discard(self, p) -> dict:
         """Discard an indeterminate hosted room task via Hermes `groups.discard` (rule 87)."""
-        rid = p.get("room_id")
-        task_id = p.get("task_id")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
-        if not isinstance(task_id, str) or not task_id.strip():
-            raise BridgeError("bad_request", "task_id is required")
-        kwargs: dict[str, Any] = {"room_id": rid.strip(), "task_id": task_id.strip()}
-        if isinstance(p.get("member_id"), str) and p["member_id"].strip():
-            kwargs["member_id"] = p["member_id"].strip()
-        gen = p.get("execution_generation")
-        if isinstance(gen, int) and not isinstance(gen, bool):
-            kwargs["execution_generation"] = gen
-        conn = await self._conn(p.get("bot"))
-        res = await self._call_group_rpc(conn, "groups.discard", **kwargs)
-        return {"discarded": bool(res.get("discarded", True))}
+        return await self._op_rooms_task_action(p, "groups.discard", "discarded")
 
     async def op_rooms_attach_upload(self, p) -> dict:
         """Upload one attachment for a hosted room message via Hermes `groups.attachment.upload` (rule 87)."""
@@ -22580,11 +22585,18 @@ class Bridge:
             raise BridgeError("bad_request", "active must be a boolean")
         which = "stt_lease" if kind == "stt" else "tts_lease"
         try:
-            await self._voice_send(bot, which, lambda: {"lease": lease, "active": active})
+            reply = await self._voice_send(bot, which, lambda: {"lease": lease, "active": active})
         except BridgeError as e:
             if e.code == "voice_unsupported":
                 return {"supported": False, "active": active}
             raise
+        if kind == "stt" and active and lease == "omher-dictation" and reply.get("action") == "error":
+            # Return only a code. A load failure, even WinError 126, does not identify a missing runtime.
+            error = reply.get("error")
+            missing = reply.get("provider") == "local" and isinstance(error, str) and re.fullmatch(
+                r"msvcp140(?:_1)?\.dll (?:was not found|is missing)\.?", error.strip(), re.ASCII | re.IGNORECASE,
+            )
+            return {"supported": True, "active": True, "warning": "missing_msvcp" if missing else "failed"}
         return {"supported": True, "active": active}
 
     async def op_voice_set_mode(self, p) -> dict:

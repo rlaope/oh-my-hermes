@@ -30,6 +30,10 @@ These surfaces are generated command references, not installed Hermes workflow s
 - Safety boundary: the generated workflow and chart are not execution, target selection, runtime dispatch, model invocation, implementation, review, CI, PR, merge-readiness, or merge evidence.
 - Privacy boundary: goals are stored as digest metadata; supported source metadata is compacted through the standard source metadata allowlist.
 
+## Choosing an execution workflow
+
+In the OMH terminal or local OMHER, use **Agents** (`/agents <task>`) to coordinate workers, **DAG** (`/dag <task>`) for steps with dependencies or **Persistent** (`/persistent start <goal>`) to carry one objective across attempts. The legacy skill IDs below keep existing installations, automation and links working. See [controls and background execution](CODING-OBSERVABILITY.md#persistent-mode-for-a-long-task).
+
 ## Skills
 
 ### oh-my-hermes
@@ -175,6 +179,8 @@ These surfaces are generated command references, not installed Hermes workflow s
 
 ### loop
 
+**Persistent** · Installed skill `ulw-loop`
+
 [omh] Ambitious project goal needing many build cycles: agentic interviewer -> planner -> researcher -> builder -> reviewer cycles until a real gate.
 
 - Category: `goal-loop`
@@ -302,6 +308,7 @@ These surfaces are generated command references, not installed Hermes workflow s
   - Do not treat loop persistence as permission to bypass the selected permission profile.
   - Do not treat a runtime tick as worktree creation, subagent dispatch, connector I/O, implementation, review, CI, merge, publication, or completion evidence.
   - Do not claim goal completion from loop state; require linked goal_ledger/v1 completion evidence.
+  - Inside Persistent, work on the next unmet criterion under the existing checkpoint and budget. Never start a second loop, schedule a separate job or promote a foreground task to background. Outside an admitted run, loading this skill supplies guidance only.
   - When context or token budget runs out, checkpoint or rely on resumable state instead of pretending the loop is complete.
   - External results such as market response, stars, or adoption are waiting states unless observed evidence is supplied.
   - Do not let unattended loop progress bypass verification; missing or failed verification returns to plan/research or waits for evidence.
@@ -545,6 +552,8 @@ These surfaces are generated command references, not installed Hermes workflow s
 - Runs as `ulw-work` capability: `coordinated_scope`
 
 ### ultrawork
+
+**Agents** · Installed skill `ulw-work`
 
 [omh] Accepted plan awaiting implementation: split it into disjoint parallel lanes with per-lane acceptance criteria, verification commands, and owners; prevents two lanes editing the same file.
 
@@ -8005,6 +8014,8 @@ These surfaces are generated command references, not installed Hermes workflow s
 
 ### dag-ulw
 
+**DAG** · Installed skill `dag-ulw`
+
 [omh] Large multi-part job to run on its own: plan it as a graph of small nodes, run the ready ones in parallel through Hermes' delegate_task, verify the goal with a separate node, and repair failed nodes before reporting.
 
 - Category: `agent-coordination`
@@ -8057,7 +8068,7 @@ These surfaces are generated command references, not installed Hermes workflow s
   - Goal loop: verify, repair, extend, verify. Use the profile repair cap (otherwise two). Set `max_repair_cycles` (2–10) at define only on explicit request. From cycle two, re-plan and name the changed `strategy` in `omh_dag action=repair`. Use `omh_dag action=extend` for gaps after all nodes pass (two rounds), or once on a stopped run if `continuation.available` permits new independent work. Take each safe next step in the same turn without asking the person to continue. Preserve and report unresolved failures.
   - A familiar re-run of the same goal may pass `carry_forward` (the base revision) at define: nodes an earlier run at that base accepted unchanged are carried, not run again, and listed; the verify node always runs.
   - Unknown path: scout first; see 'When the path is unknown' in `references/run-loop.md`.
-  - On a messenger, each completion turn's reply is the run's one status line, and dispatch goes as `omh_dag` groups it (one call per category, apart only where a node finishing first lets later work start) so the posts stay bounded; load `references/run-loop.md` for the messenger, repair, extend and export details.
+  - On a messenger, handle missing scope in the same DAG request. Ask one focused question only if a decision blocks the work, then plan, build and verify without requiring another command. Reply with the run's one status line on routine intermediate completions. Give blockers and decisions priority. Dispatch as `omh_dag` groups the calls. Load `references/run-loop.md` for the messenger, repair, extend and export details.
   - A mid-run user message is an interjection, not a stop: answer it briefly and, in the same reply, continue the run — re-read the phase todo when one is active and dispatch or advance the next pending step, or name the armed wait it is waiting on -- handle, bound completion signal, deadline -- instead of re-reading status. Only the user's explicit stop or cancel, or the engine's own completion gate, ends the run; when the interjection changes scope, say so and update the declared plan or todo instead of silently abandoning it. A mid-run message is the latest steering for the active task, not automatically a replacement objective: it replaces the objective when the user says so and steers the current one otherwise.
   - A follow-up that needs new authority, materially expands the scope, or changes external state not already authorized is described first and started only on the user's approval: the turn ends by naming that next action and asking whether to take it, as one question carrying the choices the user has, never by declaring what will not be done; persistence never broadens the authorized scope. A refused escalation is answered the same way, with a safer alternative inside the boundary or the authorization the boundary asks for — never a workaround or an indirect execution.
   - The closing brief scales to the change: one or two sentences for a simple change. Lead with the result and validation; omit abandoned approaches unless they explain a tradeoff, and internal bookkeeping. Disclose requested-but-not-done work and material prepared/unmerged work; omit unrelated non-action footers. Required accounting stays outside this scaling. Order: result -> relevant evidence/limits -> observed accounting (when required) -> specific question (if useful). For a real unresolved user decision or a useful briefing discussion, offer one specific, content-linked question. Completed work needs no question; discussion grants no authority. Never estimate usage.

@@ -216,3 +216,35 @@ export function liveFaceRow(items: TimelineItem[], turn: Turn | null | undefined
   for (let k = at + 1; k < items.length; k++) if (items[k].kind === "assistant") return null;
   return "activity";
 }
+
+// the same rule the transcript draws faces by (Timeline's botSpoke): a bot bubble after another bot bubble hides its
+// face, a command answer always draws its own
+const spoke = (it?: TimelineItem) => it?.kind === "assistant" && !it.command;
+
+/** The bot bubble that carries the live face once an answer landed mid-turn and the bot works on (no live row holds
+ *  the face then): the bubble that draws the face of the last run of bot answers after the live line (or after the
+ *  person's last message when the turn has no line yet). A watch or command bubble draws its own face, so a run stops
+ *  there and those never carry the live one. Without it the chat showed no live face for the rest of the turn while
+ *  the sidebar kept acting the work out. None when neither the line nor the person's message is in the window: an
+ *  older turn's bubble must not come alive. */
+export function midTurnFace(items: TimelineItem[], turn: Turn | null | undefined, faceRow: ReturnType<typeof liveFaceRow>): string | undefined {
+  if (!turn || turn.endedAt != null || faceRow !== null) return undefined;
+  let base = items.findIndex((i) => i.kind === "activity" && i.id === turn.id);
+  if (base < 0) for (let k = items.length - 1; k >= 0; k--) if (items[k].kind === "user") { base = k; break; }
+  if (base < 0) return undefined;
+  for (let k = items.length - 1; k > base; k--) {
+    const it = items[k];
+    if (it.kind !== "assistant" || it.command || it.watch || it.previewOnly) continue;
+    let first = k;
+    while (first - 1 > base && spoke(items[first - 1])) first--;
+    // the run's head draws the face; a watch answer heading it keeps its own still face, and the first plain answer
+    // after it is the one that comes alive (Timeline draws the face there)
+    while (first < k) {
+      const head = items[first];
+      if (head.kind === "assistant" && !head.watch && !head.previewOnly) break;
+      first++;
+    }
+    return items[first].id;
+  }
+  return undefined;
+}

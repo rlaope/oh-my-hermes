@@ -469,6 +469,10 @@ Source: <https://github.com/NousResearch/hermes-agent> at `403e2102634`, `apps/d
 (`raw.css`, `color.css`, `shape.css`, `type.css`) and `apps/desktop/src/themes/portal.ts`. Its surfaces are
 translucent veils over a launch artwork; omher's are opaque, so each is the colour that veil lands on.
 
+The GPT-Live client also adapts the wire protocol and utterance hold from `apps/desktop/src/lib/voice-live-wire.ts`
+and `voice-live-utterance-hold.ts` at `3158e0779add50282a6fa69e16e4eb2a26a9a623` in the same project, under the
+MIT license below.
+
 ```
 MIT License
 

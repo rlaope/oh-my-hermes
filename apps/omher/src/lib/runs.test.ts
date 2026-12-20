@@ -5,7 +5,14 @@ import { fileURLToPath } from "node:url";
 import { markFor } from "../ui/ModelIcon";
 import { attachDelegations, attachOwners, attachPlanned, cliName, countsOf, criteriaCount, criterionStatus, CRITERION_KEY, CRITERION_STATUSES, fromDag, isCliRun, fromDelegation, layerOf, nodeModel, routeTable, sortRuns, span, summary, type AgentRun, type DagRecord, type Delegation, type RouteRecord, liveSpan, lengthOf, firstUnitOf } from "./runs";
 
-const fx = (name: string) => readFileSync(fileURLToPath(new URL(`./__fixtures__/${name}`, import.meta.url)), "utf-8");
+const BRIDGE_FIXTURES: Record<string, string> = {
+  "codex-coexist.json": "../../bridge/tests/fixtures/dag/20261102_235818_fcfb1bdd-96bc7f91f27a766c/codex-coexist.json",
+  "dag-truncated.json": "../../bridge/tests/fixtures/dag-truncated.json",
+  "omh-dap.json": "../../bridge/tests/fixtures/dag/20261026_134438_3ae70257-dac2fb5045223e90/omh-dap.json",
+  "omher-v02.json": "../../bridge/tests/fixtures/dag/20261108_213859_c9a97486-5263f1f7f88abb2d/omher-v02.json",
+  "route-hint-dedup.json": "../../bridge/tests/fixtures/dag/20261028_093610_1b12a114-ba5ac497c940e83f/route-hint-dedup.json",
+};
+const fx = (name: string) => readFileSync(fileURLToPath(new URL(BRIDGE_FIXTURES[name] ?? `./__fixtures__/${name}`, import.meta.url)), "utf-8");
 const rec = (name: string) => JSON.parse(fx(name)) as DagRecord;
 const bridge = JSON.parse(fx("runs-bridge.json")) as { runs: AgentRun[]; handoffs: Record<string, Record<string, string>> };
 

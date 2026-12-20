@@ -79,6 +79,51 @@ knows its reader's language can pass it today.
 
 ## The delegation graph
 
+### Agents or DAG
+
+In the OMH terminal or local OMHER, type a command followed by the
+task. The earlier command names still work.
+
+| What you need | Example | Earlier command |
+| --- | --- | --- |
+| **Agents** for workers you can steer individually | `/agents Check the API and docs in parallel` | `/ulw-work` |
+| **DAG** for steps that depend on each other | `/dag Build the API, connect the screen and test both` | `/dag-ulw` |
+| **Persistent** for one goal across repeated attempts | `/persistent start Fix the failing build and verify it` | `/ulw-loop` |
+
+`Agents: <task>` and `DAG: <task>` also select the corresponding
+workflow. In the terminal, typing `/dag` alone opens the graph.
+`/agents` alone points to the Hermes dashboard. With an empty composer,
+press Down to choose a worker, Enter to open its session, `s` to steer or
+`x` to stop. The normal list stays available for independent workers.
+The tree appears when the work has dependencies or nested delegation.
+
+The old loop's planning, implementation and review cycle now runs
+inside the Persistent budget. It does not start another controller.
+`/ulw-loop <goal>` is a local foreground shortcut. Hermes' native
+`/loop 5m` timer and `/goal` controls keep their own behavior.
+
+### Asking for work in a messenger
+
+| Where | Agents and DAG | Persistent background work |
+| --- | --- | --- |
+| Discord and Telegram | `agents review the API and tests` or `/dag fix the build` | `/persistent start Fix the build and verify it` |
+| Slack | `agents review the API and tests` or `/hermes dag fix the build` | `/hermes persistent start Fix the build and verify it` |
+| Mattermost and Matrix | Existing Hermes routing and progress replies | No OMH background shortcut |
+
+In a DM or a sender-isolated conversation, start a message with a clear
+task such as `dag build the checkout screen and verify payment`. Hermes
+can ask for a missing decision, plan the steps, build and verify within
+the same request. There is no separate interview command to remember.
+A question about a workflow or a quoted example leaves the shortcuts idle.
+Bare `/agents` keeps its native dashboard action. Normal requests still
+use Hermes routing. A description of a long task alone cannot start
+background work.
+
+Slack needs an enabled Hermes command and a workspace-bound original event.
+In a Slack thread, mention the bot and type the command in the message,
+for example `@bot /persistent status`. Use the same conversation for
+controls. See the [supported events and permissions](HERMES_AGENT_INTEGRATION_RUNBOOK.md#persistent-mode-in-external-hermes-clients).
+
 What the delegated work of one conversation looks like as a graph: who started
 whom, and, for parts with recorded dependencies, what waits on what. A header
 names the task count, the run and its state; then the nodes stand in
@@ -179,7 +224,7 @@ Where it shows:
   running ones kept in sight, before its last row counts what is cut; its
   shut all-done layers are the first rows cut. Once every
   lane has settled (done, failed, interrupted or unknown, and no lane left
-  out by the reader) and a dag-ulw run is over as a run, the tree is one
+  out by the reader) and a DAG run is over as a run, the tree is one
   line, `DAG · <name> · done 5/6 · 1 failed`, until the graph lingers out
   of the HUD.
 - **`/dag`** opens the graph full screen in the pager, as boxes with their
@@ -198,28 +243,32 @@ Where it shows:
   `not live · last update 12s ago` line, the age of the data it shows (from
   the HUD's read, not from the last redraw). It sends nothing anywhere: no key
   there reaches the gateway, a child or a chat. One conversation has one
-  graph, so it offers no other run to switch to. For a dag-ulw run the page
+  graph, so it offers no other run to switch to. For a DAG run the page
   ends with the run's critical path and its bottlenecks, the nodes the most
   others wait on (`dag_core`).
 
-  ![/dag in a dark terminal: Export API folded, Verify export highlighted, the running Export button in the dag-ulw aura, Node details for the running node and the highlighted one](../assets/omh-dag-pager.png)
+  ![/dag in a dark terminal: Export API folded, Verify export highlighted, the running Export button in the DAG aura, Node details for the running node and the highlighted one](../assets/omh-dag-pager.png)
 - **Slack, Discord, Telegram, Mattermost and Matrix** never get the box
   drawing. They see a delegated run, the conversation's lanes that no end
   post has closed yet, at three moments. Each is appended to the reply Hermes
-  is already sending; OMH sends no message of its own.
+  is already sending. 🔵 Agents covers ordinary workers and teams. 🟣 DAG
+  counts only the recorded steps of a plan. If a worker runs alongside
+  a three-step DAG, its progress and finish are tracked separately.
+  The DAG still has three steps, even when the worker finishes later.
   - **Start, once:** a code block with the run's size, then one line per
     layer listing its tasks' titles. It has at most eight layer lines, then
     `+N more` for the tasks left out. A line names the titles that fit 72
     cells and counts the rest (`+2`).
 
     ```
-    DAG · delegation · 3 tasks · 1 layer
+    🔵 Agents · 3 tasks · 1 layer
     1  Refresh HUD docs · Polish HUD CLI · Update HUD tests
     ```
 
-  - **During:** no graph. On a turn where the counts changed since the last
-    post, one plain line:
-    `DAG delegation · 1/3 done · 1 running · 1 failed (Update HUD tests)`.
+  - **During** a change in progress can add a single line such as
+    `🔵 Agents · 1/3 done · 1 running · 1 failed (Update HUD tests)` or
+    `🟣 DAG export feature · 1/3 done · 1 running`. A pause also matters
+    when the counts stay the same. A decision or blocker takes precedence.
   - **End, once:** each lane under Done, Failed or Stopped, the lane that
     failed first (by when Hermes reported it stopped), and the totals. It goes
     on the first reply after every lane has settled. A run a start opened also
@@ -234,7 +283,7 @@ Where it shows:
     recorded) is listed only while one is in flight, so an end post has none.
 
     ```
-    DAG · delegation · ended
+    🔵 Agents · ended
     ✓ Done     Polish HUD CLI
     ✗ Failed   Update HUD tests (no model call)
     ▪ Stopped  Refresh HUD docs (interrupted)
@@ -248,7 +297,7 @@ Where it shows:
   that has sent nothing yet gets its start too. Nothing is posted when the
   graph's fingerprint (structure, states and labels, never elapsed time) is
   the one last posted, unless time alone has brought a stalled end, or when a
-  running run's counts did not change. Nothing is posted unless the post can
+  running workflow's progress and hold state did not change. Nothing is posted unless the post can
   be recorded in the ledger. A start or
   end block goes only when it and the reply together fit nine tenths of the
   platform's single-message cap, measured the way Hermes' adapter measures it:
@@ -275,8 +324,8 @@ it.
 What it shows, and what it leaves as `?`:
 
 - **Edges** are recorded, never inferred: a dispatch (a parent started this
-  child), a `depends_on` from an `omh_team` part, a dag-ulw node or a fanout
-  unit, or where a node a dag-ulw run added came from: a repair (from the
+  child), a `depends_on` from an `omh_team` part, a DAG node or a fanout
+  unit, or where a node a DAG run added came from: a repair (from the
   node it repairs) or an extend (from the node whose check found the work
   missing). The tree layout nests an added node under that node. Lanes one
   turn dispatched form a `wave N · HH:MM`; a later wave is later, not
@@ -329,7 +378,7 @@ What it shows, and what it leaves as `?`:
     (`compression.in_place: false`) is read through the session it went on
     in: its state, model calls and output tokens are those of every segment
     it ran in, and its stop, which Hermes files under the new id, is its
-    own (`omh_dag` reads it so too, so a dag-ulw node whose child came back
+    own (`omh_dag` reads it so too, so a DAG node whose child came back
     is not offered again after a Hermes restart). Only when Hermes recorded
     no continuation is it `unknown` (`compacted`).
   - An `omh_team` part takes the state of the child its latest attempt
@@ -345,7 +394,7 @@ What it shows, and what it leaves as `?`:
     15 minutes after that. One with a unit still prepared or running stays
     24 hours, the time a delegation record is kept. A fanout prepared once and
     never dispatched no longer reads `waiting` a month later.
-  - A dag-ulw node takes the state its `omh_dag/v1` run derives: accepted or
+  - A DAG node takes the state its `omh_dag/v1` run derives: accepted or
     repaired is `done`, failed or blocked is `failed`, a node handed out
     with no child yet is `dispatched`, a node whose child returned and that
     the parent has not settled is `dispatched` (`returned`), and a node
@@ -417,9 +466,9 @@ What it shows, and what it leaves as `?`:
     toward its title up to 48 cells, and a title longer still is cut in its
     middle, at words, so its end stays.
 
-    ![The dag-ulw plan block in the OMH TUI transcript: Export API handed out as the start node, the button, the docs and the CLI flag waiting on it in the next frontier, and the verification node waiting on all three](../assets/omh-tui-dag-ulw-plan-block.png)
+    ![The DAG plan block in the OMH TUI transcript: Export API handed out as the start node, the button, the docs and the CLI flag waiting on it in the next frontier, and the verification node waiting on all three](../assets/omh-tui-dag-ulw-plan-block.png)
 
-    ![A dag-ulw run in the OMH TUI mid-run: the two done layers shut, the verification node open with its child's last call and reply, the extend round hanging under it, the CSV node blocked with its child's reason, its repair running beneath it and the CSV docs beside it, each with its child's check and its own line under it, and the plan holding one item per layer](../assets/omh-tui-dag-ulw-run.png)
+    ![A DAG run in the OMH TUI mid-run: the two done layers shut, the verification node open with its child's last call and reply, the extend round hanging under it, the CSV node blocked with its child's reason, its repair running beneath it and the CSV docs beside it, each with its child's check and its own line under it, and the plan holding one item per layer](../assets/omh-tui-dag-ulw-run.png)
 
 The structure comes from a metadata-only record, `delegation_ledger/v1` under
 `<omh_home>/runtime/delegation/`, that OMH writes from Hermes' own
@@ -439,7 +488,7 @@ session that wrote them, and Hermes names the new session as the parent when
 a child stops later. The graph reads every session of the conversation, as
 the compaction links in `state.db` join them, and a stop filed under the new
 session joins the child it names; `omh_dag` reads that stop the same way,
-so a dag-ulw node whose child came back reads `returned` there too, and a
+so a DAG node whose child came back reads `returned` there too, and a
 Hermes restart after it does not offer the node again. Its chat posts go on
 from the last post any of those sessions recorded, so the run is not
 announced again. Hermes'
@@ -482,7 +531,7 @@ waiting dim, and the box `/dag` highlights in the violet the gradient starts
 at. The edges between two frontiers are dim, each group in blue where a
 child of it runs (the one connector, where it leads into a frontier with a
 node running). Every state keeps its glyph and its word, so
-nothing is told by colour alone. Where the composer's `dag-ulw` aura moves
+nothing is told by colour alone. Where the composer's `DAG` aura moves
 (truecolor, motion on), a running node's box border and title in `/dag`, and
 its title in the tree under the composer, run through that aura with its
 band moving; the graph printed into the transcript never does. The tree's edges step from violet through
@@ -509,39 +558,67 @@ prints plain text. A chat post is always plain text.
 
 ### Persistent mode for a long task
 
-Choose where the work should run. By default, only a direct
-`/persistent` command can start it.
+Use a Hermes goal for a goal loop in one conversation. Use `DAG` to
+execute a dependency graph. Choose Persistent Mode when the **same
+objective may need several graphs or worker sessions**. One checkpoint
+ties the attempts together and carries the remaining budget forward.
 
-| Where you ask | What to send | What happens when you close the app |
+Suppose a change passes the normal login test but still fails for an
+expired token. Once the verifier has used its ordinary repair attempts,
+OMH can build another graph for the expired-token failure. The first
+change of strategy isolates a reproducible case. A second compares an
+alternative design and has it critiqued before editing. The new graph
+keeps the original checks, including login, and requires fresh review.
+The earlier failure stays in the history. OMH does not spend a new
+strategy on a missing report, a cancelled node or a human decision.
+
+| Where you ask | What to send | What happens when you leave |
 | --- | --- | --- |
-| Discord or Telegram DM | `/persistent start Check the latest build and summarize failures` | The Hermes gateway keeps working in that chat. |
-| OMH terminal or local OMHER Bot Chat | `/persistent background Compare the two reports in /work/reports and summarize the differences` | Once you see a task ID, the Hermes Kanban dispatcher owns the task. |
+| Discord or Telegram DM | `/persistent start Check the latest build and summarize failures` | A Hermes Kanban worker owns the task. |
+| Slack DM with the command enabled | `/hermes persistent start Check the latest build and summarize failures` | The same worker runs. Check `/hermes persistent status` in this DM. |
+| OMH terminal or local OMHER Bot Chat | `/persistent background Compare the reports in /work/reports and summarize the differences` | Wait for the task ID. The worker can continue after you close the window. |
 | Same local conversation | `/persistent start Fix the failing tests and verify the fix` | The foreground loop pauses when you leave. |
 
-For either background path, keep the computer running and the Hermes
-gateway online. Hermes may pause for input or stop at a limit. OMH does
-not install a service or move work to another machine.
+**Background work.** Keep the computer running and the Hermes gateway
+available. Each entry point uses the same Kanban goal worker. Give it
+a self-contained objective. Its scratch workspace is separate from
+the original chat and Hermes removes it after completion. Specify a
+durable destination for files you want to keep. The card stores the
+request. A receipt confirms its current state, not its completion.
 
-**Discord and Telegram.** Include the objective in the same message.
-While a turn runs, check `/goal status` in that chat, then use
-`/goal pause` or `/goal clear`. To interrupt a turn already in progress,
-also send `/stop`. Use `/persistent resume` for the remaining budget.
-See the
-[Hermes integration runbook](HERMES_AGENT_INTEGRATION_RUNBOOK.md#persistent-mode-in-external-hermes-clients)
-for permissions, budgets and compatibility.
+A status such as `🟢 Persistent · 🟣 DAG · 1/3 tasks done · running in the background`
+describes a confirmed current attempt. Its fraction belongs to that DAG.
+A finished attempt can leave the objective open. If the current attempt
+cannot be confirmed, the reply gives only the objective state. Holds
+explain the next available action. A finished card without review evidence
+stays unverified.
 
-**Independent local task.** Give the worker all the context it needs.
-It starts in a separate scratch directory without your chat history.
-Hermes removes that directory on completion. Specify a durable destination
-for files you want to keep. Hermes stores the objective in Kanban and
-reports the card's state. The receipt includes a lookup command pinned
-to that profile and board. Replace `show` with `block` to hold a ready
-or running card. Blocking a card does not undo work already performed.
-An identical request in the same session on the same board reuses the
-task ID while the card exists. A missing receipt is a reason to check
-the board before retrying. The task uses the profile's round and runtime
-limits and permits one retry. A configured foreground spend cap prevents
-background submission.
+- On Slack use `/hermes persistent status` and the same control verbs in the original chat.
+- On Discord or Telegram use `/persistent status`, `/persistent pause`,
+  `/persistent resume` or `/persistent stop` in the same chat. See the
+  [integration runbook](HERMES_AGENT_INTEGRATION_RUNBOOK.md#persistent-mode-in-external-hermes-clients)
+  for permissions and compatibility.
+- In a local client use `/persistent status <task-id> [board]` in the
+  same profile, even from a new conversation. The receipt also gives a
+  native lookup command pinned to the original profile and board.
+  Replace `show` with `block` to hold a ready or running card.
+- If the gateway restarts, the same queued card can run when dispatch
+  resumes. A charged worker failure permits one replacement attempt.
+  An interrupted write, lost receipt, stale claim, changed workspace or
+  spent budget can require intervention. Check the existing card before
+  submitting again. Blocking a task never undoes earlier changes.
+
+The first worker turn starts the objective clock. Worker sessions share
+the turn and runtime limits and at most two changes of strategy. A
+configured foreground spend cap prevents a background handoff. The
+plugin checks the native claim before admitting work. A pending write
+survives a restart until accounted for. An OMH tool rule that requests
+approval pauses an unattended objective for a human decision.
+For local models, automatic tool selection makes `omh_dag` available to
+the assigned worker. An explicitly pinned `lean` toolset cannot run a DAG.
+The worker cannot finalize a tracked code change on a model answer alone. Each active
+graph needs verification and independent review. A report without code or
+a graph can finish without an independent verification claim.
 
 **Foreground conversation.** You can also send `/persistent start`
 alone, then type the objective in your next message.
@@ -570,9 +647,9 @@ A plain answer without those checks can only be reported as unverified.
 Set `persistent_mode` in the active Hermes profile's `config.yaml`.
 Use `explicit` for slash commands only, `natural` to also accept local
 foreground requests like “Keep working until all tests pass”, or
-`off` to block starts, resumes and further foreground rounds. Status,
-pause and stop remain available. Changing this setting leaves existing
-Hermes goals and Kanban tasks in place. Stop each one where it runs.
+`off` to prevent new starts, resumes and further persistent turns.
+Status, pause and stop remain available. This setting does not interrupt
+a running command or remove earlier cards. Stop each task where it runs.
 
 These are the defaults for the local controller. Use block-style YAML.
 
@@ -599,7 +676,10 @@ so a running turn can cross a limit.
 
 The session file under `OMH_HOME/runtime/persistent/` stores the limits,
 counters, run identifiers and fingerprints. The objective and tool output
-stay out of that file. Hermes retains its usual conversation history.
+stay out of that file. Background checkpoints live under
+`HERMES_HOME/omh-persistent/` in the assigned profile. They hold
+identifiers, digests, budget counters, strategy and run links. Hermes
+retains its usual conversation history and the task body in Kanban.
 
 ### Repair limits and independent follow-up work
 

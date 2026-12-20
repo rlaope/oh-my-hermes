@@ -121,7 +121,6 @@ ADOPTION_DECISIONS: tuple[str, ...] = (
 # switch story, adoption is one-way.
 _PORTABILITY_OPERATIONS: tuple[str, ...] = ("export", "import", "provider_switch")
 
-_SETTLED_STATUSES = frozenset({"ready", "missing", "risky"})
 _UNSETTLED_STATUSES = frozenset({"unknown", "not_observed"})
 
 _RECEIPT_KEYS = {"receipt_id", "provider_id", "scope", "operation", "observed_at", "postcondition"}

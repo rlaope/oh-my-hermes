@@ -21,13 +21,14 @@ omh -p &lt;profile&gt;</code></pre>
 </section><section class="docs-section" id="surfaces"><h2>智能体引擎、终端前端还是桌面应用？</h2>
 <p>Hermes Agent 负责引擎部分：模型调用、工具、会话状态和审批处理。OMH 终端界面绘制终端前端并转发受支持的请求。<a href="/desktop/download/">omher 桌面应用</a>则为机器人和线程提供图形界面。换一个前端，并不意味着用 OMH 模型执行引擎替代 Hermes。</p>
 <p>如果宿主提供原生共享网关 API，适配器会通过它接入；否则使用 Hermes 的 stdio 网关入口。选择依据是可用的宿主 API，而不是根据错误字符串猜测。接入成功，也不代表每个宿主版本或终端都支持每个控制操作。</p>
-<figure><img src="/assets/omh-dag-ulw-tui-poster.webp" width="1280" height="960" loading="lazy" alt="OMH 现有终端演示画面，显示 dag-ulw 任务图及各工作分支的状态"><figcaption>复用网站现有终端演示画面。它用于说明界面，不是实时运行记录或平台认证。</figcaption></figure>
+<figure><img src="/assets/omh-dag-ulw-tui-poster.webp" width="1280" height="960" loading="lazy" alt="OMH 现有终端演示画面，显示 DAG 任务图及各工作分支的状态"><figcaption>复用网站现有终端演示画面。它用于说明界面，不是实时运行记录或平台认证。</figcaption></figure>
 </section><section class="docs-section" id="controls"><h2>会话与任务图控制</h2>
+<p>在 <code>/agents</code> 后写上任务，即可分工并查看每个智能体的进度。输入框为空时，按 ↓ 选择智能体，按 Enter 打开会话。若步骤相互依赖，请在 <code>/dag</code> 后写上任务。单独输入 <code>/dag</code> 可查看任务图。</p>
 <p>打开 <code>/sessions</code> 查看有权访问的对话。选择器区分可恢复会话与只能查看记录的条目。重命名和删除需要明确操作；浏览会话列表不会执行历史提示词。审批选择会转交给 Hermes，而不是由前端自动决定。</p>
 <p>智能体列表和运行树提供针对特定对象的控制。在高亮子任务上按 <code>x</code>，再按一次确认，会请求中断；按 <code>s</code> 则发送你明确输入的引导文本。在某次运行的顶层行确认 <code>x</code>，会记录暂停状态，并请求 Hermes 中断该次运行的子任务和父轮次。它不会取消无关智能体，也不会关闭会话。</p>
-<p>在已暂停的运行中，<code>r</code> 只把已停止的节点作为新尝试重新打开，并发送继续提示；如果有正在运行的轮次，该提示会排在其后。确认回执的数量不能证明每个子任务已经停止。任务图依赖与验证方面，请继续阅读<a href="/docs/dag-ulw/">使用 dag-ulw 进行图工程</a>。</p>
+<p>在已暂停的运行中，<code>r</code> 只把已停止的节点作为新尝试重新打开，并发送继续提示；如果有正在运行的轮次，该提示会排在其后。确认回执的数量不能证明每个子任务已经停止。任务图依赖与验证方面，请继续阅读<a href="/docs/dag-ulw/">使用 DAG 进行图工程</a>。</p>
 </section><section class="docs-section" id="stop"><h2>Esc 只中断父轮次，不会停止所有子任务</h2>
-<p>当 Esc 用作停止键时，它只请求中断父轮次。已运行的 dag-ulw 子任务仍可继续。请阅读剩余子任务提示，检查运行树；需要暂停整次运行时，使用需要确认的运行暂停控件。不要把父轮次已停止的指示当作全局取消回执。</p>
+<p>当 Esc 用作停止键时，它只请求中断父轮次。已运行的 DAG 子任务仍可继续。请阅读剩余子任务提示，检查运行树；需要暂停整次运行时，使用需要确认的运行暂停控件。不要把父轮次已停止的指示当作全局取消回执。</p>
 <p>按键含义取决于上下文：Esc 可能关闭选择器，也可能在 Vim INSERT 模式中切换到 NORMAL 模式，而不是停止轮次。定向中断或暂停，不会回滚已经发生的文件修改、消息或其他外部影响。重试或恢复前请检查这些影响。</p>
 </section><section class="docs-section" id="recovery"><h2>网关断连与平台限制</h2>
 <p>对于符合恢复条件、已失败的网关子进程，恢复机制可以在有限重试次数内重新建立连接并恢复当前会话。未回答的问题会关闭，运行中的轮次会被报告为丢失。恢复机制绝不会自动重发该轮次。明确重新提交之前，请检查历史和外部影响，因为确认回执不确定，并不意味着什么都没发生。</p>

@@ -282,20 +282,36 @@ check-then-use window remains under the per-user temp root.
   create` printed, never the model's word. The matrix and its residuals are in
   [`docs/PR-DELIVERY-GRANT.md`](PR-DELIVERY-GRANT.md);
   `tests/test_pr_delivery_grant.py` holds it.
-- **Persistent Mode**. Only a direct `/persistent` request can hand off
-  background work. The existing `pre_gateway_dispatch` hook can rewrite a
-  Discord or Telegram command in a sender-isolated session to a native
-  `/goal` command. It checks the sender, command owner, access to both
-  commands, profile and session controls on Hermes' executor. The host
-  owns admission, goal state, delivery and subsequent turns. OMH starts
-  no service and opens no connection. The terminal and local OMHER can
-  instead submit one independent goal to the selected Hermes Kanban board
-  through their existing CLI paths. See
-  [the terminal contract](OMH-TUI-BOUNDARY.md) and
-  [desktop rule 109](OMHER-BOUNDARY.md). Ordinary messages cannot queue
-  either kind of work. Natural-language activation is an opt-in for a
-  local foreground conversation only.
-- **Desktop pane run events**: after an `omh_dag` call that wrote a dag-ulw
+- **Persistent Mode**. Only a direct command can hand off work.
+  Local `/ulw-loop <goal>` enters the same foreground controller and
+  never authorizes a background job. Skill selection, including the
+  legacy loop skill in a messenger, grants no automatic continuation.
+  In a sender-isolated Discord, Slack or Telegram chat, `pre_gateway_dispatch`
+  checks the raw input and issues a short-lived, single-use ticket.
+  The authorized slash handler rechecks the source, profile, commands
+  and permissions before calling Hermes' own Kanban functions for that
+  chat's card. Slack requires an original message timestamp or slash
+  trigger ID. Its workspace, user, channel, thread and command arguments
+  must match the host event. The same checks cover the Agents and DAG
+  shortcuts. In a thread the Slack message timestamp identifies the
+  invocation and the thread root identifies the conversation. Shared
+  multi-person DMs, ambiguous events and replayed inputs are excluded.
+  Only native notifications to the requesting Discord or Telegram DM may
+  be subscribed. Slack status stays in the requesting conversation because
+  the notification subscription cannot bind a workspace. Existing tagged native goals keep their controls. The
+  [terminal](OMH-TUI-BOUNDARY.md) and
+  [local desktop](OMHER-BOUNDARY.md) submit through their existing
+  Hermes CLI paths. No new daemon, transport, network call or timer.
+  The assigned profile's `omh-persistent/` holds locked metadata-only
+  checkpoints. Inside a worker, read-only board evidence ties the native
+  task, claim and run to that checkpoint. Pre-turn and tool hooks account
+  for budgets, pending operations, replacement sessions and live checks.
+  After a settled failure, the controller may prepare at most two linked
+  successor graphs within the same objective. Only Hermes dispatches
+  their nodes. A new graph by itself proves no work ran. In an interactive
+  local session, the foreground controller uses the same replan and
+  verification logic. Optional natural requests remain foreground-only.
+- **Desktop pane run events**: after an `omh_dag` call that wrote a DAG
   run's stored record (a new define, a node handed out, a settle of any
   outcome, a woken park, a repair, an extend, the first cancel, an export),
   the tool makes one in-process call into Hermes' own plugin API,

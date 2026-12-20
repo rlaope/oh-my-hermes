@@ -185,79 +185,38 @@ def _record_kanban_transition(
     return entry
 
 
-def kanban_task_claimed(
-    *,
-    task_id: str = "",
-    board: str = "",
-    board_id: str = "",
-    assignee: str = "",
-    worker: str = "",
-    run_id: str = "",
-    profile_name: str = "",
-    session_id: str = "",
-    **_kwargs: Any,
-) -> dict[str, Any]:
-    return _record_kanban_transition(
-        "claimed",
-        task_id=task_id,
-        board=board,
-        board_id=board_id,
-        assignee=assignee,
-        worker=worker,
-        run_id=run_id,
-        profile_name=profile_name,
-        session_id=session_id,
-    )
+def _make_kanban_transition_hook(transition: str) -> Any:
+    def _hook(
+        *,
+        task_id: str = "",
+        board: str = "",
+        board_id: str = "",
+        assignee: str = "",
+        worker: str = "",
+        run_id: str = "",
+        profile_name: str = "",
+        session_id: str = "",
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
+        return _record_kanban_transition(
+            transition,
+            task_id=task_id,
+            board=board,
+            board_id=board_id,
+            assignee=assignee,
+            worker=worker,
+            run_id=run_id,
+            profile_name=profile_name,
+            session_id=session_id,
+        )
+
+    _hook.__name__ = f"kanban_task_{transition}"
+    return _hook
 
 
-def kanban_task_completed(
-    *,
-    task_id: str = "",
-    board: str = "",
-    board_id: str = "",
-    assignee: str = "",
-    worker: str = "",
-    run_id: str = "",
-    profile_name: str = "",
-    session_id: str = "",
-    **_kwargs: Any,
-) -> dict[str, Any]:
-    return _record_kanban_transition(
-        "completed",
-        task_id=task_id,
-        board=board,
-        board_id=board_id,
-        assignee=assignee,
-        worker=worker,
-        run_id=run_id,
-        profile_name=profile_name,
-        session_id=session_id,
-    )
-
-
-def kanban_task_blocked(
-    *,
-    task_id: str = "",
-    board: str = "",
-    board_id: str = "",
-    assignee: str = "",
-    worker: str = "",
-    run_id: str = "",
-    profile_name: str = "",
-    session_id: str = "",
-    **_kwargs: Any,
-) -> dict[str, Any]:
-    return _record_kanban_transition(
-        "blocked",
-        task_id=task_id,
-        board=board,
-        board_id=board_id,
-        assignee=assignee,
-        worker=worker,
-        run_id=run_id,
-        profile_name=profile_name,
-        session_id=session_id,
-    )
+kanban_task_claimed = _make_kanban_transition_hook("claimed")
+kanban_task_completed = _make_kanban_transition_hook("completed")
+kanban_task_blocked = _make_kanban_transition_hook("blocked")
 
 
 def on_human_input_request(**_kwargs: Any) -> dict[str, Any]:

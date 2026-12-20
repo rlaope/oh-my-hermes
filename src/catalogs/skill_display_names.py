@@ -114,3 +114,26 @@ def omh_skill_display_name(name: str) -> str:
     if text.startswith(prefix):
         return text
     return f"{prefix}{text}"
+
+
+# These are human-facing workflows. Installed directory names, host skill
+# frontmatter and recorded workflow keys remain stable across upgrades.
+WORKFLOW_TITLES = {"ultrawork": "Agents", "dag-ulw": "DAG", "loop": "Persistent"}
+
+
+_WORKFLOW_LABELS = {
+    alias: title
+    for name, title in WORKFLOW_TITLES.items()
+    for alias in (name, omh_skill_display_name(name))
+}
+
+
+def workflow_title(identifier: str) -> str:
+    """Map a canonical or installed workflow ID to its short title, leaving other text alone."""
+    return _WORKFLOW_LABELS.get(identifier, identifier)
+
+
+def public_skill_name(name: str) -> str:
+    """Label a catalog skill in menus or prose. Never use a title to build a file path."""
+    name = name.strip()
+    return _WORKFLOW_LABELS.get(name, omh_skill_display_name(name))

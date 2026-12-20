@@ -282,12 +282,12 @@ retroactively changed, and third-party sections still share the host's budget.
 The `pre_tool_call` hook enforces
 user-authored toolcall rules (a matching rule returns the host's block
 directive), and blocks a `write_file` or `patch` into a store OMH's own code
-keeps under `<omh_home>/runtime/` (the journal, delegation ledger, dag-ulw run
+keeps under `<omh_home>/runtime/` (the journal, delegation ledger, DAG run
 records, research fetch receipts, runtime runs and plan todos), because a line
 a tool call writes there cannot be told apart from one OMH observed
-(`plugin_bundle/omh/evidence_store_guard.py`). A dag-ulw node's handoff report
+(`plugin_bundle/omh/evidence_store_guard.py`). A DAG node's handoff report
 is the one file there a model writes, and it passes. The same hook holds a
-dag-ulw node's child, and any child it spawns, to that node's `write_scope`
+DAG node's child, and any child it spawns, to that node's `write_scope`
 for `write_file` and `patch` inside the workspace `omh_dag define` pinned
 (`plugin_bundle/omh/dag_scope_guard.py`); a parent, an ordinary child, a node
 with no scope, and a settled node or cancelled run are not held. A node defined
@@ -730,7 +730,7 @@ The profile mapping is deliberately narrow:
 profiles omit the binding entirely. OMH has no `pi` profile: a pi or generic
 alias is treated as an unmapped generic boundary, not as a new executor.
 Canonical Hermes display names come from the catalog (for example,
-`ultrawork` displays as `/ulw-work` and `ultraqa` as `/ulw-qa`); the
+Agents uses the installed `ultrawork` skill under `/ulw-work` and `ultraqa` as `/ulw-qa`); the
 canonical `skill_id` remains unchanged in the metadata.
 
 Availability is an evidence state machine, not an installation probe. The

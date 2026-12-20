@@ -3,24 +3,24 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Watch Hermes Agent subagents and dag-ulw runs live | omher</title>
-    <meta name="description" content="omher shows a Hermes Agent bot&#x27;s subagents and OMH dag-ulw runs as a live, read-only plan graph, next to the terminal coding-agent sessions you start yourself.">
+    <title>Watch Hermes Agent subagents and DAG runs live | omher</title>
+    <meta name="description" content="omher shows a Hermes Agent bot&#x27;s subagents and OMH DAG runs as a live, read-only plan graph, next to the terminal coding-agent sessions you start yourself.">
     <link rel="canonical" href="https://omher.app/desktop/subagents/">
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
-    <meta property="og:title" content="Watch Hermes Agent subagents and dag-ulw runs live">
-    <meta property="og:description" content="omher shows a Hermes Agent bot&#x27;s subagents and OMH dag-ulw runs as a live, read-only plan graph, next to the terminal coding-agent sessions you start yourself.">
+    <meta property="og:title" content="Watch Hermes Agent subagents and DAG runs live">
+    <meta property="og:description" content="omher shows a Hermes Agent bot&#x27;s subagents and OMH DAG runs as a live, read-only plan graph, next to the terminal coding-agent sessions you start yourself.">
     <meta property="og:url" content="https://omher.app/desktop/subagents/">
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta property="og:image:alt" content="Oh My Hermes brings parallel agents and verified results to Hermes Agent.">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Watch Hermes Agent subagents and dag-ulw runs live">
-    <meta name="twitter:description" content="omher shows a Hermes Agent bot&#x27;s subagents and OMH dag-ulw runs as a live, read-only plan graph, next to the terminal coding-agent sessions you start yourself.">
+    <meta name="twitter:title" content="Watch Hermes Agent subagents and DAG runs live">
+    <meta name="twitter:description" content="omher shows a Hermes Agent bot&#x27;s subagents and OMH DAG runs as a live, read-only plan graph, next to the terminal coding-agent sessions you start yourself.">
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:image:alt" content="Oh My Hermes brings parallel agents and verified results to Hermes Agent.">
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="../../favicon.ico" sizes="48x48">
@@ -109,8 +109,8 @@
 
       <article class="docs-content">
         <header class="docs-hero docs-hero--clean">
-          <h1>Watch Hermes Agent subagents and dag-ulw runs live</h1>
-          <p>omher is the open-source desktop app for Hermes Agent bots, from the Oh My Hermes (OMH) project. When a bot splits work across subagents, or runs an OMH dag-ulw plan, omher draws the run as a graph and updates it while the run goes, read-only.</p>
+          <h1>Watch Hermes Agent subagents and DAG runs live</h1>
+          <p>omher is the open-source desktop app for Hermes Agent bots, from the Oh My Hermes (OMH) project. When a bot splits work across subagents, or runs an OMH DAG plan, omher draws the run as a graph and updates it while the run goes, read-only.</p>
         </header>
 
         <nav class="docs-toc docs-toc--mobile" aria-label="omher pages">
@@ -123,11 +123,11 @@
         </nav>
 
         <section class="docs-section" id="plans">
-          <h2>The Plans graph for dag-ulw runs</h2>
+          <h2>The Plans graph for DAG runs</h2>
           <figure class="desktop-shot">
-            <img src="/assets/omher-terminals.webp" width="1280" height="720" loading="lazy" alt="omher with a Claude Code terminal running a search audit with five subagents on the left and a dag-ulw graph of five lanes on the right, two lanes running and three waiting">
+            <img src="/assets/omher-terminals.webp" width="1280" height="720" loading="lazy" alt="omher with a Claude Code terminal running a search audit with five subagents on the left and a DAG graph of five lanes on the right, two lanes running and three waiting">
           </figure>
-          <p>A dag-ulw run and a coding agent's sub-runs open as a plan. The graph shows each part with the model, effort and category it ran on, the parts it waits on, and the latest lines of the part you pick; there is a full view (⌘⇧G). A part that names a pull request shows its state and checks, read through your own <code>gh</code>.</p>
+          <p>A DAG run and a coding agent's sub-runs open as a plan. The graph shows each part with the model, effort and category it ran on, the parts it waits on, and the latest lines of the part you pick; there is a full view (⌘⇧G). A part that names a pull request shows its state and checks, read through your own <code>gh</code>.</p>
           <p>omher reads the run records and handoff files only for runs whose session belongs to the bot, and never settles, retries or cancels a run. A helper whose log has not moved for 10 minutes is shown as quiet with the time of its last log, never as failed.</p>
         </section>
 

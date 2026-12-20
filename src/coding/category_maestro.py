@@ -182,32 +182,28 @@ def read_category_maestro_config(omh_home: Path) -> dict[str, object] | None:
     }
 
 
-def _raw_document(omh_home: Path) -> dict[str, object]:
-    """Return the on-disk document for editing; raise on one this code does not own.
-
-    An existing file the writers do not recognize (different schema_version,
-    non-object profiles, unparseable JSON) is never overwritten — losing a
-    hand-written or future-versioned config on a `set`/`clear` would be silent
-    data loss, and the dispatch-preference seeder next door already documents
-    the same stance ("an existing file, however it got there, is never
-    overwritten"). Only the READ path is never-raise; editing is an explicit
-    operator action that can and should refuse loudly.
-    """
-    path = category_maestro_path(omh_home)
+def raw_owned_config_document(path: Path, *, schema_version: str, root_key: str) -> dict[str, object]:
+    """Return an owned JSON config document for editing, refusing unrecognized files."""
     if not path.exists():
-        return {"schema_version": CATEGORY_MAESTRO_SCHEMA_VERSION, "profiles": {}}
+        return {"schema_version": schema_version, root_key: {}}
     document, error = read_json_object_result(path)
     if (
         isinstance(document, dict)
-        and document.get("schema_version") == CATEGORY_MAESTRO_SCHEMA_VERSION
-        and isinstance(document.get("profiles"), dict)
+        and document.get("schema_version") == schema_version
+        and isinstance(document.get(root_key), dict)
     ):
         return document
     raise ValueError(
         f"refusing to edit {path}: the existing file is not a recognized "
-        f"{CATEGORY_MAESTRO_SCHEMA_VERSION} document"
+        f"{schema_version} document"
         + (f" ({error})" if error else "")
         + "; fix or remove it first"
+    )
+
+
+def _raw_document(omh_home: Path) -> dict[str, object]:
+    return raw_owned_config_document(
+        category_maestro_path(omh_home), schema_version=CATEGORY_MAESTRO_SCHEMA_VERSION, root_key="profiles"
     )
 
 

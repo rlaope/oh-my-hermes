@@ -1323,9 +1323,17 @@
     },
     "turn.start": {
       "fields": {
+        "admission_key": {
+          "optional": true,
+          "type": "string"
+        },
         "bot": {
           "optional": false,
           "type": "string"
+        },
+        "goal_pending": {
+          "optional": true,
+          "type": "boolean"
         },
         "session": {
           "optional": true,
@@ -3545,7 +3553,7 @@
           "type": "string"
         }
       },
-      "result": "{ supported: boolean; active: boolean }"
+      "result": "{ supported: boolean; active: boolean; warning?: \"failed\" | \"missing_msvcp\" }"
     },
     "voice.live_session": {
       "params": {

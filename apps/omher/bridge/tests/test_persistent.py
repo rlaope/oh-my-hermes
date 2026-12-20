@@ -50,6 +50,34 @@ class PersistentMode(BridgeCase):
         config = Path(self.conn.bot["path"]) / "config.yaml"
         config.write_text(f"plugins:\n  entries:\n    omh:\n      settings:\n        persistent_mode: {value}\n")
 
+    async def test_legacy_loop_uses_only_the_foreground_controller(self):
+        self.assertTrue((await self.request(text="/ulw-loop background Run the tests"))["handled"])
+        self.assertFalse(self.gateway.find("prompt.submit"))
+        first = await self.request(text="/ulw-loop Check the build")
+        self.assertEqual(first["state"], "active")
+        self.assertIn("Check the build", self.gateway.find("prompt.submit")[0]["text"])
+        self.assertEqual((await self.request(text="/persistent pause"))["state"], "paused")
+        self.set_policy("off")
+        self.assertIn("disabled", (await self.request(text="/ulw-loop resume"))["line"])
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+
+    async def test_graph_and_worker_shortcuts_use_installed_skills_only_for_tasks(self):
+        cases = {
+            "/dag Build the API": "/dag-ulw Build the API",
+            "/Agents Fix the parser": "/ulw-work Fix the parser",
+            "/dag": "/dag",
+            "/dag status": "/dag status",
+            "/agents": "/agents",
+            "/agents list": "/agents list",
+            "/dag What is a DAG?": "/dag What is a DAG?",
+            "/dag-ulw Run the tests": "/dag-ulw Run the tests",
+        }
+        for text in cases:
+            response = await self.page.req("chat.send", bot="kami", text=text)
+            self.assertTrue(response["ok"], response)
+        self.assertEqual([p["text"] for p in self.gateway.find("prompt.submit")], list(cases.values()))
+        self.assertFalse(self.gateway.find("slash.exec"))
+
     async def test_slash_only_default_natural_opt_in_and_live_disable(self):
         self.assertFalse((await self.request(text="Keep going until done"))["handled"])
         self.assertFalse((await self.request(text="persistent verify the build"))["handled"])
@@ -104,6 +132,31 @@ class PersistentMode(BridgeCase):
         self.gateway.slow = set()
         self.assertEqual((await self.request("resume"))["state"], "active")
         self.assertEqual(len(self.gateway.find("prompt.submit")), 2)
+
+    async def test_status_lookup_is_local_direct_read_only_and_does_not_arm_the_chat(self):
+        self.set_policy("off")
+        ob.persistent_contract()
+        from omh.plugin_bundle.omh import persistent_background
+
+        def lookup(profile, bot, target, *, board_root):
+            self.assertIsNot(threading.current_thread(), threading.main_thread())
+            self.assertEqual((profile, bot), (Path(self.conn.bot["path"]), "kami"))
+            self.assertEqual((board_root, target), (self.env.home, "t_ab12cd34 docs"))
+            return "Persistent task t_ab12cd34 · running"
+
+        with (mock.patch.object(persistent_background, "task_status", side_effect=lookup) as read,
+              mock.patch.object(ob, "run_hermes_kanban") as create):
+            raw = await self.page.req("chat.persistent", bot="kami", session=MAIN_RUNTIME,
+                                      action="task", task="t_ab12cd34")
+            self.assertFalse(raw["ok"])
+            first = await self.request(text="/persistent status t_ab12cd34 docs", board="other")
+            self.assertIn("running", first["line"])
+            self.assertNotIn("ticket", first)
+            read.assert_called_once()
+            create.assert_not_called()
+        self.assertIsNone(self.conn.persistent)
+        self.assertFalse(self.gateway.find("prompt.submit"))
+        self.assertFalse(self.gateway.find("slash.exec"))
 
     async def test_background_uses_one_fixed_profile_and_private_stdin_without_a_foreground_turn(self):
         self.enterContext(mock.patch.object(ob, "hermes_path", return_value="/bin/hermes"))
@@ -424,6 +477,14 @@ class PersistentMode(BridgeCase):
         self.assertEqual((await self.request("status"))["state"], "paused")
         self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
 
+    async def test_persistent_start_emits_only_the_matching_opaque_turn_key(self):
+        receipt = await self.request(text="/persistent start check changes")
+        self.gateway.push("message.start", {"admission_id": "adm1"}, execution_generation=3)
+        await self.page.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+        start = next(e for e in self.page.events if e["event"] == "turn.start")
+        self.assertNotIn("admission_id", start)
+        self.assertEqual(start.get("admission_key"), receipt["admission_key"])
+
     async def test_stop_before_message_start_follows_only_its_own_admission_once(self):
         self.gateway.answers["prompt.submit"] = QUEUED
         await self.request(text="/persistent start finish the task")
@@ -441,16 +502,28 @@ class PersistentMode(BridgeCase):
         self.assertEqual((await self.request("status"))["state"], "stopped")
 
     async def test_stop_while_submit_in_flight_can_match_the_late_receipt(self):
-        self.gateway.slow = {"prompt.submit"}
-        start = asyncio.create_task(self.request(text="/persistent start Verify the build"))
-        for _ in range(50):
-            if self.gateway.find("prompt.submit"):
-                break
-            await asyncio.sleep(0.005)
-        self.assertTrue(self.gateway.find("prompt.submit"))
-        await self.request("stop")
-        self.gateway.push("message.start", admission_id="adm1", execution_generation=7)
-        self.assertEqual((await start)["state"], "stopped")
+        # Hold the actual reply until the stop and matching start have both arrived.
+        # A fixed delay can expire before the stop even reaches a busy test runner.
+        submitted, release = asyncio.Event(), asyncio.Event()
+        rpc = self.gateway.rpc
+
+        async def hold_receipt(method, **params):
+            reply = await rpc(method, **params)
+            if method == "prompt.submit":
+                submitted.set()
+                await release.wait()
+            return reply
+
+        with mock.patch.object(self.gateway, "rpc", hold_receipt):
+            start = asyncio.create_task(self.request(text="/persistent start Verify the build"))
+            try:
+                await asyncio.wait_for(submitted.wait(), 5)
+                self.assertEqual((await self.request("stop"))["state"], "stopped")
+                self.gateway.push("message.start", admission_id="adm1", execution_generation=7)
+                await self.page.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+            finally:
+                release.set()
+            self.assertEqual((await start)["state"], "stopped")
         self.assertEqual(self.gateway.find("session.interrupt"), [{"session_id": MAIN_RUNTIME, "execution_generation": 7}])
 
     async def test_stop_interrupts_only_the_observed_admission(self):
@@ -477,5 +550,6 @@ class PersistentMode(BridgeCase):
         self.env.bridge.local_desktop = True
         with mock.patch.object(ob, "_PERSISTENT_MODULE", [None]):
             self.assertEqual((await self.request(text="/persistent start"))["state"], "unavailable")
+            self.assertEqual((await self.request(text="/ulw-loop Check the build"))["state"], "unavailable")
             self.assertFalse((await self.request(text="ordinary message"))["handled"])
         self.assertFalse(self.gateway.find("prompt.submit"))

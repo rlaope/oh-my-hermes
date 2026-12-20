@@ -751,129 +751,120 @@ def _markdown_for_summary(summary: dict[str, Any]) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
-def _render_friendly_ko_progress_report(summary: dict[str, Any]) -> str:
+_KO_STATUS_SUFFIXES: dict[str, dict[str, str]] = {
+    "friendly": {
+        "completed": " 작업은 끝났어.",
+        "blocked": " 작업은 지금 막혀 있어.",
+        "cancelled": " 작업은 중간에 취소됐어.",
+        "failed": " 작업에서 실패가 확인됐어.",
+        "prepared_not_observed": " 작업은 준비됐고, 아직 실행 확인은 기다리는 중이야.",
+        "unknown": " 작업 상태는 아직 확실하지 않아.",
+        "_default": " 작업은 진행 중이야.",
+    },
+    "polite": {
+        "completed": " 작업은 완료되었습니다.",
+        "blocked": " 작업은 현재 막혀 있습니다.",
+        "cancelled": " 작업은 중간에 취소되었습니다.",
+        "failed": " 작업에서 실패가 확인되었습니다.",
+        "prepared_not_observed": " 작업은 준비되었고, 아직 실행 확인을 기다리는 중입니다.",
+        "unknown": " 작업 상태는 아직 확실하지 않습니다.",
+        "_default": " 작업은 진행 중입니다.",
+    },
+}
+
+
+def _render_ko_progress_report(summary: dict[str, Any], *, voice: str) -> str:
     title = str(summary["title"])
     status = str(summary.get("status", "unknown"))
     latest = _object(_object(summary.get("progress")).get("latest_event"))
     safe_summary = str(_object(summary.get("progress")).get("safe_summary", ""))
     detail = str(latest.get("summary") or safe_summary)
-    lines = [_ko_status_sentence(title, status)]
+    lines = [_ko_voice_status_sentence(title, status, voice)]
     if detail:
         lines.append(detail)
     lines.extend(_ko_evidence_lines(summary))
     next_action = str(summary.get("next_action", "show_status"))
     if next_action and next_action != "show_status":
-        lines.append(f"다음은 {next_action} 쪽을 볼게.")
-    lines.append(_boundary_line(summary, locale="ko", voice="friendly"))
-    return _plain(lines, locale="ko", voice="friendly")
+        lines.append(
+            f"다음은 {next_action} 항목을 확인하겠습니다."
+            if voice == "polite"
+            else f"다음은 {next_action} 쪽을 볼게."
+        )
+    lines.append(_boundary_line(summary, locale="ko", voice=voice))
+    return _plain(lines, locale="ko", voice=voice)
+
+
+def _render_ko_completion_report(summary: dict[str, Any], *, voice: str) -> str:
+    title = str(summary["title"])
+    completed = str(summary.get("status", "unknown")) == "completed"
+    if voice == "polite":
+        first = f"{title} 작업은 완료되었습니다." if completed else f"{title} 작업은 아직 완료로 확인되지 않았습니다."
+    else:
+        first = f"{title} 작업은 끝났어." if completed else f"{title} 작업은 아직 완료로 확인되진 않았어."
+    lines = [first]
+    observed = _string_items(_object(summary.get("observations")).get("observed_events"))
+    if observed:
+        suffix = "입니다." if voice == "polite" else "이야."
+        lines.append(f"확인된 항목은 {', '.join(observed[:5])}{suffix}")
+    lines.extend(_ko_evidence_lines(summary))
+    lines.append(_boundary_line(summary, locale="ko", voice=voice))
+    return _plain(lines, locale="ko", voice=voice)
+
+
+def _render_ko_blocker_report(summary: dict[str, Any], *, voice: str) -> str:
+    title = str(summary["title"])
+    blockers = _string_items(summary.get("blockers"))
+    polite = voice == "polite"
+    lines = [f"{title} 작업은 현재 막혀 있습니다." if polite else f"{title} 작업은 지금 막혀 있어."]
+    if blockers:
+        lines.append(f"이유: {'; '.join(blockers[:3])}입니다." if polite else f"이유는 {'; '.join(blockers[:3])}야.")
+    else:
+        lines.append("아직 필요한 확인 근거가 관찰되지 않았습니다." if polite else "아직 필요한 확인 근거가 안 잡혔어.")
+    next_action = str(summary.get("next_action", "show_status"))
+    if next_action and next_action != "show_status":
+        lines.append(
+            f"다음은 {next_action} 항목을 확인하겠습니다." if polite else f"다음은 {next_action} 쪽을 볼게."
+        )
+    lines.extend(_ko_evidence_lines(summary))
+    lines.append(_boundary_line(summary, locale="ko", voice=voice))
+    return _plain(lines, locale="ko", voice=voice)
+
+
+def _render_friendly_ko_progress_report(summary: dict[str, Any]) -> str:
+    return _render_ko_progress_report(summary, voice="friendly")
 
 
 def _render_friendly_ko_completion_report(summary: dict[str, Any]) -> str:
-    title = str(summary["title"])
-    status = str(summary.get("status", "unknown"))
-    lines = [f"{title} 작업은 끝났어." if status == "completed" else f"{title} 작업은 아직 완료로 확인되진 않았어."]
-    observed = _string_items(_object(summary.get("observations")).get("observed_events"))
-    if observed:
-        lines.append(f"확인된 항목은 {', '.join(observed[:5])}이야.")
-    lines.extend(_ko_evidence_lines(summary))
-    lines.append(_boundary_line(summary, locale="ko", voice="friendly"))
-    return _plain(lines, locale="ko", voice="friendly")
+    return _render_ko_completion_report(summary, voice="friendly")
 
 
 def _render_friendly_ko_blocker_report(summary: dict[str, Any]) -> str:
-    title = str(summary["title"])
-    blockers = _string_items(summary.get("blockers"))
-    lines = [f"{title} 작업은 지금 막혀 있어."]
-    if blockers:
-        lines.append(f"이유는 {'; '.join(blockers[:3])}야.")
-    else:
-        lines.append("아직 필요한 확인 근거가 안 잡혔어.")
-    next_action = str(summary.get("next_action", "show_status"))
-    if next_action and next_action != "show_status":
-        lines.append(f"다음은 {next_action} 쪽을 볼게.")
-    lines.extend(_ko_evidence_lines(summary))
-    lines.append(_boundary_line(summary, locale="ko", voice="friendly"))
-    return _plain(lines, locale="ko", voice="friendly")
+    return _render_ko_blocker_report(summary, voice="friendly")
 
 
 def _render_polite_ko_progress_report(summary: dict[str, Any]) -> str:
-    title = str(summary["title"])
-    status = str(summary.get("status", "unknown"))
-    latest = _object(_object(summary.get("progress")).get("latest_event"))
-    safe_summary = str(_object(summary.get("progress")).get("safe_summary", ""))
-    detail = str(latest.get("summary") or safe_summary)
-    lines = [_ko_polite_status_sentence(title, status)]
-    if detail:
-        lines.append(detail)
-    lines.extend(_ko_evidence_lines(summary))
-    next_action = str(summary.get("next_action", "show_status"))
-    if next_action and next_action != "show_status":
-        lines.append(f"다음은 {next_action} 항목을 확인하겠습니다.")
-    lines.append(_boundary_line(summary, locale="ko", voice="polite"))
-    return _plain(lines, locale="ko", voice="polite")
+    return _render_ko_progress_report(summary, voice="polite")
 
 
 def _render_polite_ko_completion_report(summary: dict[str, Any]) -> str:
-    title = str(summary["title"])
-    status = str(summary.get("status", "unknown"))
-    lines = [f"{title} 작업은 완료되었습니다." if status == "completed" else f"{title} 작업은 아직 완료로 확인되지 않았습니다."]
-    observed = _string_items(_object(summary.get("observations")).get("observed_events"))
-    if observed:
-        lines.append(f"확인된 항목은 {', '.join(observed[:5])}입니다.")
-    lines.extend(_ko_evidence_lines(summary))
-    lines.append(_boundary_line(summary, locale="ko", voice="polite"))
-    return _plain(lines, locale="ko", voice="polite")
+    return _render_ko_completion_report(summary, voice="polite")
 
 
 def _render_polite_ko_blocker_report(summary: dict[str, Any]) -> str:
-    title = str(summary["title"])
-    blockers = _string_items(summary.get("blockers"))
-    lines = [f"{title} 작업은 현재 막혀 있습니다."]
-    if blockers:
-        lines.append(f"이유: {'; '.join(blockers[:3])}입니다.")
-    else:
-        lines.append("아직 필요한 확인 근거가 관찰되지 않았습니다.")
-    next_action = str(summary.get("next_action", "show_status"))
-    if next_action and next_action != "show_status":
-        lines.append(f"다음은 {next_action} 항목을 확인하겠습니다.")
-    lines.extend(_ko_evidence_lines(summary))
-    lines.append(_boundary_line(summary, locale="ko", voice="polite"))
-    return _plain(lines, locale="ko", voice="polite")
+    return _render_ko_blocker_report(summary, voice="polite")
+
+
+def _ko_voice_status_sentence(title: str, status: str, voice: str) -> str:
+    table = _KO_STATUS_SUFFIXES[voice]
+    return f"{title}{table.get(status, table['_default'])}"
 
 
 def _ko_status_sentence(title: str, status: str) -> str:
-    if status == "completed":
-        return f"{title} 작업은 끝났어."
-    if status == "blocked":
-        return f"{title} 작업은 지금 막혀 있어."
-    # `cancelled` is a `REPORT_STATUSES` member, so a summary can carry it. With
-    # no branch here it fell through to the trailing "진행 중": the Korean report
-    # said the work was in progress about work someone had stopped.
-    if status == "cancelled":
-        return f"{title} 작업은 중간에 취소됐어."
-    if status == "failed":
-        return f"{title} 작업에서 실패가 확인됐어."
-    if status == "prepared_not_observed":
-        return f"{title} 작업은 준비됐고, 아직 실행 확인은 기다리는 중이야."
-    if status == "unknown":
-        return f"{title} 작업 상태는 아직 확실하지 않아."
-    return f"{title} 작업은 진행 중이야."
+    return _ko_voice_status_sentence(title, status, "friendly")
 
 
 def _ko_polite_status_sentence(title: str, status: str) -> str:
-    if status == "completed":
-        return f"{title} 작업은 완료되었습니다."
-    if status == "blocked":
-        return f"{title} 작업은 현재 막혀 있습니다."
-    if status == "cancelled":
-        return f"{title} 작업은 중간에 취소되었습니다."
-    if status == "failed":
-        return f"{title} 작업에서 실패가 확인되었습니다."
-    if status == "prepared_not_observed":
-        return f"{title} 작업은 준비되었고, 아직 실행 확인을 기다리는 중입니다."
-    if status == "unknown":
-        return f"{title} 작업 상태는 아직 확실하지 않습니다."
-    return f"{title} 작업은 진행 중입니다."
+    return _ko_voice_status_sentence(title, status, "polite")
 
 
 def _ko_evidence_lines(summary: dict[str, Any]) -> list[str]:

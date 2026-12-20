@@ -264,7 +264,7 @@ class DagResumePtyTests(unittest.TestCase):
         self.assertIn("▼", rendered, diag)
         self.assertIn("Alpha", rendered, diag)
         self.assertIn("Ready", rendered, diag)
-        self.assertNotIn("dag-ulw plan", rendered, diag)
+        self.assertNotIn("DAG plan", rendered, diag)
         self.assertNotIn("end ·", rendered, diag)
 
     def test_narrow_pty_startup_resume_draws_saved_dag_tree(self) -> None:
@@ -285,7 +285,7 @@ class DagResumePtyTests(unittest.TestCase):
         self.assertIn("Saved DAG snapshot", rendered, diag)
         self.assertIn("run-pty-narrow", rendered, diag)
         self.assertTrue("├─" in rendered or "└─" in rendered, diag)
-        self.assertNotIn("dag-ulw plan", rendered, diag)
+        self.assertNotIn("DAG plan", rendered, diag)
         self.assertNotIn("end ·", rendered, diag)
 
 

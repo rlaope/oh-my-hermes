@@ -288,7 +288,7 @@ h2 .dim{color:#7f788d}
 .pal__r p{color:var(--ink-2);font-weight:300;font-size:18px;max-width:560px;margin:0}
 .say{padding-top:30px}
 .say .caps{color:var(--ink-4);display:block;margin-bottom:12px}
-.say code{display:inline-block;margin:0 8px 8px 0;font:400 13px var(--mono);padding:7px 13px;border-radius:999px;border:1px solid var(--line-2)}
+.say code{display:inline-block;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;margin:0 8px 8px 0;font:400 13px/1.5 var(--mono);padding:7px 13px;border-radius:14px;border:1px solid var(--line-2)}
 .ghost{position:absolute;right:28px;bottom:-12px;font:600 clamp(64px,8vw,128px)/.9 var(--mono);pointer-events:none;letter-spacing:-.05em;color:transparent;-webkit-text-stroke:1px rgba(242,123,182,.3);white-space:nowrap}
 .pal__r > *{transition:opacity var(--base),transform var(--base) var(--ease),filter var(--base)}
 .pal__r.swapping > *{opacity:0;transform:translateY(6px);filter:blur(6px)}
@@ -628,7 +628,7 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
 @media (max-width:760px){.omher{min-height:0;padding:88px 18px 40px;--ww:min(380px,100%)}.omher__stage{position:static;margin-top:24px}.omher__act{margin-top:0;opacity:1;transform:none}.omher__shot{margin:0 auto;transform:none!important;opacity:1!important;will-change:auto}.omher__meta{gap:10px}.omher__win{border-radius:8px}.omher__cmd{border-radius:10px}.omher__cmd > div{padding:10px 28px 10px 18px}.omher__d{font-size:16px;max-width:340px}.osbtn{height:42px;justify-content:center}.omher + .hero{padding-top:72px}.omher__get{flex-direction:column;align-items:stretch;gap:10px;width:min(380px,100%);max-width:none;margin:22px auto 12px}.omher__cmd{width:min(380px,100%)}.omher__cmd > div{padding-right:28px}}
 </style>
 
-<title>Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用</title><link rel="canonical" href="https://omher.app/zh/"><meta property="og:title" content="Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用"><meta name="twitter:title" content="Oh My Hermes：Hermes Agent 的工作流插件与 omher 桌面应用"><meta name="description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta property="og:description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta name="twitter:description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta property="og:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta name="twitter:image:alt" content="Oh My Hermes：连接 AI 同事的 ultrawork 智能体"><meta property="og:url" content="https://omher.app/zh/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/"><link rel="alternate" hreflang="x-default" href="https://omher.app/"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://omher.app/#website","url":"https://omher.app/zh/","name":"Oh My Hermes","alternateName":["OMH","oh-my-hermes","omher"],"inLanguage":"zh-Hans","description":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","publisher":{"@id":"https://omher.app/#author"}},{"@type":"SoftwareApplication","@id":"https://omher.app/#software","name":"Oh My Hermes","alternateName":"OMH","url":"https://omher.app/zh/","description":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux, Windows","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://omher.app/assets/og/omh-share.png","sameAs":["https://github.com/rlaope/oh-my-hermes","https://hermes-agent.nousresearch.com/marketplace/omh"],"author":{"@id":"https://omher.app/#author"},"slogan":"连接 AI 同事的 ultrawork 智能体","installUrl":"https://omher.app/install","softwareRequirements":"Hermes Agent (https://github.com/NousResearch/hermes-agent)","inLanguage":"zh-Hans"},{"@type":"SoftwareApplication","@id":"https://omher.app/#omher","name":"omher","description":"omher 是 Oh My Hermes 项目推出的开源 Hermes Agent 机器人桌面应用，让你在一个窗口中使用 Hermes 机器人和编码智能体。","url":"https://omher.app/#omher","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Windows, Linux","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/rlaope/oh-my-hermes/releases?q=omher","image":"https://omher.app/assets/og/omh-share.png","author":{"@id":"https://omher.app/#author"},"isPartOf":{"@id":"https://omher.app/#software"},"sameAs":["https://github.com/rlaope/oh-my-hermes/tree/main/apps/omher"],"inLanguage":"zh-Hans"},{"@type":"Person","@id":"https://omher.app/#author","name":"rlaope","url":"https://github.com/rlaope","sameAs":["https://github.com/rlaope","https://x.com/rlaope"]}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+<title>Oh My Hermes：Hermes Agent 的并行智能体与桌面应用</title><link rel="canonical" href="https://omher.app/zh/"><meta property="og:title" content="Oh My Hermes：Hermes Agent 的并行智能体与桌面应用"><meta name="twitter:title" content="Oh My Hermes：Hermes Agent 的并行智能体与桌面应用"><meta name="description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta property="og:description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta name="twitter:description" content="Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。了解安装方式、技能路由和执行边界，并使用 omher 在桌面查看机器人与编码工作。"><meta property="og:image:alt" content="Oh My Hermes 并行智能体与任务验证"><meta name="twitter:image:alt" content="Oh My Hermes 并行智能体与任务验证"><meta property="og:url" content="https://omher.app/zh/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/"><link rel="alternate" hreflang="x-default" href="https://omher.app/"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://omher.app/#website","url":"https://omher.app/zh/","name":"Oh My Hermes","alternateName":["OMH","oh-my-hermes","omher"],"inLanguage":"zh-Hans","description":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","publisher":{"@id":"https://omher.app/#author"}},{"@type":"SoftwareApplication","@id":"https://omher.app/#software","name":"Oh My Hermes","alternateName":"OMH","url":"https://omher.app/zh/","description":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux, Windows","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://omher.app/assets/og/omh-share.png","sameAs":["https://github.com/rlaope/oh-my-hermes","https://hermes-agent.nousresearch.com/marketplace/omh"],"author":{"@id":"https://omher.app/#author"},"slogan":"一个目标，多个智能体携手完成。","installUrl":"https://omher.app/install","softwareRequirements":"Hermes Agent (https://github.com/NousResearch/hermes-agent)","inLanguage":"zh-Hans"},{"@type":"SoftwareApplication","@id":"https://omher.app/#omher","name":"omher","description":"omher 是 Oh My Hermes 项目推出的开源 Hermes Agent 机器人桌面应用，让你在一个窗口中使用 Hermes 机器人和编码智能体。","url":"https://omher.app/#omher","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Windows, Linux","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"downloadUrl":"https://github.com/rlaope/oh-my-hermes/releases?q=omher","image":"https://omher.app/assets/og/omh-share.png","author":{"@id":"https://omher.app/#author"},"isPartOf":{"@id":"https://omher.app/#software"},"sameAs":["https://github.com/rlaope/oh-my-hermes/tree/main/apps/omher"],"inLanguage":"zh-Hans"},{"@type":"Person","@id":"https://omher.app/#author","name":"rlaope","url":"https://github.com/rlaope","sameAs":["https://github.com/rlaope","https://x.com/rlaope"]}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
 <body>
 <div class="prog" data-prog></div>
 
@@ -648,10 +648,10 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
 </header>
 
 <nav class="rail" aria-label="页面章节">
-  <a href="#run">01<i>/dag-ulw</i></a>
+  <a href="#run">01<i>DAG</i></a>
   <a href="#lanes">02<i data-locale-fixed="">工作分支</i></a>
   <a href="#evidence">03<i data-locale-fixed="">证据</i></a>
-  <a href="#workflows">04<i>ulw-*</i></a>
+  <a href="#workflows">04<i>工作流</i></a>
   <a href="#skills">05<i data-locale-fixed="">技能</i></a>
   <a href="#install">06<i data-locale-fixed="">安装</i></a>
   <a href="#kami">07<i>Kami</i></a>
@@ -667,7 +667,7 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
   </div>
   <!-- Keep the still visible until the interactive preview has rendered. -->
   <div class="omher__stage" data-omher-stage>
-  <figure class="omher__shot" data-app-shot><div class="omher__win" data-app-win data-app-slot><picture><source media="(max-width: 600px)" srcset="/assets/omher-app-mobile.webp" width="720" height="800"><img src="/assets/omher-app.webp" alt="omher：Kami 将发布日请求拆成名下的三个线程，一个由 Claude Code 处理中，一个等待你处理，一个已完成。下方终端区按文件夹显示名称、路径和分支：api-server 中并排运行 Codex 与 Claude Code，oh-my-hermes 中的 OMH 会话运行 /dag-ulw 计划；各自显示 CLI 标志，上方是任务区。" width="2400" height="1239" fetchpriority="high" decoding="async"></picture><span class="omher__sheen" aria-hidden="true"></span><span class="omher__glow" aria-hidden="true"></span></div></figure>
+  <figure class="omher__shot" data-app-shot><div class="omher__win" data-app-win data-app-slot><picture><source media="(max-width: 600px)" srcset="/assets/omher-app-mobile.webp" width="720" height="800"><img src="/assets/omher-app.webp" alt="omher：Kami 将发布日请求拆成名下的三个线程，一个由 Claude Code 处理中，一个等待你处理，一个已完成。下方终端区按文件夹显示名称、路径和分支：api-server 中并排运行 Codex 与 Claude Code，oh-my-hermes 中的 OMH 会话运行 DAG 计划；各自显示 CLI 标志，上方是任务区。" width="2400" height="1239" fetchpriority="high" decoding="async"></picture><span class="omher__sheen" aria-hidden="true"></span><span class="omher__glow" aria-hidden="true"></span></div></figure>
   <div class="omher__act">
   <div class="omher__get" data-dl>
     <a class="osbtn osbtn--main" href="#omher" data-dl-k="mac-arm" data-mac-install><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.37 12.6c.02 2.4 2.1 3.2 2.13 3.21-.02.06-.33 1.14-1.1 2.26-.66.97-1.35 1.93-2.43 1.95-1.06.02-1.4-.63-2.62-.63s-1.6.61-2.6.65c-1.04.04-1.84-1.05-2.5-2.01-1.36-1.97-2.4-5.57-1-8 .69-1.21 1.93-1.97 3.28-1.99 1.02-.02 1.99.69 2.62.69.62 0 1.8-.85 3.04-.73.52.02 1.98.21 2.92 1.58-.08.05-1.74 1.02-1.74 3.02M14.37 4.68c.56-.68.93-1.62.83-2.56-.8.03-1.77.53-2.35 1.21-.51.6-.97 1.56-.85 2.48.9.07 1.81-.46 2.37-1.13"/></svg>macOS (Apple silicon)</a>
@@ -731,10 +731,10 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
       <div class="kami" data-kami><img src="/assets/omh-logo-pinklight.png" alt="Oh My Hermes 标志：Kami"></div>
       <div>
         <canvas id="wordmark" role="img" aria-label="Oh My Hermes 标志"><img src="/assets/oh-my-hermes-wordmark.png" alt="Oh My Hermes 标志" width="2412" height="288"></canvas>
-        <div class="lockup__sub caps"><span data-i18n="hero.badge">为 Hermes Agent 打造 · v5.0.7</span></div>
+        <div class="lockup__sub caps"><span data-i18n="hero.badge">为 Hermes Agent 打造 · v5.0.8</span></div>
       </div>
     </div>
-    <h1 id="h1" data-tw="[[&quot;连接 &quot;,&quot;&quot;],[&quot;AI 同事&quot;,&quot;spec&quot;],[&quot;的 ultrawork 智能体。&quot;,&quot;&quot;]]" data-locale-fixed="">连接 <span class="spec">AI 同事</span>的 ultrawork 智能体。</h1>
+    <h1 id="h1" data-tw="[[&quot;一个目标，&quot;,&quot;&quot;],[&quot;多个智能体&quot;,&quot;spec&quot;],[&quot;携手完成。&quot;,&quot;&quot;]]" data-locale-fixed="">一个目标，<span class="spec">多个智能体</span>携手完成。</h1>
     <div class="inst" data-inst>
       <div class="inst__tabs caps" role="tablist">
         <button role="tab" aria-selected="true" tabindex="0" data-k="curl">curl</button>
@@ -763,12 +763,12 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
 </section>
 
 
-<section class="show" id="run" aria-label="一次真实的 /dag-ulw 运行" data-show>
+<section class="show" id="run" aria-label="一次真实的 DAG 运行" data-show>
   <div class="show__stick">
     <div class="show__panel" data-panel>
       <canvas id="showlanes" aria-hidden="true"></canvas>
       <div class="show__glow" data-sglow aria-hidden="true"></div>
-      <div class="show__step caps"><span>01 · /dag-ulw</span><span data-sstep data-locale-fixed="">向下滚动</span></div>
+      <div class="show__step caps"><span>01 · DAG</span><span data-sstep data-locale-fixed="">向下滚动</span></div>
       <div class="beat" data-beat1><p class="statement"><span data-stmt data-locale-fixed="">你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。</span><span class="tw-caret" aria-hidden="true"></span></p></div>
       <div class="beat off" data-beat2>
         <div class="demo">
@@ -893,8 +893,8 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
       <section class="section section--rail" id="workflows" aria-labelledby="ulw-title">
         <div class="section__head" data-reveal>
           <p class="kicker" data-i18n="ulw.kicker">旗舰工作流</p>
-          <h2 id="ulw-title" data-i18n="ulw.title">ulw-* 家族。</h2>
-          <p class="section__lead" data-i18n="ulw.lead">十条面向长期目标的工作分支。用自然语言说出触发词，其余交给 Hermes 路由。</p>
+          <h2 id="ulw-title" data-i18n="ulw.title">选择工作方式。</h2>
+          <p class="section__lead" data-i18n="ulw.lead">十种工作流，涵盖规划、执行和审查。</p>
         </div>
 
         <ol class="ulw-list" data-locale-fixed="">
@@ -944,24 +944,24 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
           </li>
           <li class="glass-card ulw-row" data-reveal>
             <div class="ulw-row__head">
-              <code class="ulw-row__slug">ulw-work</code>
-              <span class="ulw-row__tag" data-i18n="ulw.work.tag">并行交付</span>
+              <code class="ulw-row__slug">Agents</code>
+              <span class="ulw-row__tag" data-i18n="ulw.work.tag">并行工作</span>
             </div>
             <div class="ulw-row__body">
-              <h3 data-i18n="ulw.work.title">Ultrawork</h3>
-              <p data-i18n="ulw.work.body">把已接受的计划拆成互不重叠的工作分支，各有负责人、验收标准和验证。两个分支绝不编辑同一个文件。</p>
-              <p class="ulw-row__say"><em data-i18n="ulw.trigger">这样说</em> <q>ultrawork</q> <q>并行工作</q></p>
+              <h3 data-i18n="ulw.work.title">与多个智能体协作</h3>
+              <p data-i18n="ulw.work.body">将计划分给多个智能体。随时查看进度，分别给出指导。</p>
+              <p class="ulw-row__say"><em data-i18n="ulw.trigger">这样说</em> <q data-i18n="ulw.work.example">/agents 并行审查 API 和测试</q></p>
             </div>
           </li>
           <li class="glass-card ulw-row" data-reveal>
             <div class="ulw-row__head">
-              <code class="ulw-row__slug">dag-ulw</code>
-              <span class="ulw-row__tag" data-i18n="ulw.dag-ulw.tag">图执行</span>
+              <code class="ulw-row__slug">DAG</code>
+              <span class="ulw-row__tag" data-i18n="ulw.dag-ulw.tag">任务图</span>
             </div>
             <div class="ulw-row__body">
-              <h3 data-i18n="ulw.dag-ulw.title">DAG ULW</h3>
-              <p data-i18n="ulw.dag-ulw.body">把工作规划成小节点组成的图，并行运行，再验证并修复。</p>
-              <p class="ulw-row__say"><em data-i18n="ulw.trigger">这样说</em> <q>dag ulw</q> <q>/dag-ulw</q></p>
+              <h3 data-i18n="ulw.dag-ulw.title">执行多步骤计划</h3>
+              <p data-i18n="ulw.dag-ulw.body">独立的步骤同时执行，有依赖的步骤等输入就绪后再开始，最后验证整体结果。</p>
+              <p class="ulw-row__say"><em data-i18n="ulw.trigger">这样说</em> <q data-i18n="ulw.dag-ulw.example">/dag 创建 API，接入界面并测试两者</q></p>
             </div>
           </li>
           <li class="glass-card ulw-row" data-reveal>
@@ -977,13 +977,13 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
           </li>
           <li class="glass-card ulw-row" data-reveal>
             <div class="ulw-row__head">
-              <code class="ulw-row__slug">ulw-loop</code>
-              <span class="ulw-row__tag" data-i18n="ulw.loop.tag">目标循环</span>
+              <code class="ulw-row__slug">Persistent</code>
+              <span class="ulw-row__tag" data-i18n="ulw.loop.tag">长期目标</span>
             </div>
             <div class="ulw-row__body">
-              <h3 data-i18n="ulw.loop.title">目标循环</h3>
-              <p data-i18n="ulw.loop.body">访谈 → 规划 → 研究 → 构建 → 评审，循环直到真正的关卡通过。</p>
-              <p class="ulw-row__say"><em data-i18n="ulw.trigger">这样说</em> <q>loop</q> <q>长期目标</q></p>
+              <h3 data-i18n="ulw.loop.title">多次尝试，目标不变</h3>
+              <p data-i18n="ulw.loop.body">保留已完成的工作，验证失败后换个方法再试。要在关掉窗口后继续，请主动选择后台执行。</p>
+              <p class="ulw-row__say"><em data-i18n="ulw.trigger">这样说</em> <q data-i18n="ulw.loop.example">/persistent start 修复失败的测试并验证构建</q></p>
             </div>
           </li>
           <li class="glass-card ulw-row" data-reveal>
@@ -1019,7 +1019,7 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
     <h2 id="sk-t" data-tw="[[&quot;150 项技能。&quot;,&quot;&quot;],[&quot;无须你逐一点名。&quot;,&quot;dim&quot;]]" data-locale-fixed="">150 项技能。<span class="dim">无须你逐一点名。</span></h2>
     <p class="body" data-locale-fixed="">路由器会在运行中加载合适的技能。</p>
     <div class="skillcount mono" data-locale-fixed=""><b data-skn="150">150</b> 项技能 · <span data-skpick>omh-plan</span></div>
-    <div class="skillcount wfcount mono"><strong data-count-to="10">10</strong><span data-i18n="stat.workflows">ulw 工作流</span></div>
+    <div class="skillcount wfcount mono"><strong data-count-to="10">10</strong><span data-i18n="stat.workflows">工作流</span></div>
   </div>
 </section>
 
@@ -1527,13 +1527,13 @@ function pick(i){
     det.classList.remove('swapping');
   }, RM ? 0 : 200);
 }
-pick(Math.max(0, WF.findIndex(w => w[0] === 'dag-ulw')));
+pick(Math.max(0, WF.findIndex(w => w[0] === 'DAG')));
 if (!RM) setInterval(() => { if (!userPicked) pick((wi+1)%WF.length); }, 3200);
 $('[data-pal]').addEventListener('mouseleave', () => userPicked = false);
 
 
 /* skills shower: every real skill name falls like rain; hovering a column pulls names toward the cursor */
-const SKILLS = ["dag-ulw", "omh-accessibility-audit", "omh-achievements", "omh-adversarial-consensus", "omh-agent-board", "omh-agent-debug", "omh-agent-evaluation", "omh-agent-instructions", "omh-agent-ops-review", "omh-ai-job-search", "omh-ai-slop-cleaner", "omh-app-debugging", "omh-app-work-intake", "omh-apple-design", "omh-application-threat-model", "omh-apps", "omh-ask", "omh-automation-blueprint", "omh-award-bar-score", "omh-backend", "omh-biomedical-evidence", "omh-bot-template", "omh-browser", "omh-build-failure-triage", "omh-buzz", "omh-cancel", "omh-capability-toggle", "omh-code-review", "omh-codebase-onboarding", "omh-codebase-uml", "omh-codegraph-refresh", "omh-commit-pr-authoring", "omh-content-operator", "omh-context-budget-review", "omh-cto-loop", "omh-curriculum-design", "omh-data-analysis", "omh-data-pipelines", "omh-data-share-review", "omh-decide", "omh-decision-prototype", "omh-decision-recall", "omh-deliverable-package", "omh-deploy-and-monitor", "omh-design-orchestration", "omh-design-quality-gate", "omh-docs", "omh-doctor", "omh-executor-runtime-readiness", "omh-external-connector-readiness", "omh-failure-signal-audit", "omh-feedback-triage", "omh-files", "omh-finance-analysis", "omh-frontend", "omh-frontend-refactor", "omh-gateway-intent-card", "omh-geospatial-analysis", "omh-git-workflow", "omh-github-event-ops", "omh-github-issue-intake", "omh-harness-session-inventory", "omh-heretic", "omh-iac-change", "omh-idea-to-deploy", "omh-image-cards", "omh-inference-serving", "omh-instinct-ledger", "omh-internal-audit", "omh-jev-action-check", "omh-jev-ask", "omh-jev-done-check", "omh-jev-failure-triage", "omh-jev-review-gate", "omh-jev-route", "omh-jit-learn", "omh-legal-compliance-review", "omh-lifecycle-growth", "omh-live-incident-response", "omh-live-info", "omh-llm-app-dev", "omh-localization-review", "omh-long-document-reading", "omh-market-research", "omh-materials-package", "omh-media-input", "omh-meeting-brief", "omh-memory-new", "omh-memory-sync", "omh-meta-router", "omh-mobile-pair", "omh-mobile-release", "omh-model-compression", "omh-model-finetuning", "omh-model-optimization", "omh-model-setup", "omh-molecular-docking", "omh-morning-brief", "omh-native-debugging", "omh-operating-rhythm", "omh-ops-observability-card", "omh-ops-review", "omh-paper-learning", "omh-parallel-tools", "omh-people-ops", "omh-physical-device-readiness", "omh-plan", "omh-product-brief", "omh-product-discovery-validation", "omh-production-audit", "omh-prompt-import-readiness", "omh-provider-profile-posture", "omh-refactor-plan", "omh-relational-db", "omh-release-cut", "omh-reliability-review", "omh-report-package", "omh-repro-audit", "omh-research-brief", "omh-research-department", "omh-routing", "omh-rules-distill", "omh-run-efficiency", "omh-running-work-board", "omh-rust", "omh-sales-development", "omh-sales-pipeline-review", "omh-security-event-response", "omh-security-safety-review", "omh-show-reel", "omh-skill", "omh-skill-eval", "omh-skill-health", "omh-skill-scout", "omh-source-finder", "omh-spend-gate", "omh-sprite-forge", "omh-support-operations", "omh-systematic-review", "omh-tech-debt-audit", "omh-terminal", "omh-todo-checklist", "omh-toolbelt-readiness", "omh-verification-gate", "omh-visual-qa", "omh-voice-input", "omh-web-research", "omh-websearch-setup", "omh-wiki", "omh-workflow-learning", "omh-workspace-audit", "ulw-context", "ulw-interview", "ulw-loop", "ulw-maestro", "ulw-perf", "ulw-plan", "ulw-qa", "ulw-research", "ulw-work"];
+const SKILLS = ["DAG", "omh-accessibility-audit", "omh-achievements", "omh-adversarial-consensus", "omh-agent-board", "omh-agent-debug", "omh-agent-evaluation", "omh-agent-instructions", "omh-agent-ops-review", "omh-ai-job-search", "omh-ai-slop-cleaner", "omh-app-debugging", "omh-app-work-intake", "omh-apple-design", "omh-application-threat-model", "omh-apps", "omh-ask", "omh-automation-blueprint", "omh-award-bar-score", "omh-backend", "omh-biomedical-evidence", "omh-bot-template", "omh-browser", "omh-build-failure-triage", "omh-buzz", "omh-cancel", "omh-capability-toggle", "omh-code-review", "omh-codebase-onboarding", "omh-codebase-uml", "omh-codegraph-refresh", "omh-commit-pr-authoring", "omh-content-operator", "omh-context-budget-review", "omh-cto-loop", "omh-curriculum-design", "omh-data-analysis", "omh-data-pipelines", "omh-data-share-review", "omh-decide", "omh-decision-prototype", "omh-decision-recall", "omh-deliverable-package", "omh-deploy-and-monitor", "omh-design-orchestration", "omh-design-quality-gate", "omh-docs", "omh-doctor", "omh-executor-runtime-readiness", "omh-external-connector-readiness", "omh-failure-signal-audit", "omh-feedback-triage", "omh-files", "omh-finance-analysis", "omh-frontend", "omh-frontend-refactor", "omh-gateway-intent-card", "omh-geospatial-analysis", "omh-git-workflow", "omh-github-event-ops", "omh-github-issue-intake", "omh-harness-session-inventory", "omh-heretic", "omh-iac-change", "omh-idea-to-deploy", "omh-image-cards", "omh-inference-serving", "omh-instinct-ledger", "omh-internal-audit", "omh-jev-action-check", "omh-jev-ask", "omh-jev-done-check", "omh-jev-failure-triage", "omh-jev-review-gate", "omh-jev-route", "omh-jit-learn", "omh-legal-compliance-review", "omh-lifecycle-growth", "omh-live-incident-response", "omh-live-info", "omh-llm-app-dev", "omh-localization-review", "omh-long-document-reading", "omh-market-research", "omh-materials-package", "omh-media-input", "omh-meeting-brief", "omh-memory-new", "omh-memory-sync", "omh-meta-router", "omh-mobile-pair", "omh-mobile-release", "omh-model-compression", "omh-model-finetuning", "omh-model-optimization", "omh-model-setup", "omh-molecular-docking", "omh-morning-brief", "omh-native-debugging", "omh-operating-rhythm", "omh-ops-observability-card", "omh-ops-review", "omh-paper-learning", "omh-parallel-tools", "omh-people-ops", "omh-physical-device-readiness", "omh-plan", "omh-product-brief", "omh-product-discovery-validation", "omh-production-audit", "omh-prompt-import-readiness", "omh-provider-profile-posture", "omh-refactor-plan", "omh-relational-db", "omh-release-cut", "omh-reliability-review", "omh-report-package", "omh-repro-audit", "omh-research-brief", "omh-research-department", "omh-routing", "omh-rules-distill", "omh-run-efficiency", "omh-running-work-board", "omh-rust", "omh-sales-development", "omh-sales-pipeline-review", "omh-security-event-response", "omh-security-safety-review", "omh-show-reel", "omh-skill", "omh-skill-eval", "omh-skill-health", "omh-skill-scout", "omh-source-finder", "omh-spend-gate", "omh-sprite-forge", "omh-support-operations", "omh-systematic-review", "omh-tech-debt-audit", "omh-terminal", "omh-todo-checklist", "omh-toolbelt-readiness", "omh-verification-gate", "omh-visual-qa", "omh-voice-input", "omh-web-research", "omh-websearch-setup", "omh-wiki", "omh-workflow-learning", "omh-workspace-audit", "ulw-context", "ulw-interview", "Persistent", "ulw-maestro", "ulw-perf", "ulw-plan", "ulw-qa", "ulw-research", "Agents"];
 const rn = $('#rain'), rx = rn.getContext('2d'), skSec = $('#skills');
 let RW, RH, RDp, drops = [], rainOn = false, rmouse = {x:-1e4, y:-1e4};
 function rsize(){ const r = rn.getBoundingClientRect(); RDp = Math.min(devicePixelRatio||1, 2); RW = rn.width = Math.round(r.width*RDp); RH = rn.height = Math.round(r.height*RDp); }
@@ -1643,7 +1643,7 @@ if (!RM) setInterval(() => { skp.textContent = SKILLS[(Math.random()*SKILLS.leng
   // what he says. Each mood has a few lines; he never repeats the last one, never changes faster
   // than he can be read, and types each line in after a short fade.
   const LINES = {
-    idle:   ["你好。", "我负责各个工作分支。", "/dag-ulw？交给我。", "需要帮忙吗？", "150 项技能，我都熟悉。"],
+    idle:   ["你好。", "我负责各个工作分支。", "DAG？交给我。", "需要帮忙吗？", "150 项技能，我都熟悉。"],
     hover:  ["嗯？", "哦，你好。", "需要我帮忙吗？"],
     hoverLong: ["你可以戳戳我。", "来吧，我不会咬你。"],
     grab:   ["喂。", "等等——", "喂、喂。"],
@@ -1897,6 +1897,6 @@ $$('[data-comm] a').forEach(a => a.addEventListener('pointermove', e => { const 
 <script src="/beam.js"></script>
 <script src="/hero.js"></script>
 <script src="/i18n.js"></script>
-<script>Object.entries({"hero.lead":"你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。它绝不修改或替代 Hermes，也不会把仅有计划的工作报告为完成。","feat.models.title":"每个工作分支，都有合适的模型。","feat.models.body":"每个工作分支都有工作类别：\u003ccode>ultrabrain\u003c/code>、\u003ccode>deep\u003c/code>、\u003ccode>visual-engineering\u003c/code>、\u003ccode>quick\u003c/code> 等。类别决定该分支的模型链和推理强度，每条模型链都可编辑。提供商拒绝某个模型时，会转到链中的下一个模型，而不是悄悄降级。","feat.models.link":"查看各工作分支使用的模型","feat.memory.title":"值得信赖的长期项目记忆。","feat.native.body":"直接运行 \u003ccode>omh\u003c/code>，会通过 Hermes 网关打开 OMH 自己的终端界面；用 \u003ccode>/theme\u003c/code> 切换启动外观。\u003ccode>/dag-ulw\u003c/code> 先输出方框任务图，再显示实时工作分支树，包含各分支的模型、effort 和 token 数。可在智能体列表中引导或中断智能体，用 \u003ccode>!\u003c/code> 执行一行 shell 命令，并用 Esc Esc 回退。","feat.evidence.body":"每个状态都说明所处阶段及 OMH 的确定程度。只有测试、审查或 CI 门禁实际通过，运行才算经过验证。","ev.plan.body":"提示词或计划已就绪，尚未执行任何工作。","ev.running.body":"执行器正在运行，OMH 正在观察其进展。","ev.reported.body":"执行器报告已完成，但结果尚未检查。","ev.verified.body":"测试、审查或 CI 门禁已实际通过。","dag.caption":"OMH 终端界面的真实录屏：七个工作分支、四层，每个分支最终都被接受。","dag.graph.caption":"根据演示运行绘制的示意图。悬停或聚焦某个工作分支，可查看其等待的依赖及后续连接。","install.doctor.note":"之后用 \u003ccode>omh update\u003c/code> 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。","sponsors.opengateway":"通过一个兼容 OpenAI 的端点接入多家模型提供商，并自动进行故障切换。感谢对开源的支持。","models.title":"每个工作分支使用各自的模型","models.lead":"十九个类别各有一条有序模型链。\u003ccode>omh model\u003c/code> 打开选择器：方向键选择类别，左右键更换首选模型，减号和加号调整 effort。在 OMH 终端界面中，\u003ccode>/omh-model\u003c/code> 会打开同一个选择器。","route.state.owner_default":"没有符合条件的候选，所选执行者保留其默认模型。","chain.title":"内置模型链及其顺序","chain.edit":"每条模型链都可自行重新排序。编辑 \u003ccode>~/.omh/routing/model-chains.json\u003c/code>，再运行 \u003ccode>omh model-chains show\u003c/code>，输出当前生效的配置。","chain.review-deep":"由另一个模型尝试找出变更中的问题","chain.swarm":"多个工作者并行处理互不重叠的部分","chain.forensics":"追查实时症状或已捕获追踪记录的根因","ulw.lead":"十条面向长期目标的工作分支。用自然语言说出触发词，其余交给 Hermes 路由。","ulw.context.title":"术语对齐","ulw.interview.title":"深度访谈","ulw.research.title":"调研","ulw.research.body":"参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。","ulw.work.body":"把已接受的计划拆成互不重叠的工作分支，各有负责人、验收标准和验证。两个分支绝不编辑同一个文件。","ulw.loop.title":"目标循环","footer.definition":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","dag.graph.done":"七个工作分支全部被接受","nav.star":"加星标","nav.star.label":"在 GitHub 上为 oh-my-hermes 加星标","nav.star.stars":"{n} 个星标"}).forEach(function(e){window.OMH_I18N.strings[e[0]]["zh"]=e[1];});</script><script src="/app.js"></script>
+<script>Object.entries({"hero.lead":"你照常与 Hermes 对话。OMH 选择技能，为每个工作分支选择模型，并行处理工作。它绝不修改或替代 Hermes，也不会把仅有计划的工作报告为完成。","feat.models.title":"每个工作分支，都有合适的模型。","feat.models.body":"每个工作分支都有工作类别：\u003ccode>ultrabrain\u003c/code>、\u003ccode>deep\u003c/code>、\u003ccode>visual-engineering\u003c/code>、\u003ccode>quick\u003c/code> 等。类别决定该分支的模型链和推理强度，每条模型链都可编辑。提供商拒绝某个模型时，会转到链中的下一个模型，而不是悄悄降级。","feat.models.link":"查看各工作分支使用的模型","feat.memory.title":"值得信赖的长期项目记忆。","feat.native.body":"直接运行 \u003ccode>omh\u003c/code>，会通过 Hermes 网关打开 OMH 自己的终端界面；用 \u003ccode>/theme\u003c/code> 切换启动外观。\u003ccode>/dag\u003c/code> 先输出方框任务图，再显示实时工作分支树，包含各分支的模型、effort 和 token 数。可在智能体列表中引导或中断智能体，用 \u003ccode>!\u003c/code> 执行一行 shell 命令，并用 Esc Esc 回退。","feat.evidence.body":"每个状态都说明所处阶段及 OMH 的确定程度。只有测试、审查或 CI 门禁实际通过，运行才算经过验证。","ev.plan.body":"提示词或计划已就绪，尚未执行任何工作。","ev.running.body":"执行器正在运行，OMH 正在观察其进展。","ev.reported.body":"执行器报告已完成，但结果尚未检查。","ev.verified.body":"测试、审查或 CI 门禁已实际通过。","dag.caption":"OMH 终端界面的真实录屏：七个工作分支、四层，每个分支最终都被接受。","dag.graph.caption":"根据演示运行绘制的示意图。悬停或聚焦某个工作分支，可查看其等待的依赖及后续连接。","install.doctor.note":"之后用 \u003ccode>omh update\u003c/code> 刷新：它通过原安装程序升级命令，再刷新托管技能、插件包和 Hermes 注册信息。","sponsors.opengateway":"通过一个兼容 OpenAI 的端点接入多家模型提供商，并自动进行故障切换。感谢对开源的支持。","models.title":"每个工作分支使用各自的模型","models.lead":"十九个类别各有一条有序模型链。\u003ccode>omh model\u003c/code> 打开选择器：方向键选择类别，左右键更换首选模型，减号和加号调整 effort。在 OMH 终端界面中，\u003ccode>/omh-model\u003c/code> 会打开同一个选择器。","route.state.owner_default":"没有符合条件的候选，所选执行者保留其默认模型。","chain.title":"内置模型链及其顺序","chain.edit":"每条模型链都可自行重新排序。编辑 \u003ccode>~/.omh/routing/model-chains.json\u003c/code>，再运行 \u003ccode>omh model-chains show\u003c/code>，输出当前生效的配置。","chain.review-deep":"由另一个模型尝试找出变更中的问题","chain.swarm":"多个工作者并行处理互不重叠的部分","chain.forensics":"追查实时症状或已捕获追踪记录的根因","ulw.context.title":"术语对齐","ulw.interview.title":"深度访谈","ulw.research.title":"调研","ulw.research.body":"参考固定版本的实现、带出处的实时网页证据，并核实各项陈述。","footer.definition":"Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。","dag.graph.done":"七个工作分支全部被接受","nav.star":"加星标","nav.star.label":"在 GitHub 上为 oh-my-hermes 加星标","nav.star.stars":"{n} 个星标"}).forEach(function(e){window.OMH_I18N.strings[e[0]]["zh"]=e[1];});</script><script src="/app.js"></script>
 </body>
 </html>

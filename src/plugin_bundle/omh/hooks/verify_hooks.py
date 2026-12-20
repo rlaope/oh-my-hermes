@@ -9,7 +9,7 @@ from threading import Lock
 import time
 from typing import Final, TypeGuard
 
-from .. import runtime_paths
+from .. import persistent_worker, runtime_paths
 from ..caller_check import round_end_note as caller_note
 from ..catch_log import PLAN_CONTINUED, record_catch
 from ..consistency_trigger import (discard_snapshots, has_deferred_shell_call, is_readonly_shell_command,
@@ -336,7 +336,6 @@ def reset_stashed_answers() -> None:
 SHELL_ROUND_END_TOOLS: Final = frozenset({"terminal", "execute_code"})
 SHELL_ROUND_END_KEY: Final = "omh_round_end"
 _LOG = logging.getLogger("omh.verify_hooks")
-_is_readonly_shell_command = is_readonly_shell_command
 
 
 def annotate_shell_round_end(*, tool_name: object, result: object, session_id: object,
@@ -404,6 +403,8 @@ def _settlement_message(kwargs: dict[str, object], session_id: str) -> str:
         return ""
     if session_is_delegated(session_id, omh_home=home):
         return ""
+    if successor := persistent_worker.settlement_hint(hermes, home, session_id, run):
+        return successor
     result = dag_followup(session_id=session_id, omh_home=home, hermes_home=hermes, run=run, expected_path=path)
     return result[2] if result else ""
 

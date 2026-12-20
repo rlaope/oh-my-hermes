@@ -71,7 +71,7 @@ class _Run(unittest.TestCase):
     def assertBlocked(self, directive: dict | None, node_id: str) -> None:
         assert directive is not None
         self.assertEqual(directive["action"], "block")
-        self.assertIn(f"dag-ulw node {node_id} in run {RUN}", directive["message"])
+        self.assertIn(f"DAG node {node_id} in run {RUN}", directive["message"])
 
 
 class ScopeIsEnforcedTest(_Run):

@@ -117,9 +117,10 @@ DEFINITION = SkillDefinition(
         "A familiar re-run of the same goal may pass `carry_forward` (the base revision) at define: nodes an earlier "
         "run at that base accepted unchanged are carried, not run again, and listed; the verify node always runs.",
         f"Unknown path: scout first; see 'When the path is unknown' in `{DAG_ULW_RUN_LOOP_REFERENCE}`.",
-        "On a messenger, each completion turn's reply is the run's one status line, and dispatch goes as `omh_dag` "
-        "groups it (one call per category, apart only where a node finishing first lets later work start) so the "
-        "posts stay bounded; load "
+        "On a messenger, handle missing scope in the same DAG request. Ask one focused question only if a "
+        "decision blocks the work, then plan, build and verify without requiring another command. Reply with the "
+        "run's one status line on routine intermediate completions. Give blockers and decisions priority. "
+        "Dispatch as `omh_dag` groups the calls. Load "
         f"`{DAG_ULW_RUN_LOOP_REFERENCE}` for the messenger, repair, extend and export details.",
         ENGINE_INTERJECTION_RESUME_RULE,
         ENGINE_FOLLOW_UP_AUTHORITY_RULE,
@@ -506,10 +507,13 @@ On Discord, Slack, Telegram, Mattermost and Matrix every completion turn is a bo
 - Keep `delegation.independent_completions` off (Hermes' default): one completion per call, not per node.
 - Dispatch the calls as `ready` groups them (per category and route, and apart where nodes release different
   work), and call `ready` again only on a completion, so each turn dispatches what one completion released.
-- On an intermediate completion turn, reply with the run's `status_line` only. After a repair or an
-  extend it names the added nodes once (`+1 added (repair: Docs body)`); copy it as it is.
-- OMH appends the start block, a count line when counts change, and the end block itself; never paste
-  the graph into a reply.
+- On a routine intermediate completion turn, reply with the run's `status_line` only. After a repair or an
+  extend it names the added nodes once (`+1 added (repair: Docs body)`). Copy it as it is.
+- If progress depends on a decision, ask the one question that unlocks it. Explain a blocker, a failed
+  verification or a change of strategy in the person's language. Keep working on independent steps.
+- OMH appends the start, changed progress and end to existing replies. Let it count unrelated Agents
+  separately. Never paste the graph or repeat a count. A DAG ending inside Persistent says how this
+  attempt ended. Report the objective complete only after its own checks and completion are confirmed.
 
 In the TUI a completion per node is fine; the panel and `/dag` draw the graph.
 

@@ -2,12 +2,25 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { t } from "../../i18n";
 import type { Chat } from "../../state/store";
+import { parseCommands, workflowMenu } from "./commands";
 import { PersistentLine, persistentCandidate, persistentPoll } from "./PersistentLine";
 
 describe("foreground Persistent Mode", () => {
   const waiting = { handled: true, state: "waiting" as const, ticket: "turn-1" };
+  it("shows only installed workflow shortcuts and preserves host commands", () => {
+    const native = parseCommands([{ name: "goal", description: "Host goal" }]);
+    expect(workflowMenu(native, [], "ko")).toBe(native);
+    const skills = ["ulw-loop", "ulw-work", "dag-ulw"];
+    const rows = workflowMenu(native, skills, "ko");
+    expect(rows.map((c) => c.name)).toEqual(["agents", "dag", "persistent", "goal"]);
+    expect(rows[1].description).toBe(t("cmp.workflowDag", undefined, "ko"));
+    expect(rows[2].hint).toBe("start <goal>");
+    const withHost = parseCommands([{ name: "agents", description: "Hermes dashboard" }]);
+    expect(workflowMenu(withHost, ["ulw-work"], "en")).toBe(withHost);
+  });
+
   it("keeps ordinary and mid-answer text on the synchronous send path", () => {
-    for (const text of ["first question", "sent mid-answer", "결과 요약해서 남겨줘", "/status", "/goal do more", "What is persistent mode?"]) {
+    for (const text of ["first question", "sent mid-answer", "결과 요약해서 남겨줘", "/status", "/goal do more", "What is persistent mode?", "use /ulw-loop", "/ulw-loop-example", "ulw loop"]) {
       expect(persistentCandidate(text)).toBe(false);
       expect(persistentCandidate(text, "paused")).toBe(false);
     }
@@ -24,7 +37,7 @@ describe("foreground Persistent Mode", () => {
       expect(persistentCandidate(text), text).toBe(false);
       expect(persistentCandidate(text, undefined, true), text).toBe(true);
     }
-    for (const text of ["/persistent", "/Persistent stop", "/persistent background Verify our build"]) {
+    for (const text of ["/persistent", "/Persistent stop", "/persistent background Verify our build", "/ulw-loop Check the release", "/ULW-LOOP pause"]) {
       expect(persistentCandidate(text), text).toBe(true);
     }
   });

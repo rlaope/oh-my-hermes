@@ -19,6 +19,7 @@ import threading
 import types
 import unicodedata
 
+from .workflow_commands import expand_workflow_command
 from .dag_ulw_cues import invokes_dag_ulw
 from .executor_cues import SUBSTRING_NAMED_CODING_AGENT_PHRASES
 from .owner_cues import owner_named_as_doer
@@ -104,7 +105,7 @@ def note_turn_owners(session_id: object, request_text: str, configured: Iterable
     Text that does not invoke dag-ulw, or names no unnegated owner, records none. ``configured``: the operator's
     executor ids for this home, which count as owners the same way the built-in names do.
     """
-    owners = named_owners(request_text, configured) if request_text and invokes_dag_ulw(request_text) else ()
+    owners = named_owners(request_text, configured) if request_text and invokes_dag_ulw(expand_workflow_command(request_text)) else ()
     key = str(session_id or "").strip()
     if key:
         with _state.lock:

@@ -54,6 +54,10 @@ class SiteGeoTests(unittest.TestCase):
         self.assertIn(f'data-skn="{n}">{n}</b>', home)
         self.assertIn(f'One front door for {n} skills.', pages['docs/index.html'])
         self.assertIn('omh-test-added-skill', home)
+        rain = self.mod.SKILL_ARRAY.search(home).group()
+        for current, old in (("Agents", "ulw-work"), ("DAG", "dag-ulw"), ("Persistent", "ulw-loop")):
+            self.assertIn(f'"{current}"', rain)
+            self.assertNotIn(f'"{old}"', rain)
         for rel, text in pages.items():
             for found in re.findall(r'\b(\d{2,3}) (?:OMH )?skills\b', text):
                 with self.subTest(page=rel, number=found):

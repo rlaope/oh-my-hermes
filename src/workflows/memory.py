@@ -670,10 +670,6 @@ def _write_project_memory_review_decision(paths: OmhPaths, review: dict[str, obj
     return _store.write_project_memory_review_decision(paths.omh_home, review)
 
 
-def _write_memory_index(paths: OmhPaths) -> None:
-    _store.write_memory_index(paths.omh_home, lock=_store_lock, clock=_clock)
-
-
 def _write_memory_index_unlocked(paths: OmhPaths) -> None:
     _store.write_memory_index_unlocked(paths.omh_home, updated_at=utc_now())
 
@@ -3277,19 +3273,6 @@ def _record_scope_matches(record: dict[str, Any], *, scope_kind: str | None, sco
     return (not scope_kind or scope["kind"] == scope_kind) and (not scope_ref or scope["ref"] == scope_ref)
 
 
-def _looks_like_raw_log(value: str) -> bool:
-    lowered = value.lower()
-    markers = ("traceback (most recent call last)", "\nstderr", "\nstdout", "[error]", "exception:", "raw log", "full log")
-    timestamp_lines = len(re.findall(r"^\d{4}-\d{2}-\d{2}[ t]\d{2}:\d{2}:\d{2}", value, flags=re.MULTILINE))
-    return any(marker in lowered for marker in markers) or timestamp_lines >= 3
-
-
-def _looks_like_full_transcript(value: str) -> bool:
-    lowered = value.lower()
-    speaker_lines = len(re.findall(r"^(user|assistant|system|developer|human|agent):", value, flags=re.IGNORECASE | re.MULTILINE))
-    return "full transcript" in lowered or "chat transcript" in lowered or speaker_lines >= 4
-
-
 # The longest deadline a retention policy can express. Past this the value is a
 # typo rather than an intent, and `created_at + timedelta(days=N)` starts
 # raising OverflowError out of `_days_after` -- which reached the CLI as a raw
@@ -3347,12 +3330,6 @@ def _validate_replay_evaluation(value: dict[str, Any], errors: list[str], label:
     found = forbidden & set(value)
     if found:
         errors.append(f"{label} contains content fields: {sorted(found)}")
-
-
-def _jsonish(value: Any) -> str:
-    import json
-
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
 def _local_snapshots(

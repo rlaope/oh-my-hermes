@@ -12,7 +12,7 @@ metadata:
     quality_tier: handoff-gated
 ---
 
-# Ultrawork
+# Agents
 
 This is an OMH `ultrawork` workflow skill, projected for Agent Skills hosts (Claude Code, Codex, Cursor, opencode, OpenClaw, pi).
 

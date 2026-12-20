@@ -931,11 +931,12 @@ def _session_route_preference(session: dict[str, Any]) -> tuple[str | None, int 
     return workflow, score if score > 0 else None
 
 
-def _prepare_prompt_only_session_handoff(
+def _prepare_session_handoff(
     paths: OmhPaths,
     session: dict[str, Any],
     event_or_message: dict[str, Any] | str,
     *,
+    mode: str,
     limit: int,
     include_message: bool,
     source_metadata: dict[str, str] | None,
@@ -946,11 +947,16 @@ def _prepare_prompt_only_session_handoff(
     mutation_id: str | None = None,
     hermes_session_id: str = "",
 ) -> dict[str, object]:
+    is_runtime = mode == "runtime"
+    handoff_key = "runtime_handoff" if is_runtime else "prompt_handoff"
+    status_name = "runtime_handoff_prepared" if is_runtime else "prompt_handoff_prepared"
+    operation = "prepare_runtime_session_handoff" if is_runtime else "prepare_prompt_only_session_handoff"
     message = extract_message_text(event_or_message)
     metadata = _source_metadata(event_or_message)
     metadata.update({str(key): str(value) for key, value in (source_metadata or {}).items() if str(value)})
     metadata.update({str(key): str(value) for key, value in session.get("source_metadata", {}).items() if str(value)})
     metadata = _compact_coding_source_metadata(metadata)
+    pref_workflow, pref_score = _session_route_preference(session) if follow_up else (None, None)
     payload = build_coding_delegation_payload(
         message,
         source=str(session["source"]),
@@ -959,8 +965,8 @@ def _prepare_prompt_only_session_handoff(
         source_metadata=metadata,
         executor_target=executor_target,
         context_pack=context_pack,
-        preferred_workflow=(_session_route_preference(session)[0] if follow_up else None),
-        preferred_workflow_score=(_session_route_preference(session)[1] if follow_up else None),
+        preferred_workflow=pref_workflow,
+        preferred_workflow_score=pref_score,
         force_coding_handoff=follow_up,
         memory_recall_pack=memory_recall_pack_for_handoff(
             paths,
@@ -972,199 +978,98 @@ def _prepare_prompt_only_session_handoff(
         ),
         capability_snapshot_directory=_capability_snapshot_directory(paths),
     )
-    prompt_handoff = payload.get("prompt_handoff")
-    if not isinstance(prompt_handoff, dict):
-        raise WrapperSessionError("selected executor produced no prompt handoff")
+    handoff = payload.get(handoff_key)
+    if not isinstance(handoff, dict):
+        raise WrapperSessionError(
+            "selected runtime produced no runtime handoff"
+            if is_runtime
+            else "selected executor produced no prompt handoff"
+        )
     session_id = str(session["session_id"])
 
     def mutate(current: dict[str, Any]) -> dict[str, Any]:
         require_not_terminal(
-            current,
-            "status",
-            ("cancelled",),
-            "prepare a handoff for this wrapper session",
-            error_type=WrapperSessionError,
+            current, "status", ("cancelled",), "prepare a handoff for this wrapper session", error_type=WrapperSessionError
         )
-        # Recall-usage counters are a persisted side effect, so they are
-        # recorded only after the guards that can reject have passed.
         record_attached_recall_usage(paths, payload)
         return build_wrapper_session_record(
             {
                 **current,
-                "status": "prompt_handoff_prepared",
-                "work_owner_mode": "prompt_only_handoff",
+                "status": status_name,
+                "work_owner_mode": "runtime_handoff" if is_runtime else "prompt_only_handoff",
                 "selected_executor_profile": executor_target,
                 "dispatch_policy": "prepare_only",
-                "prompt_handoff": prompt_handoff,
-                # Cleared for the same reason the runtime prepare clears
-                # `prompt_handoff`: retargeting (#812) makes a runtime-prepared
-                # session reachable from here, and a stale runtime handoff left
-                # beside a prompt handoff is a second answer to "what is
-                # prepared".
-                "runtime_handoff": {},
+                "prompt_handoff": {} if is_runtime else handoff,
+                "runtime_handoff": handoff if is_runtime else {},
                 "current_run_id": "",
                 "updated_at": utc_now(),
             }
         )
 
+    message_sha256 = hashlib.sha256(message.encode("utf-8")).hexdigest()
     session, replayed = _guarded_session_update(
         paths,
         session_id,
         mutate,
-        operation="prepare_prompt_only_session_handoff",
+        operation=operation,
         expected_revision=expected_revision,
         mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "prepare_prompt_only_session_handoff",
-            hashlib.sha256(message.encode("utf-8")).hexdigest(),
-            executor_target,
-            metadata,
-        ),
+        mutation_digest=_mutation_digest(operation, message_sha256, executor_target, metadata),
     )
     if not replayed:
+        event_data: dict[str, object] = {
+            "selected_executor_profile": executor_target,
+            "dispatchable": False,
+            "message_sha256": message_sha256,
+            "message_length": len(message),
+        }
+        if is_runtime:
+            event_data["team_swarm_guidance"] = True
+            event_data["worktree_guidance"] = True
         append_wrapper_session_event(
             _session_dir(paths, session_id),
             {
-                "event": "prompt_handoff_prepared",
-                "message": "wrapper session prepared prompt-only coding handoff",
-                "data": {
-                    "selected_executor_profile": executor_target,
-                    "dispatchable": False,
-                    "message_sha256": hashlib.sha256(message.encode("utf-8")).hexdigest(),
-                    "message_length": len(message),
-                },
+                "event": status_name,
+                "message": (
+                    "wrapper session prepared runtime coding handoff"
+                    if is_runtime
+                    else "wrapper session prepared prompt-only coding handoff"
+                ),
+                "data": event_data,
             },
         )
+    envelope = (
+        _runtime_session_handoff_envelope(handoff)
+        if is_runtime
+        else {
+            "schema_version": "prompt_only_session_handoff/v1",
+            "prompt_handoff": handoff,
+            "runtime": {"run_created": False, "reason": "prompt_only_handoff_is_not_lifecycle_backed"},
+        }
+    )
     result: dict[str, object] = {
         "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
         "session": session,
         "status": build_wrapper_session_status(paths, session_id),
-        "handoff": {
-            "schema_version": "prompt_only_session_handoff/v1",
-            "prompt_handoff": prompt_handoff,
-            "runtime": {
-                "run_created": False,
-                "reason": "prompt_only_handoff_is_not_lifecycle_backed",
-            },
-        },
+        "handoff": envelope,
         "replayed": replayed,
     }
-    if include_message and "prompt_handoff_prompt" in payload:
-        result["prompt_handoff_prompt"] = payload["prompt_handoff_prompt"]
+    prompt_key = "runtime_handoff_prompt" if is_runtime else "prompt_handoff_prompt"
+    if include_message and prompt_key in payload:
+        result[prompt_key] = payload[prompt_key]
     return result
+
+
+def _prepare_prompt_only_session_handoff(
+    paths: OmhPaths, session: dict[str, Any], event_or_message: dict[str, Any] | str, **kwargs: Any,
+) -> dict[str, object]:
+    return _prepare_session_handoff(paths, session, event_or_message, mode="prompt", **kwargs)
 
 
 def _prepare_runtime_session_handoff(
-    paths: OmhPaths,
-    session: dict[str, Any],
-    event_or_message: dict[str, Any] | str,
-    *,
-    limit: int,
-    include_message: bool,
-    source_metadata: dict[str, str] | None,
-    executor_target: str,
-    context_pack: dict[str, object] | None,
-    follow_up: bool = False,
-    expected_revision: int | None = None,
-    mutation_id: str | None = None,
-    hermes_session_id: str = "",
+    paths: OmhPaths, session: dict[str, Any], event_or_message: dict[str, Any] | str, **kwargs: Any,
 ) -> dict[str, object]:
-    message = extract_message_text(event_or_message)
-    metadata = _source_metadata(event_or_message)
-    metadata.update({str(key): str(value) for key, value in (source_metadata or {}).items() if str(value)})
-    metadata.update({str(key): str(value) for key, value in session.get("source_metadata", {}).items() if str(value)})
-    metadata = _compact_coding_source_metadata(metadata)
-    payload = build_coding_delegation_payload(
-        message,
-        source=str(session["source"]),
-        limit=limit,
-        include_message=include_message,
-        source_metadata=metadata,
-        executor_target=executor_target,
-        context_pack=context_pack,
-        preferred_workflow=(_session_route_preference(session)[0] if follow_up else None),
-        preferred_workflow_score=(_session_route_preference(session)[1] if follow_up else None),
-        force_coding_handoff=follow_up,
-        memory_recall_pack=memory_recall_pack_for_handoff(
-            paths,
-            message,
-            executor_target=executor_target,
-            session_id=str(session["session_id"]),
-            surface_class=memory_surface_for_source(str(session["source"])),
-            hermes_session_id=hermes_session_id,
-        ),
-        capability_snapshot_directory=_capability_snapshot_directory(paths),
-    )
-    runtime_handoff = payload.get("runtime_handoff")
-    if not isinstance(runtime_handoff, dict):
-        raise WrapperSessionError("selected runtime produced no runtime handoff")
-    session_id = str(session["session_id"])
-
-    def mutate(current: dict[str, Any]) -> dict[str, Any]:
-        require_not_terminal(
-            current,
-            "status",
-            ("cancelled",),
-            "prepare a handoff for this wrapper session",
-            error_type=WrapperSessionError,
-        )
-        # Recall-usage counters are a persisted side effect, so they are
-        # recorded only after the guards that can reject have passed.
-        record_attached_recall_usage(paths, payload)
-        return build_wrapper_session_record(
-            {
-                **current,
-                "status": "runtime_handoff_prepared",
-                "work_owner_mode": "runtime_handoff",
-                "selected_executor_profile": executor_target,
-                "dispatch_policy": "prepare_only",
-                "prompt_handoff": {},
-                "runtime_handoff": runtime_handoff,
-                "current_run_id": "",
-                "updated_at": utc_now(),
-            }
-        )
-
-    session, replayed = _guarded_session_update(
-        paths,
-        session_id,
-        mutate,
-        operation="prepare_runtime_session_handoff",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(
-            "prepare_runtime_session_handoff",
-            hashlib.sha256(message.encode("utf-8")).hexdigest(),
-            executor_target,
-            metadata,
-        ),
-    )
-    if not replayed:
-        append_wrapper_session_event(
-            _session_dir(paths, session_id),
-            {
-                "event": "runtime_handoff_prepared",
-                "message": "wrapper session prepared runtime coding handoff",
-                "data": {
-                    "selected_executor_profile": executor_target,
-                    "dispatchable": False,
-                    "message_sha256": hashlib.sha256(message.encode("utf-8")).hexdigest(),
-                    "message_length": len(message),
-                    "team_swarm_guidance": True,
-                    "worktree_guidance": True,
-                },
-            },
-        )
-    result: dict[str, object] = {
-        "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
-        "session": session,
-        "status": build_wrapper_session_status(paths, session_id),
-        "handoff": _runtime_session_handoff_envelope(runtime_handoff),
-        "replayed": replayed,
-    }
-    if include_message and "runtime_handoff_prompt" in payload:
-        result["runtime_handoff_prompt"] = payload["runtime_handoff_prompt"]
-    return result
+    return _prepare_session_handoff(paths, session, event_or_message, mode="runtime", **kwargs)
 
 
 def _runtime_session_handoff_envelope(runtime_handoff: object) -> dict[str, object]:

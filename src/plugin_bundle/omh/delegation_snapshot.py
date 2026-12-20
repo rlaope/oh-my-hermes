@@ -7,14 +7,14 @@ to include what a plugin appended (`gateway/run_turn.py`). On a chat platform
 (`MESSENGER_PLATFORMS`) this appends to that reply at three moments of a run,
 the conversation's lanes that no end post has closed yet:
 
-* **start**, once: a code block, ``DAG · <name> · <N> tasks · <W> layers``,
+* **start**, once: a code block with the Agents or DAG heading and task count,
   then one line per layer listing its tasks' titles, at most `MOMENT_LINES`
   of them and then ``+N more``;
 * **during**, no graph: on a turn where the counts changed since the last
-  post, one plain line, ``DAG <name> · <done>/<total> done · <running>
+  post, one plain line, ``<workflow> · <done>/<total> done · <running>
   running``, and the failures with the first one's title when there are any
   (and the dag-ulw nodes accepted with their handoff not checked),
-  unless the reply already has a line opening ``DAG <name> ·`` (a dag-ulw
+  unless the reply already has the run's status line (a dag-ulw
   completion turn answers with the run's own status line). Nodes a dag run
   added since the last post (a repair, or an extend round) are named once at
   its end, ``+1 added (repair: Docs body)``, at most `ADDED_LABELS` of them
@@ -34,6 +34,8 @@ the conversation's lanes that no end post has closed yet:
   status, and leaves them out of the closed lanes, so a part that moves
   again opens a run of its own.
 
+An independent delegation beside a DAG has its own counts and closing
+moment. A turn that updates both still carries one block or one line.
 A run whose first reply finds it already settled (a synchronous call) gets the
 end post alone. A conversation Hermes' rotating compaction moved to a new
 session id mid-run goes on from the last post any of its segments recorded
@@ -67,6 +69,7 @@ text is never changed: the post follows it (`appended`).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
@@ -74,7 +77,7 @@ import time
 from typing import Any, Final
 
 from . import runtime_paths
-from .dag_run import ADDED_ORIGIN_KINDS, HANDOFF_NOT_CHECKED
+from .dag_run import ADDED_ORIGIN_KINDS, DAG_CHAT_LABEL, HANDOFF_NOT_CHECKED
 from .delegation_graph import (
     GRAPH_LINGER_SECONDS,
     SETTLED_STATES,
@@ -89,6 +92,7 @@ from .delegation_ledger import conversation_posted, note_posted, note_skipped, p
 from .delegation_view import UNICODE, UNTITLED, cells, clean_text, fit
 
 MESSENGER_PLATFORMS: Final = frozenset({"discord", "slack", "telegram", "mattermost", "matrix"})
+AGENTS_LABEL: Final = "🔵 Agents"
 FENCE: Final = "```"
 GRAPH_SWITCH: Final = "OMH_SUBAGENT_GRAPH"
 MOMENT_LINES: Final = 8  # a start block's layer lines; past them, `+N more`
@@ -172,6 +176,12 @@ def graph_name(graph: Mapping[str, Any]) -> str:
     return clean_text(graph.get("name")) or "delegation"
 
 
+def _heading(name: str, dag: bool, *, block: bool = False) -> str:
+    if dag:
+        return DAG_CHAT_LABEL + (UNICODE.separator if block else " ") + name
+    return AGENTS_LABEL if name == "delegation" else AGENTS_LABEL + UNICODE.separator + name
+
+
 def lanes_of(graph: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     """The graph's lanes (every node but the root), in drawing order."""
     raw = graph.get("nodes")
@@ -208,7 +218,10 @@ def _label(node: Mapping[str, Any], *, with_status: bool = False) -> str:
     """A lane's title, and, when asked, its status word: always for a Stopped lane, which says why it is not moving,
     and otherwise where the word says more than the state (``no model call``). A Stopped team part the team record
     says was sent reads `UNSEEN_CHILD`, never ``dispatched``, which would read as in flight."""
-    title = fit(clean_text(node.get("title")) or UNTITLED, LABEL_CELLS)
+    title = clean_text(node.get("title"))
+    if node.get("session_tail") and title == f"session {node['session_tail']}":
+        title = ""
+    title = fit(title or UNTITLED, LABEL_CELLS)
     word = clean_text(node.get("status"))
     if word in SENT_WORDS and collapse(node) == "Stopped":
         word = UNSEEN_CHILD
@@ -231,6 +244,8 @@ def tally(lanes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "total": len(lanes),
         "done": groups.count("Done"),
         "running": sum(1 for node in lanes if _state(node) == "running"),
+        "parked": sum(1 for node in lanes if node.get("parked")),
+        "stuck": sum(1 for node in lanes if _state(node) == "stuck"),
         "failed": len(failed),
         "stopped": groups.count("Stopped"),
         "working": groups.count("Working"),
@@ -241,14 +256,14 @@ def tally(lanes: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def counts_key(counts: Mapping[str, Any]) -> str:
-    return "/".join(str(counts[key]) for key in ("done", "total", "running", "failed", "first_failed"))
-
-
-def count_line(name: str, counts: Mapping[str, Any]) -> str:
-    """``DAG <name> · <done>/<total> done · <running> running``; when any failed, how many and the first; when a
-    dag-ulw node was accepted with its handoff not checked, how many."""
-    parts = [f"DAG {name}", f"{counts['done']}/{counts['total']} done", f"{counts['running']} running"]
+def count_line(name: str, counts: Mapping[str, Any], *, dag: bool = False, paused: bool = False) -> str:
+    """One line of progress for this workflow alone, including holds and unchecked handoffs."""
+    parts = [_heading(name, dag), f"{counts['done']}/{counts['total']} done", f"{counts['running']} running"]
+    if paused:
+        parts.append("paused")
+    for state in ("parked", "stuck"):
+        if counts[state]:
+            parts.append(f"{counts[state]} {state}")
     if counts["failed"]:
         parts.append(f"{counts['failed']} failed ({counts['first_failed']})")
     if counts["unchecked"]:
@@ -312,10 +327,13 @@ def dag_added_clause(
     ])
 
 
-def carries_count_line(reply: str, name: str) -> bool:
-    """Whether the reply already has a line that opens like the count line, ``DAG <name> ·``."""
-    lead = f"DAG {name} ·"
-    return any(line.strip().startswith(lead) for line in reply.splitlines())
+def carries_count_line(reply: str, name: str, counts: Mapping[str, Any], *, dag: bool) -> bool:
+    """Recognize this run's progress, including a tool line from before the first chat snapshot."""
+    prefix = _heading(name, dag)
+    leads = (prefix, f"DAG {name}") if dag else (prefix, prefix.removeprefix("🔵 "))
+    progress = f"{counts['done']}/{counts['total']} done ·"
+    starts = tuple(f"{lead} · {fast}{progress}" for lead in leads for fast in ("", "fast · "))
+    return any(clean_text(line).startswith(starts) for line in reply.splitlines())
 
 
 def _listing(lead: str, labels: Sequence[str]) -> str:
@@ -340,8 +358,6 @@ def _fenced(lines: Sequence[str]) -> str:
 
 def start_block(graph: Mapping[str, Any], lanes: Sequence[Mapping[str, Any]]) -> str:
     """The run's start: its size, then one line per layer listing its tasks, at most `MOMENT_LINES` lines."""
-    # An outside_dag lane is no lane of the run: it is not a layer's task, and the unplaced fallback never lands it.
-    lanes = [node for node in lanes if node.get("outside_dag") is not True]
     by_id = {str(node["id"]): node for node in lanes}
     layers = [
         [by_id[node_id] for node_id in layer if node_id in by_id]
@@ -354,7 +370,10 @@ def start_block(graph: Mapping[str, Any], lanes: Sequence[Mapping[str, Any]]) ->
     if unplaced:  # a graph with no layering (a recorded cycle) lists those lanes on one line
         layers.append(unplaced)
     sep = UNICODE.separator
-    lines = [sep.join(["DAG", graph_name(graph), _plural(len(lanes), "task"), _plural(len(layers), "layer")])]
+    heading = _heading(graph_name(graph), bool(graph.get("dag_run")), block=True)
+    lines = [sep.join([heading, _plural(len(lanes), "task"), _plural(len(layers), "layer")])]
+    if graph.get("dag_paused"):
+        lines[0] += sep + "paused"
     for number, layer in enumerate(layers[:MOMENT_LINES], start=1):
         lines.append(_listing(f"{number}  ", [_label(node) for node in layer]))
     hidden = sum(len(layer) for layer in layers[MOMENT_LINES:])
@@ -376,7 +395,8 @@ def end_block(graph: Mapping[str, Any], lanes: Sequence[Mapping[str, Any]]) -> s
     sep = UNICODE.separator
     verdict = "ended" if counts["settled"] else ("so far" if counts["working"] else "stalled")
     goal = [text for text in (graph.get("dag_verdict"), graph.get("dag_criteria")) if isinstance(text, str) and text]
-    lines = [sep.join(["DAG", graph_name(graph), verdict, *goal])]
+    heading = _heading(graph_name(graph), bool(graph.get("dag_run")), block=True)
+    lines = [sep.join([heading, verdict, *goal])]
     width = max(len(word) for word, _glyph in COLLAPSE)
     for word, glyph_state in COLLAPSE:
         members = [node for node in lanes if collapse(node) == word]
@@ -399,6 +419,89 @@ def end_block(graph: Mapping[str, Any], lanes: Sequence[Mapping[str, Any]]) -> s
 
 
 # ── when a post is due ───────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _Post:
+    moment: str
+    text: str
+    compact: str
+    added: tuple[str, ...]
+
+
+def _workflows(graph: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], list[Mapping[str, Any]]]]:
+    """Only recorded members count towards a DAG, even when a team has dependencies of its own."""
+    lanes = lanes_of(graph)
+    if not graph.get("dag_run"):
+        return [(graph, lanes)]
+    members = [node for node in lanes if node.get("dag_node") and not node.get("outside_dag")]
+    other = [node for node in lanes if not node.get("dag_node") or node.get("outside_dag")]
+    agents = {"name": graph.get("team_name"), "layers": graph.get("layers"), "changed_at": graph.get("changed_at")}
+    return [(graph, members), (agents, other)]
+
+
+def _due(
+    graph: Mapping[str, Any], every: Sequence[Mapping[str, Any]], *, posted: Mapping[str, Any],
+    closed: dict[str, None], seen: dict[str, None], open_counts: dict[str, str], reply: str, now: float,
+) -> _Post | None:
+    """Project this workflow's next post into the candidate ledger. Only the combined post commits it."""
+    dag = bool(graph.get("dag_run"))
+    mode = "dag" if dag else "agents"
+    name = graph_name(graph)
+    members = {lane_key(name, str(node["id"])): node for node in every}
+    active = {key: node for key, node in members.items() if key not in closed}
+    if not active:
+        return None
+    # A pre-upgrade ledger has a single phase. Its seen lane keys still identify the open work.
+    previous = posted.get("open_counts") or {}
+    known = bool(active.keys() & seen.keys())
+    opened = known and (mode in previous if previous else posted.get("phase") == "open")
+    if dag and graph.get("dag_open") and members.keys() & closed.keys() and all(
+        added_kind(node) for node in active.values()
+    ):
+        # A repair or extend after an end continues that run, including its earlier accepted nodes.
+        for key in members.keys() & closed.keys():
+            del closed[key]
+            seen[key] = None
+        active = members
+        opened = True
+    lanes = list(active.values())
+    counts = tally(lanes)
+    line = count_line(name, counts, dag=dag, paused=bool(graph.get("dag_paused")))
+    digest = hashlib.sha256(line.encode("utf-8")).hexdigest()[:16]
+    changed_at = graph.get("changed_at")
+    stalled = (not counts["working"] and not graph.get("dag_paused") and not counts["parked"]
+               and isinstance(changed_at, (int, float)) and now - float(changed_at) > STALL_SECONDS)
+    # A quiet child is still out until the DAG says otherwise. A pause or a parked check can outlast a stall.
+    ended = counts["settled"] and not graph.get("dag_open")
+    added = {key: node for key, node in active.items() if added_kind(node) and key not in seen}
+    if ended or (opened and stalled):
+        kind, block = "end", end_block(graph, lanes)
+        closed.update(dict.fromkeys(key for key, node in active.items() if _state(node) in SETTLED_STATES))
+    elif stalled:
+        return None
+    elif not opened:
+        kind, block = "start", start_block(graph, lanes)
+    else:
+        kind, block = "count", ""
+    if kind != "end":
+        open_counts[mode] = digest
+    if kind == "count" and previous.get(mode) == digest and not added:
+        return None
+    seen.update(dict.fromkeys(active))
+    # A tool may have contributed the only count line already. Its receipt still advances this workflow.
+    if carries_count_line(reply, name, counts, dag=dag):
+        line = ""
+    clause = added_clause([(added_kind(node), str(node.get("title") or "")) for node in added.values()])
+    return _Post(kind, block or (f"{line} · {clause}" if line and clause else line), line, tuple(added))
+
+
+def _combined(posts: Sequence[_Post], *, compact: bool) -> str:
+    """One short message addition even when both workflows changed in this turn."""
+    parts = [post.compact if compact else post.text for post in posts]
+    if any(part.startswith(FENCE) for part in parts):
+        return _fenced([part.removeprefix(FENCE + "\n").removesuffix("\n" + FENCE) for part in parts if part])
+    return "  |  ".join(part for part in parts if part)
 
 
 def messenger_snapshot(
@@ -429,73 +532,41 @@ def messenger_snapshot(
         omh_home, hermes_home, session, now=moment, root_model=model if isinstance(model, str) else "",
         # A run a start post opened gets its end post however long it took to settle; any other settled graph
         # stops being news after the usual linger.
-        linger=None if run_open else GRAPH_LINGER_SECONDS, segments=segments,
+        linger=None if run_open else GRAPH_LINGER_SECONDS, segments=segments, for_chat=True,
     )
     if graph.get("status") != "active":
         return ""
-    name = graph_name(graph)
-    closed = list(posted.get("closed") or [])
-    seen = list(posted.get("seen") or [])
-    every = lanes_of(graph)
-    lanes = [node for node in every if lane_key(name, str(node["id"])) not in set(closed)]
-    if not lanes:
-        return ""
-    run_keys = {lane_key(name, str(node["id"])) for node in every if node.get("dag_node")}
-    if not run_open and graph.get("dag_open") and run_keys & set(closed) and all(added_kind(node) for node in lanes):
-        # A repair or an extend round after the end post: the same run goes on, so it gets a count line naming
-        # what was added, not a second start block, and its earlier lanes count in it again.
-        seen += [key for key in closed if key in run_keys]
-        closed = [key for key in closed if key not in run_keys]
-        lanes = [node for node in every if lane_key(name, str(node["id"])) not in set(closed)]
-        run_open = True
-    added = [node for node in lanes if added_kind(node) and lane_key(name, str(node["id"])) not in set(seen)]
-    keys = [lane_key(name, str(node["id"])) for node in lanes]
-    counts = tally(lanes)
-    changed_at = graph.get("changed_at")
-    # Nothing in flight and no start, stop or team write for `STALL_SECONDS`: a team part that waits on a part that
-    # will not come (or was sent with no child the ledger holds) would otherwise keep its run from ever ending.
-    stalled = (not counts["working"] and isinstance(changed_at, (int, float))
-               and moment - float(changed_at) > STALL_SECONDS)
     fingerprint = graph_fingerprint(graph)
-    if fingerprint == posted.get("fingerprint") and not (run_open and stalled):
-        return ""  # the graph the last post showed; only time can still bring a stalled end
-    # A dag run is over when the run says so: a node whose child went quiet is still out, though its lane reads settled.
-    ended = counts["settled"] and not graph.get("dag_open")
-    if ended or (run_open and stalled):
-        moment_name, block = "end", end_block(graph, lanes)
-    elif stalled:
-        return ""  # a run no start opened that is not moving is not news
-    elif not run_open:
-        moment_name, block = "start", start_block(graph, lanes)
-    elif counts_key(counts) != posted.get("counts") or added:
-        moment_name, block = "count", ""
-    else:
+    changed_at = graph.get("changed_at")
+    may_stall = run_open and isinstance(changed_at, (int, float)) and moment - float(changed_at) > STALL_SECONDS
+    if fingerprint == posted.get("fingerprint") and not may_stall:
         return ""
-    if moment_name == "count" and carries_count_line(reply, name):
-        # The reply already says where the run stands (a dag-ulw completion turn answers with its status line, which
-        # names the added nodes as this line would): record it and add nothing, so the person reads one line, not two.
-        note_posted(omh_home, session, fingerprint, moment_name=moment_name, phase="open",
-                    counts=counts_key(counts), closed=closed, seen=list(dict.fromkeys(seen + keys)), now=moment)
+    closed = dict.fromkeys(posted.get("closed") or [])
+    seen = dict.fromkeys(posted.get("seen") or [])
+    open_counts: dict[str, str] = {}
+    posts = []
+    for view, lanes in _workflows(graph):
+        item = _due(view, lanes, posted=posted, closed=closed, seen=seen, open_counts=open_counts, reply=reply, now=moment)
+        if item:
+            posts.append(item)
+    if not posts:
         return ""
     if ends_in_open_fence(reply):
         note_skipped(omh_home, session, fingerprint, SKIPPED_OPEN_FENCE, now=moment)
         return ""
-    line = count_line(name, counts)
-    clause = added_clause([(added_kind(node), str(node.get("title") or "")) for node in added])
-    candidates = [block] if block else ([f"{line} · {clause}"] if clause else [])
-    post = next((text for text in [*candidates, line] if measured(appended(reply, text), unit) <= cap * CAP_SHARE), "")
-    if not post:
-        note_skipped(omh_home, session, fingerprint, SKIPPED_CAP, now=moment)
-        return ""
-    if post == line and clause:
-        # The added nodes did not fit: the line goes without them, and a later line names them.
-        keys = [key for key, node in zip(keys, lanes) if not added_kind(node) or key in set(seen)]
-    if moment_name == "end":
-        # A lane that settled is closed; one left not moving at a stalled end stays, so it opens a run if it moves.
-        closed += [lane_key(name, str(node["id"])) for node in lanes if _state(node) in SETTLED_STATES]
+    post = _combined(posts, compact=False)
+    if post and measured(appended(reply, post), unit) > cap * CAP_SHARE:
+        post = _combined(posts, compact=True)
+        if post and measured(appended(reply, post), unit) > cap * CAP_SHARE:
+            note_skipped(omh_home, session, fingerprint, SKIPPED_CAP, now=moment)
+            return ""
+        for item in posts:
+            if item.compact:
+                for key in item.added:
+                    seen.pop(key, None)  # the added titles did not fit, leave them due for a later count
     if not note_posted(
-        omh_home, session, fingerprint, moment_name=moment_name, phase="closed" if moment_name == "end" else "open",
-        counts=counts_key(counts), closed=closed, seen=list(dict.fromkeys(seen + keys)), now=moment,
+        omh_home, session, fingerprint, moment_name=posts[0].moment, phase="open" if open_counts else "closed",
+        open_counts=open_counts, closed=list(closed), seen=list(seen), now=moment,
     ):
         return ""
     return post

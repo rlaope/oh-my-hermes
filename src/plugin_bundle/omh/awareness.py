@@ -7,6 +7,7 @@ import re
 import unicodedata
 
 from .boundary_phrase import contains_boundary_phrase as _contains_boundary_phrase
+from .workflow_commands import workflow_routing_text
 from .dag_ulw_cues import (
     asks_about_dag_ulw,
     asks_after_the_sigil,
@@ -5893,7 +5894,7 @@ def _awareness_route_hint_cached(
     profile_owner: str = "", session_followup: bool = False,
 ) -> dict[str, object]:
     degraded: list[tuple[str, str]] = []
-    matching_message = executable_routing_text(message)
+    matching_message = workflow_routing_text(executable_routing_text(message))
     intent = classify_workflow_intent(matching_message)
     normalized = unicodedata.normalize("NFKC", matching_message).casefold()
     routing_text = _localized_routing_text(matching_message, degraded)
@@ -6185,7 +6186,7 @@ def _awareness_route_hint_cached(
                 hints.append(pack_hint)
     control = dag_ulw_control(matching_message)
     if control:
-        # A stop or status word for the dag-ulw run in progress: that run's own action, and no other hint, so
+        # A stop or status word for the DAG run in progress: that run's own action, and no other hint, so
         # nothing reads as a request to start one (the router answers the same message directly). A stop noun that
         # may name the work instead ("dag ulw 주문 취소") asks which, as the router does.
         hints = [_dag_ulw_control_hint(control)] if hint_limit else []
@@ -8028,7 +8029,7 @@ _ADMISSION_HELD_WORKFLOWS = frozenset({"spend-gate", "data-share-review", "show-
 
 
 _DAG_ULW_BY_SIZE_REASON = (
-    "The request has several parts to run in parallel or across the codebase, so it runs as a dag-ulw graph."
+    "The request has several parts to run in parallel or across the codebase, so it runs as a DAG."
 )
 # What a dag-ulw hint asks of the first response, in place of its lane card's: dag-ulw starts at once (owner
 # decision D1) and asks only for scope, spend or an irreversible step.
@@ -8039,19 +8040,19 @@ _DAG_ULW_FIRST_RESPONSE = (
 
 
 _DAG_ULW_CONTROL_HINT_ID = "dag_ulw_control"
-_DAG_ULW_CONTROL_REASON = "The request stops or checks the dag-ulw run in progress; it starts no run."
+_DAG_ULW_CONTROL_REASON = "The request stops or checks the DAG run in progress; it starts no run."
 _DAG_ULW_CONTROL_RESPONSE = (
     "Do not define a new run: call omh_dag action=cancel to stop the run in progress, or action=status to report "
     "how it stands, and say what it showed."
 )
 # A Korean stop noun after other words ("dag ulw 주문 취소"): the run's stop or the name of the work (owner decision O7).
 _DAG_ULW_CANCEL_OR_RUN_REASON = (
-    "The request may stop the dag-ulw run in progress or name the work for a new run; it does neither until the "
+    "The request may stop the DAG run in progress or name the work for a new run; it does neither until the "
     "user says which."
 )
 _DAG_ULW_CANCEL_OR_RUN_RESPONSE = (
-    "Neither define a run nor cancel one yet: ask one short question that names both readings, stop the dag-ulw "
-    "run in progress (omh_dag action=cancel) or start a dag-ulw run on the work those words name, then do what "
+    "Neither define a run nor cancel one yet: ask one short question that names both readings, stop the DAG "
+    "run in progress (omh_dag action=cancel) or start a DAG run on the work those words name, then do what "
     "the answer says."
 )
 _DAG_ULW_CONTROL_NEXT_ACTIONS = {"cancel": "cancel", "status": "show_status", "cancel_or_run": "ask_one_clarification"}
@@ -8075,11 +8076,11 @@ def _dag_ulw_control_hint(control: str) -> dict[str, object]:
 
 _DAG_ULW_OFFER_HINT_ID = "dag_ulw_offer"
 _DAG_ULW_OFFER_REASON = (
-    "The request may be work in several parts or over many targets for a dag-ulw graph, but it gives no change to run "
+    "The request may be work in several parts or over many targets for a DAG, but it gives no change to run "
     "on each; it starts no run until the user says so."
 )
 _DAG_ULW_OFFER_RESPONSE = (
-    "Do not define a run yet: ask one short question whether to run this as a dag-ulw graph over those parts or "
+    "Do not define a run yet: ask one short question whether to run this as a DAG over those parts or "
     "targets, then do what the answer says."
 )
 

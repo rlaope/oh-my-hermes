@@ -838,7 +838,7 @@ of review.
   dispatch), and restore a built-in chain with
   `omh coding category-maestro clear <profile> <category>`. `omh coding run
   --category <category>` routes one run through the same table; an explicit
-  `--model` still wins (requested > chain head). A dag-ulw export passes the
+  `--model` still wins (requested > chain head). A DAG export passes the
   node's category via `--category` for a single node or the `category` field
   in the units file for a larger batch. Catalogless profiles are
   deliberately not configurable here — the local-inventory catalog remains
@@ -1299,7 +1299,7 @@ A configured id is then accepted wherever a built-in owner is: `--owner <id>` on
 `omh coding run` and `omh coding fanout prepare`, the `owner` field of a unit in
 the `--units` JSON (checked by `fanout prepare` and `fanout validate`),
 `--on-failure=retarget:<id>`, and `omh coding executor-readiness --executor <id>`.
-A dag-ulw node's `owner` may name a configured id too, but only when the request
+A DAG node's `owner` may name a configured id too, but only when the request
 names that executor as the one to do the work; an executor's presence in the file
 is not consent, and the ids a run was defined with are frozen with it.
 

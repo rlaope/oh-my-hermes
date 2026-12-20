@@ -312,6 +312,24 @@ class DataBoundaryTests(unittest.TestCase):
             mod.bake_runtime(source, {**values, "evil()": "x"}, 149)
 
 
+class WorkflowLabelTests(unittest.TestCase):
+    def test_translated_workflow_cards_and_guide_use_the_same_commands(self):
+        mod = renderer()
+        for lang in ("", "ko", "ja", "zh"):
+            with self.subTest(lang=lang or "en"):
+                root = ROOT / "site" / lang
+                home = mod.Document((root / "index.html").read_text(encoding="utf-8"))
+                guide = mod.Document((root / "guide/index.html").read_text(encoding="utf-8"))
+                cards = {home.text(n) for n in home.select(".ulw-row__slug")}
+                self.assertLessEqual({"Agents", "DAG", "Persistent"}, cards)
+                self.assertTrue(cards.isdisjoint({"ulw-work", "dag-ulw", "ulw-loop"}))
+                for key, command in [("work", "/agents"), ("dag-ulw", "/dag"), ("loop", "/persistent start")]:
+                    label = home.text(home.one(f'q[data-i18n="ulw.{key}.example"]'))
+                    self.assertTrue(label.startswith(command + " "), label)
+                    self.assertIn(command, guide.text(guide.one("#dag")))
+                self.assertIn("/persistent background", guide.text(guide.one("#dag")))
+
+
 class CentralFAQTests(unittest.TestCase):
     def setUp(self):
         self.mod = renderer()
@@ -338,7 +356,7 @@ class CentralFAQTests(unittest.TestCase):
         codes = {lang.lower() for lang in re.findall(r'\(README[.]([a-zA-Z-]+)[.]md\)', (ROOT / 'README.md').read_text(encoding='utf-8'))}
         self.assertEqual(codes, set(self.mod.TRANSLATIONS))
         expected = [n.attrs['id'] for n in self.mod.Document(self.source).select('section.faq-page__item')]
-        self.assertEqual(len(expected), 24)
+        self.assertEqual(len(expected), 25)
         for locale in self.mod.LOCALES:
             with self.subTest(locale=locale):
                 page = ROOT / 'site' / self.mod.localized_path(locale, '/faq/').strip('/') / 'index.html'
@@ -349,6 +367,9 @@ class CentralFAQTests(unittest.TestCase):
                 self.assertEqual([n.attrs['id'] for n in doc.select('section.faq-page__item')], expected)
                 self.assertEqual([n.attrs['href'] for n in doc.select('#locale-links a')],
                                  [self.mod.localized_path(key, '/faq/') for key in self.mod.LOCALES])
+                topic = doc.text(doc.one('#workflows'))
+                for term in ('Agents', 'DAG', 'Persistent', 'Goal', '/persistent background'):
+                    self.assertIn(term, topic)
                 if locale != 'en':
                     excerpt = (ROOT / 'site' / locale / 'llms.txt').read_text(encoding='utf-8')
                     self.assertIn('`omh setup`', excerpt)

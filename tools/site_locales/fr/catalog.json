@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "fr",
-  "source_commit": "27cde66e52c16daa700d7144ef8714b6ec304f06",
+  "source_commit": "089d59ee14181274c62cee5de3d2e89fd34ef154",
   "common": {
     "home_label": "Accueil",
     "docs_label": "Documentation",
@@ -35,7 +35,7 @@
     "/faq/": {
       "mode": "partial",
       "source_files": {
-        "site/faq/index.html": "483b806dc5301122cc0858a194cc80a1e899033731e8b1a8b17a67936bc989b3"
+        "site/faq/index.html": "85d742d2222db64ea091bdc1b2abdbd42d7018435028239a67f11e8973394ce6"
       },
       "metadata": {
         "title": "FAQ d’Oh My Hermes | Installation, mises à jour et assistance",
@@ -130,6 +130,11 @@
           "id": "choose-skills",
           "question": "Dois-je choisir une compétence pour chaque tâche ?",
           "answer_html": "<p>Non. Décrivez le résultat souhaité et Hermes pourra s’appuyer sur OMH pour trouver une compétence adaptée. Une compétence regroupe des instructions pour un type de tâche précis. Si vous savez déjà laquelle utiliser, indiquez son nom dans votre demande. Découvrez <a href=\"/docs/skill-router/\">comment les compétences sont sélectionnées</a>.</p>"
+        },
+        {
+          "id": "workflows",
+          "question": "Quand utiliser Agents, DAG ou Persistent ?",
+          "answer_html": "<p>Avec Agents, répartissez le travail et guidez chaque agent. Choisissez <a href=\"/docs/dag-ulw/\">DAG</a> si une étape en attend une autre, par exemple pour créer une API avant d’y relier une interface. Goal suit un objectif dans une conversation. <a href=\"/docs/loop/\">Persistent</a> le conserve même si un contrôle échoue et que le plan change. Pour poursuivre le travail après la fermeture du terminal OMH, saisissez <code>/persistent background</code> suivi de la tâche.</p>"
         },
         {
           "id": "resume-work",

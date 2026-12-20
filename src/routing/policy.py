@@ -46,6 +46,7 @@ from .bot_template_cues import (
     bot_template_id_applied,
     bot_template_phrase_spoken,
 )
+from ..plugin_bundle.omh.workflow_commands import workflow_routing_text
 from ..plugin_bundle.omh.dag_ulw_cues import DAG_ULW, asks_about_dag_ulw, dag_ulw_control, declines_dag_ulw, invokes_dag_ulw
 from ..plugin_bundle.omh.invocation_cues import invoked_instruction
 from ..coding.pi_family_interop import PI_DISTRIBUTION_HOST, RUNTIME_SHORT_NAME
@@ -3177,43 +3178,6 @@ _GITHUB_EVENT_OPS_TOKENS = _normalized_token_set(
         "열렸",
         "열림",
     }
-)
-_GITHUB_ISSUE_INTAKE_PHRASES = (
-    "github issue intake",
-    "issue intake",
-    "file this as an issue",
-    "file this as a github issue",
-    "file an issue",
-    "file a github issue",
-    "file a new issue",
-    "file a bug report",
-    "open an issue",
-    "open a github issue",
-    "open a new issue",
-    "create an issue",
-    "create a github issue",
-    "create a new issue",
-    "submit an issue",
-    "submit a github issue",
-    "raise an issue",
-    "raise a github issue",
-    "register an issue",
-    "register a github issue",
-    "report this as an issue",
-    "report a bug as an issue",
-    "make a github issue",
-    "new github issue",
-    "이슈로 올려",
-    "깃허브 이슈로 올려",
-    "깃허브에 이슈",
-    "이슈 등록",
-    "이슈 생성",
-    "이슈 만들어",
-    "깃허브 이슈 만들",
-    "깃허브 이슈 생성",
-    "깃허브 이슈 등록",
-    "버그 리포트 올려",
-    "버그 리포트 등록",
 )
 # Only these forms establish a new GitHub issue without separately naming a
 # repository. Generic English "file/open an issue" is common non-GitHub
@@ -6851,7 +6815,13 @@ def context_query_is_budget_sense(normalized_query: str) -> bool:
 
 
 def explicit_skill_invocation(message: str, names: set[str], query: RoutingQuery | None = None) -> str | None:
-    stripped = executable_routing_text(message).strip()
+    raw = executable_routing_text(message).strip()
+    stripped = workflow_routing_text(raw)
+    if stripped and stripped != raw:
+        # Direct policy callers have not folded the installed skill labels yet.
+        command, task = stripped.split(maxsplit=1)
+        canonical = {"/ulw-work": "/ultrawork", "/ulw-loop": "/loop"}.get(command, command)
+        stripped = f"{canonical} {task}"
     if not stripped:
         return None
     # The scorers below rebuild the prep chain from `stripped`. A caller's

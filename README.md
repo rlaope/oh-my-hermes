@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**The ultrawork agent with AI coworkers wired into you. Just type `dag-ulw`.**
+**The agentic coding framework built for Hermes-Agent**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
@@ -44,40 +44,38 @@ omh setup
 
 ## What you get
 
-- **OMH Native TUI (`omh`).**<br>
-  Bare `omh` opens OMH's own TUI on Hermes' gateway; switch its launch look with `/theme`.<br>
-  `/dag-ulw` prints the box graph, then a live lane tree with each lane's model, effort and tokens.<br>
-  Steer or interrupt an agent from the agent list, run a `!` shell line, and rewind with Esc Esc.
-
 - **The right model for every lane.**<br>
   Each lane is tagged with a work category: `ultrabrain`, `deep`, `visual-engineering`, `quick` and more.<br>
   The category picks that lane's model chain and reasoning effort, and you can edit every chain.<br>
   When a provider rejects a model, the chain moves to the next one instead of silently downgrading.<br>
   `omh model` opens the picker; [see which model runs each lane](docs/INSTALLATION.md#guided-model-setup).
 
-- **`/dag-ulw` graph runs.**<br>
-  Your goal becomes a graph of small nodes, and the ready ones run in parallel.<br>
-  Each node runs on its category's model and effort; nodes running at once never share a write scope.<br>
-  A separate node checks the goal, and failed nodes are repaired before the report.
+- **Long-term memory you can trust.**<br>
+  Nothing is remembered silently: each candidate is kept, refused or deferred with a written reason.<br>
+  The next session gets a recall pack ranked for its task and cut to a token budget.<br>
+  Hermes-owned memory files are not directly modified; memory review can inspect them read-only.
 
-- **Expert skills on demand.**<br>
-  A hundred-plus `omh-*` specialists: frontend, backend, Rust, security review, verification gates.<br>
-  You never call them; the router loads the right ones into the run as tool calls.
+- **Agents, DAG and Persistent.**<br>
+  Use **Agents** to split independent tasks among agents and run them in parallel.<br>
+  **DAG** asks for missing details, plans the work, runs ready steps in parallel and verifies the result.<br>
+  **Persistent** keeps working toward your goal and tries a different approach if a fix repeatedly fails.
 
 - **LSP in the loop.**<br>
   Definitions, references and renames come from the language server, not text search.<br>
   Aliases, re-exports and shadowed names are renamed by meaning, not by matching text.<br>
   Off by default; enable `lsp_tools` in the OMH plugin settings.
 
-- **Tuned for local models.**<br>
-  `omh local-setup` finds Ollama, llama.cpp, LM Studio or vLLM/MLX on your machine, checks `num_ctx`, and picks a `local-only` or `hybrid-saver` preset.<br>
-  On local sessions OMH recovers leaked tool calls, breaks repeat loops, flags "done" right after a failed test, and shows the closest lines when a patch misses.<br>
-  Measured across 12 open-weight models (348 runs): up to −57% tokens on `gpt-oss-20b` and 100% pass rates on `qwen4-35b-a3b` and `gemma-4-31b`; [recipes & tiers](https://omher.app/docs/local-models/).
+- **OMH Native TUI (`omh`).**<br>
+  Start with `/agents <task>`, then follow, steer or stop individual agents from the list.<br>
+  Use `/dag` to see which steps are running, what they depend on and which model each one uses.<br>
+  Check elapsed time, rounds and review progress with `/persistent status`. Pause or resume the goal as needed.
 
-- **Long-term memory you can trust.**<br>
-  Nothing is remembered silently: each candidate is kept, refused or deferred with a written reason.<br>
-  The next session gets a recall pack ranked for its task and cut to a token budget.<br>
-  Hermes-owned memory files are not directly modified; memory review can inspect them read-only.
+- **Expert skills on demand.**<br>
+  A hundred-plus `omh-*` specialists: frontend, backend, Rust, security review, verification gates.<br>
+  You never call them; the router loads the right ones into the run as tool calls.
+
+- **Tuned for local models.**<br>
+  `omh local-setup` finds Ollama, llama.cpp, LM Studio or vLLM/MLX on your machine, checks `num_ctx`, and picks a `local-only` or `hybrid-saver` preset. On local sessions OMH recovers leaked tool calls, breaks repeat loops, flags "done" right after a failed test, and shows the closest lines when a patch misses.
 
 - **Evidence before "done".**<br>
   Every status names its stage and how sure OMH is about it.<br>
@@ -92,7 +90,7 @@ omh setup
 
 <a href="https://omher.app/#omher"><img src="assets/omher-hero.webp" alt="The omher desktop app in dark mode: sidebar with Tasks, Needs you, bots Kami (with live threads and per-bot Thread mode), Friren, Juno and Pip, and TERMINALS for web-app running Claude Code and Codex; Kami's main chat with Slack, Discord and GitHub links over the frosted composer; and the right Plans panel showing the live six-node Docs dark mode DAG graph and Node details" width="1000"></a>
 
-Your Hermes bots in one window — live `/dag-ulw` plans, per-bot Thread mode, inline thread answer previews, canonical `/new` · `/undo` session controls, plus built-in terminal panes when you want them.
+Your Hermes bots in one window — live DAG plans, per-bot Thread mode, inline thread answer previews, canonical `/new` · `/undo` session controls, plus built-in terminal panes when you want them.
 
 [Try live preview →](https://omher.app/#omher) · [macOS (Apple silicon)](https://omher.app/#omher) · [macOS (Intel)](https://omher.app/#omher) · [Linux](https://omher.app/#omher) · [Windows](https://omher.app/#omher) · [All releases →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
 
@@ -102,7 +100,11 @@ Your Hermes bots in one window — live `/dag-ulw` plans, per-bot Thread mode, i
 
 ## Graph Engineering
 
-**Type `/dag-ulw` to run disjoint parallel nodes — verified by a separate node before anything reports done.**
+**Build a feature in steps and check the result.**
+
+```text
+/dag build the API, connect the UI and test both
+```
 
 Your goal becomes a graph of small nodes that run in parallel, each on its own model.<br>
 A separate node verifies the goal before you get the report.
@@ -278,32 +280,31 @@ Maintenance paths such as reconciling a `--full` install back to core live in
 <details>
 <summary><b>Reference</b></summary>
 
-### Ultra-Skills
+### Workflows
 
 <!-- omh:ulw-inventory:begin (generated: uv run python -m omh.cli docs ulw-inventory; source: src/skills/catalog.py) -->
-Ten `ulw-` workflows. Say the trigger in chat — Hermes routes the
-rest. Full catalog: [Workflow Reference](docs/WORKFLOWS.md).
+Ten workflows. Ask in chat, or use an explicit command with your task.
+See the [Workflow Reference](docs/WORKFLOWS.md).
 
-| Workflow&nbsp;command | What it does |
+| Workflow | What it does |
 | --- | --- |
 | ⚡ `ulw-context` | Aligns reviewed project terms, captures confirmed candidates, and interviews the next decision frontier without giving terminology routing authority. |
 | ⚡ `ulw-interview` | Asks one question at a time until it knows exactly what you want. |
 | ⚡ `ulw-research` | Digs through real code and the live web, keeps sources, and verifies anything doubtful. |
 | ⚡ `ulw-plan` | Builds a reviewed plan: options compared, risks named, done-criteria agreed. |
-| ⚡ `ulw-work` | Runs an accepted plan in parallel lanes that never touch the same file. |
-| ⚡ `dag-ulw` | Runs a big job as a graph of small parallel nodes, verifies the goal with a separate node, and repairs what failed. |
+| ⚡ `Agents` | Use `/agents` with a task to split an agreed plan among workers you can follow and steer. |
+| ⚡ `DAG` | Use `/dag` with a task to run steps in dependency order, check the result and repair failures. |
 | ⚡ `ulw-maestro` | Runs a delegated task on Claude Code or Codex — prompt composed from the CLI's own installed skills, spawned live with a dock row and a steerable session. |
-| ⚡ `ulw-loop` | Cycles plan → build → review until the goal actually passes. |
+| ⚡ `Persistent` | Use `/persistent start` with a goal to keep planning, building and checking it within one budget. |
 | ⚡ `ulw-qa` | Attacks the build with hostile scenarios and fixes what breaks. |
 | ⚡ `ulw-perf` | Measures where it is actually slow or expensive, then fixes one hot path at a time. |
 <!-- omh:ulw-inventory:end -->
 
 #### Recommended set
 
-Type these at the Hermes prompt. The `ulw-` prefix picks the workflow; the
-rest is your request in plain words.
+In the OMH terminal or local OMHER, give the command a task. In the terminal, `/agents` points to the Hermes agent dashboard and `/dag` opens the graph.
 
-**1. Shape it.** `ulw-interview` when the idea is still fuzzy, `ulw-plan` when
+**Shape it.** `ulw-interview` when the idea is still fuzzy, `ulw-plan` when
 the change is known but risky.
 
 ```text
@@ -311,18 +312,25 @@ the change is known but risky.
 ❯ ulw-plan: analyze this project's circular dependencies and plan the refactor
 ```
 
-**2. Build it.** `ulw-work` runs the accepted plan in parallel lanes that never
-edit the same file.
+**Agents** · Coordinate agents you can follow and steer.
 
 ```text
-❯ ulw-work: run the accepted plan
+❯ /agents Review the API and tests in parallel
 ```
 
-**3. Finish it.** `ulw-loop` keeps cycling until the gate you name passes.
+**DAG** · Run dependent steps in order and verify the result.
 
 ```text
-❯ ulw-loop: keep going until npm test passes
+❯ /dag build the API, connect the UI and test both
 ```
+
+**Persistent** · Keep one goal across attempts within the same limits.
+
+```text
+❯ /persistent start Fix the test failures and verify the build
+```
+
+The old `/ulw-work`, `/dag-ulw` and `/ulw-loop` commands still work. For work that should continue after you close the window, use `/persistent background <goal>` and wait for the task ID. Keep the Hermes gateway running.
 
 
 ### How it works with Hermes
@@ -362,7 +370,7 @@ live in [Workflow Reference](docs/WORKFLOWS.md).
 | ◫ **Long-term project memory** | Canonical JSON store accelerated by an incremental SQLite FTS5/hybrid sidecar, on-demand verbatim drawers (`wing`/`room` hierarchy & Obsidian wiki export), a bitemporal entity graph, reviewer-gated admission/retention, and MCP shared memory across Cursor, Claude Code, Codex, and Hermes — Hermes' own memory stays untouched ([Project Memory](docs/MEMORY.md)). |
 | 🔎 **Structural code search** | A measured `ast-grep` playbook (28 languages, grep fallback) and `omh codegraph uml` for a repo-wide architecture picture, injected where executors read code; `omh codegraph tests --changed` names the tests a change reaches ([codegraph commands](docs/CODEGRAPH.md)). |
 | 🛡️ **Guardrails you write** | Toolcall rules that block an off-script call with your own rule text, a completion-integrity gate that refuses stubs and skipped tests as evidence, and an approval tier for risky actions. |
-| ♾️ **Ultra workflow engines** | Parallel delivery lanes, measured goal loops with ledgers and real completion gates, and decision-frontier interviews before any engine runs — listed in Ultra-Skills above. |
+| ♾️ **Execution workflows** | Parallel delivery lanes, measured goal loops with ledgers and real completion gates, and decision-frontier interviews before any engine runs — listed in Workflows above. |
 | 📦 **A deterministic catalog** | A hundred-plus installable skills generated from one source, routing precision corpora with negative controls, and drift gates that fail CI on a single divergent byte. |
 
 ### Evidence before claims

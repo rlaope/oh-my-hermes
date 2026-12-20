@@ -164,7 +164,7 @@ findable only by knowing its filename.
 | Connector ingress for decision-gate answers | [Decision-Gate Connectors](DECISION-GATE-CONNECTORS.md) |
 | Closed ingress for untrusted GitHub tracker evidence | [Tracker Content](TRACKER-CONTENT.md) |
 | Write-ahead records for attempted external tool effects | [Egress Attempts](EGRESS-ATTEMPTS.md) |
-| Opt-in multi-unit work campaigns for the `ulw-work` engine | [Work Campaigns](WORK-CAMPAIGN.md) |
+| Opt-in multi-unit work campaigns for Agents | [Work Campaigns](WORK-CAMPAIGN.md) |
 | Bounded feedback rounds over a closed design-direction set | [Design Direction Iterations](DESIGN-DIRECTION-ITERATIONS.md) |
 | Deterministic comparison of submitted cross-harness machine facts | [Cross-Harness Benchmark](CROSS_HARNESS_BENCHMARK.md) |
 | What the vendors' own coding clients (Codex, Claude Code, Gemini CLI, Qwen Code, Kimi CLI, ZCode, DeepSeek Harness) say, and which of it OMH adopts | [Vendor Harness Review](VENDOR-HARNESS-REVIEW.md) |

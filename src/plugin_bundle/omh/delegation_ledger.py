@@ -554,6 +554,7 @@ def parse_ledger(raw: object) -> dict[str, Any] | None:
             "moment": posted.get("moment") if posted.get("moment") in POST_MOMENTS else "",
             "phase": posted.get("phase") if posted.get("phase") in RUN_PHASES else "",
             "counts": _text(posted.get("counts"), 64),
+            "open_counts": _open_counts(posted.get("open_counts")),
             "closed": [_text(item, 16) for item in (closed if isinstance(closed, list) else []) if _text(item, 16)][
                 -CLOSED_LIMIT:
             ],
@@ -964,6 +965,14 @@ def conversation_posted(omh_home: Path, segments: Sequence[str]) -> dict[str, An
                key=lambda posted: posted.get("observed_at") or 0.0, default={})
 
 
+def _open_counts(value: object) -> dict[str, str]:
+    """At most two progress digests. A DAG and the agents beside it can finish on different turns."""
+    if not isinstance(value, dict):
+        return {}
+    return {mode: value[mode] for mode in ("agents", "dag")
+            if isinstance(value.get(mode), str) and re.fullmatch(r"[0-9a-f]{16}", value[mode])}
+
+
 def note_posted(
     omh_home: Path,
     session_id: str,
@@ -972,6 +981,7 @@ def note_posted(
     moment_name: str = "",
     phase: str = "",
     counts: str = "",
+    open_counts: dict[str, str] | None = None,
     closed: Sequence[str] = (),
     seen: Sequence[str] = (),
     now: float | None = None,
@@ -991,6 +1001,7 @@ def note_posted(
             "moment": moment_name if moment_name in POST_MOMENTS else "",
             "phase": phase if phase in RUN_PHASES else "",
             "counts": _text(counts, 64),
+            "open_counts": _open_counts(open_counts),
             "closed": [_text(item, 16) for item in closed if _text(item, 16)][-CLOSED_LIMIT:],
             "seen": [_text(item, 16) for item in seen if _text(item, 16)][-SEEN_LIMIT:],
         }

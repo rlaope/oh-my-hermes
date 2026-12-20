@@ -1044,7 +1044,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # A Russian code-review fragment stays below dispatch (#3604).
             # Story modifiers, a negation, a question and an editing clause stay off the close route (#1789).
             # mobile-pair: a car over Bluetooth and headphones stay off it (+2).
-            expected=1649,
+            expected=1655,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),
@@ -1692,7 +1692,7 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # A Russian review with a bug check dispatches (#3604).
             # Whole story-close requests reach the checklist (#1789).
             # mobile-pair: one English and one Korean pairing request reach it (+2).
-            expected=1515,
+            expected=1520,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),

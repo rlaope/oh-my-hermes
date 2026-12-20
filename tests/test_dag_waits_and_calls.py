@@ -584,7 +584,7 @@ class TaskTextTests(unittest.TestCase):
                                     criteria=CRITERIA)
         units = [{"unit_id": "api"}]
         self.assertEqual(dag_tool.export_goal(record, units).split("\n")[:7], [
-            "dag-ulw run Feature: Ship the export API",
+            "DAG run Feature: Ship the export API",
             "Each unit's instructions follow under its unit id; do only your own unit's.",
             "",
             dag_run.CRITERIA_HEAD_LINE,

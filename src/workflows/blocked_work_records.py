@@ -160,18 +160,19 @@ from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
     append_sidecar_line,
     append_store_line,
+    bounded_error_line,
     closed_vocabulary_value,
     digest_ref,
+    filter_store_records,
     latest_record_in,
     mint_record_id,
     opaque_ref,
     record_fingerprint,
     redacted_ref,
     reference_errors,
-    store_errors,
+    validate_append_only_store,
 )
 from ..system.local_store import file_lock, read_jsonl_objects, utc_now
-from ..system.metadata_safety import is_sensitive_metadata_text
 from ..system.paths import OmhPaths
 
 
@@ -1305,15 +1306,7 @@ def read_blocked_work_records(
 ) -> list[dict[str, Any]]:
     """The store, in append order, optionally scoped to one run or one decision."""
     records, _ = read_blocked_work_records_result(paths)
-    if run_id is not None:
-        records = [record for record in records if str(record.get("run_id", "")) == run_id]
-    if decision_id_value is not None:
-        records = [record for record in records if str(record.get("decision_id", "")) == decision_id_value]
-    if limit is None:
-        return records
-    if limit < 1:
-        return []
-    return records[-limit:]
+    return filter_store_records(records, run_id=run_id, id_key="decision_id", id_value=decision_id_value, limit=limit)
 
 
 def latest_record_for_decision(
@@ -1325,34 +1318,19 @@ def latest_record_for_decision(
 
 
 def validate_blocked_work_record_store(path: Path, *, run_id: str | None = None) -> dict[str, Any]:
-    """Validate the blocked-work store, optionally scoped to one run's records.
-
-    Unscoped this is the store's own report: unparseable lines, every record's
-    schema, and the integrity of the supersede chain. The chain walk is the
-    shared one, told this family's key names so its findings read as records
-    rather than as receipts it has none of.
-    """
-    records, read_errors = read_jsonl_objects(path)
-    record_count, errors = store_errors(
+    """Validate the blocked-work store, optionally scoped to one run's records."""
+    return validate_append_only_store(
         path,
-        records,
-        read_errors,
+        schema_version=BLOCKED_WORK_RECORD_STORE_VALIDATION_SCHEMA_VERSION,
         run_id=run_id,
         validate_record=validate_blocked_work_record,
         label=_LABEL,
+        count_key="record_count",
+        mint_failure_count=len(read_blocked_work_mint_failures(path)),
         id_key="record_id",
         link_key="supersedes_record_ref",
         noun="record",
     )
-    return {
-        "schema_version": BLOCKED_WORK_RECORD_STORE_VALIDATION_SCHEMA_VERSION,
-        "path": str(path),
-        "run_id": run_id or "",
-        "ok": not errors,
-        "record_count": record_count,
-        "mint_failure_count": len(read_blocked_work_mint_failures(path)),
-        "errors": errors,
-    }
 
 
 def blocked_work_mint_failures_path(store_path: Path) -> Path:
@@ -1560,7 +1538,7 @@ def _mint_failure(
         "source": str(source),
         "decision": str(decision),
         "run_id": str(run_id),
-        "error": _bounded_error(error),
+        "error": bounded_error_line(error),
     }
     append_sidecar_line(blocked_work_mint_failures_path(store_path), failure)
     return {
@@ -1603,16 +1581,6 @@ def _opaque(value: str, *, field: str) -> str:
             f"{field} must not name a path; this record carries the class of a request, never its content"
         )
     return text
-
-
-def _bounded_error(value: str) -> str:
-    """One bounded, secret-free line for the failure log."""
-    raw = " ".join(str(value or "").split())
-    if not raw:
-        return ""
-    if is_sensitive_metadata_text(raw):
-        return "[redacted]"
-    return raw[:200]
 
 
 def _occurrences(value: object) -> int:

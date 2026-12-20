@@ -72,16 +72,16 @@ window.OMH_I18N = {
       zh: "入门指南"
     },
     "hero.badge": {
-      en: "For Hermes Agent · v5.0.8",
-      ko: "Hermes Agent 전용 · v5.0.8",
-      ja: "Hermes Agent のための · v5.0.8",
-      zh: "为 Hermes Agent 打造 · v5.0.8"
+      en: "For Hermes Agent · v6.0.0",
+      ko: "Hermes Agent 전용 · v6.0.0",
+      ja: "Hermes Agent のための · v6.0.0",
+      zh: "为 Hermes Agent 打造 · v6.0.0"
     },
     "hero.tagline": {
-      en: "All-in-one package for Hermes Agent. Install once, then just type <code>dag-ulw</code>.",
-      ko: "Hermes Agent를 위한 올인원 패키지. 한 번 설치하고 <code>dag-ulw</code>만 입력하세요.",
-      ja: "Hermes Agent のためのオールインワンパッケージ。一度インストールしたら、<code>dag-ulw</code> と入力するだけ。",
-      zh: "Hermes Agent 的一站式套件。安装一次，然后只需输入 <code>dag-ulw</code>。"
+      en: "Type <code>/dag</code> followed by the task you want Hermes to tackle.",
+      ko: "<code>/dag</code> 뒤에 Hermes에 맡길 일을 적으세요.",
+      ja: "<code>/dag</code> に続けて Hermes に任せたい作業を入力します。",
+      zh: "输入 <code>/dag</code>，后面写上希望 Hermes 完成的任务。"
     },
     "hero.lead": {
       en: "You keep talking to Hermes. OMH picks the skill and a model for each lane, and runs the work in parallel. It never patches or replaces Hermes, and it never reports planned work as done.",
@@ -114,10 +114,10 @@ window.OMH_I18N = {
       zh: "在 GitHub 上查看"
     },
     "stat.workflows": {
-      en: "ulw workflows",
-      ko: "ulw 워크플로",
-      ja: "ulw ワークフロー",
-      zh: "ulw 工作流"
+      en: "workflows",
+      ko: "워크플로",
+      ja: "ワークフロー",
+      zh: "工作流"
     },
     "stat.categories": {
       en: "model categories you can edit",
@@ -156,10 +156,10 @@ window.OMH_I18N = {
       zh: "每条 lane 用哪个模型"
     },
     "feat.dag.title": {
-      en: "<code>/dag-ulw</code> graph runs.",
-      ko: "<code>/dag-ulw</code> 그래프 실행.",
-      ja: "<code>/dag-ulw</code> のグラフ実行。",
-      zh: "<code>/dag-ulw</code> 图运行。"
+      en: "DAG runs",
+      ko: "DAG 실행",
+      ja: "DAG の実行",
+      zh: "DAG 执行"
     },
     "feat.dag.body": {
       en: "Your goal becomes a graph of small nodes, and the ready ones run in parallel. Each node runs on its category's model and effort; nodes running at once never share a write scope. A separate node checks the goal, and failed nodes are repaired before the report.",
@@ -198,10 +198,10 @@ window.OMH_I18N = {
       zh: "OMH Native."
     },
     "feat.native.body": {
-      en: "Bare <code>omh</code> opens OMH's own TUI on Hermes' gateway; switch its launch look with <code>/theme</code>. <code>/dag-ulw</code> prints the box graph, then a live lane tree with each lane's model, effort and tokens. Steer or interrupt an agent from the agent list, run a <code>!</code> shell line, and rewind with Esc Esc.",
-      ko: "<code>omh</code>는 Hermes gateway 위에서 OMH 자체 TUI를 열고, 실행 화면 스타일은 <code>/theme</code>으로 바꿉니다. <code>/dag-ulw</code>는 박스 그래프를 출력한 뒤, lane마다 모델·effort·토큰이 보이는 실시간 트리를 띄웁니다. 에이전트 목록에서 steer와 중단을 하고, <code>!</code> 셸 명령을 실행하고, Esc Esc로 되감습니다.",
-      ja: "<code>omh</code> は Hermes の gateway 上で OMH 独自の TUI を開き、起動時の見た目は <code>/theme</code> で切り替えます。<code>/dag-ulw</code> はボックスグラフを出し、lane ごとのモデル・effort・トークンが見えるライブツリーを表示します。エージェント一覧から steer や中断ができ、<code>!</code> でシェルを実行し、Esc Esc で巻き戻せます。",
-      zh: "<code>omh</code> 在 Hermes gateway 上打开 OMH 自己的 TUI，启动外观可用 <code>/theme</code> 切换。<code>/dag-ulw</code> 先打印方框图，再显示实时 lane 树，列出每条 lane 的模型、effort 和 token。在 agent 列表里 steer 或中断 agent，用 <code>!</code> 运行 shell 命令，按 Esc Esc 回退。"
+      en: "Bare <code>omh</code> opens OMH's own TUI on Hermes' gateway; switch its launch look with <code>/theme</code>. <code>/dag</code> prints the box graph, then a live lane tree with each lane's model, effort and tokens. Steer or interrupt an agent from the agent list, run a <code>!</code> shell line, and rewind with Esc Esc.",
+      ko: "<code>omh</code>는 Hermes gateway 위에서 OMH 자체 TUI를 열고, 실행 화면 스타일은 <code>/theme</code>으로 바꿉니다. <code>/dag</code>는 박스 그래프를 출력한 뒤, lane마다 모델·effort·토큰이 보이는 실시간 트리를 띄웁니다. 에이전트 목록에서 steer와 중단을 하고, <code>!</code> 셸 명령을 실행하고, Esc Esc로 되감습니다.",
+      ja: "<code>omh</code> は Hermes の gateway 上で OMH 独自の TUI を開き、起動時の見た目は <code>/theme</code> で切り替えます。<code>/dag</code> はボックスグラフを出し、lane ごとのモデル・effort・トークンが見えるライブツリーを表示します。エージェント一覧から steer や中断ができ、<code>!</code> でシェルを実行し、Esc Esc で巻き戻せます。",
+      zh: "<code>omh</code> 在 Hermes gateway 上打开 OMH 自己的 TUI，启动外观可用 <code>/theme</code> 切换。<code>/dag</code> 先打印方框图，再显示实时 lane 树，列出每条 lane 的模型、effort 和 token。在 agent 列表里 steer 或中断 agent，用 <code>!</code> 运行 shell 命令，按 Esc Esc 回退。"
     },
     "feat.evidence.title": {
       en: "Evidence before \"done\".",
@@ -240,10 +240,10 @@ window.OMH_I18N = {
       zh: "测试、评审或 CI 关卡真正通过了。"
     },
     "dag.title": {
-      en: "Just type <code>/dag-ulw</code>, and you're a graph engineering master.",
-      ko: "<code>/dag-ulw</code>만 입력하세요. 그래프 엔지니어링 마스터가 됩니다.",
-      ja: "<code>/dag-ulw</code> と打つだけで、あなたもグラフエンジニアリングの達人。",
-      zh: "只需输入 <code>/dag-ulw</code>，你就是图工程大师。"
+      en: "Give DAG a goal and see the steps.",
+      ko: "DAG에 목표를 맡기고 진행 과정을 확인하세요.",
+      ja: "DAG に目標を伝えると手順が見えます。",
+      zh: "把目标交给 DAG，查看每个步骤。"
     },
     "dag.lead": {
       en: "Your goal becomes a graph of small nodes that run in parallel, each on its own model. A separate node verifies the goal before you get the report.",
@@ -624,16 +624,16 @@ window.OMH_I18N = {
       zh: "旗舰工作流"
     },
     "ulw.title": {
-      en: "The ulw-* family.",
-      ko: "ulw-* 패밀리.",
-      ja: "ulw-* ファミリー。",
-      zh: "ulw-* 家族。"
+      en: "Choose how to work.",
+      ko: "작업 방식을 선택하세요.",
+      ja: "進め方を選ぶ。",
+      zh: "选择工作方式。"
     },
     "ulw.lead": {
-      en: "Ten long-horizon lanes. Say the trigger in normal language — Hermes routes the rest.",
-      ko: "10개의 장기 레인. 평범한 말로 트리거만 말하면 나머지는 Hermes가 라우팅합니다.",
-      ja: "10 の長期レーン。普通の言葉でトリガーを言えば、あとは Hermes がルーティング。",
-      zh: "十条长周期车道。用日常语言说出触发词，其余交给 Hermes 路由。"
+      en: "Ten workflows for planning, execution and review.",
+      ko: "10개의 워크플로로 계획부터 실행, 검토까지 진행하세요.",
+      ja: "10 種類のワークフローで計画、実行、レビューを進めます。",
+      zh: "十种工作流，涵盖规划、执行和审查。"
     },
     "ulw.context.tag": {
       en: "Terminology alignment",
@@ -714,40 +714,52 @@ window.OMH_I18N = {
       zh: "带评审关卡的共识规划：事实、方案、风险、验收标准、交接。"
     },
     "ulw.work.tag": {
-      en: "Parallel delivery",
-      ko: "병렬 전달",
-      ja: "並列デリバリー",
-      zh: "并行交付"
+      en: "Parallel work",
+      ko: "병렬 작업",
+      ja: "並行作業",
+      zh: "并行工作"
     },
     "ulw.work.title": {
-      en: "Ultrawork",
-      ko: "Ultrawork",
-      ja: "Ultrawork",
-      zh: "Ultrawork"
+      en: "Work with several agents",
+      ko: "여러 에이전트와 함께 작업하기",
+      ja: "複数のエージェントと協力する",
+      zh: "与多个智能体协作"
+    },
+    "ulw.work.example": {
+      en: "/agents Review the API and tests in parallel",
+      ko: "/agents API와 테스트를 나눠서 동시에 검토해 줘",
+      ja: "/agents API とテストを並行してレビューして",
+      zh: "/agents 并行审查 API 和测试"
     },
     "ulw.work.body": {
-      en: "Splits an accepted plan into disjoint lanes — owner, criteria, and verification per lane. Two lanes never edit the same file.",
-      ko: "승인된 계획을 겹치지 않는 레인으로 분할 — 레인마다 소유자, 기준, 검증. 두 레인이 같은 파일을 건드리지 않습니다.",
-      ja: "承認済み計画を重ならないレーンへ分割 — レーンごとにオーナー、基準、検証。二つのレーンが同じファイルを編集しません。",
-      zh: "把已确认的计划切成互不重叠的车道 —— 每条有归属、标准与验证。两条车道绝不改同一个文件。"
+      en: "Give each agent a part of the plan. Follow their progress and steer individual agents as they work.",
+      ko: "계획을 여러 에이전트에 나눠 맡기고, 각각의 진행 상황을 보면서 추가 지시를 내릴 수 있습니다.",
+      ja: "計画をエージェントごとに分担し、進捗を見ながら個別に指示を出せます。",
+      zh: "将计划分给多个智能体。随时查看进度，分别给出指导。"
     },
     "ulw.dag-ulw.tag": {
-      en: "Graph run",
-      ko: "그래프 실행",
-      ja: "グラフ実行",
-      zh: "图执行"
+      en: "Task graph",
+      ko: "작업 그래프",
+      ja: "タスクグラフ",
+      zh: "任务图"
     },
     "ulw.dag-ulw.title": {
-      en: "DAG ULW",
-      ko: "DAG ULW",
-      ja: "DAG ULW",
-      zh: "DAG ULW"
+      en: "Run a multi-step plan",
+      ko: "여러 단계로 이루어진 계획 실행하기",
+      ja: "複数の手順を順番に進める",
+      zh: "执行多步骤计划"
+    },
+    "ulw.dag-ulw.example": {
+      en: "/dag Build the API, connect the UI and test both",
+      ko: "/dag API를 만들고 화면에 연결한 뒤 둘 다 테스트해 줘",
+      ja: "/dag API を作って画面につなぎ、両方をテストして",
+      zh: "/dag 创建 API，接入界面并测试两者"
     },
     "ulw.dag-ulw.body": {
-      en: "Plans a graph of small nodes, runs them in parallel, verifies and repairs.",
-      ko: "작은 노드로 된 그래프를 계획하고 병렬로 실행한 뒤 검증하고 복구합니다.",
-      ja: "小さなノードのグラフを計画し、並列に実行して、検証と修復まで行います。",
-      zh: "把工作规划成小节点组成的图，并行运行，再验证并修复。"
+      en: "Independent steps run together. Each dependent step waits for its inputs, then the result is verified.",
+      ko: "독립적인 작업은 동시에 진행합니다. 앞 단계의 결과가 필요한 작업은 그 결과가 나올 때 시작하고, 마지막에 전체 결과를 검증합니다.",
+      ja: "独立した作業は同時に進めます。前の作業に依存する手順は必要な結果を待って開始し、最後に全体を検証します。",
+      zh: "独立的步骤同时执行，有依赖的步骤等输入就绪后再开始，最后验证整体结果。"
     },
     "ulw.maestro.tag": {
       en: "External handoff",
@@ -768,22 +780,28 @@ window.OMH_I18N = {
       zh: "在 Claude Code 或 Codex 上运行任务 —— 实时启动，会话可操控。"
     },
     "ulw.loop.tag": {
-      en: "Goal loop",
-      ko: "목표 루프",
-      ja: "ゴールループ",
-      zh: "目标循环"
+      en: "Long-running goals",
+      ko: "장기 목표",
+      ja: "長期の目標",
+      zh: "长期目标"
     },
     "ulw.loop.title": {
-      en: "Loop",
-      ko: "Loop",
-      ja: "Loop",
-      zh: "Loop"
+      en: "Keep the same goal across attempts",
+      ko: "계획이 바뀌어도 같은 목표 이어가기",
+      ja: "何度試しても同じ目標を引き継ぐ",
+      zh: "多次尝试，目标不变"
+    },
+    "ulw.loop.example": {
+      en: "/persistent start Fix the failing tests and verify the build",
+      ko: "/persistent start 실패하는 테스트를 고치고 빌드까지 확인해 줘",
+      ja: "/persistent start 失敗したテストを直してビルドも確認して",
+      zh: "/persistent start 修复失败的测试并验证构建"
     },
     "ulw.loop.body": {
-      en: "Interview → plan → research → build → review, cycling until a real gate passes.",
-      ko: "인터뷰 → 계획 → 리서치 → 빌드 → 리뷰. 진짜 게이트를 통과할 때까지 순환.",
-      ja: "インタビュー → 計画 → リサーチ → ビルド → レビュー。本物のゲートを通るまで循環。",
-      zh: "访谈 → 规划 → 研究 → 构建 → 评审，循环直到真正的关卡通过。"
+      en: "Keep completed work, change strategy when checks fail and review the result. Choose background work explicitly to continue after closing the window.",
+      ko: "완료한 작업은 유지하고 검증에 실패하면 접근 방식을 바꿉니다. 창을 닫은 뒤에도 계속하려면 백그라운드 실행을 선택하세요.",
+      ja: "完了した作業を残し、検証に失敗したときは方法を変えます。ウインドウを閉じた後も続けるには、バックグラウンド実行を選びます。",
+      zh: "保留已完成的工作，验证失败后换个方法再试。要在关掉窗口后继续，请主动选择后台执行。"
     },
     "ulw.qa.tag": {
       en: "Adversarial QA",
@@ -918,10 +936,10 @@ window.OMH_I18N = {
       zh: "切换配色主题"
     },
     "dag.alt": {
-      en: "The OMH TUI running /dag-ulw: the prompt is typed, the box graph of seven lanes is defined, the lanes run layer by layer on Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3.1 Pro, and every lane ends accepted",
-      ko: "/dag-ulw를 실행하는 OMH TUI: 프롬프트를 입력하면 레인 7개의 박스 그래프가 정의되고, 레인이 Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3, Kimi K3.1 Pro로 레이어마다 실행된 뒤 모두 accepted로 끝납니다",
-      ja: "/dag-ulw を実行する OMH TUI: プロンプトを入力すると 7 レーンのボックスグラフが定義され、レーンが Claude Opus 5.5、GPT-6.1 Sol、DeepSeek V4.1 Flash、GLM 5.3、Kimi K3.1 Pro でレイヤーごとに走り、すべて accepted で終わります",
-      zh: "运行 /dag-ulw 的 OMH TUI：输入提示词后定义出七条通道的方框图，通道按层在 Claude Opus 5.5、GPT-6.1 Sol、DeepSeek V4.1 Flash、GLM 5.3 和 Kimi K3.1 Pro 上运行，最后全部 accepted"
+      en: "The OMH TUI running DAG: the prompt is typed, the box graph of seven lanes is defined, the lanes run layer by layer on Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3.1 Pro, and every lane ends accepted",
+      ko: "DAG를 실행하는 OMH TUI: 프롬프트를 입력하면 레인 7개의 박스 그래프가 정의되고, 레인이 Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3, Kimi K3.1 Pro로 레이어마다 실행된 뒤 모두 accepted로 끝납니다",
+      ja: "DAG を実行する OMH TUI: プロンプトを入力すると 7 レーンのボックスグラフが定義され、レーンが Claude Opus 5.5、GPT-6.1 Sol、DeepSeek V4.1 Flash、GLM 5.3、Kimi K3.1 Pro でレイヤーごとに走り、すべて accepted で終わります",
+      zh: "运行 DAG 的 OMH TUI：输入提示词后定义出七条通道的方框图，通道按层在 Claude Opus 5.5、GPT-6.1 Sol、DeepSeek V4.1 Flash、GLM 5.3 和 Kimi K3.1 Pro 上运行，最后全部 accepted"
     },
     "dag.play": {
       en: "Play",

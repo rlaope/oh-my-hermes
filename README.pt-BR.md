@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Pacote tudo-em-um para o Hermes Agent. Instale uma vez e depois é só digitar `dag-ulw`.**
+**O framework de programação agêntica feito para o Hermes-Agent**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
@@ -67,24 +67,29 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
   Se um provider recusa um modelo, a cadeia passa ao próximo em vez de rebaixar em silêncio.<br>
   `omh model` abre o seletor; [veja qual modelo roda em cada lane](docs/INSTALLATION.md#guided-model-setup).
 
-- **Execuções em grafo com `/dag-ulw`.**<br>
-  Seu objetivo vira um grafo de nós pequenos, e os que estão prontos rodam em paralelo.<br>
-  Cada nó usa o modelo e o esforço da sua categoria; nós simultâneos nunca compartilham escopo de escrita.<br>
-  Um nó separado verifica o objetivo, e os nós que falharam são reparados antes do relatório.
+- **Memória de longo prazo confiável.**<br>
+  Nada é lembrado em silêncio: cada candidato é mantido, recusado ou adiado com um motivo escrito.<br>
+  A próxima sessão recebe lembranças ordenadas para a tarefa, dentro de um orçamento de tokens.<br>
+  Durante a revisão, o OMH pode ler os arquivos de memória do Hermes sem alterá-los.
+
+- **Agents, DAG e Persistent.**<br>
+  **Agents** executa tarefas independentes em paralelo e permite que você oriente cada agente enquanto ele trabalha.<br>
+  **DAG** pede os detalhes que faltam, planeja as etapas, executa em paralelo as tarefas que já podem começar e verifica o resultado.<br>
+  **Persistent** mantém o mesmo objetivo entre tentativas e muda de estratégia quando uma correção falha várias vezes.
+
+- **Edição de código com LSP.**<br>
+  O servidor de linguagem localiza definições e referências e renomeia símbolos.<br>
+  Ao renomear um símbolo, ele leva em conta aliases, reexportações e nomes ocultos por outras declarações.<br>
+  O LSP vem desativado por padrão. Para usá-lo, ative `lsp_tools` nas configurações do plugin do OMH.
+
+- **OMH Native TUI (`omh`).**<br>
+  Comece com `/agents <tarefa>`. Na lista, você pode acompanhar, orientar ou interromper cada agente.<br>
+  `/dag` mostra em tempo real o progresso de cada etapa, suas dependências e o modelo usado.<br>
+  Consulte o tempo decorrido, o número de rodadas e o andamento da revisão com `/persistent status`. Você pode pausar e retomar o trabalho no objetivo quando quiser.
 
 - **Skills especialistas sob demanda.**<br>
   Mais de cem especialistas `omh-*`: frontend, backend, Rust, revisão de segurança, gates de verificação.<br>
   Você nunca os chama; o router carrega os certos na execução como chamadas de ferramenta.
-
-- **Memória de longo prazo confiável.**<br>
-  Nada é lembrado em silêncio: cada candidato é mantido, recusado ou adiado com um motivo escrito.<br>
-  A próxima sessão recebe lembranças ordenadas para a tarefa, dentro de um orçamento de tokens.<br>
-  A memória própria do Hermes nunca é lida nem alterada.
-
-- **OMH Native.**<br>
-  `omh` sozinho abre a TUI própria do OMH sobre o gateway do Hermes; troque o visual com `/theme`.<br>
-  `/dag-ulw` mostra o grafo em caixas e depois uma árvore de lanes ao vivo com modelo, esforço e tokens.<br>
-  Guie ou interrompa um agente pela lista de agentes, rode uma linha de shell com `!` e volte com Esc Esc.
 
 - **Evidência antes do “pronto”.**<br>
   Todo status mostra sua etapa e o quanto o OMH tem certeza dela.<br>
@@ -95,7 +100,15 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 ## Graph Engineering
 
-**É só digitar `/dag-ulw` e você vira mestre em engenharia de grafos.**
+**Divida o trabalho em etapas e confira o resultado.**
+
+```text
+/dag crie a API, conecte a interface e teste as duas
+```
+
+**Agents** · `/agents <tarefa>`<br>
+**DAG** · `/dag <tarefa>`<br>
+**Persistent** · `/persistent start <objetivo>`
 
 Seu objetivo vira um grafo de nós pequenos que rodam em paralelo, cada um no seu próprio modelo.<br>
 Um nó separado verifica o objetivo antes de você receber o relatório.

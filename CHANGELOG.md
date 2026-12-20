@@ -4,6 +4,38 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 6.0.0 - 2026-12-20
+
+- **Keep working toward one goal with Persistent.** Start with
+  `/persistent start Fix the failing tests and verify the build`. Hermes can
+  carry the goal, checkpoints and remaining budget across attempts, repair
+  failed checks and try another approach. Use `/persistent status` to check
+  progress, or pause, resume and stop the work. Starting is explicit by
+  default. Supported natural-language starts require `persistent_mode: natural`.
+
+- **Keep a task running after you close the terminal.** Send
+  `/persistent background <goal>` from a supported Hermes session, including
+  Discord or Telegram, and wait for the Hermes Kanban task ID. Keep the
+  gateway running. Closing the terminal does not move a foreground goal
+  into the background.
+
+- **Choose how to split the work.** Use `/agents <task>` for independent
+  parallel work or `/dag <task>` for steps that depend on one another and
+  need a final check. You can also start a request with `Agents:` or `DAG:`.
+  The existing `/ulw-work`, `/dag-ulw` and `/ulw-loop` commands still work.
+
+- **Follow each workflow in the terminal.** Cyan highlights move together
+  for Agents. A mint highlight travels around a Persistent goal. DAG keeps
+  its violet graph and progress rows. Previewing a request never starts work.
+  The terminal respects reduced motion and monochrome settings.
+
+- **Retrieve reviewed memories with less repeated work.** OMH reuses
+  review data during a lookup, bounds routing caches for long messages and
+  keeps superseded values out of recall after a review file is lost.
+
+- **Queue a follow-up in omher.** Ctrl+Enter queues a message while the
+  current turn runs. GPT-Live waits for the full request before sending it.
+
 - **omher shows what each bot is doing on its face.** Built-in faces type, write,
   read, search, think and reply in the sidebar, dock and current conversation.
   Personal pictures stay still with a small activity icon. Pending requests

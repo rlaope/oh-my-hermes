@@ -3,27 +3,27 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>OMH Loop · Loop engineering for Hermes Agent | Oh My Hermes</title>
+    <title>Persistent · Long-running goals for Hermes Agent | Oh My Hermes</title>
     <meta
       name="description"
-      content="Loop Engineering docs for OMH: loopability-gated goal cycles for Hermes Agent with interview, research, plan, runtime tick queue, handoff, feedback, and evidence boundaries."
+      content="Keep one objective across plans and worker sessions in Oh My Hermes. Choose foreground or background work, check progress and recover after an interruption."
     >
     <link rel="canonical" href="https://omher.app/docs/loop/">
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="Oh My Hermes">
-    <meta property="og:title" content="OMH Loop · Loop engineering for Hermes Agent">
-    <meta property="og:description" content="Loop Engineering docs for OMH: loopability-gated goal cycles for Hermes Agent with interview, research, plan, runtime tick queue, handoff, feedback, and evidence boundaries.">
+    <meta property="og:title" content="Persistent · Long-running goals for Hermes Agent">
+    <meta property="og:description" content="Keep one objective across plans and worker sessions in Oh My Hermes. Choose foreground or background work, check progress and recover after an interruption.">
     <meta property="og:url" content="https://omher.app/docs/loop/">
     <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta property="og:image:alt" content="Oh My Hermes brings parallel agents and verified results to Hermes Agent.">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="OMH Loop · Loop engineering for Hermes Agent">
-    <meta name="twitter:description" content="Loop Engineering docs for OMH: loopability-gated goal cycles for Hermes Agent with interview, research, plan, runtime tick queue, handoff, feedback, and evidence boundaries.">
+    <meta name="twitter:title" content="Persistent · Long-running goals for Hermes Agent">
+    <meta name="twitter:description" content="Keep one objective across plans and worker sessions in Oh My Hermes. Choose foreground or background work, check progress and recover after an interruption.">
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:image:alt" content="Oh My Hermes brings parallel agents and verified results to Hermes Agent.">
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="../../favicon.ico" sizes="48x48">
@@ -55,78 +55,48 @@
     </header>
 
     <main class="feature-shell" id="content" tabindex="-1">
-      <header class="feature-hero feature-hero--loop">
-        <p class="eyebrow">New flagship workflow</p>
-        <span class="new-badge">New</span>
-        <h1>Loop!</h1>
-        <p>
-          OMH Loop lets Hermes Agent treat a high-level goal as a repeating
-          system only after it decides whether the request is a direct task, a
-          loopable project, a north-star ambition, external waiting, or too
-          unclear to start. Loopable goals then clarify the arena, research the
-          gap, plan the next move, queue a runtime tick, prepare handoff when
-          allowed, evaluate feedback, and continue until evidence, authority,
-          context, or external waiting says to stop.
-        </p>
+      <header class="feature-hero">
+        <p class="eyebrow">Long-running goals</p>
+        <h1>Persistent</h1>
+        <p>Keep one objective as the work changes. For example, if sign-in works again but expired
+          sessions still fail, Persistent can focus a new plan on the remaining failure. It keeps
+          the original checks, including sign-in, and verifies the result again.</p>
         <div class="feature-actions">
-          <a class="button button--primary" href="/docs/">Back to docs</a>
-          <a class="button" href="https://github.com/rlaope/oh-my-hermes">GitHub</a>
+          <a class="button button--primary" href="/docs/dag-ulw/">How DAG works</a>
+          <a class="button" href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/CODING-OBSERVABILITY.md#persistent-mode-for-a-long-task">Run controls</a>
         </div>
-        <figure class="loop-image-frame loop-image-frame--hero">
-          <img
-            src="../../assets/omh-loop-engineering.png"
-            alt="Loop Engineering poster showing ./loop as a goal-driven research, plan, handoff, feedback, and repeat control plane"
-          >
-        </figure>
       </header>
 
       <section class="feature-section">
         <div class="feature-copy">
-          <h2>Loop Engineering</h2>
-          <p>
-            In OMH, Loop Engineering is the Hermes-facing control plane for
-            work whose right implementation cannot be known upfront. The point is
-            no longer just prompting. The point is giving a clear goal and
-            designing the system that decides what to find, how to process it,
-            when to hand off work, when to wait, and when to stop.
-          </p>
-          <blockquote class="loop-post">
-            <p>
-              In OMH, Loop Engineering is the operating surface for goals that
-              need bounded discovery, action, verification, and revision.
-            </p>
-            <p>
-              The goal is not to write a longer prompt. The goal is to define a
-              durable objective, then let the system keep finding gaps, choosing
-              the next step, preparing handoffs, evaluating feedback, and
-              deciding when to continue, wait, or stop.
-            </p>
-            <p>
-              In OMH, <code>./loop</code> gives Hermes Agent a visible loop
-              contract for skills, plugins, connectors, subagents, worktrees,
-              and external memory without pretending unobserved work already
-              happened.
-            </p>
-            <p>
-              Loop Engineering is not for goals that are merely large. It is
-              for goals whose correct implementation cannot be known upfront
-              but can be discovered through bounded cycles of definition,
-              action, verification, and revision.
-            </p>
-          </blockquote>
-        </div>
-        <div class="loop-visual loop-visual--large" aria-label="Loop engineering cycle">
-          <span>goal</span>
-          <span>interview</span>
-          <span>research</span>
-          <span>plan</span>
-          <span>tick</span>
-          <span>handoff</span>
-          <span>feedback</span>
-          <span>again</span>
+          <h2>Choose how to work</h2>
+          <p>Use Goal to follow an objective in one conversation. Choose Agents for work you can divide
+            and steer, or DAG when some steps depend on others. Persistent carries the objective across
+            multiple plans and worker sessions. It includes the research, planning and review cycle
+            previously called <code>ulw-loop</code>.</p>
+          <p>Earlier commands still work. Use <code>/ulw-work</code> for Agents and <code>/dag-ulw</code>
+            for DAG. In the OMH terminal or local omher chat, <code>/ulw-loop</code> with a task starts
+            Persistent in the foreground. Choose background work explicitly when you need it.</p>
+          <ul class="docs-list">
+            <li>In the OMH terminal or local omher Bot Chat, try <code>/persistent start Fix the login tests and verify the build</code>. Keep the conversation open for this foreground task.</li>
+            <li>To close the window, use <code>/persistent background</code> followed by a self-contained task. Specify a lasting location for saved files. Wait for the task ID, then check it from the same profile with <code>/persistent status &lt;task-id&gt;</code>.</li>
+            <li>In an authorized Discord or Telegram chat, <code>/persistent start</code> followed by your objective starts a background task. Use <code>/persistent status</code>, <code>/persistent pause</code>, <code>/persistent resume</code> or <code>/persistent stop</code> in that chat.</li>
+          </ul>
+          <p>Background work needs the host computer and Hermes gateway. Hermes can resume a queued task after a restart. If it cannot confirm whether an edit went through, inspect the task before trying again. A task ID confirms submission only.</p>
+          <h2>When a check fails</h2>
+          <p>After ordinary DAG repairs run out, Persistent can change strategy up to twice per objective.
+            First it isolates a reproducible cause. Next it can compare alternative designs before editing.
+            All attempts share the same limits. Missing approval, uncertain work or an exhausted budget
+            can pause the task. You can turn Persistent off in the profile with <code>persistent_mode: off</code>.</p>
         </div>
       </section>
 
+      <details class="feature-section">
+        <summary>Operator reference for existing loop records and wrappers</summary>
+        <p>Existing integrations can still inspect prepared loop records. The following diagram and examples use the earlier vocabulary. Preparing a record never starts a background worker.</p>
+        <figure class="loop-image-frame">
+          <img src="../../assets/omh-loop-engineering.png" alt="Legacy Loop Engineering diagram showing the research, plan, handoff and feedback cycle" loading="lazy">
+        </figure>
       <section class="feature-section feature-section--split">
         <div class="feature-copy">
           <h2>The Loop Goal Dilemma</h2>
@@ -307,10 +277,11 @@
           </div>
         </div>
       </section>
+      </details>
     </main>
 
     <footer class="footer">
-      <span>Loop docs are part of the OMH public site.</span>
+      <span>Persistent is part of Oh My Hermes.</span>
       <span>Developed by <a href="https://github.com/rlaope">rlaope</a>.</span>
     </footer>
   </body>

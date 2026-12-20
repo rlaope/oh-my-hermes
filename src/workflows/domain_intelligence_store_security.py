@@ -240,18 +240,6 @@ def _lock_path_stat(lock_path: Path) -> os.stat_result:
     return os.stat(lock_path, follow_symlinks=False)
 
 
-def _prepare_portable_domain_root(
-    paths: OmhPaths,
-) -> tuple[Path, tuple[tuple[Path, tuple[int, int, int]], ...]]:
-    home = Path(os.path.abspath(paths.omh_home))
-    root = home / "memory" / "domain-intelligence"
-    chain = _portable_directory_chain(root, home=home, create=True)
-    for name in ("profiles", "reviews", "history"):
-        _portable_directory_chain(root / name, home=home, create=True)
-    _validate_portable_directory_chain(chain)
-    return root, chain
-
-
 def _open_store_lock_path(lock_path: Path, flags: int) -> int:
     before: os.stat_result | None
     try:

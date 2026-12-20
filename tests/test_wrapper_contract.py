@@ -12,6 +12,7 @@ from _cli_harness import run_cli
 from _platform_support import requires_domain_intelligence_store
 
 load_local_package()
+from omh.catalogs.skill_display_names import workflow_title  # noqa: E402
 from omh.routing.route_plan import public_workflow_identifier  # noqa: E402
 from omh.context_safety import CONTEXT_ARTIFACT_REF_SCHEMA_VERSION
 from omh.ingress import CHAT_SOURCES
@@ -4060,11 +4061,10 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertEqual(payload["route"]["selected_skill"], selected_workflow)
                 self.assertEqual(payload["next_action"], next_action)
                 self.assertEqual(payload["chat_response"]["kind"], response_kind)
-                # The headline shows the installed name while `route` keeps the
-                # catalog key, so the expected string is derived from the
-                # producer rather than written beside the route expectation.
+                # The headline shows a title. The route and workflow metadata
+                # keep the catalog key and the installed name respectively.
                 self.assertIn(
-                    public_workflow_identifier(selected_workflow),
+                    workflow_title(public_workflow_identifier(selected_workflow)),
                     payload["chat_response"]["headline"],
                 )
                 self.assertEqual(

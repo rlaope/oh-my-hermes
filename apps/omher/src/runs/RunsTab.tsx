@@ -283,8 +283,8 @@ export function RunsTab({ bot }: { bot: Bot }) {
         <div className="pn-empty rn-empty" data-testid="plans-empty">
           <div>{t("plans.none")}</div>
           <div>{t("plans.noneHint")}</div>
-          {/* without oh-my-hermes a bot has no `dag ulw`: only its own subagents (delegate_task) show here */}
-          <div data-testid="plans-none-how">{omhMissing ? t("plans.noneHowHermes") : tx("plans.noneHow", { cmd: <code>dag ulw</code> })}</div>
+          {/* without oh-my-hermes a bot has no `/dag`: only its own subagents (delegate_task) show here */}
+          <div data-testid="plans-none-how">{omhMissing ? t("plans.noneHowHermes") : tx("plans.noneHow", { cmd: <code>/dag</code> })}</div>
         </div>
       )}
       {lists && runs.length > 0 && (

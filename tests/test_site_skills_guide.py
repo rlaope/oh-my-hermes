@@ -47,6 +47,13 @@ class SiteSkillGuideTests(unittest.TestCase):
         cards = re.findall(r'<details class="skill-card" id="([^"]+)"', self.page)
         self.assertFalse([c for c in cards if c == "dag-ulw" or c.startswith("ulw-")])
 
+    def test_workflow_references_use_public_names_without_rewriting_other_commands(self) -> None:
+        snippet = "Compare `ulw-work`, `dag-ulw`, `ulw-loop` and `ulw-plan`."
+        self.assertEqual(
+            self.mod._inline(snippet, set()),
+            "Compare <code>Agents</code>, <code>DAG</code>, <code>Persistent</code> and <code>ulw-plan</code>.",
+        )
+
     def test_cards_carry_the_skill_text(self) -> None:
         for rec in self.records:
             with self.subTest(skill=rec["name"]):

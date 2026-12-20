@@ -150,7 +150,7 @@ class DagResumeAppTests(unittest.TestCase):
                 self.assertEqual([b.run_id for b in dag_blocks], ["r-alpha", "r-beta"])
                 for blk in dag_blocks:
                     self.assertIn(dag_block.SAVED_PREFIX, blk.title)
-                    self.assertNotIn("dag-ulw plan", blk.title)
+                    self.assertNotIn("DAG plan", blk.title)
                     self.assertNotIn("end ·", blk.title)
 
                 # Alpha's snapshot must sit after tc-a2's ToolGroup (latest retained anchor), not tc-a1's.

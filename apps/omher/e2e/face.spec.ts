@@ -288,6 +288,54 @@ test("work poses follow unfinished tools only, with a single live face and stati
   for (const where of [rowFace, tl]) await expect(where.locator("[data-pose]")).toHaveCount(0);
 });
 
+test("a pose change cross-fades, the end settles, and an answer mid-turn keeps the live face", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  const bot = page.getByTestId("bot-kami");
+  const tl = page.getByTestId("timeline");
+  await expect(bot).toHaveAttribute("aria-current", "true");
+  // time moves only when the test says so: the 160 ms fade must not run out between two checks
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.getByTestId("composer").fill("Check the docs build");
+  await page.keyboard.press("Enter");
+  const rowFace = bot.locator(".ui-ring-w");
+  await emit({ event: "tool.start", bot: "kami", tool_id: "a", name: "terminal", detail: "demo" });
+  await page.clock.runFor(1000);
+  await expect(rowFace.locator('.wp[data-pose="run"]')).toBeVisible();
+  // a read starts while the command still runs: past the 250 ms debounce the face hands over from run to read, and the
+  // outgoing pose stays under the new one for the 160 ms fade, then goes
+  await emit({ event: "tool.start", bot: "kami", tool_id: "b", name: "read_file", detail: "demo" });
+  await page.clock.runFor(300);
+  await expect(rowFace.locator('.wp[data-pose="read"] .wp-out[data-layer="run"]')).toHaveCount(1);
+  // the command takes the face back mid-fade: the same run layer turns around, never a second copy of it
+  await emit({ event: "tool.end", bot: "kami", tool_id: "b", name: "read_file", ok: true });
+  await page.clock.runFor(50);
+  await expect(rowFace.locator('.wp[data-pose="run"] .wp-out[data-layer="read"]')).toHaveCount(1);
+  await expect(rowFace.locator('[data-layer="run"]')).toHaveCount(1);
+  await page.clock.runFor(400);
+  await expect(rowFace.locator(".wp-out")).toHaveCount(0);
+  await emit({ event: "tool.start", bot: "kami", tool_id: "b2", name: "read_file", detail: "demo" });
+  await page.clock.runFor(700);
+  await emit({ event: "tool.end", bot: "kami", tool_id: "a", name: "terminal", ok: true });
+  // an answer lands mid-turn and the bot keeps working: the bubble's face is the live one
+  await emit({ event: "message", bot: "kami", id: "mid-1", text: "The config points at a renamed file." });
+  await emit({ event: "tool.end", bot: "kami", tool_id: "b2", name: "read_file", ok: true },
+    { event: "tool.start", bot: "kami", tool_id: "c", name: "patch", detail: "demo" });
+  await page.clock.runFor(1000);
+  await expect(tl.getByTestId("bubble-bot").last().locator('.wp[data-pose="write"]')).toBeVisible();
+  await expect(tl.locator(".wp[data-pose]")).toHaveCount(1);
+  // the work ends mid-tool: the pose settles into the resting face instead of vanishing in one frame
+  await emit({ event: "turn.end", bot: "kami", outcome: "done" });
+  await page.clock.runFor(100);
+  await expect(rowFace.locator('.wp[data-settle="write"] .wp-rest')).toHaveCount(1);
+  // the answer that carried the live face settles in place too, instead of turning still in one frame
+  await expect(tl.getByTestId("bubble-bot").last().locator('.wp[data-settle="write"]')).toHaveCount(1);
+  await page.clock.runFor(1000);
+  await expect(tl.getByTestId("bubble-bot").last().locator(".wp")).toHaveCount(0);
+  await expect(rowFace.locator(".wp")).toHaveCount(0);
+  for (const where of [rowFace, tl]) await expect(where.locator("[data-pose]")).toHaveCount(0);
+});
+
 test("incomplete lines keep the live face awake without refreshing the transcript", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
@@ -319,7 +367,8 @@ test("a personal picture stays still; a saved built-in gets its own pose, not a 
   await mock("bots.set_avatar", { bot: "kami", data });
   await expect(bot.locator("img[data-own]")).toHaveAttribute("src", data);
   await emit({ event: "turn.start", bot: "kami" }, { event: "tool.start", bot: "kami", name: "web_search", tool_id: "q", detail: "demo" });
-  const badge = bot.locator('[data-pose="search"] .wp-corner');
+  // the current pose's corner (a fading-out corner sits under it for 160 ms after each change)
+  const badge = bot.locator('[data-pose="search"] .wp-cur .wp-corner');
   await expect(badge).toBeVisible();
   await expect(bot.locator("img[data-own]")).toHaveAttribute("src", data);
   await expect(bot.locator("img[data-own]")).toHaveCSS("transform", "none");

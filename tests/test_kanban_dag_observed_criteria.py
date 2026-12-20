@@ -106,6 +106,21 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         )
         return json.loads(raw)
 
+    @unittest.skipUnless(os.name == "posix", "requires distinct trailing-space directory names")
+    def test_git_snapshot_keeps_trailing_space_in_checkout_name(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            sibling = Path(directory) / "repo"
+            root = Path(directory) / "repo "
+            for checkout in (sibling, root):
+                checkout.mkdir()
+                _init_git_repo(checkout)
+            before = workspace_tree_digest(root)
+            self.assertTrue(before)
+            (sibling / "extra.py").touch()
+            self.assertEqual(workspace_tree_digest(root), before)
+            (root / "extra.py").touch()
+            self.assertNotEqual(workspace_tree_digest(root), before)
+
     def test_inaccurate_met_line_is_refused_and_guard_holds_until_trusted_pass_on_exact_dirty_tree(self) -> None:
         self._define_observed(run="obs")
         handoff(self.home, "obs", "build")
@@ -166,6 +181,39 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertIsNotNone(blocked_stale)
         self.assertEqual(blocked_stale["action"], "block")
         self.assertIn("criteria_evidence_stale", blocked_stale["message"])
+
+    def test_non_git_directory_link_retarget_invalidates_observed_pass(self) -> None:
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.addCleanup(os.chdir, self.prev_cwd)
+        os.chdir(self.repo)
+        for name in ("first", "second"):
+            (self.repo / name).mkdir()
+        (self.repo / "first" / "ready").touch()
+        link = self.repo / "current"
+        try:
+            link.symlink_to("first", target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"directory symlinks unavailable: {exc}")
+        (self.repo / "test_fixture.py").write_text(
+            "import unittest\nfrom pathlib import Path\n\nclass T(unittest.TestCase):\n"
+            "    def test_ready(self):\n        self.assertTrue(Path('current/ready').is_file())\n",
+            encoding="utf-8",
+        )
+        self._define_observed(prose=False)
+        handoff(self.home, "obs", "build")
+        self.assertEqual(call(action="settle", run="obs", node="build", outcome="accepted")["status"], "ok")
+        handoff(self.home, "obs", "verify", text=f"CRITERION suite #{self._token('obs')}: met - passed")
+        probe = self._run_evidence("python -m unittest test_fixture")
+        self.assertTrue(probe["all_pass"], probe)
+        self.assertEqual(call(action="settle", run="obs", node="verify", outcome="accepted")["status"], "ok")
+        self.assertIsNone(self._complete())
+
+        link.unlink()
+        link.symlink_to("second", target_is_directory=True)
+        blocked = self._complete()
+        self.assertFalse(self._run_evidence("python -m unittest test_fixture")["all_pass"])
+        self.assertIsNotNone(blocked)
+        self.assertIn("criteria_evidence_stale", blocked["message"])
 
     def test_skipped_zero_test_run_does_not_satisfy_observed_criterion(self) -> None:
         (self.repo / "test_empty.py").write_text("# no tests here\n", encoding="utf-8")
@@ -231,8 +279,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertEqual(call(action="settle", run="subjective", node="verify", outcome="accepted")["status"], "ok")
         self.assertIsNone(self._complete())
 
-    def test_reuses_existing_lifecycle_receipt_on_clean_head_and_blocks_receipt_forgery(self) -> None:
-        # Clean worktree matching an existing OMH kanban_verification_receipt/v1 satisfies the check without running handoff commands.
+    def _prepare_lifecycle_reuse(self) -> None:
         self._define_observed(run="reused", check="python -m unittest test_fixture", prose=False)
         handoff(self.home, "reused", "build")
         self.assertEqual(call(action="settle", run="reused", node="build", outcome="accepted")["status"], "ok")
@@ -260,6 +307,25 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         )
         tok = self._token("reused", "verify")
         handoff(self.home, "reused", "verify", text=f"CRITERION suite #{tok}: met - reused host receipt")
+
+    def test_lifecycle_reuse_checks_untracked_files_hidden_by_git_config(self) -> None:
+        subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=self.repo, check=True)
+        self._prepare_lifecycle_reuse()
+        extra = self.repo / "test_extra.py"
+        extra.write_text("import unittest\n", encoding="utf-8")
+        refused = call(action="settle", run="reused", node="verify", outcome="accepted")
+        self.assertEqual(refused.get("reason"), "criteria_evidence_missing", refused)
+        extra.unlink()
+        self.assertEqual(call(action="settle", run="reused", node="verify", outcome="accepted")["status"], "ok")
+        self.assertIsNone(self._complete())
+        extra.touch()
+        blocked = self._complete()
+        self.assertIsNotNone(blocked)
+        self.assertIn("criteria_evidence_missing", blocked["message"])
+
+    def test_reuses_existing_lifecycle_receipt_on_clean_head_and_blocks_receipt_forgery(self) -> None:
+        # Clean worktree matching an existing OMH kanban_verification_receipt/v1 satisfies the check without running handoff commands.
+        self._prepare_lifecycle_reuse()
         self.assertEqual(call(action="settle", run="reused", node="verify", outcome="accepted")["status"], "ok")
         self.assertIsNone(self._complete())
 
@@ -280,6 +346,54 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         )
         self.assertIsNotNone(blocked_write)
         self.assertEqual(blocked_write["action"], "block")
+
+        # An unreadable local result must not silently fall back to a passing host receipt.
+        forged_target.parent.mkdir(parents=True, exist_ok=True)
+        forged_target.write_text("{", encoding="utf-8")
+        blocked = self._complete()
+        self.assertIsNotNone(blocked)
+        self.assertIn("criteria_evidence_missing", blocked["message"])
+        forged_target.unlink()
+        self.assertIsNone(self._complete())
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX permissions")
+    def test_untracked_script_mode_change_invalidates_observed_pass(self) -> None:
+        script = self.repo / "run.sh"
+        script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        script.chmod(0o755)
+        (self.repo / "test_fixture.py").write_text(
+            "import os, stat, unittest\n\nclass T(unittest.TestCase):\n"
+            "    def test_executable(self):\n        self.assertTrue(os.stat('run.sh').st_mode & stat.S_IXUSR)\n",
+            encoding="utf-8",
+        )
+        self._define_observed(prose=False)
+        handoff(self.home, "obs", "build")
+        self.assertEqual(call(action="settle", run="obs", node="build", outcome="accepted")["status"], "ok")
+        handoff(self.home, "obs", "verify", text=f"CRITERION suite #{self._token('obs')}: met - passed")
+        probe = self._run_evidence("python -m unittest test_fixture")
+        self.assertTrue(probe["all_pass"], probe)
+        self.assertEqual(call(action="settle", run="obs", node="verify", outcome="accepted")["status"], "ok")
+        self.assertIsNone(self._complete())
+
+        script.chmod(0o644)
+        blocked = self._complete()
+        self.assertFalse(self._run_evidence("python -m unittest test_fixture")["all_pass"])
+        self.assertIsNotNone(blocked)
+        self.assertIn("criteria_evidence_stale", blocked["message"])
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX permissions")
+    def test_non_git_snapshot_tracks_restored_permissions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "run.sh"
+            script.touch(mode=0o600)
+            original = workspace_tree_digest(directory)
+            self.assertTrue(original)
+            script.chmod(0o700)
+            changed = workspace_tree_digest(directory)
+            self.assertTrue(changed)
+            self.assertNotEqual(changed, original)
+            script.chmod(0o600)
+            self.assertEqual(workspace_tree_digest(directory), original)
 
 
 if __name__ == "__main__":

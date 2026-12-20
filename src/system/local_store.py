@@ -6,13 +6,15 @@ import os
 import secrets
 import shutil
 import time
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from json import JSONDecodeError
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any
 
 from ..plugin_bundle.omh.awareness_delivery import _with_windows_retry
+from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 from ..plugin_bundle.omh.pi_family_names import canonical_runtime_record
 
 try:
@@ -37,6 +39,113 @@ _LOCK_BUSY_ERRNOS = frozenset({errno.EACCES, errno.EAGAIN, errno.EDEADLK, getatt
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def parse_utc_stamp(value: object) -> datetime | None:
+    """Parse an ISO-8601 timestamp into an aware UTC datetime, or return None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = strict_fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
+def compact_utc_stamp(
+    value: datetime | str | None,
+    *,
+    fallback_slug: Callable[[str], str] | None = None,
+) -> str:
+    if value is None:
+        value = datetime.now(timezone.utc)
+    if isinstance(value, str):
+        try:
+            parsed = strict_fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            slug = fallback_slug(value)[:32] if fallback_slug is not None else ""
+            return slug or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        return compact_utc_stamp(parsed, fallback_slug=fallback_slug)
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def string_list(value: object) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, tuple):
+        value = list(value)
+    if not isinstance(value, list):
+        return [str(value).strip()] if str(value).strip() else []
+    return [str(item).strip() for item in value if str(item).strip()]
+
+
+def unique_json_object(
+    pairs: list[tuple[str, Any]],
+    *,
+    error_message: str = "duplicate JSON key",
+) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(error_message)
+        result[key] = value
+    return result
+
+
+def key_set_errors(payload: object, expected: tuple[str, ...], label: str) -> list[str]:
+    if not isinstance(payload, dict):
+        return [f"{label} must be an object"]
+    present = set(payload)
+    allowed = set(expected)
+    errors: list[str] = []
+    missing = sorted(allowed - present)
+    if missing:
+        errors.append(f"{label} is missing keys: {', '.join(missing)}")
+    unexpected = sorted(present - allowed)
+    if unexpected:
+        errors.append(f"{label} has unexpected keys: {', '.join(unexpected)}")
+    return errors
+
+
+def validate_json_artifact_dir(
+    artifact_paths: Iterable[Path],
+    *,
+    id_key: str,
+    validate_record: Callable[[dict[str, Any]], list[str]],
+    index_path: Path | None = None,
+    valid_index_versions: frozenset[str] | set[str] | tuple[str, ...] = (),
+    index_error_message: str = "",
+    skip_names: frozenset[str] = frozenset(),
+) -> tuple[list[dict[str, Any]], list[str]]:
+    records: list[dict[str, Any]] = []
+    errors: list[str] = []
+    seen: set[str] = set()
+    for artifact_path in artifact_paths:
+        if artifact_path.name in skip_names:
+            continue
+        record, error = read_json_object_result(artifact_path)
+        if error:
+            errors.append(f"{artifact_path}: {error}")
+            continue
+        if record:
+            records.append(record)
+    for record in records:
+        record_id = str(record.get(id_key, ""))
+        if record_id in seen:
+            errors.append(f"duplicate {id_key}: {record_id}")
+        seen.add(record_id)
+        for item_error in validate_record(record):
+            errors.append(f"{record_id or '<unknown>'}: {item_error}")
+    if index_path is not None and valid_index_versions:
+        index = read_json_object(index_path)
+        if index and index.get("schema_version") not in valid_index_versions:
+            errors.append(index_error_message)
+    return records, errors
 
 
 def ensure_dir(path: Path, *, private: bool = False) -> None:

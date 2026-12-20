@@ -219,7 +219,7 @@ from .agent_view import (
     AGENT_STEER_LEFT_UNANSWERED_NOTICE, STEER_SAY, TAIL_ANSWER_SECONDS, AgentViewMixin, pause_dag_run, resume_dag_run,
     stop_dag_node,
 )
-from .aura import aura_ranges
+from .aura import PLAIN, DraftAura
 from .layout import Budget, choice_cap, is_tiny, slot_cap, tall_cap
 from .markdown import clean_text
 from .modes import (
@@ -337,6 +337,7 @@ from .launch_picker import LaunchPicker
 from .slash import (
     CLASSIC,
     COMMANDS,
+    MENU_COMMANDS,
     DROPPED,
     HERMES,
     LOCAL,
@@ -924,11 +925,11 @@ RESUME_CONTINUE_NOTICE = "Resuming: {why}; sending `continue` in {seconds} s · 
 RESUME_NOT_SENT_NOTICE = "Reopened for the update: {why}. Nothing was sent; send `continue` to go on."
 RESUME_WHY_INTERRUPTED = "Hermes interrupted its last turn"
 RESUME_WHY_RUN = {  # `dag_open_run_nudge.RESUMABLE_REASONS`; {count} nodes of run {run}
-    "returned": "dag-ulw run {run} has {count} {nodes} back to settle",
-    "lost": "dag-ulw run {run} has {count} {nodes} a restart ended",
-    "parked_due": "dag-ulw run {run} has {count} parked {nodes} due",
-    "out_no_child": "dag-ulw run {run} has {count} {nodes} out with no child",
-    "ready_idle": "dag-ulw run {run} has {count} ready {nodes}",
+    "returned": "DAG run {run} has {count} {nodes} back to settle",
+    "lost": "DAG run {run} has {count} {nodes} a restart ended",
+    "parked_due": "DAG run {run} has {count} parked {nodes} due",
+    "out_no_child": "DAG run {run} has {count} {nodes} out with no child",
+    "ready_idle": "DAG run {run} has {count} ready {nodes}",
 }
 RESPAWNED_WHY = "The Hermes gateway was restarted"
 # Gateway crash recovery, bounded as Hermes' own TUI bounds it (ui-tui `app/gatewayRecovery.ts`): at most
@@ -8330,14 +8331,32 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 )
             self.dirty = True
 
-        def on_error(error: dict[str, Any]) -> bool:
-            self._finish_provider_op(slug, op_token)
-            if self.sid != sid:
-                return True
-            if error.get("code") == contract.METHOD_NOT_FOUND:
-                msg = "This Hermes version does not support inline key setup — run `hermes model`"
-            else:
-                msg = plain_sentence(as_text(error.get("message"))) or f"Could not connect {name}."
+        on_error, on_expiry = self._provider_op_failure_handlers(
+            picker,
+            sid,
+            slug,
+            op_token,
+            unsupported_msg="This Hermes version does not support inline key setup — run `hermes model`",
+            default_error=f"Could not connect {name}.",
+            timeout_prefix=f"Connecting {name}",
+        )
+
+        sent = self._request("model.save_key", params, on_result, on_error, on_expiry)
+        if sent is None:
+            self._cancel_unsent_provider_op(picker, slug, op_token)
+
+    def _provider_op_failure_handlers(
+        self,
+        picker: ModelPicker,
+        sid: str,
+        slug: str,
+        op_token: object,
+        *,
+        unsupported_msg: str,
+        default_error: str,
+        timeout_prefix: str,
+    ) -> tuple[Callable[[dict[str, Any]], bool], Callable[[float], None]]:
+        def report(msg: str) -> None:
             if self.model_picker is picker:
                 picker.busy_provider = ""
                 picker.busy_message = ""
@@ -8346,30 +8365,34 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self._clear_reopened_picker_busy(slug, notice=msg)
                 self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
             self.dirty = True
+
+        def on_error(error: dict[str, Any]) -> bool:
+            self._finish_provider_op(slug, op_token)
+            if self.sid != sid:
+                return True
+            msg = (
+                unsupported_msg
+                if error.get("code") == contract.METHOD_NOT_FOUND
+                else (plain_sentence(as_text(error.get("message"))) or default_error)
+            )
+            report(msg)
             return True
 
         def on_expiry(seconds: float) -> None:
             self._finish_provider_op(slug, op_token)
             if self.sid != sid:
                 return
-            msg = f"Connecting {name} timed out after {int(seconds)}s"
-            if self.model_picker is picker:
-                picker.busy_provider = ""
-                picker.busy_message = ""
-                picker.notice = msg
-            else:
-                self._clear_reopened_picker_busy(slug, notice=msg)
-                self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
-            self.dirty = True
+            report(f"{timeout_prefix} timed out after {int(seconds)}s")
 
-        sent = self._request("model.save_key", params, on_result, on_error, on_expiry)
-        if sent is None:
-            self._finish_provider_op(slug, op_token)
-            if self.model_picker is picker:
-                picker.busy_provider = ""
-                picker.busy_message = ""
-                picker.notice = ""
-                self.dirty = True
+        return on_error, on_expiry
+
+    def _cancel_unsent_provider_op(self, picker: ModelPicker, slug: str, op_token: object) -> None:
+        self._finish_provider_op(slug, op_token)
+        if self.model_picker is picker:
+            picker.busy_provider = ""
+            picker.busy_message = ""
+            picker.notice = ""
+            self.dirty = True
 
     def _model_disconnect(self, picker: ModelPicker, slug: str) -> None:
         """Send `model.disconnect` to Hermes after 2-press Ctrl+D confirmation in `/model`."""
@@ -8419,46 +8442,19 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 )
             self.dirty = True
 
-        def on_error(error: dict[str, Any]) -> bool:
-            self._finish_provider_op(slug, op_token)
-            if self.sid != sid:
-                return True
-            if error.get("code") == contract.METHOD_NOT_FOUND:
-                msg = "This Hermes version does not support inline disconnect — run `hermes model`"
-            else:
-                msg = plain_sentence(as_text(error.get("message"))) or f"Could not disconnect {name}."
-            if self.model_picker is picker:
-                picker.busy_provider = ""
-                picker.busy_message = ""
-                picker.notice = msg
-            else:
-                self._clear_reopened_picker_busy(slug, notice=msg)
-                self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
-            self.dirty = True
-            return True
-
-        def on_expiry(seconds: float) -> None:
-            self._finish_provider_op(slug, op_token)
-            if self.sid != sid:
-                return
-            msg = f"Disconnecting {name} timed out after {int(seconds)}s"
-            if self.model_picker is picker:
-                picker.busy_provider = ""
-                picker.busy_message = ""
-                picker.notice = msg
-            else:
-                self._clear_reopened_picker_busy(slug, notice=msg)
-                self.transcript.add_aside(NoticeBlock(msg, NOTICE_WARN))
-            self.dirty = True
+        on_error, on_expiry = self._provider_op_failure_handlers(
+            picker,
+            sid,
+            slug,
+            op_token,
+            unsupported_msg="This Hermes version does not support inline disconnect — run `hermes model`",
+            default_error=f"Could not disconnect {name}.",
+            timeout_prefix=f"Disconnecting {name}",
+        )
 
         sent = self._request("model.disconnect", params, on_result, on_error, on_expiry)
         if sent is None:
-            self._finish_provider_op(slug, op_token)
-            if self.model_picker is picker:
-                picker.busy_provider = ""
-                picker.busy_message = ""
-                picker.notice = ""
-                self.dirty = True
+            self._cancel_unsent_provider_op(picker, slug, op_token)
 
     def _reasoning_command(
         self, arg: str, *, from_colon: bool = False, approved_draft: tuple[str, int, object] | None = None,
@@ -8873,7 +8869,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     ) -> None:
         """Shared slash-only admission helper for both `_submit` and `:` command-line dispatch."""
         seen = echo or f"/{invocation.text}"
-        if invocation.name.casefold() != "persistent":
+        if not invocation.persistent:
             self._hold_persistent("Another command was entered")
         self.auto_continues = 0
         self._cancel_auto_continue(AUTO_CONTINUE_SENT)
@@ -8925,7 +8921,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if not seen.startswith(SHELL_PREFIX):
             invocation = parse_slash(seen)
             if invocation is not None:
-                if invocation.name.casefold() == "persistent":
+                if invocation.persistent:
                     if not direct:
                         self._give_back(text, images)
                         return
@@ -10478,7 +10474,20 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if not any(pending.command is block for pending in self.pending.values()):
             transcript.close_command(block)
 
+    def _workflow_conflict(self, invocation: SlashInvocation) -> bool:
+        """A user or plugin command at the skill's name would run first. Never select it by shortcut."""
+        target = invocation.workflow
+        if not target or not any(name.lstrip("/").lower() == target for _, names in self.catalog_categories
+                                 for name in names):
+            return False
+        self.transcript.add_notice(
+            f"/{invocation.name} cannot start this workflow. Another Hermes command uses /{target}.", NOTICE_WARN)
+        self._keep_images(invocation.images, f"/{invocation.name}")
+        return True
+
     def _route_slash(self, invocation: SlashInvocation, depth: int) -> None:
+        if self._workflow_conflict(invocation):
+            return
         command = invocation.command
         if command is not None and command.route == RENAMED:
             self._route_slash(SlashInvocation(command.target, invocation.arg, None, rewind=invocation.rewind,
@@ -10557,9 +10566,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self._note_turn(TURN_STOPPED)
             sid = self.sid
             session_gen = self._session_generation
+            wire = f"{invocation.workflow} {invocation.arg}" if invocation.workflow else invocation.text
             self._request(
                 "slash.exec",
-                {"command": invocation.text, "session_id": sid},
+                {"command": wire, "session_id": sid},
                 lambda result: self._on_slash_result(invocation, result, depth, sid, session_gen=session_gen),
                 lambda error: self._on_slash_refused(invocation, error, depth, sid, session_gen=session_gen),
                 (lambda seconds: self._compress_unanswered(echo, seconds)) if compressing else None,
@@ -10628,9 +10638,11 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if self._slash_left(invocation, sid, session_gen=session_gen):
             self._keep_images(invocation.images, f"/{invocation.name}")
             return True
+        if self._workflow_conflict(invocation):  # a catalog refresh may have arrived since slash.exec
+            return True
         self._request(
             "command.dispatch",
-            {"name": invocation.name, "arg": invocation.arg, "session_id": sid},
+            {"name": invocation.workflow or invocation.name, "arg": invocation.arg, "session_id": sid},
             lambda result: self._on_dispatch(invocation, result, depth, sid, session_gen=session_gen),
         )
         return True
@@ -10751,6 +10763,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         notice = as_text(result.get("notice")).strip()
         message = as_text(result.get("message"))
         display = as_text(result.get("display")).strip()
+        if invocation.workflow and kind == "skill":
+            display = self.transcript.command.command if self.transcript.command is not None else invocation.typed
         sends = kind in ("send", "skill") and bool(message.strip())
         shows_command = kind == "skill" or bool(display)  # a built-in's bare send (/plan, /retry) shows what it sends
         echo = self.transcript.withdraw_command() if sends and shows_command and self.sid else None
@@ -10863,7 +10877,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _help(self, arg: str) -> None:
         """The TUI's commands, Hermes' by category, how many skill commands there are and, in Hermes' words, which
         skills a built-in command's name takes; paged when long."""
-        local = [command for command in COMMANDS if command.route in (LOCAL, RENAMED)]
+        local = MENU_COMMANDS
         width = max(len(command.name) for command in local)
         rows = ["OMH TUI commands:"]
         rows += [f"/{command.name:<{width}} {command.summary}" for command in local]
@@ -13644,20 +13658,20 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         return (self.tree_state is not None and self.tree_state.clocks and second != self.tree_second
                 or self._pending_wait() is not None and second != self.alert_second)
 
-    def _aura_live(self) -> bool:
-        """Whether the composer's `dag-ulw` aura moves now (`aura`): a token in the draft it draws, at the truecolor
-        depth, with motion on, on a background its band shows on (`theme.aura_moves`), and while no list or tree
-        holds the keys (the composer is drawn blank then). Only then does the loop tick for it; the gradient stands
-        still at 256 or 16 colours and with reduced motion, and there is none at the `NO_COLOR` depth, so nothing
-        ticks while it would not move.
-        """
-        composer = self.composer
-        return (
-            self._aura_moves()
-            and not composer.pastes and not composer.masked and not self._composer_hidden()
-            and self.list_selected is None and self.tree_selected is None  # browsing draws the composer blank
-            and bool(aura_ranges(composer.text))
+    def _composer_preview(self) -> DraftAura:
+        """Only a visible, directly typed main draft can preview a workflow."""
+        if (self._composer_hidden() or self.list_selected is not None or self.tree_selected is not None
+                or self.viewing is not None or self.slot is not None or self.tell_draft is not None
+                or self.composer.text == self.suggested_input):
+            return PLAIN
+        return self.composer.workflow_preview(
+            policy=self.persistent_preview_policy,
+            armed=self.persistent is not None and self.persistent.state == "armed",
         )
+
+    def _aura_live(self) -> bool:
+        """Only a visible moving gradient needs a clock. Static previews do not schedule frames."""
+        return self.motion and self.color_depth == TRUECOLOR and self._aura_moves(self._composer_preview().kind)
 
     def _take_size(self) -> None:
         """The terminal's size now (`size`)."""
@@ -13840,10 +13854,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """A live region for the screen as it is now."""
         return LiveRegion(self.terminal.write, highlight=reversed_cells, **place)
 
-    def _aura_moves(self) -> bool:
-        """Whether the dag-ulw aura moves on this terminal now: the truecolor depth, motion on, and a background its
+    def _aura_moves(self, kind: str = "dag") -> bool:
+        """Whether this workflow can animate on this terminal: the truecolor depth, motion on, and a background its
         band shows on (`theme.aura_moves`). Where it does not, nothing draws it but the composer's still look."""
-        return self.motion and self.color_depth == TRUECOLOR and aura_moves(self.theme)
+        return self.motion and self.color_depth == TRUECOLOR and aura_moves(self.theme, kind)
 
     def _aura_phase(self) -> int | None:
         """The phase a running dag-ulw node's aura stands at (`dag_tree`, `/dag`), or None where the aura does not
@@ -13982,6 +13996,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             diagnostics=self._proofread_marks(),
             aura=self._spinner_frame() if self._aura_live() else 0,
             aura_depth=self.color_depth,
+            preview=self._composer_preview(),
             text_question=self.slot is not None and not self.slot.picking,
             slot_caret=self._slot_caret(),  # read after `_slot_lines` drew the picker it comes from
             slot_limit=tall_cap(rows, cols) if (self._picker_cards() or self._model_explorer()) else 0,

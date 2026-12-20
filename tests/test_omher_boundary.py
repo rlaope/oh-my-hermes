@@ -1812,7 +1812,8 @@ class DocPins(unittest.TestCase):
         # 107: host suggestions add online Tailscale peers from one read-only `tailscale status --json`.
         # 108: foreground local Bot Chat alone may continue an opted-in Persistent Mode run.
         # 109: explicit bounded create from the local Bot Chat composer through the same Hermes Kanban runner.
-        self.assertTrue(6 <= len(rules) <= 109, len(rules))
+        # 110: an explicit local Bot Chat task lookup through OMH's read-only summary.
+        self.assertTrue(6 <= len(rules) <= 110, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -5131,6 +5132,23 @@ class PersistentChatIsRule108(unittest.TestCase):
         self.assertNotIn("contract.parse(", ast.unparse(fns["op_chat_send"]))
 
 
+    def test_local_task_status_is_a_read_only_composer_request(self) -> None:
+        rule = DOC.read_text(encoding="utf-8").split("\n110. ", 1)[1].split("\n\n", 1)[0]
+        for phrase in ("/persistent status <task-id> [board]", "SQLite read-only mode",
+                       "idempotency key and body digest", "profile", "checkpoint"):
+            self.assertIn(phrase, rule)
+        _, _, fns = _bridge_ast()
+        call = ast.unparse(fns["op_chat_persistent"])
+        branch = call.split("if action == 'task':", 1)[1].split("if not mode:", 1)[0]
+        self.assertIn("asyncio.to_thread(task_status, profile, bot, objective, board_root=self.home)", branch)
+        self.assertIn("profile != expected", branch)
+        self.assertIn("epoch != conn.persistent_epoch", branch)
+        self.assertIn("client is not conn.client", branch)
+        for banned in ("_kanban_run", "create_persistent_task", "driver.command", "mode.view(", "mode.driver.take"):
+            self.assertNotIn(banned, branch)
+        self.assertLess(call.index("Unknown Persistent Mode action"), call.index("action, objective = parsed"))
+        self.assertLess(call.index("action, objective = parsed"), call.index("if action == 'task':"))
+
     def test_only_an_explicit_local_command_can_prepare_one_kanban_task(self) -> None:
         rule = DOC.read_text(encoding="utf-8").split("\n109. ", 1)[1].split("\n\n", 1)[0]
         for phrase in ("/persistent background <objective>", "separate scratch workspace", "idempotency key",
@@ -7036,8 +7054,8 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
 
     RULE_73 = (
         "74. A bot's ongoing work shows as items in Tasks › Items: the tasks Hermes keeps on its Kanban board for that"
-        " bot, read only through Hermes' own command and never from Hermes' board file (`kanban.db`), which omher never"
-        " opens.",
+        " bot, read only through Hermes' own command and never from Hermes' board file (`kanban.db`) in Items."
+        " Rule 110 covers the separate, read-only Bot Chat lookup.",
         "`hermes -p <bot> kanban list --assignee <bot> --json` (`kanban.list`)",
         "`hermes -p <bot> kanban show <task id> --json` (`kanban.show`)",
         "Comment runs `hermes -p <bot> kanban comment --author user <task id> -- <text>` (`kanban.comment`) and"
@@ -10206,6 +10224,9 @@ class RealtimeVoiceIsRule99(unittest.TestCase):
     without ever calling `/api/audio/voice-config` or exposing provider API keys."""
 
     RULE_99 = (
+        "For active dictation only, a failed STT warm-up yields a nonblocking warning code, "
+        "never the error text; only an explicit missing MSVCP140 or MSVCP140_1 DLL "
+        "from local STT gets Windows runtime guidance.",
         "99. Realtime voice extends rule 54 on a bot's local gateway over loopback without ever calling `/api/audio/voice-config`",
         "`GET /api/audio/voice-live/status` (`voice.live_status`,",
         "`POST /api/audio/voice-live/session` (`voice.live_session`,",

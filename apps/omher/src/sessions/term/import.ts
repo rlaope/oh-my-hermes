@@ -6,7 +6,6 @@ import { TERM_FONT_SIZE, cleanTermFont, type TermCustomTheme, type TermSettings 
 import { ANSI_BRIGHT, ANSI_NORMAL } from "./themes";
 
 export type ImportApp = "iterm2" | "terminal";
-export const IMPORT_APPS: readonly ImportApp[] = ["iterm2", "terminal"];
 
 /** One profile as the shell hands it over. */
 export interface ImportProfile {
