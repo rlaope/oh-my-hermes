@@ -108,7 +108,8 @@ def _git_tree_digest(root: Path) -> str:
 
     rc_staged, staged = _git_output(
         _evidence_tool.run_verification_command(
-            ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"],
+            ["git", "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv",
+             "--ignore-submodules=none", "--submodule=short"],
             workdir=repo_root,
             timeout=_GIT_TIMEOUT_SECONDS,
         )
