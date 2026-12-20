@@ -213,7 +213,10 @@ def _git_clean_head(workspace: str | Path | None) -> str:
     if rc != 0 or inside.strip() != "true":
         return ""
     rc_status, status_raw = _git_output(
-        _evidence_tool.run_verification_command(["git", "status", "--porcelain"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)
+        _evidence_tool.run_verification_command(
+            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+            workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS,
+        )
     )
     if rc_status != 0 or status_raw.strip():
         return ""
