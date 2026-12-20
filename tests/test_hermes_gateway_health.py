@@ -668,6 +668,20 @@ class LocalProxyAuthNoticeTests(unittest.TestCase):
     def _iso(self, at: float) -> str:
         return datetime.fromtimestamp(at, UTC).isoformat()
 
+    def test_nested_invalid_metadata_does_not_hide_the_next_expiry(self) -> None:
+        from omh.maintenance.hermes_gateway import NOTICE_LOCAL_PROXY_AUTH_EXPIRED, local_proxy_auth_notice
+
+        with TemporaryDirectory() as tmp:
+            home, auth_dir = Path(tmp) / "home", Path(tmp) / "auth"
+            self._write_cfg(home)
+            self._write_auth(auth_dir, "claude-b.json", expired=self._iso(NOW - 60))
+            (auth_dir / "claude-a.json").write_text("[" * 10000 + "]" * 10000, encoding="utf-8")
+            notice = local_proxy_auth_notice(home, auth_dir=auth_dir, now=NOW)
+            self.assertIsNotNone(notice)
+            assert notice is not None
+            self.assertEqual(notice.kind, NOTICE_LOCAL_PROXY_AUTH_EXPIRED)
+            self.assertIn("1/1", notice.text)
+
     def test_warns_when_all_local_claude_proxy_tokens_are_expired(self) -> None:
         from omh.maintenance.hermes_gateway import NOTICE_LOCAL_PROXY_AUTH_EXPIRED, local_proxy_auth_notice
 

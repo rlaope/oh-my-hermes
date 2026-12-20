@@ -519,7 +519,7 @@ def local_proxy_auth_notice(
             if not stat.S_ISREG(st.st_mode) or _is_reparse_point(st) or st.st_size > LOCAL_PROXY_AUTH_MAX_BYTES:
                 continue
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):
             continue
         if not isinstance(payload, dict):
             continue
