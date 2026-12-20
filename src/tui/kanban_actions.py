@@ -453,8 +453,8 @@ class KanbanClient:
                 timeout=30, check=False,
             )
         except (OSError, subprocess.SubprocessError):
-            return persistent_background.describe("", None)
-        return persistent_background.describe(result.stdout, result.returncode)
+            return persistent_background.describe("", None, profile=owner, board=board)
+        return persistent_background.describe(result.stdout, result.returncode, profile=owner, board=board)
 
     def profiles(self) -> tuple[str, ...]:
         _, homes = board_homes({**self.env, "HERMES_HOME": str(self.home)})

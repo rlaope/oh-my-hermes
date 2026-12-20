@@ -63,7 +63,7 @@ def prepare(hermes_home: str | Path, profile: str, session: str, objective: str)
     return argv, _GUIDANCE + objective
 
 
-def describe(stdout: str, returncode: int | None) -> str:
+def describe(stdout: str, returncode: int | None, *, profile: str, board: str) -> str:
     """Only report the returned card and its state, never a submitted objective or an inferred worker run."""
     if returncode != 0 or not isinstance(stdout, str) or len(stdout) > 131072:
         return _UNKNOWN
@@ -76,6 +76,9 @@ def describe(stdout: str, returncode: int | None) -> str:
     task, state = row.get("id"), row.get("status")
     if not isinstance(task, str) or not _TASK.fullmatch(task) or not isinstance(state, str) or state not in _STATES:
         return _UNKNOWN
-    return (f"Hermes Kanban task {task} · {state} · separate scratch workspace. Save deliverables elsewhere. Files there are deleted on completion. "
-            "Keep the Hermes gateway running. You can close this window. "
-            f"Check with hermes kanban show {task}. Use Kanban to manage this task.")
+    if not all(isinstance(name, str) and _PROFILE.fullmatch(name) for name in (profile, board)):
+        return _UNKNOWN
+    return (f"Hermes Kanban task {task} · {state}. You can close this window. Keep the gateway running. "
+            "Files in the scratch workspace are deleted on completion. "
+            f"Check with hermes -p {profile} kanban --board {board} show {task}. "
+            "To hold a ready or running task, replace show with block.")

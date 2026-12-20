@@ -65,13 +65,15 @@ class BackgroundRequest(unittest.TestCase):
 
     def test_receipt_shows_only_validated_id_and_status_and_explains_the_workspace(self):
         good = json.dumps(dict(id="t_aaff4455", status="ready", body="PRIVATE"))
-        receipt = bg.describe(good, 0)
+        receipt = bg.describe(good, 0, profile="writer", board="docs")
         self.assertIn("t_aaff4455", receipt)
         self.assertIn("ready", receipt)
+        self.assertIn("hermes -p writer kanban --board docs show t_aaff4455", receipt)
+        self.assertNotIn("PRIVATE", bg.describe(good, 0, profile="writer", board="x;PRIVATE"))
         self.assertIn("deleted on completion", receipt)
         self.assertNotIn("PRIVATE", receipt)
         for stdout, code in ((good, 1), (good, None), ("PRIVATE", 0), (good.replace("ready", "PRIVATE"), 0),
                              (good.replace("t_aaff4455", "t_abc;PRIVATE"), 0), ("[]", 0)):
-            result = bg.describe(stdout, code)
+            result = bg.describe(stdout, code, profile="writer", board="docs")
             self.assertIn("No confirmed task", result)
             self.assertNotIn("PRIVATE", result)

@@ -5146,7 +5146,7 @@ class PersistentChatIsRule108(unittest.TestCase):
         self.assertNotIn("background", call.split("Unknown Persistent Mode action", 1)[0])
         run = ast.unparse(fns["_kanban_run"])
         self.assertIn("body=background[1]", run)
-        self.assertIn("persistent_background.describe(out, code)", run)
+        self.assertIn("persistent_background.describe(out, code, profile=bot, board=board)", run)
 
 
 class TailscalePeerSuggestionsIsRule107(unittest.TestCase):

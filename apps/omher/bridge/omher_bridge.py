@@ -22388,7 +22388,7 @@ class Bridge:
         if background:
             from omh.plugin_bundle.omh import persistent_background
             code, out, _ = await asyncio.to_thread(run_hermes_kanban, argv, self.home, body=background[1])
-            return persistent_background.describe(out, code)
+            return persistent_background.describe(out, code, profile=bot, board=board)
         code, out, err = await asyncio.to_thread(run_hermes_kanban, argv, self.home)
         if code != 0:
             said = _clip(_ANSI.sub("", (err or out or "").strip().splitlines()[-1] if (err or out or "").strip() else ""), 300)

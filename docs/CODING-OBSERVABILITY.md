@@ -534,7 +534,9 @@ for permissions, budgets and compatibility.
 It starts in a separate scratch directory without your chat history.
 Hermes removes that directory on completion. Specify a durable destination
 for files you want to keep. Hermes stores the objective in Kanban and
-reports the card's state. Check the result or block the task in Kanban.
+reports the card's state. The receipt includes a lookup command pinned
+to that profile and board. Replace `show` with `block` to hold a ready
+or running card. Blocking a card does not undo work already performed.
 An identical request in the same session on the same board reuses the
 task ID while the card exists. A missing receipt is a reason to check
 the board before retrying. The task uses the profile's round and runtime

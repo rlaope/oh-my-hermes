@@ -184,7 +184,7 @@ class PersistentTerminalTests(unittest.TestCase):
             self.app.persistent_background[2].result(timeout=5)
             self.app._take_persistent_background()
             run.assert_called_once()
-        self.assertIn("t_1234abcd", notices(self.app)[-1])
+        self.assertIn("hermes -p writer kanban --board docs show t_1234abcd", notices(self.app)[-1])
         self.assertIn("ready", notices(self.app)[-1])
         self.assertNotIn("private", notices(self.app)[-1])
         self.assertIsNone(self.app.persistent)

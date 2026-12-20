@@ -111,7 +111,7 @@ class PersistentMode(BridgeCase):
             return_value=(0, '{"id":"t_ab12cd34","status":"ready","body":"secret"}', "")))
         text = "/persistent background --profile bad; do this"
         first = await self.request(text=text)
-        self.assertIn("t_ab12cd34", first["line"])
+        self.assertIn("hermes -p kami kanban --board default show t_ab12cd34", first["line"])
         self.assertNotIn("secret", first["line"])
         self.assertNotIn("ticket", first)
         self.assertIsNone(self.conn.persistent.owner)
