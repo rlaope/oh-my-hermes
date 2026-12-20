@@ -109,6 +109,7 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("export", LOCAL,
                  "Hermes' profile archive, not this transcript (`hermes profile export` on a shared gateway)"),
     SlashCommand("details", LOCAL, "Show or hide thinking and tool details", ("detail",)),
+    SlashCommand("persistent", LOCAL, "Keep working toward one goal (start [objective], status, pause, resume, stop)"),
     SlashCommand("queue", LOCAL,
                  "Show what waits; for inputs Hermes holds after a restart: /queue cancel N, /queue discard N", ("q",)),
     SlashCommand("steer", LOCAL, "Add a message to the running turn (/steer <text>; Ctrl+Enter where it is a key)",
@@ -257,6 +258,7 @@ def parse_slash(text: str) -> SlashInvocation | None:
 # waits in the TUI's queue for the turn's end and runs then, in order, as a queued prompt goes (`App._run_slash`).
 # Closed: each name is here for the reason beside it, measured from what the command does.
 RUNS_DURING_TURN = frozenset({
+    "persistent",  # pause, stop or inspect immediately, even during a turn
     "stop",  # Hermes' /stop: interrupts the running turn, which is what it is for
     "steer",  # puts text into the running turn (Ctrl+Enter's command)
     "queue",  # lists what waits and can cancel one of Hermes' pending inputs

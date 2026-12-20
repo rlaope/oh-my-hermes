@@ -1,6 +1,7 @@
 """Bounded recovery for a foreground DAG turn that settled work without an edit."""
 from __future__ import annotations
 
+import json
 import os
 import unittest
 from unittest.mock import patch
@@ -194,7 +195,7 @@ class DagFollowupTests(unittest.TestCase):
         self.complete()
         self.assertIsNone(self.app.auto_continue)
 
-    def test_the_shared_gateway_started_receipt_counts_but_a_queue_receipt_does_not(self):
+    def test_a_started_receipt_counts_but_a_queue_receipt_without_an_admission_id_does_not(self):
         slots_table(self.home)
         call(action="define", run="feat", nodes=[node("api")])
         self.begin("queued")
@@ -221,6 +222,89 @@ class DagFollowupTests(unittest.TestCase):
                     self.complete()
                     wait_out(self.app, self.now)
                     self.assertEqual(sent(self.client), [])
+
+    def test_failed_edits_allow_a_later_settlement_to_continue(self):
+        self.begin()
+        slots_table(self.home)
+        call(action="define", run="feat", nodes=[node("api")])
+        for name in ("write_file", "patch"):
+            self.app._on_event(Event("tool.generating", SID, {"name": name}))
+            edit = {"name": name, "tool_id": name}
+            self.app._on_event(Event("tool.start", SID, edit))
+            self.app._on_event(Event("tool.complete", SID, {
+                **edit, "result": {"success": False, "error": "No change applied"}}))
+        self.observe(call(action="settle", run="feat", node="api", outcome="failed"))
+        self.complete()
+        wait_out(self.app, self.now)
+        prompt, = sent(self.client)
+        self.assertIn("action=repair run=feat", prompt)
+
+    def test_a_failed_edit_cannot_cancel_an_earlier_landed_or_unresolved_edit(self):
+        slots_table(self.home)
+        call(action="define", run="feat", nodes=[node("api")])
+        result = call(action="settle", run="feat", node="api", outcome="failed")
+        for name, receipt in (("write_file", {"bytes_written": 0}), ("patch", {"success": True}),
+                              ("patch", {}), ("patch", None), ("patch", "unavailable")):
+            with self.subTest(name=name, receipt=receipt):
+                self.begin()
+                edit = {"name": name, "tool_id": "first"}
+                self.app._on_event(Event("tool.start", SID, edit))
+                if receipt is not None:
+                    self.app._on_event(Event("tool.complete", SID, {**edit, "result": receipt}))
+                self.app._on_event(Event("tool.complete", SID, {
+                    "name": name, "tool_id": "second", "result": {"error": "No change applied"}}))
+                self.observe(result)
+                self.complete()
+                wait_out(self.app, self.now)
+                self.assertEqual(sent(self.client), [])
+
+    def test_shared_gateway_serialized_failed_edits_then_settle_and_status_continue(self):
+        self.begin("started")
+        slots_table(self.home)
+        call(action="define", run="feat", nodes=[node("api")])
+        for name in ("write_file", "patch"):
+            edit = {"name": name, "tool_id": name, "tool_name": name, "tool_call_id": name}
+            self.app._on_event(Event("tool.start", SID, edit))
+            self.app._on_event(Event("tool.complete", SID, {
+                **edit, "is_error": True, "result": json.dumps({"success": False, "error": "No change applied"})}))
+        result = call(action="settle", run="feat", node="api", outcome="failed")
+        for item in (result, call(action="status", run="feat")):
+            self.app._on_event(Event("tool.complete", SID, {
+                "name": "omh_dag", "tool_id": item["action"], "is_error": False, "result": json.dumps(item)}))
+        self.complete()
+        wait_out(self.app, self.now)
+        prompt, = sent(self.client)
+        self.assertIn("action=repair run=feat", prompt)
+
+    def test_serialized_ambiguous_or_partial_edits_hold_even_with_another_explicit_failure(self):
+        slots_table(self.home)
+        call(action="define", run="feat", nodes=[node("api")])
+        result = call(action="settle", run="feat", node="api", outcome="failed")
+        for raw in ('{"error":', '["error"]', '{"error":"partial write","partial":true}',
+                    '{"error":"cut off","truncated":true}', '{"success":true}', '{"bytes_written":0}'):
+            with self.subTest(raw=raw):
+                self.begin("started")
+                self.app._on_event(Event("tool.complete", SID, {
+                    "name": "patch", "tool_id": "1", "result": raw, "is_error": True}))
+                self.app._on_event(Event("tool.complete", SID, {
+                    "name": "patch", "tool_id": "2", "result": {"error": "No change"}}))
+                self.observe(json.dumps(result))
+                self.complete()
+                wait_out(self.app, self.now)
+                self.assertFalse(sent(self.client))
+
+    def test_serialized_settlements_must_be_complete_and_uncontradicted(self):
+        result = {"schema_version": "omh_dag_result/v1", "action": "settle", "run": "feat", "status": "ok",
+                  "state": "done", "verdict": "unverified", "settled": {"node": "api", "outcome": "accepted"}}
+        payload = {"name": "omh_dag", "result": json.dumps(result)}
+        self.assertEqual(dag_block.settled_run(payload, ""), "feat")
+        self.assertIsNotNone(dag_block.moment(payload, set()))
+        for extra in ({"result": '{"status":'}, {"result": json.dumps({**result, "partial": True})},
+                      {"result": json.dumps({**result, "truncated": True})}, {"is_error": True},
+                      {"partial": True}, {"truncated": True}):
+            with self.subTest(extra=extra):
+                self.assertEqual(dag_block.settled_run({**payload, **extra}, "feat"), "")
+                self.assertIsNone(dag_block.moment({**payload, **extra}, set()))
 
     def _fast_parent_verify_settled(self, *, run: str = "feat"):
         self.begin()
@@ -349,3 +433,28 @@ class DagFollowupTests(unittest.TestCase):
             dag_block.settled_run({"name": "omh_dag", "result": non_fast_for_parent}, ""),
             "",
         )
+
+    def test_shared_gateway_idle_prompt_queued_then_claimed_by_the_same_admission_recovers(self):
+        slots_table(self.home)
+        call(action="define", run="feat", nodes=[node("api")])
+        result = call(action="settle", run="feat", node="api", outcome="failed")
+        for ticket in ("foreign", "local"):
+            with self.subTest(ticket=ticket):
+                self.app._send_typed("Finish the work")
+                answer(self.app, self.client, {"status": "queued", "admission_id": "local",
+                                               "ref": {"session_id": SID}, "execution_generation": None})
+                self.client.calls.clear()
+                self.app._on_event(Event("message.start", SID, {"turn_id": "turn"}, admission_id=ticket))
+                self.app._on_event(Event("tool.complete", SID, {
+                    "name": "patch", "tool_id": "p", "result": '{"error":"no change"}', "is_error": True},
+                    admission_id=ticket))
+                self.app._on_event(Event("tool.complete", SID, {
+                    "name": "omh_dag", "tool_id": "d", "result": json.dumps(result)}, admission_id=ticket))
+                self.app._on_event(Event("message.complete", SID, {
+                    "status": "complete", "admission_id": ticket}, admission_id=ticket))
+                wait_out(self.app, self.now)
+                if ticket == "local":
+                    prompt, = sent(self.client)
+                    self.assertIn("action=repair run=feat", prompt)
+                else:
+                    self.assertFalse(sent(self.client))

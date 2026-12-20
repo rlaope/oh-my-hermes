@@ -67,6 +67,7 @@ export function Composer({
   asking = false,
   offline,
   onSend,
+  onDirectSend,
   onQueue,
   onSendFiles,
   onStop,
@@ -93,6 +94,8 @@ export function Composer({
   asking?: boolean;
   offline: boolean;
   onSend: (text: string) => void;
+  /** Only manual, unadorned submissions are eligible for local controls. */
+  onDirectSend?: (text: string) => Promise<boolean> | undefined;
   /** Queue the follow-up for after the running turn instead of steering it (Ctrl+Enter while a turn runs). */
   onQueue?: (text: string) => void;
   /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. */
@@ -134,6 +137,8 @@ export function Composer({
 }) {
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
+  // A restored draft, suggestion, transcript or app-provided draft cannot enable a loop by itself.
+  const prefilledText = useRef(text);
   const textRevision = useRef(0);
   useEffect(() => setDraft(bot.name, text), [bot.name, text]);
   const [chips, setChips] = useState<Chip[]>([]);
@@ -359,6 +364,7 @@ export function Composer({
   useLayoutEffect(() => {
     if (!draft || draft.bot !== bot.name || appliedDrafts.has(draft)) return;
     appliedDrafts.add(draft);
+    prefilledText.current = draft.text;
     edit(draft.text);
     // text the app put here (Edit's old message too) does not open the command menu; typing in it does
     const q = commandQuery(draft.text);
@@ -406,6 +412,7 @@ export function Composer({
     const start = el ? el.selectionStart : cur.length;
     const end = el ? el.selectionEnd : cur.length;
     const put = insertTranscript(cur, start, end, words);
+    prefilledText.current = put.text;
     if (el && !el.disabled) {
       el.focus();
       el.setSelectionRange(start, end);
@@ -445,6 +452,7 @@ export function Composer({
   /** Tab or ArrowRight on the ghost: the box holds the suggestion, caret at its end, and the suggestion is spent. It
    *  only fills the box; sending it stays the person's Enter. */
   const fillSuggestion = () => {
+    prefilledText.current = ghost;
     placeCaret.current = ghost.length;
     edit(ghost);
     dropSuggestion(bot.name);
@@ -479,6 +487,23 @@ export function Composer({
     if (!good.length || !onSendFiles) {
       setErr(null);
       if (sentDesign.length > 0) clearDesignElements(bot.name);
+      // No await for ordinary text. Its local row must precede a turn.start or delta arriving on the same tick.
+      const check = !forceQueue && !reply && !sentDesign.length && !recall.current && outText !== prefilledText.current
+        ? onDirectSend?.(outText) : undefined;
+      if (check) {
+        const revision = textRevision.current;
+        setSending(true);
+        try {
+          if (!(await check)) onSend(outText);
+          if (textRevision.current === revision) edit("");
+        } catch (e) {
+          setErr(e instanceof Error ? e.message : String(e));
+        } finally {
+          setSending(false);
+        }
+        return;
+      }
+      prefilledText.current = "";
       if (forceQueue && onQueue) onQueue(outText);
       else onSend(outText);
       edit("");

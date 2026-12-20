@@ -690,6 +690,7 @@ export interface Chat {
   reasoningLevels?: string[];
   loaded: boolean;
   sessionId: string | null;
+  persistent?: boolean;
   turnSeq: number;
   /** Set when chat.open failed (bot offline, gateway refused); the timeline shows it instead of loading forever. */
   openError?: string | null;
@@ -1754,6 +1755,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     loaded: true,
     earlySteps: undefined,
     sessionId: res.session_id,
+    persistent: res.persistent,
     stale: false,
     lost: res.lost ?? [],
   };
@@ -1879,6 +1881,7 @@ export type Action =
   | { type: "bots"; bots: Bot[] }
   | { type: "select"; bot: string; keepView?: boolean }
   | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean }
+  | { type: "chat.persistent"; bot: string; session: string; present: boolean }
   | { type: "chat.resumedAnswer"; bot: string; turn: Turn | UnobservedEnd; messages: Msg[] }
   /** Automation answers that came in while omher was closed (or not attached): `count` more unread. */
   | { type: "watch.missed"; bot: string; count: number }
@@ -2399,6 +2402,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           pendingTurn: null,
           lost: [],
           queue: remainingQueue,
+          persistent: undefined,
           steering: null,
           steeredUnread: undefined,
           steerAck: null,
@@ -2852,6 +2856,10 @@ function reduceAction(state: AppState, a: Action): AppState {
         : state;
     case "chat.opened":
       return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)), openError: null }));
+    case "chat.persistent":
+      return state.chats[a.bot]?.sessionId === a.session && !!state.chats[a.bot].persistent !== a.present
+        ? touchChat(state, a.bot, (c) => ({ ...c, persistent: a.present }))
+        : state;
     case "chat.resumedAnswer":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => resumedAnswer(c, a.turn, a.messages)) : state;
     case "local.user":
@@ -3678,6 +3686,7 @@ export interface Actions {
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. */
   send(text: string, opts?: VoiceSendOptions & { queue?: boolean }): Promise<void>;
+  persistent(params: OpMap["chat.persistent"]["params"]): Promise<OpMap["chat.persistent"]["result"]>;
   /** Explicit retry of a failed/uncertain plain-text message, in that same chat only. */
   retryMessage(key: string, id: string): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
@@ -5464,6 +5473,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       opts.onSettled?.();
     },
     selectBot,
+    async persistent(params) {
+      const { bot, session, action, text } = params;
+      const chat = state.chats[bot];
+      if (action !== "leave" && (state.selectedBot !== bot || state.ui.thread || chat?.sessionId !== session)) {
+        throw new Error(tr("chat.connecting"));
+      }
+      const result = await bridge.request("chat.persistent", params);
+      if (result?.handled && result.state) {
+        dispatch({ type: "chat.persistent", bot, session, present: ["armed", "active", "waiting", "paused"].includes(result.state) });
+      }
+      if (action === "input" && text && result?.input_id && state.chats[bot]?.sessionId === session) {
+        const id = `local-${++localSeq}`;
+        dispatch({ type: "local.user", bot, id, text, now: now() });
+        dispatch({ type: "send.ok", bot, id, now: now(), inputId: result.input_id, admissionKey: result.admission_key });
+      }
+      return result;
+    },
     async send(text, opts) {
       const bot = state.selectedBot;
       const t = text.trim();
