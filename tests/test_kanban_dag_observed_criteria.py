@@ -308,6 +308,18 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         tok = self._token("reused", "verify")
         handoff(self.home, "reused", "verify", text=f"CRITERION suite #{tok}: met - reused host receipt")
 
+    def test_lifecycle_reuse_requires_the_receipt_task_to_match(self) -> None:
+        self._prepare_lifecycle_reuse()
+        path = (self.home.omh / "runtime" / KANBAN_LIFECYCLE_STORE_DIR
+                / lifecycle_board_ref("dev") / "receipts" / "t_12345678.json")
+        original = json.loads(path.read_text(encoding="utf-8"))
+        for task in ("t_87654321", None):
+            path.write_text(json.dumps(dict(original, task_id=task)), encoding="utf-8")
+            result = call(action="settle", run="reused", node="verify", outcome="accepted")
+            self.assertEqual(result.get("reason"), "criteria_evidence_missing", result)
+        path.write_text(json.dumps(original), encoding="utf-8")
+        self.assertEqual(call(action="settle", run="reused", node="verify", outcome="accepted")["status"], "ok")
+
     def test_lifecycle_reuse_checks_untracked_files_hidden_by_git_config(self) -> None:
         subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=self.repo, check=True)
         self._prepare_lifecycle_reuse()

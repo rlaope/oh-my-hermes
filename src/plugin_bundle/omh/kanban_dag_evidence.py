@@ -452,7 +452,7 @@ def _matching_lifecycle_receipt(
     if not clean_head:
         return None
     receipt = load_lifecycle_receipt(omh_home, board=board, task_id=task_id)
-    if not isinstance(receipt, dict):
+    if not isinstance(receipt, dict) or receipt.get("task_id") != task_id:
         return None
     if str(receipt.get("run_id") or "") != str(kanban_run_id):
         return None
