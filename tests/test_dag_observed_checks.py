@@ -190,6 +190,39 @@ class Unavailable(unittest.TestCase):
             with self.subTest(prefix=prefix):
                 self.assertTrue(evidence_tool.unittest_none_executed(prefix + "\n" + "-" * 70 + "\n" + tail))
 
+    def test_quiet_pytest_progress_without_summary(self):
+        with patch.object(evidence_tool, "_allowlist", return_value=("pytest",)):
+            self.open_check(check="pytest -qq")
+            run = {"outcome": "exited", "exit_code": 0, "output": "s    [100%]\n"}
+            real = evidence_tool.run_verification_command
+
+            def runner(tokens, **kwargs):
+                return run if tokens == ["pytest", "-qq"] else real(tokens, **kwargs)
+
+            with patch.object(evidence_tool, "run_verification_command", side_effect=runner):
+                result = self.probe(command="pytest -qq", truncate=1)
+                self.refused("skipped")
+                self.assertFalse(result["passed"])
+                run["output"] = ".sss [ 50%]\nssss [100%]\n"
+                self.assertTrue(self.probe(command="pytest -qq")["passed"])
+                self.assertEqual(self.accept()["verdict"], "verified")
+
+    def test_quiet_pytest_uses_last_progress_block(self):
+        for output in ("1 passed\ns [100%]", ". [100%]\ns [100%]", "ss [ 50%]\nsx [100%]"):
+            with self.subTest(output=output):
+                self.assertTrue(evidence_tool.pytest_none_executed(output))
+        self.assertFalse(evidence_tool.pytest_none_executed("s [100%]\n1 passed in 0.01s"))
+
+    def test_pytest_color_classic_and_count_output(self):
+        for output in ("s\n", "sx\n", "s [1/1]", "ss [ 2/4]\nss [4/4]", ". [1/1]\ns [1/1]",
+                       "\x1b[33ms\x1b[0m\x1b[33m   [100%]\x1b[0m\n",
+                       "\x1b[1m1 skipped\x1b[0m in 0.02s"):
+            with self.subTest(output=output):
+                self.assertTrue(evidence_tool.pytest_none_executed(output))
+        for output in (".s\n", ".s [ 2/4]\nss [4/4]", "\x1b[32m1 passed\x1b[0m, 1 skipped"):
+            with self.subTest(output=output):
+                self.assertFalse(evidence_tool.pytest_none_executed(output))
+
     def test_untracked_middle_edit_invalidates_pass(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         large = self.root / "large.bin"
