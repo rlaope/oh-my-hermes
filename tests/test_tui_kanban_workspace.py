@@ -138,6 +138,28 @@ class KanbanWorkspaceTests(unittest.TestCase):
         after_current = current_file.read_text(encoding="utf-8") if current_file.exists() else None
         self.assertEqual(before_current, after_current)
 
+    def test_bad_ids_never_consume_page_slots(self) -> None:
+        from contextlib import closing
+        import sqlite3
+        from omh.tui.kanban_actions import TASK_ID, Ticket, TicketRef
+        from omh.tui.kanban_query import query_board_sqlite
+
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE tasks (id, title, status, assignee, block_kind, claim_lock, worker_pid, "
+                       "model_override, provider_override, created_at REAL)")
+            db.executemany("INSERT INTO tasks (id, title, status, created_at) VALUES (?, 'Example', 'todo', ?)",
+                           [("bad", 4), ("t-00001", 3), (None, 2), ("t-00002", 1)])
+            cursor = None
+            for expected in ("t-00001", "t-00002"):
+                db.commit()
+                query = BoardQuery(board="default", lens="all", limit=1, cursor=cursor)
+                page = query_board_sqlite(db, query, None, TASK_ID, Ticket, TicketRef)
+                self.assertEqual([ticket.ref.id for ticket in page.tickets], [expected])
+                self.assertEqual(page.total_matching, 2)
+                self.assertEqual(page.board_total, 2)
+                cursor = page.next_cursor
+            self.assertIsNone(cursor)
+
     def test_lenses_search_and_filter_ui_flow(self) -> None:
         client = self._client()
         app, _ = make_app()

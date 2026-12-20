@@ -206,7 +206,9 @@ def query_board_sqlite(
     has_current_run_id = "current_run_id" in columns
 
     lens = query.normalized_lens()
-    clauses: list[str] = []
+    # Validate before LIMIT so a malformed row cannot consume the entire page.
+    db.create_function("omh_valid_ticket", 1, lambda value: isinstance(value, str) and bool(task_id_re.fullmatch(value)))
+    clauses: list[str] = ["omh_valid_ticket(id)"]
     params: list[object] = []
 
     lens_clause, lens_params = _lens_sql(lens, has_scheduled, has_current_run_id)
@@ -250,14 +252,14 @@ def query_board_sqlite(
 
     where_sql = " AND ".join(clauses)
     total_matching = db.execute(f"SELECT COUNT(*) FROM tasks WHERE {where_sql}", params).fetchone()[0]
-    board_total = db.execute("SELECT COUNT(*) FROM tasks WHERE status != 'archived'").fetchone()[0]
+    board_total = db.execute("SELECT COUNT(*) FROM tasks WHERE status != 'archived' AND omh_valid_ticket(id)").fetchone()[0]
     run_idle = " AND COALESCE(current_run_id,'') = ''" if has_current_run_id else ""
     needs_you_count = db.execute(
-        "SELECT COUNT(*) FROM tasks WHERE status = 'blocked' "
+        "SELECT COUNT(*) FROM tasks WHERE status = 'blocked' AND omh_valid_ticket(id) "
         "AND COALESCE(block_kind,'') IN ('','needs_input','capability') "
         f"AND COALESCE(claim_lock,'') = '' AND worker_pid IS NULL{run_idle}"
     ).fetchone()[0]
-    archive_count = db.execute("SELECT COUNT(*) FROM tasks WHERE status = 'archived'").fetchone()[0]
+    archive_count = db.execute("SELECT COUNT(*) FROM tasks WHERE status = 'archived' AND omh_valid_ticket(id)").fetchone()[0]
 
     bucket_expr = _sort_bucket_sql(lens)
     prio_expr = "COALESCE(priority, 0)" if has_priority else "0"
@@ -290,8 +292,6 @@ def query_board_sqlite(
     tickets: list[Ticket] = []
     next_cursor: tuple[int, int, int, str] | None = None
     for row in page_rows:
-        if not task_id_re.fullmatch(row["id"]):
-            continue
         ticket = ticket_cls(
             ref_cls(query.board, row["id"]),
             row["title"],
