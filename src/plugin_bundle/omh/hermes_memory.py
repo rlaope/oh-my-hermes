@@ -348,6 +348,7 @@ def _reviewed_records(
     *,
     unreadable: list[str] | None = None,
     legacy_approved: list[dict[str, Any]] | None = None,
+    missing_reviews: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     try:
@@ -376,6 +377,8 @@ def _reviewed_records(
         review_id = admission.get("review_id") if isinstance(admission, dict) else None
         if isinstance(review_id, str) and review_id in reviews:
             records.append(data)
+        elif missing_reviews is not None and data.get("subject"):
+            missing_reviews.append(data)
     return records
 
 

@@ -17,6 +17,7 @@ from ..plugin_bundle.omh.memory_governance import (
     resolve_record_expiry_deadline,
     stable_artifact_identity,
 )
+from ..plugin_bundle.omh.memory_recall_support import record_subject
 from ..system.paths import OmhPaths
 from ._memory_lifecycle_model import LifecycleMutation, LifecyclePlan, LifecycleTransactionExecutor
 from ._memory_lifecycle_scan import ScanFinding, journal_findings, linked_to, matching_json_findings, matching_scope_findings, read_json, safe_token, stamp
@@ -111,6 +112,8 @@ def _tombstone(tombstone_id: str, record_id: str, revision: int, scope: Mapping[
 def _pending_candidate(record: Mapping[str, object], candidate_id: str, revision: int, lifecycle: str) -> dict[str, object]:
     origin = stable_artifact_identity(dict(record))
     replacement = {key: record[key] for key in ("record_type", "summary", "scope", "source_class", "source_ref", "source_evidence", "retention", "revalidation", "ttl", "staleness", "derived_from", "perspective", "attention", "identity") if key in record}
+    if subject := record_subject(record):
+        replacement["subject"] = subject
     return {"schema_version": "project_memory_candidate/v2", "candidate_id": candidate_id, "candidate_revision": revision, "record_id": str(record["record_id"]), "artifact_kind": "record", "status": "pending_review", "admission": {"state": "pending_review"}, "origin": origin, "lifecycle": lifecycle, "replacement": replacement}
 
 
@@ -174,6 +177,8 @@ def _approved_record(replacement: Mapping[str, object], record_id: str, revision
             "audience": {**identity.get("audience", {}), "review_ref": f"review-{record_id}-r{revision}"} if isinstance(identity.get("audience"), Mapping) else {},
         }
     record: dict[str, object] = {"schema_version": PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION if identity is not None else PROJECT_MEMORY_RECORD_SCHEMA_VERSION, "record_id": record_id, "revision": revision, "record_type": record_type, "summary": str(replacement.get("summary", "")), "scope": _scope(replacement), "source_class": str(replacement.get("source_class", "omh_local")), "derived_from": [str(ref) for ref in (replacement.get("derived_from") if isinstance(replacement.get("derived_from"), list) else []) if isinstance(ref, str)], **({"perspective": {"observer": str(replacement["perspective"].get("observer", "")), "observed": str(replacement["perspective"].get("observed", ""))}} if isinstance(replacement.get("perspective"), Mapping) and str(replacement["perspective"].get("observed", "")) else {}), **({"source_evidence": evidence} if (evidence := _source_evidence(replacement)) else {}), **({"attention": attention} if (attention := _attention(replacement)) else {}), **({"staleness": resolution} if (resolution := _resolution(replacement)) else {}), **({"identity": dict(identity)} if identity is not None else {}), "retention": build_retention(str(retention.get("class", "standard")), record_type=record_type, admitted_at=now, ttl_days=ttl_days), "revalidation": {}, "admission": {"state": "approved_manual", "review_id": f"review-{record_id}-r{revision}", "reviewer_claim": reviewer, "admitted_at": stamp(now), "policy_version": MEMORY_GOVERNANCE_POLICY_VERSION, "classifier_version": MEMORY_CLASSIFIER_VERSION}}
+    if subject := record_subject(replacement):
+        record.update(subject=subject, approved_at=stamp(now))
     identity = stable_artifact_identity(record)
     record["admission"] = {**record["admission"], "artifact_identity": identity, "payload_digest": canonical_payload_digest(record)}
     return record

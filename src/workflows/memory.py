@@ -22,6 +22,7 @@ from ..plugin_bundle.omh.hermes_memory import build_hermes_memory_bridge as _bun
 from ..plugin_bundle.omh.hermes_memory import build_memory_demotion_plan as _bundle_demotion_plan
 from ..plugin_bundle.omh.hermes_memory import classify_record_expiry as _classify_record_expiry
 from ..plugin_bundle.omh.memory_dreaming import profile_states_dir as _profile_states_dir
+from ..plugin_bundle.omh.memory_subject_reviews import subject_review_guards
 from ..plugin_bundle.omh.memory_prefetch_receipt import prefetch_receipt_path as _prefetch_receipt_path
 from ..plugin_bundle.omh.memory_prefetch_receipt import read_prefetch_receipt as _read_prefetch_receipt
 from ..plugin_bundle.omh.memory_open_reminders import (
@@ -1302,12 +1303,14 @@ def build_project_memory_recall_pack(
         allowed_scopes = [{"kind": str(scope_kind or ""), "ref": str(scope_ref or "")}]
     required = required_scope_kinds if required_scope_kinds is not None else ((scope_kind,) if scope_kind else ("project",))
     records = _read_project_memory_records(paths)
+    reviews = _project_memory_review_resolver(paths)
     return select_memory_recall(
         records, query,
         allowed_scopes=allowed_scopes,
         required_scope_kinds=required,
         inspection=inspection,
-        review_resolver=_project_memory_review_resolver(paths),
+        review_resolver=reviews,
+        subject_guards=subject_review_guards(paths.omh_home, records, reviews, write_cache=False),
         operation_states=_recall_operation_states(paths, records),
         policy=read_project_memory_policy(paths),
         usage=read_recall_usage(paths),

@@ -51,6 +51,7 @@ from .memory_governance import (
 )
 from .memory_principals import build_memory_identity, parse_principal_context
 from .memory_recall_selector import _evaluate_memory_artifact as _shared_evaluate_memory_artifact
+from .memory_subject_reviews import subject_review_guards
 from .memory_recall_support import (
     DEFAULT_MEMORY_ATTENTION_TIER,
     MAX_RETENTION_DAYS,
@@ -837,6 +838,8 @@ def approve_project_memory_candidate(
         }
         write_project_memory_candidate_unlocked(omh_home, candidate)
         write_project_memory_review_decision(omh_home, review)
+        if record_subject(record):
+            subject_review_guards(omh_home, [record], {review_id: review}, write_cache=True)
         correction_of = str(candidate.get("correction_of", "") or "")
         supersession = (
             _supersede_corrected_record_unlocked(

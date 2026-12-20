@@ -84,6 +84,7 @@ from .memory_recall_support import (
     recall_pack_policy,
     record_subject,
 )
+from .memory_subject_reviews import has_subject_review
 from .memory_sqlite_index import (
     DEFAULT_SEMANTIC_THRESHOLD,
     compute_semantic_scores,
@@ -243,7 +244,7 @@ def effective_recall_configuration() -> dict[str, object]:
         # what makes a report built before either existed refuse comparison.
         "query_fallback": "active_tier_unless_unstemmed_common_terms_only/v2",
         "duplicate_collapse": "normalized_exact_match/v1",
-        "subject_collapse": "newest_non_retired_per_scope_subject/v2",
+        "subject_collapse": "newest_reviewed_per_scope_subject_with_loss_guard/v3",
         "subject_score_transfer": "kept_record_shares_a_query_term/v1",
     }
 
@@ -585,6 +586,7 @@ def select_memory_recall(
     memory_dirs: Sequence[Any] = (),
     record_memory_dirs: Mapping[str, Any] | None = None,
     write_cache: bool = True,
+    subject_guards: Sequence[dict[str, Any]] = (),
 ) -> MemoryRecallSelection:
     """One read-only eligibility/ranking/budget contract for every recall surface.
 
@@ -716,10 +718,11 @@ def select_memory_recall(
         if not _record_perspective_matches(record, observer=observer, observed=observed):
             hidden_exclusions["perspective_mismatch"] += 1
             continue
-        if record_subject(record):
-            subject_pool.append(record)
+        subject = record_subject(record)
         attention_tier = _record_attention_tier(record, override=attention_override)
         if attention_tier == "archive" and not include_archived:
+            if subject and has_subject_review(record, review_resolver):
+                subject_pool.append(record)
             # Archive is an attention tier, not a deletion. The record stays
             # in `records/`, stays readable, and returns to any pack built
             # with include_archived -- but it leaves the default working
@@ -746,6 +749,11 @@ def select_memory_recall(
             stale_override=stale_override,
             run_id=run_id,
         )
+        # An eligible replay has already verified the review and digest.
+        # Expired and stale replacements still hold their subject, but
+        # an unreviewed artifact cannot suppress an approved neighbor.
+        if subject and (evaluation["eligible"] or has_subject_review(record, review_resolver)):
+            subject_pool.append(record)
         staleness = _record_staleness(record, now=now, due_soon_days=_cadence_value(policy, "due_soon_days"))
         # Source-evidence freshness gates recall exactly like the time
         # deadline does. The shared evaluator only knows deadlines, so the
@@ -781,6 +789,25 @@ def select_memory_recall(
             continue
         steps.append(("candidate", len(candidates)))
         candidates.append((record, evaluation, staleness, attention_tier, False))
+    # A review that was verified in this store and has since disappeared
+    # can only withhold earlier values in the same lens. Its ID and text
+    # must never enter the candidate set, receipt or score transfer.
+    guarded_holders: set[tuple[tuple[str, str, str], str]] = set()
+    visible_holders = {
+        (_subject_group(record), str(record["record_id"])) for record in subject_pool
+    } if subject_guards else set()
+    for guard in subject_guards:
+        if (scopes or not inspection) and guard.get("scope") not in scopes:
+            continue
+        if not _record_perspective_matches(guard, observer=observer, observed=observed):
+            continue
+        decision = principal_recall_decision(
+            guard, parsed_principal, shared_surface=shared_surface, channel_scopes=channel_scopes,
+        )
+        group = _subject_group(guard)
+        if decision["allowed"] and group is not None and (group, guard["record_id"]) not in visible_holders:
+            subject_pool.append(guard)
+            guarded_holders.add((group, str(guard["record_id"])))
     holders = _current_subject_holders(subject_pool)
     replaced_by: dict[int, str] = {}
     group_members: dict[tuple[str, str, str], list[int]] = {}
@@ -900,6 +927,11 @@ def select_memory_recall(
         score = scores[value]
         record_id = str(record.get("record_id", ""))
         if value in replaced_by:
+            if guarded_holders and (_subject_group(record), replaced_by[value]) in guarded_holders:
+                ordered_exclusions.append(_recall_exclusion(
+                    record, evaluation, staleness=staleness, reason="subject_review_missing",
+                ))
+                continue
             exclusion = _recall_exclusion(record, evaluation, staleness=staleness, reason="superseded_by_subject")
             exclusion["superseded_by"] = _redacted_metadata_label(replaced_by[value])
             exclusion["subject"] = record_subject(record)
