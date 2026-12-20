@@ -159,7 +159,7 @@ def _git_files(git, old: str) -> tuple[str, list[tuple[str, str]], list[str], di
         elif _OID.fullmatch(old):
             committed = _paths(git(["git", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "diff",
                                     "--no-ext-diff", "--no-textconv", "--no-renames", "--relative",
-                                    "--name-only", "-z", old, head, "--", "."]))
+                                    "--ignore-submodules=none", "--name-only", "-z", old, head, "--", "."]))
         else:
             raise _Unavailable("git_head")
     return head, entries, committed, _cached_gitlinks(git, head)

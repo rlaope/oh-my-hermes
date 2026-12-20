@@ -12,7 +12,7 @@ from test_dag_tool import PARENT, call, child_started, dag_run, handoff, homes, 
 from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop
 
 
-def checkout(root, content=b"original\n", *, gitlink=None):
+def checkout(root, content=b"original\n", *, gitlink=None, head_gitlink="1" * 40):
     """Tiny loose-object fixture. No Git write commands or user configuration."""
     git = root / ".git"
     (git / "refs").mkdir(parents=True, exist_ok=True)
@@ -33,7 +33,7 @@ def checkout(root, content=b"original\n", *, gitlink=None):
         name, mode = b"vendor", 0o160000
         (root / "vendor").mkdir(exist_ok=True)
         (git / "config").write_text("[diff]\n    ignoreSubmodules = all\n")
-        blob, target = bytes.fromhex("1" * 40), bytes.fromhex(gitlink)
+        blob, target = bytes.fromhex(head_gitlink), bytes.fromhex(gitlink)
     tree = obj("tree", f"{mode:o} ".encode() + name + b"\0" + blob)
     who = "Test <test@example.org> 1000000000 +0000"
     head = obj("commit", f"tree {tree}\nauthor {who}\ncommitter {who}\n\nfixture\n".encode())
@@ -156,6 +156,33 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(read()["files"], staged)
                 checkout(root, gitlink="3" * 40)
                 self.assertNotEqual(read()["files"], staged)
+
+    def test_committed_gitlink_change_survives_ignore_submodules(self):
+        from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence
+        with homes() as home:
+            root = (home.omh.parent / "repo").resolve()
+            root.mkdir()
+            checkout(root, gitlink="1" * 40)
+            record = {"workspace_root": str(root), "session_id": PARENT}
+            read = dag_workspace.reader(record, home.omh, kanban_dag_evidence)
+            before = read("")
+            checkout(root, gitlink="2" * 40, head_gitlink="2" * 40)
+            after = read(before["head"])
+            self.assertEqual(after["files"], {})
+            self.assertEqual(after["committed"], ["vendor"])
+
+    def test_staged_gitlink_changes_verification_tree_despite_ignore_submodules(self):
+        from omh.plugin_bundle.omh.kanban_dag_evidence import workspace_tree_digest
+        with homes() as home:
+            root = (home.omh.parent / "repo").resolve()
+            root.mkdir()
+            digests = []
+            for revision in ("1", "2", "3", "1"):
+                checkout(root, gitlink=revision * 40)
+                digests.append(workspace_tree_digest(root))
+            self.assertTrue(all(digests))
+            self.assertEqual(len(set(digests)), 3)
+            self.assertEqual(digests[0], digests[-1])
 
     def test_uncertain_cached_diff_is_unobserved(self):
         from omh.plugin_bundle.omh import dag_workspace, kanban_dag_evidence as bounds
