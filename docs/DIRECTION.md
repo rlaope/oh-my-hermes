@@ -2,7 +2,7 @@
 
 ## Product Thesis
 
-OMH is a Hermes-native operating and orchestration layer.
+OMH is a Hermes-native wrapper orchestration layer.
 
 Its primary user-facing surface and core value are the **OMH Native TUI** (bare
 `omh` over Hermes' own gateway) and Hermes-native orchestration: `/dag-ulw`
