@@ -1922,6 +1922,64 @@ def _normalized_role(role: str) -> str:
     return normalized if normalized in MODEL_ROLES else ""
 
 
+def _dial_selected_chain(
+    *,
+    stage: str,
+    dial_name: str,
+    dial_phrase: str,
+    value: str,
+    allowed: tuple[str, ...],
+    unknown_outcome: str,
+    missing_outcome: str,
+    kept_chain_label: str,
+    local_key: str,
+    local_missing_reason: str,
+    declared_missing_reason: str,
+    role_chain: tuple[Mapping[str, str], ...],
+    local_chains: Mapping[str, object] | None,
+    operator_chain: tuple[Mapping[str, str], ...] | None,
+    declared_chain: tuple[Mapping[str, str], ...],
+    attempted: list[dict[str, str]],
+) -> tuple[Mapping[str, str], ...]:
+    if value not in allowed:
+        attempted.append(
+            {
+                "stage": stage,
+                "outcome": unknown_outcome,
+                "reason": f"{dial_name} `{value}` is not in ({', '.join(allowed)}); {kept_chain_label} kept",
+            }
+        )
+        return role_chain
+    if value == "standard":
+        attempted.append({"stage": stage, "outcome": "standard", "reason": "standard is the role chain"})
+        return role_chain
+    if local_chains is not None:
+        local_chain = local_chains.get(local_key)
+        if isinstance(local_chain, (list, tuple)) and local_chain:
+            attempted.append(
+                {
+                    "stage": stage,
+                    "outcome": "applied",
+                    "reason": f"declared `{value}` {dial_phrase} uses its locally-derived chain",
+                }
+            )
+            return tuple(entry for entry in local_chain if isinstance(entry, Mapping))
+        attempted.append({"stage": stage, "outcome": missing_outcome, "reason": local_missing_reason})
+        return role_chain
+    chain = operator_chain if operator_chain is not None else declared_chain
+    if chain:
+        attempted.append(
+            {
+                "stage": stage,
+                "outcome": "applied",
+                "reason": f"declared `{value}` {dial_phrase} uses its declared chain",
+            }
+        )
+        return tuple(chain)
+    attempted.append({"stage": stage, "outcome": missing_outcome, "reason": declared_missing_reason})
+    return role_chain
+
+
 def _scale_selected_chain(
     scale: str,
     normalized_role: str,
@@ -1933,14 +1991,6 @@ def _scale_selected_chain(
     *,
     operator_table: Mapping[str, object] | None = None,
 ) -> tuple[Mapping[str, str], ...]:
-    """Swap in the declared task-scale chain, recording the outcome.
-
-    Mirrors `_depth_selected_chain` deliberately: scale never infers, unknown
-    vocabulary keeps the chain untouched with a named skip, and `standard` is
-    the role chain by definition. The research role is excluded because it
-    already has `depth`; a unit declaring both keeps depth and is told so
-    rather than having one dial silently overwrite the other.
-    """
     if normalized_role == "research":
         attempted.append(
             {
@@ -1953,60 +2003,28 @@ def _scale_selected_chain(
             }
         )
         return role_chain
-    if scale not in TASK_SCALES:
-        attempted.append(
-            {
-                "stage": "task_scale",
-                "outcome": "unknown_scale",
-                "reason": f"scale `{scale}` is not in ({', '.join(TASK_SCALES)}); role chain kept",
-            }
-        )
-        return role_chain
-    if scale == "standard":
-        attempted.append(
-            {"stage": "task_scale", "outcome": "standard", "reason": "standard is the role chain"}
-        )
-        return role_chain
-    if local_chains is not None:
-        scale_chain = local_chains.get(f"{normalized_role}:{scale}")
-        if isinstance(scale_chain, (list, tuple)) and scale_chain:
-            attempted.append(
-                {
-                    "stage": "task_scale",
-                    "outcome": "applied",
-                    "reason": f"declared `{scale}` task scale uses its locally-derived chain",
-                }
-            )
-            return tuple(entry for entry in scale_chain if isinstance(entry, Mapping))
-        attempted.append(
-            {
-                "stage": "task_scale",
-                "outcome": "no_scale_chain",
-                "reason": f"the local catalog derives no `{scale}` chain for `{normalized_role}`; role chain kept",
-            }
-        )
-        return role_chain
-    if operator_table is not None:
-        scale_chain = merged_category_chain(operator_table, CATEGORY_SCALE_SOURCES.get(scale, ()))
-    else:
-        scale_chain = TASK_SCALE_CHAINS.get(profile, {}).get(scale, ())
-    if scale_chain:
-        attempted.append(
-            {
-                "stage": "task_scale",
-                "outcome": "applied",
-                "reason": f"declared `{scale}` task scale uses its declared chain",
-            }
-        )
-        return tuple(scale_chain)
-    attempted.append(
-        {
-            "stage": "task_scale",
-            "outcome": "no_scale_chain",
-            "reason": f"no `{scale}` scale chain is declared for `{profile}`; role chain kept",
-        }
+    return _dial_selected_chain(
+        stage="task_scale",
+        dial_name="scale",
+        dial_phrase="task scale",
+        value=scale,
+        allowed=TASK_SCALES,
+        unknown_outcome="unknown_scale",
+        missing_outcome="no_scale_chain",
+        kept_chain_label="role chain",
+        local_key=f"{normalized_role}:{scale}",
+        local_missing_reason=f"the local catalog derives no `{scale}` chain for `{normalized_role}`; role chain kept",
+        declared_missing_reason=f"no `{scale}` scale chain is declared for `{profile}`; role chain kept",
+        role_chain=role_chain,
+        local_chains=local_chains,
+        operator_chain=(
+            merged_category_chain(operator_table, CATEGORY_SCALE_SOURCES.get(scale, ()))
+            if operator_table is not None
+            else None
+        ),
+        declared_chain=TASK_SCALE_CHAINS.get(profile, {}).get(scale, ()),
+        attempted=attempted,
     )
-    return role_chain
 
 
 def _depth_selected_chain(
@@ -2019,12 +2037,6 @@ def _depth_selected_chain(
     *,
     operator_table: Mapping[str, object] | None = None,
 ) -> tuple[Mapping[str, str], ...]:
-    """Swap in the declared research-depth chain, recording the outcome.
-
-    Depth never infers: unknown vocabulary and non-research roles keep the
-    chain untouched with a named skip, and `standard` is the role chain by
-    definition.
-    """
     if normalized_role != "research":
         attempted.append(
             {
@@ -2034,60 +2046,28 @@ def _depth_selected_chain(
             }
         )
         return role_chain
-    if depth not in RESEARCH_DEPTHS:
-        attempted.append(
-            {
-                "stage": "research_depth",
-                "outcome": "unknown_depth",
-                "reason": f"depth `{depth}` is not in ({', '.join(RESEARCH_DEPTHS)}); standard chain kept",
-            }
-        )
-        return role_chain
-    if depth == "standard":
-        attempted.append(
-            {"stage": "research_depth", "outcome": "standard", "reason": "standard is the role chain"}
-        )
-        return role_chain
-    if local_chains is not None:
-        depth_chain = local_chains.get(f"research:{depth}")
-        if isinstance(depth_chain, (list, tuple)) and depth_chain:
-            attempted.append(
-                {
-                    "stage": "research_depth",
-                    "outcome": "applied",
-                    "reason": f"declared `{depth}` research depth uses its locally-derived chain",
-                }
-            )
-            return tuple(entry for entry in depth_chain if isinstance(entry, Mapping))
-        attempted.append(
-            {
-                "stage": "research_depth",
-                "outcome": "no_depth_chain",
-                "reason": f"the local catalog derives no `{depth}` research chain; standard chain kept",
-            }
-        )
-        return role_chain
-    if operator_table is not None:
-        depth_chain = merged_category_chain(operator_table, CATEGORY_ROLE_SOURCES.get(f"research:{depth}", ()))
-    else:
-        depth_chain = RESEARCH_DEPTH_CHAINS.get(profile, {}).get(depth, ())
-    if depth_chain:
-        attempted.append(
-            {
-                "stage": "research_depth",
-                "outcome": "applied",
-                "reason": f"declared `{depth}` research depth uses its declared chain",
-            }
-        )
-        return tuple(depth_chain)
-    attempted.append(
-        {
-            "stage": "research_depth",
-            "outcome": "no_depth_chain",
-            "reason": f"no `{depth}` research chain is declared for `{profile}`; standard chain kept",
-        }
+    return _dial_selected_chain(
+        stage="research_depth",
+        dial_name="depth",
+        dial_phrase="research depth",
+        value=depth,
+        allowed=RESEARCH_DEPTHS,
+        unknown_outcome="unknown_depth",
+        missing_outcome="no_depth_chain",
+        kept_chain_label="standard chain",
+        local_key=f"research:{depth}",
+        local_missing_reason=f"the local catalog derives no `{depth}` research chain; standard chain kept",
+        declared_missing_reason=f"no `{depth}` research chain is declared for `{profile}`; standard chain kept",
+        role_chain=role_chain,
+        local_chains=local_chains,
+        operator_chain=(
+            merged_category_chain(operator_table, CATEGORY_ROLE_SOURCES.get(f"research:{depth}", ()))
+            if operator_table is not None
+            else None
+        ),
+        declared_chain=RESEARCH_DEPTH_CHAINS.get(profile, {}).get(depth, ()),
+        attempted=attempted,
     )
-    return role_chain
 
 
 def _domain_ordered_chain(

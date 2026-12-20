@@ -3179,43 +3179,6 @@ _GITHUB_EVENT_OPS_TOKENS = _normalized_token_set(
         "열림",
     }
 )
-_GITHUB_ISSUE_INTAKE_PHRASES = (
-    "github issue intake",
-    "issue intake",
-    "file this as an issue",
-    "file this as a github issue",
-    "file an issue",
-    "file a github issue",
-    "file a new issue",
-    "file a bug report",
-    "open an issue",
-    "open a github issue",
-    "open a new issue",
-    "create an issue",
-    "create a github issue",
-    "create a new issue",
-    "submit an issue",
-    "submit a github issue",
-    "raise an issue",
-    "raise a github issue",
-    "register an issue",
-    "register a github issue",
-    "report this as an issue",
-    "report a bug as an issue",
-    "make a github issue",
-    "new github issue",
-    "이슈로 올려",
-    "깃허브 이슈로 올려",
-    "깃허브에 이슈",
-    "이슈 등록",
-    "이슈 생성",
-    "이슈 만들어",
-    "깃허브 이슈 만들",
-    "깃허브 이슈 생성",
-    "깃허브 이슈 등록",
-    "버그 리포트 올려",
-    "버그 리포트 등록",
-)
 # Only these forms establish a new GitHub issue without separately naming a
 # repository. Generic English "file/open an issue" is common non-GitHub
 # language (landlord, payroll, support tickets), so it needs GitHub/repo context.

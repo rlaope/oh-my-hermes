@@ -1668,6 +1668,49 @@ class _CatalogFastPathResult:
     catalog_question: bool
 
 
+def _dispatch_decision(
+    *,
+    source: str,
+    selected_skill: str,
+    score: int,
+    threshold: str,
+    reason: str,
+    message: str,
+    recommendations: tuple[dict[str, object], ...],
+    selected_harness: str = "",
+    confidence: str = "high",
+    explicit: bool = False,
+    task_card: dict[str, object] | None = None,
+    workflow_route_plan: dict[str, object] | None = None,
+    route_next_action: str = "",
+    alias_resolution: dict[str, str] | None = None,
+) -> ChatRouteDecision:
+    harness = selected_harness or primary_harness_for_skill(selected_skill)
+    return ChatRouteDecision(
+        schema_version=1,
+        source=source,
+        action="dispatch",
+        selected_skill=selected_skill,
+        selected_harness=harness,
+        candidate_skill=selected_skill,
+        candidate_harness=harness,
+        confidence=confidence,
+        score=score,
+        threshold=threshold,
+        explicit=explicit,
+        ambiguous=False,
+        reason=reason,
+        clarification="",
+        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
+        task_card=task_card,
+        workflow_route_plan=workflow_route_plan,
+        learning_candidate_card=None,
+        recommendations=recommendations,
+        route_next_action=route_next_action,
+        alias_resolution=alias_resolution,
+    )
+
+
 def route_chat_message(
     message: str,
     *,
@@ -2072,25 +2115,13 @@ def _contextual_design_direction_iteration_route(
         why=reason,
     )
     return {
-        **ChatRouteDecision(
-            schema_version=1,
+        **_dispatch_decision(
             source=source,
-            action="dispatch",
             selected_skill=definition.name,
-            selected_harness=primary_harness_for_skill(definition.name),
-            candidate_skill=definition.name,
-            candidate_harness=primary_harness_for_skill(definition.name),
-            confidence="high",
             score=12,
             threshold=min_confidence,
-            explicit=False,
-            ambiguous=False,
             reason=reason,
-            clarification="",
-            routing_prompt=_routing_prompt("dispatch", definition.name, definition.name, reason, message),
-            task_card=None,
-            workflow_route_plan=None,
-            learning_candidate_card=None,
+            message=message,
             recommendations=(recommendation,),
             route_next_action="revise_design_direction_iteration",
         ).to_dict(),
@@ -3208,25 +3239,14 @@ def _router_help_decision(
         wrapper_guidance=wrapper_guidance,
         score=score,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=_ROUTER_SKILL,
         selected_harness=selected_harness,
-        candidate_skill=_ROUTER_SKILL,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", _ROUTER_SKILL, _ROUTER_SKILL, reason, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
     )
 
@@ -3297,25 +3317,16 @@ def _maintenance_task_fast_path_decision(
     )
     score = _int_value(task_card.get("score", 12))
     confidence = str(task_card.get("confidence", "high"))
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
         confidence=confidence,
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
+        message=message,
         task_card=task_card,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
         recommendations=(recommendation,),
     )
 
@@ -3372,25 +3383,14 @@ def _meta_router_fast_path_decision(
         score=12,
         why=reason,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=12,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
     )
 
@@ -3414,25 +3414,14 @@ def _dag_ulw_by_evidence_decision(
         score=12,
         why=reason,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=12,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
         route_next_action=_route_specific_next_action(
             routing_message, selected_skill=selected_skill, explicit_loop=False
@@ -3489,25 +3478,15 @@ def _explicit_skill_fast_path_decision(
         selected_skill=selected_skill,
         explicit_loop=explicit_loop,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=12,
         threshold=min_confidence,
         explicit=True,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
         route_next_action=route_next_action,
     )
@@ -3526,27 +3505,15 @@ def _spending_loop_decision(message: str, *, source: str, min_confidence: str) -
         score=score,
         why=SPENDING_LOOP_REASON,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=SPENDING_LOOP_REASON,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, SPENDING_LOOP_REASON, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
-        route_next_action="",
     )
 
 
@@ -3685,25 +3652,15 @@ def _catalog_fast_path_decision(
         next_action=native_next_action or "choose_skill",
     )
     return _CatalogFastPathResult(
-        decision=ChatRouteDecision(
-            schema_version=1,
+        decision=_dispatch_decision(
             source=source,
-            action="dispatch",
             selected_skill=_ROUTER_SKILL,
             selected_harness=selected_harness,
-            candidate_skill=_ROUTER_SKILL,
-            candidate_harness=selected_harness,
-            confidence="high",
             score=score,
             threshold=min_confidence,
             explicit=direct_picker,
-            ambiguous=False,
             reason=reason,
-            clarification="",
-            routing_prompt=_routing_prompt("dispatch", _ROUTER_SKILL, _ROUTER_SKILL, reason, message),
-            task_card=None,
-            workflow_route_plan=None,
-            learning_candidate_card=None,
+            message=message,
             recommendations=(recommendation,),
         ),
         catalog_question=catalog_question,
@@ -3771,25 +3728,14 @@ def _specific_capability_fast_path_result(
     )
     selected_harness = primary_harness_for_skill(skill)
     return _CatalogFastPathResult(
-        decision=ChatRouteDecision(
-            schema_version=1,
+        decision=_dispatch_decision(
             source=source,
-            action="dispatch",
             selected_skill=skill,
             selected_harness=selected_harness,
-            candidate_skill=skill,
-            candidate_harness=selected_harness,
-            confidence="high",
             score=score,
             threshold=min_confidence,
-            explicit=False,
-            ambiguous=False,
             reason=reason,
-            clarification="",
-            routing_prompt=_routing_prompt("dispatch", skill, skill, reason, message),
-            task_card=None,
-            workflow_route_plan=None,
-            learning_candidate_card=None,
+            message=message,
             recommendations=(recommendation,),
         ),
         catalog_question=catalog_question,
@@ -3872,7 +3818,9 @@ def _file_lookup_fast_path_decision(
     )
 
 
-def _router_file_lookup_recommendation(query: str) -> dict[str, object]:
+def _router_fallback_recommendation(
+    query: str, *, matched: str, why: str, next_action: str, evidence_boundary: str, wrapper_guidance: str
+) -> dict[str, object]:
     definition = _router_skill_definition()
     return {
         "skill": definition.name,
@@ -3884,13 +3832,24 @@ def _router_file_lookup_recommendation(query: str) -> dict[str, object]:
         "reasoning_demand": definition.reasoning_demand,
         "score": 0,
         "confidence": "low",
-        "matched": ["file_lookup_fast_path"],
-        "why": FILE_LOOKUP_REASON,
-        "next_action": "answer_file_lookup",
-        "evidence_boundary": "No OMH workflow, execution, or file inspection has started.",
-        "wrapper_guidance": "Answer as a file or text lookup; ask for the missing target if needed.",
+        "matched": [matched],
+        "why": why,
+        "next_action": next_action,
+        "evidence_boundary": evidence_boundary,
+        "wrapper_guidance": wrapper_guidance,
         "suggested_prompt": query,
     }
+
+
+def _router_file_lookup_recommendation(query: str) -> dict[str, object]:
+    return _router_fallback_recommendation(
+        query,
+        matched="file_lookup_fast_path",
+        why=FILE_LOOKUP_REASON,
+        next_action="answer_file_lookup",
+        evidence_boundary="No OMH workflow, execution, or file inspection has started.",
+        wrapper_guidance="Answer as a file or text lookup; ask for the missing target if needed.",
+    )
 
 
 def _agent_ops_status_fast_path_decision(
@@ -3920,31 +3879,14 @@ def _agent_ops_status_fast_path_decision(
         score=14,
         why=reason,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=_AGENT_OPS_STATUS_FAST_PATH_SKILL,
         selected_harness=selected_harness,
-        candidate_skill=_AGENT_OPS_STATUS_FAST_PATH_SKILL,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=14,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt(
-            "dispatch",
-            _AGENT_OPS_STATUS_FAST_PATH_SKILL,
-            _AGENT_OPS_STATUS_FAST_PATH_SKILL,
-            reason,
-            message,
-        ),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
     )
 
@@ -5510,25 +5452,15 @@ def _operator_surface_fast_path_decision(
             selected_skill=selected_skill,
             action="dispatch",
         )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=why,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, why, message),
-        task_card=None,
+        message=message,
         workflow_route_plan=workflow_route_plan,
-        learning_candidate_card=None,
         recommendations=(recommendation,),
         route_next_action=route_next_action,
     )
@@ -6286,29 +6218,17 @@ def _routing_guard_fast_path_decision(
     if guard.id in {"coding_handoff_status_before_clarify", "coding_progress_status_before_clarify"}:
         route_next_action = "show_coding_handoff_status"
         recommendation = {**recommendation, "next_action": route_next_action}
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=guard.why,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, guard.why, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
         route_next_action=route_next_action,
     )
-    return None
 
 
 def _feedback_triage_fast_path_decision(
@@ -6343,25 +6263,14 @@ def _feedback_triage_fast_path_decision(
         score=score,
         why=reason,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
     )
 
@@ -6385,25 +6294,14 @@ def _specialist_domain_fast_path_decision(
         score=score,
         why=reason,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
     )
 
@@ -6617,25 +6515,14 @@ def _capability_toggle_fast_path_decision(
         score=score,
         why=reason,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
     )
 
@@ -6716,25 +6603,15 @@ def _ulw_alias_fast_path_decision(
         score=score,
         why=reason,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=score,
         threshold=min_confidence,
         explicit=explicit,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
         alias_resolution=dict(resolution),
     )
@@ -6776,25 +6653,14 @@ def _ulw_owner_choice_fast_path_decision(
         score=score,
         why=reason,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
     )
 
@@ -6824,25 +6690,14 @@ def _coding_status_board_fast_path_decision(
         score=score,
         why=reason,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
     )
 
@@ -6885,25 +6740,14 @@ def _product_shaping_fast_path_decision(
         score=score,
         why=reason,
     )
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
-        confidence="high",
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
-        task_card=None,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
+        message=message,
         recommendations=(recommendation,),
     )
 
@@ -6976,25 +6820,16 @@ def _workflow_learning_feedback_fast_path_decision(
             recommendation = {**recommendation, "next_action": route_next_action}
         task_card = None
 
-    return ChatRouteDecision(
-        schema_version=1,
+    return _dispatch_decision(
         source=source,
-        action="dispatch",
         selected_skill=selected_skill,
         selected_harness=selected_harness,
-        candidate_skill=selected_skill,
-        candidate_harness=selected_harness,
         confidence=confidence,
         score=score,
         threshold=min_confidence,
-        explicit=False,
-        ambiguous=False,
         reason=reason,
-        clarification="",
-        routing_prompt=_routing_prompt("dispatch", selected_skill, selected_skill, reason, message),
+        message=message,
         task_card=task_card,
-        workflow_route_plan=None,
-        learning_candidate_card=None,
         recommendations=(recommendation,),
         route_next_action=route_next_action,
     )
@@ -7397,24 +7232,14 @@ def _direct_answer_decision(
 
 
 def _router_direct_answer_recommendation(query: str) -> dict[str, object]:
-    definition = _router_skill_definition()
-    return {
-        "skill": definition.name,
-        "description": definition.description,
-        "category": definition.category,
-        "phase": definition.phase,
-        "hermes_role": definition.hermes_role,
-        "handoff_policy": definition.handoff_policy,
-        "reasoning_demand": definition.reasoning_demand,
-        "score": 0,
-        "confidence": "low",
-        "matched": ["direct_answer_fast_path"],
-        "why": DIRECT_ANSWER_REASON,
-        "next_action": "answer_directly",
-        "evidence_boundary": "No OMH workflow, picker, handoff, execution, or file inspection has started.",
-        "wrapper_guidance": "Answer in the current chat; do not open an OMH workflow, picker, or coding handoff.",
-        "suggested_prompt": query,
-    }
+    return _router_fallback_recommendation(
+        query,
+        matched="direct_answer_fast_path",
+        why=DIRECT_ANSWER_REASON,
+        next_action="answer_directly",
+        evidence_boundary="No OMH workflow, picker, handoff, execution, or file inspection has started.",
+        wrapper_guidance="Answer in the current chat; do not open an OMH workflow, picker, or coding handoff.",
+    )
 
 
 def _generic_omh_catalog_question(message: str) -> bool:

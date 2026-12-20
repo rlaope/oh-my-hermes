@@ -1401,19 +1401,6 @@ def _read_segment_runs_checked(
     return runs, "", truncated, unreadable
 
 
-def _read_segment_runs(
-    omh_home: Path,
-    segment: str,
-    *,
-    limit: int = DAG_HISTORY_READ_LIMIT,
-    scan_limit: int | None = None,
-) -> tuple[list[tuple[dict[str, Any], Path]], str, bool]:
-    runs, err, truncated, _unreadable = _read_segment_runs_checked(
-        omh_home, segment, limit=limit, scan_limit=scan_limit
-    )
-    return runs, err, truncated
-
-
 def _children_for_run(
     ledgers: Mapping[str, Mapping[str, Any] | None],
     record: Mapping[str, Any],

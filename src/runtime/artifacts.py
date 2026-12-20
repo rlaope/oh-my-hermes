@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 import json
 import re
@@ -486,73 +487,56 @@ def _record_external_effect_for_run(
     )
 
 
-def write_review_record(run_dir: Path, review: dict[str, Any]) -> dict[str, Any]:
-    record = build_review_record({"run_id": _run_id_for_dir(run_dir), **review})
-    atomic_write_json(run_dir / REVIEW_FILE, record, private=True)
+def _write_gate_record(
+    run_dir: Path,
+    payload: dict[str, Any],
+    *,
+    kind: str,
+    filename: str,
+    builder: Callable[[dict[str, Any]], dict[str, Any]],
+    event_fields: tuple[str, ...],
+    external_ref_fn: Callable[[dict[str, Any], list[Any]], str],
+) -> dict[str, Any]:
+    record = builder({"run_id": _run_id_for_dir(run_dir), **payload})
+    atomic_write_json(run_dir / filename, record, private=True)
     append_event(
         run_dir,
         {
-            "event": "review_recorded",
+            "event": f"{kind}_recorded",
             "level": "info",
-            "message": f"review {record['status']}",
-            "data": {"status": record["status"], "observed": record["observed"], "required": record["required"]},
+            "message": f"{kind} {record['status']}",
+            "data": {field: record[field] for field in event_fields},
         },
     )
     evidence_refs = record.get("evidence_refs", []) if isinstance(record.get("evidence_refs"), list) else []
     _record_external_effect_for_run(
-        run_dir,
-        "review",
-        record,
-        external_ref=str(evidence_refs[0]) if evidence_refs else str(record.get("reviewer", "")),
-        evidence_refs=evidence_refs,
+        run_dir, kind, record, external_ref=external_ref_fn(record, evidence_refs), evidence_refs=evidence_refs
     )
     return record
+
+
+def write_review_record(run_dir: Path, review: dict[str, Any]) -> dict[str, Any]:
+    return _write_gate_record(
+        run_dir, review, kind="review", filename=REVIEW_FILE, builder=build_review_record,
+        event_fields=("status", "observed", "required"),
+        external_ref_fn=lambda r, refs: str(refs[0]) if refs else str(r.get("reviewer", "")),
+    )
 
 
 def write_ci_record(run_dir: Path, ci: dict[str, Any]) -> dict[str, Any]:
-    record = build_ci_record({"run_id": _run_id_for_dir(run_dir), **ci})
-    atomic_write_json(run_dir / CI_FILE, record, private=True)
-    append_event(
-        run_dir,
-        {
-            "event": "ci_recorded",
-            "level": "info",
-            "message": f"ci {record['status']}",
-            "data": {"status": record["status"], "observed": record["observed"], "required": record["required"]},
-        },
+    return _write_gate_record(
+        run_dir, ci, kind="ci", filename=CI_FILE, builder=build_ci_record,
+        event_fields=("status", "observed", "required"),
+        external_ref_fn=lambda r, refs: str(refs[0]) if refs else str(r.get("provider", "")),
     )
-    evidence_refs = record.get("evidence_refs", []) if isinstance(record.get("evidence_refs"), list) else []
-    _record_external_effect_for_run(
-        run_dir,
-        "ci",
-        record,
-        external_ref=str(evidence_refs[0]) if evidence_refs else str(record.get("provider", "")),
-        evidence_refs=evidence_refs,
-    )
-    return record
 
 
 def write_merge_record(run_dir: Path, merge: dict[str, Any]) -> dict[str, Any]:
-    record = build_merge_record({"run_id": _run_id_for_dir(run_dir), **merge})
-    atomic_write_json(run_dir / MERGE_FILE, record, private=True)
-    append_event(
-        run_dir,
-        {
-            "event": "merge_recorded",
-            "level": "info",
-            "message": f"merge {record['status']}",
-            "data": {"status": record["status"], "observed": record["observed"], "ready": record["ready"], "merged": record["merged"]},
-        },
+    return _write_gate_record(
+        run_dir, merge, kind="merge", filename=MERGE_FILE, builder=build_merge_record,
+        event_fields=("status", "observed", "ready", "merged"),
+        external_ref_fn=lambda r, refs: str(r.get("merge_commit", "")) or (str(refs[0]) if refs else ""),
     )
-    evidence_refs = record.get("evidence_refs", []) if isinstance(record.get("evidence_refs"), list) else []
-    _record_external_effect_for_run(
-        run_dir,
-        "merge",
-        record,
-        external_ref=str(record.get("merge_commit", "")) or (str(evidence_refs[0]) if evidence_refs else ""),
-        evidence_refs=evidence_refs,
-    )
-    return record
 
 
 def write_runtime_observation(target_dir: Path, observation: dict[str, Any]) -> dict[str, Any]:
@@ -2627,10 +2611,6 @@ def _wrapper_session_records_for_run(paths: OmhPaths, run_id: str, *, limit: int
         if isinstance(session, dict):
             sessions.append(session)
     return _apply_limit(sessions, limit)
-
-
-def _read_jsonl_events(path: Path) -> list[dict[str, Any]]:
-    return _read_jsonl_events_result(path)[0]
 
 
 def _read_jsonl_events_result(path: Path) -> tuple[list[dict[str, Any]], list[str]]:

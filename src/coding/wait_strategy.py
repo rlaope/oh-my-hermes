@@ -132,7 +132,6 @@ WAIT_TRACE_CALLS = (
     "deadline_expiry",
 )
 
-_WAIT_TERMINAL_TRACE_CALLS = ("completion_event", "cancellation", "deadline_expiry")
 
 _MECHANISM_OBSERVATION_MODES = {
     "foreground_bounded_call": "single_foreground_return",

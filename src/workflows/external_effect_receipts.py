@@ -58,6 +58,7 @@ from ..system.append_only_store import (
     append_sidecar_line,
     append_store_line,
     closed_vocabulary_value,
+    filter_store_records,
     is_unsafe_metadata_line,
     latest_record_in,
     mint_record_id,
@@ -578,15 +579,7 @@ def read_external_effect_receipts(
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
     receipts, _ = read_external_effect_receipts_result(paths)
-    if run_id is not None:
-        receipts = [receipt for receipt in receipts if str(receipt.get("run_id", "")) == run_id]
-    if effect_id is not None:
-        receipts = [receipt for receipt in receipts if str(receipt.get("effect_id", "")) == effect_id]
-    if limit is None:
-        return receipts
-    if limit < 1:
-        return []
-    return receipts[-limit:]
+    return filter_store_records(receipts, run_id=run_id, id_key="effect_id", id_value=effect_id, limit=limit)
 
 
 def index_external_effect_receipts_by_run(paths: OmhPaths) -> dict[str, list[dict[str, Any]]]:

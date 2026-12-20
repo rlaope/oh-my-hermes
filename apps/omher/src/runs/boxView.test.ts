@@ -39,7 +39,12 @@ const dag = (nodes: RunNode[]): Pick<AgentRun, "kind" | "nodes"> => ({ kind: "da
 /** A measure that needs no font: 7px a character in a line of text, 8px in a title (twice that for a CJK one). */
 const M: Measure = (text, font) => [...text].reduce((w, ch) => w + ((ch.codePointAt(0) ?? 0) >= 0x2e80 ? 2 : 1), 0) * (font === "title" ? 8 : 7);
 const lay = (run: Parameters<typeof layoutBoxes>[0], width: number, o: Partial<LayoutOpts> = {}) => layoutBoxes(run, { width, measure: M, ...o });
-const fixture = (name: string) => JSON.parse(readFileSync(new URL(`../lib/__fixtures__/${name}`, import.meta.url), "utf-8"));
+const BRIDGE_FIXTURES: Record<string, string> = {
+  "codex-coexist.json": "../../bridge/tests/fixtures/dag/20261102_235818_fcfb1bdd-96bc7f91f27a766c/codex-coexist.json",
+  "omh-dap.json": "../../bridge/tests/fixtures/dag/20261026_134438_3ae70257-dac2fb5045223e90/omh-dap.json",
+  "omher-v02.json": "../../bridge/tests/fixtures/dag/20261108_213859_c9a97486-5263f1f7f88abb2d/omher-v02.json",
+};
+const fixture = (name: string) => JSON.parse(readFileSync(new URL(BRIDGE_FIXTURES[name] ?? `../lib/__fixtures__/${name}`, import.meta.url), "utf-8"));
 
 /** The TUI's own sample (docs/CODING-OBSERVABILITY.md): one node, three that wait on it, one that waits on those. */
 const sample = () =>

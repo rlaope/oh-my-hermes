@@ -1292,7 +1292,6 @@ _SHIP_REMOTE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _SHIP_BRANCH = re.compile(r"[^\s~^:?*\[\\\x00-\x1f\x7f]{1,200}")
 _SHIP_GITHUB = re.compile(r"(?:https://(?:[^@/\s]+@)?github\.com/|ssh://git@github\.com(?::22)?/|git@github\.com:)"
                           r"([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?")
-_SHIP_PR_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}/pull/[0-9]{1,10}(?![0-9])")
 _SHIP_CRED = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s]+@")  # user:token@ in a remote address git or gh may echo
 _SHIP_LOCK = threading.Lock()                  # one write at a time; a second press while one runs is refused
 
@@ -7682,30 +7681,6 @@ def cloud_ticket_for(home: Path) -> tuple[str, str]:
     return str(endpoint.api_origin), ticket
 
 
-def voice_ws_ticket_for(home: Path) -> tuple[str, str]:
-    """(api_origin, ticket) for one loopback audio WebSocket stream (`/api/audio/transcribe-stream` or
-    `/api/audio/speak-stream`): same ready owner discovery, with a single-use `interactive` ticket presented via the
-    gateway subprotocol as Hermes requires (hermes_cli/dashboard_auth/native_http.py). Never logged or sent to the UI."""
-    why = voice_supported()
-    if why:
-        raise VoiceError("voice_unsupported", why)
-    from hermes_cli import gateway_runtime
-    from hermes_cli.gateway_runtime_attach import mint_ticket
-    home = gateway_runtime.gateway_profile_home(home)
-    found = gateway_runtime.discover_gateway_endpoint(home)
-    endpoint = getattr(found, "endpoint", None)
-    if getattr(found, "state", None) != "ready" or endpoint is None:
-        raise VoiceError("voice_not_ready", "This bot's Hermes gateway is not ready yet. Try again in a moment.")
-    try:
-        ticket = mint_ticket(home, endpoint, purpose="interactive")
-    except (RuntimeError, ValueError, OSError) as e:
-        reason = _platform_text(getattr(e, "reason", ""), 80) or type(e).__name__
-        raise VoiceError("voice_refused", f"Hermes did not give omher a ticket for this stream ({reason}).")
-    if not isinstance(ticket, str) or not VOICE_TICKET.fullmatch(ticket):
-        raise VoiceError("voice_refused", "Hermes did not give omher a ticket for this stream.")
-    return str(endpoint.api_origin), ticket
-
-
 def _cloud_safe_url(value) -> str:
     if not isinstance(value, str):
         return ""
@@ -9049,11 +9024,6 @@ def _local_ts(text, tz=None) -> float | None:
     except (TypeError, ValueError):
         return None
     return (dt.replace(tzinfo=tz) if tz is not None else dt).timestamp()
-
-
-def _clip(text: str, n: int) -> str:
-    text = " ".join(str(text or "").split())
-    return text if len(text) <= n else text[: n - 1] + "…"
 
 
 def read_task_log(path: Path) -> dict:
@@ -21494,8 +21464,7 @@ class Bridge:
         )
         return {"approved": bool(res.get("approved", True))}
 
-    async def op_rooms_retry(self, p) -> dict:
-        """Retry an indeterminate hosted room task via Hermes `groups.retry` (rule 87)."""
+    async def _op_rooms_task_action(self, p, rpc: str, result_key: str) -> dict:
         rid = p.get("room_id")
         task_id = p.get("task_id")
         if not isinstance(rid, str) or not rid.strip():
@@ -21509,26 +21478,16 @@ class Bridge:
         if isinstance(gen, int) and not isinstance(gen, bool):
             kwargs["execution_generation"] = gen
         conn = await self._conn(p.get("bot"))
-        res = await self._call_group_rpc(conn, "groups.retry", **kwargs)
-        return {"retried": bool(res.get("retried", True))}
+        res = await self._call_group_rpc(conn, rpc, **kwargs)
+        return {result_key: bool(res.get(result_key, True))}
+
+    async def op_rooms_retry(self, p) -> dict:
+        """Retry an indeterminate hosted room task via Hermes `groups.retry` (rule 87)."""
+        return await self._op_rooms_task_action(p, "groups.retry", "retried")
 
     async def op_rooms_discard(self, p) -> dict:
         """Discard an indeterminate hosted room task via Hermes `groups.discard` (rule 87)."""
-        rid = p.get("room_id")
-        task_id = p.get("task_id")
-        if not isinstance(rid, str) or not rid.strip():
-            raise BridgeError("bad_request", "room_id is required")
-        if not isinstance(task_id, str) or not task_id.strip():
-            raise BridgeError("bad_request", "task_id is required")
-        kwargs: dict[str, Any] = {"room_id": rid.strip(), "task_id": task_id.strip()}
-        if isinstance(p.get("member_id"), str) and p["member_id"].strip():
-            kwargs["member_id"] = p["member_id"].strip()
-        gen = p.get("execution_generation")
-        if isinstance(gen, int) and not isinstance(gen, bool):
-            kwargs["execution_generation"] = gen
-        conn = await self._conn(p.get("bot"))
-        res = await self._call_group_rpc(conn, "groups.discard", **kwargs)
-        return {"discarded": bool(res.get("discarded", True))}
+        return await self._op_rooms_task_action(p, "groups.discard", "discarded")
 
     async def op_rooms_attach_upload(self, p) -> dict:
         """Upload one attachment for a hosted room message via Hermes `groups.attachment.upload` (rule 87)."""

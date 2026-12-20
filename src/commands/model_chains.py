@@ -84,7 +84,7 @@ from ..system.stdin_probe import stdin_is_tty
 from ..tui.style import NO_COLOR, color_depth
 from ..tui.terminal import background_from_colorfgbg
 from ..tui.theme import DEFAULT_LAUNCH, LAUNCH_PRESETS, Theme, build_theme, with_launch_look, without_colour
-from .common import _paths
+from .common import _has_generic_failure_signal, _paths
 from .language import language_from_env, normalize_language, tr
 from .model_chain_picker import pick_chains_interactively
 
@@ -693,13 +693,8 @@ def _sensitive_chain_exit_code(state: object) -> int:
     carrying a failure kind -- are never success either, so this mapper
     cannot be passed by ignoring them.
     """
-    summary = state if isinstance(state, dict) else {}
-    if summary.get("refused") or summary.get("interrupted"):
-        return 1
-    units = summary.get("units")
-    if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
-        return 1
-    return 1 if summary.get("categories_with_no_permitted_model") else 0
+    summary, failed = _has_generic_failure_signal(state)
+    return 1 if failed or summary.get("categories_with_no_permitted_model") else 0
 
 
 def _language(args: argparse.Namespace) -> str:

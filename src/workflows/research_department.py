@@ -2,13 +2,22 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
-from ..local_store import atomic_write_json, ensure_dir, read_json_object, read_json_object_result, utc_now
+from ..local_store import (
+    atomic_write_json,
+    compact_utc_stamp,
+    ensure_dir,
+    read_json_object,
+    read_json_object_result,
+    string_list as _string_list,
+    utc_now,
+    validate_json_artifact_dir,
+)
 from ..paths import OmhPaths
+from ..system.append_only_store import nested_status_boundary_errors as _shared_nested_status_boundary_errors
 from .knowledge_connections import KnowledgeConnectionOptions, build_knowledge_store_intent
-from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 
 
 RESEARCH_DEPARTMENT_PLAN_SCHEMA_VERSION = "research_department_plan/v1"
@@ -478,26 +487,14 @@ def summarize_research_department_plan(record: dict[str, Any]) -> dict[str, Any]
 
 
 def validate_research_department_store(paths: OmhPaths) -> dict[str, Any]:
-    records: list[dict[str, Any]] = []
-    errors: list[str] = []
-    seen: set[str] = set()
-    for plan_path in sorted(paths.research_department_plans_dir.glob("*.json")):
-        record, error = read_json_object_result(plan_path)
-        if error:
-            errors.append(f"{plan_path}: {error}")
-            continue
-        if record:
-            records.append(record)
-    for record in records:
-        plan_id = str(record.get("plan_id", ""))
-        if plan_id in seen:
-            errors.append(f"duplicate plan_id: {plan_id}")
-        seen.add(plan_id)
-        for error in validate_research_department_plan(record):
-            errors.append(f"{plan_id or '<unknown>'}: {error}")
-    index = read_json_object(paths.research_department_index_path)
-    if index and index.get("schema_version") != RESEARCH_DEPARTMENT_INDEX_SCHEMA_VERSION:
-        errors.append("research department index cache has unsupported schema_version")
+    records, errors = validate_json_artifact_dir(
+        sorted(paths.research_department_plans_dir.glob("*.json")),
+        id_key="plan_id",
+        validate_record=validate_research_department_plan,
+        index_path=paths.research_department_index_path,
+        valid_index_versions=(RESEARCH_DEPARTMENT_INDEX_SCHEMA_VERSION,),
+        index_error_message="research department index cache has unsupported schema_version",
+    )
     return {
         "schema_version": RESEARCH_DEPARTMENT_VALIDATION_SCHEMA_VERSION,
         "ok": not errors,
@@ -776,25 +773,13 @@ def _write_index_cache(paths: OmhPaths) -> None:
 
 
 def _nested_status_boundary_errors(value: object, *, path: str = "$") -> list[str]:
-    errors: list[str] = []
-    if isinstance(value, dict):
-        for key, child in value.items():
-            child_path = f"{path}.{key}"
-            if path == "$" and key in {"status", "observation_status"}:
-                continue
-            if key == "status":
-                status = str(child).casefold()
-                if status not in OBSERVATION_STATUSES:
-                    errors.append(f"{child_path} must remain prepared or not_observed")
-            elif key.endswith("_status"):
-                status = str(child).casefold()
-                if status in OBSERVED_CLAIM_STATUSES:
-                    errors.append(f"{child_path} must not claim observed research, delivery, or integration evidence")
-            errors.extend(_nested_status_boundary_errors(child, path=child_path))
-    elif isinstance(value, list):
-        for index, child in enumerate(value):
-            errors.extend(_nested_status_boundary_errors(child, path=f"{path}[{index}]"))
-    return errors
+    return _shared_nested_status_boundary_errors(
+        value,
+        allowed_statuses=OBSERVATION_STATUSES,
+        forbidden_claim_statuses=OBSERVED_CLAIM_STATUSES,
+        claim_error_suffix="must not claim observed research, delivery, or integration evidence",
+        path=path,
+    )
 
 
 def _projection_boolean_boundary_errors(value: object, *, path: str = "$") -> list[str]:
@@ -830,17 +815,7 @@ def _has_legacy_tooling(record: dict[str, Any]) -> bool:
 
 
 def _stamp(value: datetime | str | None) -> str:
-    if value is None:
-        value = datetime.now(timezone.utc)
-    if isinstance(value, str):
-        try:
-            parsed = strict_fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return _slugify(value)[:32] or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        return _stamp(parsed)
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return compact_utc_stamp(value, fallback_slug=_slugify)
 
 
 def _slugify(value: str) -> str:
@@ -849,16 +824,6 @@ def _slugify(value: str) -> str:
 
 def _valid_plan_id(value: str) -> bool:
     return bool(_PLAN_ID_RE.fullmatch(str(value)))
-
-
-def _string_list(value: object) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, tuple):
-        value = list(value)
-    if not isinstance(value, list):
-        return [str(value).strip()] if str(value).strip() else []
-    return [str(item).strip() for item in value if str(item).strip()]
 
 
 def _preview(value: str, *, limit: int) -> str:

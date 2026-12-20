@@ -149,7 +149,10 @@ from ..coding.executors import EXECUTOR_PROFILES
 from ..quality.skill_governance import policy_decision_digest
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
-    is_unsafe_metadata_line,
+    bounded_metadata_line,
+    is_mapping_sequence as _is_row_sequence,
+    is_sha256_hex as _is_sha256,
+    metadata_line_errors,
     opaque_ref,
     reference_errors,
 )
@@ -376,7 +379,6 @@ _MAX_OBSERVED_CHANGES: Final = 12
 _MAX_REGRESSION_ROWS: Final = 24
 
 _LABEL: Final = "policy change review"
-_SHA256_LENGTH: Final = 64
 
 
 class PolicyChangeReviewError(ValueError):
@@ -1119,14 +1121,6 @@ def _block_key_errors(block: Any, *, keys: tuple[str, ...], field: str) -> list[
     return errors
 
 
-def _is_row_sequence(value: Any) -> bool:
-    return (
-        isinstance(value, Sequence)
-        and not isinstance(value, (str, bytes, bytearray))
-        and all(isinstance(row, Mapping) for row in value)
-    )
-
-
 def _closed(value: Any, *, allowed: tuple[str, ...], field: str) -> str:
     text = str(value or "")
     if text not in allowed:
@@ -1148,16 +1142,7 @@ def _optional_digest(value: Any, *, field: str) -> str:
 
 
 def _bounded_line(value: Any, *, field: str, limit: int) -> str:
-    text = " ".join(str(value or "").split())
-    if not text:
-        raise PolicyChangeReviewError(f"{field} is required")
-    if len(text) > limit:
-        raise PolicyChangeReviewError(f"{field} must be at most {limit} characters")
-    if is_unsafe_metadata_line(text):
-        raise PolicyChangeReviewError(
-            f"{field} must be one bounded metadata line without secrets, links, or paths"
-        )
-    return text
+    return bounded_metadata_line(value, field=field, limit=limit, error=PolicyChangeReviewError)
 
 
 def _optional_line(value: Any, *, field: str, limit: int) -> str:
@@ -1166,22 +1151,4 @@ def _optional_line(value: Any, *, field: str, limit: int) -> str:
 
 
 def _line_errors(value: Any, *, field: str, limit: int, required: bool = False) -> list[str]:
-    if not isinstance(value, str):
-        return [f"{_LABEL} {field} must be a string"]
-    if not value.strip():
-        return [f"{_LABEL} {field} is required"] if required else []
-    if len(value) > limit:
-        return [f"{_LABEL} {field} must be at most {limit} characters"]
-    if is_unsafe_metadata_line(value):
-        return [f"{_LABEL} {field} must not carry secrets, links, paths, or raw text"]
-    return []
-
-
-def _is_sha256(value: str) -> bool:
-    if len(value) != _SHA256_LENGTH or value != value.lower():
-        return False
-    try:
-        int(value, 16)
-    except ValueError:
-        return False
-    return True
+    return metadata_line_errors(value, field=field, label=_LABEL, limit=limit, required=required)

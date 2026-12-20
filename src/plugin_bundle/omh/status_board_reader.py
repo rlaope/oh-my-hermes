@@ -50,27 +50,16 @@ from __future__ import annotations
 
 from . import runtime_paths
 from .fanout_scan import RECENT_FANOUT_DIR_LIMIT, newest_fanout_dirs, path_mtime
+from .host_observation import _acquire_standalone_file_lock, _release_standalone_file_lock
 
-import errno
 import hashlib
 import json
 import os
 import secrets
-import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Final, Iterator
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - absent on Windows.
-    fcntl = None
-
-try:
-    import msvcrt
-except ImportError:  # pragma: no cover - present only on Windows.
-    msvcrt = None
 
 from .run_records import (
     CONTEXT_BUDGET_FILE as _CONTEXT_BUDGET_LEDGER_NAME,
@@ -107,9 +96,6 @@ _MODEL_DEFAULT_LABEL: Final[str] = "executor default"
 # already owns instead of adding a second one.
 _CONTEXT_BUDGET_LOCK_TIMEOUT_SECONDS: Final[float] = 0.1
 _CONTEXT_BUDGET_LOCK_POLL_INTERVAL: Final[float] = 0.001
-_LOCK_BUSY_ERRNOS: Final[frozenset[int]] = frozenset(
-    {errno.EACCES, errno.EAGAIN, errno.EDEADLK, getattr(errno, "EDEADLOCK", errno.EDEADLK)}
-)
 
 # Not a real fanout/run id -- `FANOUT_ID_PATTERN` and unit-id patterns never
 # produce a dunder-wrapped string, so this bucket can never collide with a
@@ -619,31 +605,16 @@ def _context_budget_ledger_lock(path: Path) -> Iterator[None]:
 
 
 def _acquire_context_budget_lock(handle: Any, lock_path: Path) -> str:
-    deadline = time.monotonic() + _CONTEXT_BUDGET_LOCK_TIMEOUT_SECONDS
-    while True:
-        try:
-            if fcntl is not None:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return "fcntl"
-            if msvcrt is None:
-                return "none"
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            return "msvcrt"
-        except OSError as exc:
-            if exc.errno not in _LOCK_BUSY_ERRNOS:
-                raise
-            if time.monotonic() >= deadline:
-                raise TimeoutError(f"timed out waiting for context budget lock: {lock_path}") from exc
-            time.sleep(_CONTEXT_BUDGET_LOCK_POLL_INTERVAL)
+    return _acquire_standalone_file_lock(
+        handle,
+        lock_path,
+        timeout_seconds=_CONTEXT_BUDGET_LOCK_TIMEOUT_SECONDS,
+        poll_interval=_CONTEXT_BUDGET_LOCK_POLL_INTERVAL,
+        label="context budget lock",
+    )
 
 
-def _release_context_budget_lock(handle: Any, mechanism: str) -> None:
-    if mechanism == "fcntl":
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    elif mechanism == "msvcrt":
-        handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+_release_context_budget_lock = _release_standalone_file_lock
 
 
 def _safe_int(value: Any) -> int:

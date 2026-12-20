@@ -54,7 +54,7 @@ from ..quality.memory_evidence import (
     format_memory_evidence_summary,
 )
 from ..quality.session_usage import SessionUsageError, build_session_usage, format_session_usage_summary
-from .common import _paths, _print_json, _wants_json
+from .common import _has_generic_failure_signal, _paths, _print_json, _wants_json
 from .self_check import add_self_check
 
 
@@ -233,15 +233,10 @@ def _memory_evidence_exit_code(payload: Any) -> int:
     Generic failure signals -- a refused or interrupted run, or a unit
     carrying a failure kind -- are never success either.
     """
-    summary = payload if isinstance(payload, dict) else {}
-    if summary.get("refused") or summary.get("interrupted"):
+    summary, failed = _has_generic_failure_signal(payload)
+    if failed:
         return 1
-    units = summary.get("units")
-    if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
-        return 1
-    if summary.get("unread_sources"):
-        return 3
-    return 0
+    return 3 if summary.get("unread_sources") else 0
 
 
 def cmd_quality_evidence_file_activity(args: argparse.Namespace) -> int:
@@ -450,15 +445,10 @@ def _agent_skills_evidence_exit_code(payload: Any) -> int:
     Generic failure signals -- a refused or interrupted run, or a unit
     carrying a failure kind -- are never success either.
     """
-    summary = payload if isinstance(payload, dict) else {}
-    if summary.get("refused") or summary.get("interrupted"):
+    summary, failed = _has_generic_failure_signal(payload)
+    if failed:
         return 1
-    units = summary.get("units")
-    if isinstance(units, list) and any(isinstance(unit, dict) and unit.get("failure_kind") for unit in units):
-        return 1
-    if summary.get("unread_scan_paths") or summary.get("unobserved_probes"):
-        return 3
-    return 0
+    return 3 if summary.get("unread_scan_paths") or summary.get("unobserved_probes") else 0
 
 
 def _reply_lint_input(args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, Any]]]:

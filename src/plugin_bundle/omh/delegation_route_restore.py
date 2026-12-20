@@ -541,6 +541,39 @@ def _write_conversation_routes(omh_home: str | Path | None, routes: dict[str, di
     )
 
 
+def _record_conversation_entry(
+    omh_home: str | Path | None,
+    *,
+    load_fn: Any,
+    write_fn: Any,
+    session_id: str,
+    task_id: str,
+    config_path: str,
+    route: dict[str, str],
+    written_at: float,
+) -> str:
+    if not (session_id or task_id):
+        return "unrecorded: no session or task"
+    entries = {
+        key: entry
+        for key, entry in load_fn(omh_home).items()
+        if written_at - entry["written_at"] <= LIVE_TUI_SESSION_FRESH_SECONDS
+    }
+    entries[_conversation_route_key(session_id, task_id)] = {
+        "config_path": config_path,
+        "route": dict(route),
+        "session_id": session_id,
+        "task_id": task_id,
+        "written_at": written_at,
+    }
+    newest = sorted(entries.items(), key=lambda item: item[1]["written_at"])[-_MAX_CONVERSATION_ROUTES:]
+    try:
+        write_fn(omh_home, dict(newest))
+    except OSError as exc:
+        return f"unrecorded: {type(exc).__name__}"
+    return "recorded"
+
+
 def _store_conversation_route(
     omh_home: str | Path | None,
     *,
@@ -550,32 +583,17 @@ def _store_conversation_route(
     route: dict[str, str],
     written_at: float,
 ) -> str:
-    """Record `route` as this session's; the caller holds `route_write_lock`.
-
-    Like `_store_record`, a failure is named rather than raised: the route is
-    already in the keys, and without this entry the dispatch runs on whatever
-    the keys hold, which is how every dispatch ran before it existed.
-    """
-    if not (session_id or task_id):
-        return "unrecorded: no session or task"
-    routes = {
-        key: entry
-        for key, entry in load_conversation_routes(omh_home).items()
-        if written_at - entry["written_at"] <= LIVE_TUI_SESSION_FRESH_SECONDS
-    }
-    routes[_conversation_route_key(session_id, task_id)] = {
-        "config_path": config_path,
-        "route": dict(route),
-        "session_id": session_id,
-        "task_id": task_id,
-        "written_at": written_at,
-    }
-    newest = sorted(routes.items(), key=lambda item: item[1]["written_at"])[-_MAX_CONVERSATION_ROUTES:]
-    try:
-        _write_conversation_routes(omh_home, dict(newest))
-    except OSError as exc:
-        return f"unrecorded: {type(exc).__name__}"
-    return "recorded"
+    """Record `route` as this session's; the caller holds `route_write_lock`."""
+    return _record_conversation_entry(
+        omh_home,
+        load_fn=load_conversation_routes,
+        write_fn=_write_conversation_routes,
+        session_id=session_id,
+        task_id=task_id,
+        config_path=config_path,
+        route=route,
+        written_at=written_at,
+    )
 
 
 def _release_locked(
@@ -758,43 +776,17 @@ def _stamp_conversation_write(
     route: dict[str, str],
     written_at: float,
 ) -> str:
-    """Record the entry a `set` is about to write as its writer's newest; the caller holds `route_write_lock`.
-
-    Written before the entry, to its own file, so that when the entry's write
-    fails the stamp stands in for the writer's older entry under the same key
-    (`_in_force`), and an older entry of the same writer under another key is
-    recognised as superseded (`_not_superseded`). The profile-wide restore
-    record said the same thing only until another writer's `set` replaced it.
-    Stamps are bounded the way entries are: one older than the liveness
-    bound is dropped, and at most `_MAX_CONVERSATION_ROUTES` are kept, the
-    newest. A stamp is not dropped with its entry, because the entry it
-    matters to may be another session's of the same conversation -- the one
-    a compaction continued from (`_newest_inherited`) -- which nothing here
-    can see without `state.db`. A release marks it released instead
-    (`_release_conversation_writes`).
-
-    Like `_store_conversation_route`, a failure is named rather than raised.
-    """
-    if not (session_id or task_id):
-        return "unrecorded: no session or task"
-    writes = {
-        key: stamp
-        for key, stamp in load_conversation_writes(omh_home).items()
-        if written_at - stamp["written_at"] <= LIVE_TUI_SESSION_FRESH_SECONDS
-    }
-    writes[_conversation_route_key(session_id, task_id)] = {
-        "config_path": config_path,
-        "route": dict(route),
-        "session_id": session_id,
-        "task_id": task_id,
-        "written_at": written_at,
-    }
-    newest = sorted(writes.items(), key=lambda item: item[1]["written_at"])[-_MAX_CONVERSATION_ROUTES:]
-    try:
-        _write_conversation_writes(omh_home, dict(newest))
-    except OSError as exc:
-        return f"unrecorded: {type(exc).__name__}"
-    return "recorded"
+    """Record the entry a `set` is about to write as its writer's newest; the caller holds `route_write_lock`."""
+    return _record_conversation_entry(
+        omh_home,
+        load_fn=load_conversation_writes,
+        write_fn=_write_conversation_writes,
+        session_id=session_id,
+        task_id=task_id,
+        config_path=config_path,
+        route=route,
+        written_at=written_at,
+    )
 
 
 def _routable_subset(applied: Mapping[str, Any]) -> dict[str, str]:

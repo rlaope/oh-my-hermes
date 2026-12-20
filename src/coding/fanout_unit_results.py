@@ -80,7 +80,6 @@ _FANOUT_ID_RE = re.compile(FANOUT_ID_PATTERN)
 # is 40. Anything outside that window is not a SHA an executor read from git.
 _GIT_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 
-_CHECK_KEYS = ("command", "status", "evidence_ref", "reported_by", "observed_by", "observation_source")
 
 
 UNIT_RESULT_INPUT_LIMIT_BYTES = 256 * 1024

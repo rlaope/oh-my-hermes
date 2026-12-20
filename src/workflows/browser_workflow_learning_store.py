@@ -7,7 +7,7 @@ import stat
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..system.local_store import atomic_write_json, file_lock
+from ..system.local_store import atomic_write_json, file_lock, unique_json_object as _unique_object
 
 from .browser_workflow_learning import BrowserTraceError, BrowserWorkflowTraceReference, JsonObject, JsonValue, MAX_TRACE_BYTES, _lifecycle, _strict_mapping, canonical_origin, parse_browser_workflow_trace, replay_browser_workflow_trace, validate_browser_workflow_trace
 
@@ -245,10 +245,4 @@ def _next_lifecycle(trace: JsonObject, status: str, approved: str, *, history: l
 
 
 def _root_identity(root: Path) -> str: return hashlib.sha256(str(root).encode("utf-8")).hexdigest()
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result: raise ValueError("duplicate JSON key")
-        result[key] = value
-    return result
 def _reject_constant(value: str) -> object: raise ValueError(f"non-finite JSON constant: {value}")

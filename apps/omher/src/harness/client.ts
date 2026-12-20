@@ -21,9 +21,3 @@ export async function nodeSession(bot: string, target: NodeSessionTarget): Promi
   const request = client.request.bind(client) as unknown as Request;
   return (await request("runs.node_session", { bot, ...target })) as NodeSessionResult;
 }
-
-/** Tests: drop the kept connection. */
-export function closeNodeSessionClient(): void {
-  client?.close();
-  client = null;
-}

@@ -1151,24 +1151,7 @@ def _compact_routing_recommendations(recommendations: Any) -> list[dict[str, Any
     return compact
 
 
-def _compact_coding_recommendations(recommendations: Any) -> list[dict[str, Any]]:
-    if not isinstance(recommendations, list):
-        return []
-    compact: list[dict[str, Any]] = []
-    for item in recommendations:
-        if not isinstance(item, dict):
-            continue
-        matched = item.get("matched", [])
-        compact.append(
-            {
-                "skill": str(item.get("skill", "")),
-                "score": int(item.get("score", 0)),
-                "confidence": str(item.get("confidence", "low")),
-                "matched": [str(value) for value in matched] if isinstance(matched, list) else [],
-                "reasoning_demand": str(item.get("reasoning_demand", "standard")),
-            }
-        )
-    return compact
+_compact_coding_recommendations = _compact_routing_recommendations
 
 
 def _compact_source_metadata(metadata: Any) -> dict[str, str]:
@@ -1316,6 +1299,68 @@ def _compact_executor_capability_snapshot(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, dict) else {}
 
 
+def _populate_common_handoff_fields(
+    value: dict[str, Any],
+    compact: dict[str, Any],
+    *,
+    lane: str,
+    include_optional_session_observation: bool = False,
+    include_hermes_coding: bool = False,
+) -> dict[str, Any]:
+    for key, compactor, default in (
+        ("executor_local_capability_strategy", _compact_optional_executor_local_capability_strategy, None),
+        ("executor_capability_snapshot", _compact_executor_capability_snapshot, None),
+        ("executor_prompting_contract", _compact_executor_prompting_contract, None),
+        ("local_capability_report_contract", _compact_local_capability_report_contract, {}),
+        ("harness_quality", _compact_harness_quality, {}),
+        ("executor_readiness", _compact_executor_readiness, None),
+    ):
+        arg = value if key == "executor_local_capability_strategy" else value.get(key, default)
+        if key == "executor_capability_snapshot" and "executor_local_workflow" in value:
+            compact["executor_local_workflow"] = deepcopy(value["executor_local_workflow"])
+        if key == "harness_quality" and include_optional_session_observation:
+            session_observation = _compact_session_observation_contract(value.get("session_observation_contract", {}))
+            if session_observation:
+                compact["session_observation_contract"] = session_observation
+        result = compactor(arg)
+        if result:
+            compact[key] = result
+    review = value.get("review")
+    if isinstance(review, dict):
+        compact["review"] = {
+            "required": bool(review.get("required", False)),
+            "workflow": _optional_string(review.get("workflow")),
+            "evidence_required": str(review.get("evidence_required", "")),
+        }
+    for key, compactor in (
+        ("context_pack", _compact_context_pack),
+        ("context_pack_blocked", _compact_context_pack_blocked),
+        ("input_manifest", _compact_input_manifest),
+    ):
+        result = compactor(value.get(key))
+        if result:
+            compact[key] = result
+    # Kept whole: the stored contract is what a receipt's digest binds to, so
+    # a reshaped copy would make every later receipt read as a different one.
+    handoff_contract = value.get("handoff_contract")
+    if isinstance(handoff_contract, dict) and handoff_contract:
+        compact["handoff_contract"] = deepcopy(handoff_contract)
+    memory_recall_pack = _compact_memory_recall_pack(value.get("memory_recall_pack"))
+    if memory_recall_pack:
+        compact["memory_recall_pack"] = memory_recall_pack
+    _carry_role_context_pack(value, compact)
+    if include_hermes_coding:
+        team_path = _compact_hermes_coding_team_path(value.get("hermes_coding_team_path"))
+        if team_path:
+            compact["hermes_coding_team_path"] = team_path
+        hermes_harness = _compact_hermes_coding_harness(value.get("hermes_coding_harness"))
+        if hermes_harness:
+            compact["hermes_coding_harness"] = hermes_harness
+    _compact_governance_and_family(value, compact)
+    _compact_task_authority_envelope(value, compact, lane)
+    return compact
+
+
 def _compact_executor_handoff(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or not value:
         return {}
@@ -1345,54 +1390,7 @@ def _compact_executor_handoff(value: Any) -> dict[str, Any]:
         "report_contract": _compact_report_contract(value.get("report_contract", {})),
         "evidence_contract": _compact_evidence_contract(value.get("evidence_contract", {})),
     }
-    strategy = _compact_optional_executor_local_capability_strategy(value)
-    if strategy:
-        compact["executor_local_capability_strategy"] = strategy
-    if "executor_local_workflow" in value:
-        compact["executor_local_workflow"] = deepcopy(value["executor_local_workflow"])
-    snapshot = _compact_executor_capability_snapshot(value.get("executor_capability_snapshot"))
-    if snapshot:
-        compact["executor_capability_snapshot"] = snapshot
-    prompting_contract = _compact_executor_prompting_contract(value.get("executor_prompting_contract"))
-    if prompting_contract:
-        compact["executor_prompting_contract"] = prompting_contract
-    capability_report = _compact_local_capability_report_contract(value.get("local_capability_report_contract", {}))
-    if capability_report:
-        compact["local_capability_report_contract"] = capability_report
-    harness_quality = _compact_harness_quality(value.get("harness_quality", {}))
-    if harness_quality:
-        compact["harness_quality"] = harness_quality
-    readiness = _compact_executor_readiness(value.get("executor_readiness"))
-    if readiness:
-        compact["executor_readiness"] = readiness
-    review = value.get("review")
-    if isinstance(review, dict):
-        compact["review"] = {
-            "required": bool(review.get("required", False)),
-            "workflow": _optional_string(review.get("workflow")),
-            "evidence_required": str(review.get("evidence_required", "")),
-        }
-    context_pack = _compact_context_pack(value.get("context_pack"))
-    if context_pack:
-        compact["context_pack"] = context_pack
-    context_pack_blocked = _compact_context_pack_blocked(value.get("context_pack_blocked"))
-    if context_pack_blocked:
-        compact["context_pack_blocked"] = context_pack_blocked
-    input_manifest = _compact_input_manifest(value.get("input_manifest"))
-    if input_manifest:
-        compact["input_manifest"] = input_manifest
-    # Kept whole: the stored contract is what a receipt's digest binds to, so
-    # a reshaped copy would make every later receipt read as a different one.
-    handoff_contract = value.get("handoff_contract")
-    if isinstance(handoff_contract, dict) and handoff_contract:
-        compact["handoff_contract"] = deepcopy(handoff_contract)
-    memory_recall_pack = _compact_memory_recall_pack(value.get("memory_recall_pack"))
-    if memory_recall_pack:
-        compact["memory_recall_pack"] = memory_recall_pack
-    _carry_role_context_pack(value, compact)
-    _compact_governance_and_family(value, compact)
-    _compact_task_authority_envelope(value, compact, "executor_handoff")
-    return compact
+    return _populate_common_handoff_fields(value, compact, lane="executor_handoff")
 
 
 def _compact_prompt_handoff(value: Any) -> dict[str, Any]:
@@ -1416,57 +1414,9 @@ def _compact_prompt_handoff(value: Any) -> dict[str, Any]:
         "verification": _compact_string_list(value.get("verification", [])),
         "evidence_contract": _compact_evidence_contract(value.get("evidence_contract", {})),
     }
-    strategy = _compact_optional_executor_local_capability_strategy(value)
-    if strategy:
-        compact["executor_local_capability_strategy"] = strategy
-    if "executor_local_workflow" in value:
-        compact["executor_local_workflow"] = deepcopy(value["executor_local_workflow"])
-    snapshot = _compact_executor_capability_snapshot(value.get("executor_capability_snapshot"))
-    if snapshot:
-        compact["executor_capability_snapshot"] = snapshot
-    prompting_contract = _compact_executor_prompting_contract(value.get("executor_prompting_contract"))
-    if prompting_contract:
-        compact["executor_prompting_contract"] = prompting_contract
-    capability_report = _compact_local_capability_report_contract(value.get("local_capability_report_contract", {}))
-    if capability_report:
-        compact["local_capability_report_contract"] = capability_report
-    session_observation = _compact_session_observation_contract(value.get("session_observation_contract", {}))
-    if session_observation:
-        compact["session_observation_contract"] = session_observation
-    harness_quality = _compact_harness_quality(value.get("harness_quality", {}))
-    if harness_quality:
-        compact["harness_quality"] = harness_quality
-    readiness = _compact_executor_readiness(value.get("executor_readiness"))
-    if readiness:
-        compact["executor_readiness"] = readiness
-    review = value.get("review")
-    if isinstance(review, dict):
-        compact["review"] = {
-            "required": bool(review.get("required", False)),
-            "workflow": _optional_string(review.get("workflow")),
-            "evidence_required": str(review.get("evidence_required", "")),
-        }
-    context_pack = _compact_context_pack(value.get("context_pack"))
-    if context_pack:
-        compact["context_pack"] = context_pack
-    context_pack_blocked = _compact_context_pack_blocked(value.get("context_pack_blocked"))
-    if context_pack_blocked:
-        compact["context_pack_blocked"] = context_pack_blocked
-    input_manifest = _compact_input_manifest(value.get("input_manifest"))
-    if input_manifest:
-        compact["input_manifest"] = input_manifest
-    # Kept whole: the stored contract is what a receipt's digest binds to, so
-    # a reshaped copy would make every later receipt read as a different one.
-    handoff_contract = value.get("handoff_contract")
-    if isinstance(handoff_contract, dict) and handoff_contract:
-        compact["handoff_contract"] = deepcopy(handoff_contract)
-    memory_recall_pack = _compact_memory_recall_pack(value.get("memory_recall_pack"))
-    if memory_recall_pack:
-        compact["memory_recall_pack"] = memory_recall_pack
-    _carry_role_context_pack(value, compact)
-    _compact_governance_and_family(value, compact)
-    _compact_task_authority_envelope(value, compact, "prompt_handoff")
-    return compact
+    return _populate_common_handoff_fields(
+        value, compact, lane="prompt_handoff", include_optional_session_observation=True
+    )
 
 
 def _compact_runtime_handoff(value: Any) -> dict[str, Any]:
@@ -1496,60 +1446,7 @@ def _compact_runtime_handoff(value: Any) -> dict[str, Any]:
         "verification": _compact_string_list(value.get("verification", [])),
         "evidence_contract": _compact_evidence_contract(value.get("evidence_contract", {})),
     }
-    strategy = _compact_optional_executor_local_capability_strategy(value)
-    if strategy:
-        compact["executor_local_capability_strategy"] = strategy
-    if "executor_local_workflow" in value:
-        compact["executor_local_workflow"] = deepcopy(value["executor_local_workflow"])
-    snapshot = _compact_executor_capability_snapshot(value.get("executor_capability_snapshot"))
-    if snapshot:
-        compact["executor_capability_snapshot"] = snapshot
-    prompting_contract = _compact_executor_prompting_contract(value.get("executor_prompting_contract"))
-    if prompting_contract:
-        compact["executor_prompting_contract"] = prompting_contract
-    capability_report = _compact_local_capability_report_contract(value.get("local_capability_report_contract", {}))
-    if capability_report:
-        compact["local_capability_report_contract"] = capability_report
-    harness_quality = _compact_harness_quality(value.get("harness_quality", {}))
-    if harness_quality:
-        compact["harness_quality"] = harness_quality
-    readiness = _compact_executor_readiness(value.get("executor_readiness"))
-    if readiness:
-        compact["executor_readiness"] = readiness
-    review = value.get("review")
-    if isinstance(review, dict):
-        compact["review"] = {
-            "required": bool(review.get("required", False)),
-            "workflow": _optional_string(review.get("workflow")),
-            "evidence_required": str(review.get("evidence_required", "")),
-        }
-    context_pack = _compact_context_pack(value.get("context_pack"))
-    if context_pack:
-        compact["context_pack"] = context_pack
-    context_pack_blocked = _compact_context_pack_blocked(value.get("context_pack_blocked"))
-    if context_pack_blocked:
-        compact["context_pack_blocked"] = context_pack_blocked
-    input_manifest = _compact_input_manifest(value.get("input_manifest"))
-    if input_manifest:
-        compact["input_manifest"] = input_manifest
-    # Kept whole: the stored contract is what a receipt's digest binds to, so
-    # a reshaped copy would make every later receipt read as a different one.
-    handoff_contract = value.get("handoff_contract")
-    if isinstance(handoff_contract, dict) and handoff_contract:
-        compact["handoff_contract"] = deepcopy(handoff_contract)
-    memory_recall_pack = _compact_memory_recall_pack(value.get("memory_recall_pack"))
-    if memory_recall_pack:
-        compact["memory_recall_pack"] = memory_recall_pack
-    _carry_role_context_pack(value, compact)
-    team_path = _compact_hermes_coding_team_path(value.get("hermes_coding_team_path"))
-    if team_path:
-        compact["hermes_coding_team_path"] = team_path
-    hermes_harness = _compact_hermes_coding_harness(value.get("hermes_coding_harness"))
-    if hermes_harness:
-        compact["hermes_coding_harness"] = hermes_harness
-    _compact_governance_and_family(value, compact)
-    _compact_task_authority_envelope(value, compact, "runtime_handoff")
-    return compact
+    return _populate_common_handoff_fields(value, compact, lane="runtime_handoff", include_hermes_coding=True)
 
 
 def _compact_task_authority_envelope(value: dict[str, Any], compact: dict[str, Any], lane: str) -> None:

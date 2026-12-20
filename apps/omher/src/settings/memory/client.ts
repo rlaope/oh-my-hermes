@@ -75,9 +75,3 @@ export const memoryApi: MemoryApi = {
     request("memory.export_icons", { ...botParam(bot), output_dir: outputDir }) as Promise<MemoryIconExportResult>,
   syncDiscordEmoji: (bot) => request("memory.sync_discord_emoji", botParam(bot)) as Promise<MemoryDiscordSyncResult>,
 };
-
-/** Tests: drop the kept connection. */
-export function closeMemoryClient(): void {
-  client?.close();
-  client = null;
-}

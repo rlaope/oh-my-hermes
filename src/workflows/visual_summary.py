@@ -4,16 +4,15 @@ import json
 import os
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 from ..hashutil import sha256_text
-from ..local_store import atomic_write_json, ensure_dir, read_json_object_result, utc_now
+from ..local_store import atomic_write_json, compact_utc_stamp, ensure_dir, read_json_object_result, utc_now
 from ..paths import OmhPaths
-from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 
 
 VISUAL_PROMPT_CARD_SCHEMA_VERSION = "visual_prompt_card/v1"
@@ -1639,17 +1638,7 @@ def _clip_words(value: str, max_words: int) -> str:
 
 
 def _stamp(value: datetime | str | None) -> str:
-    if value is None:
-        value = datetime.now(timezone.utc)
-    if isinstance(value, str):
-        try:
-            parsed = strict_fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return _slugify(value)[:32] or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        return _stamp(parsed)
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return compact_utc_stamp(value, fallback_slug=_slugify)
 
 
 def _slugify(value: str) -> str:

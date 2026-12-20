@@ -23,22 +23,16 @@ from pathlib import Path
 from typing import Final, Mapping
 
 from ..system.local_store import atomic_write_json, read_json_object_result
-from .model_routing import (
-    NON_GENERATIVE_MODEL_CLASS,
-    model_class,
-)
+from .category_maestro import _validated_entry as _validated_chain_entry, raw_owned_config_document
 
 IDENTITY_PROFILES_SCHEMA_VERSION: Final[str] = "omh_identity_profiles/v1"
 
 _IDENTITY_NAME_CHARSET: Final[frozenset[str]] = frozenset(
     "abcdefghijklmnopqrstuvwxyz0123456789-_"
 )
-_EFFORT_CHARSET: Final[frozenset[str]] = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
 _MAX_IDENTITY_NAME_CHARS: Final[int] = 64
 _MAX_PROMPT_BYTES: Final[int] = 4000
 _MAX_CHAIN_ENTRIES: Final[int] = 8
-_MAX_MODEL_ID_CHARS: Final[int] = 120
-_MAX_EFFORT_CHARS: Final[int] = 32
 
 
 def identity_profiles_path(omh_home: Path) -> Path:
@@ -58,43 +52,6 @@ def _fingerprint(identities: Mapping[str, object]) -> dict[str, str]:
         "source": "identities.json",
         "digest": sha256(canonical.encode("utf-8")).hexdigest()[:16],
     }
-
-
-def _validated_chain_entry(
-    entry: object, *, where: str, rejected: list[str]
-) -> dict[str, str] | None:
-    if not isinstance(entry, Mapping):
-        rejected.append(f"{where}: chain entry must be an object with model_id")
-        return None
-    model_id = str(entry.get("model_id", "") or "").strip()
-    # A leading `-` is rejected because selected_model lands in the spawned
-    # CLI's argv as its own token: never allow a "model id" that would parse
-    # as a flag there.
-    if (
-        not model_id
-        or len(model_id) > _MAX_MODEL_ID_CHARS
-        or model_id.startswith("-")
-        or any(char.isspace() for char in model_id)
-    ):
-        rejected.append(
-            f"{where}: model_id must be a non-empty token without whitespace or a leading '-'"
-        )
-        return None
-    if model_class(model_id) == NON_GENERATIVE_MODEL_CLASS:
-        rejected.append(
-            f"{where}: model_id {model_id!r} is a {NON_GENERATIVE_MODEL_CLASS} model "
-            "(it answers typed questions and cannot write code)"
-        )
-        return None
-    effort = str(entry.get("reasoning_effort", "") or "").strip().casefold()
-    if effort and (
-        len(effort) > _MAX_EFFORT_CHARS or not set(effort) <= _EFFORT_CHARSET
-    ):
-        rejected.append(
-            f"{where}: reasoning_effort {effort!r} is not an effort-shaped value"
-        )
-        return None
-    return {"model_id": model_id, "reasoning_effort": effort}
 
 
 def _validated_identity(
@@ -199,28 +156,8 @@ def read_identity_profiles_config(
 
 
 def _raw_document(omh_home: Path) -> dict[str, object]:
-    """Return the on-disk document for editing; raise on one this code does not own.
-
-    An existing file the writers do not recognize (different schema_version,
-    non-object identities, unparseable JSON) is never overwritten — losing a
-    hand-written or future-versioned config on a `set`/`clear` would be silent
-    data loss.
-    """
-    path = identity_profiles_path(omh_home)
-    if not path.exists():
-        return {"schema_version": IDENTITY_PROFILES_SCHEMA_VERSION, "identities": {}}
-    document, error = read_json_object_result(path)
-    if (
-        isinstance(document, dict)
-        and document.get("schema_version") == IDENTITY_PROFILES_SCHEMA_VERSION
-        and isinstance(document.get("identities"), dict)
-    ):
-        return document
-    raise ValueError(
-        f"refusing to edit {path}: the existing file is not a recognized "
-        f"{IDENTITY_PROFILES_SCHEMA_VERSION} document"
-        + (f" ({error})" if error else "")
-        + "; fix or remove it first"
+    return raw_owned_config_document(
+        identity_profiles_path(omh_home), schema_version=IDENTITY_PROFILES_SCHEMA_VERSION, root_key="identities"
     )
 
 

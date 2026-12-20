@@ -232,16 +232,6 @@ SHARED_RAIL_POINTER = (
     "one of those applies; if it is not installed, name the unavailable capability instead of assuming it."
 )
 
-def _target_topology_router_section() -> str:
-    return "\n\n".join(
-        [
-            "## Multi-Agent Target Awareness",
-            TARGET_TOPOLOGY_ROUTER_CONTEXT,
-            TARGET_TOPOLOGY_CHANGE_CONTEXT,
-        ]
-    )
-
-
 def _memory_context_line(definition: SkillDefinition) -> str:
     if _needs_explicit_memory_context(definition):
         return f"- {MEMORY_CONTEXT_SKILL_CONTRACT}\n"
@@ -822,13 +812,6 @@ def _role_registry(definitions: list[SkillDefinition]) -> str:
         "and are not guaranteed to have `skills/<name>/SKILL.md` files."
     )
     return "\n".join(lines)
-
-
-def _responsibility_roles_compact() -> str:
-    return (
-        "Responsibility role details are generated in `docs/WORKFLOWS.md` and surfaced by `skill_view`. "
-        "Use the compact role registry above in the router prompt to keep ordinary Hermes routing lightweight."
-    )
 
 
 def _tuple_list(values: tuple[str, ...]) -> str:

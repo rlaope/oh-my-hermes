@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 import uuid
 
 from ..plugin_bundle.omh.kanban_board_reader import hermes_root
@@ -1521,41 +1521,27 @@ class TicketMutator:
     ) -> TypedReceipt:
         return self.edit_ticket(board, task_id, priority=int(priority), pin=pin)
 
-    def link_dependency(
-        self, board: str, parent_id: str, child_id: str, *, pin: PreconditionPin
+    def _mutate_dependency(
+        self, action: str, board: str, parent_id: str, child_id: str, *, pin: PreconditionPin
     ) -> TypedReceipt:
         if not TASK_ID.fullmatch(parent_id) or not TASK_ID.fullmatch(child_id):
             return TypedReceipt(
                 ok=False,
                 outcome="invalid_argument",
-                action="link",
+                action=action,
                 board=board,
                 task_id=child_id,
                 message="Both parent and child must be valid Kanban task IDs.",
                 db_committed=False,
                 comment_written=False,
             )
-        return self._execute_guarded(
-            board, "link", ["--", parent_id, child_id], task_id=child_id, pin=pin
-        )
+        return self._execute_guarded(board, action, ["--", parent_id, child_id], task_id=child_id, pin=pin)
 
-    def unlink_dependency(
-        self, board: str, parent_id: str, child_id: str, *, pin: PreconditionPin
-    ) -> TypedReceipt:
-        if not TASK_ID.fullmatch(parent_id) or not TASK_ID.fullmatch(child_id):
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action="unlink",
-                board=board,
-                task_id=child_id,
-                message="Both parent and child must be valid Kanban task IDs.",
-                db_committed=False,
-                comment_written=False,
-            )
-        return self._execute_guarded(
-            board, "unlink", ["--", parent_id, child_id], task_id=child_id, pin=pin
-        )
+    def link_dependency(self, board: str, parent_id: str, child_id: str, *, pin: PreconditionPin) -> TypedReceipt:
+        return self._mutate_dependency("link", board, parent_id, child_id, pin=pin)
+
+    def unlink_dependency(self, board: str, parent_id: str, child_id: str, *, pin: PreconditionPin) -> TypedReceipt:
+        return self._mutate_dependency("unlink", board, parent_id, child_id, pin=pin)
 
     def attach_file(
         self,
@@ -2370,296 +2356,271 @@ class TicketEditSubpage(SubpageHandler):
         return ("Tab field · Enter confirm edit · Esc cancel",)
 
 
-class TicketLinksSubpage(SubpageHandler):
+class _TicketCollectionSubpage(SubpageHandler):
+    """Shared guarded add/remove subpage skeleton for ticket dependencies and attachments."""
+
+    _add_mode: str = ""
+    _remove_mode: str = ""
+    _remove_key: str = ""
+    _invalid_receipt_msg: str = ""
+    _cancelled_msg: str = ""
+    _empty_input_msg: str = ""
+    _adding_msg: str = ""
+    _removing_msg: str = ""
+    _empty_list_line: str = ""
+    _hints_line: str = ""
+
+    def __init__(
+        self,
+        evidence: TicketEvidence,
+        mutator: TicketMutator,
+        *,
+        on_applied: Callable[[TypedReceipt], None] | None = None,
+        run_background: Callable[[str, Callable[[], object], Callable[[object], None]], None] | None = None,
+    ) -> None:
+        self.evidence = evidence
+        self.mutator = mutator
+        self.on_applied = on_applied
+        self.run_background = run_background
+        self._composer = Composer(records_history=False)
+        self._selected = 0
+        self.confirming: str | None = None
+        self.writing = False
+        self.status_message = ""
+        self.last_receipt: TypedReceipt | None = None
+        self._submit_locked = False
+
+    def on_work_error(self, message: str, *, refresh_required: bool = False) -> None:
+        self.writing = False
+        self.confirming = None
+        self.status_message = message
+        if refresh_required:
+            self._submit_locked = True
+
+    def _on_receipt(self, receipt: object) -> bool:
+        self.writing = False
+        if not isinstance(receipt, TypedReceipt):
+            self.confirming = None
+            self._submit_locked = True
+            self.status_message = self._invalid_receipt_msg
+            return True
+        self.last_receipt = receipt
+        self.confirming = None
+        self._submit_locked = receipt.is_unknown or receipt.is_conflict or receipt.is_partial
+        self.status_message = receipt.message
+        if receipt.ok and self.on_applied is not None:
+            self.on_applied(receipt)
+        return not receipt.ok
+
+    def _dispatch_write(self, status_msg: str, action: Callable[[], object]) -> bool:
+        if self.run_background is not None:
+            self.writing = True
+            self.status_message = status_msg
+            self.run_background("write", action, lambda rec: (self._on_receipt(rec), None)[1])
+            return True
+        return self._on_receipt(action())
+
+    def _items(self) -> tuple[Any, ...]:
+        raise NotImplementedError
+
+    def _add_action(self, value: str) -> Callable[[], object]:
+        raise NotImplementedError
+
+    def _remove_action(self, target: Any) -> Callable[[], object]:
+        raise NotImplementedError
+
+    def _confirm_add_msg(self, value: str) -> str:
+        raise NotImplementedError
+
+    def _confirm_remove_msg(self, target: Any) -> str:
+        raise NotImplementedError
+
+    def _header_lines(self) -> tuple[str, str]:
+        raise NotImplementedError
+
+    def _format_item(self, item: Any) -> str:
+        raise NotImplementedError
+
+    def handle_key(self, event: Key | Paste, rows: int) -> bool:
+        if self._submit_locked:
+            return not (isinstance(event, Key) and event.name == ESCAPE)
+        if self.writing:
+            return True
+        if isinstance(event, Paste):
+            self._composer.handle(event)
+            return True
+        if event.name == ESCAPE:
+            if self.confirming is not None:
+                self.confirming = None
+                self.status_message = self._cancelled_msg
+                return True
+            return False
+        items = self._items()
+        if self.confirming == self._add_mode:
+            if event.name == ENTER:
+                return self._dispatch_write(self._adding_msg, self._add_action(self._composer.text.strip()))
+            return True
+        if self.confirming == self._remove_mode:
+            if event.name == ENTER and items:
+                return self._dispatch_write(self._removing_msg, self._remove_action(items[self._selected]))
+            return True
+        if event.name == DOWN and items:
+            self._selected = (self._selected + 1) % len(items)
+            return True
+        if event.name == UP and items:
+            self._selected = (self._selected - 1) % len(items)
+            return True
+        if event.name == CHAR and event.char == self._remove_key and items and not self._composer.text:
+            self.confirming = self._remove_mode
+            self.status_message = self._confirm_remove_msg(items[self._selected])
+            return True
+        if event.name == ENTER:
+            text = self._composer.text.strip()
+            if not text:
+                self.status_message = self._empty_input_msg
+                return True
+            self.confirming = self._add_mode
+            self.status_message = self._confirm_add_msg(text)
+            return True
+        self._composer.handle(event)
+        return True
+
+    def render_lines(self, cols: int, room: int, theme: Theme) -> list[Line]:
+        heading, prompt = self._header_lines()
+        lines: list[Line] = [
+            truncate_line(_line(heading, theme.heading), cols),
+            truncate_line(_line(prompt, theme.text), cols),
+        ]
+        items = self._items()
+        for idx, item in enumerate(items):
+            prefix = "› " if idx == self._selected else "  "
+            lines.append(truncate_line(_line(f"  {prefix}{self._format_item(item)}", theme.text), cols))
+        if not items:
+            lines.append(truncate_line(_line(self._empty_list_line, theme.muted), cols))
+        if self.confirming:
+            lines.append(truncate_line(_line(f"  {self.status_message} Enter confirm · Esc cancel", theme.heading), cols))
+        elif self.status_message:
+            lines.append(truncate_line(_line(f"  {self.status_message}", theme.error), cols))
+        return lines[: max(1, room)]
+
+    def hints(self) -> tuple[str, ...]:
+        if self._submit_locked:
+            return ("Esc back · reopen ticket before retrying",)
+        return (self._hints_line,)
+
+
+class TicketLinksSubpage(_TicketCollectionSubpage):
     """Guarded dependency link/unlink subpage with explicit confirmation and Esc cancellation."""
 
     name = "ticket_links"
+    _add_mode = "link"
+    _remove_mode = "unlink"
+    _remove_key = "u"
+    _invalid_receipt_msg = "Invalid link receipt."
+    _cancelled_msg = "Link action cancelled."
+    _empty_input_msg = "Enter a parent task ID to link."
+    _adding_msg = "Linking dependency..."
+    _removing_msg = "Unlinking dependency..."
+    _empty_list_line = "  (no parent dependencies)"
+    _hints_line = "Enter link parent · u unlink selected · Esc cancel"
 
-    def __init__(
-        self,
-        evidence: TicketEvidence,
-        mutator: TicketMutator,
-        *,
-        on_applied: Callable[[TypedReceipt], None] | None = None,
-        run_background: Callable[[str, Callable[[], object], Callable[[object], None]], None] | None = None,
-    ) -> None:
-        self.evidence = evidence
-        self.mutator = mutator
-        self.on_applied = on_applied
-        self.run_background = run_background
-        self.parent_composer = Composer(records_history=False)
-        self.selected_unlink = 0
-        self.confirming: str | None = None  # "link" or "unlink"
-        self.writing = False
-        self.status_message = ""
-        self.last_receipt: TypedReceipt | None = None
-        self._submit_locked = False
+    @property
+    def parent_composer(self) -> Composer:
+        return self._composer
 
-    def on_work_error(self, message: str, *, refresh_required: bool = False) -> None:
-        self.writing = False
-        self.confirming = None
-        self.status_message = message
-        if refresh_required:
-            self._submit_locked = True
+    @property
+    def selected_unlink(self) -> int:
+        return self._selected
+
+    @selected_unlink.setter
+    def selected_unlink(self, value: int) -> None:
+        self._selected = value
 
     def _on_link_applied(self, receipt: object) -> bool:
-        self.writing = False
-        if not isinstance(receipt, TypedReceipt):
-            self.confirming = None
-            self._submit_locked = True
-            self.status_message = "Invalid link receipt."
-            return True
-        self.last_receipt = receipt
-        self.confirming = None
-        self._submit_locked = receipt.is_unknown or receipt.is_conflict or receipt.is_partial
-        self.status_message = receipt.message
-        if receipt.ok and self.on_applied is not None:
-            self.on_applied(receipt)
-        return not receipt.ok
+        return self._on_receipt(receipt)
 
-    def handle_key(self, event: Key | Paste, rows: int) -> bool:
-        if self._submit_locked:
-            return not (isinstance(event, Key) and event.name == ESCAPE)
-        if self.writing:
-            return True
-        if isinstance(event, Paste):
-            self.parent_composer.handle(event)
-            return True
-        if event.name == ESCAPE:
-            if self.confirming is not None:
-                self.confirming = None
-                self.status_message = "Link action cancelled."
-                return True
-            return False
-        parents = self.evidence.parents.items
-        if self.confirming == "link":
-            if event.name == ENTER:
-                snap = self.evidence.snapshot
-                pid = self.parent_composer.text.strip()
-                if self.run_background is not None:
-                    self.writing = True
-                    self.status_message = "Linking dependency..."
-                    self.run_background(
-                        "write",
-                        lambda: self.mutator.link_dependency(
-                            snap.ref.board, pid, snap.ref.id, pin=self.evidence.pin
-                        ),
-                        lambda rec: (self._on_link_applied(rec), None)[1],
-                    )
-                    return True
-                receipt = self.mutator.link_dependency(
-                    snap.ref.board, pid, snap.ref.id, pin=self.evidence.pin
-                )
-                return self._on_link_applied(receipt)
-            return True
-        if self.confirming == "unlink":
-            if event.name == ENTER and parents:
-                snap = self.evidence.snapshot
-                target = parents[self.selected_unlink]
-                if self.run_background is not None:
-                    self.writing = True
-                    self.status_message = "Unlinking dependency..."
-                    self.run_background(
-                        "write",
-                        lambda: self.mutator.unlink_dependency(
-                            snap.ref.board, target.task_id, snap.ref.id, pin=self.evidence.pin
-                        ),
-                        lambda rec: (self._on_link_applied(rec), None)[1],
-                    )
-                    return True
-                receipt = self.mutator.unlink_dependency(
-                    snap.ref.board, target.task_id, snap.ref.id, pin=self.evidence.pin
-                )
-                return self._on_link_applied(receipt)
-            return True
-        if event.name == DOWN and parents:
-            self.selected_unlink = (self.selected_unlink + 1) % len(parents)
-            return True
-        if event.name == UP and parents:
-            self.selected_unlink = (self.selected_unlink - 1) % len(parents)
-            return True
-        if event.name == CHAR and event.char == "u" and parents and not self.parent_composer.text:
-            self.confirming = "unlink"
-            self.status_message = f"Confirm unlink parent {parents[self.selected_unlink].task_id}?"
-            return True
-        if event.name == ENTER:
-            if not self.parent_composer.text.strip():
-                self.status_message = "Enter a parent task ID to link."
-                return True
-            self.confirming = "link"
-            self.status_message = f"Confirm link {self.parent_composer.text.strip()} -> {self.evidence.snapshot.ref.id}?"
-            return True
-        self.parent_composer.handle(event)
-        return True
+    def _items(self) -> tuple[Any, ...]:
+        return self.evidence.parents.items
 
-    def render_lines(self, cols: int, room: int, theme: Theme) -> list[Line]:
+    def _add_action(self, value: str) -> Callable[[], object]:
         snap = self.evidence.snapshot
-        lines: list[Line] = [
-            truncate_line(_line(f"  Dependencies for {snap.ref.id}", theme.heading), cols),
-            truncate_line(_line(f"  Add parent ID: {self.parent_composer.text or '_'}", theme.text), cols),
-        ]
-        parents = self.evidence.parents.items
-        for idx, p in enumerate(parents):
-            prefix = "› " if idx == self.selected_unlink else "  "
-            lines.append(truncate_line(_line(f"  {prefix}↑ {p.task_id} [{p.status}] {p.title}", theme.text), cols))
-        if not parents:
-            lines.append(truncate_line(_line("  (no parent dependencies)", theme.muted), cols))
-        if self.confirming:
-            lines.append(truncate_line(_line(f"  {self.status_message} Enter confirm · Esc cancel", theme.heading), cols))
-        elif self.status_message:
-            lines.append(truncate_line(_line(f"  {self.status_message}", theme.error), cols))
-        return lines[: max(1, room)]
+        return lambda: self.mutator.link_dependency(snap.ref.board, value, snap.ref.id, pin=self.evidence.pin)
 
-    def hints(self) -> tuple[str, ...]:
-        if self._submit_locked:
-            return ("Esc back · reopen ticket before retrying",)
-        return ("Enter link parent · u unlink selected · Esc cancel",)
+    def _remove_action(self, target: Any) -> Callable[[], object]:
+        snap = self.evidence.snapshot
+        return lambda: self.mutator.unlink_dependency(snap.ref.board, target.task_id, snap.ref.id, pin=self.evidence.pin)
+
+    def _confirm_add_msg(self, value: str) -> str:
+        return f"Confirm link {value} -> {self.evidence.snapshot.ref.id}?"
+
+    def _confirm_remove_msg(self, target: Any) -> str:
+        return f"Confirm unlink parent {target.task_id}?"
+
+    def _header_lines(self) -> tuple[str, str]:
+        return (
+            f"  Dependencies for {self.evidence.snapshot.ref.id}",
+            f"  Add parent ID: {self._composer.text or '_'}",
+        )
+
+    def _format_item(self, item: Any) -> str:
+        return f"↑ {item.task_id} [{item.status}] {item.title}"
 
 
-class TicketAttachmentsSubpage(SubpageHandler):
+class TicketAttachmentsSubpage(_TicketCollectionSubpage):
     """Guarded attachment add/remove subpage with explicit confirmation and Esc cancellation."""
 
     name = "ticket_attachments"
+    _add_mode = "attach"
+    _remove_mode = "remove"
+    _remove_key = "d"
+    _invalid_receipt_msg = "Invalid attachment receipt."
+    _cancelled_msg = "Attachment action cancelled."
+    _empty_input_msg = "Enter a local file path to attach."
+    _adding_msg = "Attaching file..."
+    _removing_msg = "Removing attachment..."
+    _empty_list_line = "  (no attachments)"
+    _hints_line = "Enter attach path · d delete selected · Esc cancel"
 
-    def __init__(
-        self,
-        evidence: TicketEvidence,
-        mutator: TicketMutator,
-        *,
-        on_applied: Callable[[TypedReceipt], None] | None = None,
-        run_background: Callable[[str, Callable[[], object], Callable[[object], None]], None] | None = None,
-    ) -> None:
-        self.evidence = evidence
-        self.mutator = mutator
-        self.on_applied = on_applied
-        self.run_background = run_background
-        self.path_composer = Composer(records_history=False)
-        self.selected_idx = 0
-        self.confirming: str | None = None  # "attach" or "remove"
-        self.writing = False
-        self.status_message = ""
-        self.last_receipt: TypedReceipt | None = None
-        self._submit_locked = False
+    @property
+    def path_composer(self) -> Composer:
+        return self._composer
 
-    def on_work_error(self, message: str, *, refresh_required: bool = False) -> None:
-        self.writing = False
-        self.confirming = None
-        self.status_message = message
-        if refresh_required:
-            self._submit_locked = True
+    @property
+    def selected_idx(self) -> int:
+        return self._selected
+
+    @selected_idx.setter
+    def selected_idx(self, value: int) -> None:
+        self._selected = value
 
     def _on_attach_applied(self, receipt: object) -> bool:
-        self.writing = False
-        if not isinstance(receipt, TypedReceipt):
-            self.confirming = None
-            self._submit_locked = True
-            self.status_message = "Invalid attachment receipt."
-            return True
-        self.last_receipt = receipt
-        self.confirming = None
-        self._submit_locked = receipt.is_unknown or receipt.is_conflict or receipt.is_partial
-        self.status_message = receipt.message
-        if receipt.ok and self.on_applied is not None:
-            self.on_applied(receipt)
-        return not receipt.ok
+        return self._on_receipt(receipt)
 
-    def handle_key(self, event: Key | Paste, rows: int) -> bool:
-        if self._submit_locked:
-            return not (isinstance(event, Key) and event.name == ESCAPE)
-        if self.writing:
-            return True
-        if isinstance(event, Paste):
-            self.path_composer.handle(event)
-            return True
-        if event.name == ESCAPE:
-            if self.confirming is not None:
-                self.confirming = None
-                self.status_message = "Attachment action cancelled."
-                return True
-            return False
-        atts = self.evidence.attachments.items
-        if self.confirming == "attach":
-            if event.name == ENTER:
-                snap = self.evidence.snapshot
-                path_text = self.path_composer.text.strip()
-                if self.run_background is not None:
-                    self.writing = True
-                    self.status_message = "Attaching file..."
-                    self.run_background(
-                        "write",
-                        lambda: self.mutator.attach_file(
-                            snap.ref.board, snap.ref.id, path_text, pin=self.evidence.pin
-                        ),
-                        lambda rec: (self._on_attach_applied(rec), None)[1],
-                    )
-                    return True
-                receipt = self.mutator.attach_file(
-                    snap.ref.board, snap.ref.id, path_text, pin=self.evidence.pin
-                )
-                return self._on_attach_applied(receipt)
-            return True
-        if self.confirming == "remove":
-            if event.name == ENTER and atts:
-                snap = self.evidence.snapshot
-                target = atts[self.selected_idx]
-                if self.run_background is not None:
-                    self.writing = True
-                    self.status_message = "Removing attachment..."
-                    self.run_background(
-                        "write",
-                        lambda: self.mutator.remove_attachment(
-                            snap.ref.board, snap.ref.id, target.id, pin=self.evidence.pin
-                        ),
-                        lambda rec: (self._on_attach_applied(rec), None)[1],
-                    )
-                    return True
-                receipt = self.mutator.remove_attachment(
-                    snap.ref.board, snap.ref.id, target.id, pin=self.evidence.pin
-                )
-                return self._on_attach_applied(receipt)
-            return True
-        if event.name == DOWN and atts:
-            self.selected_idx = (self.selected_idx + 1) % len(atts)
-            return True
-        if event.name == UP and atts:
-            self.selected_idx = (self.selected_idx - 1) % len(atts)
-            return True
-        if event.name == CHAR and event.char == "d" and atts and not self.path_composer.text:
-            self.confirming = "remove"
-            self.status_message = f"Confirm delete attachment [{atts[self.selected_idx].id}] {atts[self.selected_idx].filename}?"
-            return True
-        if event.name == ENTER:
-            if not self.path_composer.text.strip():
-                self.status_message = "Enter a local file path to attach."
-                return True
-            self.confirming = "attach"
-            self.status_message = f"Confirm attach {self.path_composer.text.strip()}?"
-            return True
-        self.path_composer.handle(event)
-        return True
+    def _items(self) -> tuple[Any, ...]:
+        return self.evidence.attachments.items
 
-    def render_lines(self, cols: int, room: int, theme: Theme) -> list[Line]:
+    def _add_action(self, value: str) -> Callable[[], object]:
         snap = self.evidence.snapshot
-        lines: list[Line] = [
-            truncate_line(_line(f"  Attachments for {snap.ref.id}", theme.heading), cols),
-            truncate_line(_line(f"  Attach file path: {self.path_composer.text or '_'}", theme.text), cols),
-        ]
-        atts = self.evidence.attachments.items
-        for idx, a in enumerate(atts):
-            prefix = "› " if idx == self.selected_idx else "  "
-            lines.append(truncate_line(_line(f"  {prefix}[{a.id}] {a.filename} ({a.size}B)", theme.text), cols))
-        if not atts:
-            lines.append(truncate_line(_line("  (no attachments)", theme.muted), cols))
-        if self.confirming:
-            lines.append(truncate_line(_line(f"  {self.status_message} Enter confirm · Esc cancel", theme.heading), cols))
-        elif self.status_message:
-            lines.append(truncate_line(_line(f"  {self.status_message}", theme.error), cols))
-        return lines[: max(1, room)]
+        return lambda: self.mutator.attach_file(snap.ref.board, snap.ref.id, value, pin=self.evidence.pin)
 
-    def hints(self) -> tuple[str, ...]:
-        if self._submit_locked:
-            return ("Esc back · reopen ticket before retrying",)
-        return ("Enter attach path · d delete selected · Esc cancel",)
+    def _remove_action(self, target: Any) -> Callable[[], object]:
+        snap = self.evidence.snapshot
+        return lambda: self.mutator.remove_attachment(snap.ref.board, snap.ref.id, target.id, pin=self.evidence.pin)
+
+    def _confirm_add_msg(self, value: str) -> str:
+        return f"Confirm attach {value}?"
+
+    def _confirm_remove_msg(self, target: Any) -> str:
+        return f"Confirm delete attachment [{target.id}] {target.filename}?"
+
+    def _header_lines(self) -> tuple[str, str]:
+        return (
+            f"  Attachments for {self.evidence.snapshot.ref.id}",
+            f"  Attach file path: {self._composer.text or '_'}",
+        )
+
+    def _format_item(self, item: Any) -> str:
+        return f"[{item.id}] {item.filename} ({item.size}B)"
 
 
 @dataclass
