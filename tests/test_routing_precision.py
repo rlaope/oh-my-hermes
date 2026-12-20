@@ -214,7 +214,8 @@ class RoutingPrecisionTests(unittest.TestCase):
         # 374 -> 377: its review round's last-mail question, Gmail outage and `in linear regression`.
         # 377 -> 379: the cross-platform calendar question and Sentry concept question are answered directly.
         # 379 -> 380: viewing a Figma frame in presentation mode is answered directly.
-        self.assertEqual(payload["summary"]["direct_answer_count"], 380)
+        # The new workflow names add six controls and examples that cannot start tasks.
+        self.assertEqual(payload["summary"]["direct_answer_count"], 386)
         # show-reel's README-link control is answered as a file lookup (+1).
         # "Use OMH to fix the failing test in billing.py" names a file: a file lookup (+1).
         # Copying the skills OMH selected and summarizing the files it picked
