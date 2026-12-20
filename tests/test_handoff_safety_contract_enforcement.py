@@ -2619,7 +2619,7 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "files to include in the tree digest. Read-only index/worktree listing, names no remote"
     ),
     ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("status",)): (
-        "`git status --porcelain` in the Kanban DAG evidence binder: reuses a lifecycle receipt only "
+        "`git status --porcelain=v1 --untracked-files=all` in the Kanban DAG evidence binder: reuses a lifecycle receipt only "
         "when the worktree is clean. Read-only status check, names no remote, writes nothing"
     ),
 }

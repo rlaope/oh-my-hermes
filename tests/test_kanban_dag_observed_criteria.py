@@ -264,8 +264,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertEqual(call(action="settle", run="subjective", node="verify", outcome="accepted")["status"], "ok")
         self.assertIsNone(self._complete())
 
-    def test_reuses_existing_lifecycle_receipt_on_clean_head_and_blocks_receipt_forgery(self) -> None:
-        # Clean worktree matching an existing OMH kanban_verification_receipt/v1 satisfies the check without running handoff commands.
+    def _prepare_lifecycle_reuse(self) -> None:
         self._define_observed(run="reused", check="python -m unittest test_fixture", prose=False)
         handoff(self.home, "reused", "build")
         self.assertEqual(call(action="settle", run="reused", node="build", outcome="accepted")["status"], "ok")
@@ -293,6 +292,25 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         )
         tok = self._token("reused", "verify")
         handoff(self.home, "reused", "verify", text=f"CRITERION suite #{tok}: met - reused host receipt")
+
+    def test_lifecycle_reuse_checks_untracked_files_hidden_by_git_config(self) -> None:
+        subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=self.repo, check=True)
+        self._prepare_lifecycle_reuse()
+        extra = self.repo / "test_extra.py"
+        extra.write_text("import unittest\n", encoding="utf-8")
+        refused = call(action="settle", run="reused", node="verify", outcome="accepted")
+        self.assertEqual(refused.get("reason"), "criteria_evidence_missing", refused)
+        extra.unlink()
+        self.assertEqual(call(action="settle", run="reused", node="verify", outcome="accepted")["status"], "ok")
+        self.assertIsNone(self._complete())
+        extra.touch()
+        blocked = self._complete()
+        self.assertIsNotNone(blocked)
+        self.assertIn("criteria_evidence_missing", blocked["message"])
+
+    def test_reuses_existing_lifecycle_receipt_on_clean_head_and_blocks_receipt_forgery(self) -> None:
+        # Clean worktree matching an existing OMH kanban_verification_receipt/v1 satisfies the check without running handoff commands.
+        self._prepare_lifecycle_reuse()
         self.assertEqual(call(action="settle", run="reused", node="verify", outcome="accepted")["status"], "ok")
         self.assertIsNone(self._complete())
 

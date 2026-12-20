@@ -641,7 +641,13 @@ class IndexCostTest(_Workspace):
                                          "task_id": "newer", "turn_id": "t2"}, {})
             return str(self.root / task_id)
 
-        with mock.patch.object(ct, "_workspace_root", side_effect=resolve):
+        # The nested callback forces t2 to publish before t1 returns. Keep
+        # scheduling and deadlines out of this ordering test. Adjacent tests
+        # exercise the real worker timeout and slot limits.
+        with mock.patch.object(ct, "_workspace_root", side_effect=resolve), \
+                mock.patch.object(ct, "_bounded_probe", lambda read, deadline: read()), \
+                mock.patch.object(ct, "time") as clock:
+            clock.monotonic.return_value = 0.0
             ct.snapshot_before_edit({"tool_name": "patch", "session_id": SESSION,
                                      "task_id": "older", "turn_id": "t1"}, {"path": "old.py"})
         self.assertEqual(ct.turn_root(SESSION), str(self.root / "newer"))
