@@ -589,7 +589,7 @@ RULES = (
     " commands of rules 29 (`hermes -p <profile> gateway restart --detach`), 41 (`hermes -p <bot> mcp"
     " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52 (`hermes"
     " computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config set fallback_providers"
-    " <list>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 76 (`hermes -p default"
+    " <list>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default"
     " profile delete -y <name>`), 78 (`hermes -p default config get gateway.profile_routes --json` and `hermes -p"
     " default config set gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
     " default machines list --json` and `hermes -p default machines add|allow|deny`), and the read-only `omh` of rules"
@@ -1811,7 +1811,8 @@ class DocPins(unittest.TestCase):
         # 106: local room-to-task bookmarks use only board-scoped Hermes show reads.
         # 107: host suggestions add online Tailscale peers from one read-only `tailscale status --json`.
         # 108: foreground local Bot Chat alone may continue an opted-in Persistent Mode run.
-        self.assertTrue(6 <= len(rules) <= 108, len(rules))
+        # 109: explicit bounded create from the local Bot Chat composer through the same Hermes Kanban runner.
+        self.assertTrue(6 <= len(rules) <= 109, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -5121,12 +5122,31 @@ class PersistentChatIsRule108(unittest.TestCase):
         controller = ast.unparse(fns["op_chat_persistent"])
         for guard in ("self.local_desktop", "ws not in self.clients", "mode.owner is not ws", "conn.main_stored",
                       "conn.persistent_queued", "conn.prompts", "session.control.read", "mode.driver.take(live_child=bool(mode.children))",
-                      "mode.ticket", "contract.parse(text)", "self._submit_input(conn, conn.main_id"):
+                      "mode.ticket", "contract.parse(text, policy=policy)", "mode.driver.admitted()",
+                      "self._submit_input(conn, conn.main_id"):
             self.assertIn(guard, controller)
         for forbidden in ("session.create", "session.resume", "self._spawn(", "subprocess", "approval.respond"):
             self.assertNotIn(forbidden, controller)
         self.assertIn("from omh.plugin_bundle.omh import persistent", ast.unparse(fns["persistent_contract"]))
         self.assertNotIn("contract.parse(", ast.unparse(fns["op_chat_send"]))
+
+
+    def test_only_an_explicit_local_command_can_prepare_one_kanban_task(self) -> None:
+        rule = DOC.read_text(encoding="utf-8").split("\n109. ", 1)[1].split("\n\n", 1)[0]
+        for phrase in ("/persistent background <objective>", "separate scratch workspace", "idempotency key",
+                       "--body-file -", "gateway and dispatcher"):
+            self.assertIn(phrase, rule)
+        _, _, fns = _bridge_ast()
+        call = ast.unparse(fns["op_chat_persistent"])
+        self.assertIn("self._profile_bot(p)", call)
+        self.assertIn("persistent_background.prepare, profile, bot, mode.stored, objective", call)
+        self.assertIn("asyncio.to_thread(_persistent_board, self.home)", call)
+        self.assertIn("self._kanban_run(bot, 'create', board=board, background=prepared)", call)
+        self.assertLess(call.index("mode.revision != revision"), call.index("self._kanban_run("))
+        self.assertNotIn("background", call.split("Unknown Persistent Mode action", 1)[0])
+        run = ast.unparse(fns["_kanban_run"])
+        self.assertIn("body=background[1]", run)
+        self.assertIn("persistent_background.describe(out, code, profile=bot, board=board)", run)
 
 
 class TailscalePeerSuggestionsIsRule107(unittest.TestCase):
@@ -7070,7 +7090,7 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
         self.assertIn("answer.board !== board", client)
         self.assertIn("answer.task?.id !== task", client)
 
-    def test_four_fixed_argvs_and_one_runner(self) -> None:
+    def test_four_items_argvs_one_background_create_and_one_runner(self) -> None:
         argv = self._body("kanban_argv")
         self.assertIn("PROFILE_ID.fullmatch(bot)", argv)
         self.assertIn("head = [hermes, '-p', bot, 'kanban']", argv)
@@ -7079,7 +7099,9 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
                      "return [*head, 'unblock', kanban_task_id(task)]",
                      "return [*head, 'comment', '--author', 'user', kanban_task_id(task), '--', text]"):
             self.assertIn(line, argv)
-        self.assertEqual(argv.count("return [*head"), 4)
+        self.assertIn("verb == 'create' and background", argv)
+        self.assertIn("('--body-file', '-', '--assignee', bot, '--workspace', 'scratch')", argv)
+        self.assertEqual(argv.count("return [*head"), 5)
         self.assertIn("len(text) > KANBAN_COMMENT_MAX", argv)
         self.assertIn("KANBAN_TASK_ID = re.compile(r\"t_[0-9a-f]{8}\")", self.src)
         self.assertIn("KANBAN_COMMENT_MAX = 4000", self.src)
@@ -7093,13 +7115,17 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
         self.assertEqual(self._callers("kanban_argv"), ["_kanban_run"])
         self.assertEqual(self._callers("run_hermes_kanban"), ["_kanban_run"])
         run = self._body("run_hermes_kanban")
-        self.assertIn("proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, **kw)", run)
+        self.assertIn("stdin = subprocess.PIPE if data is not None else subprocess.DEVNULL", run)
+        self.assertIn("len(data) > 20000 or argv[4:5] != ['--board'] or argv[6:7] != ['create']", run)
+        self.assertIn("env.update(HERMES_KANBAN_HOME=str(home), HERMES_DISABLE_LAZY_INSTALLS='1')", run)
+        self.assertIn("proc = subprocess.Popen(argv, stdin=stdin, stdout=out, stderr=err, env=env, **kw)", run)
+        self.assertIn("proc.communicate(input=data, timeout=timeout)", run)
         self.assertIn("_stop_run(proc)", run)
         self.assertIn("kw = {'start_new_session': True}", run)
         self.assertIn("not k.startswith('HERMES_KANBAN')", run)
         self.assertIn("out.seek(0, os.SEEK_END) > KANBAN_OUTPUT_MAX", run)
         self.assertNotIn("shell=", run)
-        self.assertNotIn("PIPE", run)
+        self.assertEqual(run.count("PIPE"), 1)
 
     def test_writes_only_on_their_own_ops_and_old_hermes_runs_nothing(self) -> None:
         verbs = {n: re.findall(r"self\._kanban_run\(bot\['name'\], '([a-z]+)'", self._body(n))
@@ -7108,7 +7134,7 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
                                  "op_kanban_comment": ["comment"], "op_kanban_unblock": ["unblock"]})
         users = sorted(n for n, f in self.fns.items() if any(isinstance(c, ast.Attribute) and c.attr == "_kanban_run"
                                                              for c in ast.walk(f)))
-        self.assertEqual(users, sorted([*verbs, "wait_of"]))  # wait_of: op_kanban_list's own waiting-line read
+        self.assertEqual(users, sorted([*verbs, "wait_of", "op_chat_persistent"]))  # wait_of: op_kanban_list's own waiting-line read
         self.assertIn("async def wait_of(", ast.get_source_segment(self.src, self.fns["op_kanban_list"]))
         run = self._body("_kanban_run")
         self.assertLess(run.index("self._kanban_hermes()"), run.index("run_hermes_kanban"))
@@ -7876,7 +7902,7 @@ class DeleteBotThroughHermesOwnDelete(unittest.TestCase):
                          " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52"
                          " (`hermes computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config"
                          " set fallback_providers <list>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban"
-                         " list|show|comment|unblock`), 76 (`hermes -p default profile delete -y <name>`), 78 (`hermes -p"
+                         " list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default profile delete -y <name>`), 78 (`hermes -p"
                          " default config get gateway.profile_routes --json` and `hermes -p default config set"
                          " gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
                          " default machines list --json` and `hermes -p default machines add|allow|deny`), and the"

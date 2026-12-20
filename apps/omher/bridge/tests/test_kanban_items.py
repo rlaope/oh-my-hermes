@@ -255,6 +255,20 @@ class Ops(unittest.TestCase):
 
 
 class Runner(unittest.TestCase):
+    def test_create_has_bounded_private_stdin_only(self):
+        body = "검증 " * 1300
+        script = ("import os,sys; assert os.environ['HERMES_DISABLE_LAZY_INSTALLS']=='1'; "
+                  "assert os.environ['HERMES_KANBAN_HOME']==os.environ['HERMES_HOME']; "
+                  "print(sys.stdin.buffer.read().decode('utf-8'))")
+        argv = [sys.executable, "-c", script, "kanban", "--board", "default", "create"]
+        code, out, _ = ob.run_hermes_kanban(argv, Path("/tmp"), body=body)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.rstrip("\r\n"), body)
+        with self.assertRaises(ValueError):
+            ob.run_hermes_kanban(argv, Path("/tmp"), body=body * 4)
+        with self.assertRaises(ValueError):
+            ob.run_hermes_kanban(argv[:-1] + ["list"], Path("/tmp"), body=body)
+
     def test_a_real_process_no_shell_and_capped(self):
         code, out, err = ob.run_hermes_kanban([sys.executable, "-c", "import sys; print(sys.argv[1:]); print('e', file=sys.stderr)", NASTY], Path("/tmp"))
         self.assertEqual(code, 0)

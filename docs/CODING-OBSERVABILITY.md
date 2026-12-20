@@ -509,14 +509,42 @@ prints plain text. A chat post is always plain text.
 
 ### Persistent mode for a long task
 
-In the OMH terminal or a local OMHER Bot Chat, send
-`/persistent start Fix the failing tests and verify the fix`. You can also
-send `/persistent start` alone, then type the objective in your next message.
-For a specific workflow, try `persistent dag-ulw fix the build` or
-`persistent ulw update the guide`. A direct request like “Fix the build
-and keep working until all tests pass” can also start a run. Ordinary
-requests keep their usual behavior. Use the explicit command for a long
-or ambiguous objective.
+Choose where the work should run. By default, only a direct
+`/persistent` command can start it.
+
+| Where you ask | What to send | What happens when you close the app |
+| --- | --- | --- |
+| Discord or Telegram DM | `/persistent start Check the latest build and summarize failures` | The Hermes gateway keeps working in that chat. |
+| OMH terminal or local OMHER Bot Chat | `/persistent background Compare the two reports in /work/reports and summarize the differences` | Once you see a task ID, the Hermes Kanban dispatcher owns the task. |
+| Same local conversation | `/persistent start Fix the failing tests and verify the fix` | The foreground loop pauses when you leave. |
+
+For either background path, keep the computer running and the Hermes
+gateway online. Hermes may pause for input or stop at a limit. OMH does
+not install a service or move work to another machine.
+
+**Discord and Telegram.** Include the objective in the same message.
+While a turn runs, check `/goal status` in that chat, then use
+`/goal pause` or `/goal clear`. To interrupt a turn already in progress,
+also send `/stop`. Use `/persistent resume` for the remaining budget.
+See the
+[Hermes integration runbook](HERMES_AGENT_INTEGRATION_RUNBOOK.md#persistent-mode-in-external-hermes-clients)
+for permissions, budgets and compatibility.
+
+**Independent local task.** Give the worker all the context it needs.
+It starts in a separate scratch directory without your chat history.
+Hermes removes that directory on completion. Specify a durable destination
+for files you want to keep. Hermes stores the objective in Kanban and
+reports the card's state. The receipt includes a lookup command pinned
+to that profile and board. Replace `show` with `block` to hold a ready
+or running card. Blocking a card does not undo work already performed.
+An identical request in the same session on the same board reuses the
+task ID while the card exists. A missing receipt is a reason to check
+the board before retrying. The task uses the profile's round and runtime
+limits and permits one retry. A configured foreground spend cap prevents
+background submission.
+
+**Foreground conversation.** You can also send `/persistent start`
+alone, then type the objective in your next message.
 
 - `/persistent status` shows the workflow, elapsed time, rounds, progress
   and review status.
@@ -527,9 +555,8 @@ or ambiguous objective.
 
 Keep the terminal open or the local Bot Chat visible. A reopened session
 requires an explicit resume. Decisions, new input, a competing Hermes goal
-and uncertain execution can pause the run. A native Hermes messaging
-client can display instructions for using its own `/goal` commands. It
-does not run the OMH foreground loop.
+and uncertain execution can pause the run. If the first turn was never
+confirmed, stop the run and enter the objective again.
 
 Each round is a prompt in the same session. After a turn the controller
 checks the observed tool results and any tracked DAG. It waits three
@@ -540,14 +567,21 @@ extensions and spending still apply. A code change needs a verified DAG
 and an accepted read-only review by a separate child covering the work.
 A plain answer without those checks can only be reported as unverified.
 
-Optional limits go in the active Hermes profile's `config.yaml` in block
-form. These are the defaults.
+Set `persistent_mode` in the active Hermes profile's `config.yaml`.
+Use `explicit` for slash commands only, `natural` to also accept local
+foreground requests like “Keep working until all tests pass”, or
+`off` to block starts, resumes and further foreground rounds. Status,
+pause and stop remain available. Changing this setting leaves existing
+Hermes goals and Kanban tasks in place. Stop each one where it runs.
+
+These are the defaults for the local controller. Use block-style YAML.
 
 ```yaml
 plugins:
   entries:
     omh:
       settings:
+        persistent_mode: explicit
         persistent_max_rounds: 50
         persistent_max_minutes: 120
         persistent_max_errors: 3

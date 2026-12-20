@@ -278,9 +278,15 @@ This applies only while this terminal is open.
 
 In the main composer, type `/persistent start Fix the failing tests`. To
 supply the objective in the next message, enter `/persistent start` alone.
-A direct request such as “Fix the build and keep working until all tests
-pass” can also start the mode. The terminal handles the command locally,
-including during a turn. It never asks the plugin to start a second goal.
+By default only an explicit slash command can start the mode. Set
+`plugins.entries.omh.settings.persistent_mode` in this profile's
+`config.yaml` to `natural` to also accept direct requests such as “Fix the
+build and keep working until all tests pass”. Use `explicit` for the
+default or `off` to block starts, resumes and further automatic rounds.
+Status, pause and stop remain available. Aliases, suggestions and hidden
+paste-chip text cannot authorize a run. The terminal handles the command
+locally, including during a turn. It never asks the plugin to start a
+second goal.
 A standing Hermes goal, plan mode or a busy session prevents a new start.
 The command needs a stored session, its Hermes home and its OMH home.
 
@@ -306,8 +312,27 @@ decisions and live children again after the default-model check and sends
 at most one prompt through the ordinary gateway path. This replaces the
 two automatic recovery paths for that turn. External waits use the same
 cancellable countdown. A decision or disconnect pauses continuation.
-A reopened session requires explicit resume. No process keeps the loop
-running after the terminal closes.
+A reopened session requires explicit resume. The foreground loop ends
+when the terminal closes. If Hermes never admitted the first prompt, stop
+the unconfirmed run and enter the objective again.
+
+For independent work, type `/persistent background <objective>` in an idle
+stored session. This command always requires an explicit objective. It
+creates one Hermes Kanban goal on the current board, assigned to the
+session's profile in a separate scratch workspace. It sends only the
+objective and task instructions. Include the context the worker needs.
+Hermes deletes scratch files after completion. Specify where to save
+deliverables you want to keep.
+Repeated identical requests in that session use the same idempotency key.
+The profile's round and time limits apply. A foreground spend limit or a
+disabled Kanban dispatcher prevents submission.
+
+Wait for a task ID and status before closing the window. A receipt confirms
+the card's state. Keep the Hermes gateway running so its Kanban dispatcher
+can run the worker. Use `/kanban` to check the task. Foreground controls
+such as `/persistent stop` and changing the profile setting do not cancel
+an existing task. Manage that task in Hermes Kanban. OMH never starts a
+service, retries an uncertain submission or sends it to chat on failure.
 
 ### Onboarding and image previews
 
@@ -758,11 +783,16 @@ before calling stock `hermes kanban create`. The preview estimates initial
 status; Hermes resolves its configured default owner at creation. OMH reports
 the returned status and owner, not whether a worker launched.
 
-Only Hermes' own stock `hermes kanban --board <slug> ...` CLI makes operator
-writes, invoked off the UI thread with `HERMES_KANBAN_HOME` pinned to the same
-root as the read, `DEVNULL` stdin, no shell, bounded timeout, and fenced worker
-environments refused:
+Only Hermes' stock Kanban CLI makes operator writes, invoked off the UI
+thread with `HERMES_KANBAN_HOME` pinned to the same root as the read, no
+shell, bounded timeout and fenced worker environments refused. Inline
+actions use `DEVNULL` stdin.
 
+- **Background goals** use `hermes -p <profile> kanban --board <slug>
+  create` with `--body-file -` and a 30-second timeout. The objective
+  (at most 4,000 characters) goes through stdin. The terminal checks the
+  session's profile against the selected home and never changes the
+  active profile or board. Only the originating session sees the receipt.
 - **Snapshot-checked writes (`src/tui/kanban_guards.py`,
   `src/tui/kanban_lifecycle.py`, `src/tui/kanban_ticket.py`,
   `src/tui/kanban_operations.py`)**: `GuardedHermesClient` snapshots the ticket
