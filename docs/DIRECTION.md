@@ -61,8 +61,9 @@ The goal is parity of seriousness, not parity of implementation shape.
 
 ## Command Audience
 
-OMH is TUI- and chat-first for people and command-addressable for agents. The
-normal human shell surface is intentionally small:
+OMH is chat-first for people and command-addressable for agents, with the OMH
+Native TUI (bare `omh`) as the primary interactive terminal surface. The normal
+human shell surface is intentionally small:
 
 - `omh` opens the OMH Native TUI over Hermes' gateway (the primary interactive
   surface for `/dag-ulw`, live lane trees, steering, and `/theme`).
