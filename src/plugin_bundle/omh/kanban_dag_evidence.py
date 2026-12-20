@@ -159,7 +159,16 @@ def _dir_tree_digest(root: Path) -> str:
         raise error
 
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=unreadable):
-        dirnames[:] = sorted(name for name in dirnames if name not in _IGNORED_WALK_DIRS)
+        # os.walk lists directory symlinks in dirnames even with followlinks=False.
+        descend = []
+        for name in sorted(dirnames):
+            if name in _IGNORED_WALK_DIRS:
+                continue
+            if (Path(dirpath) / name).is_symlink():
+                filenames.append(name)
+            else:
+                descend.append(name)
+        dirnames[:] = descend
         rel_dir = Path(dirpath).relative_to(root)
         for fname in sorted(filenames):
             if count >= _MAX_WALK_FILES:

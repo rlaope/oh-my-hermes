@@ -167,6 +167,39 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertEqual(blocked_stale["action"], "block")
         self.assertIn("criteria_evidence_stale", blocked_stale["message"])
 
+    def test_non_git_directory_link_retarget_invalidates_observed_pass(self) -> None:
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.addCleanup(os.chdir, self.prev_cwd)
+        os.chdir(self.repo)
+        for name in ("first", "second"):
+            (self.repo / name).mkdir()
+        (self.repo / "first" / "ready").touch()
+        link = self.repo / "current"
+        try:
+            link.symlink_to("first", target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"directory symlinks unavailable: {exc}")
+        (self.repo / "test_fixture.py").write_text(
+            "import unittest\nfrom pathlib import Path\n\nclass T(unittest.TestCase):\n"
+            "    def test_ready(self):\n        self.assertTrue(Path('current/ready').is_file())\n",
+            encoding="utf-8",
+        )
+        self._define_observed(prose=False)
+        handoff(self.home, "obs", "build")
+        self.assertEqual(call(action="settle", run="obs", node="build", outcome="accepted")["status"], "ok")
+        handoff(self.home, "obs", "verify", text=f"CRITERION suite #{self._token('obs')}: met - passed")
+        probe = self._run_evidence("python -m unittest test_fixture")
+        self.assertTrue(probe["all_pass"], probe)
+        self.assertEqual(call(action="settle", run="obs", node="verify", outcome="accepted")["status"], "ok")
+        self.assertIsNone(self._complete())
+
+        link.unlink()
+        link.symlink_to("second", target_is_directory=True)
+        blocked = self._complete()
+        self.assertFalse(self._run_evidence("python -m unittest test_fixture")["all_pass"])
+        self.assertIsNotNone(blocked)
+        self.assertIn("criteria_evidence_stale", blocked["message"])
+
     def test_skipped_zero_test_run_does_not_satisfy_observed_criterion(self) -> None:
         (self.repo / "test_empty.py").write_text("# no tests here\n", encoding="utf-8")
         self._define_observed(run="skiprun", check="python -m unittest test_empty", prose=False)
