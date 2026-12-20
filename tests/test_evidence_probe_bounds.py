@@ -435,8 +435,9 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
                     self.assertNotIn("reason", result["results"][0])
 
     def test_undecodable_output_only_rejects_the_affected_command(self) -> None:
+        marker = b"OMH_UNDECODABLE_PROBE_OUTPUT"
         self.child.side_effect = [
-            UnicodeDecodeError("utf-8", b"private\xff", 7, 8, "invalid start byte"),
+            UnicodeDecodeError("utf-8", marker + b"\xff", len(marker), len(marker) + 1, "invalid start byte"),
             types.SimpleNamespace(returncode=0, stdout="", stderr="Ran 1 test in 0.01s\n\nOK\n"),
         ]
         result = self.gather(["git diff --check", "python -m unittest"])
@@ -446,7 +447,7 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
         self.assertFalse(failed["passed"])
         self.assertEqual(failed["evidence_type"], "rejected")
         self.assertIn("decode", failed["output_tail"])
-        self.assertNotIn("private", json.dumps(result))
+        self.assertNotIn(marker.decode("ascii"), json.dumps(result))
         self.assertTrue(passed["passed"])
 
     def test_a_named_test_module_passes_in_one_call_while_the_full_suite_is_red(self) -> None:
