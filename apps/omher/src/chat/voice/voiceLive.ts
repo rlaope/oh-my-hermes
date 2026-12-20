@@ -28,6 +28,7 @@ interface LiveServerEvent {
 }
 
 export interface VoiceLiveHandlers {
+  onReady?: () => void;
   onDelegation: (delegationId: string, context: LiveTranscriptFragment[]) => void;
   onError: (message: string, fatal: boolean) => void;
   onClosed: (reason: string, usageSeconds: number | null) => void;
@@ -36,6 +37,7 @@ export interface VoiceLiveHandlers {
 }
 
 const CLOSE_TIMEOUT_MS = 15_000;
+const CHANNEL_OPEN_TIMEOUT_MS = 15_000;
 const ICE_GATHER_TIMEOUT_MS = 10_000;
 const APPEND_CHAR_LIMIT = 1_400;
 export const CONTEXT_WINDOW_MS = 5 * 60_000;
@@ -159,7 +161,7 @@ export class VoiceLiveSession {
   // Abort media and negotiation immediately; keep the channel for session.closed usage.
   private readonly lifetime = new AbortController();
   private finalized = false;
-  private started = false;
+  private ready = false;
   private frameless = false;
   private eventCounter = 0;
   private transcript: LiveTranscriptFragment[] = [];
@@ -181,7 +183,7 @@ export class VoiceLiveSession {
   }
 
   get connected(): boolean {
-    return !this.lifetime.signal.aborted && this.started && this.events?.readyState === "open";
+    return !this.lifetime.signal.aborted && this.ready && this.events?.readyState === "open";
   }
 
   private nextEventId(prefix: string): string {
@@ -251,16 +253,19 @@ export class VoiceLiveSession {
       return;
     }
     this.microphone = microphone;
+    const micEnded = () => {
+      if (!signal.aborted) this.finish("connection_lost", null);
+    };
     for (const track of microphone.getAudioTracks()) {
+      track.addEventListener("ended", micEnded, { signal });
+      if (track.readyState === "ended") return micEnded();
       if (this.muted) track.enabled = false;
       connection.addTrack(track, microphone);
     }
 
     const events = connection.createDataChannel("oai-events");
     this.events = events;
-    events.addEventListener("open", () => {
-      if (this.muted) this.setMuted(true);
-    });
+
     events.addEventListener("message", ({ data }) => this.handleEvent(String(data)));
     events.addEventListener("close", () => {
       if (!this.finalized) this.finish("connection_lost", null);
@@ -282,6 +287,26 @@ export class VoiceLiveSession {
     this.frameless = response.protocol === "frameless_bidi";
     this.sessionId = response.session_id || null;
     await connection.setRemoteDescription({ sdp: response.sdp, type: "answer" });
+    if (signal.aborted) return;
+
+    // Open can race the SDP promise, and not every dialect emits session.started.
+    let timer: number | undefined;
+    const cancelStartup = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      events.removeEventListener("open", onOpen);
+      signal.removeEventListener("abort", cancelStartup);
+    };
+    const onOpen = () => {
+      if (signal.aborted || events.readyState !== "open") return;
+      cancelStartup();
+      this.ready = true;
+      if (this.muted) this.setMuted(true);
+      this.handlers.onReady?.();
+    };
+    if (events.readyState === "open") return onOpen();
+    timer = window.setTimeout(() => this.finish("connection_lost", null), CHANNEL_OPEN_TIMEOUT_MS);
+    signal.addEventListener("abort", cancelStartup);
+    events.addEventListener("open", onOpen);
   }
 
   private armSpeakingProbe(stream: MediaStream): void {
@@ -341,7 +366,6 @@ export class VoiceLiveSession {
     }
     switch (event.type) {
       case "session.started":
-        this.started = true;
         this.sessionId = event.session?.id ?? this.sessionId;
         return;
       case "session.input_transcript.delta":

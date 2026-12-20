@@ -139,7 +139,6 @@ interface LiveState {
   request: MessageItem | null;
   unwatchAdmission?: () => void;
   turnId: string | null;
-  spokenText: string;
   lastTool: string | null;
   pollTimer: number | null;
   utterances: LiveUtteranceHold;
@@ -187,7 +186,6 @@ function chatSnapshot(chatKey: string) {
     unobservedEnd: chat.unobservedEnd,
     streaming: chat.turn?.streaming ?? "",
     activeTool,
-    waitForFinal: Boolean(chat.turn?.steps?.length || chat.turn?.waitingFor),
     assistantCount: messages.filter((m) => m.kind === "assistant").length,
     lastAssistant,
     messages,
@@ -215,6 +213,7 @@ export function useVoiceCall({
   const [status, setStatus] = useState<CallStatus>("idle");
   const [engine, setEngine] = useState<VoiceChatMode>("chained");
   const [muted, setMuted] = useState(false);
+  const [liveWarning, setLiveWarning] = useState(false);
   const [caption, setCaption] = useState("");
   const [fail, setFail] = useState<Fail | null>(null);
   const [card, setCard] = useState<{ status: VoiceLiveStatus; selected: VoiceChatMode; checking: boolean } | null>(null);
@@ -306,6 +305,7 @@ export function useVoiceCall({
       lv.utterances.dispose();
       lv.session.close();
     }
+    setLiveWarning(false);
     setMuted(false);
     setCaption("");
     setStatus("idle");
@@ -796,7 +796,13 @@ export function useVoiceCall({
     setStatus("connecting");
     const my = ++gen.current;
 
-    let holdDraft = false;
+    let ready = false;
+    let speaking = false;
+    const refreshStatus = () => {
+      if (!ready || my !== gen.current) return;
+      dotRef.current?.style.setProperty("--lvl", speaking ? "0.75" : "0.1");
+      setStatus(speaking ? "speaking" : lv.delegationId ? "thinking" : "listening");
+    };
     let priorTurn: string | undefined;
     let priorEnd: number | undefined;
     let missingSince: number | undefined;
@@ -819,7 +825,7 @@ export function useVoiceCall({
       lv.request = null;
       missingSince = undefined;
       lv.turnId = null;
-      setStatus("listening");
+      refreshStatus();
     };
     // Never replay an ambiguous partial send. The chat owns the durable result.
     const lost = () => {
@@ -847,14 +853,12 @@ export function useVoiceCall({
       submit: (delegationId, { prompt, context }) => {
         if (!current()) return;
         const snap = chatSnapshot(chatKey);
-        holdDraft = false;
         priorTurn = snap?.lastTurn?.id;
         priorEnd = snap?.unobservedEnd?.at;
         lv.delegationId = delegationId;
-        lv.spokenText = "";
         lv.lastTool = null;
         setCaption(prompt);
-        setStatus("thinking");
+        refreshStatus();
         try {
           // Main and thread sends insert a local user row synchronously, before bridge admission.
           const sent = sendRef.current?.(prompt, { surface: "voice-live", voice_context: context });
@@ -883,7 +887,6 @@ export function useVoiceCall({
       delegationId: null,
       request: null,
       turnId: null,
-      spokenText: "",
       lastTool: null,
       pollTimer: null,
       utterances,
@@ -891,23 +894,35 @@ export function useVoiceCall({
 
     const session = new VoiceLiveSession(
       {
+        onReady: () => {
+          if (!current()) return;
+          ready = true;
+          refreshStatus();
+        },
         onTranscript: (frag) => {
           if (!current()) return;
-          if (frag.text) setCaption((prev) => `${prev}${frag.text}`.slice(-180));
+          if (frag.text) {
+            setLiveWarning(false);
+            setCaption((prev) => `${prev}${frag.text}`.slice(-180));
+          }
           utterances.heard(frag);
         },
         onSpeakingChange: (isSpeaking) => {
-          if (lv.my !== gen.current) return;
-          dotRef.current?.style.setProperty("--lvl", isSpeaking ? "0.75" : "0.1");
-          setStatus(isSpeaking ? "speaking" : lv.delegationId ? "thinking" : "listening");
+          // Remote audio may already be playing when the data channel opens.
+          speaking = isSpeaking;
+          refreshStatus();
         },
         onDelegation: (id, context) => {
           if (current()) utterances.delegationCreated(id, context);
         },
         onError: (message, fatal) => {
           if (lv.my !== gen.current) return;
+          if (!fatal) {
+            setLiveWarning(true);
+            return;
+          }
           setFail({ head: "voice.errFailed", said: message });
-          if (fatal) teardown();
+          teardown();
         },
         onClosed: (reason) => {
           if (lv.my !== gen.current) return;
@@ -922,8 +937,7 @@ export function useVoiceCall({
     lv.session = session;
     liveRef.current = lv;
 
-    // Drive Hermes' tool progress (`session.thinking.append`) and reply deltas (`session.commentary.append`)
-    // back into GPT-Live while a delegation is in flight.
+    // Stream tool progress, but send only the settled reply to the speech channel.
     lv.pollTimer = window.setInterval(() => {
       const id = lv.delegationId;
       if (!current() || !id || !lv.request) return;
@@ -959,33 +973,26 @@ export function useVoiceCall({
         if (!session.think(id, `Hermes is working: ${snap.activeTool}`)) return lost();
         lv.lastTool = snap.activeTool;
       }
-      // Keep tool progress on the thinking channel. Draft text can be reversed by a later tool result.
-      holdDraft ||= snap.waitForFinal;
-      if (snap.running && holdDraft) return;
+      // Even a complete sentence can be reversed by a tool that hasn't started yet.
+      if (snap.running) return;
       // A quiet interval isn't a completion signal. Only use a reply following this exact user row.
       const ended = snap.lastTurn?.id !== priorTurn ? snap.lastTurn : null;
       const missed = snap.unobservedEnd?.at !== priorEnd ? snap.unobservedEnd : null;
       const answerId = missed?.answerId ?? ended?.answerId;
-      if (!snap.running && ended && lv.turnId && ended.id !== lv.turnId) return settle();
-      if (!snap.running && ended?.outcome && ended.outcome !== "done") return refused(id);
+      if (ended && lv.turnId && ended.id !== lv.turnId) return settle();
+      if (ended?.outcome && ended.outcome !== "done") return refused(id);
       const final = recent.slice(0, recent.indexOf(request)).find(m =>
         isTurnReply(m) && (!answerId || m.id === answerId) &&
         (!m.previewOnly || (ended?.outcome === "done" && ended.answerId === m.id)));
-      if (!snap.running && !final) {
+      if (!final) {
         if (ended || missed) {
           missingSince ??= Date.now();
           if (!answerId || Date.now() - missingSince >= FINAL_ROW_GRACE_MS) refused(id);
         }
         return;
       }
-      const currentText = snap.running ? snap.streaming : final?.text ?? "";
-      const unsent = unsentReplyDelta(lv.spokenText, currentText);
-      const portion = snap.running ? unsent.match(/^([\s\S]*[.!?。！？](?:\s+|$))/)?.[1] : unsent;
-      if (portion?.trim()) {
-        if (!session.speak(id, portion)) return lost();
-        lv.spokenText = currentText.slice(0, currentText.length - unsent.length + portion.length);
-      }
-      if (!snap.running) settle();
+      if (final.text.trim() && !session.speak(id, final.text)) return lost();
+      settle();
     }, TURN_POLL_MS);
 
     try {
@@ -998,7 +1005,6 @@ export function useVoiceCall({
         session.close();
         return;
       }
-      setStatus("listening");
     } catch (e: unknown) {
       if (lv.my !== gen.current) return;
       teardown();
@@ -1151,7 +1157,8 @@ export function useVoiceCall({
       <span className="voice-call-state" data-testid="voice-call-status">
         {muted ? t("voice.callMuted") : t(statusText[status])}
       </span>
-      {caption && (
+      {liveWarning && <span role="alert" className="voice-partial">{t("voice.errFailed")}</span>}
+      {caption && !liveWarning && (
         <span className="voice-partial" data-testid="voice-call-caption">
           {caption}
         </span>
