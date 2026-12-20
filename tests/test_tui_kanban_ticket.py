@@ -112,6 +112,11 @@ class TicketEvidenceAndShapingTests(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self._tmp, ignore_errors=True)
 
+    def test_plugin_log_preserves_json_with_unicode_line_separators(self) -> None:
+        ticket = {"title": "first\u2028second\u2029third"}
+        raw = "[plugin] ready\r\n" + json.dumps(ticket, ensure_ascii=False, indent=2)
+        self.assertEqual(parse_json_stdout(raw), ticket)
+
     def test_bounded_read_only_drilldown_and_subpage_navigation(self) -> None:
         env = {"HERMES_KANBAN_HOME": str(self.root)}
         reader = TicketEvidenceReader(env, root=self.root)
