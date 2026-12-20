@@ -39,6 +39,9 @@ Reserve Important for findings that break a contract or ship a false claim.
   auto-detecting the OS locale instead of requiring `--language` / `OMH_LANG`.
 - Codex was made the implicit default owner in wording, schemas, or reports
   where Claude Code, Hermes runtime, and generic executors are equally valid.
+- Root `README.md` or localized `README.*.md` hero copy, taglines, or feature
+  bullets were modified without explicit owner approval (outside regenerating
+  the marked ULW inventory region).
 
 Style, naming, structure, and refactoring suggestions are Nit at most.
 

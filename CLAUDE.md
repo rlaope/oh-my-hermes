@@ -120,6 +120,10 @@ changed source.
 - Merged changes reach a live machine only through `omh update` (plus a TUI
   restart), never by hand-copying into `~/.hermes/plugins/` or other host
   roots.
+- Do not modify `README.md` or localized `README.*.md` (outside the generated
+  ULW inventory marked region) unless the user explicitly asks for that edit;
+  propose README wording changes separately instead of bundling them into
+  feature or refactor PRs.
 
 ## Common Pitfalls
 
