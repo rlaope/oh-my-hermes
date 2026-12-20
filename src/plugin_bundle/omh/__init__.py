@@ -719,6 +719,13 @@ def register(ctx: _PluginContext) -> None:
     from .rpc_surface import register_omh_rpc_surface, reset_rpc_state
 
     secondary_collector = _is_secondary_memory_collector(ctx)
+    if not secondary_collector and callable(getattr(ctx, "register_transcription_provider", None)):
+        import sys
+
+        if sys.platform == "win32":
+            from .isolated_stt import register_provider
+
+            register_provider(ctx)
     # Direct `ctx.register_delegation_provider(...)` call for Hermes' provider
     # discovery (`delegation.backend: omh`).
     if not secondary_collector and callable(getattr(ctx, "register_delegation_provider", None)):
