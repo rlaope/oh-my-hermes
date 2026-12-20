@@ -59,7 +59,8 @@ runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
   Replay checks can be reused only for the same fresh record and review
   objects with no pending operation, source or time dependency. Scope,
   principal, perspective, pins, usage and the delivery budget are checked on
-  every turn. Capture uses bounded hashed keys to rule out impossible matches.
+  every turn. Capture retains hashed filters and packed file identities for
+  up to 131,072 entries per section to rule out impossible matches.
   It reopens potential matches and checks their approvals before use.
 - **Expiry reminders**. An attended session can retain a records-directory
   fingerprint and the earliest possible deadline across current and legacy
@@ -3026,7 +3027,8 @@ pairs an idle interval with short, long, foreign-scope and fresh-session
 lookups. Check the final `end` event, its `passed` field and the process exit
 code. The soak traces Python allocations throughout. Its active timings
 include fresh session setup and teardown. Neither probe measures model
-latency or messenger delivery.
+latency or messenger delivery. The [scale measurements](../tools/benchmarks/memory_scale_results.md)
+compare prefetch, attended turns, capture and routing on fixed workloads.
 
 Each fixture declares its own records, pins, delivery counters, query, scope
 and perspective lens, record and character budgets, and the expected
