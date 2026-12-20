@@ -473,16 +473,111 @@ class MessengerTests(unittest.TestCase):
             call(action="settle", run="export", node="verify", outcome="accepted")
             fifth = reply("Verified.", turn="t5")
             sixth = reply("Anything else?", turn="t6")
-        self.assertIn("DAG · export feature · 3 tasks · 2 layers", first)
+        self.assertIn("🟣 DAG · export feature · 3 tasks · 2 layers", first)
         self.assertIsNone(second)
         self.assertIsNone(quiet)
-        self.assertTrue(third.endswith("DAG export feature · 2/4 done · 0 running · 1 failed (Verify export) · "
+        self.assertTrue(third.endswith("🟣 DAG export feature · 2/4 done · 0 running · 1 failed (Verify export) · "
                                        "+1 added (repair: Fix the red test)"), third)
         self.assertEqual([c["nodes"] for c in rerun["calls"]], [["verify"]])
-        self.assertTrue(fourth.endswith("DAG export feature · 3/4 done · 0 running"), fourth)
-        self.assertIn("DAG · export feature · ended", fifth)
+        self.assertTrue(fourth.endswith("🟣 DAG export feature · 3/4 done · 0 running"), fourth)
+        self.assertIn("🟣 DAG · export feature · ended", fifth)
         self.assertIn("4 tasks · 4 done", fifth)
         self.assertIsNone(sixth)
+
+    def test_a_separate_agent_never_counts_towards_the_dag_or_delays_its_end(self) -> None:
+        from omh.plugin_bundle.omh.delegation_snapshot import MESSENGER_PLATFORMS
+
+        for platform in sorted(MESSENGER_PLATFORMS):
+            with self.subTest(platform=platform), homes() as home:
+                defined(home)
+                now = time.time()
+                for node in ("api", "ui"):
+                    started(home, node, now=now)
+                start(home, "child-free", "sa-free", "Fix a typo", now=now)
+                home.session("child-free", "glm-5.3-flash", parent=PARENT)
+                home.usage("child-free", "glm-5.3-flash", last_seen=now)
+                first = reply("Working.", platform=platform)
+                self.assertIn("🟣 DAG · export feature · 3 tasks · 2 layers", first)
+                self.assertIn("🔵 Agents · 1 task", first)
+                self.assertIn("Fix a typo", first)
+                self.assertEqual(first.count("```"), 2, "one shared block")
+                stop(home, "child-api", now=now + 1)
+                write_handoff(home, "api")
+                line = call(action="settle", run="export", node="api", outcome="accepted")["status_line"]
+                mid = reply("API ready.", turn="t2", platform=platform)
+                self.assertIn("🟣 DAG export feature · 1/3 done", mid)
+                self.assertTrue(mid.endswith(line), mid)
+                self.assertNotIn("Agents", mid, "independent worker did not change")
+                self.assertIsNone(reply("Still running.", turn="t3", platform=platform))
+                stop(home, "child-ui", now=now + 2)
+                for node in ("ui", "verify"):
+                    write_handoff(home, node)
+                    call(action="settle", run="export", node=node, outcome="accepted")
+                ended = reply("Export is ready.", turn="t4", platform=platform)
+                self.assertIn("🟣 DAG · export feature · ended", ended)
+                self.assertIn("3 tasks · 3 done", ended)
+                self.assertNotIn("Fix a typo", ended)
+                stop(home, "child-free", now=now + 3)
+                later = reply("Typo fixed.", turn="t5", platform=platform)
+                self.assertIn("🔵 Agents · ended", later)
+                self.assertIn("1 task · 1 done", later)
+                self.assertNotIn("DAG", later)
+                self.assertIsNone(reply("All done.", turn="t6", platform=platform))
+
+    def test_a_tool_line_and_a_separate_agents_end_are_each_shown_once(self) -> None:
+        with homes() as home:
+            defined(home)
+            now = time.time()
+            started(home, "api", now=now)
+            start(home, "child-free", "sa-free", "Fix a typo", now=now)
+            home.session("child-free", "glm-5.3-flash", parent=PARENT)
+            reply("Working.")
+            for child in ("child-api", "child-free"):
+                stop(home, child, now=now + 1)
+            write_handoff(home, "api")
+            line = call(action="settle", run="export", node="api", outcome="accepted")["status_line"]
+            rendered = reply(line, turn="t2")
+            self.assertEqual(rendered.count("1/3 done"), 1)
+            self.assertIn("🔵 Agents · ended", rendered)
+            self.assertNotIn("1/4", rendered)
+            self.assertIsNone(reply("Unchanged.", turn="t3"))
+
+    def test_both_workflows_change_on_one_line_and_a_skipped_post_stays_due(self) -> None:
+        with homes() as home:
+            defined(home)
+            now = time.time()
+            started(home, "api", now=now)
+            start(home, "child-free", "sa-free", "Fix a typo", now=now)
+            home.session("child-free", "glm-5.3-flash", parent=PARENT)
+            reply("Working.")
+            stop(home, "child-api", now=now + 1)
+            write_handoff(home, "api")
+            call(action="settle", run="export", node="api", outcome="accepted")
+            home.usage("child-free", "glm-5.3-flash", last_seen=now)
+            self.assertIsNone(reply("x" * 1795, turn="t2"))
+            rendered = reply("Working.", turn="t3")
+            self.assertEqual(rendered.split("\n\n")[-1],
+                             "🟣 DAG export feature · 1/3 done · 0 running  |  🔵 Agents · 0/1 done · 1 running")
+            self.assertIsNone(reply("Waiting.", turn="t4"))
+
+    def test_a_paused_dag_survives_the_stall_interval_and_reports_resume(self) -> None:
+        from omh.plugin_bundle.omh import dag_pause
+        from omh.plugin_bundle.omh.delegation_snapshot import STALL_SECONDS
+
+        with homes() as home:
+            defined(home)
+            now = time.time()
+            reply("Working.")
+            dag_pause.pause_run(home.omh, home.hermes, PARENT, "export", now=now)
+            paused = reply("Paused.", turn="t2")
+            self.assertIn("🟣 DAG export feature · 0/3 done · 0 running · paused", paused)
+            with patch("omh.plugin_bundle.omh.delegation_snapshot.time.time", return_value=now + STALL_SECONDS + 1):
+                self.assertIsNone(reply("Waiting.", turn="t3"))
+            dag_pause.resume_run(home.omh, home.hermes, PARENT, "export", now=now + 2)
+            resumed = reply("Resuming.", turn="t4")
+            self.assertIn("🟣 DAG export feature · 0/3 done · 0 running", resumed)
+            self.assertNotIn("paused", resumed)
+            self.assertNotIn("tasks", resumed)
 
     def test_a_reply_that_only_mentions_the_run_still_gets_its_count_line(self) -> None:
         with homes() as home:
@@ -494,7 +589,7 @@ class MessengerTests(unittest.TestCase):
             write_handoff(home, "api")
             call(action="settle", run="export", node="api", outcome="accepted")
             mentioned = reply("The DAG export feature run is moving.", turn="t2")
-        self.assertTrue(mentioned.endswith("\n\nDAG export feature · 1/3 done · 0 running"), mentioned)
+        self.assertTrue(mentioned.endswith("\n\n🟣 DAG export feature · 1/3 done · 0 running"), mentioned)
 
     def test_a_run_whose_children_went_quiet_is_not_over_until_it_says_so(self) -> None:
         # Both children's sessions ended with no stop recorded: every drawn lane reads settled ("ended"), but the
@@ -507,7 +602,7 @@ class MessengerTests(unittest.TestCase):
             now = time.time()
             for node in ("api", "ui"):
                 started(home, node, now=now)
-            reply("Dispatched.", turn="t1")
+            self.assertIn("🟣 DAG · export feature · 2 tasks · 1 layer", reply("Dispatched.", turn="t1"))
             for node in ("api", "ui"):
                 home.session(f"child-{node}", "glm-5.3-flash", parent=PARENT, effort="low", ended=now + 5)
             quiet = reply("Still waiting on both parts.", turn="t2")
@@ -537,7 +632,7 @@ class MessengerTests(unittest.TestCase):
         self.assertEqual(status["state"], "needs_repair")
         self.assertIn("action=repair run=export node=api", status["say"])
         self.assertNotIn("cancel", status["say"])
-        self.assertIn("DAG · export feature · ended", reported)
+        self.assertIn("🟣 DAG · export feature · ended", reported)
         self.assertNotIn("```", reopened)
         self.assertIn("+1 added (repair: Fix the API)", reopened)
 
@@ -562,13 +657,13 @@ class MessengerTests(unittest.TestCase):
             third = reply("Still going.", turn="t3")
         self.assertNotIn("added", off_chat)  # no chat post yet: nothing to name a node against
         self.assertIn("DAG · export feature", first)
-        self.assertEqual(line, "DAG export feature · 1/4 done · 0 running · 1 failed (Export button) · "
+        self.assertEqual(line, "🟣 DAG export feature · 1/4 done · 0 running · 1 failed (Export button) · "
                                "+1 added (repair: Fix the button)")
-        self.assertTrue(second.endswith("DAG export feature · 1/4 done · 0 running · 1 failed (Export button) · "
+        self.assertTrue(second.endswith("🟣 DAG export feature · 1/4 done · 0 running · 1 failed (Export button) · "
                                         "+1 added (repair: Fix the button)"), second)
         # Named once: the tool's own line and the next count line no longer carry it.
         self.assertNotIn("added", again)
-        self.assertTrue(third.endswith("DAG export feature · 1/4 done · 1 running · 1 failed (Export button)"), third)
+        self.assertTrue(third.endswith("🟣 DAG export feature · 1/4 done · 1 running · 1 failed (Export button)"), third)
 
     def test_a_reply_that_is_the_status_line_names_the_added_node_and_nothing_repeats_it(self) -> None:
         with homes() as home:
@@ -604,7 +699,7 @@ class MessengerTests(unittest.TestCase):
             call(action="settle", run="export", node="api", outcome="failed")
             call(action="repair", run="export", node="api", nodes=[
                 {"id": "fix", "label": "Fix the API", "category": "quick", "prompt": PROMPT}])
-            line = "DAG export feature · 0/4 done · 0 running · 1 failed (Export API)"
+            line = "🟣 DAG export feature · 0/4 done · 0 running · 1 failed (Export API)"
             # Discord's cap is 2,000 characters, 90% of it for the reply and the post: room for the line only.
             tight = reply("x" * (1_800 - len(line) - 2), turn="t2")
             started(home, "fix", now=now + 10)
@@ -632,12 +727,12 @@ class MessengerTests(unittest.TestCase):
             write_handoff(home, "csv")
             call(action="settle", run="export", node="csv", outcome="accepted")
             closing = reply("CSV added.", turn="t4")
-        self.assertIn("DAG · export feature · 3 tasks · 2 layers", start_post)
-        self.assertIn("DAG · export feature · ended", end_post)
-        self.assertEqual(status, "DAG export feature · 3/4 done · 0 running · +1 added (extend: Add CSV export)")
+        self.assertIn("🟣 DAG · export feature · 3 tasks · 2 layers", start_post)
+        self.assertIn("🟣 DAG · export feature · ended", end_post)
+        self.assertEqual(status, "🟣 DAG export feature · 3/4 done · 0 running · +1 added (extend: Add CSV export)")
         self.assertTrue(reopened.endswith(status), reopened)
         self.assertNotIn("```", reopened)  # no second start block
-        self.assertIn("DAG · export feature · ended", closing)
+        self.assertIn("🟣 DAG · export feature · ended", closing)
         self.assertIn("4 tasks · 4 done", closing)
 
     def test_a_runs_posts_are_the_same_with_and_without_token_counts(self) -> None:
@@ -721,8 +816,8 @@ class HandoffNotCheckedTests(unittest.TestCase):
         self.assertEqual(code, 0, stderr)
         self.assertIn("Handoff not checked", stdout)
         # The count line while the run goes on, and the run's own status line the parent replies with.
-        self.assertTrue(mid.endswith("\n\nDAG export feature · 1/3 done · 0 running · 1 handoff not checked"), mid)
-        self.assertEqual(settled["status_line"], "DAG export feature · 1/3 done · 0 running · 1 handoff not checked")
+        self.assertTrue(mid.endswith("\n\n🟣 DAG export feature · 1/3 done · 0 running · 1 handoff not checked"), mid)
+        self.assertEqual(settled["status_line"], "🟣 DAG export feature · 1/3 done · 0 running · 1 handoff not checked")
         # The chat end post: under Done with its word, and in the totals, which still say it for a lane the listing
         # counts as `+N`.
         self.assertIn("\n✓ Done     Export API (handoff not checked) · Export button +1\n", end)

@@ -15,7 +15,7 @@ metadata:
 
 # Agents
 
-Use `/agents <task>` in OMH to coordinate workers. The installed skill is `ulw-work`.
+Use `/agents <task>` in OMH to coordinate workers. The installed skill is `ulw-work`. In messenger replies, let OMH show Agents progress once. Report decisions and blockers in plain language. Only a recorded DAG has a DAG progress count.
 
 ## Why This Exists
 

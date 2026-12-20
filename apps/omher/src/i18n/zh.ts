@@ -3162,6 +3162,8 @@ export const zh: Record<Key, string> = {
   "voice.cancel": "取消",
   "voice.continue": "继续",
   "voice.opening": "正在打开麦克风…",
+  "voice.warmupFailed": "模型预热失败，仍会尝试转写。",
+  "voice.warmupRuntime": "缺少 VC++ 运行库。请安装与系统架构对应的 Microsoft 官方 Visual C++ v14 可再发行组件后重试。",
   "voice.recording": "录音中",
   "voice.stopHint": "按 Enter 或麦克风按钮停止，按 Esc 丢弃",
   "voice.transcribing": "正在转写…",

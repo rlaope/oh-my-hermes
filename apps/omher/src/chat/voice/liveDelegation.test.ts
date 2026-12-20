@@ -645,7 +645,11 @@ it.each(["voice", "other"])("only speaks an admitted turn after its matching rec
   expect.soft(env.speak).not.toHaveBeenCalled();
   dispatch({ type: "send.ok", bot, id: "0", admissionKey: "voice", now: 1550 });
   vi.advanceTimersByTime(300);
-  expect(env.speak).toHaveBeenCalledWith("one", key === "voice" ? "Private result." : expect.stringContaining("check the chat"));
+  if (key === "voice") expect(env.speak).not.toHaveBeenCalled();
+  dispatch({ type: "event", now: 1900, ev: { event: "message", bot, id: "a", text: "Private result." } });
+  dispatch({ type: "event", now: 2000, ev: { event: "turn.end", bot, outcome: "done" } });
+  vi.advanceTimersByTime(600);
+  expect(env.speak).toHaveBeenCalledExactlyOnceWith("one", key === "voice" ? "Private result." : expect.stringContaining("check the chat"));
 });
 
 it.each(["file", "goal"])("a different admission before the receipt cannot finish a pending %s", async kind => {
@@ -939,6 +943,56 @@ it("ignores late callbacks after hangup", async () => {
   expect(env.speak).not.toHaveBeenCalled();
 });
 
+it("keeps connecting until the channel is ready and ignores late readiness after hangup", async () => {
+  const { end } = await connect();
+  expect(env.update).toHaveBeenLastCalledWith("connecting");
+  env.handlers!.onReady?.();
+  expect(env.update).toHaveBeenLastCalledWith("listening");
+  end();
+  env.update.mockClear();
+  env.handlers!.onReady?.();
+  expect(env.update).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("uses the latest speaking state when the channel opens (speaking=%s)", async speaking => {
+  await connect();
+  env.handlers!.onSpeakingChange?.(true);
+  if (!speaking) env.handlers!.onSpeakingChange?.(false);
+  expect(env.update).toHaveBeenLastCalledWith("connecting");
+  env.handlers!.onReady?.();
+  expect(env.update).toHaveBeenLastCalledWith(speaking ? "speaking" : "listening");
+  env.handlers!.onSpeakingChange?.(false);
+  expect(env.update).toHaveBeenLastCalledWith("listening");
+});
+
+it("clears a recoverable live warning on hangup without storing a fatal error", async () => {
+  const { end } = await connect();
+  env.update.mockClear();
+  env.handlers!.onError("temporary", false);
+  expect(env.update).toHaveBeenCalledWith(true);
+  expect(env.update).not.toHaveBeenCalledWith(expect.objectContaining({ head: "voice.errFailed" }));
+  end();
+  expect(env.update).toHaveBeenCalledWith(false);
+  expect(env.update).toHaveBeenLastCalledWith("idle");
+});
+
+it.each([600, 1800])("does not speak a draft before a tool appears %i ms later", async delay => {
+  const dispatch = await reducerChat();
+  await call();
+  const bot = "bot";
+  dispatch({ type: "event", now: 1100, ev: { event: "turn.start", bot } });
+  dispatch({ type: "event", now: 1200, ev: { event: "delta", bot, text: "Approved." } });
+  vi.advanceTimersByTime(delay);
+  expect(env.speak).not.toHaveBeenCalled();
+  dispatch({ type: "event", now: 1300 + delay, ev: { event: "tool.start", bot, tool_id: "t", name: "terminal", detail: "check" } });
+  vi.advanceTimersByTime(300);
+  dispatch({ type: "event", now: 1600 + delay, ev: { event: "tool.end", bot, tool_id: "t", name: "terminal", ok: false, ms: 300 } });
+  dispatch({ type: "event", now: 1700 + delay, ev: { event: "message", bot, id: "a", text: "Denied." } });
+  dispatch({ type: "event", now: 1800 + delay, ev: { event: "turn.end", bot, outcome: "done" } });
+  vi.advanceTimersByTime(600);
+  expect(env.speak.mock.calls).toEqual([["one", "Denied."]]);
+});
+
 it("does not announce a speculative result before a tool turn is confirmed", async () => {
   const dispatch = await reducerChat();
   await call();
@@ -965,5 +1019,11 @@ it.each([true, false])("gates draft speech on pending approval (waiting=%s)", as
   dispatch({ type: "event", now: 1200, ev: { event: "delta", bot, text: "Ready." } });
   if (waiting) dispatch({ type: "event", now: 1300, ev: { event: "approval.request", bot, request_id: "r", title: "Run?", command: "test", choices: ["once", "deny"] } });
   vi.advanceTimersByTime(300);
-  expect(env.speak.mock.calls).toEqual(waiting ? [] : [["one", "Ready."]]);
+  expect(env.speak).not.toHaveBeenCalled();
+  if (!waiting) {
+    dispatch({ type: "event", now: 1700, ev: { event: "message", bot, id: "a", text: "Ready." } });
+    dispatch({ type: "event", now: 1800, ev: { event: "turn.end", bot, outcome: "done" } });
+    vi.advanceTimersByTime(600);
+    expect(env.speak).toHaveBeenCalledExactlyOnceWith("one", "Ready.");
+  }
 });

@@ -3162,6 +3162,8 @@ export const ja: Record<Key, string> = {
   "voice.cancel": "キャンセル",
   "voice.continue": "続ける",
   "voice.opening": "マイクを開いています…",
+  "voice.warmupFailed": "モデルの準備に失敗しました。文字起こしは続行します。",
+  "voice.warmupRuntime": "VC++ ランタイムがありません。環境に合う Microsoft 公式 Visual C++ v14 再頒布可能パッケージをインストールして再試行してください。",
   "voice.recording": "録音中",
   "voice.stopHint": "Enter かマイクボタンで停止、Esc で破棄",
   "voice.transcribing": "文字起こし中…",

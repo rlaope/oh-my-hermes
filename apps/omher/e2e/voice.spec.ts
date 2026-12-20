@@ -137,6 +137,58 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
+// Hold a lease reply at the socket so a late failure can be delivered after a new take begins.
+async function holdWarmup(page: Page) {
+  const replies: Array<(warning: string) => void> = [];
+  await page.routeWebSocket(`ws://127.0.0.1:${MOCK}/**`, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((data) => {
+      const req = JSON.parse(String(data));
+      if (req.op !== "voice.lease" || !req.active || req.lease !== "omher-dictation") return server.send(data);
+      replies.push((warning) => socket.send(JSON.stringify({
+        id: req.id, ok: true, result: { supported: true, active: true, warning },
+      })));
+    });
+  });
+  await open(page);
+  await page.getByTestId("mic").click();
+  await page.getByTestId("mic-notice-continue").click();
+  await expect.poll(() => replies.length).toBe(1);
+  return replies;
+}
+
+test("warm-up failure warns without blocking a successful transcript", async ({ page }) => {
+  const replies = await holdWarmup(page);
+  replies[0]("failed");
+  const status = page.getByTestId("mic-recording-status");
+  await expect(status).toContainText("Could not prepare the speech model");
+  await expect(status).toHaveRole("status");
+  await page.getByTestId("mic").click();
+  await expect(page.getByTestId("composer")).toHaveValue("check the deploy logs");
+  await expect(page.getByText(/Could not prepare the speech model/)).toHaveCount(0);
+  expect(await calls("chat.send")).toEqual([]);
+});
+
+test("warm-up warnings belong only to the current recording", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", { value: "Windows NT 10.0" }));
+  const replies = await holdWarmup(page);
+  await page.getByTestId("mic-cancel").click();
+  await page.getByTestId("mic").click();
+  await expect.poll(() => replies.length).toBe(2);
+  replies[0]("missing_msvcp");
+  replies[1]("failed");
+  await expect(page.getByTestId("mic-recording-status")).toContainText("Could not prepare the speech model");
+  await expect(page.getByText(/Visual C\+\+/)).toHaveCount(0);
+  await page.getByTestId("mic-cancel").click();
+  await page.getByTestId("mic").click();
+  await expect.poll(() => replies.length).toBe(3);
+  await expect(page.getByTestId("mic-recording-status")).toHaveText("Recording");
+  replies[2]("missing_msvcp");
+  await expect(page.getByTestId("mic-recording-status")).toContainText("Microsoft Visual C++");
+  await page.getByTestId("mic-cancel").click();
+  expect(await calls("voice.transcribe")).toEqual([]);
+});
+
 test("a recording's transcript lands in the draft at the caret and nothing is sent; the notice shows once per bot", async ({ page }) => {
   await open(page);
   const box = page.getByTestId("composer");

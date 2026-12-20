@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Give Hermes a task. Follow each agent, check the result and keep the same goal across attempts.**
+**The agentic coding framework built for Hermes-Agent**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
@@ -44,40 +44,38 @@ omh setup
 
 ## What you get
 
-- **OMH Native TUI (`omh`).**<br>
-  Bare `omh` opens OMH's own TUI on Hermes' gateway; switch its launch look with `/theme`.<br>
-  `/dag <task>` prints the box graph, then a live lane tree with each lane's model, effort and tokens.<br>
-  Steer or interrupt an agent from the agent list, run a `!` shell line, and rewind with Esc Esc.
-
 - **The right model for every lane.**<br>
   Each lane is tagged with a work category: `ultrabrain`, `deep`, `visual-engineering`, `quick` and more.<br>
   The category picks that lane's model chain and reasoning effort, and you can edit every chain.<br>
   When a provider rejects a model, the chain moves to the next one instead of silently downgrading.<br>
   `omh model` opens the picker; [see which model runs each lane](docs/INSTALLATION.md#guided-model-setup).
 
-- **`/dag <task>` graph runs.**<br>
-  Your goal becomes a graph of small nodes, and the ready ones run in parallel.<br>
-  Each node runs on its category's model and effort; nodes running at once never share a write scope.<br>
-  A separate node checks the goal, and failed nodes are repaired before the report.
+- **Long-term memory you can trust.**<br>
+  Nothing is remembered silently: each candidate is kept, refused or deferred with a written reason.<br>
+  The next session gets a recall pack ranked for its task and cut to a token budget.<br>
+  Hermes-owned memory files are not directly modified; memory review can inspect them read-only.
 
-- **Expert skills on demand.**<br>
-  A hundred-plus `omh-*` specialists: frontend, backend, Rust, security review, verification gates.<br>
-  You never call them; the router loads the right ones into the run as tool calls.
+- **Agents, DAG and Persistent.**<br>
+  Use **Agents** to split independent tasks among agents and run them in parallel.<br>
+  **DAG** asks for missing details, plans the work, runs ready steps in parallel and verifies the result.<br>
+  **Persistent** keeps working toward your goal and tries a different approach if a fix repeatedly fails.
 
 - **LSP in the loop.**<br>
   Definitions, references and renames come from the language server, not text search.<br>
   Aliases, re-exports and shadowed names are renamed by meaning, not by matching text.<br>
   Off by default; enable `lsp_tools` in the OMH plugin settings.
 
-- **Tuned for local models.**<br>
-  `omh local-setup` finds Ollama, llama.cpp, LM Studio or vLLM/MLX on your machine, checks `num_ctx`, and picks a `local-only` or `hybrid-saver` preset.<br>
-  On local sessions OMH recovers leaked tool calls, breaks repeat loops, flags "done" right after a failed test, and shows the closest lines when a patch misses.<br>
-  Measured across 12 open-weight models (348 runs): up to −57% tokens on `gpt-oss-20b` and 100% pass rates on `qwen4-35b-a3b` and `gemma-4-31b`; [recipes & tiers](https://omher.app/docs/local-models/).
+- **OMH Native TUI (`omh`).**<br>
+  Start with `/agents <task>`, then follow, steer or stop individual agents from the list.<br>
+  Use `/dag` to see which steps are running, what they depend on and which model each one uses.<br>
+  Check elapsed time, rounds and review progress with `/persistent status`. Pause or resume the goal as needed.
 
-- **Long-term memory you can trust.**<br>
-  Nothing is remembered silently: each candidate is kept, refused or deferred with a written reason.<br>
-  The next session gets a recall pack ranked for its task and cut to a token budget.<br>
-  Hermes-owned memory files are not directly modified; memory review can inspect them read-only.
+- **Expert skills on demand.**<br>
+  A hundred-plus `omh-*` specialists: frontend, backend, Rust, security review, verification gates.<br>
+  You never call them; the router loads the right ones into the run as tool calls.
+
+- **Tuned for local models.**<br>
+  `omh local-setup` finds Ollama, llama.cpp, LM Studio or vLLM/MLX on your machine, checks `num_ctx`, and picks a `local-only` or `hybrid-saver` preset. On local sessions OMH recovers leaked tool calls, breaks repeat loops, flags "done" right after a failed test, and shows the closest lines when a patch misses.
 
 - **Evidence before "done".**<br>
   Every status names its stage and how sure OMH is about it.<br>

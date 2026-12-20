@@ -3553,7 +3553,7 @@
           "type": "string"
         }
       },
-      "result": "{ supported: boolean; active: boolean }"
+      "result": "{ supported: boolean; active: boolean; warning?: \"failed\" | \"missing_msvcp\" }"
     },
     "voice.live_session": {
       "params": {

@@ -126,8 +126,11 @@ payload. JSON/code-block output is an internal or opt-in surface, not normal
 chat UX. The one exception, by owner decision (2026-10-20), is delegated work:
 on a chat platform, the reply Hermes sends when a delegated run starts ends
 with a short code block naming its tasks by layer, and the reply after it has
-settled ends with a short block of how each task ended. In between, a reply on
-a turn whose counts changed ends with one plain count line. The box drawing
+settled ends with a short block of how each task ended. In between, a reply
+carries one concise progress line when the counts or a material state change.
+Agents counts independent workers. A DAG counts only its own steps. Persistent
+reports the continuing objective and may show a confirmed current DAG inside
+it. An incomplete decision or failed check takes priority over routine counts. The box drawing
 stays in the OMH TUI and `omh hud --graph`, and nothing is a message of OMH's
 own. `OMH_SUBAGENT_GRAPH=off` turns it off. See
 [Seeing What Coding Work Is Running](CODING-OBSERVABILITY.md).

@@ -178,9 +178,11 @@ and evidence obvious to a reviewer reading the PR without the chat history.
     PR from it, and push fixes to and comment on a PR it opened, never merge,
     force-push, push to the default branch, or touch a PR it did not open.
     `omh` runs no forge command; INVARIANT 3 is unchanged.
-  - **Persistent Mode**. Explicit, authorized Discord or Telegram
-    requests may manage one sender-bound Hermes Kanban goal and opt into
-    native DM notifications. Local background requests use the same worker
+  - **Persistent Mode**. Explicit, authorized Discord, Slack or Telegram
+    requests may manage one sender-bound Hermes Kanban goal. Slack requires
+    a matching original message timestamp or slash trigger ID, workspace,
+    user, channel and thread. Only Discord and Telegram support native DM
+    subscriptions for these goals. Local background requests use the same worker
     through the TUI and OMHER. Profile-local checkpoints join attempts,
     enforce shared budgets and bind successor DAGs to confirmed failures.
     Hermes owns execution. See `docs/IMPLEMENTATION-BOUNDARIES.md`.
@@ -225,6 +227,14 @@ and evidence obvious to a reviewer reading the PR without the chat history.
 - Never hand-edit a generated file or marked region: edit its producer,
   regenerate, and commit producer and output together (the map is in
   `CLAUDE.md`, Generated Artifacts Map; every gate is byte-exact).
+- **Do not edit `README.md` or localized `README.*.md` without explicit owner
+  approval.** Feature, workflow, and refactor PRs must leave root `README.md`
+  and `README.*.md` hero copy, taglines, feature bullets, and layout untouched
+  unless the user explicitly asks to change them (the sole exception is
+  regenerating the marked ULW inventory region via
+  `uv run python -m omh.cli docs ulw-inventory` when a skill surface changes).
+  If a change seems to warrant a README update, propose the exact wording in
+  chat or the PR body and wait for approval first.
 
 ## Coding Style
 

@@ -10224,6 +10224,9 @@ class RealtimeVoiceIsRule99(unittest.TestCase):
     without ever calling `/api/audio/voice-config` or exposing provider API keys."""
 
     RULE_99 = (
+        "For active dictation only, a failed STT warm-up yields a nonblocking warning code, "
+        "never the error text; only an explicit missing MSVCP140 or MSVCP140_1 DLL "
+        "from local STT gets Windows runtime guidance.",
         "99. Realtime voice extends rule 54 on a bot's local gateway over loopback without ever calling `/api/audio/voice-config`",
         "`GET /api/audio/voice-live/status` (`voice.live_status`,",
         "`POST /api/audio/voice-live/session` (`voice.live_session`,",

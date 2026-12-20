@@ -136,36 +136,54 @@ The former `ulw-loop` skill supplies the planning and review procedure
 inside Persistent. Selecting a skill does not enroll a chat in
 background execution. The `/ulw-loop <goal>` foreground shortcut belongs
 to the OMH terminal and local OMHER. Hermes keeps its native `/loop`
-timer. For the worker in Discord or Telegram use the explicit command
-below.
+timer. Request a background worker explicitly in Discord, Slack or Telegram.
 
 Load the current OMH plugin both in the gateway and in the assigned
 worker profile. Enable Hermes Kanban dispatch. Send the bot a direct
 message such as `/persistent start Check the overnight build and report
 any failures`. Include the context and any durable output destination.
-Wait for the Hermes task ID before closing the app.
+Wait for confirmation that the objective is queued or running before closing the app.
 `/persistent background <objective>` works the same way here.
 
+In a Slack DM, send `/hermes persistent start Check the overnight build`
+with the Hermes plugin command enabled. Use `/hermes agents review the API`
+or `/hermes dag implement the export and verify it` for foreground work.
+Native slash forms also work when registered and delivered by Hermes.
+An original Slack message must carry its own timestamp. A native slash
+payload must carry a trigger ID. The workspace, sender, channel, thread
+and arguments must agree with the event Hermes received. In a Slack thread,
+mention the bot followed by the command in a message. The thread root
+selects the conversation. A shared group DM cannot start a worker.
+
 The person must have access to `/persistent`, `/kanban` and `/goal`.
-The chat must be isolated to that sender. Use a single line of up to
-3,900 objective characters. A forwarded or edited message, a reply,
-an attachment, another bot or natural phrasing cannot start work. A
+The chat must be isolated to that sender. A DM is the simplest option.
+For groups, Hermes must have `group_sessions_per_user` enabled.
+When Hermes supplies a thread ID, also enable `thread_sessions_per_user`
+in groups. This includes a Slack channel message whose timestamp starts
+a thread. Leave a shared thread unchanged if people rely on its shared
+context and use a DM instead. Use a single line of up to
+3,900 objective characters. A forwarded or edited message, a quoted reply,
+an attachment, another bot or natural phrasing cannot start a worker.
+Discord and Telegram require a direct message or command outside a reply.
+A muted room blocks new starts and resumes while controls to pause and
+stop stay available. A
 busy chat or a host missing the necessary command hooks can return help
 without running the command. Retry while idle after checking status.
 
-Use the same chat to control the task.
+Use the same chat to control the task. In Slack DMs use `/hermes persistent` with the same arguments.
 
 | Command | Effect |
 | --- | --- |
-| `/persistent status` | Show the task, strategy, sessions, graph count and turn budget. |
+| `/persistent status` | Show the objective state, confirmed plan progress, changed strategy and available actions. |
 | `/persistent pause` | Hold the objective and block the native card. An already running operation can still finish. |
 | `/persistent resume` | Recheck consent, remaining budget and pending work before releasing the card. |
 | `/persistent stop` | Close the objective and archive its card. A stopped task cannot be resumed. |
 
 An identical start in that chat reuses the original task. A different
 objective must wait until the current one finishes or is stopped.
-Hermes can deliver native notifications to personal chats when automatic
-subscriptions are enabled. Check status directly in groups. A notification
+Hermes can deliver native notifications to Discord or Telegram DMs when
+automatic subscriptions are enabled. Check status directly in groups
+and Slack. The notification record lacks a Slack workspace binding. A notification
 does not start another model turn.
 
 **Earlier versions.** An existing tagged `[OMH Persistent]` Hermes goal

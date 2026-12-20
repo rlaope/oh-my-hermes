@@ -106,6 +106,21 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         )
         return json.loads(raw)
 
+    @unittest.skipUnless(os.name == "posix", "requires distinct trailing-space directory names")
+    def test_git_snapshot_keeps_trailing_space_in_checkout_name(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            sibling = Path(directory) / "repo"
+            root = Path(directory) / "repo "
+            for checkout in (sibling, root):
+                checkout.mkdir()
+                _init_git_repo(checkout)
+            before = workspace_tree_digest(root)
+            self.assertTrue(before)
+            (sibling / "extra.py").touch()
+            self.assertEqual(workspace_tree_digest(root), before)
+            (root / "extra.py").touch()
+            self.assertNotEqual(workspace_tree_digest(root), before)
+
     def test_inaccurate_met_line_is_refused_and_guard_holds_until_trusted_pass_on_exact_dirty_tree(self) -> None:
         self._define_observed(run="obs")
         handoff(self.home, "obs", "build")
@@ -264,8 +279,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertEqual(call(action="settle", run="subjective", node="verify", outcome="accepted")["status"], "ok")
         self.assertIsNone(self._complete())
 
-    def test_reuses_existing_lifecycle_receipt_on_clean_head_and_blocks_receipt_forgery(self) -> None:
-        # Clean worktree matching an existing OMH kanban_verification_receipt/v1 satisfies the check without running handoff commands.
+    def _prepare_lifecycle_reuse(self) -> None:
         self._define_observed(run="reused", check="python -m unittest test_fixture", prose=False)
         handoff(self.home, "reused", "build")
         self.assertEqual(call(action="settle", run="reused", node="build", outcome="accepted")["status"], "ok")
@@ -293,6 +307,25 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         )
         tok = self._token("reused", "verify")
         handoff(self.home, "reused", "verify", text=f"CRITERION suite #{tok}: met - reused host receipt")
+
+    def test_lifecycle_reuse_checks_untracked_files_hidden_by_git_config(self) -> None:
+        subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=self.repo, check=True)
+        self._prepare_lifecycle_reuse()
+        extra = self.repo / "test_extra.py"
+        extra.write_text("import unittest\n", encoding="utf-8")
+        refused = call(action="settle", run="reused", node="verify", outcome="accepted")
+        self.assertEqual(refused.get("reason"), "criteria_evidence_missing", refused)
+        extra.unlink()
+        self.assertEqual(call(action="settle", run="reused", node="verify", outcome="accepted")["status"], "ok")
+        self.assertIsNone(self._complete())
+        extra.touch()
+        blocked = self._complete()
+        self.assertIsNotNone(blocked)
+        self.assertIn("criteria_evidence_missing", blocked["message"])
+
+    def test_reuses_existing_lifecycle_receipt_on_clean_head_and_blocks_receipt_forgery(self) -> None:
+        # Clean worktree matching an existing OMH kanban_verification_receipt/v1 satisfies the check without running handoff commands.
+        self._prepare_lifecycle_reuse()
         self.assertEqual(call(action="settle", run="reused", node="verify", outcome="accepted")["status"], "ok")
         self.assertIsNone(self._complete())
 
@@ -313,6 +346,15 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         )
         self.assertIsNotNone(blocked_write)
         self.assertEqual(blocked_write["action"], "block")
+
+        # An unreadable local result must not silently fall back to a passing host receipt.
+        forged_target.parent.mkdir(parents=True, exist_ok=True)
+        forged_target.write_text("{", encoding="utf-8")
+        blocked = self._complete()
+        self.assertIsNotNone(blocked)
+        self.assertIn("criteria_evidence_missing", blocked["message"])
+        forged_target.unlink()
+        self.assertIsNone(self._complete())
 
     @unittest.skipUnless(os.name == "posix", "requires POSIX permissions")
     def test_untracked_script_mode_change_invalidates_observed_pass(self) -> None:

@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Hermes に仕事を任せ、各エージェントの進捗と検証結果を確認できます。**
+**Hermes-Agent のために作られたエージェンティックコーディングフレームワーク**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases) [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes) [![GitHub Contributors](https://img.shields.io/github/contributors/rlaope/oh-my-hermes?color=B9A3E9&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/graphs/contributors) [![GitHub Stars](https://img.shields.io/github/stars/rlaope/oh-my-hermes?color=EAAF55&labelColor=08070D&style=flat-square)](https://github.com/rlaope/oh-my-hermes/stargazers) [![License](https://img.shields.io/github/license/rlaope/oh-my-hermes?color=DDD7E9&labelColor=08070D&style=flat-square)](LICENSE) [![Docs](https://img.shields.io/badge/docs-omher.app-CE8FD2?labelColor=08070D&logo=readthedocs&logoColor=white&style=flat-square)](https://omher.app/ja/)
 
@@ -45,24 +45,29 @@ omh setup
   provider がモデルを拒否すると、黙ってダウングレードせず chain の次のモデルへ進みます。<br>
   `omh model` でピッカーが開きます。[lane ごとのモデル](docs/INSTALLATION.md#guided-model-setup)
 
-- **`/dag <タスク>` のグラフ実行。**<br>
-  目標は小さなノードのグラフになり、準備のできたノードから並列に走ります。<br>
-  各ノードはカテゴリのモデルと effort で動き、同時に走るノード同士は書き込み範囲を共有しません。<br>
-  別のノードが目標を確認し、失敗したノードは報告前に修復されます。
+- **信頼できる長期メモリ。**<br>
+  黙って記憶しません。候補ごとに、記憶・却下・保留を理由とともに残します。<br>
+  次のセッションは、タスクに合わせて順位付けし、トークン予算に収めた recall pack を受け取ります。<br>
+  メモリのレビュー時、OMH は Hermes のメモリファイルを読み取り専用で参照できます。
+
+- **Agents、DAG、Persistent。**<br>
+  **Agents** は独立したタスクを並列で進めます。実行中も各エージェントに個別に指示を出せます。<br>
+  **DAG** は不足している要件を質問で補い、手順を組み立て、着手できる作業から並列で進めて結果を検証します。<br>
+  **Persistent** は再試行しても同じ目標を追い続け、同じ修正が何度も失敗すると別の方法に切り替えます。
+
+- **LSP でコードをたどり、名前を変更。**<br>
+  言語サーバーを使って定義に移動し、参照を探し、名前を変更できます。<br>
+  別名や再エクスポート、スコープの異なる同名の変数も区別し、対象のシンボルだけを変更します。<br>
+  既定ではオフです。OMH プラグインの設定で `lsp_tools` を有効にしてください。
+
+- **OMH Native TUI (`omh`)。**<br>
+  `/agents <タスク>` で作業を始めると、一覧から各エージェントの進捗を確認したり、指示を出したり、停止したりできます。<br>
+  `/dag` では各ステップの依存関係、進捗、使用中のモデルをリアルタイムで確認できます。<br>
+  `/persistent status` で経過時間、ラウンド数、レビューの進捗を確認できます。必要に応じて目標の実行を一時停止・再開できます。
 
 - **必要なときに専門スキル。**<br>
   フロントエンド、バックエンド、Rust、セキュリティレビュー、検証ゲートなど 100 を超える `omh-*` スキル。<br>
   呼び出さなくても、ルーターが合うスキルをツール呼び出しとして実行に加えます。
-
-- **信頼できる長期メモリ。**<br>
-  黙って記憶しません。候補ごとに、記憶・却下・保留を理由とともに残します。<br>
-  次のセッションは、タスクに合わせて順位付けし、トークン予算に収めた recall pack を受け取ります。<br>
-  Hermes 自身のメモリは読みも書き換えもしません。
-
-- **OMH Native.**<br>
-  `omh` は Hermes の gateway 上で OMH 独自の TUI を開き、起動時の見た目は `/theme` で切り替えます。<br>
-  `/dag <タスク>` はボックスグラフを出し、lane ごとのモデル・effort・トークンが見えるライブツリーを表示します。<br>
-  エージェント一覧から steer や中断ができ、`!` でシェルを実行し、Esc Esc で巻き戻せます。
 
 - **「完了」の前に証拠。**<br>
   どの状態も、段階と確からしさを一緒に示します。<br>

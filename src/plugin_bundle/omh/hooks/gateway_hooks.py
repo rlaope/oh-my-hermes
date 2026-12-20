@@ -5,8 +5,8 @@ from __future__ import annotations
 import logging
 
 from .. import persistent_gateway
-from ..messenger_gate import gate_event
-from ..workflow_commands import expand_workflow_command
+from ..messenger_gate import gate_event, workflow_muted
+from ..workflow_commands import messenger_workflow, messenger_workflow_candidate
 
 _LOG = logging.getLogger(__name__)
 
@@ -25,9 +25,7 @@ async def pre_gateway_dispatch(event=None, gateway=None, session_store=None, **_
                 if persistent_gateway.candidate(event):
                     return await run(persistent_gateway.route, event, gateway, session_store)
                 text = getattr(event, "text", None)
-                if isinstance(text, str) and text.lstrip().startswith("/") and text.split(maxsplit=1)[0].lower() in (
-                    "/dag", "/agents",
-                ):
+                if messenger_workflow_candidate(text):
                     return await run(_workflow_alias, event, gateway)
     except Exception as exc:  # health: allow BLE001 -- the gate must never stop dispatch; fail open and log
         _LOG.warning("omh messenger gate failed open: %s", type(exc).__name__)
@@ -48,14 +46,14 @@ async def _acknowledge(ack) -> None:
 def _workflow_alias(event, gateway) -> dict[str, str] | None:
     """Only rewrite a person's task to its installed skill. The host still owns dispatch."""
     source = event.source
-    original = event.text.strip()
-    alias = original.split(maxsplit=1)[0][1:].lower()
-    if (source.platform.value not in ("discord", "telegram")
-            or not persistent_gateway.direct_event(event, source, gateway, command=alias)
-            or gateway._is_user_authorized_for_source(source) is not True):
+    if source.platform.value not in persistent_gateway.WORKFLOW_PLATFORMS:
         return None
-    expanded = expand_workflow_command(original)
-    if expanded == original:
+    workflow = messenger_workflow(event.text)
+    if workflow is None:
+        return None
+    alias, expanded = workflow
+    if (not persistent_gateway.direct_event(event, source, gateway, command=alias)
+            or gateway._is_user_authorized_for_source(source) is not True):
         return None
     target = expanded.split(maxsplit=1)[0][1:]
     if any(gateway._hm_quick_command(key)[1] is not None or gateway._check_slash_access(source, key)
@@ -73,4 +71,8 @@ def _workflow_alias(event, gateway) -> dict[str, str] | None:
             or (alias != "agents" and resolve_command(alias)) or resolve_command(target)
             or resolve_skill_command_key(alias) or resolve_skill_command_key(target) != "/" + target):
         return None
+    if workflow_muted(source):
+        return {"action": "skip", "reason": "muted_workflow"}
+    if not persistent_gateway.claim_event(event):
+        return {"action": "skip", "reason": "duplicate_workflow_event"}
     return persistent_gateway.rewrite(expanded)

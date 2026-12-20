@@ -1613,7 +1613,7 @@ export interface OpMap {
   /** Warm up or release Hermes' local STT/TTS engine (`POST /api/audio/{stt,tts}-lease`). */
   "voice.lease": {
     params: { bot: string; kind: "stt" | "tts"; lease: string; active: boolean };
-    result: { supported: boolean; active: boolean };
+    result: { supported: boolean; active: boolean; warning?: "failed" | "missing_msvcp" };
   };
   /** Persist `voice.voice_chat_mode` (`chained` | `gpt-live`) on the bot's Hermes profile. */
   "voice.set_mode": { params: { bot: string; mode: VoiceChatMode }; result: VoiceLiveStatus };

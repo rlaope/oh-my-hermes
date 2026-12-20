@@ -727,20 +727,51 @@ def unittest_none_executed(output: str) -> bool:
     # Only the trailing verbose result block belongs to this summary.
     passed = False
     skips = 0
-    for line in reversed(progress.splitlines()):
-        result = re.fullmatch(r"\S+ \([^)]+\) \.\.\. (ok|skipped .*|expected failure)", line)
+    lines = reversed(progress.splitlines())
+    for line in lines:
+        result = re.fullmatch(r"(.+) \.\.\. (ok|skipped .*|expected failure)", line)
         if not result:
             break
-        if result[1] == "ok":
+        # With a docstring, unittest -v prints the test identity one line
+        # above the description and outcome. Require that identity in either form.
+        identity = r"\S+ \([^)]+\)"
+        if not re.fullmatch(identity, result[1]) and not re.fullmatch(identity, next(lines, "")):
+            break
+        if result[2] == "ok":
             passed = True
-        elif result[1].startswith("skipped "):
+        elif result[2].startswith("skipped "):
             skips += 1
     return not passed or skips != int(skipped[1])
 
 
 def pytest_none_executed(output: str) -> bool:
     """Use the last pytest result line so earlier logged counts cannot mask a skip."""
-    for line in reversed(output.splitlines()):
+    # Forced color places SGR codes immediately before digits and markers.
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    # Classic progress (also -qq -s) has no suffix. Only treat a standalone
+    # marker stream as evidence so an isolated log line cannot decide a run.
+    if re.fullmatch(r"[sx]+", output.strip()):
+        return True
+    lines = reversed(output.splitlines())
+    for line in lines:
+        # pytest -qq omits the counts. A pass can be on an earlier wrapped
+        # row, but a previous completed run cannot supply one.
+        final = re.fullmatch(r"([.sx]+)\s+\[ *(?:100%|([0-9]+)/\2)\]", line.strip())
+        if final:
+            if "." in final[1]:
+                return False
+            for earlier in lines:
+                if final[2]:
+                    row = re.fullmatch(r"([.sx]+)\s+\[ *([0-9]+)/([0-9]+)\]", earlier.strip())
+                    if not row or row[3] != final[2] or row[2] == row[3]:
+                        break
+                else:
+                    row = re.fullmatch(r"([.sx]+)\s+\[ *[0-9]{1,2}%\]", earlier.strip())
+                    if not row:
+                        break
+                if "." in row[1]:
+                    return False
+            return True
         if re.search(r"\b[1-9]\d*\s+passed\b", line, re.IGNORECASE):
             return False
         if re.search(r"\b(?:no tests ran|0 passed|collected 0 items|\d+\s+(?:skipped|deselected|xfailed))\b",

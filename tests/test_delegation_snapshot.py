@@ -22,8 +22,7 @@ load_local_package()
 from _cli_harness import run_cli  # noqa: E402
 from _delegation_graphs import dag_export_run, graph, lane, nested, owner_mock, root, with_tokens  # noqa: E402
 from _delegation_state import PARENT, dispatched, homes, route, start, stop  # noqa: E402
-from omh.plugin_bundle.omh.delegation_ledger import ledger_key  # noqa: E402
-from omh.plugin_bundle.omh.delegation_ledger import posted_record, read_ledger  # noqa: E402
+from omh.plugin_bundle.omh.delegation_ledger import ledger_key, ledger_path, posted_record, read_ledger  # noqa: E402
 from omh.plugin_bundle.omh.delegation_snapshot import (  # noqa: E402
     LINE_CELLS,
     MESSENGER_PLATFORMS,
@@ -66,14 +65,14 @@ START3 = """\
 Dispatched three lanes.
 
 ```
-DAG · delegation · 3 tasks · 1 layer
+🔵 Agents · 3 tasks · 1 layer
 1  Refresh HUD docs · Polish HUD CLI · Update HUD tests
 ```"""
 END3 = """\
 All lanes are back.
 
 ```
-DAG · delegation · ended
+🔵 Agents · ended
 ✓ Done     Polish HUD CLI
 ✗ Failed   Update HUD tests (no model call)
 ▪ Stopped  Refresh HUD docs (interrupted)
@@ -124,14 +123,14 @@ class MomentTests(unittest.TestCase):
             self.assertIsNone(reply("Still working.", turn="turn-4"), "nothing changed: nothing is posted")
             home.usage("child-0", "claude-opus-5-5", last_seen=time.time())
             self.assertEqual(reply("Lane one runs.", turn="turn-5"),
-                             "Lane one runs.\n\nDAG delegation · 0/3 done · 1 running")
+                             "Lane one runs.\n\n🔵 Agents · 0/3 done · 1 running")
             home.usage("child-1", "glm-5.3-flash", last_seen=time.time())
             stop(home, "child-1", now=time.time())
             self.assertEqual(reply("Polish finished.", turn="turn-6"),
-                             "Polish finished.\n\nDAG delegation · 1/3 done · 1 running")
+                             "Polish finished.\n\n🔵 Agents · 1/3 done · 1 running")
             stop(home, "child-2", now=time.time())  # completed with no model call: a failure
             self.assertEqual(reply("Tests returned.", turn="turn-7"),
-                             "Tests returned.\n\nDAG delegation · 1/3 done · 1 running · 1 failed (Update HUD tests)")
+                             "Tests returned.\n\n🔵 Agents · 1/3 done · 1 running · 1 failed (Update HUD tests)")
             stop(home, "child-0", status="interrupted", now=time.time())
             self.assertEqual(reply("All lanes are back.", turn="turn-8"), END3)
             self.assertIsNone(reply("Anything else?", turn="turn-9"), "the end is posted once")
@@ -153,9 +152,30 @@ class MomentTests(unittest.TestCase):
 
             self.assertEqual((hud()["status"], len(hud()["nodes"]), hud()["chat"]["moment"]), ("active", 4, "start"))
             self.assertEqual(reply("Polish finished.", session=later, turn="turn-6"),
-                             "Polish finished.\n\nDAG delegation · 1/3 done · 0 running")
+                             "Polish finished.\n\n🔵 Agents · 1/3 done · 0 running")
             self.assertIsNone(reply("Still working.", session=later, turn="turn-7"), "the new segment's post counts")
             self.assertEqual(hud()["chat"]["moment"], "count")
+
+    def test_an_open_pre_upgrade_run_keeps_its_lanes_and_never_repeats_the_start(self) -> None:
+        with homes() as home:
+            three_lanes(home)
+            self.assertEqual(reply(), START3)
+            path = ledger_path(home.omh, PARENT)
+            old = json.loads(path.read_text(encoding="utf-8"))
+            old["posted"].pop("open_counts")
+            old["posted"]["counts"] = "0/3/0/0/"
+            path.write_text(json.dumps(old), encoding="utf-8")
+            self.assertIsNone(reply("Nothing changed.", turn="turn-4"))
+            home.usage("child-0", "claude-opus-5-5", last_seen=time.time())
+            self.assertEqual(reply("Progress.", turn="turn-5"), "Progress.\n\n🔵 Agents · 0/3 done · 1 running")
+            self.assertEqual(set(posted_record(home.omh, PARENT)["open_counts"]), {"agents"})
+
+    def test_a_display_cut_never_changes_the_messenger_denominator(self) -> None:
+        with homes() as home, patch("omh.plugin_bundle.omh.delegation_graph.GRAPH_NODE_LIMIT", 2):
+            three_lanes(home)
+            self.assertEqual(reply(), START3)
+            home.usage("child-0", "claude-opus-5-5", last_seen=time.time())
+            self.assertIn("🔵 Agents · 0/3 done · 1 running", reply("One running.", turn="turn-4"))
 
     def test_a_chat_post_never_carries_the_box_drawing(self) -> None:
         with homes() as home:
@@ -178,7 +198,7 @@ class MomentTests(unittest.TestCase):
                 home.usage(child, "claude-opus-5-5", last_seen=time.time())
                 stop(home, child, now=time.time())
             post = reply("A synchronous call came back.")
-            self.assertIn("DAG · delegation · ended", post)
+            self.assertIn("🔵 Agents · ended", post)
             self.assertIn("3 tasks · 3 done · 0 failed · 0 stopped", post)
             self.assertNotIn("layer", post)
             self.assertIsNone(reply("Next.", turn="turn-4"))
@@ -192,7 +212,7 @@ class MomentTests(unittest.TestCase):
             for child in ("child-0", "child-1", "child-2"):
                 home.usage(child, "claude-opus-5-5", last_seen=now + 60)
                 stop(home, child, now=now + 60)
-            self.assertIn("DAG · delegation · ended", reply("Back after lunch.", turn="turn-4"),
+            self.assertIn("🔵 Agents · ended", reply("Back after lunch.", turn="turn-4"),
                           "settled hours ago, past the graph's linger: the run's end still posts once")
 
     def test_a_new_run_after_an_end_lists_only_its_own_lanes(self) -> None:
@@ -207,7 +227,7 @@ class MomentTests(unittest.TestCase):
             home.session("child-9", "claude-opus-5-5", parent=PARENT)
             dispatched(home, ["sa-9"], delegation_id="deleg-2", turn="turn-5", now=time.time())
             post = reply("One more lane.", turn="turn-5")
-            self.assertIn("DAG · delegation · 1 task · 1 layer\n1  Write the release note\n", post)
+            self.assertIn("🔵 Agents · 1 task · 1 layer\n1  Write the release note\n", post)
             self.assertNotIn("Polish HUD CLI", post)
 
     def test_the_fingerprint_and_the_counts_keep_a_post_from_repeating(self) -> None:
@@ -233,7 +253,7 @@ class MomentTests(unittest.TestCase):
             sent = {"n": 1, "dispatch": {"child_session_id": "child-0", "subagent_id": "sa-0"}, "inconclusive": []}
             write_team(home, [unit("a", "Port the parser", [], [sent]), unit("b", "Wire the CLI", ["a"])], at=now - 5)
             with at(now):
-                self.assertIn("DAG · team hud-graph · 2 tasks · 2 layers\n1  Port the parser\n2  Wire the CLI", reply())
+                self.assertIn("🔵 Agents · team hud-graph · 2 tasks · 2 layers\n1  Port the parser\n2  Wire the CLI", reply())
             home.usage("child-0", "claude-opus-5-5", last_seen=now + 10)
             stop(home, "child-0", now=now + 20)
             passed = {**sent, "returned_at": "t", "check": {"outcome": "passed"}}
@@ -241,13 +261,13 @@ class MomentTests(unittest.TestCase):
                        at=now + 30)
             with at(now + 40):
                 self.assertEqual(reply("The parser passed.", turn="turn-4"),
-                                 "The parser passed.\n\nDAG team hud-graph · 1/2 done · 0 running")
+                                 "The parser passed.\n\n🔵 Agents · team hud-graph · 1/2 done · 0 running")
             stalled = now + 30 + STALL_SECONDS + 60
             with at(stalled - 120):
                 self.assertIsNone(reply("Waiting on the CLI part.", turn="turn-5"), "a quiet minute is not a stall")
             with at(stalled):
                 post = reply("Anything new?", turn="turn-6")
-            self.assertTrue(post.endswith("```\nDAG · team hud-graph · stalled\n✓ Done     Port the parser\n"
+            self.assertTrue(post.endswith("```\n🔵 Agents · team hud-graph · stalled\n✓ Done     Port the parser\n"
                                           "▪ Stopped  Wire the CLI (waiting)\n2 tasks · 1 done · 0 failed · 1 stopped\n```"),
                             post)
             renamed = {**passed}
@@ -262,7 +282,7 @@ class MomentTests(unittest.TestCase):
                               unit("b", "Wire the CLI", ["a"], [wiring])], at=stalled + 100)
             with at(stalled + 120):
                 post = reply("Wiring the CLI now.", turn="turn-8")
-            self.assertIn("DAG · team hud-graph · 1 task · 1 layer\n1  Wire the CLI\n", post,
+            self.assertIn("🔵 Agents · team hud-graph · 1 task · 1 layer\n1  Wire the CLI\n", post,
                           "the part that moved opens a run of its own; the closed part stays out")
 
     def test_a_team_that_has_sent_nothing_yet_posts_its_start(self) -> None:
@@ -274,7 +294,7 @@ class MomentTests(unittest.TestCase):
             write_team(home, [unit("a", "Port the parser", []), unit("b", "Wire the CLI", ["a"])], at=now - 5)
             with at(now):
                 post = reply("Planned two parts.")
-            self.assertIn("DAG · team hud-graph · 2 tasks · 2 layers", post)
+            self.assertIn("🔵 Agents · team hud-graph · 2 tasks · 2 layers", post)
             self.assertEqual(posted_record(home.omh, PARENT)["moment"], "start")
 
     def test_a_post_that_could_not_be_recorded_is_not_posted(self) -> None:
@@ -289,8 +309,8 @@ class CapTests(unittest.TestCase):
     def test_a_block_over_the_cap_falls_back_to_the_count_line_and_the_moment_passes(self) -> None:
         with homes() as home:
             three_lanes(home)
-            long_reply = "x" * 1_700  # 1,700 + the start block passes 90% of Discord's 2,000; the line does not
-            self.assertEqual(reply(long_reply), f"{long_reply}\n\nDAG delegation · 0/3 done · 0 running")
+            long_reply = "x" * 1_740  # sixty characters left for a short count, too few for a three-task block
+            self.assertEqual(reply(long_reply), f"{long_reply}\n\n🔵 Agents · 0/3 done · 0 running")
             self.assertEqual(posted_record(home.omh, PARENT)["moment"], "start")
             self.assertIsNone(reply("Short now.", turn="turn-4"), "the start was posted as its count line")
 
@@ -314,7 +334,7 @@ class CapTests(unittest.TestCase):
                 home.usage(child, "claude-opus-5-5", last_seen=time.time())
                 stop(home, child, now=time.time())
             long_reply = "y" * 1_700
-            self.assertEqual(reply(long_reply, turn="turn-4"), f"{long_reply}\n\nDAG delegation · 3/3 done · 0 running")
+            self.assertEqual(reply(long_reply, turn="turn-4"), f"{long_reply}\n\n🔵 Agents · 3/3 done · 0 running")
             self.assertEqual(posted_record(home.omh, PARENT)["phase"], "closed")
 
     def test_telegram_is_measured_in_utf16_units_and_matrix_in_bytes(self) -> None:
@@ -338,7 +358,7 @@ class CapTests(unittest.TestCase):
             self.assertIsNone(reply("Here is the diff:\n```python\nprint(1)\n"))
             self.assertEqual(read_ledger(home.omh, PARENT)["skipped"]["reason"], "graph_skipped_open_fence")
             kept = reply("Closed.\n```\ncode\n```\n  ", turn="turn-4")
-            self.assertTrue(kept.startswith("Closed.\n```\ncode\n```\n  \n\n```\nDAG ·"), kept[:60])
+            self.assertTrue(kept.startswith("Closed.\n```\ncode\n```\n  \n\n```\n🔵 Agents ·"), kept[:60])
 
 
 class SurfaceTests(unittest.TestCase):
@@ -346,7 +366,7 @@ class SurfaceTests(unittest.TestCase):
         for platform in sorted(MESSENGER_PLATFORMS):
             with self.subTest(platform=platform), homes() as home:
                 three_lanes(home)
-                self.assertIn("```\nDAG ·", reply(platform=platform))
+                self.assertIn("```\n🔵 Agents ·", reply(platform=platform))
         for platform in ("tui", "cli", "desktop", "subagent", "cron", "api_server", "", "Discord-ish"):
             with self.subTest(platform=platform), homes() as home:
                 three_lanes(home)
@@ -359,7 +379,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertIsNone(reply())
         with homes() as home, patch.dict(os.environ, {"OMH_SUBAGENT_GRAPH": "ON"}):
             three_lanes(home)
-            self.assertIn("```\nDAG ·", reply())
+            self.assertIn("```\n🔵 Agents ·", reply())
 
     def test_a_childs_own_turn_carries_nothing(self) -> None:
         with homes() as home:
@@ -372,7 +392,7 @@ class SurfaceTests(unittest.TestCase):
         ):
             three_lanes(home)
             composed = reply()
-            self.assertTrue(composed.startswith("Dispatched three lanes.\n\nStopping here.\n\n```\nDAG ·"))
+            self.assertTrue(composed.startswith("Dispatched three lanes.\n\nStopping here.\n\n```\n🔵 Agents ·"))
             with patch("omh.plugin_bundle.omh.delegation_snapshot.build_delegation_graph",
                        side_effect=AttributeError("bug")):
                 self.assertEqual(reply(turn="turn-9"), "Dispatched three lanes.\n\nStopping here.")
@@ -389,7 +409,7 @@ class TextTests(unittest.TestCase):
     def test_a_start_block_lists_eight_layers_and_counts_the_rest(self) -> None:
         deep = chain(11)
         block = start_block(deep, lanes_of(deep)).splitlines()
-        self.assertEqual(block[1], "DAG · team ulw · 11 tasks · 11 layers")
+        self.assertEqual(block[1], "🔵 Agents · team ulw · 11 tasks · 11 layers")
         self.assertEqual(block[2:4], ["1  Stage 0 part 0", "2  Stage 1 part 0"])
         self.assertEqual(block[9], "8  Stage 7 part 0")
         self.assertEqual(block[10:], ["+3 more", "```"])
@@ -422,9 +442,9 @@ class TextTests(unittest.TestCase):
                  lane("c", "Fix the parser", "deep", "m", "", "failed", order=3),
                  lane("d", "Write notes", "quick", "m", "", "done", order=4)]
         self.assertEqual(count_line("delegation", tally(lanes)),
-                         "DAG delegation · 1/4 done · 1 running · 2 failed (Port the auth module)")
+                         "🔵 Agents · 1/4 done · 1 running · 2 failed (Port the auth module)")
         self.assertEqual(count_line("delegation", tally(lanes[1:2] + lanes[3:])),
-                         "DAG delegation · 1/2 done · 1 running")
+                         "🔵 Agents · 1/2 done · 1 running")
 
     def test_a_lanes_token_count_never_reaches_a_chat_post(self) -> None:
         # Messengers do not change: the start, count and end texts read no count, so a lane's `output_tokens`
@@ -447,7 +467,7 @@ class TextTests(unittest.TestCase):
                  lane("c", "Write notes", "quick", "m", "", "done", order=3)]
         settled = end_block(graph([root(), *lanes], []), lanes)
         self.assertEqual(settled.splitlines()[1:-1], [
-            "DAG · delegation · ended",
+            "🔵 Agents · ended",
             "✓ Done     Write notes",
             "✗ Failed   Port the auth module (timeout)",
             "▪ Stopped  Refresh docs (no news)",
@@ -456,7 +476,7 @@ class TextTests(unittest.TestCase):
         ])
         running = lanes + [lane("d", "Rotate keys", "deep", "m", "", "running", order=4)]
         lines = end_block(graph([root(), *running], []), running).splitlines()
-        self.assertEqual(lines[1], "DAG · delegation · so far")
+        self.assertEqual(lines[1], "🔵 Agents · so far")
         self.assertIn("● Working  Rotate keys", lines)
         self.assertEqual(lines[-2], "4 tasks · 1 done · 1 failed · 1 stopped · 1 working")
 
@@ -480,9 +500,17 @@ class TextTests(unittest.TestCase):
         self.assertIn("1  untitled", start_block(layered, nameless).splitlines())
         self.assertIn("✗ Failed   untitled (timeout)", end_block(layered, nameless).splitlines())
         self.assertEqual(count_line("delegation", tally(nameless)),
-                         "DAG delegation · 0/1 done · 0 running · 1 failed (untitled)")
+                         "🔵 Agents · 0/1 done · 0 running · 1 failed (untitled)")
         self.assertEqual(added_clause([("repair", ""), ("extend", "CSV export")]),
                          "+2 added (repair: untitled, extend: CSV export)")
+
+    def test_an_internal_session_fallback_never_becomes_a_task_title(self) -> None:
+        child = lane("a", "session private1", "quick", "m", "", "failed", order=1)
+        child["session_tail"] = "private1"
+        run = graph([root(), child], [])
+        for text in (start_block(run, [child]), end_block(run, [child]), count_line("delegation", tally([child]))):
+            self.assertIn("untitled", text)
+            self.assertNotIn("private1", text)
 
 
 class HudTests(unittest.TestCase):

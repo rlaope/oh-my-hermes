@@ -59,6 +59,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from _cli_harness import run_cli
@@ -83,6 +84,7 @@ from omh.install.self_update_platform import (  # noqa: E402
     WINDOWS_JUNCTION_COMMAND,
 )
 from omh.plugin_bundle.omh.tools.evidence_tool import _DEFAULT_ALLOWLIST  # noqa: E402
+from omh.plugin_bundle.omh import persistent_gateway  # noqa: E402
 from omh.skills.catalog_types import CODING_INTENTS  # noqa: E402
 from omh.workflows.goal_loop import build_authority_envelope  # noqa: E402
 
@@ -811,6 +813,39 @@ def _calls_to(tree: ast.Module, functions: frozenset[str]) -> list[tuple[str, in
         if name in functions:
             found.append((name, node.lineno))
     return found
+
+
+class PersistentMessengerBoundary(unittest.TestCase):
+    def test_progress_support_does_not_grant_background_authority(self):
+        from omh.plugin_bundle.omh.delegation_snapshot import MESSENGER_PLATFORMS
+
+        self.assertEqual(persistent_gateway.WORKFLOW_PLATFORMS, {"discord", "slack", "telegram"})
+        for platform in MESSENGER_PLATFORMS:
+            source = SimpleNamespace(platform=SimpleNamespace(value=platform))
+            event = SimpleNamespace(source=source, text="/persistent start Verify the build")
+            self.assertEqual(persistent_gateway.candidate(event), platform in {"discord", "slack", "telegram"})
+            with patch.object(persistent_gateway.persistent_chat, "execute") as execute:
+                persistent_gateway.command("start Verify the build", source=source, platform=platform)
+                execute.assert_not_called()
+
+    def test_slack_message_and_slash_identities_are_required_independently(self):
+        source = SimpleNamespace(platform=SimpleNamespace(value="slack"), scope_id="T1",
+                                 user_id="U1", chat_id="D1", chat_type="dm")
+        event = SimpleNamespace(source=source, text="/persistent status", message_id="12.34",
+                                message_type=SimpleNamespace(value="command"), allow_gateway_control=True)
+        for original, identity in (
+            (dict(type="message", user="U1", channel="D1", team="T1", text=event.text, ts="12.34"), "ts"),
+            (dict(command="/hermes", user_id="U1", channel_id="D1", team_id="T1",
+                  text="persistent status", trigger_id="tr.123"), "trigger_id"),
+        ):
+            with self.subTest(identity=identity):
+                event.raw_message = original
+                self.assertTrue(persistent_gateway.direct_event(event, source, None))
+                event.raw_message = {k: v for k, v in original.items() if k != identity}
+                self.assertFalse(persistent_gateway.direct_event(event, source, None))
+                event.raw_message = original
+                with patch.object(source, "scope_id", "T2"):
+                    self.assertFalse(persistent_gateway.direct_event(event, source, None))
 
 
 class NoHiddenProcessSpawn(unittest.TestCase):
@@ -2584,7 +2619,7 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "files to include in the tree digest. Read-only index/worktree listing, names no remote"
     ),
     ("src/plugin_bundle/omh/kanban_dag_evidence.py", ("status",)): (
-        "`git status --porcelain` in the Kanban DAG evidence binder: reuses a lifecycle receipt only "
+        "`git status --porcelain=v1 --untracked-files=all` in the Kanban DAG evidence binder: reuses a lifecycle receipt only "
         "when the worktree is clean. Read-only status check, names no remote, writes nothing"
     ),
 }

@@ -101,9 +101,12 @@ def _git_tree_digest(root: Path) -> str:
     rc_top, top_raw = _git_output(
         _evidence_tool.run_verification_command(["git", "rev-parse", "--show-toplevel"], workdir=root, timeout=_GIT_TIMEOUT_SECONDS)
     )
-    if rc_top != 0 or not top_raw.strip():
+    top = top_raw.removesuffix("\n")
+    if rc_top != 0 or not top:
         return ""
-    repo_root = Path(top_raw.strip())
+    repo_root = Path(top)
+    if not root.is_relative_to(repo_root):
+        return ""
     rc_head, head_raw = _git_output(
         _evidence_tool.run_verification_command(["git", "rev-parse", "HEAD"], workdir=repo_root, timeout=_GIT_TIMEOUT_SECONDS)
     )
@@ -213,7 +216,10 @@ def _git_clean_head(workspace: str | Path | None) -> str:
     if rc != 0 or inside.strip() != "true":
         return ""
     rc_status, status_raw = _git_output(
-        _evidence_tool.run_verification_command(["git", "status", "--porcelain"], workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS)
+        _evidence_tool.run_verification_command(
+            ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+            workdir=resolved, timeout=_GIT_TIMEOUT_SECONDS,
+        )
     )
     if rc_status != 0 or status_raw.strip():
         return ""
@@ -267,11 +273,14 @@ def read_observed_receipt(
         if path.stat().st_size > _MAX_RECEIPT_BYTES:
             return None
         parsed = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         return None
     if not isinstance(parsed, dict) or parsed.get("schema_version") != EVIDENCE_RECEIPT_SCHEMA:
         return None
-    if parsed.get("status") not in VALID_EVIDENCE_STATUSES or parsed.get("source") not in VALID_EVIDENCE_SOURCES:
+    status, source = parsed.get("status"), parsed.get("source")
+    if not isinstance(status, str) or status not in VALID_EVIDENCE_STATUSES:
+        return None
+    if not isinstance(source, str) or source not in VALID_EVIDENCE_SOURCES:
         return None
     if not isinstance(parsed.get("tree_digest"), str) or not _TREE_DIGEST_RE.fullmatch(parsed["tree_digest"]):
         return None
@@ -330,6 +339,13 @@ def record_observed_receipt(
 def classify_probe_status(result: Mapping[str, Any]) -> str:
     """Map an allowlisted `omh_gather_evidence` command result to passed/failed/skipped."""
     exit_code = result.get("exit_code")
+    # The local runner already checked the full output using the parsed command.
+    # A second parser can mistake another framework's logged summary for this run.
+    if result.get("evidence_type") == "observed_local_command":
+        if result.get("reason") == "no tests ran":
+            return "skipped"
+        return "passed" if exit_code == 0 and result.get("passed") is True else "failed"
+
     combined = "\n".join(
         str(result.get(key) or "") for key in ("output", "output_tail", "stdout", "stderr", "reason") if result.get(key)
     )
@@ -405,6 +421,19 @@ def record_from_evidence_probe(
             omh_home, **target, tree_digest=tree_after, status=classify_probe_status(result),
             source="omh_gather_evidence", exit_code=result.get("exit_code"),
         )
+
+
+def _receipt_absent(path: Path | None) -> bool:
+    """Only a missing result permits fallback. A broken or unreadable one still takes precedence."""
+    if path is None:
+        return False
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def _matching_lifecycle_receipt(
@@ -483,7 +512,8 @@ def verify_observed_criteria(
         wanted_check = normalize_check_id(item["check"])
         receipt = read_observed_receipt(omh_home, dispatch_digest=dispatch, run=run_id, criterion_id=cid)
         if receipt is None:
-            reused = record.get("kanban_dispatch") and _matching_lifecycle_receipt(
+            path = receipt_path(omh_home, dispatch, run_id, cid)
+            reused = record.get("kanban_dispatch") and _receipt_absent(path) and _matching_lifecycle_receipt(
                 omh_home,
                 board=board,
                 task_id=task_id,

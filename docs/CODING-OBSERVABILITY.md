@@ -99,9 +99,30 @@ The tree appears when the work has dependencies or nested delegation.
 
 The old loop's planning, implementation and review cycle now runs
 inside the Persistent budget. It does not start another controller.
-`/ulw-loop <goal>` is a local foreground shortcut. In Discord and Telegram
-use `/persistent start <goal>` explicitly for a background task. Hermes'
-native `/loop 5m` timer and `/goal` controls keep their own behavior.
+`/ulw-loop <goal>` is a local foreground shortcut. Hermes' native
+`/loop 5m` timer and `/goal` controls keep their own behavior.
+
+### Asking for work in a messenger
+
+| Where | Agents and DAG | Persistent background work |
+| --- | --- | --- |
+| Discord and Telegram | `agents review the API and tests` or `/dag fix the build` | `/persistent start Fix the build and verify it` |
+| Slack | `agents review the API and tests` or `/hermes dag fix the build` | `/hermes persistent start Fix the build and verify it` |
+| Mattermost and Matrix | Existing Hermes routing and progress replies | No OMH background shortcut |
+
+In a DM or a sender-isolated conversation, start a message with a clear
+task such as `dag build the checkout screen and verify payment`. Hermes
+can ask for a missing decision, plan the steps, build and verify within
+the same request. There is no separate interview command to remember.
+A question about a workflow or a quoted example leaves the shortcuts idle.
+Bare `/agents` keeps its native dashboard action. Normal requests still
+use Hermes routing. A description of a long task alone cannot start
+background work.
+
+Slack needs an enabled Hermes command and a workspace-bound original event.
+In a Slack thread, mention the bot and type the command in the message,
+for example `@bot /persistent status`. Use the same conversation for
+controls. See the [supported events and permissions](HERMES_AGENT_INTEGRATION_RUNBOOK.md#persistent-mode-in-external-hermes-clients).
 
 What the delegated work of one conversation looks like as a graph: who started
 whom, and, for parts with recorded dependencies, what waits on what. A header
@@ -230,20 +251,24 @@ Where it shows:
 - **Slack, Discord, Telegram, Mattermost and Matrix** never get the box
   drawing. They see a delegated run, the conversation's lanes that no end
   post has closed yet, at three moments. Each is appended to the reply Hermes
-  is already sending; OMH sends no message of its own.
+  is already sending. 🔵 Agents covers ordinary workers and teams. 🟣 DAG
+  counts only the recorded steps of a plan. If a worker runs alongside
+  a three-step DAG, its progress and finish are tracked separately.
+  The DAG still has three steps, even when the worker finishes later.
   - **Start, once:** a code block with the run's size, then one line per
     layer listing its tasks' titles. It has at most eight layer lines, then
     `+N more` for the tasks left out. A line names the titles that fit 72
     cells and counts the rest (`+2`).
 
     ```
-    DAG · delegation · 3 tasks · 1 layer
+    🔵 Agents · 3 tasks · 1 layer
     1  Refresh HUD docs · Polish HUD CLI · Update HUD tests
     ```
 
-  - **During:** no graph. On a turn where the counts changed since the last
-    post, one plain line:
-    `DAG delegation · 1/3 done · 1 running · 1 failed (Update HUD tests)`.
+  - **During** a change in progress can add a single line such as
+    `🔵 Agents · 1/3 done · 1 running · 1 failed (Update HUD tests)` or
+    `🟣 DAG export feature · 1/3 done · 1 running`. A pause also matters
+    when the counts stay the same. A decision or blocker takes precedence.
   - **End, once:** each lane under Done, Failed or Stopped, the lane that
     failed first (by when Hermes reported it stopped), and the totals. It goes
     on the first reply after every lane has settled. A run a start opened also
@@ -258,7 +283,7 @@ Where it shows:
     recorded) is listed only while one is in flight, so an end post has none.
 
     ```
-    DAG · delegation · ended
+    🔵 Agents · ended
     ✓ Done     Polish HUD CLI
     ✗ Failed   Update HUD tests (no model call)
     ▪ Stopped  Refresh HUD docs (interrupted)
@@ -272,7 +297,7 @@ Where it shows:
   that has sent nothing yet gets its start too. Nothing is posted when the
   graph's fingerprint (structure, states and labels, never elapsed time) is
   the one last posted, unless time alone has brought a stalled end, or when a
-  running run's counts did not change. Nothing is posted unless the post can
+  running workflow's progress and hold state did not change. Nothing is posted unless the post can
   be recorded in the ledger. A start or
   end block goes only when it and the reply together fit nine tenths of the
   platform's single-message cap, measured the way Hermes' adapter measures it:
@@ -550,6 +575,7 @@ strategy on a missing report, a cancelled node or a human decision.
 | Where you ask | What to send | What happens when you leave |
 | --- | --- | --- |
 | Discord or Telegram DM | `/persistent start Check the latest build and summarize failures` | A Hermes Kanban worker owns the task. |
+| Slack DM with the command enabled | `/hermes persistent start Check the latest build and summarize failures` | The same worker runs. Check `/hermes persistent status` in this DM. |
 | OMH terminal or local OMHER Bot Chat | `/persistent background Compare the reports in /work/reports and summarize the differences` | Wait for the task ID. The worker can continue after you close the window. |
 | Same local conversation | `/persistent start Fix the failing tests and verify the fix` | The foreground loop pauses when you leave. |
 
@@ -560,6 +586,14 @@ the original chat and Hermes removes it after completion. Specify a
 durable destination for files you want to keep. The card stores the
 request. A receipt confirms its current state, not its completion.
 
+A status such as `🟢 Persistent · 🟣 DAG · 1/3 tasks done · running in the background`
+describes a confirmed current attempt. Its fraction belongs to that DAG.
+A finished attempt can leave the objective open. If the current attempt
+cannot be confirmed, the reply gives only the objective state. Holds
+explain the next available action. A finished card without review evidence
+stays unverified.
+
+- On Slack use `/hermes persistent status` and the same control verbs in the original chat.
 - On Discord or Telegram use `/persistent status`, `/persistent pause`,
   `/persistent resume` or `/persistent stop` in the same chat. See the
   [integration runbook](HERMES_AGENT_INTEGRATION_RUNBOOK.md#persistent-mode-in-external-hermes-clients)

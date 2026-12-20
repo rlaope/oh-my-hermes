@@ -34,6 +34,24 @@ def _highlights_table(text: str) -> list[str]:
 
 
 class ReadmeHighlightsTests(unittest.TestCase):
+    def test_workflow_highlights_and_tui_controls_in_every_language(self) -> None:
+        for path in sorted(Path(".").glob("README*.md")):
+            with self.subTest(readme=path.name):
+                text = path.read_text(encoding="utf-8")
+                blocks = re.findall(r"^- \*\*.+?(?:\n  .+)*$", text, re.MULTILINE)
+                model, memory, workflows, lsp, tui = blocks[:5]
+                self.assertIn("`omh model`", model)
+                self.assertIn("Hermes", memory)
+                self.assertEqual(
+                    re.findall(r"\*\*(Agents|DAG|Persistent)\*\*", workflows),
+                    ["Agents", "DAG", "Persistent"],
+                )
+                self.assertIn("`lsp_tools`", lsp)
+                self.assertIn("OMH Native TUI", tui)
+                self.assertRegex(tui, r"`/agents <[^>]+>`")
+                self.assertIn("`/dag`", tui)
+                self.assertIn("`/persistent status`", tui)
+
     def test_highlights_are_two_column_capability_tables(self) -> None:
         lifecycle_contracts = {
             "README.md": (
