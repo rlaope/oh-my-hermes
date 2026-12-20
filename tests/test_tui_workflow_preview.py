@@ -28,6 +28,7 @@ class WorkflowDraftTests(unittest.TestCase):
             ("agents", "/agents", "Review all three docs in parallel"),
             ("agents", "AGENTS:", "로그인 버그 고쳐줘"),
             ("agents", "agents", "Review the API and tests"),
+            ("agents", "agents", "Review this"),
             ("agents", "agents", "API랑 테스트 병렬로 검토해줘"),
             ("agents", "/ulw-work", "Review the build"),
             ("agents", "ulw work", "Fix the tests"),
@@ -55,6 +56,9 @@ class WorkflowDraftTests(unittest.TestCase):
             "/agents", "Agents:", "agents", "/agents list", "/agents 20261212_120000_a12b",
             "agents are helpful", "agents run in parallel", "Agents: what are you doing?",
             "Agents: why are these failing", "agents 사용법을 알려줘", "agents 실행하지 말아줘",
+            "agents please", "agents please explain how this works", "Agents: can you explain the difference",
+            "agents review docs by default", "Agents: 설명 좀 해줘", "agents run in the background",
+            "Agents: vs persistent", "agents review the tests, not now", "agents run status", "/agents start",
             "agents 설정을 설명해줘", "agents 설정을 알려 주세요", "agents 검토하되 아직 시작하지 마",
             "agents review the docs, but do not start yet", "Agents: Review the code, don’t run it yet",
             "agents 실행 상태 보여줘", "Agents: do not run", "Agents: 이거 하지마",
@@ -69,6 +73,7 @@ class WorkflowDraftTests(unittest.TestCase):
             "persistent background fix the project", "persistent failures in the build", "persistent status",
             "I saw /persistent start Fix the tests", "persistent start what is the difference?",
             "persistent start 실행하지 마", "persistent start help", "persistent mode 설명해줘",
+            "persistent 언제까지 해줘", "/persistent start show the status", "persistent start please",
             "persistent 작업 취소해줘", "persistent 상태 알려줘", "persistent 사용법을 알려줘",
             "persistent vs agents", "persistent start do not run", "끝날 때까지 계속해줘 라고 말해줘",
         ):
@@ -87,7 +92,7 @@ class WorkflowDraftTests(unittest.TestCase):
         for text in ("/persistent start Fix tests", "/ulw-loop Fix tests", "/persistent background Fix tests"):
             self.assertEqual(draft_aura(text, policy="off"), PLAIN)
         self.assertEqual(draft_aura("Fix the build", armed=True).kind, "persistent")
-        for text in ("", "/persistent stop", "!echo x", "What is the mode?", "/agents list"):
+        for text in ("", "/persistent stop", "!echo x", "What is the mode?", "/agents list", "please", "run failed", "안녕"):
             self.assertEqual(draft_aura(text, armed=True), PLAIN)
 
     def test_parallel_glints_and_continuous_return_path_survive_narrow_layouts(self):
