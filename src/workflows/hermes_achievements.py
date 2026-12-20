@@ -452,11 +452,25 @@ def _agent_profile(summary: dict[str, Any], *, observed: bool) -> dict[str, Any]
     return profile
 
 
+def _unlock_time(text: str) -> float:
+    try:
+        epoch = float(text)
+    except ValueError:
+        try:
+            moment = datetime.fromisoformat(text)
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=timezone.utc)
+            return moment.timestamp()
+        except (ValueError, OverflowError, OSError):
+            return -math.inf
+    return epoch if math.isfinite(epoch) else -math.inf
+
+
 def _recent_unlocks(badges: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
     unlocked = [badge for badge in badges if badge["state"] == "unlocked"]
     dated = sorted(
         (badge for badge in unlocked if badge["unlocked_at"]),
-        key=lambda badge: badge["unlocked_at"],
+        key=lambda badge: _unlock_time(badge["unlocked_at"]),
         reverse=True,
     )
     undated = [badge for badge in unlocked if not badge["unlocked_at"]]
