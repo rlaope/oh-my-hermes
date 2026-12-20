@@ -2100,7 +2100,7 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
         "state": state,
         "counts": dag_run.counts(record, derived),
         "status_line": dag_run.status_line(record, derived, added=dag_added_clause(record, derived, shown), now=now,
-                                           limits=limits),
+                                           limits=limits, messenger=shown is not None),
         "nodes": dag_run.node_rows(record, derived, now),
         "exports": [],
         "claim_boundary": dag_run.DAG_CLAIM_BOUNDARY,

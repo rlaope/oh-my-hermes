@@ -1,4 +1,4 @@
-"""Direct Discord and Telegram commands for a persistent Hermes worker.
+"""Direct Discord, Slack and Telegram commands for a persistent Hermes worker.
 
 Pre-dispatch sees the original platform event but precedes native authorization.
 It can issue a one-use ticket, never create work. The registered slash handler
@@ -19,14 +19,16 @@ import threading
 import time
 from typing import Any
 
-from . import persistent_chat, persistent_input, runtime_paths
+from . import messenger_gate, persistent_chat, persistent_input, runtime_paths, slack_workflow_event
 
+WORKFLOW_PLATFORMS = frozenset({"discord", "slack", "telegram"})
 _PREFIX = "[OMH Persistent] "
 _COMMAND = re.compile(r"/persistent(?:\s|$)", re.IGNORECASE)
 _NOTICES = {
     "disabled": persistent_input.DISABLED,
     "access": "This profile requires access to /persistent, /goal and /kanban for background work.",
-    "scope": "Use a private Discord or Telegram chat with the bot and type /persistent start <objective> directly.",
+    "scope": ("Use a DM or sender-isolated chat and type /persistent start <objective> directly. "
+              "No change confirmed."),
     "input": "Send /persistent start followed by a single-line objective of up to 3900 characters.",
     "busy": "This chat already has an objective. Check /goal status before changing it.",
     "blocked": "Could not confirm this chat's goal state. Check /goal status. No new work was requested.",
@@ -56,6 +58,8 @@ _UNCONFIRMED = "No change confirmed. Check /persistent status or Hermes Kanban b
 def _scope(source: object, key: str, home: Path) -> str:
     identity = [str(home), key, source.platform.value, str(source.chat_id), str(source.user_id),
                 str(_field(source, "thread_id") or ""), str(_field(source, "scope_id") or "")]
+    if source.platform.value == "slack":
+        identity.append(source.chat_type)
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
@@ -78,7 +82,7 @@ def _redeem(token: str, source: object, session_key: str, platform: str) -> str:
             or platform != source.platform.value or session_key != ticket.session_key or not _owned()):
         return _UNCONFIRMED
     gateway, home, action = ticket.gateway, ticket.home, ticket.action
-    if (gateway._is_user_authorized_for_source(source) is not True
+    if (not _isolated(source, gateway) or gateway._is_user_authorized_for_source(source) is not True
             or _scope(source, session_key, home) != ticket.scope
             or gateway._session_key_for_source(source) != session_key
             or Path(gateway._resolve_profile_home_for_source(source)) != home
@@ -86,6 +90,8 @@ def _redeem(token: str, source: object, session_key: str, platform: str) -> str:
                    for name in ("persistent", "kanban", "goal"))):
         return _NOTICES["access"]
     if action in ("start", "background", "resume"):
+        if messenger_gate.workflow_muted(source):
+            return _UNCONFIRMED
         if persistent_input.policy(home) == "off":
             return _NOTICES["disabled"]
         goal, other = _control(ticket.store, session_key)
@@ -96,6 +102,15 @@ def _redeem(token: str, source: object, session_key: str, platform: str) -> str:
 
 def command(raw_args: str = "", *, source=None, session_key="", platform="", **_kwargs: Any) -> str:
     """Only a freshly admitted event can mutate a task. Other clients get guidance."""
+    reply = _command_reply(raw_args, source, session_key, platform)
+    if platform == "slack" and "/persistent" in reply:
+        if getattr(source, "thread_id", None):
+            return reply + " In this Slack thread, mention the bot before each /persistent command."
+        return reply.replace("/persistent", "/hermes persistent")
+    return reply
+
+
+def _command_reply(raw_args: str, source: object, session_key: str, platform: str) -> str:
     if raw_args.startswith("admit "):
         try:
             return _redeem(raw_args[6:], source, session_key, platform)
@@ -103,7 +118,7 @@ def command(raw_args: str = "", *, source=None, session_key="", platform="", **_
             return _UNCONFIRMED
     if raw_args in _NOTICES:
         return _NOTICES[raw_args]
-    if platform in ("discord", "telegram") and raw_args and raw_args != "help":
+    if platform in WORKFLOW_PLATFORMS and raw_args and raw_args != "help":
         return ("No change confirmed. Retry /persistent when this chat is idle. "
                 "If this gateway lacks background support, update Hermes and OMH. "
                 "For legacy goals check /goal status before using /goal pause or /goal clear.")
@@ -122,7 +137,7 @@ def command(raw_args: str = "", *, source=None, session_key="", platform="", **_
         hint = {"stop": " Use /stop to interrupt the current turn too.",
                 "pause": "", "resume": " Native resume grants a fresh budget."}[action]
         return f"{reason} {status} If it is the intended goal, send /goal {control}.{hint}"
-    return ("In a personal Discord or Telegram chat, use /persistent start <objective>, "
+    return ("In a DM or sender-isolated chat on Discord, Slack or Telegram, use /persistent start <objective>, "
             "/persistent status, /persistent pause, /persistent resume or /persistent stop. "
             "Hermes runs the task in Kanban while the gateway is online. Include all necessary context "
             "and a durable destination for files. Use /stop to interrupt a running chat turn.")
@@ -145,22 +160,49 @@ def candidate(event: object) -> bool:
     text = getattr(event, "text", None)
     source = getattr(event, "source", None)
     platform = getattr(getattr(source, "platform", None), "value", None)
-    return platform in ("discord", "telegram") and isinstance(text, str) and bool(_COMMAND.match(text.strip()))
+    return platform in WORKFLOW_PLATFORMS and isinstance(text, str) and bool(_COMMAND.match(text.strip()))
+
+
+def claim_event(event: object) -> bool:
+    """After checking the original command and permissions, drop a repeated Slack delivery."""
+    return event.source.platform.value != "slack" or slack_workflow_event.claim(event)
+
+
+def _isolated(source: object, gateway: object) -> bool:
+    if any(_field(source, k) for k in ("shared_session", "is_bot", "profile_route_rejected",
+                                       "delivered_via_upstream_relay", "detached_route")):
+        return False
+    if getattr(source, "chat_type", None) == "dm":
+        return True
+    if getattr(source, "chat_type", None) not in ("thread", "group", "channel"):
+        return False
+    config = getattr(gateway, "config", None)
+    if _field(config, "group_sessions_per_user") is not True:
+        return False
+    return not (_field(source, "thread_id") or _field(source, "prospective_thread_id")) or (
+        _field(config, "thread_sessions_per_user") is True)
 
 
 def direct_event(event: object, source: object, gateway: object, *, command: str = "persistent") -> bool:
     """Only a directly typed command, or its matching native slash interaction, can be rewritten."""
     if (getattr(event, "allow_gateway_control", False) is not True
             or getattr(getattr(event, "message_type", None), "value", None) not in ("text", "command")
-            or any(_field(event, k) for k in ("internal", "edit_revision", "media_urls", "reply_to_message_id",
+            or any(_field(event, k) for k in ("internal", "edit_revision", "media_urls",
                                               "reply_to_text", "_fifo_only", "_hermes_startup_restore_replay",
                                               "_turn_origin", "_restored_native_input"))
-            or any(_field(source, k) for k in ("shared_session", "is_bot", "profile_route_rejected",
-                                               "delivered_via_upstream_relay", "detached_route"))):
+            or source is not getattr(event, "source", None) or not _isolated(source, gateway)):
         return False
     uid = getattr(source, "user_id", None)
     raw = getattr(event, "raw_message", None)
-    if not uid or not getattr(source, "chat_id", None) or not raw:
+    if (not uid or not getattr(source, "chat_id", None) or not raw
+            or (getattr(event, "user_id", None) and str(event.user_id) != str(uid))
+            or any(_field(raw, k) for k in ("forward_origin", "forward_date", "forward_from", "forward_from_chat",
+                                             "is_automatic_forward", "message_snapshots", "webhook_id", "edit_date",
+                                             "edited_at"))):
+        return False
+    if source.platform.value == "slack":
+        return slack_workflow_event.direct(event, gateway, command)
+    if getattr(event, "reply_to_message_id", None):
         return False
     # A rewritten command, rich preview, or forwarded payload must not stand in for the person's text.
     if _field(raw, "user") and not _field(raw, "author") and not _field(raw, "from_user"):
@@ -177,23 +219,9 @@ def direct_event(event: object, source: object, gateway: object, *, command: str
         return False
     if not (getattr(event, "message_id", None) or _field(raw, "id")):
         return False
-    if any(_field(raw, k) for k in ("forward_origin", "forward_date", "forward_from", "forward_from_chat",
-                                    "is_automatic_forward", "message_snapshots", "webhook_id", "edit_date", "edited_at")):
-        return False
     sender = _field(raw, "from_user") or _field(raw, "author") or _field(raw, "user")
-    if (not sender or str(_field(sender, "id")) != str(uid) or _field(sender, "bot") or _field(sender, "is_bot")
-            or (getattr(event, "user_id", None) and str(event.user_id) != str(uid))):
-        return False
-    if getattr(source, "chat_type", None) == "dm":
-        return True
-    # Shared threads are unsafe even when the gateway permits the sender.
-    if getattr(source, "chat_type", None) not in ("thread", "group", "channel"):
-        return False
-    config = getattr(gateway, "config", None)
-    if _field(config, "group_sessions_per_user") is not True:
-        return False
-    return not (_field(source, "thread_id") or _field(source, "prospective_thread_id")) or (
-        _field(config, "thread_sessions_per_user") is True)
+    return bool(sender and str(_field(sender, "id")) == str(uid)
+                and not _field(sender, "bot") and not _field(sender, "is_bot"))
 
 
 def _control(store: object, key: str) -> tuple[dict[str, Any], bool]:
@@ -265,6 +293,8 @@ def _route(event: object, gateway: object, store: object) -> dict[str, str] | No
     if not parsed or parsed[0] in ("help", "invalid", "task"):
         return None
     action, objective = parsed
+    if action in ("start", "background", "resume") and messenger_gate.workflow_muted(source):
+        return {"action": "skip", "reason": "muted_workflow"}
     if action == "disabled":
         return rewrite("/persistent disabled")
     if action in ("start", "background") and (not objective or len(objective) > 3900
@@ -273,6 +303,8 @@ def _route(event: object, gateway: object, store: object) -> dict[str, str] | No
     key = gateway._session_key_for_source(source)
     if not key or not store:
         return rewrite("/persistent blocked")
+    if not claim_event(event):
+        return {"action": "skip", "reason": "duplicate_workflow_event"}
     goal, other = _control(store, key)
     if action in ("start", "background"):
         if other or (goal and goal.get("status") not in ("done", "cleared")):

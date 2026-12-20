@@ -53,6 +53,7 @@ def _validate(row: dict, identifier: str) -> None:
                     for k in ("started", "last_write"))
             and all(isinstance(row[k], list) and len(row[k]) <= 48 for k in ("runs", "sessions", "pending"))
             and all(isinstance(v, str) and len(v) <= 256 for v in row["sessions"] + row["pending"])
+            and ("active_session" not in row or row["active_session"] in row["sessions"])
             and all(isinstance(run, dict) and run["session"] in row["sessions"]
                     and re.fullmatch("[a-z0-9][a-z0-9-]{0,31}", run["run"]) for run in row["runs"])
             and type(row["code"]) is bool and isinstance(row["strategy"], str)

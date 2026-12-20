@@ -97,7 +97,8 @@ def turn(hermes_home: str, omh_home: str, session: str, turn_id: object) -> dict
             replacing = bool(row["dispatch"] and row["dispatch"] != binding)
             if replacing and row["code"] and not row["runs"]:
                 return _pause(row, "Check previous changes before starting a replacement worker.")
-            row.update(dispatch=binding, task_id=claim.task, started=row["started"] or now, state="running")
+            row.update(dispatch=binding, task_id=claim.task, active_session=durable,
+                       started=row["started"] or now, state="running")
             action, next_step = _assess(row, hermes, Path(omh_home), durable, now)
             if action == "hold":
                 return _pause(row, next_step)
@@ -238,7 +239,8 @@ def after(hermes_home: str, omh_home: str, kwargs: dict, args: object) -> None:
                     if source not in row["sessions"]:
                         row["sessions"].append(source)
                     if not any(v["session"] == source and v["run"] == run for v in row["runs"]):
-                        row["runs"].append({"session": source, "run": run})
+                        row["runs"].append({"session": source, "run": run, "digest": found[0].get("digest"),
+                                            "defined_at": found[0].get("defined_at")})
                     if result.get("state") == "stopped" and persistent_input.policy(hermes) != "off":
                         _assess(row, hermes, home, session, now)
             elif not result.get("no_change"):

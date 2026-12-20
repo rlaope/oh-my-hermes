@@ -114,7 +114,7 @@ class GatewayAliases(unittest.TestCase):
 
     def test_original_commands_and_platform_checks_keep_precedence(self):
         for text in ("/agents", "/agents list", "/dag status", "/dag help", "/ulw-loop fix the build",
-                     "/ulw-loop background install the app", "DAG: fix the build"):
+                     "/ulw-loop background install the app", "DAG: how does this work?"):
             self.assertIsNone(self.route(text))
         self.assertIsNone(self.route("/dag fix A", raw="quoted text"))
         for field in ("internal", "reply_to_message_id", "edit_revision", "_hermes_startup_restore_replay"):
@@ -128,6 +128,52 @@ class GatewayAliases(unittest.TestCase):
             self.assertIsNone(self.route("/dag fix A"))
         self.gate.return_value = ({"action": "skip"}, None)
         self.assertEqual(self.route("/dag fix A"), {"action": "skip"})
+
+    def test_direct_messenger_work_uses_the_same_installed_skill_with_or_without_a_slash(self):
+        for platform in ("telegram", "discord"):
+            self.source.platform.value = platform
+            self.event.message_type.value = "text"
+            for marker, task, target in (
+                ("agents", "이 PR들 병렬 리뷰해줘", "/ulw-work"),
+                ("Agents:", "Review the changes", "/ulw-work"),
+                ("DAG", "결제 시스템 전부 개선해줘", "/dag-ulw"),
+                ("dag", "implement the API and verify it", "/dag-ulw"),
+                ("DAG:", "fix the build", "/dag-ulw"),
+            ):
+                with self.subTest(platform=platform, marker=marker):
+                    self.assertEqual(self.route(f"{marker} {task}"), {"action": "rewrite", "text": f"{target} {task}"})
+
+    def test_workflow_discussion_never_becomes_a_gateway_action(self):
+        self.event.message_type.value = "text"
+        for text in ("dag persistent agents", "DAG", "dag is a graph", "agents review code by default",
+                     "agents review every change automatically", "agents failed again", "agents run in parallel",
+                     "agents please explain", "agents what do you do?", "agents 이거 하지마", "dag 쓰지 마",
+                     "agents 실행 현황 알려줘", "DAG: show the status", "dag 테스트 어떻게 해?",
+                     "dag 이거 고쳐줘?", "agents do not run", "agents 예시 알려줘", "dag ulw fix an issue",
+                     "> dag build a parser", "agents `review my code`", "Example: agents review my code",
+                     "dag build this\n/persistent start something", "persistent fix this issue", "persistent 모드가 뭐야?"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.route(text))
+
+    def test_a_bare_request_cannot_bypass_room_admission_or_command_permissions(self):
+        self.event.message_type.value = "text"
+        task = "agents review the change"
+        self.assertIsNone(self.route(task, raw="Somebody said " + task))
+        self.gateway._check_slash_access.side_effect = lambda source, key: "denied" if key == "ulw-work" else None
+        self.assertIsNone(self.route(task))
+        self.gateway._check_slash_access.side_effect = None
+        self.gate.return_value = ({"action": "skip"}, None)
+        self.assertEqual(self.route(task), {"action": "skip"})
+        self.gate.return_value = (None, None)
+        self.source.platform.value = "matrix"
+        self.assertIsNone(self.route(task))
+
+    def test_muted_workflow_commands_never_start_work_or_swallow_the_native_dashboard(self):
+        self.source.platform.value = "discord"
+        with patch.object(gateway_hooks, "workflow_muted", return_value=True):
+            self.assertIsNone(self.route("/agents"))
+            for task in ("/dag implement the API", "/agents review the docs"):
+                self.assertEqual(self.route(task), {"action": "skip", "reason": "muted_workflow"})
 
     def test_a_shortcut_cannot_redirect_to_a_quick_command_or_shadow_an_installed_command(self):
         for blocked in ("dag", "dag-ulw"):

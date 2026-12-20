@@ -179,6 +179,20 @@ class ScopeTests(unittest.TestCase):
             with self.subTest(event=event):
                 self.assertIsNone(self.run_gate(event)[0])
 
+    def test_workflow_mute_reads_the_room_without_waking_it_or_muting_other_threads(self) -> None:
+        for platform in ("slack", "discord"):
+            with self.subTest(platform=platform):
+                event = self.event(platform=platform)
+                _, home = self.run_gate(event)
+                with (mock.patch.object(gate, "hermes_home_for", return_value=home / "hermes"),
+                      mock.patch.object(gate, "omh_home_for", return_value=home / "omh")):
+                    self.assertTrue(gate.workflow_muted(event.source))
+                    self.assertFalse(gate.workflow_muted(self.event(platform=platform, thread_id="other").source))
+                    self.assertIsNone(self.run_gate(self.event("/stop", platform=platform), home=home)[0])
+                    self.assertTrue(gate.workflow_muted(event.source))
+                    with mock.patch.object(gate, "read_settings", return_value={"mode": "off"}):
+                        self.assertFalse(gate.workflow_muted(event.source))
+
     def test_mute_is_per_thread_and_cleared_by_a_mention(self) -> None:
         adapter = SimpleNamespace(_team_bot_user_ids={"T1": BOT}, _team_bot_names={"T1": "lumi"})
         gateway = SimpleNamespace(adapters={}, _adapter_for_source=lambda source: adapter)
