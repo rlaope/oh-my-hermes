@@ -68,6 +68,8 @@ def parse(text: str, *, policy: str = "explicit") -> tuple[str, str] | None:
             return "disabled", ""
         if action == "start":
             return "start", args[0] if args else ""
+        if action == "status" and args and re.fullmatch(r"t_[0-9a-f]{4,64}(?: +[a-z0-9][a-z0-9_-]{0,63})?", args[0]):
+            return "task", args[0]
         if action == "background" and args:
             return "background", args[0]
         return (action, "") if action in _COMMANDS and not args else ("invalid", "")

@@ -17251,6 +17251,28 @@ class Bridge:
                         mode.hold("New user input")
                     return {"handled": False}
             action, objective = parsed
+        if action == "task":
+            # Rule 110. Only the parsed composer text can specify a card or board.
+            if mode and mode.owner is not None and mode.owner is not ws:
+                raise BridgeError("busy", "Persistent Mode belongs to another window")
+            expected = self.home if bot == "default" else self.home / "profiles" / bot
+            if profile != expected or Path(self._profile_bot(p)["path"]) != expected:
+                raise BridgeError("not_found", "Bot profile changed")
+            try:
+                from omh.plugin_bundle.omh.persistent_background import task_status
+            except ImportError:
+                raise BridgeError("unsupported", "Update oh-my-hermes to inspect a background task.") from None
+            line = await asyncio.to_thread(task_status, profile, bot, objective, board_root=self.home)
+            if (epoch != conn.persistent_epoch or p.get("session") != conn.main_id or ws not in self.clients
+                    or self.conns.get(bot) is not conn or client is not conn.client or not conn.connected
+                    or Path(conn.bot["path"]) != profile or stored != (conn.last_reset_target or conn.main_stored)
+                    or conn.persistent is not mode):
+                raise BridgeError("not_found", "Bot Chat changed")
+            # Keep existing foreground controls but never arm a run or mint a waiting ticket on this read.
+            if mode and mode.driver.state in ("active", "waiting", "armed", "paused"):
+                return {"handled": True, "line": f"{line} Foreground controls apply to this chat.",
+                        "state": mode.driver.state, **({"ticket": mode.ticket} if mode.ticket else {})}
+            return {"handled": True, "line": line}
         if not mode:
             mode = conn.persistent = PersistentChat(conn, contract)
         if mode.owner is not None and mode.owner is not ws:
@@ -17315,7 +17337,7 @@ class Bridge:
                     raise BridgeError("not_found", "Bot profile changed")
                 try:
                     board = await asyncio.to_thread(_persistent_board, self.home)
-                    prepared = await asyncio.to_thread(persistent_background.prepare, profile, bot, mode.stored, objective)
+                    prepared = await asyncio.to_thread(persistent_background.prepare, profile, bot, mode.stored, objective, board=board)
                 except ValueError as exc:
                     raise BridgeError("bad_request", str(exc)) from None
             if (mode.revision != revision or mode.owner is not ws or ws not in self.clients

@@ -418,6 +418,20 @@ class KanbanClient:
             raise KanbanError(error[-1][:250] if error else "Hermes refused the request.")
         return result.stdout
 
+    def persistent_task_status(self, profile: str, reference: str) -> str:
+        from ..plugin_bundle.omh import persistent_background
+
+        if self.fenced or not self.env.get("HERMES_HOME"):
+            return "Persistent status needs a local Hermes profile."
+        home = Path(self.env["HERMES_HOME"]).expanduser()
+        owner = home.name if home.parent.name == "profiles" else "default"
+        if len(reference.split()) == 1:
+            try:
+                reference = f"{reference} {self.board(for_create=True)}"
+            except KanbanError:
+                return "Check the selected Kanban board or specify its name after the task ID."
+        return persistent_background.task_status(home, profile or owner, reference, board_root=self.root)
+
     def create_persistent_task(self, profile: str, session: str, objective: str) -> str:
         """Submit just the explicitly requested objective to the current board. Never start a worker."""
         from ..plugin_bundle.omh import persistent_background
@@ -431,8 +445,8 @@ class KanbanClient:
         if profile and profile != owner:
             return "The session profile does not match this Hermes home. No task queued."
         try:
-            args, body = persistent_background.prepare(home, owner, session, objective)
             board = self.board(for_create=True)
+            args, body = persistent_background.prepare(home, owner, session, objective, board=board)
         except ValueError as error:
             return str(error)
         info = read_board_info(self.root, board, board)

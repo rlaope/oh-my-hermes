@@ -246,6 +246,8 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_observation_event/v1",
     "omh_parity_matrix/v1",
     "omh_persistent/v1",
+    "omh_persistent_objective/v1",
+    "omh_persistent_chat/v1",
     "omh_platform_envelope/v1",
     "omh_plugin_host_observation/v1",
     "omh_plugin_host_observation_error/v1",

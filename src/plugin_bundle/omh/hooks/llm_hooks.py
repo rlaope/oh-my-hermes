@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from ..text_fold import routing_text_scope
-from .. import runtime_paths
+from .. import persistent_worker, runtime_paths
 
 from collections import Counter
 from collections.abc import Iterator, Mapping
@@ -957,6 +957,11 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     route_fingerprint = ""
     section_primer_skipped = False
     session_id = str(kwargs.get("session_id", "") or "")
+    worker = persistent_worker.turn(hermes_home, omh_home, session_id, kwargs.get("turn_id"))
+    if worker:
+        if worker.get("action") == "block":
+            return worker
+        context_parts.append(worker["context"])
     # Read once per turn and handed to every surface that branches on it, so
     # the plan line, the claim-finding suppression and the router cannot
     # disagree about who opened this turn.

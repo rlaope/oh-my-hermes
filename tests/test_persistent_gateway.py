@@ -22,6 +22,7 @@ class GatewayPersistent(unittest.TestCase):
         home = TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.home = Path(home.name)
+        self.addCleanup(pg._pending.clear)
         self.source = NS(platform=NS(value="telegram"), user_id="21", chat_id="21", chat_type="dm")
         self.raw = NS(from_user=NS(id=21, is_bot=False))
         self.event = NS(source=self.source, raw_message=self.raw, message_id="1", allow_gateway_control=True,
@@ -49,25 +50,80 @@ class GatewayPersistent(unittest.TestCase):
             return result["text"]
         return None
 
+    def invoke(self, route, **changes):
+        self.assertRegex(route, r"^/persistent admit [a-f0-9]{32}$")
+        context = dict(source=self.source, session_key="profile:chat", platform=self.source.platform.value)
+        return pg.command(route.removeprefix("/persistent "), **{**context, **changes})
+
     def settings(self, **values):
         (self.home / "config.yaml").write_text("plugins:\n  entries:\n    omh:\n      settings:\n" + "".join(
             f"        {key}: {value}\n" for key, value in values.items()), encoding="utf-8")
 
-    def test_discord_slash_and_telegram_text_start_a_literal_goal_on_an_empty_session(self):
+    def test_discord_and_telegram_hold_until_the_original_sender_passes_native_auth(self):
         self.store.resolve_session_id_for_key.return_value = None
-        self.assertEqual(self.route("/persistent start clear all tests"), "/goal -- [OMH Persistent] clear all tests")
+        run = self.enterContext(patch.object(pg.persistent_chat, "execute", return_value="ready"))
+        route = self.route("/persistent start clear all tests")
+        run.assert_not_called()
+        self.assertNotIn("clear all tests", route)
+        self.assertEqual(self.invoke(route), "ready")
+        self.assertEqual(run.call_args.args[3:], ("start", "clear all tests"))
+        self.assertRegex(run.call_args.args[2], "^[a-f0-9]{64}$")
+        self.assertIn("No change confirmed", self.invoke(route))
+        run.assert_called_once()
         self.source.platform.value = "discord"
         option = {"name": "args", "type": 3, "value": "background Fix it"}
         self.event.raw_message = NS(user=NS(id=21, bot=False), id=713,
                                     data={"name": "persistent", "options": [option]})
         self.event.message_id = None
-        self.assertEqual(self.route("/persistent background Fix it"), "/goal -- [OMH Persistent] Fix it")
-        self.assertEqual(self.gateway._check_slash_access.call_args.args, (self.source, "goal"))
+        self.assertEqual(self.invoke(self.route("/persistent background Fix it")), "ready")
+        self.assertEqual(run.call_args.args[3:], ("background", "Fix it"))
+        self.assertEqual({c.args[1] for c in self.gateway._check_slash_access.call_args_list},
+                         {"persistent", "goal", "kanban"})
         self.store.resolve_session_id_for_key.assert_called_with("profile:chat")
         option["value"] = "status"
         self.assertEqual(self.route("/persistent start Fix it"), "/persistent scope")
         self.event.raw_message.data["name"] = "ask"
         self.assertEqual(self.route("/persistent start Fix it"), "/persistent scope")
+
+    def test_grants_are_single_use_short_lived_and_rechecked_after_native_admission(self):
+        run = self.enterContext(patch.object(pg.persistent_chat, "execute"))
+        for change in ({"platform": "discord"}, {"session_key": "other"},
+                       {"source": NS(**vars(self.source))}):
+            ticket = self.route("/persistent start X")
+            self.assertIn("No change confirmed", self.invoke(ticket, **change))
+            self.assertIn("No change confirmed", self.invoke(ticket))
+        with patch.object(pg.time, "monotonic", return_value=1):
+            ticket = self.route("/persistent start X")
+        with patch.object(pg.time, "monotonic", return_value=33):
+            self.assertIn("No change confirmed", self.invoke(ticket))
+        for attr, value in (("_is_user_authorized_for_source", False), ("_session_key_for_source", "other"),
+                            ("_resolve_profile_home_for_source", self.home / "other"),
+                            ("_check_slash_access", "denied")):
+            ticket = self.route("/persistent start X")
+            with patch.object(self.gateway, attr, return_value=value):
+                self.assertIn("requires access", self.invoke(ticket))
+        ticket = self.route("/persistent start X")
+        with patch.object(self.source, "user_id", "987"):
+            self.assertIn("requires access", self.invoke(ticket))
+        ticket = self.route("/persistent start X")
+        self.settings(persistent_mode="off")
+        self.assertIn("disabled", self.invoke(ticket))
+        run.assert_not_called()
+
+    def test_kanban_permission_and_quick_command_name_are_required(self):
+        self.gateway._check_slash_access.side_effect = lambda _src, key: "denied" if key == "kanban" else None
+        self.assertEqual(self.route("/persistent start X"), "/persistent access")
+        self.gateway._check_slash_access.side_effect = None
+        self.gateway._hm_quick_command.side_effect = lambda key: (key, {} if key == "kanban" else None)
+        self.assertEqual(self.route("/persistent start X"), "/persistent access")
+        self.assertFalse(pg._pending)
+
+    def test_an_unsupported_or_failed_host_never_downgrades_to_a_native_goal(self):
+        with patch.object(pg.persistent_chat, "execute", side_effect=ImportError):
+            result = self.invoke(self.route("/persistent start PRIVATE"))
+        self.assertIn("No change confirmed", result)
+        self.assertNotIn("PRIVATE", result)
+        self.assertNotIn("/goal", result)
 
     def test_no_natural_or_phantom_trigger_even_when_local_natural_mode_is_on(self):
         self.settings(persistent_mode="natural")
@@ -76,7 +132,7 @@ class GatewayPersistent(unittest.TestCase):
                       "/persistent-mode start X", "/persistent start\n", "/persistent\nstart run",
                       "/persistent resume 23", "/persistent start X\n/goal clear", "/persistent start " + "a" * 3901):
             with self.subTest(value=value[:35]):
-                self.assertFalse((self.route(value) or "").startswith("/goal"))
+                self.assertFalse((self.route(value) or "").startswith(("/goal", "/persistent admit")))
         self.store.resolve_session_id_for_key.assert_not_called()
 
     def test_replays_bots_edits_replies_transformed_messages_and_missing_auth_never_start(self):
@@ -84,6 +140,7 @@ class GatewayPersistent(unittest.TestCase):
             (self.event, "internal", True), (self.event, "allow_gateway_control", False),
             (self.event, "reply_to_message_id", "2"), (self.event, "_hermes_startup_restore_replay", True),
             (self.event, "media_urls", ["local"]), (self.event, "edit_revision", "7"),
+            (self.source, "delivered_via_upstream_relay", True), (self.source, "detached_route", "old"),
             (self.source, "is_bot", True), (self.source, "user_id", "22"), (self.source, "shared_session", True),
             (self.raw, "forward_origin", "message"), (self.raw, "webhook_id", 18), (self.raw, "edited_at", "now"),
             (self.raw.from_user, "is_bot", True), (self.event, "raw_message", None),
@@ -107,7 +164,7 @@ class GatewayPersistent(unittest.TestCase):
         self.source.thread_id = "23"
         self.assertEqual(self.route("/persistent start X"), "/persistent scope")
         self.gateway.config.thread_sessions_per_user = True
-        self.assertEqual(self.route("/persistent start X"), "/goal -- [OMH Persistent] X")
+        self.assertTrue(self.route("/persistent start X").startswith("/persistent admit "))
         self.source.platform.value = "slack"
         self.assertIsNone(self.route("/persistent start X"))
         self.source.platform.value = "telegram"
@@ -132,7 +189,7 @@ class GatewayPersistent(unittest.TestCase):
             self.rows["goal:tip"] = json.dumps(dict(goal="Unrelated", status=state))
             self.assertEqual(self.route("/persistent start X"), "/persistent busy")
             for action in ("resume", "stop", "pause", "status"):
-                self.assertEqual(self.route("/persistent " + action), "/persistent none")
+                self.assertFalse((self.route("/persistent " + action) or "").startswith("/goal"))
         self.rows.clear()
         for other in ("heartbeat", "loop"):
             self.rows[other + ":tip"] = '{"status":"active"}'
@@ -162,9 +219,9 @@ class GatewayPersistent(unittest.TestCase):
         self.assertEqual(self.route("/persistent resume"), "/persistent limits")
         self.settings(persistent_max_rounds=5)
         self.rows.clear()
-        self.assertEqual(self.route("/persistent start X"), "/persistent limits")
+        # New work uses the independent Kanban budget. The old /goal limit applies only to legacy goals.
         self.gateway._goal_max_turns_from_config.return_value = 3
-        self.assertEqual(self.route("/persistent start X"), "/goal -- [OMH Persistent] X")
+        self.assertTrue(self.route("/persistent start X").startswith("/persistent admit "))
         self.rows["goal:tip"] = json.dumps(self.goal)
         self.assertEqual(self.route("/persistent resume"), "/persistent limits")
 
@@ -187,5 +244,7 @@ class GatewayPersistent(unittest.TestCase):
         with patch.object(gateway_hooks, "gate_event", return_value=(None, None)):
             self.assertIsNone(invoke("hello"))
             self.gateway._run_in_executor_with_context.assert_not_called()
-            self.assertEqual(invoke("/persistent start X"), {"action": "rewrite", "text": "/goal -- [OMH Persistent] X"})
+            grant = invoke("/persistent start X")
+            self.assertEqual(grant["action"], "rewrite")
+            self.assertTrue(grant["text"].startswith("/persistent admit "))
             self.gateway._run_in_executor_with_context.assert_awaited_once()

@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import math
+import os
 from pathlib import Path
 import sqlite3
 from typing import Any
 
-from . import dag_run, delegation_graph
+from . import dag_run, delegation_graph, kanban_dag_evidence
 from .kanban_board_reader import conversation_session_ids
 from .runtime_reader import reading_session_id
 from .tools import dag_tool
@@ -63,7 +64,7 @@ def _reviewed(record: Mapping[str, Any], derived: Mapping[str, Any], since: floa
 
 
 def assess(hermes: Path, home: Path, session: str, runs: list[str], now: float,
-           since: float) -> tuple[str, str, str]:
+           since: float, *, allow_replan: bool = False) -> tuple[str, str, str]:
     """Return a hold, a next step or a verified verdict. Never infer success from assistant text."""
     try:
         segments = _segments(hermes, session)
@@ -89,6 +90,8 @@ def assess(hermes: Path, home: Path, session: str, runs: list[str], now: float,
             if state != "done" and dag_tool._spend_blocked_reason(hermes, record, children):
                 return "hold", "Check the DAG spending limit and recorded usage", "pending"
             if state == "stopped":
+                if allow_replan and dag_run.unresolved_diagnostics(record, derived)["exhausted_roots"]:
+                    return "replan", record["session_id"], "pending"
                 available = dag_run.continuation_status(record, derived)
                 if not available["available"]:
                     return "hold", f"Run stopped ({available['reason']})", "pending"
@@ -96,6 +99,17 @@ def assess(hermes: Path, home: Path, session: str, runs: list[str], now: float,
                 review = "pending"
             elif state == "done":
                 verified = dag_run.goal_verdict(record, derived)[0] == "verified"
+                if verified and any(c.get("check") for c in dag_run.run_criteria(record)):
+                    for node in record["nodes"]:
+                        if not dag_run.is_verification(node) or derived[node["id"]]["state"] != "accepted":
+                            continue
+                        reason, _, _ = kanban_dag_evidence.verify_observed_criteria(
+                            record, node, omh_home=home, workspace=record.get("workspace_root") or os.getcwd(),
+                            board=os.environ.get("HERMES_KANBAN_BOARD", ""),
+                            task_id=os.environ.get("HERMES_KANBAN_TASK", ""),
+                            kanban_run_id=os.environ.get("HERMES_KANBAN_RUN_ID", ""))
+                        if reason:
+                            return "hold", "Declared check evidence is no longer current", "pending"
                 checked = _reviewed(record, derived, since)
                 if not (verified and checked):
                     if dag_run.extend_rounds_left(record) <= 0 or len(record["nodes"]) >= dag_run.MAX_NODES:

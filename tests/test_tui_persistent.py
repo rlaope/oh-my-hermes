@@ -191,6 +191,27 @@ class PersistentTerminalTests(unittest.TestCase):
         self.assertIsNone(self.app.persistent_background)
         self.assertFalse(self.client.calls)
 
+    def test_background_lookup_runs_off_thread_in_another_session_even_when_disabled(self):
+        _write_settings(self.home, persistent_mode="off")
+        self.app._adopt_stored("different-session")
+
+        def lookup(home, profile, reference, *, board_root):
+            self.assertIsNot(threading.current_thread(), threading.main_thread())
+            self.assertEqual((home, profile, reference), (self.home.hermes, "default", "t_1234abcd docs"))
+            self.assertEqual(board_root, self.home.hermes)
+            return "Persistent task t_1234abcd · running"
+
+        with patch("omh.plugin_bundle.omh.persistent_background.task_status", side_effect=lookup) as read, patch.object(
+                KanbanClient, "create_persistent_task") as create:
+            send(self.app, "/persistent status t_1234abcd docs")
+            self.app.persistent_background[2].result(timeout=5)
+            self.app._take_persistent_background()
+            self.assertIn("running", notices(self.app)[-1])
+            read.assert_called_once()
+            create.assert_not_called()
+        self.assertIsNone(self.app.persistent)
+        self.assertFalse(self.client.calls)
+
     def test_background_does_not_leak_the_receipt_after_switching_sessions(self):
         with patch.object(KanbanClient, "create_persistent_task", return_value="private receipt"):
             send(self.app, "/persistent background Check tests")

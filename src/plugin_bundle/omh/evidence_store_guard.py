@@ -39,6 +39,7 @@ from .tools.lsp_nav_tool import _workspace_root
 
 # Under ``<omh_home>/runtime``: a directory (trailing ``/``) or one file.
 EVIDENCE_STORES: Final[Mapping[str, str]] = {
+    "persistent/": "foreground persistent checkpoints",
     "journal/": "the runtime journal (decision gates, events, blocked work)",
     "delegation/": "the delegation ledger",
     "dag/": "dag-ulw run records",
@@ -57,7 +58,7 @@ _warned = False
 
 
 def evidence_write_directive(
-    *, tool_name: object, tool_input: object, task_id: object, omh_home: str
+    *, tool_name: object, tool_input: object, task_id: object, omh_home: str, hermes_home: str = ""
 ) -> dict[str, str] | None:
     """A `block` naming the store, when this write lands in OMH evidence; else None."""
     if str(tool_name or "") not in FILE_MUTATING_TOOLS or not isinstance(tool_input, dict) or not omh_home:
@@ -73,6 +74,12 @@ def evidence_write_directive(
                           if (found := _store_for(target, root))), "")
             if store:
                 return {"action": "block", "message": evidence_write_message(requested, store)}
+            if hermes_home:
+                folder = os.path.join(os.path.expanduser(hermes_home), "omh-persistent")
+                if any(target == root or target.startswith(root + os.sep)
+                       for target in (_comparable(joined), _lexical(joined))
+                       for root in (_comparable(folder), _lexical(folder))):
+                    return {"action": "block", "message": "OMH owns persistent objective receipts and chat bindings."}
     except (OSError, ValueError, TypeError) as exc:
         _warn_once(exc)
     return None

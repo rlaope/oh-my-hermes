@@ -132,47 +132,49 @@ accept `--expected-revision`; no executor process is stopped or started by OMH.
 
 ### Persistent Mode in external Hermes clients
 
-With the OMH plugin loaded in a running Hermes gateway, open a Discord
-or Telegram DM with the bot. Send one direct message such as
-`/persistent start Check the overnight build and report any failures`.
-Wait for Hermes to confirm the goal. You can then close the chat app.
-The gateway must stay online. The same command works in a group only
-when the session is private to that sender and the existing chat rules
-admit the command. A shared thread cannot start a goal.
+Load the current OMH plugin both in the gateway and in the assigned
+worker profile. Enable Hermes Kanban dispatch. Send the bot a direct
+message such as `/persistent start Check the overnight build and report
+any failures`. Include the context and any durable output destination.
+Wait for the Hermes task ID before closing the app.
+`/persistent background <objective>` works the same way here.
 
-While Hermes is working, use the native controls. Check `/goal status`
-to confirm the goal starts with `[OMH Persistent]`. Use `/goal pause` to
-hold future rounds or `/goal clear` to clear the goal. Send `/stop` as
-well to interrupt a turn already in progress.
+The person must have access to `/persistent`, `/kanban` and `/goal`.
+The chat must be isolated to that sender. Use a single line of up to
+3,900 objective characters. A forwarded or edited message, a reply,
+an attachment, another bot or natural phrasing cannot start work. A
+busy chat or a host missing the necessary command hooks can return help
+without running the command. Retry while idle after checking status.
 
-Between turns, `/persistent status`, `/persistent pause` and
-`/persistent stop` apply only to this chat's persistent goal. Resume
-a paused goal with `/persistent resume` to use only its unspent turns.
-Some gateways deliver plugin commands directly to a help handler while
-a turn runs. If you receive instructions, the command has taken no
-action. Use the native controls above.
+Use the same chat to control the task.
 
-Only a single-line objective of up to 3,900 characters can start a run.
-`/persistent background <objective>` has the same meaning here.
-Natural language, replies, forwarded or edited messages, bots and
-attachments cannot start one. Both the plugin command and `/goal` must
-be available to the sender. If the client lacks gateway rewrite support,
-the plugin gives instructions only. Check `/goal status` before manually
-setting a goal because Hermes replaces the previous goal and its gates.
+| Command | Effect |
+| --- | --- |
+| `/persistent status` | Show the task, strategy, sessions, graph count and turn budget. |
+| `/persistent pause` | Hold the objective and block the native card. An already running operation can still finish. |
+| `/persistent resume` | Recheck consent, remaining budget and pending work before releasing the card. |
+| `/persistent stop` | Close the objective and archive its card. A stopped task cannot be resumed. |
 
-The plugin translates the command to a native `/goal` in this session.
-Hermes owns storage, approvals, scheduling, completion and delivery.
-The gateway's `goals.max_turns` applies. If you configure an explicit
-`persistent_max_rounds` below that budget, lower `goals.max_turns`
-before starting. A configured `persistent_max_spend_usd` prevents this
-handoff. Local timer, stall and review checks belong to the foreground
-controller. To disable new starts and resumes, set
-`plugins.entries.omh.settings.persistent_mode` to `off`. Clear an
-existing goal explicitly.
+An identical start in that chat reuses the original task. A different
+objective must wait until the current one finishes or is stopped.
+Hermes can deliver native notifications to personal chats when automatic
+subscriptions are enabled. Check status directly in groups. A notification
+does not start another model turn.
 
-In a local OMH terminal or OMHER Bot Chat, use
-[`/persistent background` for an independent Kanban task](CODING-OBSERVABILITY.md#persistent-mode-for-a-long-task).
-There, `/persistent start` stays in the foreground.
+**Earlier versions.** An existing tagged `[OMH Persistent]` Hermes goal
+retains its native controls in that conversation. If the chat is busy,
+check `/goal status` before using `/goal pause` or `/goal clear`. Use
+`/stop` to interrupt the current turn. Ordinary goals remain separate.
+
+**Recovery.** The background worker and the
+[local background command](CODING-OBSERVABILITY.md#persistent-mode-for-a-long-task)
+share one checkpoint format and safety policy. Hermes owns the claim,
+the dispatcher and the retry. The plugin validates the task and claim
+before allowing work and checks the recorded DAGs before completion.
+Restarting the gateway does not reset the turn budget. If the worker
+cannot establish whether an earlier write arrived, inspect the card
+and workspace before deciding what to do. To prevent new work, set
+`plugins.entries.omh.settings.persistent_mode` to `off`.
 
 ### Native `/goal` fallback (goal driver handoff)
 

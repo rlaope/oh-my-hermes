@@ -14,7 +14,7 @@ import re
 import time
 from typing import Any
 
-from . import dag_define_gate, delegation_ledger, persistent_evidence, runtime_paths
+from . import dag_define_gate, delegation_ledger, persistent_evidence, persistent_progress, runtime_paths
 from .awareness_delivery import LOCK_MECHANISM_NONE, _awareness_delivery_lock, _write_delivery_record
 from .consistency_trigger import is_readonly_shell_command
 from .persistent_input import DISABLED, HELP as HELP, parse as parse, policy, state_path
@@ -70,6 +70,15 @@ def _payload(result: object) -> Mapping[str, Any]:
         except (ValueError, RecursionError):
             return {}
     return result if isinstance(result, Mapping) else {}
+
+
+def may_write(name: str, args: object, runs: list[str]) -> bool:
+    """Only children of a tracked DAG already have independent review coverage."""
+    if name == "delegate_task":
+        goals = dag_define_gate._spawned_goals(args)
+        return not goals or any(delegation_ledger.dag_binding(goal).get("run") not in runs for goal in goals)
+    return name in ("execute_code", "write_file", "patch") or (
+        name == "terminal" and not is_readonly_shell_command(name, args))
 
 
 class Persistent:
@@ -157,6 +166,17 @@ class Persistent:
                 or not all(isinstance(item, str) and re.fullmatch("[a-z0-9][a-z0-9-]{0,31}", item)
                            for item in data["runs"])):
             raise ValueError("invalid state")
+        history = data.get("history", [])
+        segments = {self._session}
+        if history:
+            segments.update(persistent_evidence._segments(self._hermes, self._session))
+        if (not isinstance(history, list) or len(history) > 48
+                or any(not isinstance(ref, dict) or ref.get("run") not in data["runs"]
+                       or ref.get("session") not in segments for ref in history)
+                or any(ref.get("successor") and not any(
+                    item.get("run") == ref["successor"] and item.get("strategy") in ("isolate-regression", "change-design")
+                    for item in history) for ref in history)):
+            raise ValueError("Invalid persistent history")
         self._revision = data["revision"]
         self._record = data
         self._seen = data["seen"]
@@ -206,6 +226,8 @@ class Persistent:
         parts = [f"Persistent {self.state}", s["strategy"], f"{s['rounds']}/{s['max_rounds']} rounds",
                  f"{s['elapsed_seconds'] // 60}/{s['max_seconds'] // 60} min",
                  s["progress"], f"review {s['review']}"]
+        if self._record.get("approach"):
+            parts.append("strategy " + self._record["approach"])
         if self.state == "waiting":
             parts.append(f"next in {s['wait_seconds']}s")
         if self._reason:
@@ -249,7 +271,7 @@ class Persistent:
                 return self._pause(message)
             self._record.update(stalls=0, errors=0)
             return self._admit("Resume the user's persistent objective from this session. "
-                               "Check the last checkpoint and current state first. If context is missing, stop.")
+                               "Check the last checkpoint and current state first. If context is missing, stop. " + message)
         if action != "start":
             return ""
         if self.state in ("active", "waiting", "paused"):
@@ -334,13 +356,7 @@ class Persistent:
         # also cannot establish a clean tree. Invalidate earlier review immediately.
         # Only children bound to a tracked graph are already covered by its producer/reviewer checks.
         # A free-standing delegation (including a missing or truncated goal) may itself change files.
-        delegated = False
-        if name == "delegate_task":
-            goals = dag_define_gate._spawned_goals(args)
-            delegated = not goals or any(delegation_ledger.dag_binding(g).get("run") not in data["runs"]
-                                        for g in goals)
-        if (delegated or name == "execute_code" or (name == "terminal" and not is_readonly_shell_command(name, args))
-                or (name in ("write_file", "patch") and not row.get("no_change"))):
+        if may_write(name, args, data["runs"]) and not (name in ("write_file", "patch") and row.get("no_change")):
             data.update(code=True, verified=False, review="pending", last_write=self._clock())
         if (row.get("status") in ("denied", "cancelled", "interrupted", "approval_required")
                 or row.get("approval_required") or name in ("clarify", "request_user_input")):
@@ -404,9 +420,24 @@ class Persistent:
         data = self._record
         if not data["runs"]:
             return "continue", ""
-        action, message, review = persistent_evidence.assess(
-            self._hermes, self._home, self._session, data["runs"], self._clock(),
-            data.get("last_write", data["started"]))
+        links = data.setdefault("history", [])
+        for run in data["runs"]:
+            if not any(item["run"] == run for item in links):
+                links.append({"session": self._session, "run": run})
+        # A stale client must not create a successor after another window pressed Stop.
+        try:
+            with _awareness_delivery_lock(self._path, timeout_seconds=0.3) as mechanism:
+                if mechanism == LOCK_MECHANISM_NONE or self._read().get("revision") != self._revision:
+                    return "hold", "Session changed. Check the current objective."
+                action, message, review = persistent_progress.advance(
+                    self._hermes, self._home, self._session, links, self._clock(),
+                    data.get("last_write", data["started"]), objective=data["objective"],
+                    may_replan=not self._limit())
+        except (OSError, ValueError, RecursionError):
+            return "hold", "Could not confirm the persistent checkpoint."
+        data["runs"] = [item["run"] for item in links]
+        if len(links) > 1 and any("successor" in item for item in links):
+            data["approach"] = next((item["strategy"] for item in reversed(links) if "strategy" in item), "initial")
         data["review"] = review
         return action, message
 
