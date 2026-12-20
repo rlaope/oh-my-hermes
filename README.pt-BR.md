@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Dê uma tarefa ao Hermes e acompanhe o progresso e os resultados de cada agente.**
+**O framework de programação agêntica feito para o Hermes-Agent**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)

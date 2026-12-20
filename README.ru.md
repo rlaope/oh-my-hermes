@@ -12,7 +12,7 @@
 <br>
 <br>
 
-**Поручите задачу Hermes и следите за ходом работы и результатами каждого агента.**
+**Агентный фреймворк для программирования, созданный для Hermes-Agent**
 
 [![GitHub Release](https://img.shields.io/github/v/release/rlaope/oh-my-hermes?color=6C48B5&labelColor=08070D&logo=github&style=flat-square)](https://github.com/rlaope/oh-my-hermes/releases)
 [![npm downloads](https://img.shields.io/npm/dt/oh-my-hermes?color=6FD1A0&labelColor=08070D&logo=npm&label=downloads&style=flat-square)](https://www.npmjs.com/package/oh-my-hermes)
