@@ -4389,8 +4389,11 @@ prints the move (`Bot profile <name>: registration migrated from <old> to
 <new>.`; `Hermes registration migrated ...` for the primary home). Only
 OMH-managed directories are retired; a directory you registered yourself
 stays where it is. A command that is not the installer-managed one (a
-checkout, a pip or uv tool install) registers its own `~/.omh/skills` and
-never retires the pointer, so it cannot move a machine backwards.
+checkout, a pip or uv tool install) keeps a registered managed skills
+directory that exists on disk, including a bot's own directory or the
+generation pointer, without adding another beside it. If none of the
+registered managed directories exist, it adds its usual path as before.
+It does not remove missing entries or existing duplicates.
 
 A generation's own pack, `<managed root>/generations/<id>/skills`, is never
 registered: only the `current/skills` pointer is. An entry naming one (an
