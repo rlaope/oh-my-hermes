@@ -58,11 +58,12 @@ from urllib.parse import quote
 
 from ..plugin_bundle.omh.hud_text import elapsed_text, todo_unchanged_text
 from ..version import __version__
+from .aura import GLINT_CELLS, aura_text
 from .background import BackgroundProcess, read_processes, still_running
 from .escapes import strip_escapes
 from .style import NO_COLOR, TRUECOLOR, Line, Span, Style
 from .theme import CATCH_MARK as CATCH_MARK  # re-exported: app and tests read the mark from here
-from .theme import Theme
+from .theme import Theme, workflow_aura
 from .width import cell_width, cluster_width, clusters, line_width, truncate, truncate_line
 from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 
@@ -1333,7 +1334,8 @@ def _segment_style(kind: str, theme: Theme) -> Style:
 
 
 def _activity_row(
-    row: Mapping[str, Any], main: bool, grid: _Grid, columns: int, frame: int, extra_seconds: float, theme: Theme
+    row: Mapping[str, Any], main: bool, grid: _Grid, columns: int, frame: int, extra_seconds: float, theme: Theme,
+    *, aura: int | None = None,
 ) -> Line:
     """One agent as a grid row: marker, tag, id, title, route column, then the fixed state/elapsed/tokens tail."""
     raw_state = row.get("state")
@@ -1400,11 +1402,21 @@ def _activity_row(
     marker, marker_style, status_style = _row_marker(raw_state, board, spinner, theme)
     secondary = theme.muted
     segments = [Span(f"{ROW_SEPARATOR}{text}", _segment_style(kind, theme)) for kind, text, _ in optional]
+    action = _cut(row.get("action"), action_width)
+    padded = _pad(action, action_width)
+    title = [Span(padded, theme.text)]
+    if (aura is not None and not main and not board and raw_state == "running"
+            and row.get("role") == "hermes-native" and row.get("task_id") and action.strip()):
+        from ..plugin_bundle.omh.delegation_ledger import dag_binding
+
+        if not dag_binding(row.get("action")):
+            base, glint = workflow_aura(theme, "agents")
+            title = [*aura_text(action, base, glint, aura), Span(padded[len(action):], theme.text)]
     return _line(
         Span(f"{marker} ", marker_style),
         Span(scope, _bold(theme.muted)),
         Span(f"{_pad('MAIN', 8) if main else task_id} ", secondary),
-        Span(_pad(_cut(row.get("action"), action_width), action_width), theme.text),
+        *title,
         Span(route_cell, _route_style(route_kind, theme)),
         Span("  "),
         Span(tail_state, status_style),
@@ -1651,6 +1663,7 @@ def _agents_lines(
     motion: bool = True,
     *,
     inset: Line = (),
+    aura: int | None = None,
     decorate: Callable[[Mapping[str, Any], Line], Line] | None = None,
 ) -> list[Line]:
     lines = [_line(*inset, *_agents_header(payload, columns, theme, agents))]
@@ -1660,7 +1673,8 @@ def _agents_lines(
     frame = _frame(now) if motion else 0
     for index in kept:
         row = agents.rows[index]
-        cells = _activity_row(row, index < agents.main_count, grid, columns, frame, extra_seconds, theme)
+        phase = aura + 2 * GLINT_CELLS * index if aura is not None else None
+        cells = _activity_row(row, index < agents.main_count, grid, columns, frame, extra_seconds, theme, aura=phase)
         line = _line(*inset, *cells)
         lines.append(decorate(row, line) if decorate is not None else line)
     hidden = _hidden_rows(agents, layout.rows_shown)
@@ -1856,6 +1870,7 @@ def panel_lines(
     show_plan: bool = True,
     show_graph: bool = True,
     agents_inset: int = 0,
+    agents_aura: int | None = None,
     motion: bool = True,
     color_depth: str = TRUECOLOR,
     plan_folded: bool = False,
@@ -1873,6 +1888,7 @@ def panel_lines(
     source. Without `show_graph` the delegation block is left out. Without
     `show_plan` the plan block is left out: the app passes that for a
     finished plan it has retired, and for the agent view under the info line.
+    `agents_aura` is the focus-aware animation phase for running native titles.
     `agents_inset` cells go before each row of the agents block, drawn that
     much narrower (the agent view's rows start under the info line's text,
     as the delegation tree's `DAG_INDENT` does). Without `motion` (reduced
@@ -1905,7 +1921,7 @@ def panel_lines(
         if on_activity_rows is not None:
             on_activity_rows([agents.rows[i] for i in _kept_rows(agents, layout.rows_shown)])
         lines += _agents_lines(payload, agents, layout, max(20, columns - agents_inset), now, extra, theme, motion,
-                               inset=inset, decorate=decorate_activity)
+                               inset=inset, aura=agents_aura, decorate=decorate_activity)
     if dag is not None and layout.dag_on and layout.dag_budget > 0:
         lines += _dag_lines(dag, layout.dag_budget, columns, theme, color_depth)
     if plan is not None and layout.plan_on:

@@ -538,6 +538,22 @@ graph. A task-bearing DAG marker uses the same violet gradient as
 `dag ulw`. A bare graph lookup and a mention in ordinary prose do not
 activate the new marker.
 
+A cyan preview marks an Agents request. Its three highlights move together.
+A leading `agents` followed by a direct work request also gets this preview.
+It stays ordinary chat. Use `Agents: <task>` to select the workflow without a
+slash. A mint highlight travels around the two composer rules for a
+Persistent objective. This includes the next goal after `/persistent start`
+and recognized plain-language requests on profiles with
+`persistent_mode: natural`. The preview never starts a turn, rewrites the
+message, changes profile settings or grants background execution.
+
+Ordinary mentions, help and status queries, masked input, paste chips and
+unaccepted suggestions do not get these previews. The highlights move only
+with motion enabled and sufficient truecolor contrast. On a monochrome
+terminal the heavier rules and bold marker still identify a request.
+Running independent worker titles use cyan and the live Persistent label
+uses mint where animation is available. DAG nodes keep their violet styling.
+
 The view follows the observed workers and dependencies. A group of
 independent workers remains a list. A dependency or nested delegation
 shows the tree. Neither view depends on the name the person typed.

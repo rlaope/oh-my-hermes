@@ -102,7 +102,7 @@ from ..skin_pack import (
     theme_for_skin_name,
 )
 from .escapes import strip_escapes
-from .style import NO_COLOR, Line, Span, Style
+from .style import NO_COLOR, TRUECOLOR, Line, Span, Style
 
 TEXT_CONTRAST = 4.5  # WCAG 2 body text
 EDGE_CONTRAST = 3.0  # WCAG 2 non-text: a rule, an edge, a secondary mark
@@ -173,6 +173,11 @@ AGENT_HUES = (
 AURA_STOPS = (("#A77BFF", "#6F3FD6"), ("#D95FE8", "#A3249E"), ("#FF7AB6", "#C2366F"), ("#CDB8FF", "#7354C2"))
 AURA_STEPS = 8
 AURA_GLINT = ("#F6F0FF", "#2E1470")
+# Agents moves from cyan through electric blue. Persistent loops from emerald through mint.
+AGENTS_AURA_STOPS = (("#2ED8FA", "#007590"), ("#3BAEFF", "#006CAB"), ("#5389FF", "#264DD0"), ("#84DDFF", "#006582"))
+AGENTS_AURA_GLINT = ("#E2F8FF", "#06204E")
+PERSISTENT_AURA_STOPS = (("#09BC81", "#006347"), ("#22DF8A", "#00814B"), ("#82F1BF", "#00735B"), ("#10C69A", "#005747"))
+PERSISTENT_AURA_GLINT = ("#E1FFF3", "#002919")
 AURA_GLINT_SHARE = 0.7
 # The least contrast between a step and its band colour, once both are lifted, at which the band still shows. On a
 # mid-grey background the lift pulls both to the same ink: the aura is then the still look `NO_COLOR` gets, a bold
@@ -380,11 +385,30 @@ class Theme:
     pick_ok: Style = Style()
     pick_warn: Style = Style()
     pick_muted: Style = Style()
+    agents_aura: tuple[Style, ...] = ()
+    agents_aura_glint: tuple[Style, ...] = ()
+    persistent_aura: tuple[Style, ...] = ()
+    persistent_aura_glint: tuple[Style, ...] = ()
 
 
-def aura_moves(theme: Theme) -> bool:
-    """Whether the theme's aura has its gradient and band (`AURA_GLINT_MIN_CONTRAST`), or is the still bold look."""
-    return bool(theme.aura) and theme.aura[0].fg is not None
+_AURA_ROLES = {
+    "dag": ("aura", "aura_glint"),
+    "agents": ("agents_aura", "agents_aura_glint"),
+    "persistent": ("persistent_aura", "persistent_aura_glint"),
+}
+_Aura = tuple[tuple[Style, ...], tuple[Style, ...]]
+
+
+def workflow_aura(theme: Theme, kind: str) -> _Aura:
+    """The precomputed word and glint styles for a workflow, empty for ordinary text."""
+    names = _AURA_ROLES.get(kind)
+    return (getattr(theme, names[0]), getattr(theme, names[1])) if names else ((), ())
+
+
+def aura_moves(theme: Theme, kind: str = "dag") -> bool:
+    """Whether this workflow's band is visible in the theme. The app also checks motion and terminal depth."""
+    base, _ = workflow_aura(theme, kind)
+    return bool(base) and base[0].fg is not None and base[0].depth == TRUECOLOR
 
 
 def agent_style(handle: str, theme: Theme, index: int | None = None) -> Style:
@@ -552,6 +576,25 @@ def lifted_colour(colour: str, surface: str, minimum: float, ink: str) -> str:
     return _lifted(colour, ink, surface, minimum)
 
 
+def _visible_aura(base: tuple[Style, ...], glint: tuple[Style, ...]) -> _Aura:
+    """Lifting on a mid-grey surface can make the glint indistinguishable from its base."""
+    if any(a.fg and b.fg and contrast_ratio(a.fg, b.fg) < AURA_GLINT_MIN_CONTRAST
+           for a, b in zip(base, glint, strict=True)):
+        plain = (replace(base[0], fg=None),)
+        return plain, plain
+    return base, glint
+
+
+@lru_cache(maxsize=128)
+def _build_aura(
+    stops: tuple[tuple[str, str], ...], band: tuple[str, str], ink: str, surface: str, side: int,
+) -> _Aura:
+    base = tuple(_lifted(c, ink, surface, TEXT_CONTRAST) for c in _gradient([stop[side] for stop in stops], AURA_STEPS))
+    # Lift the glint again. Mixing the lifted step toward its band can pull it below the text floor.
+    glint = tuple(_lifted(_mix(c, band[side], AURA_GLINT_SHARE), ink, surface, TEXT_CONTRAST) for c in base)
+    return _visible_aura(tuple(Style(fg=c, bold=True) for c in base), tuple(Style(fg=c, bold=True) for c in glint))
+
+
 def build_theme(skin: SkinTheme, background: str | None = None) -> Theme:
     """Map one shipped palette onto the TUI's roles, measured against `background` (see the module docstring)."""
     c = _palette(skin)
@@ -576,14 +619,9 @@ def build_theme(skin: SkinTheme, background: str | None = None) -> Theme:
         return _lifted(c[key], ink, surface, EDGE_CONTRAST)
 
     status_ink = BLACK if is_light(status_bg) else c["banner_text"]
-    aura_steps = [_lifted(colour, ink, surface, TEXT_CONTRAST)
-                  for colour in _gradient([stop[side] for stop in AURA_STOPS], AURA_STEPS)]
-    # Each band colour is its lifted step mixed toward `AURA_GLINT`, lifted again: near the background's dark/light
-    # flip the step is already near the ink and the mix can pull it back toward the background.
-    glint_steps = [_lifted(_mix(colour, AURA_GLINT[side], AURA_GLINT_SHARE), ink, surface, TEXT_CONTRAST)
-                   for colour in aura_steps]
-    moving = min(contrast_ratio(step, glint) for step, glint in zip(aura_steps, glint_steps, strict=True)) \
-        >= AURA_GLINT_MIN_CONTRAST
+    aura, glint = _build_aura(AURA_STOPS, AURA_GLINT, ink, surface, side)
+    agents, agents_glint = _build_aura(AGENTS_AURA_STOPS, AGENTS_AURA_GLINT, ink, surface, side)
+    persistent, persistent_glint = _build_aura(PERSISTENT_AURA_STOPS, PERSISTENT_AURA_GLINT, ink, surface, side)
 
     def on_bar(key: str, minimum: float = TEXT_CONTRAST) -> Style:
         return Style(fg=_lifted(c[key], status_ink, status_bg, minimum), bg=status_bg)
@@ -661,8 +699,12 @@ def build_theme(skin: SkinTheme, background: str | None = None) -> Theme:
         slash=Style(fg=hue("skill"), bold=True),
         background_word=Style(fg=_lifted(_mix(read("ui_label"), surface, BACKGROUND_WORD_SHARE), ink, surface,
                                          TEXT_CONTRAST), bold=True),
-        aura=tuple(Style(fg=colour, bold=True) for colour in aura_steps) if moving else (Style(bold=True),),
-        aura_glint=tuple(Style(fg=colour, bold=True) for colour in glint_steps) if moving else (Style(bold=True),),
+        aura=aura,
+        aura_glint=glint,
+        agents_aura=agents,
+        agents_aura_glint=agents_glint,
+        persistent_aura=persistent,
+        persistent_aura_glint=persistent_glint,
         pick_error=pick(c["ui_error"], ink),
         pick_ok=pick(c["ui_ok"], ink),
         pick_warn=pick(c["ui_warn"], ink),
@@ -755,7 +797,7 @@ def with_launch_look(theme: Theme, skin: SkinTheme, background: str | None, look
 # catch row's words) and as marks, single and stepped. Styles with a background of their own (bands, the pager's bar,
 # an approval's choices) are measured against that band and keep their colours.
 WORD_ROLES = ("slash", "menu_current", "catch_words", "background_word")
-WORD_STEPS = ("kinds", "agents", "dag_words", "aura", "aura_glint")
+WORD_STEPS = ("kinds", "agents", "dag_words") + tuple(name for pair in _AURA_ROLES.values() for name in pair)
 MARK_STEPS = ("dag_edges", "catch_mark")
 
 
@@ -775,8 +817,11 @@ def readable_on(theme: Theme, skin: SkinTheme, *backgrounds: str) -> Theme:
             changes[name] = _lift_ink(getattr(theme, name), ink, background, TEXT_CONTRAST)
         for name in GLYPH_ROLES:
             changes[name] = _lift_ink(getattr(theme, name), ink, background, EDGE_CONTRAST)
-        for name in WORD_STEPS:
-            changes[name] = tuple(_lift_ink(style, ink, background, TEXT_CONTRAST) for style in getattr(theme, name))
+        words = {name: tuple(_lift_ink(style, ink, background, TEXT_CONTRAST) for style in getattr(theme, name))
+                 for name in WORD_STEPS}
+        for base, glint in _AURA_ROLES.values():
+            words[base], words[glint] = _visible_aura(words[base], words[glint])
+        changes.update(words)
         for name in MARK_STEPS:
             changes[name] = tuple(_lift_ink(style, ink, background, EDGE_CONTRAST) for style in getattr(theme, name))
         theme = replace(theme, **changes)

@@ -10,8 +10,10 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from ..plugin_bundle.omh import persistent_input
+from .aura import aura_text
 from .markdown import clean_text
 from .style import Line, Span
+from .theme import workflow_aura
 from .transcript import NOTICE_INFO, NOTICE_WARN, NoticeBlock, as_text
 from .turn_ends import TURN_STOPPED
 from .width import truncate_line
@@ -26,12 +28,15 @@ class PersistentMixin:
     persistent: Persistent | None = None
     persistent_turn: object | None = None
     persistent_admitted = False
+    persistent_preview_policy = "explicit"
     suggested_input = ""
     persistent_background: tuple[str, str, Future[str]] | None = None
 
     def _restore_persistent(self, *, requested: bool = False) -> None:
         home, hermes = self._omh_home(), self.environ.get("HERMES_HOME")
         self.persistent = None
+        # Snapshot profile preferences at session boundaries, never from an animation tick.
+        self.persistent_preview_policy = persistent_input.policy(hermes)
         if home and hermes and self.stored_id:
             if not requested and not persistent_input.state_path(home, hermes, self.stored_id).is_file():
                 return
@@ -68,7 +73,13 @@ class PersistentMixin:
                      f" · review {status['review']} · {status['strategy']} · {status['reason']}")
         elif mode.state == "paused":
             words = f"Persistent paused · {status['reason']} · /persistent resume"
-        return truncate_line((Span(" ".join(clean_text(words).split()), self.theme.label),), cols)
+        label, space, detail = " ".join(clean_text(words).split()).partition(" ")
+        if mode.state == "paused" or not self._aura_moves("persistent"):
+            return truncate_line((Span(label + space + detail, self.theme.label),), cols)
+        # Keep countdown, progress and control hints steady. Only an active turn already ticking moves.
+        phase = self._held_frame() if mode.state == "active" and self._busy() else 0
+        title = aura_text(label, *workflow_aura(self.theme, "persistent"), phase)
+        return truncate_line((*title, Span(space + detail, self.theme.label)), cols)
 
     def _persistent_slash(self, text: str, images: tuple, depth: int) -> None:
         if depth:
@@ -78,7 +89,7 @@ class PersistentMixin:
         if not home:
             self._persistent_notice("Persistent mode needs a local, stored Hermes session.", NOTICE_WARN)
             return
-        policy = persistent_input.policy(home)
+        policy = self.persistent_preview_policy = persistent_input.policy(home)
         self._persistent_command(persistent_input.parse(text, policy=policy), text, images)
 
     def _persistent_input(self, text: str, shown: str, images: tuple) -> bool:
@@ -91,8 +102,10 @@ class PersistentMixin:
             return False
         # Match the grammar first, so ordinary prompts and paste chips never cause a profile read.
         control = persistent_input.parse(text, policy="natural") if not shown or shown == text else None
-        if control is not None and persistent_input.policy(self.environ.get("HERMES_HOME")) != "natural":
-            control = None
+        if control is not None:
+            self.persistent_preview_policy = persistent_input.policy(self.environ.get("HERMES_HOME"))
+            if self.persistent_preview_policy != "natural":
+                control = None
         if control is None and self.persistent is not None and self.persistent.state == "armed":
             control = ("start", text)
         if control is None:

@@ -136,6 +136,7 @@ from .keys import (
     Paste,
     is_leader_key,
 )
+from .aura import PLAIN, DraftAura, draft_aura
 from .style import DEFAULT_STYLE, Line, Span, Style
 from .width import TAB_CELLS, cell_width, cluster_width, clusters, is_control, truncate
 
@@ -654,6 +655,17 @@ class Composer:
             if name == "images":
                 self._shaped = self._laid = None
         object.__setattr__(self, name, value)
+
+    _draft_aura: tuple[int, str, bool, DraftAura] | None = field(default=None, init=False, repr=False, compare=False)
+
+    def workflow_preview(self, *, policy: str = "explicit", armed: bool = False) -> DraftAura:
+        """Cache only spans and the draft revision, never a second copy of a person's input."""
+        if self.masked or self.pastes or self.images:
+            return PLAIN
+        key = self._generation, policy, armed
+        if self._draft_aura is None or self._draft_aura[:3] != key:
+            self._draft_aura = (*key, draft_aura(self.text, policy=policy, armed=armed))
+        return self._draft_aura[3]
 
     def take_bell(self) -> bool:
         """Drain the transient notification; terminal policy belongs to App."""

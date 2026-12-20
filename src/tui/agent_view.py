@@ -327,16 +327,19 @@ class AgentViewMixin:
         self.tree_selected = None  # no tree is drawn to hold the keys
         if self.roster.agents:
             running = self.roster.running_count()
+            aura = self._held_frame() if running and self._aura_moves("agents") else None
             cap = self._view_cap(rows, cols, 1 + running + int(len(self.roster.agents) > running), room)
             viewing = self.viewing.subagent_id if self.viewing is not None else None
             if self.list_selected is not None:
-                lines, self.listed = self.roster.list_lines(cols, self.theme, self.list_selected, frame, cap, now)
+                lines, self.listed = self.roster.list_lines(
+                    cols, self.theme, self.list_selected, frame, cap, now, aura=aura,
+                )
                 return lines if viewing is None else mark_rows(lines, self.listed, viewing, self.list_selected, self.theme)
             if viewing is not None and viewing in self.roster.agents:
                 # The list's rows stay in sight, the viewed one pointed at and kept on screen (`mark_rows`).
-                lines, shown = self.roster.list_lines(cols, self.theme, viewing, frame, cap, now)
+                lines, shown = self.roster.list_lines(cols, self.theme, viewing, frame, cap, now, aura=aura)
                 return mark_rows(lines, shown, viewing, None, self.theme)
-            return self.roster.view_lines(cols, self.theme, frame, cap, now)
+            return self.roster.view_lines(cols, self.theme, frame, cap, now, aura=aura)
         if not isinstance(payload, Mapping) or payload.get("error"):
             if view is not None and view.activity and self._kanban_available():
                 if view.has_controls:
@@ -694,6 +697,7 @@ class AgentViewMixin:
             show_plan=False, show_agents=show_agents, agents_inset=self._info_inset(),
             motion=self.motion, color_depth=self.color_depth, on_activity_rows=on_rows or self._take_kanban_rows,
             decorate_activity=decorate,
+            agents_aura=self._held_frame() if decorate is None and self._aura_moves("agents") else None,
         )
 
     def _take_kanban_rows(self, rows: Sequence[Mapping[str, Any]]) -> None:

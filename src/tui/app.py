@@ -219,7 +219,7 @@ from .agent_view import (
     AGENT_STEER_LEFT_UNANSWERED_NOTICE, STEER_SAY, TAIL_ANSWER_SECONDS, AgentViewMixin, pause_dag_run, resume_dag_run,
     stop_dag_node,
 )
-from .aura import aura_ranges
+from .aura import PLAIN, DraftAura
 from .layout import Budget, choice_cap, is_tiny, slot_cap, tall_cap
 from .markdown import clean_text
 from .modes import (
@@ -13658,20 +13658,20 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         return (self.tree_state is not None and self.tree_state.clocks and second != self.tree_second
                 or self._pending_wait() is not None and second != self.alert_second)
 
-    def _aura_live(self) -> bool:
-        """Whether the composer's `dag-ulw` aura moves now (`aura`): a token in the draft it draws, at the truecolor
-        depth, with motion on, on a background its band shows on (`theme.aura_moves`), and while no list or tree
-        holds the keys (the composer is drawn blank then). Only then does the loop tick for it; the gradient stands
-        still at 256 or 16 colours and with reduced motion, and there is none at the `NO_COLOR` depth, so nothing
-        ticks while it would not move.
-        """
-        composer = self.composer
-        return (
-            self._aura_moves()
-            and not composer.pastes and not composer.masked and not self._composer_hidden()
-            and self.list_selected is None and self.tree_selected is None  # browsing draws the composer blank
-            and bool(aura_ranges(composer.text))
+    def _composer_preview(self) -> DraftAura:
+        """Only a visible, directly typed main draft can preview a workflow."""
+        if (self._composer_hidden() or self.list_selected is not None or self.tree_selected is not None
+                or self.viewing is not None or self.slot is not None or self.tell_draft is not None
+                or self.composer.text == self.suggested_input):
+            return PLAIN
+        return self.composer.workflow_preview(
+            policy=self.persistent_preview_policy,
+            armed=self.persistent is not None and self.persistent.state == "armed",
         )
+
+    def _aura_live(self) -> bool:
+        """Only a visible moving gradient needs a clock. Static previews do not schedule frames."""
+        return self.motion and self.color_depth == TRUECOLOR and self._aura_moves(self._composer_preview().kind)
 
     def _take_size(self) -> None:
         """The terminal's size now (`size`)."""
@@ -13854,10 +13854,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         """A live region for the screen as it is now."""
         return LiveRegion(self.terminal.write, highlight=reversed_cells, **place)
 
-    def _aura_moves(self) -> bool:
-        """Whether the dag-ulw aura moves on this terminal now: the truecolor depth, motion on, and a background its
+    def _aura_moves(self, kind: str = "dag") -> bool:
+        """Whether this workflow can animate on this terminal: the truecolor depth, motion on, and a background its
         band shows on (`theme.aura_moves`). Where it does not, nothing draws it but the composer's still look."""
-        return self.motion and self.color_depth == TRUECOLOR and aura_moves(self.theme)
+        return self.motion and self.color_depth == TRUECOLOR and aura_moves(self.theme, kind)
 
     def _aura_phase(self) -> int | None:
         """The phase a running dag-ulw node's aura stands at (`dag_tree`, `/dag`), or None where the aura does not
@@ -13996,6 +13996,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             diagnostics=self._proofread_marks(),
             aura=self._spinner_frame() if self._aura_live() else 0,
             aura_depth=self.color_depth,
+            preview=self._composer_preview(),
             text_question=self.slot is not None and not self.slot.picking,
             slot_caret=self._slot_caret(),  # read after `_slot_lines` drew the picker it comes from
             slot_limit=tall_cap(rows, cols) if (self._picker_cards() or self._model_explorer()) else 0,
