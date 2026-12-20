@@ -1,6 +1,9 @@
 /* All motion is local to the square. Freeze an informative pose rather than hiding work. */
 .wp { position: relative; pointer-events: none; line-height: 0; }
-.wp > svg { display: block; }
+.wp > .wp-cur, .wp > .wp-out, .wp > .wp-rest { position: absolute; inset: 0; display: block; transform-origin: 50% 78%; }
+.wp > .wp-cn { transform-origin: 85% 85%; }
+.wp > .wp-cur > svg:not(.wp-corner), .wp-rest > img { display: block; width: 100%; height: 100%; }
+.wp > img { display: block; width: 100%; height: 100%; }
 .wp-corner { position: absolute; width: 50%; bottom: -4%; right: -5%; filter: drop-shadow(0 1px 1px #161a2a99); }
 .wp-page { opacity: 0; }
 .wp-ink { stroke-dasharray: 44; }
@@ -11,10 +14,19 @@
 .ui-ring-w:has(.wp) > .ui-ring { opacity: .38; }
 @media (prefers-reduced-motion: no-preference) {
   .wp .wp-body { animation: wp-breathe 3s ease-in-out infinite; transform-origin: 40px 76px; }
-  .wp[data-pose="run"] .wp-body { animation-name: wp-check; }
-  .wp[data-pose="read"] .wp-body { animation-name: wp-hover; }
-  .wp[data-pose="read"] .wp-gaze { animation: wp-scan 3s ease-in-out infinite; }
-  .wp[data-pose="focus"] .wp-gaze { animation: wp-think 3s ease-in-out infinite; }
+  .wp [data-layer="run"] .wp-body { animation-name: wp-check; }
+  .wp [data-layer="read"] .wp-body { animation-name: wp-hover; }
+  .wp [data-layer="read"] .wp-gaze { animation: wp-scan 3s ease-in-out infinite; }
+  .wp [data-layer="focus"] .wp-gaze { animation: wp-think 3s ease-in-out infinite; }
+  /* hand-overs (faceMotion.ts): transitions, not keyframes, so a pose that comes back mid-fade turns around from where
+     it is. A layer mounts hidden and shows on the next frame (data-shown): a 160 ms cross-fade with a small pop; the
+     last pose settles down and out over 700 ms while the resting face comes up under it */
+  .wp > .wp-cur, .wp > .wp-out { transition: opacity .16s ease-out, transform .16s cubic-bezier(.3,1.4,.5,1); }
+  .wp > .wp-cur:not([data-shown]) { opacity: 0; transform: scale(.92); }
+  .wp > .wp-out { opacity: 0; transform: scale(.96); transition-timing-function: ease-in; }
+  .wp > .wp-leave { opacity: 0; transform: translateY(8%) scale(.92); transition: opacity .45s ease-in .2s, transform .7s cubic-bezier(.4,0,.2,1); }
+  .wp > .wp-rest.wp-in { animation: wp-rest-in .7s ease-out both; }
+  .wp > .wp-rest.wp-out { animation: wp-swap-out .16s ease-in both; }
   .wp-blink { animation: wp-blink 3.4s infinite; }
   .wp-dot { animation: wp-hop 1.5s ease-in-out infinite; }
   .wp-tap { animation: wp-tap 3s ease-in-out infinite; }
@@ -26,6 +38,10 @@
   .wp-wave { animation: wp-wave 1s ease-in-out infinite; transform-origin: 65px 75px; }
   .wp-corner { animation: wp-float 1.8s ease-in-out infinite; }
   .wp[data-paused] * { animation-play-state: paused !important; }
+}
+/* without motion a hand-over is a plain swap: never two drawings at once */
+@media (prefers-reduced-motion: reduce) {
+  .wp > .wp-out, .wp > .wp-leave, .wp > .wp-rest.wp-out { display: none; }
 }
 @keyframes wp-breathe { 50% { transform: translateY(-2px) rotate(-4deg); } }
 @keyframes wp-check { 0%, 58%, 100% { transform: none; } 70%, 86% { transform: rotate(-6deg) scaleY(1.05); } }
@@ -55,3 +71,5 @@
 @keyframes wp-sweep { 30%, 60% { transform: translate(8px,-5px); } }
 @keyframes wp-wave { 50% { transform: rotate(22deg); } }
 @keyframes wp-float { 50% { transform: translateY(-10%); } }
+@keyframes wp-swap-out { to { opacity: 0; transform: scale(.96); } }
+@keyframes wp-rest-in { 0%, 50% { opacity: 0; transform: scale(.94); } 72% { opacity: 1; } 86% { transform: scale(1.04); } to { opacity: 1; transform: none; } }
