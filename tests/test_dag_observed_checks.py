@@ -204,6 +204,16 @@ class Unavailable(unittest.TestCase):
                 self.assertTrue(evidence_tool.pytest_none_executed(output))
         self.assertFalse(evidence_tool.pytest_none_executed("s [100%]\n1 passed in 0.01s"))
 
+    def test_pytest_color_classic_and_count_output(self):
+        for output in ("s\n", "sx\n", "s [1/1]", "ss [ 2/4]\nss [4/4]", ". [1/1]\ns [1/1]",
+                       "\x1b[33ms\x1b[0m\x1b[33m   [100%]\x1b[0m\n",
+                       "\x1b[1m1 skipped\x1b[0m in 0.02s"):
+            with self.subTest(output=output):
+                self.assertTrue(evidence_tool.pytest_none_executed(output))
+        for output in (".s\n", ".s [ 2/4]\nss [4/4]", "\x1b[32m1 passed\x1b[0m, 1 skipped"):
+            with self.subTest(output=output):
+                self.assertFalse(evidence_tool.pytest_none_executed(output))
+
     def test_untracked_middle_edit_invalidates_pass(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         large = self.root / "large.bin"

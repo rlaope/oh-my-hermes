@@ -737,18 +737,29 @@ def unittest_none_executed(output: str) -> bool:
 
 def pytest_none_executed(output: str) -> bool:
     """Use the last pytest result line so earlier logged counts cannot mask a skip."""
+    # Forced color places SGR codes immediately before digits and markers.
+    output = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    # Classic progress (also -qq -s) has no suffix. Only treat a standalone
+    # marker stream as evidence so an isolated log line cannot decide a run.
+    if re.fullmatch(r"[sx]+", output.strip()):
+        return True
     lines = reversed(output.splitlines())
     for line in lines:
         # pytest -qq omits the counts. A pass can be on an earlier wrapped
         # row, but a previous completed run cannot supply one.
-        final = re.fullmatch(r"([.sx]+)\s+\[100%\]", line.strip())
+        final = re.fullmatch(r"([.sx]+)\s+\[ *(?:100%|([0-9]+)/\2)\]", line.strip())
         if final:
             if "." in final[1]:
                 return False
             for earlier in lines:
-                row = re.fullmatch(r"([.sx]+)\s+\[ *[0-9]{1,2}%\]", earlier.strip())
-                if not row:
-                    break
+                if final[2]:
+                    row = re.fullmatch(r"([.sx]+)\s+\[ *([0-9]+)/([0-9]+)\]", earlier.strip())
+                    if not row or row[3] != final[2] or row[2] == row[3]:
+                        break
+                else:
+                    row = re.fullmatch(r"([.sx]+)\s+\[ *[0-9]{1,2}%\]", earlier.strip())
+                    if not row:
+                        break
                 if "." in row[1]:
                     return False
             return True
