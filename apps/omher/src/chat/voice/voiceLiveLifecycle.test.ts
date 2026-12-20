@@ -21,7 +21,9 @@ function call(protocol?: "frameless_bidi") {
     play = vi.fn(async () => {});
   });
   vi.stubGlobal("MediaStream", class {});
-  const tracks = [{ stop: vi.fn() }, { stop: vi.fn() }];
+  const tracks = Array.from({ length: 2 }, () => Object.assign(new EventTarget(), {
+    readyState: "live", enabled: true, stop: vi.fn(),
+  }));
   const stream = { getTracks: () => tracks, getAudioTracks: () => tracks };
   const mic = vi.fn(async () => stream);
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: mic } });
@@ -37,16 +39,102 @@ function call(protocol?: "frameless_bidi") {
   vi.stubGlobal("RTCPeerConnection", class { constructor() { return peer; } });
   const answer = { sdp: "answer", session_id: "id", protocol };
   const exchange = vi.fn(async () => answer);
-  const handlers = { onClosed: vi.fn(), onDelegation: vi.fn(), onTranscript: vi.fn(), onError: vi.fn() };
+  const handlers = { onReady: vi.fn(), onClosed: vi.fn(), onDelegation: vi.fn(), onTranscript: vi.fn(), onError: vi.fn() };
   const session = new VoiceLiveSession(handlers, exchange);
   const receive = (frame: unknown) => channel.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
+  function openChannel() {
+    channel.readyState = "open";
+    channel.dispatchEvent(new Event("open"));
+  }
   async function open() {
     await session.start([]);
-    channel.readyState = "open";
+    openChannel();
     receive({ type: "session.started" });
   }
-  return { session, mic, stream, tracks, peer, channel, exchange, answer, handlers, receive, open };
+  return { session, mic, stream, tracks, peer, channel, exchange, answer, handlers, receive, open, openChannel };
 }
+
+it.each([undefined, "frameless_bidi"] as const)("signals readiness once without session.started (%s)", async (protocol) => {
+  vi.useFakeTimers();
+  const { session, handlers, openChannel, receive, channel } = call(protocol);
+  await session.start([]);
+  channel.dispatchEvent(new Event("open")); // still connecting
+  expect(handlers.onReady).not.toHaveBeenCalled();
+  openChannel();
+  expect(handlers.onReady).toHaveBeenCalledOnce();
+  expect(session.connected).toBe(true);
+  openChannel();
+  receive({ type: "session.started" });
+  expect(handlers.onReady).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  receive({ type: "session.closed" });
+});
+
+it.each([true, false])("waits for SDP when the channel opens first (hangup=%s)", async (hangup) => {
+  vi.useFakeTimers();
+  const { session, peer, handlers, openChannel, receive } = call("frameless_bidi");
+  const applied = deferred<void>();
+  peer.setRemoteDescription.mockReturnValueOnce(applied.promise);
+  const starting = session.start([]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(peer.setRemoteDescription).toHaveBeenCalledOnce();
+  openChannel();
+  receive({ type: "session.started" });
+  expect(handlers.onReady).not.toHaveBeenCalled();
+  expect(session.connected).toBe(false);
+  if (hangup) session.close();
+  applied.resolve();
+  await starting;
+  expect(handlers.onReady).toHaveBeenCalledTimes(hangup ? 0 : 1);
+  receive({ type: "session.closed" });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([true, false])("bounds channel startup and ignores late open (hangup=%s)", async (hangup) => {
+  vi.useFakeTimers();
+  const { session, handlers, tracks, peer, channel, openChannel } = call();
+  await session.start([]);
+  vi.advanceTimersByTime(14_999);
+  expect(handlers.onClosed).not.toHaveBeenCalled();
+  if (hangup) session.close();
+  vi.advanceTimersByTime(1);
+  expect(handlers.onClosed).toHaveBeenCalledExactlyOnceWith(hangup ? "close_requested" : "connection_lost", null);
+  openChannel();
+  expect(handlers.onReady).not.toHaveBeenCalled();
+  for (const track of tracks) expect(track.stop).toHaveBeenCalledOnce();
+  expect(peer.close).toHaveBeenCalledOnce();
+  expect(channel.close).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("rejects an already ended mic before negotiating and releases every track", async () => {
+  const { session, tracks, handlers, peer, exchange } = call();
+  tracks[1].readyState = "ended";
+  await session.start([]);
+  expect(handlers.onClosed).toHaveBeenCalledExactlyOnceWith("connection_lost", null);
+  expect(peer.createDataChannel).not.toHaveBeenCalled();
+  expect(exchange).not.toHaveBeenCalled();
+  for (const track of tracks) expect(track.stop).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])("ends once on mic loss, not temporary mute (ready=%s)", async (ready) => {
+  vi.useFakeTimers();
+  const { session, tracks, handlers, peer, channel, openChannel } = call("frameless_bidi");
+  await session.start([]);
+  session.setMuted(true);
+  if (ready) openChannel();
+  tracks[0].dispatchEvent(new Event("mute"));
+  expect(handlers.onClosed).not.toHaveBeenCalled();
+  tracks[1].dispatchEvent(new Event("ended"));
+  tracks[0].dispatchEvent(new Event("ended"));
+  openChannel();
+  expect(handlers.onReady).toHaveBeenCalledTimes(ready ? 1 : 0);
+  expect(handlers.onClosed).toHaveBeenCalledExactlyOnceWith("connection_lost", null);
+  for (const track of tracks) expect(track.stop).toHaveBeenCalledOnce();
+  expect(peer.close).toHaveBeenCalledOnce();
+  expect(channel.close).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 it("stops every track granted after immediate hangup without starting negotiation", async () => {
   const { session, mic, stream, tracks, peer, exchange, handlers } = call();
@@ -131,6 +219,7 @@ it("releases capture once, ignores late activity and still accepts close usage o
   const { session, open, tracks, channel, handlers, receive, peer } = call();
   await open();
   session.close();
+  tracks[0].dispatchEvent(new Event("ended"));
   session.close();
   for (const track of tracks) expect(track.stop).toHaveBeenCalledOnce();
   expect(session.connected).toBe(false);
