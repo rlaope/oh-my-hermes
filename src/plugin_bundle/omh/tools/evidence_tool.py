@@ -724,13 +724,19 @@ def unittest_none_executed(output: str) -> bool:
     # Only the trailing verbose result block belongs to this summary.
     passed = False
     skips = 0
-    for line in reversed(progress.splitlines()):
-        result = re.fullmatch(r"\S+ \([^)]+\) \.\.\. (ok|skipped .*|expected failure)", line)
+    lines = reversed(progress.splitlines())
+    for line in lines:
+        result = re.fullmatch(r"(.+) \.\.\. (ok|skipped .*|expected failure)", line)
         if not result:
             break
-        if result[1] == "ok":
+        # With a docstring, unittest -v prints the test identity one line
+        # above the description and outcome. Require that identity in either form.
+        identity = r"\S+ \([^)]+\)"
+        if not re.fullmatch(identity, result[1]) and not re.fullmatch(identity, next(lines, "")):
+            break
+        if result[2] == "ok":
             passed = True
-        elif result[1].startswith("skipped "):
+        elif result[2].startswith("skipped "):
             skips += 1
     return not passed or skips != int(skipped[1])
 
