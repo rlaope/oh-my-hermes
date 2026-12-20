@@ -223,6 +223,8 @@ def query_board_sqlite(
         else:
             clauses.append("LOWER(COALESCE(assignee, '')) = LOWER(?)")
             params.append(owner)
+    if (query.project_filter.strip() and not has_project) or (query.tenant_filter.strip() and not has_tenant):
+        clauses.append("0")
     if query.project_filter.strip() and has_project:
         clauses.append("LOWER(COALESCE(project_id, '')) = LOWER(?)")
         params.append(query.project_filter.strip())
@@ -363,6 +365,9 @@ def query_tickets_memory(
             board_total += 1
         if t.needs_you:
             needs_you_count += 1
+        # In-memory tickets carry neither project_id nor tenant.
+        if query.project_filter.strip() or query.tenant_filter.strip():
+            continue
         if not matches_lens(t, lens):
             continue
         if status_f and t.status.lower() != status_f:

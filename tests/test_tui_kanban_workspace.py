@@ -61,6 +61,34 @@ class KanbanWorkspaceTests(unittest.TestCase):
     def _client(self) -> KanbanClient:
         return KanbanClient({"HERMES_KANBAN_HOME": str(self.fixture_home)})
 
+    def test_missing_scope_fields_do_not_broaden_board_queries(self) -> None:
+        from contextlib import closing
+        import sqlite3
+        from omh.tui.kanban_actions import TASK_ID, Ticket, TicketRef
+        from omh.tui.kanban_query import query_board_sqlite, query_tickets_memory
+
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE tasks (id, title, status, assignee, block_kind, claim_lock, worker_pid, "
+                       "model_override, provider_override, created_at REAL)")
+            db.execute("INSERT INTO tasks (id, title, status, created_at) VALUES ('t-00001', 'Example', 'todo', 1)")
+            db.commit()
+
+            def page(query):
+                db.commit()
+                return query_board_sqlite(db, query, None, TASK_ID, Ticket, TicketRef)
+
+            tickets = page(BoardQuery(board="default", lens="all")).tickets
+            self.assertEqual(len(tickets), 1)
+            for scope in ({"project_filter": "a"}, {"tenant_filter": "b"}):
+                query = BoardQuery(board="default", lens="all", **scope)
+                for result in (page(query), query_tickets_memory(tickets, query)):
+                    self.assertFalse(result.tickets)
+                    self.assertEqual(result.board_total, 1)
+            db.execute("ALTER TABLE tasks ADD COLUMN project_id TEXT DEFAULT 'A'")
+            db.execute("ALTER TABLE tasks ADD COLUMN tenant TEXT DEFAULT 'B'")
+            self.assertEqual(len(page(BoardQuery(board="default", lens="all", project_filter="a",
+                                                tenant_filter="b")).tickets), 1)
+
     def test_10k_search_beyond_500_archive_and_stable_paging(self) -> None:
         client = self._client()
         # First page on default 10,050 active + 750 archived tasks
