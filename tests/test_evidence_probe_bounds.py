@@ -434,6 +434,18 @@ class EvidenceProbeBoundsTests(unittest.TestCase):
                     self.assertTrue(result["results"][0]["passed"])
                     self.assertNotIn("reason", result["results"][0])
 
+    def test_launch_error_does_not_abort_remaining_checks(self) -> None:
+        self.child.side_effect = [
+            PermissionError("private-path"),
+            types.SimpleNamespace(returncode=0, stdout="", stderr="Ran 1 test in 0.01s\n\nOK\n"),
+        ]
+        result = self.gather(["git diff --check", "python -m unittest"])
+        self.assertFalse(result["all_pass"])
+        self.assertEqual(result["summary"], "1/2 passed")
+        self.assertEqual(result["results"][0]["evidence_type"], "rejected")
+        self.assertNotIn("private-path", str(result))
+        self.assertTrue(result["results"][1]["passed"])
+
     def test_undecodable_output_only_rejects_the_affected_command(self) -> None:
         marker = b"OMH_UNDECODABLE_PROBE_OUTPUT"
         self.child.side_effect = [
