@@ -99,9 +99,8 @@ No clock is read. ``prepared_at`` is a caller parameter and is excluded from
 ``review_digest``, because a wall-clock value inside a compared digest turns an
 equality check into a race. The hashing scheme is
 ``quality.skill_governance.policy_decision_digest``, reused rather than
-reinvented for the same reason ``native_capability_change_preview`` reuses it: a
-second stable-encoding rule in this repository would be a second thing to keep
-in agreement with the first.
+reinvented so this repository keeps one stable-encoding rule across review
+artifacts.
 
 What reads this today
 ---------------------

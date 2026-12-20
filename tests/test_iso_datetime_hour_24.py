@@ -275,8 +275,6 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
         "omh.plugin_bundle.omh.todo_store", [lambda m: lambda s: m._validated_stamp(s, "done", "done_at")]),
     ("src/quality/agent_debug_incident.py", "_epoch"): (
         "omh.quality.agent_debug_incident", [lambda m: m._epoch]),
-    ("src/quality/capability_gap_scout.py", "_parse_timestamp"): (
-        "omh.quality.capability_gap_scout", [lambda m: m._parse_timestamp]),
     ("src/quality/evidence_records.py", "_parse_timestamp"): (
         "omh.quality.evidence_records", [lambda m: m._parse_timestamp]),
     ("src/quality/paired_run_values.py", "is_utc_z"): (
