@@ -106,6 +106,21 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         )
         return json.loads(raw)
 
+    @unittest.skipUnless(os.name == "posix", "requires distinct trailing-space directory names")
+    def test_git_snapshot_keeps_trailing_space_in_checkout_name(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            sibling = Path(directory) / "repo"
+            root = Path(directory) / "repo "
+            for checkout in (sibling, root):
+                checkout.mkdir()
+                _init_git_repo(checkout)
+            before = workspace_tree_digest(root)
+            self.assertTrue(before)
+            (sibling / "extra.py").touch()
+            self.assertEqual(workspace_tree_digest(root), before)
+            (root / "extra.py").touch()
+            self.assertNotEqual(workspace_tree_digest(root), before)
+
     def test_inaccurate_met_line_is_refused_and_guard_holds_until_trusted_pass_on_exact_dirty_tree(self) -> None:
         self._define_observed(run="obs")
         handoff(self.home, "obs", "build")

@@ -101,9 +101,12 @@ def _git_tree_digest(root: Path) -> str:
     rc_top, top_raw = _git_output(
         _evidence_tool.run_verification_command(["git", "rev-parse", "--show-toplevel"], workdir=root, timeout=_GIT_TIMEOUT_SECONDS)
     )
-    if rc_top != 0 or not top_raw.strip():
+    top = top_raw.removesuffix("\n")
+    if rc_top != 0 or not top:
         return ""
-    repo_root = Path(top_raw.strip())
+    repo_root = Path(top)
+    if not root.is_relative_to(repo_root):
+        return ""
     rc_head, head_raw = _git_output(
         _evidence_tool.run_verification_command(["git", "rev-parse", "HEAD"], workdir=repo_root, timeout=_GIT_TIMEOUT_SECONDS)
     )
