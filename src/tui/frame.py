@@ -13,7 +13,7 @@ composer frame (`layout.allocate`), so a 6-row terminal draws the top rule
 alone, and below `layout.MIN_ROWS` rows or `layout.MIN_COLS` columns the input
 rows have no rule at all. A `/name` in the draft that resolves to a command or
 skill (`known_slash`, `slash.known_names`) is drawn bold in its colour
-(`Theme.slash`). A `dag-ulw` token in the draft is drawn in the aura instead
+(`Theme.slash`). A recognized workflow marker in the draft is drawn in its aura instead
 (`aura`), and the rules are drawn heavy in its gradient while it is there. While the composer holds a `!` line for Hermes' shell the
 prompt mark is drawn bold in the shell family's hue instead of the prompt colour; the rules
 stay as they are. The info line under the bottom rule is a line the app
@@ -54,13 +54,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-from .aura import AURA_RULE, aura_ranges, aura_rule, aura_style
+from .aura import AURA_RULE, PLAIN, DraftAura, aura_rule, aura_style
 from .composer import PROMPT, Composer
 from .git_status import GitState
 from .layout import BLANK, Budget, allocate, caret_row, compose, composer_cap
 from .style import TRUECOLOR, Line, Span, Style
 from .slash import slash_token_ranges
-from .theme import DEFAULT_THEME, KIND_FAMILIES, Theme, aura_moves
+from .theme import DEFAULT_THEME, KIND_FAMILIES, Theme, aura_moves, workflow_aura
 from .width import cell_width, truncate, truncate_line
 
 RULE = "─"  # the composer's rules, above and under it, full width
@@ -111,6 +111,7 @@ def build_frame(
     known_slash: frozenset[str] = frozenset(),
     aura: int = 0,
     aura_depth: str = TRUECOLOR,
+    preview: DraftAura | None = None,
     gaps: tuple[bool, bool] = (False, False),
     gap_reserve: int = 0,
     tail_spacer: bool = False,
@@ -138,7 +139,7 @@ def build_frame(
     `tail_floor` is the tail's last rows the agent view leaves it
     (`layout.allocate`): the working row while a turn runs. `known_slash`
     names the commands and skills a `/name` in the draft is drawn for (none
-    in a draft holding a paste chip). `aura` is the phase a `dag-ulw` token's
+    in a draft holding a paste chip). `aura` is the phase a workflow marker's
     gradient and its band stand at (`aura`), painted at `aura_depth`: the
     token, over its `/name` colour, and both rules, drawn heavy, while the
     draft holds one. `gaps` asks for a blank row above the slot and one under
@@ -152,16 +153,24 @@ def build_frame(
     """
     cap = composer_cap(rows)
     composer_lines: list[Line] = []
-    glow: list[tuple[int, int]] = []
+    glow: tuple[tuple[int, int], ...] = ()
+    kind = ""
     base: tuple[Style, ...] = ()
     glint: tuple[Style, ...] = ()
     caret_line = caret_col = 0
     if composer is not None:
         mark = theme.kinds[KIND_FAMILIES.index("shell")] if mode == MODE_SHELL else theme.prompt
         marks = slash_token_ranges(composer.text, known_slash) if known_slash and not composer.pastes else []
-        glow = aura_ranges(composer.text) if theme.aura and not composer.pastes and not composer.masked else []
-        base, glint = (tuple(replace(style, depth=aura_depth) for style in styles) if aura_depth != TRUECOLOR
-                       else styles for styles in (theme.aura, theme.aura_glint))
+        cue = preview if preview is not None else composer.workflow_preview()
+        if composer_blank or composer.masked or composer.pastes:
+            cue = PLAIN
+        kind = cue.kind
+        base, glint = workflow_aura(theme, kind)
+        if base:
+            glow = cue.ranges
+            if aura_depth != TRUECOLOR:
+                base = tuple(replace(style, depth=aura_depth) for style in base)
+                glint = tuple(replace(style, depth=aura_depth) for style in glint)
         input_lines, (caret_line, caret_col) = composer.render(
             cols, cap, prompt, mark, theme.muted, marks, theme.slash,
             glow, lambda offset, length: aura_style(base, glint, offset, length, aura),
@@ -213,11 +222,14 @@ def build_frame(
         budget = fit(tail)
     rule = rule_line(cols, theme)
     if glow and not composer_blank:
-        rule = aura_rule(cols, base, glint, aura) if aura_moves(theme) else (
+        rule = aura_rule(cols, base, glint, aura, kind=kind) if aura_moves(theme, kind) else (
             Span(AURA_RULE * cols, replace(theme.rule, bold=True)),)
     # The composer's rules frame it and are no text: never highlighted, never copied by a drag (`style.gutter`).
     rule = tuple(Span(span.text, replace(span.style, gutter=True)) for span in rule)
     bottom_rule = rule
+    if glow and kind == "persistent" and aura_moves(theme, kind):
+        bottom_rule = tuple(Span(span.text, replace(span.style, gutter=True))
+                            for span in aura_rule(cols, base, glint, aura, kind=kind, bottom=True))
     if rule_label and not (glow and not composer_blank):
         rule = labelled_rule(cols, rule_label, theme)
     lines = compose(

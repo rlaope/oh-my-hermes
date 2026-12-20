@@ -93,11 +93,12 @@ from typing import Any, NamedTuple
 
 from ..plugin_bundle.omh.hud_text import compact_count, elapsed_text
 from . import gateway_contract as contract
+from .aura import GLINT_CELLS, aura_text
 from .markdown import clean_text, wrap_prefixed
 from .panels import SPINNER_FRAMES
 from .prompts import CHOICE_MARK
 from .style import Line, Span
-from .theme import Theme, kind_style
+from .theme import Theme, kind_style, workflow_aura
 from .width import cell_width, clusters_as_written, truncate, truncate_line, wrap_line
 
 QUEUED = "queued"
@@ -625,7 +626,9 @@ class Roster:
             return ""
         return f"{count}{'+' if self.evicted else ''} agent{'' if count == 1 else 's'}"
 
-    def view_lines(self, width: int, theme: Theme, spinner_frame: int, max_rows: int, now: float) -> list[Line]:
+    def view_lines(
+        self, width: int, theme: Theme, spinner_frame: int, max_rows: int, now: float, *, aura: int | None = None,
+    ) -> list[Line]:
         """The agent view under the info line while no key is the list's: the list's own rows, none highlighted.
 
         `● main`, then each agent in roster order, as `list_lines` draws them,
@@ -640,20 +643,24 @@ class Roster:
         """
         if not self.agents or max_rows <= 0:
             return []
-        ids = self.ids()
-        if len(ids) <= max_rows:
-            return [self._list_row(row_id, False, width, theme, spinner_frame, now) for row_id in ids]
-        main = [MAIN_ID] if max_rows > 2 else []
-        room = max(max_rows - 1 - len(main), 0)  # main, when it keeps its row, and the last row
-        ranked = sorted(self.agents, key=lambda key: KEEP_RANK.get(self.agents[key].status, len(KEEP_RANK)))
-        kept = set(ranked[:room])
-        shown = [*main, *(key for key in self.agents if key in kept)]
-        rows = [self._list_row(row_id, False, width, theme, spinner_frame, now) for row_id in shown]
-        cut = [agent for key, agent in self.agents.items() if key not in kept]
-        return [*rows, truncate_line(_collapsed_row(cut, theme), width)]
+        shown = self.ids()
+        cut: list[Agent] = []
+        if len(shown) > max_rows:
+            main = (MAIN_ID,) if max_rows > 2 else ()
+            room = max(max_rows - 1 - len(main), 0)  # main, when it keeps its row, and the last row
+            ranked = sorted(self.agents, key=lambda key: KEEP_RANK.get(self.agents[key].status, len(KEEP_RANK)))
+            kept = set(ranked[:room])
+            shown = (*main, *(key for key in self.agents if key in kept))
+            cut = [agent for key, agent in self.agents.items() if key not in kept]
+        rows = [self._list_row(row_id, False, width, theme, spinner_frame, now, aura, index)
+                for index, row_id in enumerate(shown)]
+        if cut:
+            rows.append(truncate_line(_collapsed_row(cut, theme), width))
+        return rows
 
     def list_lines(
-        self, width: int, theme: Theme, selected: str, spinner_frame: int, max_rows: int, now: float
+        self, width: int, theme: Theme, selected: str, spinner_frame: int, max_rows: int, now: float, *,
+        aura: int | None = None,
     ) -> tuple[list[Line], tuple[str, ...]]:
         """One row for main and one per agent, and the id each row is for (`MAIN_ID` for main).
 
@@ -676,11 +683,13 @@ class Roster:
         index = ids.index(selected) if selected in ids else 0
         start = min(max(index - max_rows + 1, 0), max(len(ids) - max_rows, 0))
         shown = ids[start : start + max_rows]
-        rows = [self._list_row(row_id, row_id == selected, width, theme, spinner_frame, now) for row_id in shown]
+        rows = [self._list_row(row_id, row_id == selected, width, theme, spinner_frame, now, aura, index)
+                for index, row_id in enumerate(shown, start)]
         return rows, shown
 
     def _list_row(
-        self, row_id: str, current: bool, width: int, theme: Theme, spinner_frame: int, now: float
+        self, row_id: str, current: bool, width: int, theme: Theme, spinner_frame: int, now: float,
+        aura: int | None, index: int,
     ) -> Line:
         agent = self.agents.get(row_id)
         if agent is None:
@@ -710,10 +719,13 @@ class Roster:
             return truncate_line((Span(f"{lead}{mark.text} {label}{right or pad}", theme.menu_current),), width)
         # A finished agent's goal is muted, as Claude Code dims an idle one: what still runs reads first.
         finished = agent is not None and agent.status in FINISHED_STATUSES
-        return truncate_line(
-            (Span(lead), mark, Span(f" {label}", theme.muted if finished else theme.text), Span(right, theme.muted)),
-            width,
-        )
+        if aura is not None and agent is not None and agent.status == RUNNING and agent.goal and not agent.dag_node:
+            # Stagger adjacent bands even when workers start together. Keep the spinner and figures in their own hues.
+            base, glint = workflow_aura(theme, "agents")
+            title = [Span(" ", theme.text), *aura_text(label, base, glint, aura + 2 * GLINT_CELLS * index)]
+        else:
+            title = [Span(f" {label}", theme.muted if finished else theme.text)]
+        return truncate_line((Span(lead), mark, *title, Span(right, theme.muted)), width)
 
     def log_lines(self, subagent_id: str, width: int, theme: Theme, now: float) -> list[Line]:
         """An agent's log view: its goal, `status · elapsed · N tools · ↓N tokens · model`, a blank row, its log.
