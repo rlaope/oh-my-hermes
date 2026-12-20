@@ -78,6 +78,18 @@ class VerifyLandedTest(unittest.TestCase):
         gh.chmod(0o755)
         return patch.dict(os.environ, env)
 
+    def test_slug_uses_the_remote_host_only(self):
+        for url, expected in (
+            ("https://notgithub.com/a/b.git", None),
+            ("https://example.org/github.com/a/b", None),
+            ("https://github.com/a/b.git", "a/b"),
+            ("git@github.com:a/b.git", "a/b"),
+            ("ssh://git@github.com:22/a/b", "a/b"),
+        ):
+            with self.subTest(url=url):
+                self.git(self.work, "remote", "set-url", "origin", url)
+                self.assertEqual(verify_landed.github_slug(self.work), expected)
+
     def test_clean_pushed_branch_verifies_and_digest_is_stable(self):
         code, report = self.verify()
         self.assertEqual(code, 0, report)
