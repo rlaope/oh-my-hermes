@@ -7585,14 +7585,17 @@ def _voice_live_status_shape(data: dict) -> dict:
 
 
 def _voice_live_session_shape(data: dict) -> dict:
-    """Project only session_id and SDP answer from Hermes' POST /api/audio/voice-live/session."""
+    """Expose only the session id, SDP answer and known non-default data-channel dialect."""
     transport = data.get("transport") if isinstance(data.get("transport"), dict) else {}
     sdp = transport.get("sdp")
     if not isinstance(sdp, str) or not sdp.strip() or len(sdp) > VOICE_SDP_MAX:
         raise VoiceError("voice_failed", "Hermes' GPT-Live answer held no valid SDP.")
     session = data.get("session") if isinstance(data.get("session"), dict) else {}
     sid = _platform_text(session.get("id"), 128) if isinstance(session.get("id"), str) else ""
-    return {"session_id": sid, "sdp": sdp}
+    result = {"session_id": sid, "sdp": sdp}
+    if data.get("protocol") == "frameless_bidi":
+        result["protocol"] = "frameless_bidi"
+    return result
 
 
 def _voice_text(value) -> str:
@@ -16263,7 +16266,8 @@ class Bridge:
                                    dag_open=run["state"] == "running" and not run.get("stale"))
         return {"text": text, "source": "state"} if text else None
 
-    async def _begin_turn(self, conn: Conn, chat: FolderChat | None = None) -> None:
+    async def _begin_turn(self, conn: Conn, chat: FolderChat | None = None, *,
+                          admission_id=None, goal_pending: bool | None = None) -> None:
         t = chat or conn
         t.turn_seen = self.clock()
         t.bg_waiting = 0
@@ -16271,7 +16275,8 @@ class Bridge:
             t.in_turn = True
             t.next.reset()  # rule 96: a new turn's reply streams from nothing
             client = conn.client
-            await self._chat_emit(conn, chat, "turn.start")
+            await self._chat_emit(conn, chat, "turn.start", **_admission_key(admission_id),
+                                  **({"goal_pending": goal_pending} if goal_pending is not None else {}))
             if chat is None and conn.client is client:
                 await self.emit("bot.status", conn.name, status="online", running=True)
 
@@ -16467,7 +16472,8 @@ class Bridge:
                     conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = io.StringIO(), set(), None, "", 0
                     conn.split_over, conn.split_unasked, conn.split_steers, conn.split_slot = set(), set(), [], 0
                     self._split_start(conn, aid)
-            await self._begin_turn(conn, chat)
+            # Use the same envelope/payload precedence as PersistentChat.observe.
+            await self._begin_turn(conn, chat, admission_id=aid or p.get("admission_id"))
             if chat is None and conn.persistent and not t.waking:
                 await self._stop_persistent_admission(conn, conn.persistent)
         elif typ == "session.info" and isinstance(p.get("pending"), list):
@@ -18114,10 +18120,11 @@ class Bridge:
         kick = res.get("message") if res.get("type") == "send" and isinstance(res.get("message"), str) else ""
         note = res.get("notice") if res.get("type") == "send" else res.get("output")
         if isinstance(note, str) and note.strip():
-            await self._command_note(conn, chat, note.strip(), aside)
+            await self._command_note(conn, chat, note.strip(), aside, goal_pending=None if aside else bool(kick.strip()))
         return kick if kick.strip() else ""
 
-    async def _command_note(self, conn: Conn, chat: FolderChat | None, text: str, aside: str = "") -> None:
+    async def _command_note(self, conn: Conn, chat: FolderChat | None, text: str, aside: str = "", *,
+                            goal_pending: bool | None = None) -> None:
         """A command's answer that runs no turn, shown as the bot's message the way its turn used to show it.
         ``aside`` (the command as typed, from ``chat.command`` while the turn runs): ``command.output`` instead, which
         the app places above the running answer under that command; a ``message`` then would stand for that answer."""
@@ -18127,7 +18134,7 @@ class Bridge:
         opened = not (chat or conn).in_turn
         client = conn.client
         if opened:
-            await self._begin_turn(conn, chat)
+            await self._begin_turn(conn, chat, goal_pending=goal_pending)
             if conn.client is not client:
                 return
         await self._chat_emit(conn, chat, "message", id=uuid.uuid4().hex, text=text)

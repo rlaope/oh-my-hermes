@@ -330,7 +330,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `tool.shot` | `tool_id`, `mime`, `data_base64` |
 | `tool.start` | `tool_id`, `work_key?`, `command_at?`, `name`, `detail`, `dag?`, `action?`, `label?`, `bot_ask?` |
 | `turn.end` | `outcome`, `answer_id?`, `error?`, `quiet?`, `suggestion?`, `bg_waiting?` |
-| `turn.start` | none |
+| `turn.start` | `admission_key?`, `goal_pending?` |
 | `voice.stt.error` | `stream_id`, `message` |
 | `voice.stt.final` | `stream_id`, `transcript`, `provider` |
 | `voice.stt.partial` | `stream_id`, `text` |

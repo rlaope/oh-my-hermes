@@ -477,6 +477,14 @@ class PersistentMode(BridgeCase):
         self.assertEqual((await self.request("status"))["state"], "paused")
         self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
 
+    async def test_persistent_start_emits_only_the_matching_opaque_turn_key(self):
+        receipt = await self.request(text="/persistent start check changes")
+        self.gateway.push("message.start", {"admission_id": "adm1"}, execution_generation=3)
+        await self.page.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+        start = next(e for e in self.page.events if e["event"] == "turn.start")
+        self.assertNotIn("admission_id", start)
+        self.assertEqual(start.get("admission_key"), receipt["admission_key"])
+
     async def test_stop_before_message_start_follows_only_its_own_admission_once(self):
         self.gateway.answers["prompt.submit"] = QUEUED
         await self.request(text="/persistent start finish the task")

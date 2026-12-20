@@ -952,6 +952,7 @@ export interface VoiceLiveHistoryMessage {
 }
 
 export interface VoiceLiveSessionResult {
+  protocol?: "frameless_bidi";
   session_id: string;
   sdp: string;
 }
@@ -2035,7 +2036,7 @@ export type SubagentState = "queued" | "running" | "thinking" | "done" | "failed
 export type AskSubagent = { id: string; name: string };
 
 export type BridgeEvent =
-  | (EventBase & { event: "turn.start" })
+  | (EventBase & { event: "turn.start"; admission_key?: string; goal_pending?: boolean })
   /** What Hermes now says of the chat's lost turns (`session.info`'s `pending`): one discarded elsewhere, or a new one. */
   | (EventBase & { event: "chat.lost"; lost: LostTurn[] })
   /** `retry`: the agent tries the turn again by itself (OmO's `auto_retry_start`); the line says which try.

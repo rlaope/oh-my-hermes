@@ -79,6 +79,54 @@ function fake() {
   };
 }
 
+async function deferredPersistent() {
+  const f = fake();
+  const plain = f.bridge.request;
+  let release!: (result: unknown) => void;
+  f.bridge.request = ((op, params) => op === "chat.persistent"
+    ? new Promise<unknown>(resolve => { release = resolve; }) : plain(op, params)) as BridgeLike["request"];
+  const store = createStore(f.bridge, { now: () => T0 });
+  await store.actions.init();
+  return { f, store, release: (value: unknown) => release(value) };
+}
+
+it.each(["input", "tick", "resume"] as const)("tracks persistent %s from request through matching start", async action => {
+  const { f, store, release } = await deferredPersistent();
+  const pending = () => store.getState().chats.kami.persistentStarts?.length ?? 0;
+  try {
+    const sent = store.actions.persistent({ bot: "kami", session: "s-kami", action, text: "start" });
+    expect.soft(pending()).toBe(1);
+    release({ handled: true, state: "active", input_id: "i", admission_key: "mine" });
+    await sent;
+    expect.soft(pending()).toBe(1);
+    f.emit({ event: "turn.start", bot: "kami", admission_key: "other" });
+    expect.soft(pending()).toBe(1);
+    f.emit({ event: "turn.start", bot: "kami", admission_key: "mine" });
+    expect(pending()).toBe(0);
+  } finally {
+    store.dispose();
+  }
+});
+
+it.each(["failed", "unhandled", "early", "disconnect"])("releases persistent start on %s", async order => {
+  const { f, store, release } = await deferredPersistent();
+  try {
+    const sent = store.actions.persistent({ bot: "kami", session: "s-kami", action: "tick" });
+    if (order === "early") f.emit({ event: "turn.start", bot: "kami", admission_key: "mine" });
+    if (order === "disconnect") f.status("closed");
+    if (order === "failed") {
+      release(Promise.reject(new Error("offline")));
+      await expect(sent).rejects.toThrow("offline");
+    } else {
+      release(order === "unhandled" ? { handled: false } : { handled: true, input_id: "i", admission_key: "mine" });
+      await sent;
+    }
+    expect(store.getState().chats.kami.persistentStarts ?? []).toEqual([]);
+  } finally {
+    store.dispose();
+  }
+});
+
 /** A store on kami with a turn running, whose steers Hermes refuses: what is typed waits (the fallback). */
 async function busy() {
   const f = fake();
