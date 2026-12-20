@@ -1131,6 +1131,25 @@ export interface OpMap {
     };
     result: { input_id: string; admission_key?: string; paused?: boolean; reset?: boolean; rewound?: boolean; session_id?: string; target_session_id?: string };
   };
+  /** Only the local, visible Bot Chat composer drives persistent work (rule 108). */
+  "chat.persistent": {
+    params: {
+      bot: string;
+      session: string;
+      action: "input" | "status" | "tick" | "pause" | "resume" | "stop" | "leave";
+      text?: string;
+      ticket?: string;
+      busy?: boolean;
+    };
+    result: {
+      handled: boolean;
+      state?: "idle" | "armed" | "active" | "waiting" | "paused" | "stopped" | "done" | "unavailable";
+      line?: string;
+      ticket?: string;
+      input_id?: string;
+      admission_key?: string;
+    };
+  };
   "chat.interrupt": { params: { bot: string; session?: string }; result: Record<string, never> };
   /** Acknowledge the chat's lost turns (Hermes' `prompt.resolve_unknown`): never re-run, and what waits behind runs. */
   "chat.discard": { params: { bot: string; session?: string }; result: { discarded: number } };

@@ -3678,6 +3678,7 @@ export interface Actions {
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. */
   send(text: string, opts?: VoiceSendOptions & { queue?: boolean }): Promise<void>;
+  persistent(params: OpMap["chat.persistent"]["params"]): Promise<OpMap["chat.persistent"]["result"]>;
   /** Explicit retry of a failed/uncertain plain-text message, in that same chat only. */
   retryMessage(key: string, id: string): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
@@ -5464,6 +5465,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       opts.onSettled?.();
     },
     selectBot,
+    async persistent(params) {
+      const { bot, session, action, text } = params;
+      const chat = state.chats[bot];
+      if (action !== "leave" && (state.selectedBot !== bot || state.ui.thread || chat?.sessionId !== session)) {
+        throw new Error(tr("chat.connecting"));
+      }
+      const result = await bridge.request("chat.persistent", params);
+      if (action === "input" && text && result?.input_id && state.chats[bot]?.sessionId === session) {
+        const id = `local-${++localSeq}`;
+        dispatch({ type: "local.user", bot, id, text, now: now() });
+        dispatch({ type: "send.ok", bot, id, now: now(), inputId: result.input_id, admissionKey: result.admission_key });
+      }
+      return result;
+    },
     async send(text, opts) {
       const bot = state.selectedBot;
       const t = text.trim();

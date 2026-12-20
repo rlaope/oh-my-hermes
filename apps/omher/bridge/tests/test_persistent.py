@@ -1,0 +1,198 @@
+"""Rule 108. Exercise the real OMH controller over a local test socket and FakeGateway."""
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+import sys
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_bridge import MAIN_RUNTIME, BridgeCase, Env, goal_control, ob  # noqa: E402
+
+
+class PersistentMode(BridgeCase):
+    async def asyncSetUp(self):
+        self.env = await self.enterAsyncContext(Env(answers={"session.control.read": goal_control(None)}))
+        self.enterContext(mock.patch.dict(os.environ, {"OMH_HOME": str(self.env.home / "omh")}))
+        self.env.bridge.local_desktop = True
+        self.page = await self.open(self.env)
+        await self.page.req("chat.open", bot="kami")
+        self.gateway = self.env.clients["kami"]
+        self.conn = self.env.bridge.conns["kami"]
+
+    async def request(self, action="input", text="", **extra):
+        res = await self.page.req("chat.persistent", bot="kami", session=MAIN_RUNTIME, action=action, text=text, **extra)
+        self.assertTrue(res["ok"], res)
+        return res["result"]
+
+    async def waiting(self):
+        first = await self.request(text="Fix it. Don't stop until all tests pass.")
+        self.assertEqual(first["state"], "active")
+        self.assertIn("Fix it.", self.gateway.find("prompt.submit")[0]["text"])
+        self.gateway.push("message.start", admission_id="adm1")
+        self.gateway.push("tool.start", {"name": "terminal", "tool_id": "step", "args": {"command": "test"}})
+        self.gateway.push("tool.complete", {"name": "terminal", "tool_id": "step", "result": '{"exit_code":0}'})
+        self.gateway.push("message.complete", {"text": "Persistent: continue"}, admission_id="adm1")
+        await self.page.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+        self.assertEqual(self.conn.persistent.driver.status()["progress"], "1 step")
+        view = await self.request("status")
+        self.assertEqual(view["state"], "waiting")
+        return view["ticket"]
+
+    async def test_only_local_human_input_can_arm_and_start(self):
+        self.assertEqual(await self.request(text="How does persistent mode work?"), {"handled": False})
+        self.assertEqual((await self.request(text="/persistent start"))["state"], "armed")
+        self.assertEqual(self.gateway.find("prompt.submit"), [])
+        self.assertEqual((await self.request(text="check this"))["state"], "active")
+        self.assertEqual((await self.request(text="/persistent pause", busy=True))["state"], "paused")
+        self.assertEqual((await self.request("resume"))["state"], "paused")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+        self.gateway.push("message.start", admission_id="adm1")
+        self.gateway.push("message.complete", {"text": "Persistent: continue"}, admission_id="adm1")
+        await self.page.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+        self.assertEqual((await self.request("resume"))["state"], "active")
+        self.assertEqual((await self.request(text="/persistent stop", busy=True))["state"], "stopped")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 2)
+        self.assertEqual(self.gateway.find("slash.exec"), [])
+
+    async def test_no_timer_without_foreground_and_one_turn_per_ticket(self):
+        ticket = await self.waiting()
+        self.assertEqual((await self.request("tick", ticket=ticket))["state"], "waiting")
+        self.conn.persistent.driver._due = 0
+        self.assertEqual((await self.request("tick", ticket="stale"))["state"], "waiting")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+        await asyncio.gather(self.request("tick", ticket=ticket), self.request("tick", ticket=ticket))
+        self.assertEqual([s["session_id"] for s in self.gateway.find("prompt.submit")], [MAIN_RUNTIME] * 2)
+
+    async def test_decision_or_another_admission_never_supplies_progress(self):
+        await self.request(text="persistent verify the build")
+        self.gateway.push("message.start", admission_id="other")
+        self.gateway.push("message.complete", {"text": "Persistent: complete"}, admission_id="other")
+        await self.page.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+        self.assertEqual((await self.request("status"))["state"], "paused")
+        self.assertEqual((await self.request("resume"))["state"], "active")
+        self.gateway.push("message.start", admission_id="adm1")
+        self.gateway.push("approval.request", {"prompt_id": "p1", "command": "build"})
+        await self.page.until(lambda ev: any(e["event"] == "approval.request" for e in ev))
+        self.assertEqual((await self.request("status"))["state"], "paused")
+        self.assertEqual(self.gateway.find("approval.respond"), [])
+
+    async def test_goal_and_queue_are_rechecked_before_the_next_turn(self):
+        ticket = await self.waiting()
+        self.conn.persistent.driver._due = 0
+        self.gateway.answers["session.control.read"] = goal_control("active")
+        self.assertEqual((await self.request("tick", ticket=ticket))["state"], "paused")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+        self.assertEqual(self.gateway.find("session.control"), [])
+        self.gateway.answers["session.control.read"] = goal_control(None)
+        self.assertEqual((await self.request("resume", busy=True))["state"], "paused")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+
+    async def test_disconnect_stale_window_peer_and_session_swap(self):
+        ticket = await self.waiting()
+        other = await self.open(self.env)
+        for bot, sid in (("kami", MAIN_RUNTIME), ("kami", "another"), ("peer:kami", MAIN_RUNTIME)):
+            res = await other.req("chat.persistent", bot=bot, session=sid, action="tick", ticket=ticket)
+            self.assertFalse(res["ok"], res)
+        await self.page.ws.close()
+        for _ in range(50):
+            if self.conn.persistent.driver.state == "paused":
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(self.conn.persistent.driver.state, "paused")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+
+    async def test_stop_revokes_a_ticket_during_the_gateway_read(self):
+        ticket = await self.waiting()
+        self.conn.persistent.driver._due = 0
+        self.gateway.slow = {"session.control.read"}
+        tick = asyncio.create_task(self.request("tick", ticket=ticket))
+        for _ in range(50):
+            if self.conn.persistent.pending:
+                break
+            await asyncio.sleep(0.005)
+        self.assertTrue(self.conn.persistent.pending)
+        await self.request("stop")
+        self.assertEqual((await tick)["state"], "stopped")
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+
+    async def test_live_child_delays_without_authorizing_or_spending_a_turn(self):
+        ticket = await self.waiting()
+        self.gateway.push("subagent.start", {"subagent_id": "child"})
+        await self.page.until(lambda events: any(e["event"] == "subagent" for e in events))
+        self.conn.persistent.driver._due = 0
+        view = await self.request("tick", ticket=ticket)
+        self.assertEqual(view["state"], "waiting")
+        self.assertNotEqual(view["ticket"], ticket)
+        self.assertEqual(self.conn.persistent.driver.status()["rounds"], 1)
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+        self.gateway.push("subagent.complete", {"subagent_id": "child", "text": "Persistent: complete"})
+        await self.page.until(lambda events: sum(e["event"] == "subagent" for e in events) == 2)
+        self.assertEqual((await self.request("status"))["state"], "waiting")
+        self.conn.persistent.driver._due = 0
+        await self.request("tick", ticket=view["ticket"])
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 2)
+
+    async def test_busy_objective_is_refused_and_normal_messages_are_never_submitted_during_classification(self):
+        result = await self.page.req("chat.persistent", bot="kami", session=MAIN_RUNTIME, action="input",
+                                     text="persistent verify the build", busy=True)
+        self.assertEqual(result["error"]["code"], "busy")
+        self.assertFalse((await self.request(text="Tell me about the bug."))["handled"])
+        self.assertEqual(self.gateway.find("prompt.submit"), [])
+        self.assertEqual(self.gateway.find("session.control.read"), [])
+
+    async def test_stop_before_message_start_follows_only_its_own_admission_once(self):
+        await self.request(text="persistent finish the task")
+        self.assertEqual((await self.request("stop"))["state"], "stopped")
+        self.assertFalse(self.gateway.find("session.interrupt"))
+        self.gateway.push("message.start", admission_id="other", execution_generation=5)
+        self.gateway.push("message.complete", {"text": "done"}, admission_id="other")
+        await self.page.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+        self.assertFalse(self.gateway.find("session.interrupt"))
+        self.gateway.push("message.start", admission_id="adm1", execution_generation=6)
+        self.gateway.push("message.start", admission_id="adm1", execution_generation=6)
+        self.gateway.push("message.complete", {"status": "interrupted"}, admission_id="adm1")
+        await self.page.until(lambda ev: sum(e["event"] == "turn.end" for e in ev) == 2)
+        self.assertEqual(self.gateway.find("session.interrupt"), [{"session_id": MAIN_RUNTIME, "execution_generation": 6}])
+        self.assertEqual((await self.request("status"))["state"], "stopped")
+
+    async def test_stop_while_submit_in_flight_can_match_the_late_receipt(self):
+        self.gateway.slow = {"prompt.submit"}
+        start = asyncio.create_task(self.request(text="/persistent start Verify the build"))
+        for _ in range(50):
+            if self.gateway.find("prompt.submit"):
+                break
+            await asyncio.sleep(0.005)
+        self.assertTrue(self.gateway.find("prompt.submit"))
+        await self.request("stop")
+        self.gateway.push("message.start", admission_id="adm1", execution_generation=7)
+        self.assertEqual((await start)["state"], "stopped")
+        self.assertEqual(self.gateway.find("session.interrupt"), [{"session_id": MAIN_RUNTIME, "execution_generation": 7}])
+
+    async def test_stop_interrupts_only_the_observed_admission(self):
+        await self.request(text="persistent finish the task")
+        self.gateway.push("message.start", admission_id="adm1", execution_generation=4)
+        await self.page.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+        await self.request("stop")
+        await self.request("stop")
+        self.assertEqual(self.gateway.find("session.interrupt"), [{"session_id": MAIN_RUNTIME, "execution_generation": 4}])
+
+    async def test_ordinary_send_and_leave_revoke_waiting_ticket(self):
+        ticket = await self.waiting()
+        self.conn.persistent.driver._due = 0
+        self.assertFalse((await self.request(text="Instead, just tell me what changed."))["handled"])
+        await self.request("tick", ticket=ticket)
+        self.assertEqual(len(self.gateway.find("prompt.submit")), 1)
+        self.assertEqual((await self.request("leave"))["state"], "paused")
+        self.assertIsNone(self.conn.persistent.owner)
+
+    async def test_server_or_missing_bundle_does_not_send_controls_to_hermes(self):
+        self.env.bridge.local_desktop = False
+        response = await self.page.req("chat.persistent", bot="kami", session=MAIN_RUNTIME, action="input", text="persistent fix")
+        self.assertFalse(response["ok"])
+        self.env.bridge.local_desktop = True
+        with mock.patch.object(ob, "_PERSISTENT_MODULE", [None]):
+            self.assertEqual((await self.request(text="/persistent start"))["state"], "unavailable")
+            self.assertFalse((await self.request(text="ordinary message"))["handled"])
+        self.assertFalse(self.gateway.find("prompt.submit"))

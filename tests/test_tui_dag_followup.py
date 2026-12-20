@@ -222,6 +222,41 @@ class DagFollowupTests(unittest.TestCase):
                     wait_out(self.app, self.now)
                     self.assertEqual(sent(self.client), [])
 
+    def test_failed_edits_allow_a_later_settlement_to_continue(self):
+        self.begin()
+        slots_table(self.home)
+        call(action="define", run="feat", nodes=[node("api")])
+        for name in ("write_file", "patch"):
+            self.app._on_event(Event("tool.generating", SID, {"name": name}))
+            edit = {"name": name, "tool_id": name}
+            self.app._on_event(Event("tool.start", SID, edit))
+            self.app._on_event(Event("tool.complete", SID, {
+                **edit, "result": {"success": False, "error": "No change applied"}}))
+        self.observe(call(action="settle", run="feat", node="api", outcome="failed"))
+        self.complete()
+        wait_out(self.app, self.now)
+        prompt, = sent(self.client)
+        self.assertIn("action=repair run=feat", prompt)
+
+    def test_a_failed_edit_cannot_cancel_an_earlier_landed_or_unresolved_edit(self):
+        slots_table(self.home)
+        call(action="define", run="feat", nodes=[node("api")])
+        result = call(action="settle", run="feat", node="api", outcome="failed")
+        for name, receipt in (("write_file", {"bytes_written": 0}), ("patch", {"success": True}),
+                              ("patch", {}), ("patch", None), ("patch", "unavailable")):
+            with self.subTest(name=name, receipt=receipt):
+                self.begin()
+                edit = {"name": name, "tool_id": "first"}
+                self.app._on_event(Event("tool.start", SID, edit))
+                if receipt is not None:
+                    self.app._on_event(Event("tool.complete", SID, {**edit, "result": receipt}))
+                self.app._on_event(Event("tool.complete", SID, {
+                    "name": name, "tool_id": "second", "result": {"error": "No change applied"}}))
+                self.observe(result)
+                self.complete()
+                wait_out(self.app, self.now)
+                self.assertEqual(sent(self.client), [])
+
     def _fast_parent_verify_settled(self, *, run: str = "feat"):
         self.begin()
         slots_table(self.home)

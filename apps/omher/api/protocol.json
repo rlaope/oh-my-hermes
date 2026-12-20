@@ -2078,6 +2078,35 @@
       },
       "result": "ChatOpenResult"
     },
+    "chat.persistent": {
+      "params": {
+        "action": {
+          "optional": false,
+          "type": "\"input\" | \"status\" | \"tick\" | \"pause\" | \"resume\" | \"stop\" | \"leave\""
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "busy": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "session": {
+          "optional": false,
+          "type": "string"
+        },
+        "text": {
+          "optional": true,
+          "type": "string"
+        },
+        "ticket": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ handled: boolean; state?: \"idle\" | \"armed\" | \"active\" | \"waiting\" | \"paused\" | \"stopped\" | \"done\" | \"unavailable\"; line?: string; ticket?: string; input_id?: string; admission_key?: string }"
+    },
     "chat.reset": {
       "params": {
         "bot": {

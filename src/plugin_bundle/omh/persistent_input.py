@@ -1,0 +1,73 @@
+"""User-only syntax shared by the lightweight terminal parser and the plugin command fallback."""
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+import re
+import unicodedata
+
+HELP = ("Persistent mode: /persistent start [objective], /persistent status, /persistent pause, "
+        "/persistent resume, /persistent stop. Without an objective, start arms your next message.")
+_COMMANDS = frozenset({"status", "pause", "resume", "stop", "help"})
+# Consent is a narrower question than workflow matching. Only standalone imperatives on a direct
+# user turn qualify. Quoted examples, documentation, pasted logs and questions never authorize a loop.
+_IMPERATIVE = re.compile(
+    r"(?:^|[,.!。！] +|\s+)(?:"
+    r"(?:please )?(?:keep (?:working|going)|continue working) until (?:it(?:'s| is) (?:done|finished)|done|"
+    r"(?:the (?:task|job|work)|everything) is (?:done|complete)|all tests pass)|"
+    r"(?:please )?(?:do not|don't) stop until (?:all (?:the )?tests pass|it(?:'s| is) done|everything (?:works|passes))|"
+    r"(?:완성될|끝날|완료될|통과할) ?때까지 (?:계속해(?:줘| 줘|주세요| 주세요)?|멈추지 마(?:세요)?)|"
+    r"(?:알아서 )?끝까지 (?:해놔|해줘|해 주세요|진행해(?:줘| 줘|주세요| 주세요)?)|"
+    r"끝날 때까지 계속|最後まで続けて(?:ください)?|请一直执行直到完成)[.!。！]*$"
+)
+_EXAMPLE = re.compile(
+    r"[?`<>\"“”‘’「」\n\r]|(?:^|\s)(?:no|not|never|if|unless|say|said|says|print|means|phrase|term|mention|someone|translate|explain|example|"
+    r"quote|document|meaning|would|could|should|can|how|what|why|when|whether|write the words)\b|"
+    r"(?:하지 마|하지마|예시|번역|설명|문구|따옴표|인용|라고 말|사용하지|금지|말고)"
+)
+
+
+def parse(text: str) -> tuple[str, str] | None:
+    """Recognize a direct human control. Callers must exclude replays, agents and synthetic prompts."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    raw = text.strip()
+    first, *tail = raw.split(maxsplit=1)
+    rest = tail[0] if tail else ""
+    if first.casefold() == "/persistent":
+        verb, *args = rest.split(maxsplit=1) or ["help"]
+        action = verb.casefold()
+        if action == "start":
+            return "start", args[0] if args else ""
+        return (action, "") if action in _COMMANDS and not args else ("invalid", "")
+    if raw.startswith(("/", "!", "@", "#", "-", ">", "'", "[")):
+        return None
+    folded = unicodedata.normalize("NFKC", raw).casefold().replace("’", "'")
+    if first.casefold() == "persistent" and (not rest or rest.casefold() in _COMMANDS):
+        return rest.casefold() or "help", ""
+    if len(raw) > 4000 or _EXAMPLE.search(folded.replace("do not stop until", "don't stop until")) or re.search(
+        r"(?<!\w)'|'(?!\w)", folded
+    ):
+        return None
+    if first.casefold() == "persistent":
+        # A leading adjective in a bug report ("persistent failures ...") is not an invocation.
+        verb, *args = rest.split(maxsplit=1)
+        if verb.casefold() == "start":
+            return "start", args[0] if args else ""
+        if (verb.casefold() in {"dag-ulw", "ulw"} and args) or re.match(
+            r"(?i)^(?:fix|implement|finish|build|create|verify|test|run|check|complete|investigate|resolve|"
+            r"repair|review|update|migrate|audit|ship|refactor|deploy|debug|write|research|find|make) "
+            r"(?:the|this|these|my|our|a|an|all) \S", rest
+        ) or re.search(r"(?:해줘|해 줘|해 주세요|해주세요|해놔|해봐|고쳐|만들어줘|해|해라|하자)[.!]*$", rest):
+            return "start", rest
+        return None
+    if _IMPERATIVE.search(folded) or re.fullmatch(
+        r"(?:모든 )?(?:버그|오류)(?:를)? (?:전부|모두|다) 찾아서 고치고 검증까지 해(?:줘| 줘|주세요| 주세요)?[.!]*", folded
+    ):
+        return "start", raw
+    return None
+
+
+def state_path(home: str | Path, hermes: str | Path, session: str) -> Path:
+    binding = (str(Path(hermes)) + "\0" + session).encode("utf-8", errors="replace")
+    return Path(home) / "runtime" / "persistent" / (hashlib.sha256(binding).hexdigest() + ".json")

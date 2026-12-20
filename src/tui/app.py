@@ -242,6 +242,7 @@ from .modes import (
 )
 from .pager import ALT_SCREEN_OFF, ALT_SCREEN_ON, ROW_END, HistoryPager, Pager, Selection, forget_cells, reversed_cells
 from .pending_queue import PendingInput, PendingQueue
+from .persistent_mode import PersistentMixin
 from .model_picker import DISCONNECT_PROVIDER as MODEL_DISCONNECT_PROVIDER
 from .model_picker import KEYS as MODEL_PICKER_KEYS
 from .model_picker import OPEN_ROLES as MODEL_OPEN_ROLES
@@ -2570,7 +2571,7 @@ def run_model_chain_picker(
 # ── the loop ──────────────────────────────────────────────────────────────
 
 
-class App(ModesMixin, AgentViewMixin):
+class App(ModesMixin, AgentViewMixin, PersistentMixin):
     """The OMH TUI after its gateway started: `startup()` opens the session, `run()` is the loop."""
 
     def __init__(
@@ -2631,6 +2632,7 @@ class App(ModesMixin, AgentViewMixin):
         self.read_dag_graph = dag_block.read_graph
         self.read_waiting_run = waiting_dag_run
         self.read_dag_followup = settled_dag_followup
+        self.turn_edits = dag_block.TurnEdits()
         self.turn_dag_run: str | None = None  # None disallows recovery, "" has seen no settlement this turn
         self.auto_dag: tuple[str, str, str] | None = None  # run, progress token and bounded instruction
         self.last_dag_sent: tuple[str, str, str] | None = None  # stored session, run and progress token
@@ -3192,7 +3194,7 @@ class App(ModesMixin, AgentViewMixin):
         prompt's. `onboarding_sent` is set first, so a later startup (a reconnect) never sends it again.
         """
         self.onboarding_sent = True
-        self._submit(onboarding_prompt(name, self.environ.get(ONBOARD_LANG_ENV, "") or "en"))
+        self._submit(onboarding_prompt(name, self.environ.get(ONBOARD_LANG_ENV, "") or "en"), direct=False)
 
     def _snapshot_home(self) -> Path | None:
         """Where the launch card's skills snapshot is kept; None without an OMH home, or when `session.create` named
@@ -3696,6 +3698,8 @@ class App(ModesMixin, AgentViewMixin):
 
     def _adopt_session(self, result: Mapping[str, Any], fallback_stored: str = "") -> None:
         self._close_profile_picker()
+        self._hold_persistent("Session changed")
+        self.persistent_turn = None
         self._drop_dag_followup()
         if self.starting is not None and self.starting[2] != as_text(result.get("session_id")):
             # A prompt held for the default check was typed in the session being left: back to the draft.
@@ -3801,7 +3805,9 @@ class App(ModesMixin, AgentViewMixin):
             return
         if self.stored_id and self.stored_id not in self.opened_ids:
             self.opened_ids = [*self.opened_ids, self.stored_id][-OPENED_IDS_KEPT:]
+        self._hold_persistent("Stored session changed")
         left, self.stored_id = self.stored_id, stored
+        self._restore_persistent()
         self._stop_dag_history_reader()
         self._cancel_dag_resume()
         self._invalidate_diff_pager("session changed")
@@ -4078,6 +4084,10 @@ class App(ModesMixin, AgentViewMixin):
         if (self.proofread_due is not None and not self.proofread_worker.pending
                 and not self.proofread_preference_task.pending):
             due.append(max(self.proofread_due, self.proofread_retry))
+        if self._persistent_waiting() and self.redraw_at is None:
+            due.append(self.last_render + 1)
+            if not self.decoder.holding and self.starting is None:
+                due.append(now + self.persistent.due_in())
         if self.auto_continue is not None and not self.decoder.holding:  # a held Esc has its own deadline above
             due.append(self.auto_continue[1])
         if self.hermes_next_due is not None:
@@ -4138,6 +4148,7 @@ class App(ModesMixin, AgentViewMixin):
         as in `Terminal._restore`, and the exit already under way (the
         signal's SystemExit) is the one that propagates.
         """
+        self._hold_persistent("Terminal closed")
         reports_may_arrive = self._reports_may_arrive()  # read before the off below starts a new grace period
         try:
             self._restore_ground()  # first: whatever fails after it, the terminal has its own background back
@@ -4441,6 +4452,7 @@ class App(ModesMixin, AgentViewMixin):
         drain, up to `cap`. One status row counts the wait
         (`GATEWAY_REATTACH_SAY`).
         """
+        self._hold_persistent("Gateway disconnected")
         key_entry_cancelled = self.model_picker is not None and bool(self.model_picker.key_entry_slug)
         masked_prompt_active = self.composer.masked or (self.slot is not None and self.slot.masked)
         drop_secret_input = key_entry_cancelled or masked_prompt_active
@@ -4905,7 +4917,7 @@ class App(ModesMixin, AgentViewMixin):
         prompt (`hermes_next_due`), and a `/compress` that may rotate the session. What runs between turns counts
         too: what the session waits on, which wakes it (`_pending_wait`), and a `!` line or a slash command whose
         answer is out. A `/bg` or `/btw` task does not: it may never answer (`_side_answers_lost`)."""
-        if self._busy() or self.auto_continue is not None or self.hermes_next_due is not None \
+        if self._busy() or self.auto_continue is not None or self._persistent_waiting() or self.hermes_next_due is not None \
                 or self._compressing_since() is not None:
             return RELAUNCH_AFTER_TURN
         if self.gateway_restart is not None or self.respawn_reason:
@@ -5365,6 +5377,7 @@ class App(ModesMixin, AgentViewMixin):
             return
         self._watch_turn(event.type)
         if event.type in ("error", "session.replay_gap"):
+            self._hold_persistent("Gateway error or replay gap")
             self._drop_dag_followup()
         if event.type == "session.info":
             self._on_session_info(payload)
@@ -5373,6 +5386,7 @@ class App(ModesMixin, AgentViewMixin):
         elif event.type == "session.usage":
             self._take_usage(payload.get("usage"), from_turn=True)
         elif event.type == "connection.request":
+            self._hold_persistent("Hermes requested a connection")
             self._on_connection_request(payload)
         elif event.type == "error":
             self._on_error_event(as_text(payload.get("message")) or "The gateway reported an error.")
@@ -5395,6 +5409,7 @@ class App(ModesMixin, AgentViewMixin):
                 self.transcript.add_aside(NoticeBlock(done, NOTICE_OK))  # the row goes; its total stays in the scrollback
             self.goal = goal if isinstance(goal, Mapping) else None
             if self.goal is not None:
+                self._hold_persistent("Hermes goal in control")
                 self._drop_dag_followup()
         elif event.type == "todo.updated":
             # Hermes' plan changed: the OMH plugin projected it into the session's record as the tool finished
@@ -5424,13 +5439,15 @@ class App(ModesMixin, AgentViewMixin):
                 self.transcript.hermes_interrupted = not (self.interrupting or self.stop_asked)  # `_turn_ended` spends it
                 self.transcript.cut_in_stop = self.cut_in is not None or self.command_cut_in  # a cut-in's stop is quiet
                 self._note_turn(self._turn_end(payload))
+                if self.persistent_turn is not None:
+                    self._finish_persistent(payload)
+                    self.turn_ours = False  # neither ordinary recovery path may follow a persistent turn
                 self.transcript.hermes_resuming = self._arm_auto_continue(payload)
             self.transcript.apply(event)
             if event.type in ("tool.generating", "tool.start", "tool.complete"):
                 self.turn_had_tool = True
-                # Hermes owns the pre_verify gate on edited turns, even when a later settlement is idle.
-                if isinstance(payload, Mapping) and payload.get("name") in ("patch", "write_file"):
-                    self._drop_dag_followup()
+                if self.turn_dag_run is not None and isinstance(payload, Mapping):
+                    self.turn_edits.observe(event.type, payload)
             if event.type == "tool.complete" and self.slot is not None:
                 self.transcript.freeze_chart()
             self._track_sent_now(event.type)
@@ -5438,6 +5455,7 @@ class App(ModesMixin, AgentViewMixin):
             if event.type == "tool.complete" and isinstance(payload, Mapping):
                 if self.turn_dag_run is not None:
                     self.turn_dag_run = dag_block.settled_run(payload, self.turn_dag_run)
+                self._observe_persistent(payload)
                 self._dag_moment(payload)
                 self._take_waking(payload)
             if event.type in ("tool.complete", "message.complete") and self.git is not None:
@@ -5451,6 +5469,8 @@ class App(ModesMixin, AgentViewMixin):
                 self.suggestion = None  # a suggestion is for the turn it came from, never one running
                 self.hermes_next_due = None  # Hermes' next prompt, or any turn: the queue goes at its end
                 self.turn_ours = self.turn_pending
+                if not self.turn_ours or self.persistent_turn is None:
+                    self._hold_persistent("Another turn started")
                 self.auto_dag = None
                 if not self.turn_ours or self.goal is not None:
                     self.turn_dag_run = None
@@ -5461,6 +5481,7 @@ class App(ModesMixin, AgentViewMixin):
                     self.turn_waited = 0.0
                     self._count_from_here()
                 self.turn_pending = False
+                self._interrupt_persistent()
             elif event.type == "message.complete":
                 self.turn_pending = False
                 self._take_usage(payload.get("usage"), from_turn=True)
@@ -5929,6 +5950,7 @@ class App(ModesMixin, AgentViewMixin):
 
     def _on_server_request(self, request: ServerRequest) -> None:
         """Open `request` in the slot, or queue it behind the open one; one the TUI cannot show is declined at once."""
+        self._hold_persistent("Hermes requested a decision")
         self._drop_dag_followup()  # a decision belongs to the person even if the request later disappears
         opened = open_request(request.id, request.method, request.params)
         if isinstance(opened, ImmediateAnswer):
@@ -7336,6 +7358,11 @@ class App(ModesMixin, AgentViewMixin):
         """
         if not isinstance(event, Key) or event.name != ESCAPE:
             return False
+        if self.viewing is None and self.persistent is not None and (
+            self.persistent.state in ("waiting", "armed") or (self.persistent.state == "active" and not self._busy())
+        ):
+            self._hold_persistent("Esc pressed")
+            return True
         if self.composer.vim and (not self.composer.normal or self.composer.pending or self.composer.visual):
             self.composer.handle(event)
             self.path_items = []
@@ -8545,6 +8572,7 @@ class App(ModesMixin, AgentViewMixin):
         nothing is asked of Hermes. Lines queued behind it are held, as after
         any interrupt (`_hold_queue`): no turn ends to send them on.
         """
+        self._hold_persistent("Turn interrupted")
         if self._give_back_unsent(keep_draft=bool(self._draft().text)) and not (
             self.transcript.running or self.claim == CLAIM_SUBMITTED
         ):
@@ -8582,6 +8610,7 @@ class App(ModesMixin, AgentViewMixin):
         The press that interrupts arms the exit too, so the second one leaves
         whether or not the turn has stopped yet (`interrupting…` can last).
         """
+        self._hold_persistent("Ctrl+C pressed")
         now = self.clock()
         if not self._busy() and self._give_back_held(self._screen_owner()):
             self.dirty = True  # a submit held for its paste comes back, as Esc gives it; this press arms no exit
@@ -8800,6 +8829,8 @@ class App(ModesMixin, AgentViewMixin):
     ) -> None:
         """Shared slash-only admission helper for both `_submit` and `:` command-line dispatch."""
         seen = echo or f"/{invocation.text}"
+        if invocation.name.casefold() != "persistent":
+            self._hold_persistent("Another command was entered")
         self.auto_continues = 0
         self._cancel_auto_continue(AUTO_CONTINUE_SENT)
         self.auto_continue_out = False
@@ -8830,6 +8861,7 @@ class App(ModesMixin, AgentViewMixin):
 
     def _submit(
         self, text: str, shown: str = "", chips: tuple[tuple[str, str], ...] = (), images: Sequence[Attachment] = (),
+        *, direct: bool = True,
     ) -> None:
         """Send what the composer submitted; `shown` is its compact form (paste chips), which the transcript shows.
 
@@ -8849,6 +8881,9 @@ class App(ModesMixin, AgentViewMixin):
         if not seen.startswith(SHELL_PREFIX):
             invocation = parse_slash(seen)
             if invocation is not None:
+                if not direct and invocation.name.casefold() == "persistent":
+                    self._give_back(text, images)
+                    return
                 sent = parse_slash(text)
                 if sent is None or sent.name != invocation.name:
                     sent = invocation
@@ -8858,6 +8893,9 @@ class App(ModesMixin, AgentViewMixin):
                     from_colon=False, give_back_text=text,
                 )
                 return
+        if direct and self._persistent_input(text, shown, tuple(images)):
+            return
+        self._hold_persistent("New prompt")
         self.auto_continues = 0  # the person sent something: the next turn Hermes interrupts may go on by itself again
         self._cancel_auto_continue(AUTO_CONTINUE_SENT)  # whatever it is (a prompt, `/stop`, `/help`, `/new`)
         self.auto_continue_out = False  # a `continue` given back from here on may be the person's own
@@ -9034,7 +9072,8 @@ class App(ModesMixin, AgentViewMixin):
         self._count_from_here()
         self.staged, self.claim = list(paths), CLAIM_SUBMITTED
         # Adopting a busy session also sets turn_pending. Only a local submission allows recovery.
-        self.turn_dag_run = "" if self.goal is None else None
+        self.turn_edits = dag_block.TurnEdits()
+        self.turn_dag_run = "" if self.goal is None and self.persistent_turn is None else None
         params: dict[str, Any] = {"session_id": self.sid, "text": text}
         if queued:
             params["queued"] = True  # the busy path holds a drained prompt; it never redirects or steers it
@@ -9048,7 +9087,8 @@ class App(ModesMixin, AgentViewMixin):
                 ),
             )
             return
-        self._request("prompt.submit", params, self._on_submitted, self._on_submit_error)
+        token = self.persistent_turn
+        self._request("prompt.submit", params, lambda result: self._on_submitted(result, token), self._on_submit_error)
 
     def _after_claim(self, run: Callable[[], None], sends: bool = False) -> None:
         """Run `run`, which stages an image (or, `sends`, stages a prompt's images and sends it), now or once nothing
@@ -9120,10 +9160,16 @@ class App(ModesMixin, AgentViewMixin):
         self.staged, self.claim = [], CLAIM_OPEN
         self._pump_claims()
 
-    def _on_submitted(self, result: dict[str, Any]) -> None:
+    def _on_submitted(self, result: dict[str, Any], token: object | None = None) -> None:
         """A turn that streams takes its images when Hermes admits it (`message.start`); any other answer (queued
         behind a turn, steered) took them already."""
-        if as_text(result.get("status")) not in ("streaming", "started"):
+        admitted = as_text(result.get("status")) in ("streaming", "started")
+        if token is not None and token is self.persistent_turn:
+            self.persistent_admitted = admitted
+            self._interrupt_persistent()
+            if not admitted:
+                self._hold_persistent("Hermes did not admit this prompt")
+        if not admitted:
             self._drop_dag_followup()
         if as_text(result.get("status")) != "streaming" and self.claim == CLAIM_SUBMITTED:
             self._claimed()
@@ -9323,6 +9369,7 @@ class App(ModesMixin, AgentViewMixin):
     def _on_submit_error(self, error: dict[str, Any]) -> bool:
         """A refused prompt.submit: no turn will start, so the next queued prompt goes now, in order. Hermes keeps
         what was staged for it, which `_turn_ended` detaches."""
+        self._hold_persistent("Prompt refused")
         self.turn_pending = False
         self._turn_ended()
         return False
@@ -9340,6 +9387,7 @@ class App(ModesMixin, AgentViewMixin):
         Then whether Hermes' default model moved (`_check_default`); a queued
         prompt that goes waits for that check before its turn starts (`_start_turn`).
         """
+        self.persistent_turn = None
         self.tell_turn_runs = False  # an open tell field now says what to do after this turn, not in it
         self.stop_asked = False  # whichever way the turn ended, a stop asked for it is spent
         self.turn_speed_start = None
@@ -9427,14 +9475,19 @@ class App(ModesMixin, AgentViewMixin):
         if self.auto_dag is not None:
             self.auto_dag = self.auto_continue = None
 
-    def _dag_step(self, run: str) -> tuple[str, str, str] | None:
+    def _automatic_prompt_held(self, *, allow_children: bool = False) -> bool:
         """Never compete with a standing Hermes goal, a child, a pending input or a user decision."""
-        if (not self.sid or not self.stored_id or self.goal is not None or self.plan_mode or self.viewing is not None
-                or self._queue_waits() or self._switching() or self._auto_continue_held() or self._pending_setting_block()
-                or not self._composer_open() or self.pending_queue.paused or self._compression_left() is not None
-                or self.claim != CLAIM_OPEN or self.after_claim or any(item.running for item in self.intakes)
-                or any(agent.finished_at is None for agent in self.roster.agents.values())
-                or self.auto_continues >= AUTO_CONTINUE_LIMIT):
+        return bool(
+            not self.sid or not self.stored_id or self.goal is not None or self.plan_mode or self.viewing is not None
+            or self._restart_running() or self.respawn_reason or self.pager is not None or self.colon is not None
+            or self._queue_waits() or self._switching() or self._auto_continue_held() or self._pending_setting_block()
+            or not self._composer_open() or self.pending_queue.paused or self._compression_left() is not None
+            or self.claim != CLAIM_OPEN or self.after_claim or any(item.running for item in self.intakes)
+            or (not allow_children and any(agent.finished_at is None for agent in self.roster.agents.values()))
+        )
+
+    def _dag_step(self, run: str) -> tuple[str, str, str] | None:
+        if self._automatic_prompt_held() or self.auto_continues >= AUTO_CONTINUE_LIMIT:
             return None
         step = self.read_dag_followup(self.environ.get("OMH_HOME", ""), self.environ.get("HERMES_HOME", ""),
                                       self.stored_id, run)
@@ -9445,7 +9498,7 @@ class App(ModesMixin, AgentViewMixin):
     def _arm_dag_followup(self, payload: object) -> None:
         """A tool-only turn can end without Hermes ever offering its pre_verify hook."""
         run, self.turn_dag_run = self.turn_dag_run, None
-        if (not run or not isinstance(payload, Mapping) or payload.get("status") != "complete"
+        if (not run or self.turn_edits.held() or not isinstance(payload, Mapping) or payload.get("status") != "complete"
                 or any(payload.get(k) for k in ("error", "partial", "paused", "failure_reason", "unsaved"))):
             return
         self.auto_dag = self._dag_step(run)
@@ -9521,6 +9574,7 @@ class App(ModesMixin, AgentViewMixin):
         open by then drops it silently all the same. A draft, a queued line or an open question typed meanwhile
         holds it, said in a notice. A reconnect to the same session keeps it (its stored id is the same).
         """
+        self._persistent_when_due()
         if self.auto_continue is None or self.clock() < self.auto_continue[1]:
             return
         if self.decoder.holding:  # a lone Esc is held until input is quiet: it may be the person's cancel
@@ -9569,7 +9623,7 @@ class App(ModesMixin, AgentViewMixin):
         next_suggestion`), else, as `state` mode always does, one built from OMH's state with no model call.
         It shows only while the person's own state leaves it room (`_live_suggestion`)."""
         self.suggestion = None
-        if not self.suggest_mode or not self.sid or not isinstance(payload, Mapping):
+        if self._persistent_waiting() or not self.suggest_mode or not self.sid or not isinstance(payload, Mapping):
             return
         status = as_text(payload.get("status")) or "complete"
         if status != "complete" or payload.get("partial") or payload.get("paused"):
@@ -9609,6 +9663,7 @@ class App(ModesMixin, AgentViewMixin):
         if not text:
             return False
         self.suggestion = None
+        self.suggested_input = text
         self.composer.replace(0, 0, text)
         return True
 
@@ -9648,6 +9703,8 @@ class App(ModesMixin, AgentViewMixin):
         does. Otherwise an open dag-ulw run that a turn would move with no node running does, whatever the last turn
         did: a run's parent turn ends while the run waits on its children, and a restart can end those children.
         """
+        if self.persistent is not None and self.persistent.state in ("active", "armed", "waiting", "paused"):
+            return ""
         if result.get("auto_continue") is not None or not self.stored_id:
             return ""
         home = self._omh_home()
@@ -9964,6 +10021,8 @@ class App(ModesMixin, AgentViewMixin):
         """
         seen = shown or text
         typed = self._busy() and seen.strip() and parse_slash(seen) is None and not seen.startswith(SHELL_PREFIX)
+        if typed and self._persistent_input(text, shown, tuple(images)):
+            return
         if typed and (reason := self._pending_setting_block()):
             self._give_back(text, images)
             self.transcript.add_notice(reason, NOTICE_WARN)
@@ -10034,7 +10093,7 @@ class App(ModesMixin, AgentViewMixin):
         if cut is None:
             return
         self.transcript.withdraw_steer(cut.block)
-        self._submit(cut.line.text, cut.line.shown, cut.line.chips, images=cut.line.images)
+        self._submit(cut.line.text, cut.line.shown, cut.line.chips, images=cut.line.images, direct=False)
 
     def _steer_command(self, arg: str, *, from_colon: bool = False) -> None:
         """`/steer <text>`: what Ctrl+Enter does, on any terminal. Idle, the text goes as a prompt: in place of the
@@ -10367,7 +10426,9 @@ class App(ModesMixin, AgentViewMixin):
             return
         if command is not None and command.route in (LOCAL, HERMES, DROPPED) or not self.sid:
             if command is not None and command.route == LOCAL:
-                if command.name == "sessions" and not invocation.arg:
+                if command.name == "persistent":
+                    self._persistent_slash(invocation.typed, invocation.images, depth)
+                elif command.name == "sessions" and not invocation.arg:
                     self._profile_sessions(from_colon=invocation.from_colon)
                 elif command.name == "sessions":
                     self._sessions(invocation.arg, from_colon=invocation.from_colon)
@@ -11212,7 +11273,7 @@ class App(ModesMixin, AgentViewMixin):
                     notice=line.notice, images=line.images, from_colon=True,
                 )
             else:
-                self._submit(line.text, line.shown, line.chips, line.images)
+                self._submit(line.text, line.shown, line.chips, line.images, direct=False)
 
     def _stale_switch(self, seq: int, result: Mapping[str, Any]) -> bool:
         """Whether `seq` is an older switch than the newest; a session its answer opened is closed again, saying so."""
@@ -13741,6 +13802,7 @@ class App(ModesMixin, AgentViewMixin):
         due = (self._busy() or self._compressing_since() is not None or self._panel_live() or self._aura_live()
                or self._tree_spins() or bool(self.held_submits) or self._view_working()
                ) and now - self.last_render >= self._tick_seconds()  # the same set `_read_timeout` waits on
+        due = due or (self._persistent_waiting() and now - self.last_render >= 1)
         if not (self.dirty or due or self._background_due() or self._tree_second_due() or self._evidence_due()):
             if self._wallpaper_moves() and now - self.ambient_at >= WALLPAPER_TICK_SECONDS:
                 self.ambient_at = now  # only the wallpaper's cells that moved: no frame is built
@@ -14827,7 +14889,7 @@ class App(ModesMixin, AgentViewMixin):
         # What a copy just did, for COPY_NOTE_SECONDS, then Hermes' own notice: neither hides the other.
         said = [note for note in (self.copy_note, self.notification) if note is not None][: max(cap - taken, 0)]
         notice = [note.line(cols, self.theme) for note in said]
-        shown = goal_line(self.goal, cols, self.theme)
+        shown = goal_line(self.goal, cols, self.theme) or self._persistent_line(cols)
         goal = [shown] if shown is not None and cap > taken + len(notice) else []
         return goal + notice + waiting
 

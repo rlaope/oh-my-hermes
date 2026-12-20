@@ -3,7 +3,7 @@
 - Idle maintenance task (`omh_skill_health`) via `ctx.register_idle_task`
 - Automation blueprints (`omh-ops-review`, `omh-pr-watch`, `omh-skill-health`)
 - Context reference providers (`@plan:`, `@decision:`) via `ctx.register_context_reference`
-- Non-blocking in-session commands (`/omh-status`, `/omh-board`) with `busy_policy="dispatch"`
+- Non-blocking in-session commands (`/omh-status`, `/omh-board`, `/persistent`) with `busy_policy="dispatch"`
 
 Standalone-safe: zero ``omh.*`` imports, zero network calls, strict symlink/path guards.
 """
@@ -18,7 +18,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from . import runtime_paths as _runtime_paths
+from . import persistent_input, runtime_paths as _runtime_paths
 from .hooks.ecosystem_hooks import ecosystem_snapshot
 from .memory_recall_settings import _read_setting
 from .metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
@@ -366,6 +366,28 @@ def _omh_board_command(_raw_args: str = "", **_kwargs: Any) -> str:
     return "\n".join(lines)
 
 
+def _persistent_command(raw_args: str = "", **_kwargs: Any) -> str:
+    """Hermes displays a plugin command's return as text. Only the person can run the native command."""
+    action, objective = persistent_input.parse(f"/persistent {raw_args}") or ("help", "")
+    status = "Send /goal status to check the Hermes goal in this chat."
+    if action == "status":
+        return status
+    if action == "start" and objective:
+        # Never reflect the objective into a shared room or a second executable command.
+        return (
+            f"No goal started. {status} To set a new goal, send /goal -- <objective> "
+            "and replace <objective> with your request. This replaces any existing goal and its gates."
+        )
+    control = {"pause": "pause", "resume": "resume", "stop": "clear"}.get(action)
+    if control:
+        return f"{status} Only if that is the goal you intend to {action}, send /goal {control}."
+    return (
+        "This client shows instructions only. Use /persistent start <objective> in the OMH terminal "
+        "or OMHER for Persistent Mode. To set a native Hermes goal here, check /goal status "
+        "before sending /goal -- <objective> with your own objective."
+    )
+
+
 def _blueprint_already_registered(ctx: object, key: str) -> bool:
     mgr = getattr(ctx, "_manager", None)
     bps = getattr(mgr, "_automation_blueprints", None) if mgr is not None else None
@@ -439,13 +461,22 @@ def register_omh_native_surfaces(ctx: object) -> dict[str, list[str]]:
 
     reg_cmd = getattr(ctx, "register_command", None)
     if callable(reg_cmd):
+        commands = getattr(getattr(ctx, "_manager", None), "_plugin_commands", None)
         for name, handler, desc in (
             ("omh-status", _omh_status_command, "Show live OMH plugin & telemetry status"),
             ("omh-board", _omh_board_command, "Show observed OMH Kanban work board"),
+            ("persistent", _persistent_command, "Show how to use a native Hermes goal in this client"),
         ):
+            # This unprefixed fallback must not displace an existing plugin's command.
+            if name == "persistent" and isinstance(commands, Mapping) and name in commands:
+                entry = commands[name]
+                if not isinstance(entry, Mapping) or entry.get("plugin_key") != getattr(ctx, "plugin_id", "omh"):
+                    continue
             try:
-                reg_cmd(name, handler, description=desc, busy_policy="dispatch")
-                summary["commands"].append(name)
+                hints = {"args_hint": "<action> [objective]"} if name == "persistent" else {}
+                registered = reg_cmd(name, handler, description=desc, busy_policy="dispatch", **hints)
+                if registered is not None or not isinstance(commands, Mapping) or name in commands:
+                    summary["commands"].append(name)
             except (TypeError, ValueError, RuntimeError):
                 continue
 

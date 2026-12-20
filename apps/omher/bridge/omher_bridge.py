@@ -15028,6 +15028,116 @@ class FolderChat:
         return {i for i in (self.runtime_id, self.stored_id) if i}
 
 
+_PERSISTENT_MODULE: list = []
+
+
+def persistent_contract():
+    """Rule 108. A desktop with an older OMH still has its ordinary composer."""
+    if not _PERSISTENT_MODULE:
+        try:
+            _ensure_omh_importable()
+            from omh.plugin_bundle.omh import persistent
+            if not all(hasattr(persistent, key) for key in ("parse", "Persistent", "HELP")):
+                persistent = None
+        except Exception:
+            persistent = None
+        _PERSISTENT_MODULE.append(persistent)
+    return _PERSISTENT_MODULE[0]
+
+
+class PersistentChat:
+    """One foreground local Bot Chat. Only the mounted composer can request a next turn."""
+
+    def __init__(self, conn, contract):
+        self.session = conn.main_id
+        self.stored = conn.last_reset_target or conn.main_stored
+        profile = Path(conn.bot["path"])
+        self.driver = contract.Persistent(omh_home_for(profile), profile, self.stored)
+        self.owner = None
+        self.admission = None
+        self.ticket = None
+        self.pending = False
+        self.revision = 0
+        self.awaiting_start: str | None = None
+        self.stop_on_start: str | None = None
+        self.stop_pending = False
+        self.children: set[str] = set()
+        self.args: dict[str, dict] = {}
+
+    def hold(self, reason):
+        self.revision += 1
+        self.ticket = self.admission = None
+        self.args.clear()
+        if self.driver.state in ("active", "armed", "waiting"):
+            self.driver.hold(reason)
+
+    def view(self, line=None):
+        if self.driver.state == "waiting" and not self.ticket:
+            self.ticket = uuid.uuid4().hex
+        return {"handled": True, "state": self.driver.state, "line": line or self.driver.line(),
+                **({"ticket": self.ticket} if self.driver.state == "waiting" else {})}
+
+    def observe(self, conn, typ, params, payload):
+        child = payload.get("subagent_id") or params.get("subagent_id")
+        if child:
+            # Children can postpone a turn, never activate one or supply main-turn evidence.
+            if isinstance(child, str) and typ == "subagent.complete":
+                self.children.discard(child)
+            elif isinstance(child, str) and typ in SUBAGENT_STATE:
+                if len(self.children) >= 128 or len(child) > 512:
+                    self.hold("Check outstanding delegated work")
+                else:
+                    self.children.add(child)
+            return
+        if typ in ("message.start", "message.complete", "error"):
+            self.awaiting_start = None
+        if self.driver.state not in ("armed", "active", "waiting") and not self.pending:
+            return
+        if typ in ("approval.request", "clarify.request"):
+            self.hold("A decision needs your attention")
+            return
+        aid = params.get("admission_id") or payload.get("admission_id")
+        if typ == "message.start":
+            # The start can precede the submit receipt. The receipt must still match before we count anything.
+            if (not self.pending and (not aid or aid != self.admission)) or payload.get("display_kind") == "process_complete":
+                self.hold("Another turn started")
+            return
+        if typ == "error":
+            self.hold("Gateway error")
+            return
+        if typ not in ("tool.start", "tool.complete", "message.complete") or self.driver.state != "active":
+            return
+        if not self.admission or conn.split_aid != self.admission or (aid and aid != self.admission):
+            self.hold("Turn identity changed")
+            return
+        if typ == "message.complete":
+            self.admission = None
+            self.args.clear()
+            if payload.get("status") == "interrupted" or payload.get("paused") or payload.get("partial"):
+                self.hold("Turn interrupted or incomplete")
+                return
+            raw = payload.get("text")
+            text = raw if isinstance(raw, str) else conn.split_said.getvalue()
+            error = payload.get("status") == "error"
+            if error:
+                text = str(payload.get("error") or payload.get("failure_reason") or text)
+            self.driver.finish(text, error=error)
+            return
+        tool_id = str(payload.get("tool_id") or payload.get("tool_call_id") or "")
+        if typ == "tool.start":
+            if tool_id and len(self.args) < 64 and isinstance(payload.get("args"), dict):
+                self.args[tool_id] = payload["args"]
+        else:
+            args = self.args.pop(tool_id, None) or payload.get("args")
+            result = payload.get("result")
+            if payload.get("is_error"):
+                if isinstance(result, str):
+                    with contextlib.suppress(ValueError, RecursionError):
+                        result = json.loads(result)
+                result = {**(result if isinstance(result, dict) else {}), "error": "Tool failed"}
+            self.driver.observe(str(payload.get("name") or payload.get("tool_name") or ""), result, args)
+
+
 class Conn:
     """State for one bot (= one profile = one gateway connection)."""
 
@@ -15045,6 +15155,8 @@ class Conn:
         self.dropped = asyncio.Event()  # set by _drop so in-flight chat/thread reads wake and answer `lost` at once
         self.main_id: str | None = None        # runtime id of the main chat
         self.main_stored: str | None = None
+        self.persistent: PersistentChat | None = None
+        self.persistent_queued = False
         # A committed main-chat pick and the profile target it was made against. Never persisted.
         self.main_pick: tuple[str, str, str, str, str] | None = None
         self.thread_create_lock = asyncio.Lock()
@@ -15257,6 +15369,7 @@ class Bridge:
                  read_rpc_timeout: float = READ_RPC_TIMEOUT, read_post_timeout: float = READ_POST_TIMEOUT,
                  peer_call_timeout: float = PEER_CALL_TIMEOUT, read_only: bool = False):
         self.token = token
+        self.local_desktop = False  # rule 108: peer launches and standalone bridges never opt in
         # a bridge no omher app started, pointed at the person's own Hermes home: reads only (GUARDED_READ_OPS)
         self.read_only = read_only
         # the one briefing job omher sets up itself (BOUNDARY rule 24): after the first bots.list, once per run
@@ -15319,6 +15432,7 @@ class Bridge:
         self.ops = {
             "updates.component": self.op_component_update,
             "hello": self.op_hello, "bots.list": self.op_bots_list, "chat.open": self.op_chat_open,
+            "chat.persistent": self.op_chat_persistent,
             "chat.send": self.op_chat_send, "chat.interrupt": self.op_chat_interrupt,
             "chat.discard": self.op_chat_discard, "chat.steer": self.op_chat_steer, "chat.command": self.op_chat_command,
             "chat.btw": self.op_chat_btw, "chat.branch": self.op_chat_branch,
@@ -15507,6 +15621,10 @@ class Bridge:
             pass
         finally:
             self.clients.discard(ws)
+            for conn in self.conns.values():
+                if conn.persistent and conn.persistent.owner is ws:
+                    conn.persistent.hold("Desktop disconnected")
+                    conn.persistent.owner = None
             self._send_locks.pop(ws, None)
             if not self.clients:
                 await self._close_voice_streams()
@@ -15556,7 +15674,10 @@ class Bridge:
                 raise BridgeError("real_home_guarded", REAL_HOME_REFUSAL.format(op=frame["op"], home=self.home))
             if isinstance(frame.get("bot"), str) and ":" in frame["bot"]:
                 fn = self._peer_op
-            out = await fn(frame)
+            if frame["op"] == "chat.persistent":
+                out = await self.op_chat_persistent(frame, ws)
+            else:
+                out = await fn(frame)
             after = None
             if isinstance(out, Reply):
                 out, after = out.result, out.after
@@ -15749,6 +15870,9 @@ class Bridge:
             self._recovering.discard(name)
 
     async def _drop(self, conn: Conn, *, emit: bool = True, reason: str = "") -> None:
+        if conn.persistent:
+            conn.persistent.hold("Gateway disconnected")
+            conn.persistent = None
         was_turn = conn.in_turn
         was_bg = conn.bg_waiting
         pump, stack, bg_watch = conn.pump, conn.stack, conn.bg_watch
@@ -16221,6 +16345,18 @@ class Bridge:
 
         async def out(event, **fields):
             await self._chat_emit(conn, chat, event, **fields)
+        if chat is None:
+            if typ == "session.info" and isinstance(p.get("pending"), list):
+                conn.persistent_queued = any(isinstance(row, dict) and row.get("status") in ("queued", "unknown")
+                                             for row in p["pending"])
+            if getattr(conn, "persistent", None):
+                if conn.persistent_queued:
+                    conn.persistent.hold("Another message is waiting")
+                try:
+                    conn.persistent.observe(conn, typ, params, p)
+                except Exception:
+                    conn.persistent.hold("Persistent Mode could not read this turn")
+                    log.warning("Persistent Mode paused after a gateway event", exc_info=True)
         if typ == "session.updated" and p.get("operation") == "model":
             # A stale outcome must not move the chat's live mutation fences backwards.
             async with t.model_lock:
@@ -16257,6 +16393,8 @@ class Bridge:
                     conn.split_over, conn.split_unasked, conn.split_steers, conn.split_slot = set(), set(), [], 0
                     self._split_start(conn, aid)
             await self._begin_turn(conn, chat)
+            if chat is None and conn.persistent and not t.waking:
+                await self._stop_persistent_admission(conn, conn.persistent)
         elif typ == "session.info" and isinstance(p.get("pending"), list):
             # Hermes says what of this chat is still pending on every change: a lost turn discarded elsewhere (its
             # Desktop, `hermes sessions discard`, `/discard`) or a new one goes to the open page at once
@@ -16805,6 +16943,14 @@ class Bridge:
                 if _named(e, "GatewayClientError") and not _named(e, "GatewayRPCError"):
                     raise
                 log.debug("naming the Bot Chat after create failed: %s", e)
+        if conn.persistent and (conn.main_id != snap["session_id"] or
+                                conn.main_stored != (snap.get("stored_session_id") or snap["session_id"])):
+            conn.persistent.hold("Chat changed")
+            conn.persistent = None
+        conn.persistent_queued = any(isinstance(row, dict) and row.get("status") == "queued"
+                                     for row in snap.get("pending") or [])
+        if conn.main_id != snap["session_id"] or conn.main_stored != (snap.get("stored_session_id") or snap["session_id"]):
+            conn.last_reset_target = None
         conn.main_id = snap["session_id"]
         conn.main_stored = snap.get("stored_session_id") or conn.main_id
         conn.lost_turns = pending_turns(snap, conn.watch_names, conn.queued_seen)[0]
@@ -16937,6 +17083,138 @@ class Bridge:
             raise BridgeError("not_found", "no such folder chat")
         return chat.runtime_id, chat
 
+    async def _stop_persistent_admission(self, conn, mode):
+        """Stop may arrive before the submit reply or before message.start. Consume the intent only once."""
+        if (not mode.stop_on_start or mode.stop_on_start != conn.split_aid or not conn.in_turn
+                or conn.persistent is not mode or conn.main_id != mode.session or conn.generation is None):
+            return
+        mode.stop_on_start = None
+        try:
+            await self._call(conn, "session.interrupt", session_id=mode.session, execution_generation=conn.generation)
+        except Exception:
+            log.warning("The active Persistent Mode turn could not be interrupted", exc_info=True)
+
+    async def op_chat_persistent(self, p, ws) -> dict:
+        """A local composer input or a foreground poll. Never attach, create a chat, or trust a supplied target."""
+        bot, action = p.get("bot"), p.get("action")
+        if not self.local_desktop or self.read_only or not isinstance(bot, str) or ":" in bot or ws not in self.clients:
+            raise BridgeError("unsupported", "Persistent Mode requires the local desktop app")
+        conn = self.conns.get(bot)
+        if not conn or not conn.connected or not conn.main_stored or not conn.main_id or p.get("session") != conn.main_id:
+            raise BridgeError("not_found", "Reopen Bot Chat before using Persistent Mode")
+        if action not in ("input", "status", "tick", "pause", "resume", "stop", "leave"):
+            raise BridgeError("bad_request", "Unknown Persistent Mode action")
+        text = p.get("text", "")
+        if not isinstance(text, str) or (action == "input" and not text.strip()):
+            raise BridgeError("bad_request", "Missing composer input")
+        contract = _PERSISTENT_MODULE[0] if _PERSISTENT_MODULE else await asyncio.to_thread(persistent_contract)
+        if p.get("session") != conn.main_id or ws not in self.clients or not conn.connected:
+            raise BridgeError("not_found", "Bot Chat changed")
+        if contract is None:
+            if action == "input" and not re.match(r"^/?persistent(?:\s|$)", text.strip(), re.I):
+                return {"handled": False}
+            return {"handled": True, "state": "unavailable",
+                    "line": "Update oh-my-hermes and restart omher to use Persistent Mode."}
+        mode = conn.persistent
+        objective = ""
+        if action == "input":
+            parsed = contract.parse(text)
+            if parsed is None:
+                if mode and mode.driver.state == "armed" and mode.owner is ws and not text.lstrip().startswith(("/", "!", "$")):
+                    parsed = ("start", text)
+                else:
+                    if mode:
+                        mode.hold("New user input")
+                    return {"handled": False}
+            action, objective = parsed
+        if action == "leave" and not mode:
+            return {"handled": False}
+        if not mode:
+            mode = conn.persistent = PersistentChat(conn, contract)
+        if mode.owner is not None and mode.owner is not ws:
+            raise BridgeError("busy", "Persistent Mode belongs to another window")
+        if action == "leave":
+            mode.hold("Left Bot Chat")
+            mode.owner = None
+            return mode.view()
+        if action in ("help", "invalid"):
+            return mode.view(contract.HELP)
+        if action == "status":
+            return mode.view()
+        if action in ("stop", "pause"):
+            if action == "stop" and mode.driver.state == "active":
+                mode.stop_on_start = mode.admission
+                mode.stop_pending = mode.pending
+            mode.driver.command(action)
+            mode.hold("Stopped by user" if action == "stop" else "Paused by user")
+            if action == "stop":
+                await self._stop_persistent_admission(conn, mode)
+            return mode.view()
+        if action == "tick":
+            if not mode.ticket or mode.ticket != p.get("ticket") or mode.owner is not ws or mode.driver.state != "waiting":
+                return mode.view()
+            if mode.driver.due_in() > 0:
+                return mode.view()
+        def refused(reason):
+            # A declined objective stays in the person's composer.
+            if action == "start":
+                raise BridgeError("busy", reason)
+            return mode.view(reason)
+
+        if mode.awaiting_start:
+            return refused("Waiting for Hermes to start the previous turn.")
+        if mode.pending or (action == "start" and mode.driver.state in ("active", "waiting", "paused")):
+            return refused("A persistent objective already exists. Resume or stop it first.")
+        if (conn.in_turn or conn.prompts or conn.lost_turns or conn.persistent_queued or conn.bg_waiting
+                or (action != "tick" and mode.children) or p.get("busy")):
+            mode.hold("Chat is busy or waiting for a decision")
+            return refused("Finish the current turn or pending decision before using Persistent Mode.")
+        mode.owner = ws
+        mode.pending = True
+        revision = mode.revision
+        mode.ticket = None
+        try:
+            await self._probe_clarify_batch(conn)
+            control = await self._read_call(conn, "session.control.read", session_id=mode.session)
+            control = control.get("control") if isinstance(control, dict) else None
+            if not isinstance(control, dict) or "goal" not in control or any(
+                    isinstance(control.get(key), dict) and control[key].get("status") == "active"
+                    for key in ("goal", "loop", "heartbeat")):
+                reason = "Check or pause native Hermes goals and loops before resuming"
+                mode.hold(reason)
+                return refused(reason)
+            if (mode.revision != revision or mode.owner is not ws or ws not in self.clients
+                    or conn.persistent is not mode or mode.session != conn.main_id
+                    or mode.stored != (conn.last_reset_target or conn.main_stored)
+                    or conn.in_turn or conn.prompts or conn.lost_turns or conn.persistent_queued or conn.bg_waiting):
+                mode.hold("Chat changed or is busy")
+                return mode.view()
+            mode.ticket = None
+            prompt = (mode.driver.take(live_child=bool(mode.children)) if action == "tick"
+                      else mode.driver.command(action, objective))
+            if not prompt:
+                return mode.view()
+            # No thread hints, attachments, steering, retry after ambiguous admission, or automatic thread creation.
+            input_id = str(uuid.uuid4())
+            receipt = await self._submit_input(conn, conn.main_id, prompt, input_id)
+            aid = receipt.get("admission_id") if isinstance(receipt, dict) else None
+            if (not isinstance(aid, str) or not aid or receipt.get("status") not in ("started", "streaming")
+                    or (conn.in_turn and conn.split_aid != aid)):
+                mode.hold("Turn admission could not be confirmed")
+            else:
+                mode.awaiting_start = aid if not conn.in_turn else None
+                if mode.stop_pending:
+                    mode.stop_on_start = aid
+                    await self._stop_persistent_admission(conn, mode)
+                elif mode.driver.state == "active":
+                    mode.admission = aid
+            return {**mode.view(), "input_id": input_id, **_admission_key(aid)}
+        except Exception:
+            mode.hold("Could not confirm this turn. Check the chat before resuming.")
+            raise
+        finally:
+            mode.pending = mode.stop_pending = False
+
     async def op_chat_send(self, p) -> dict:
         text = p.get("text")
         if not isinstance(text, str) or not text.strip():
@@ -16958,6 +17236,8 @@ class Bridge:
         auto_thread = True if auto_thread_raw is None else auto_thread_raw
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
+        if chat is None and conn.persistent:
+            conn.persistent.hold("New user input")
         her_prime = False
         if chat is not None and chat.kind == "her":
             if command:
@@ -17055,16 +17335,8 @@ class Bridge:
             # the person's send waits for the turn that answers it (`_split_start`); listed before the submit, since
             # the turn's start can beat its reply
             send = {"asked": asked, "input": input_id, "allow_split": auto_thread} if chat is None else None
-            if send is not None:
-                conn.split_sends.append(send)
-                while len(conn.split_sends) > 32:
-                    conn.split_sends.pop(0)
-            try:
-                res = await self._submit(conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts)
-            except Exception:
-                if send is not None:
-                    conn.split_sends = [s for s in conn.split_sends if s is not send]
-                raise
+            res = await self._submit_input(conn, main, text, input_id, queued, attachments=attachments,
+                                           voice_opts=voice_opts, send=send)
             res = res if isinstance(res, dict) else {}
             if her_prime and chat is not None:
                 chat.her_primed = True
@@ -17199,6 +17471,9 @@ class Bridge:
             chat.revision = res["revision"]
         was_in_turn = t.in_turn
         if chat is None:
+            if conn.persistent:
+                conn.persistent.hold("Chat reset")
+                conn.persistent = None
             conn.hint_sig = None
             conn.hint_saw_split = False
             conn.split_allowed = True
@@ -17252,6 +17527,8 @@ class Bridge:
 
     async def _reset_session(self, conn: Conn, main: str, chat: FolderChat | None) -> dict:
         """Reset a bridge-owned chat via canonical Hermes `session.mutate` (`operation='reset'`, rule 86)."""
+        if chat is None and conn.persistent:
+            conn.persistent.hold("Session reset")
         if chat is not None and chat.kind == "her":
             raise BridgeError("bad_request", "reset is not supported in oh-my-her")
         res = await self._mutate_session(conn, main, chat, "reset", {})
@@ -17741,6 +18018,8 @@ class Bridge:
             raise BridgeError("too_big", "files over 100 MB are not sent")
         conn = await self._conn(p.get("bot"))
         main, _chat = await self._target(conn, p)
+        if _chat is None and conn.persistent:
+            conn.persistent.hold("Staging an attachment")
         if kind == "image":
             method, source = "image.attach_bytes", {"content_base64": data, "filename": _image_attach_filename(name, data)}
         elif kind == "pdf":
@@ -17757,6 +18036,19 @@ class Bridge:
             "ref_text": str(res.get("ref_text") or ""),
             **({"attachment_id": aid} if aid else {}),
         }
+
+    async def _submit_input(self, conn, main, text, input_id, queued=False, *, attachments=None, voice_opts=None, send=None):
+        """Only a human main-chat send owns a potential split. Retire its reservation on refusal."""
+        if send is not None:
+            conn.split_sends.append(send)
+            while len(conn.split_sends) > 32:
+                conn.split_sends.pop(0)
+        try:
+            return await self._submit(conn, main, text, input_id, queued, attachments=attachments, voice=voice_opts)
+        except Exception:
+            if send is not None:
+                conn.split_sends = [s for s in conn.split_sends if s is not send]
+            raise
 
     async def _submit(self, conn: Conn, main_id: str, text: str, input_id: str, queued: bool = False,
                       attachments: list[dict[str, str]] | None = None, voice: dict | None = None):
@@ -17789,6 +18081,8 @@ class Bridge:
     async def op_chat_interrupt(self, p) -> dict:
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
+        if chat is None and conn.persistent:
+            conn.persistent.hold("Interrupted by user")
         paused = await self._pause_goal(conn, main)
         await self._call(conn, "session.interrupt", session_id=main, execution_generation=await self._generation(conn, main, chat))
         if paused:
@@ -17862,6 +18156,8 @@ class Bridge:
         auto_thread = True if auto_thread_raw is None else auto_thread_raw
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
+        if chat is None and conn.persistent:
+            conn.persistent.hold("New user input")
         # Mark before the RPC awaits: message.complete can beat its reply, but its receipt still settles the steer.
         (chat or conn).steered = True
         # the main chat's threads opened after Hermes took a steer quote its words (`_split_steered`)
@@ -18027,6 +18323,9 @@ class Bridge:
         if sid and sid not in conn.main_ids:
             chat = next((f for f in conn.folders.values() if sid in f.ids), None)
         session_tag = chat.id if chat is not None else None
+        if (method in ("device.authorize", "device.exec") and sid in conn.main_ids
+                and getattr(conn, "persistent", None)):
+            conn.persistent.hold("A device decision needs your attention")
         conn.device_requests[rid] = (raw_id, method, session_tag)
         device_id = str(params.get("device_id") or "")
         extra: dict[str, Any] = {"request_id": rid, "device_id": device_id}
@@ -23159,6 +23458,7 @@ async def amain(args) -> int:
                     "(--app); start it with --hermes-home <scratch> or --allow-real-home", home)
     bridge = Bridge(token=args.token, hermes_home=home, eager=args.eager, brief_setup=not read_only,
                     read_only=read_only)
+    bridge.local_desktop = args.app and getattr(args, "local_desktop", False)
     bridge.announce_media = True
     port = await bridge.start("127.0.0.1", args.port)
     stop = asyncio.Event()
@@ -23182,6 +23482,7 @@ def main(argv=None) -> int:
     ap.add_argument("--exit-on-stdin-eof", action="store_true")
     # rule 97: the omher app (and its peer links) pass --app; anything else on the person's own Hermes home reads only
     ap.add_argument("--app", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--local-desktop", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--allow-real-home", action="store_true",
                     help="let a bridge the app did not start change the person's own Hermes home")
     args = ap.parse_args(argv)

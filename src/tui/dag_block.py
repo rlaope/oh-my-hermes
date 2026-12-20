@@ -80,6 +80,47 @@ def _header_label(block: DagBlock) -> str:
     return f"{INDENT}{block.title}" if block.saved else f"{INDENT}dag-ulw {block.title}"
 
 
+class TurnEdits:
+    """Leave a turn to Hermes' pre_verify unless every attempted edit demonstrably failed.
+
+    Generating events carry only a name. Starts supply the id, and only a
+    completion for that same call can retire it. A landed or ambiguous
+    receipt remains a hold even when a later attempt fails.
+    """
+
+    def __init__(self) -> None:
+        self.generating = {"patch": 0, "write_file": 0}
+        self.started: set[tuple[str, str]] = set()
+        self.uncertain_or_landed = False
+
+    def observe(self, event: str, payload: Mapping[str, Any]) -> None:
+        name = payload.get("name")
+        if name not in ("patch", "write_file"):
+            return
+        if event == "tool.generating":
+            self.generating[name] += 1
+            return
+        tool_id = payload.get("tool_id")
+        if not isinstance(tool_id, str) or not tool_id:
+            self.uncertain_or_landed = True
+            return
+        if event == "tool.start":
+            if self.generating[name]:
+                self.generating[name] -= 1
+            self.started.add((name, tool_id))
+            return
+        self.started.discard((name, tool_id))
+        result = payload.get("result")
+        if (not isinstance(result, Mapping) or "bytes_written" in result or result.get("success") is True
+                or result.get("ok") is True or payload.get("inline_diff") or result.get("partial") or result.get("diff")
+                or result.get("status") in ("ok", "success", "partial")
+                or not (result.get("error") or result.get("success") is False or result.get("ok") is False)):
+            self.uncertain_or_landed = True
+
+    def held(self) -> bool:
+        return self.uncertain_or_landed or bool(self.started) or any(self.generating.values())
+
+
 def settled_run(payload: Mapping[str, Any], previous: str) -> str:
     """The last successful main-turn settlement. A status read can confirm it but cannot create it."""
     result = payload.get("result")

@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 import unittest
 
 from _module_patch import patch_module_stubs
@@ -338,10 +338,54 @@ class NativeSurfacesTests(unittest.TestCase):
         self.assertEqual(summary["idle_tasks"], ["omh_skill_health"])
         self.assertEqual(summary["blueprints"], [bp["key"] for bp in OMH_AUTOMATION_BLUEPRINTS])
         self.assertEqual(summary["context_references"], ["plan", "decision"])
-        self.assertEqual(summary["commands"], ["omh-status", "omh-board"])
+        self.assertEqual(summary["commands"], ["omh-status", "omh-board", "persistent"])
         self.assertEqual(ctx.commands["omh-status"]["busy_policy"], "dispatch")
         self.assertIn("OMH plugin active", ctx.commands["omh-status"]["handler"](""))
         self.assertIn("omh skill_health", run_skill_health_idle_task())
+
+    def test_persistent_fallback_leaves_an_existing_plugin_command_in_place(self) -> None:
+        ctx = _FakeFullHermesCtx()
+        ctx._manager = SimpleNamespace(_plugin_commands={"persistent": {"plugin_key": "another-plugin"}})
+        summary = register_omh_native_surfaces(ctx)
+        self.assertNotIn("persistent", ctx.commands)
+        self.assertNotIn("persistent", summary["commands"])
+        self.assertIn("omh-status", ctx.commands)
+
+    def test_persistent_external_command_prepares_a_goal_without_echoing_the_request(self) -> None:
+        ctx = _FakeFullHermesCtx()
+        register_omh_native_surfaces(ctx)
+        command = ctx.commands["persistent"]
+        self.assertEqual(command["busy_policy"], "dispatch")
+        self.assertIn("objective", command["args_hint"])
+        handler = command["handler"]
+        result = handler("start pause the job with PRIVATE_VALUE\n/goal clear", session_id="private-session")
+        self.assertIn("/goal -- <objective>", result)
+        self.assertIn("/goal status", result)
+        self.assertIn("replace", result)
+        self.assertNotIn("PRIVATE_VALUE", result)
+        self.assertNotIn("/goal clear", result)
+        self.assertNotIn("private-session", result)
+        self.assertFalse(ctx.emitted)
+        self.assertFalse(ctx.fork_calls)
+
+    def test_persistent_external_controls_offer_only_user_issued_native_commands(self) -> None:
+        ctx = _FakeFullHermesCtx()
+        register_omh_native_surfaces(ctx)
+        handler = ctx.commands["persistent"]["handler"]
+        for action, command in (("status", "status"), ("pause", "pause"), ("resume", "resume"), ("stop", "clear")):
+            with self.subTest(action=action):
+                result = handler(action)
+                self.assertIn(f"/goal {command}", result)
+                self.assertIn("/goal status", result)
+                self.assertIn("Hermes goal", result)
+        for args in ("", "help", "start", "unknown", "stop something", "resume 999"):
+            with self.subTest(args=args):
+                result = handler(args)
+                self.assertIn("/persistent start", result)
+                self.assertNotIn("/goal clear", result)
+                self.assertNotIn("/goal resume", result)
+        self.assertFalse(ctx.emitted)
+        self.assertFalse(ctx.fork_calls)
 
 
 class FullRegisterIntegrationTests(unittest.TestCase):

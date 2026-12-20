@@ -130,6 +130,21 @@ fails with `driver_transfer_requires_reconciliation`. Starting again with an
 existing loop ID is refused, not an alternate transfer path. Both mutations
 accept `--expected-revision`; no executor process is stopped or started by OMH.
 
+### Persistent Mode in external Hermes clients
+
+The OMH terminal and OMHER handle local Persistent Mode controls in the
+foreground. In an external Hermes client, the plugin's `/persistent`
+command returns instructions only. It does not start a run, queue a prompt
+or change an existing goal. The reply never repeats the supplied objective.
+
+Where the client supports native goals, check `/goal status` first.
+To set a new goal, send `/goal -- <objective>` with your own objective.
+The `--` keeps a leading word such as `pause` part of the request.
+Setting a goal replaces the previous goal and its gates. To manage the
+intended native goal, use `/goal pause`, `/goal resume` or `/goal clear`.
+Hermes owns its turn budget. These commands do not control a foreground
+Persistent Mode run in another client.
+
 ### Native `/goal` fallback (goal driver handoff)
 
 Audience: agents, wrappers, and operators — not chat users. This subsection
