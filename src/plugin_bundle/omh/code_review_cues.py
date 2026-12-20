@@ -133,7 +133,7 @@ def request_sentences(normalized_query: str) -> tuple[str, ...]:
 
 def code_review_request_sentence(normalized_query: str) -> str:
     """The first sentence that is wholly a closed review or find-bugs shape, or "" when none is."""
-    for sentence in request_sentences(normalized_query):
+    for sentence in dict.fromkeys(request_sentences(normalized_query)):
         if any(shape.fullmatch(sentence) for shape in _CODE_REVIEW_SHAPES):
             return sentence
     return ""

@@ -30,7 +30,7 @@ session per candidate set (`claim_candidate_line`).
 
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
@@ -359,7 +359,7 @@ def hangul_terms(text: str) -> list[str]:
     if index is None:
         return []
     terms: set[str] = set()
-    for run in _HANGUL_RUN_RE.findall(unicodedata.normalize("NFKC", text)):
+    for run in set(_HANGUL_RUN_RE.findall(unicodedata.normalize("NFKC", text))):
         for start in range(len(run) - 1):
             bigram = run[start : start + 2]
             if bigram[1] != _HANGUL_REQUEST_ENDING and bigram not in index.hangul_stopwords:
@@ -413,15 +413,19 @@ def hangul_skill_candidates(
         for name, score in hangul_ranking(message)
         if not name.startswith(_NEVER_LISTED_PREFIX) and name not in _NEVER_LISTED
     ]
+    if not ranking or ranking[0][1] < HANGUL_ADMISSION_SCORE_FLOOR:
+        return ()
     by_name = {skill.name: skill for skill in index.skills}
-    words = [frozenset(hangul_terms(word)) for word in message.split()]
-    terms = frozenset().union(*words) if words else frozenset()
+    # Repeated words count towards admission individually, but the anchor
+    # bigrams of a word never change within the message.
+    words = [(frozenset(hangul_terms(word)), n) for word, n in Counter(message.split()).items()]
+    terms = frozenset(term for word, _ in words for term in word)
 
     def anchored(name: str) -> frozenset[str]:
         return terms & by_name[name].hangul_anchors
 
     def anchored_words(name: str) -> int:
-        return sum(1 for word in words if word & by_name[name].hangul_anchors)
+        return sum(n for word, n in words if not word.isdisjoint(by_name[name].hangul_anchors))
 
     admitted = any(
         score >= HANGUL_ADMISSION_SCORE_FLOOR
@@ -481,7 +485,7 @@ def skill_candidates(message: str, *, installed: frozenset[str] | None = None) -
         for name, score in lexical_ranking(message)
         if not name.startswith(_NEVER_LISTED_PREFIX) and name not in _NEVER_LISTED
     ]
-    if not ranking:
+    if not ranking or ranking[0][1] < index.score_floor:
         return ()
     by_name = {skill.name: skill for skill in index.skills}
     terms = frozenset(lexical_terms(message))

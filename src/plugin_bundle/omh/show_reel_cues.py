@@ -53,7 +53,7 @@ import unicodedata
 
 from .reference_regions import reference_regions
 from .request_lead import after_courtesy
-from .text_fold import message_cache
+from .text_fold import _drop_combining, message_cache
 
 # main's reel nouns. One names an authored film whatever follows it, reads
 # only its first sentence, and these are the only nouns `cut` and `edit` may
@@ -217,7 +217,7 @@ def _fold(text: str) -> str:
     if text.isascii():
         return text.casefold()
     decomposed = unicodedata.normalize("NFKD", text.casefold())
-    return unicodedata.normalize("NFKC", "".join(c for c in decomposed if not unicodedata.combining(c)))
+    return unicodedata.normalize("NFKC", _drop_combining(decomposed))
 
 
 def _dropped_by_fold(char: str) -> bool:

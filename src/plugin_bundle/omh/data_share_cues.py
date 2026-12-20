@@ -1041,7 +1041,11 @@ def _korean_admitted(text: str, latin_tokens: set[str], shielded: bool) -> bool:
     if latin_tokens & DATA_SHARE_NON_DATA_NOUNS:
         return False
     final = request.predicate
-    protective = any(_korean_protective(form, index, words) for form, index in _korean_clauses(request))
+    if final not in DATA_SHARE_KOREAN_OUTBOUND_VERBS and not _korean_protective(final, request.predicate_index, words):
+        return False
+    if not any(_korean_protective(form, index, words) for form, index in _korean_clauses(request)):
+        return False
+    # Inspect later sentences only after the opening request qualifies.
     later_words = [tuple(_words(composed(sentence))) for sentence in request.later]
     later_requests = [later for later in map(korean_request, request.later) if later is not None]
     recipient = _korean_recipient(words) or any(_korean_recipient(sentence) for sentence in later_words)
@@ -1052,5 +1056,4 @@ def _korean_admitted(text: str, latin_tokens: set[str], shielded: bool) -> bool:
     )
     outbound = recipient or (sends and not _korean_stays_inside(request, text, shielded))
     said = recipient or _korean_says(words, DATA_SHARE_KOREAN_PERSONAL_DATA + _KOREAN_PROTECTIVE_PHRASES)
-    asks_for_it = final in DATA_SHARE_KOREAN_OUTBOUND_VERBS or _korean_protective(final, request.predicate_index, words)
-    return asks_for_it and protective and outbound and said
+    return outbound and said

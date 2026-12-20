@@ -664,6 +664,10 @@ def _prepare_routing_text_cached(value: str) -> RoutingText:
 
 def _apple_style_product_visual_library_intent(value: str) -> bool:
     normalized = normalized_phrase(value)
+    # An exact token requires a literal in the same fold the tokenizer sees.
+    folded = _fold_for_match(normalized)
+    if "apple" not in folded or "style" not in folded:
+        return False
     tokens = routing_tokens(normalized)
     return (
         {"apple", "style"}.issubset(tokens)

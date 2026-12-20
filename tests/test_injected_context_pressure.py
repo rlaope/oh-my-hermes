@@ -816,7 +816,7 @@ class NoRoutingOnHostWrittenRowsTest(_InjectionTestCase):
 
         self.assertIn("[OMH Route Hint]", person)
         # And not a second copy of the primer, which the host is already
-        # replaying: that is what `_primer_already_in_api_history` is for.
+        # replaying: that is what `_replayed_context` is for.
         self.assertNotIn("[OMH Awareness]", person)
 
     def test_the_plan_drive_and_dispatch_lines_survive_the_gate(self):

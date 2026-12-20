@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 import re
 
-from .text_fold import message_cache, routing_text_scope, fold_for_match as _fold_for_match
+from .text_fold import _compact_cue_text as _compact, message_cache, routing_text_scope, fold_for_match as _fold_for_match
 
 
 @dataclass(frozen=True)
@@ -605,11 +605,6 @@ def _clause_tokens(message: str) -> tuple[tuple[str, ...], ...]:
 
 def _locally_negated(tokens: tuple[str, ...], start: int) -> bool:
     return domain_tokens_are_locally_negated(tokens, start)
-
-
-@message_cache(maxsize=1024)
-def _compact(value: str) -> str:
-    return "".join(character for character in value if character.isalnum())
 
 
 def _word_tokens(value: str) -> set[str]:
