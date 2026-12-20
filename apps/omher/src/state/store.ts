@@ -691,6 +691,7 @@ export interface Chat {
   loaded: boolean;
   sessionId: string | null;
   persistent?: boolean;
+  persistentNatural?: boolean;
   turnSeq: number;
   /** Set when chat.open failed (bot offline, gateway refused); the timeline shows it instead of loading forever. */
   openError?: string | null;
@@ -1756,6 +1757,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     earlySteps: undefined,
     sessionId: res.session_id,
     persistent: res.persistent,
+    persistentNatural: res.persistent_natural,
     stale: false,
     lost: res.lost ?? [],
   };
@@ -2403,6 +2405,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           lost: [],
           queue: remainingQueue,
           persistent: undefined,
+          persistentNatural: undefined,
           steering: null,
           steeredUnread: undefined,
           steerAck: null,

@@ -18,9 +18,13 @@ describe("foreground Persistent Mode", () => {
   });
 
   it("leaves consent to the shared parser for explicit and multilingual candidates", () => {
-    for (const text of ["/persistent", "/Persistent stop", "persistent dag-ulw finish it", "Keep working until done",
+    for (const text of ["persistent dag-ulw finish it", "Keep working until done",
       "Do not stop until all tests pass", "Fix it, don’t stop until it’s done.", "끝날 때까지 계속해", "알아서 끝까지 해줘",
       "버그 다 찾아서 고치고 검증까지 해줘", "最後まで続けてください", "请一直执行直到完成"]) {
+      expect(persistentCandidate(text), text).toBe(false);
+      expect(persistentCandidate(text, undefined, true), text).toBe(true);
+    }
+    for (const text of ["/persistent", "/Persistent stop", "/persistent background Verify our build"]) {
       expect(persistentCandidate(text), text).toBe(true);
     }
   });

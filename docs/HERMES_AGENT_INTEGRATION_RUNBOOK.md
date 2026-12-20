@@ -132,18 +132,47 @@ accept `--expected-revision`; no executor process is stopped or started by OMH.
 
 ### Persistent Mode in external Hermes clients
 
-The OMH terminal and OMHER handle local Persistent Mode controls in the
-foreground. In an external Hermes client, the plugin's `/persistent`
-command returns instructions only. It does not start a run, queue a prompt
-or change an existing goal. The reply never repeats the supplied objective.
+With the OMH plugin loaded in a running Hermes gateway, open a Discord
+or Telegram DM with the bot. Send one direct message such as
+`/persistent start Check the overnight build and report any failures`.
+Wait for Hermes to confirm the goal. You can then close the chat app.
+The gateway must stay online. The same command works in a group only
+when the session is private to that sender and the existing chat rules
+admit the command. A shared thread cannot start a goal.
 
-Where the client supports native goals, check `/goal status` first.
-To set a new goal, send `/goal -- <objective>` with your own objective.
-The `--` keeps a leading word such as `pause` part of the request.
-Setting a goal replaces the previous goal and its gates. To manage the
-intended native goal, use `/goal pause`, `/goal resume` or `/goal clear`.
-Hermes owns its turn budget. These commands do not control a foreground
-Persistent Mode run in another client.
+While Hermes is working, use the native controls. Check `/goal status`
+to confirm the goal starts with `[OMH Persistent]`. Use `/goal pause` to
+hold future rounds or `/goal clear` to clear the goal. Send `/stop` as
+well to interrupt a turn already in progress.
+
+Between turns, `/persistent status`, `/persistent pause` and
+`/persistent stop` apply only to this chat's persistent goal. Resume
+a paused goal with `/persistent resume` to use only its unspent turns.
+Some gateways deliver plugin commands directly to a help handler while
+a turn runs. If you receive instructions, the command has taken no
+action. Use the native controls above.
+
+Only a single-line objective of up to 3,900 characters can start a run.
+`/persistent background <objective>` has the same meaning here.
+Natural language, replies, forwarded or edited messages, bots and
+attachments cannot start one. Both the plugin command and `/goal` must
+be available to the sender. If the client lacks gateway rewrite support,
+the plugin gives instructions only. Check `/goal status` before manually
+setting a goal because Hermes replaces the previous goal and its gates.
+
+The plugin translates the command to a native `/goal` in this session.
+Hermes owns storage, approvals, scheduling, completion and delivery.
+The gateway's `goals.max_turns` applies. If you configure an explicit
+`persistent_max_rounds` below that budget, lower `goals.max_turns`
+before starting. A configured `persistent_max_spend_usd` prevents this
+handoff. Local timer, stall and review checks belong to the foreground
+controller. To disable new starts and resumes, set
+`plugins.entries.omh.settings.persistent_mode` to `off`. Clear an
+existing goal explicitly.
+
+In a local OMH terminal or OMHER Bot Chat, use
+[`/persistent background` for an independent Kanban task](CODING-OBSERVABILITY.md#persistent-mode-for-a-long-task).
+There, `/persistent start` stays in the foreground.
 
 ### Native `/goal` fallback (goal driver handoff)
 

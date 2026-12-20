@@ -338,6 +338,7 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH local guard]",
     "[OMH local patch recovery]",
     "[OMH next prompt]",
+    "[OMH Persistent]",
     "[OMH Plan Follow-on]",
     "[OMH plan todo]",
     "[OMH PR delivery]",

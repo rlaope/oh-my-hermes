@@ -6,18 +6,25 @@ from pathlib import Path
 import re
 import unicodedata
 
+from . import runtime_paths
+
 HELP = ("Persistent mode: /persistent start [objective], /persistent status, /persistent pause, "
-        "/persistent resume, /persistent stop. Without an objective, start arms your next message.")
+        "/persistent resume, /persistent stop. Without an objective, start arms your next message. "
+        "/persistent background <objective> queues a separate Hermes Kanban task.")
+DISABLED = "Persistent mode is disabled. Check persistent_mode in this Hermes profile."
 _COMMANDS = frozenset({"status", "pause", "resume", "stop", "help"})
 # Consent is a narrower question than workflow matching. Only standalone imperatives on a direct
 # user turn qualify. Quoted examples, documentation, pasted logs and questions never authorize a loop.
 _IMPERATIVE = re.compile(
-    r"(?:^|[,.!。！] +|\s+)(?:"
+    r"(?:"
+    r"(?:(?:please )?(?:fix|finish|repair|test|verify) (?:it|this|the (?:build|project|tests?|task))"
+    r"(?: and |[,.!] ))?(?:"
     r"(?:please )?(?:keep (?:working|going)|continue working) until (?:it(?:'s| is) (?:done|finished)|done|"
     r"(?:the (?:task|job|work)|everything) is (?:done|complete)|all tests pass)|"
-    r"(?:please )?(?:do not|don't) stop until (?:all (?:the )?tests pass|it(?:'s| is) done|everything (?:works|passes))|"
+    r"(?:please )?(?:do not|don't) stop until (?:all (?:the )?tests pass|it(?:'s| is) done|everything (?:works|passes)))|"
+    r"(?:(?:dag-ulw|ulw) )?(?:(?:이거|이 작업|작업이|(?:모든 )?테스트(?:가)?|전부|모두|다) )?"
     r"(?:완성될|끝날|완료될|통과할) ?때까지 (?:계속해(?:줘| 줘|주세요| 주세요)?|멈추지 마(?:세요)?)|"
-    r"(?:알아서 )?끝까지 (?:해놔|해줘|해 주세요|진행해(?:줘| 줘|주세요| 주세요)?)|"
+    r"(?:자러 갈 테니까 )?(?:알아서 )?끝까지 (?:해놔|해줘|해 주세요|진행해(?:줘| 줘|주세요| 주세요)?)|"
     r"끝날 때까지 계속|最後まで続けて(?:ください)?|请一直执行直到完成)[.!。！]*$"
 )
 _EXAMPLE = re.compile(
@@ -27,7 +34,24 @@ _EXAMPLE = re.compile(
 )
 
 
-def parse(text: str) -> tuple[str, str] | None:
+def policy(hermes_home: str | Path | None) -> str:
+    """Read the active profile at the decision point. Never infer opt-in from an absent setting."""
+    if not hermes_home:
+        return "off"
+    try:
+        text = (Path(hermes_home) / "config.yaml").read_text(encoding="utf-8")
+        setting = runtime_paths.plugin_setting_text(text, "persistent_mode")
+    except FileNotFoundError:
+        return "explicit"
+    except (OSError, ValueError):
+        return "off"
+    if setting is None:
+        return "explicit"
+    value = setting.strip().casefold()
+    return value if value in ("explicit", "natural") else "off"
+
+
+def parse(text: str, *, policy: str = "explicit") -> tuple[str, str] | None:
     """Recognize a direct human control. Callers must exclude replays, agents and synthetic prompts."""
     if not isinstance(text, str) or not text.strip():
         return None
@@ -35,33 +59,44 @@ def parse(text: str) -> tuple[str, str] | None:
     first, *tail = raw.split(maxsplit=1)
     rest = tail[0] if tail else ""
     if first.casefold() == "/persistent":
+        # A pasted command list is not a single invocation. The objective itself may span lines.
+        if rest and not re.match(r"[ \t]+\S", raw[len(first):]):
+            return "invalid", ""
         verb, *args = rest.split(maxsplit=1) or ["help"]
         action = verb.casefold()
+        if action in ("start", "resume", "background") and policy not in ("explicit", "natural"):
+            return "disabled", ""
         if action == "start":
             return "start", args[0] if args else ""
+        if action == "background" and args:
+            return "background", args[0]
         return (action, "") if action in _COMMANDS and not args else ("invalid", "")
-    if raw.startswith(("/", "!", "@", "#", "-", ">", "'", "[")):
+    if policy != "natural" or raw.startswith(("/", "!", "@", "#", "-", ">", "'", "[")):
+        return None
+    if len(raw) > 4000:
         return None
     folded = unicodedata.normalize("NFKC", raw).casefold().replace("’", "'")
-    if first.casefold() == "persistent" and (not rest or rest.casefold() in _COMMANDS):
-        return rest.casefold() or "help", ""
-    if len(raw) > 4000 or _EXAMPLE.search(folded.replace("do not stop until", "don't stop until")) or re.search(
+    if _EXAMPLE.search(folded.replace("do not stop until", "don't stop until")) or re.search(
         r"(?<!\w)'|'(?!\w)", folded
     ):
         return None
     if first.casefold() == "persistent":
+        if not rest or rest.casefold() in _COMMANDS:
+            return rest.casefold() or "help", ""
         # A leading adjective in a bug report ("persistent failures ...") is not an invocation.
         verb, *args = rest.split(maxsplit=1)
+        if verb.casefold() == "background":
+            return None
         if verb.casefold() == "start":
             return "start", args[0] if args else ""
         if (verb.casefold() in {"dag-ulw", "ulw"} and args) or re.match(
             r"(?i)^(?:fix|implement|finish|build|create|verify|test|run|check|complete|investigate|resolve|"
             r"repair|review|update|migrate|audit|ship|refactor|deploy|debug|write|research|find|make) "
             r"(?:the|this|these|my|our|a|an|all) \S", rest
-        ) or re.search(r"(?:해줘|해 줘|해 주세요|해주세요|해놔|해봐|고쳐|만들어줘|해|해라|하자)[.!]*$", rest):
+        ) or re.search(r"(?:해줘|해 줘|해 주세요|해주세요|해놔|해봐|고쳐|만들어줘|(?:완료|수정|구현|검증|진행|해결)해|해라|하자)[.!]*$", rest):
             return "start", rest
         return None
-    if _IMPERATIVE.search(folded) or re.fullmatch(
+    if _IMPERATIVE.fullmatch(folded) or re.fullmatch(
         r"(?:모든 )?(?:버그|오류)(?:를)? (?:전부|모두|다) 찾아서 고치고 검증까지 해(?:줘| 줘|주세요| 주세요)?[.!]*", folded
     ):
         return "start", raw

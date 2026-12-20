@@ -2,15 +2,20 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import threading
 import unittest
+from unittest.mock import patch
 
 from _delegation_state import PARENT, homes
 from _tui_lines import lines_text
+from test_dag_repair_budget_and_continuation import _write_settings
 from test_tui_gateway_recovery import sent, streaming, wait_out
 from test_tui_modes import SID, answer, make_app, notices, type_text
 from test_tui_muscle_memory import send
 from omh.tui.app import QueuedLine
 from omh.tui.gateway import Event, ServerRequest, _parse_frame
+from omh.tui.kanban_actions import KanbanClient, WORKER_FENCE_VARS
 from omh.tui.keys import ESCAPE, Key
 from omh.tui.transcript import AssistantBlock
 
@@ -94,11 +99,46 @@ class PersistentTerminalTests(unittest.TestCase):
         self.complete("Persistent: continue")
         wait_out(self.app, self.now)
         self.assertEqual(len(sent(self.client)), 1)
-        send(self.app, "Fix the build and keep working until all tests pass")
+        phrase = "Fix the build and keep working until all tests pass"
+        send(self.app, phrase)
+        self.assertEqual(sent(self.client)[1], phrase)
+        self.assertIsNone(self.app.persistent)
+        self.begin()
+        self.complete("OK")
+        _write_settings(self.home, persistent_mode="natural")
+        send(self.app, phrase)
         self.assertEqual(self.app.persistent.state, "active")
-        self.assertIn("Fix the build", sent(self.client)[1])
+        self.assertIn("User objective:", sent(self.client)[2])
+
+    def test_ordinary_text_does_not_read_the_profile(self):
+        with patch("omh.tui.persistent_mode.persistent_input.policy") as read:
+            send(self.app, "Explain this stack trace")
+        read.assert_not_called()
+        self.assertEqual(sent(self.client), ["Explain this stack trace"])
+
+    def test_disabled_profile_blocks_every_start_and_admits_stop(self):
+        send(self.app, "/persistent start")
+        _write_settings(self.home, persistent_mode="off")
+        for command in ("/persistent start test", "/persistent background test", "/persistent resume"):
+            send(self.app, command)
+            self.assertIn("disabled", notices(self.app)[-1])
+        self.assertEqual(self.app.persistent.state, "paused")
+        self.assertIsNone(self.app.persistent_background)
+        send(self.app, "/persistent stop")
+        self.assertEqual(self.app.persistent.state, "stopped")
+        self.assertFalse(self.client.calls)
+
+    def test_disabling_while_waiting_for_the_model_check_prevents_the_first_turn(self):
+        self.app.default_route = ("provider", "model")
+        send(self.app, "/persistent start Fix tests")
+        self.assertIsNotNone(self.app.starting)
+        _write_settings(self.home, persistent_mode="off")
+        self.app._default_settled()
+        self.assertEqual(self.app.persistent.state, "paused")
+        self.assertFalse(sent(self.client))
 
     def test_paste_chip_and_synthetic_suggestion_cannot_activate(self):
+        _write_settings(self.home, persistent_mode="natural")
         text = "Fix the build and keep working until all tests pass"
         self.app._submit(text, "[Pasted text]", (("[Pasted text]", text),))
         self.begin()
@@ -108,6 +148,110 @@ class PersistentTerminalTests(unittest.TestCase):
         send(self.app, "")
         self.assertEqual(sent(self.client), [text, text])
         self.assertIsNone(self.app.persistent)
+
+    def test_background_uses_the_current_board_and_profile_off_the_event_loop(self):
+        home = self.home.hermes / "profiles" / "writer"
+        home.mkdir(parents=True)
+        board = self.home.hermes / "kanban" / "boards" / "docs"
+        board.mkdir(parents=True)
+        (board / "board.json").write_text("{}", encoding="utf-8")
+        self.app.launch_profile = "writer"
+        self.app.environ.update(HERMES_HOME=str(home), HERMES_KANBAN_BOARD="docs", HERMES_GATEWAY="1")
+        objective = "Check docs and verify links"
+
+        def create(argv, **kwargs):
+            self.assertIsNot(threading.current_thread(), threading.main_thread())
+            self.assertEqual(argv[:7], ["/bin/hermes", "-p", "writer", "kanban", "--board", "docs", "create"])
+            self.assertEqual(argv[argv.index("--assignee") + 1], "writer")
+            self.assertEqual(argv[argv.index("--body-file") + 1], "-")
+            self.assertEqual(argv[argv.index("--workspace") + 1], "scratch")
+            self.assertIn("--goal", argv)
+            self.assertNotIn(objective, " ".join(argv))
+            self.assertTrue(kwargs["input"].endswith(objective))
+            self.assertEqual(kwargs["env"]["HERMES_KANBAN_HOME"], str(self.home.hermes))
+            self.assertEqual(kwargs["env"]["HERMES_HOME"], str(self.home.hermes))
+            self.assertNotIn("HERMES_GATEWAY", kwargs["env"])
+            self.assertEqual(kwargs["env"]["HERMES_DISABLE_LAZY_INSTALLS"], "1")
+            self.assertFalse(kwargs.get("shell"))
+            self.assertEqual(kwargs["timeout"], 30)
+            return subprocess.CompletedProcess(argv, 0, '{"id":"t_1234abcd","status":"ready","body":"private"}')
+
+        with patch("omh.tui.kanban_actions.shutil.which", return_value="/bin/hermes"), patch(
+                "omh.tui.kanban_actions.subprocess.run", side_effect=create) as run:
+            send(self.app, "/persistent background " + objective)
+            send(self.app, "/persistent background " + objective)
+            self.assertIn("previous", notices(self.app)[-1])
+            self.app.persistent_background[2].result(timeout=5)
+            self.app._take_persistent_background()
+            run.assert_called_once()
+        self.assertIn("t_1234abcd", notices(self.app)[-1])
+        self.assertIn("ready", notices(self.app)[-1])
+        self.assertNotIn("private", notices(self.app)[-1])
+        self.assertIsNone(self.app.persistent)
+        self.assertIsNone(self.app.persistent_background)
+        self.assertFalse(self.client.calls)
+
+    def test_background_does_not_leak_the_receipt_after_switching_sessions(self):
+        with patch.object(KanbanClient, "create_persistent_task", return_value="private receipt"):
+            send(self.app, "/persistent background Check tests")
+            self.app.persistent_background[2].result(timeout=5)
+            self.app._adopt_stored("a-different-session")
+            self.app._take_persistent_background()
+        self.assertNotIn("private receipt", notices(self.app))
+        self.assertIsNone(self.app.persistent_background)
+
+    def test_background_refuses_fenced_contexts_mismatched_profiles_and_active_foreground(self):
+        with patch("omh.tui.kanban_actions.subprocess.run") as run:
+            for key in (*WORKER_FENCE_VARS, "OMH_ISOLATED_HERMES_DEPTH", "HERMES_KANBAN_RUN_ID"):
+                client = KanbanClient({**self.app.environ, key: "1"})
+                self.assertIn("worker", client.create_persistent_task("default", PARENT, "example"))
+            self.assertIn("profile", KanbanClient(self.app.environ).create_persistent_task("other", PARENT, "example"))
+            client = KanbanClient({**self.app.environ, "HERMES_KANBAN_BOARD": "missing"})
+            self.assertIn("board", client.create_persistent_task("default", PARENT, "example"))
+            send(self.app, "/persistent start")
+            send(self.app, "/persistent background Check tests")
+            self.assertIsNone(self.app.persistent_background)
+            self.assertIn("idle", notices(self.app)[-1])
+            run.assert_not_called()
+        self.assertFalse(self.client.calls)
+
+    def test_a_missing_or_archived_board_never_falls_back_to_default_for_background_work(self):
+        client = KanbanClient(self.app.environ)
+        directory = client.root / "kanban"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "current").write_text("docs", encoding="utf-8")
+        with patch("omh.tui.kanban_actions.subprocess.run") as run:
+            self.assertEqual(client.board(), "default")
+            self.assertIn("No task queued", client.create_persistent_task("default", PARENT, "Check docs"))
+            board = directory / "boards" / "docs"
+            board.mkdir(parents=True)
+            for metadata in ({"archived": True}, {"dispatch_enabled": False}):
+                (board / "board.json").write_text(json.dumps(metadata), encoding="utf-8")
+                self.assertIn("No task queued", client.create_persistent_task("default", PARENT, "Check docs"))
+            run.assert_not_called()
+
+    def test_timeout_does_not_retry_or_send_an_objective_to_chat(self):
+        with patch("omh.tui.kanban_actions.shutil.which", return_value="/bin/hermes"), patch(
+                "omh.tui.kanban_actions.subprocess.run", side_effect=subprocess.TimeoutExpired("secret", 30)) as run:
+            send(self.app, "/persistent background Check tests")
+            self.app.persistent_background[2].result(timeout=5)
+            self.app._take_persistent_background()
+            run.assert_called_once()
+        self.assertIn("before retrying", notices(self.app)[-1])
+        self.assertNotIn("secret", notices(self.app)[-1])
+        self.assertFalse(self.client.calls)
+
+    def test_only_a_direct_visible_command_can_queue_background_work(self):
+        text = "/persistent background Check docs"
+        self.app._submit(text, direct=False)
+        self.app._set_composer("")
+        self.app._submit(text, "/persistent [Pasted text]", (("[Pasted text]", "background Check docs"),))
+        self.app.suggestion = (text, PARENT)
+        self.assertTrue(self.app._fill_suggestion())
+        send(self.app, "")
+        send(self.app, "/persistent background")
+        self.assertIsNone(self.app.persistent_background)
+        self.assertFalse(self.client.calls)
 
     def test_wait_is_a_cancellable_deadline(self):
         self.start()
@@ -128,6 +272,15 @@ class PersistentTerminalTests(unittest.TestCase):
         self.complete(status="interrupted")
         wait_out(self.app, self.now)
         self.assertEqual(self.app.persistent.state, "paused")
+        self.assertEqual(len(sent(self.client)), 1)
+
+    def test_a_refused_first_prompt_cannot_resume_with_missing_context(self):
+        send(self.app, "/persistent start Fix tests")
+        answer(self.app, self.client, {"status": "queued"})
+        self.complete(status="interrupted")
+        send(self.app, "/persistent resume")
+        self.assertEqual(self.app.persistent.state, "paused")
+        self.assertIn("unconfirmed", notices(self.app)[-1])
         self.assertEqual(len(sent(self.client)), 1)
 
     def test_a_user_decision_pauses_even_when_withdrawn(self):
@@ -277,7 +430,7 @@ class PersistentTerminalTests(unittest.TestCase):
 
     def test_status_and_terminal_verdict_do_not_split_the_streamed_answer(self):
         self.start()
-        send(self.app, "persistent status")
+        send(self.app, "/persistent status")
         text = "half of the reply, then the rest.\nPersistent: complete"
         self.complete(text)
         replies = [b.text for b in self.app.transcript.blocks if isinstance(b, AssistantBlock)]
@@ -369,6 +522,30 @@ class PersistentTerminalTests(unittest.TestCase):
         self.assertIn("0 step", self.app.persistent.status()["progress"])
         wait_out(self.app, self.now)
         self.assertEqual(len(sent(self.client)), 1)
+
+    def test_a_tagged_event_cannot_advance_a_legacy_untagged_turn(self):
+        self.start()
+        self.owner_event("tool.complete", "elsewhere", name="patch", tool_id="edit", result='{"success":true}')
+        self.complete()
+        self.assertEqual(self.app.persistent.state, "paused")
+        self.assertIn("0 step", self.app.persistent.status()["progress"])
+        wait_out(self.app, self.now)
+        self.assertEqual(len(sent(self.client)), 1)
+
+    def test_an_untagged_legacy_receipt_cannot_authorize_interrupting_a_tagged_start(self):
+        for start_first in (True, False):
+            with self.subTest(start_first=start_first):
+                self.app, self.client = self.terminal()
+                self.app._adopt_stored(f"session-foreign-{start_first}")
+                send(self.app, "/persistent start Check the build")
+                send(self.app, "/persistent stop")
+                if start_first:
+                    self.owner_event("message.start", "other", turn_id="turn")
+                answer(self.app, self.client, {"status": "streaming"})
+                if not start_first:
+                    self.owner_event("message.start", "other", turn_id="turn")
+                self.assertFalse(self.app.persistent_admitted)
+                self.assertFalse(self.client.named("session.interrupt"))
 
     def test_stop_with_a_queue_receipt_interrupts_only_the_matching_turn(self):
         for ticket in ("foreign", "local"):

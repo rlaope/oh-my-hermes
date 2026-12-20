@@ -17,7 +17,7 @@ from typing import Any
 from . import dag_define_gate, delegation_ledger, persistent_evidence, runtime_paths
 from .awareness_delivery import LOCK_MECHANISM_NONE, _awareness_delivery_lock, _write_delivery_record
 from .consistency_trigger import is_readonly_shell_command
-from .persistent_input import HELP as HELP, parse as parse, state_path
+from .persistent_input import DISABLED, HELP as HELP, parse as parse, policy, state_path
 from .text_fold import normalized_phrase
 
 _SCHEMA = "omh_persistent/v1"
@@ -87,6 +87,7 @@ class Persistent:
         self._deadline = 0.0
         self._due = 0.0
         self._seen: list[str] = []
+        self._turn_admitted = False
         self._turn_progress = False
         self._turn_error = False
         self._record: dict[str, Any] = {}
@@ -140,6 +141,8 @@ class Persistent:
         if cap is not None and (type(cap) not in (int, float) or not math.isfinite(cap) or cap < 0):
             raise ValueError("spend")
         if (type(data["code"]) is not bool or type(data["verified"]) is not bool
+                or type(data.get("first_admitted", False)) is not bool
+                or (data.get("first_admitted") and (not data["objective"] or not data["rounds"]))
                 or data["review"] not in ("pending", "passed", "unverified")
                 or not isinstance(data["objective"], str) or (data["objective"] and not re.fullmatch(
                     "[a-f0-9]{64}", data["objective"]))
@@ -222,6 +225,10 @@ class Persistent:
         if action == "pause":
             self.hold("Paused by user")
             return ""
+        if action == "disabled" or (action in ("start", "resume") and policy(self._hermes) == "off"):
+            self._reason = DISABLED
+            self.hold(DISABLED)
+            return ""
         if action == "resume":
             if self.state != "paused":
                 return ""
@@ -234,6 +241,9 @@ class Persistent:
                 if not self._first_prompt:
                     return self._pause("The first prompt was never sent. Stop and enter the objective again.")
                 return self._admit(self._first_prompt)
+            if not self._record.get("first_admitted"):
+                # A previous client may have reserved a round without ever handing the objective to Hermes.
+                return self._pause("First turn unconfirmed. Stop and enter the objective again.")
             decision, message = self._assessment()
             if decision in ("hold", "wait"):
                 return self._pause(message)
@@ -257,6 +267,7 @@ class Persistent:
         self._seen = []
         self._reason = ""
         self._record = {"objective": _hash(objective) if objective else "", "strategy": strategy,
+                        "first_admitted": False,
                         "limits": limits, "started": self._clock(), "rounds": 0, "errors": 0, "stalls": 0,
                         "runs": [], "steps": 0, "review": "pending", "code": False, "verified": False}
         self._deadline = self._record["started"] + limits["minutes"] * 60
@@ -277,6 +288,8 @@ class Persistent:
         return ""
 
     def _limit(self) -> str:
+        if policy(self._hermes) == "off":
+            return DISABLED
         data = self._record
         if self._clock() < data["started"] or self._clock() >= self._deadline:
             return "Time limit reached"
@@ -293,16 +306,27 @@ class Persistent:
         if reason := self._limit():
             return self._pause(reason)
         self._first_prompt = ""
-        self._turn_progress = self._turn_error = False
+        self._turn_admitted = self._turn_progress = self._turn_error = False
         self._state, self._reason = "active", ""
         self._record["rounds"] += 1
         if not self._save():
             return ""
         return f"{prompt}\n\n{_RULES}"
 
+    def admitted(self) -> bool:
+        """The owner matched this prompt's receipt to its actual turn start, in either order."""
+        if self.state != "active":
+            return False
+        if not self._record["first_admitted"]:
+            self._record["first_admitted"] = True
+            if not self._save():
+                return False
+        self._turn_admitted = True
+        return True
+
     def observe(self, name: str, result: object, args: object = None) -> None:
         """Record distinct work, never a chat message, status poll, or asserted completion."""
-        if self.state != "active":
+        if self.state != "active" or not self._turn_admitted:
             return
         row = _payload(result)
         data = self._record
@@ -389,6 +413,9 @@ class Persistent:
     def finish(self, text: str, *, error: bool = False) -> None:
         """One observed end per admitted turn. A marker cannot grant authority or verify its own work."""
         if self.state != "active":
+            return
+        if not self._turn_admitted:
+            self._pause("Turn start unconfirmed. Check the chat before resuming.")
             return
         data = self._record
         lines = text.strip().splitlines() if isinstance(text, str) else []

@@ -13,12 +13,13 @@ type View = OpMap["chat.persistent"]["result"];
 type Control = "pause" | "stop" | "resume";
 
 /** A broad prefilter only. The Python contract alone recognizes a command or grants a turn. */
-export function persistentCandidate(text: string, state?: View["state"]) {
+export function persistentCandidate(text: string, state?: View["state"], natural = false) {
   const raw = text.trim();
-  if (/^\/?persistent(?:\s|$)/i.test(raw)) return true;
+  if (/^\/persistent(?:\s|$)/i.test(raw)) return true;
   if (!raw || /^[!/$]/.test(raw)) return false;
   if (state === "armed" || state === "active" || state === "waiting") return true;
-  if (raw.length > 4000) return false;
+  if (!natural || raw.length > 4000) return false;
+  if (/^persistent(?:\s|$)/i.test(raw)) return true;
   return /(?:\b(?:keep (?:working|going)|continue working|stop) until |때까지 |끝까지 |검증까지 |最後まで続けて|请一直执行直到完成)/i.test(raw.normalize("NFKC"));
 }
 
@@ -80,7 +81,7 @@ export function usePersistentChat(bot: string | null, chat: Chat | undefined, as
       const code = (error as { code?: string })?.code;
       if (code === "unsupported" || code === "unknown_op") {
         if (id === sequence.current) engaged.current = previous;
-        if (action === "input" && /^\/?persistent(?:\s|$)/i.test(options.text?.trim() ?? "")) throw new Error(bridgeErrorText(error));
+        if (action === "input" && /^\/persistent(?:\s|$)/i.test(options.text?.trim() ?? "")) throw new Error(bridgeErrorText(error));
         return false;
       }
       if (action === "input") throw new Error(bridgeErrorText(error));
@@ -122,7 +123,7 @@ export function usePersistentChat(bot: string | null, chat: Chat | undefined, as
   }, [bot, session, view, run]);
 
   return {
-    input: bot && session ? (text: string) => persistentCandidate(text, view?.state)
+    input: bot && session ? (text: string) => persistentCandidate(text, view?.state, chat?.persistentNatural)
       ? run("input", { text, busy }) : undefined : undefined,
     line: view && session && <PersistentLine view={view} control={(action) => void run(action, { busy })} dismiss={() => setView(null)} />,
   };

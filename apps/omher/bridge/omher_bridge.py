@@ -5595,7 +5595,7 @@ def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int |
 # ---------------------------------------------------------------- Hermes Kanban items (BOUNDARY rule 74)
 # A bot's ongoing work as Hermes keeps it on its Kanban board, read through Hermes' own `kanban list|show --json` (the
 # JSON `hermes_cli/kanban_output.py` `_task_to_dict` and `kanban.py` `_cmd_show` print). omher never opens kanban.db.
-# The only writes are the person's own: one comment (`kanban comment`) and one unblock (`kanban unblock`) per click.
+# Items accepts one comment or unblock per click. The local Chat composer can request a rule 109 create.
 KANBAN_TASK_ID = re.compile(r"t_[0-9a-f]{8}")   # Hermes' `_new_task_id`: "t_" + secrets.token_hex(4)
 KANBAN_TIMEOUT = 10.0                            # seconds one `hermes kanban` run may take
 KANBAN_OUTPUT_MAX = 1 << 20                      # bytes of its output read; more is refused
@@ -5615,19 +5615,53 @@ def kanban_task_id(task) -> str:
     return task
 
 
+def _persistent_board(home: Path) -> str:
+    """Resolve the local Items board once, before authorizing a create. Never open the board database."""
+    if any(os.environ.get(key) for key in ("HERMES_DELEGATED_CHILD_CONTEXT", "HERMES_KANBAN_DB",
+                                           "HERMES_CRON_SESSION", "_HERMES_CRON_WORKER_BOOT", "HERMES_KANBAN_RUN_ID")):
+        raise ValueError("A delegated worker cannot start a persistent background task.")
+    root = os.environ.get("HERMES_KANBAN_HOME", "").strip()
+    if root and Path(root).expanduser().absolute() != home.absolute():
+        raise ValueError("The configured Kanban root differs from this desktop.")
+    current = read_page_file(home, "kanban", "current")
+    if current["state"] not in ("ok", "missing") or current["lossy"] or len(current["text"]) > 128:
+        raise ValueError("Check the Hermes Kanban board selection.")
+    board = current["text"].strip().lower() or "default"
+    override = os.environ.get("HERMES_KANBAN_BOARD", "").strip().lower()
+    if not PROFILE_ID.fullmatch(board) or (override and override != board):
+        raise ValueError("Check the Hermes Kanban board selection.")
+    marker = read_page_file(home, "kanban", "boards", board, "board.json")
+    if board == "default" and marker["state"] == "missing":
+        return board
+    try:
+        meta = json.loads(marker["text"]) if marker["state"] == "ok" and not marker["lossy"] else None
+    except (ValueError, RecursionError):
+        meta = None
+    if not isinstance(meta, dict) or meta.get("archived") or meta.get("dispatch_enabled", True) is not True:
+        raise ValueError("The selected Hermes Kanban board is unavailable.")
+    return board
+
+
 def kanban_argv(hermes: str, bot: str, verb: str, task: str | None = None, text: str | None = None,
-                *, board: str | None = None) -> list[str]:
-    """One of the four `hermes -p <bot> kanban ...` argvs omher runs. The profile and the task id are checked here and
+                *, board: str | None = None, background: tuple[str, ...] | None = None) -> list[str]:
+    """One of the Items commands or a prepared rule 109 request. The profile and the task id are checked here and
     are one argv element each; the comment text is one element after `--`, so neither Hermes' early `-p` scan nor its
     argparse reads it as an option. `-p` always: without it Hermes follows its sticky `active_profile` file."""
     if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
         raise ValueError(f"not a profile id: {bot!r}")
     head = [hermes, "-p", bot, "kanban"]
     if board is not None:
-        # Hermes' board slugs have the same grammar as profile ids. The selector scopes just this read.
-        if verb != "show" or not isinstance(board, str) or not PROFILE_ID.fullmatch(board):
+        # A page can name a board only on show. The bridge pins its own board for a prepared create.
+        if ((verb != "show" and not (verb == "create" and background))
+                or not isinstance(board, str) or not PROFILE_ID.fullmatch(board)):
             raise ValueError("only kanban.show accepts a board slug")
         head.extend(["--board", board])
+    if verb == "create" and background and board is not None:
+        # Only the bundled helper constructs these arguments. The objective travels separately on stdin.
+        if (background[0] != "create" or background[2:8] != ("--body-file", "-", "--assignee", bot,
+                                                            "--workspace", "scratch")):
+            raise ValueError("Invalid background task")
+        return [*head, *background]
     if verb == "list":
         return [*head, "list", "--assignee", bot, "--json"]
     if verb == "show":
@@ -5641,9 +5675,10 @@ def kanban_argv(hermes: str, bot: str, verb: str, task: str | None = None, text:
     raise ValueError(f"not a kanban verb omher runs: {verb!r}")
 
 
-def run_hermes_kanban(argv: list[str], home: Path, timeout: float = KANBAN_TIMEOUT) -> tuple[int | None, str, str]:
+def run_hermes_kanban(argv: list[str], home: Path, timeout: float = KANBAN_TIMEOUT,
+                      *, body: str | None = None) -> tuple[int | None, str, str]:
     """Run one kanban_argv: (exit code, stdout, the end of stderr). The code is None when it ran past *timeout* (stopped
-    with `_stop_run`) or printed more than KANBAN_OUTPUT_MAX. No shell, nothing on stdin, the Hermes root as
+    with `_stop_run`) or printed more than KANBAN_OUTPUT_MAX. No shell, only rule 109's bounded body on stdin, the Hermes root as
     HERMES_HOME, none of the gateway's markers or the kanban worker variables, its own session or process group, the
     output in temporary files so nothing it leaves running holds the run open."""
     import tempfile
@@ -5654,13 +5689,23 @@ def run_hermes_kanban(argv: list[str], home: Path, timeout: float = KANBAN_TIMEO
         kw = {"creationflags": 0x08000000 | 0x00000200}  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     else:
         kw = {"start_new_session": True}
+    data = body.encode("utf-8") if body is not None else None
+    if data is not None:
+        if len(data) > 20_000 or argv[4:5] != ["--board"] or argv[6:7] != ["create"]:
+            raise ValueError("Invalid background task body")
+        env.update(HERMES_KANBAN_HOME=str(home), HERMES_DISABLE_LAZY_INSTALLS="1")
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
-            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, **kw)
+            stdin = subprocess.PIPE if data is not None else subprocess.DEVNULL
+            proc = subprocess.Popen(argv, stdin=stdin, stdout=out, stderr=err, env=env, **kw)
         except OSError as e:
             return -1, "", f"Hermes could not be started: {e}"
         try:
-            code = proc.wait(timeout=timeout)
+            if data is not None:
+                proc.communicate(input=data, timeout=timeout)
+                code = proc.returncode
+            else:
+                code = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             _stop_run(proc)
             return None, "", f"Hermes did not answer in {int(timeout)} seconds."
@@ -15037,12 +15082,21 @@ def persistent_contract():
         try:
             _ensure_omh_importable()
             from omh.plugin_bundle.omh import persistent
-            if not all(hasattr(persistent, key) for key in ("parse", "Persistent", "HELP")):
+            if (not all(hasattr(persistent, key) for key in ("parse", "policy", "Persistent", "HELP", "DISABLED"))
+                    or not hasattr(persistent.Persistent, "admitted")):
                 persistent = None
         except Exception:
             persistent = None
         _PERSISTENT_MODULE.append(persistent)
     return _PERSISTENT_MODULE[0]
+
+
+def _persistent_natural(profile) -> bool:
+    """A UI prefilter hint only. Keep the optional controller cold for an unconfigured chat."""
+    if not _PERSISTENT_MODULE and "persistent_mode" not in read_page_file(profile, "config.yaml")["text"]:
+        return False
+    contract = persistent_contract()
+    return bool(contract and contract.policy(profile) == "natural")
 
 
 def _persistent_saved(profile, stored) -> bool:
@@ -15091,6 +15145,7 @@ class PersistentChat:
         self.revision = 0
         self.submitting: str | None = None
         self.queued_candidate: str | None = None
+        self.started_candidate: str | None = None
         self.awaiting_start: str | None = None
         self.stop_on_start: str | None = None
         self.stop_pending = False
@@ -15132,8 +15187,15 @@ class PersistentChat:
             return
         if typ == "message.start":
             # The start can precede the submit receipt. The receipt must still match before we count anything.
-            if (not self.pending and (not aid or aid != self.admission)) or payload.get("display_kind") == "process_complete":
+            if not isinstance(aid, str) or not aid.strip() or payload.get("display_kind") == "process_complete":
                 self.hold("Another turn started")
+            elif self.submitting and self.started_candidate in (None, aid):
+                # The start handler can yield before the rest of Bot Chat marks the turn as running.
+                self.started_candidate = aid
+            elif aid != self.admission:
+                self.hold("Another turn started")
+            elif self.driver.state == "active":
+                self.driver.admitted()
             return
         if typ == "error":
             self.hold("Gateway error")
@@ -17105,6 +17167,8 @@ class Bridge:
                                                       conn.last_reset_target or conn.main_stored)
                 if restore:
                     result["persistent"] = True
+                if await asyncio.to_thread(_persistent_natural, Path(bot["path"])):
+                    result["persistent_natural"] = True
             return Reply(result, replay)
 
         return await self._coalesce_chat_open(
@@ -17159,22 +17223,28 @@ class Bridge:
             mode.owner = None
             return mode.view()
         epoch = conn.persistent_epoch
+        client, stored = conn.client, conn.last_reset_target or conn.main_stored
+        profile = Path(conn.bot["path"])
         contract = _PERSISTENT_MODULE[0] if _PERSISTENT_MODULE else await asyncio.to_thread(persistent_contract)
+        policy = await asyncio.to_thread(contract.policy, profile) if contract and action == "input" else None
         if epoch != conn.persistent_epoch:
             return {"handled": True}
-        if p.get("session") != conn.main_id or ws not in self.clients or not conn.connected:
+        if (p.get("session") != conn.main_id or ws not in self.clients or not conn.connected
+                or self.conns.get(bot) is not conn or Path(conn.bot["path"]) != profile
+                or client is not conn.client or stored != (conn.last_reset_target or conn.main_stored)):
             raise BridgeError("not_found", "Bot Chat changed")
         if contract is None:
-            if action == "input" and not re.match(r"^/?persistent(?:\s|$)", text.strip(), re.I):
+            if action == "input" and not re.match(r"^/persistent(?:\s|$)", text.strip(), re.I):
                 return {"handled": False}
             return {"handled": True, "state": "unavailable",
                     "line": "Update oh-my-hermes and restart omher to use Persistent Mode."}
         mode = conn.persistent
         objective = ""
         if action == "input":
-            parsed = contract.parse(text)
+            parsed = contract.parse(text, policy=policy)
             if parsed is None:
-                if mode and mode.driver.state == "armed" and mode.owner is ws and not text.lstrip().startswith(("/", "!", "$")):
+                if (policy != "off" and mode and mode.driver.state == "armed" and mode.owner is ws
+                        and not text.lstrip().startswith(("/", "!", "$"))):
                     parsed = ("start", text)
                 else:
                     if mode:
@@ -17185,6 +17255,9 @@ class Bridge:
             mode = conn.persistent = PersistentChat(conn, contract)
         if mode.owner is not None and mode.owner is not ws:
             raise BridgeError("busy", "Persistent Mode belongs to another window")
+        if action == "disabled":
+            mode.hold(contract.DISABLED)
+            return mode.view(contract.DISABLED)
         if action in ("help", "invalid"):
             return mode.view(contract.HELP)
         if action == "status":
@@ -17205,13 +17278,14 @@ class Bridge:
                 return mode.view()
         def refused(reason):
             # A declined objective stays in the person's composer.
-            if action == "start":
+            if action in ("start", "background"):
                 raise BridgeError("busy", reason)
             return mode.view(reason)
 
         if mode.awaiting_start:
             return refused("Waiting for Hermes to start the previous turn.")
-        if mode.pending or (action == "start" and mode.driver.state in ("active", "waiting", "paused")):
+        if (mode.pending or (action in ("start", "background") and mode.driver.state in ("active", "waiting", "paused"))
+                or (action == "background" and mode.driver.state == "armed")):
             return refused("A persistent objective already exists. Resume or stop it first.")
         if (conn.in_turn or conn.prompts or conn.lost_turns or conn.persistent_queued or conn.bg_waiting
                 or (action != "tick" and mode.children) or p.get("busy")):
@@ -17231,12 +17305,32 @@ class Bridge:
                 reason = "Check or pause native Hermes goals and loops before resuming"
                 mode.hold(reason)
                 return refused(reason)
+            if action == "background":
+                try:
+                    from omh.plugin_bundle.omh import persistent_background
+                except ImportError:
+                    raise BridgeError("unsupported", "Update oh-my-hermes to queue a background task.") from None
+                expected = self.home if bot == "default" else self.home / "profiles" / bot
+                if Path(self._profile_bot(p)["path"]) != profile or profile != expected:
+                    raise BridgeError("not_found", "Bot profile changed")
+                try:
+                    board = await asyncio.to_thread(_persistent_board, self.home)
+                    prepared = await asyncio.to_thread(persistent_background.prepare, profile, bot, mode.stored, objective)
+                except ValueError as exc:
+                    raise BridgeError("bad_request", str(exc)) from None
             if (mode.revision != revision or mode.owner is not ws or ws not in self.clients
+                    or self.conns.get(bot) is not conn or not conn.connected or client is not conn.client
+                    or Path(conn.bot["path"]) != profile
                     or conn.persistent is not mode or mode.session != conn.main_id
                     or mode.stored != (conn.last_reset_target or conn.main_stored)
                     or conn.in_turn or conn.prompts or conn.lost_turns or conn.persistent_queued or conn.bg_waiting):
                 mode.hold("Chat changed or is busy")
-                return mode.view()
+                return refused("Chat changed or is busy. Check the chat before retrying.")
+            if action == "background":
+                if mode.children:
+                    return refused("Wait for delegated work to finish.")
+                line = await self._kanban_run(bot, "create", board=board, background=prepared)
+                return {"handled": True, "line": line}
             mode.ticket = None
             prompt = (mode.driver.take(live_child=bool(mode.children)) if action == "tick"
                       else mode.driver.command(action, objective))
@@ -17247,22 +17341,27 @@ class Bridge:
             receipt = await self._submit_input(conn, conn.main_id, prompt, input_id)
             aid = receipt.get("admission_id") if isinstance(receipt, dict) else None
             if (not isinstance(aid, str) or not aid.strip() or receipt.get("status") not in ("queued", "started", "streaming")
-                    or mode.queued_candidate not in (None, aid) or (conn.in_turn and conn.split_aid != aid)):
+                    or mode.queued_candidate not in (None, aid) or mode.started_candidate not in (None, aid)
+                    or (conn.in_turn and conn.split_aid != aid)):
                 mode.hold("Turn admission could not be confirmed")
             else:
-                mode.awaiting_start = aid if not conn.in_turn else None
+                mode.awaiting_start = aid if mode.started_candidate is None else None
                 if mode.stop_pending:
                     mode.stop_on_start = aid
                     await self._stop_persistent_admission(conn, mode)
                 elif mode.driver.state == "active":
                     mode.admission = aid
+                    if mode.started_candidate == aid:  # The matching message.start arrived before the submit receipt.
+                        mode.driver.admitted()
             return {**mode.view(), "input_id": input_id, **_admission_key(aid)}
         except Exception:
             mode.hold("Could not confirm this turn. Check the chat before resuming.")
             raise
         finally:
-            mode.submitting = mode.queued_candidate = None
+            mode.submitting = mode.queued_candidate = mode.started_candidate = None
             mode.pending = mode.stop_pending = False
+            if action == "background":
+                mode.owner = None
 
     async def op_chat_send(self, p) -> dict:
         text = p.get("text")
@@ -22279,13 +22378,17 @@ class Bridge:
         return hermes
 
     async def _kanban_run(self, bot: str, verb: str, task: str | None = None, text: str | None = None,
-                          *, board: str | None = None) -> str:
-        """One `hermes -p <bot> kanban <verb>` (kanban_argv through run_hermes_kanban); its stdout, or BridgeError."""
+                          *, board: str | None = None, background: tuple[tuple[str, ...], str] | None = None) -> str:
+        """One Items command, or the sanitized receipt for a rule 109 handoff."""
         hermes = self._kanban_hermes()
         try:
-            argv = kanban_argv(hermes, bot, verb, task, text, board=board)
+            argv = kanban_argv(hermes, bot, verb, task, text, board=board, background=background[0] if background else None)
         except ValueError as e:
             raise BridgeError("bad_request", str(e)) from None
+        if background:
+            from omh.plugin_bundle.omh import persistent_background
+            code, out, _ = await asyncio.to_thread(run_hermes_kanban, argv, self.home, body=background[1])
+            return persistent_background.describe(out, code)
         code, out, err = await asyncio.to_thread(run_hermes_kanban, argv, self.home)
         if code != 0:
             said = _clip(_ANSI.sub("", (err or out or "").strip().splitlines()[-1] if (err or out or "").strip() else ""), 300)

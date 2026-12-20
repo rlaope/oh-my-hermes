@@ -109,7 +109,7 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("export", LOCAL,
                  "Hermes' profile archive, not this transcript (`hermes profile export` on a shared gateway)"),
     SlashCommand("details", LOCAL, "Show or hide thinking and tool details", ("detail",)),
-    SlashCommand("persistent", LOCAL, "Keep working toward one goal (start [objective], status, pause, resume, stop)"),
+    SlashCommand("persistent", LOCAL, "Work toward a goal (start, background, status, pause, resume, stop)"),
     SlashCommand("queue", LOCAL,
                  "Show what waits; for inputs Hermes holds after a restart: /queue cancel N, /queue discard N", ("q",)),
     SlashCommand("steer", LOCAL, "Add a message to the running turn (/steer <text>; Ctrl+Enter where it is a key)",
