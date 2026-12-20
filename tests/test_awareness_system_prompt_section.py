@@ -159,8 +159,9 @@ class RegistrationTests(SectionTestCase):
                                               max_chars=llm_hooks.AWARENESS_SECTION_MAX_CHARS - len(normal) - 2)
             self.assertLess(len(text), len(normal) // 2)
             for item in ("[OMH Awareness]", "observed results", "never prove execution", "host persona",
-                         "mid-turn", "Known directory"):
+                         "user's or channel's language", "mid-turn", "Known directory"):
                 self.assertIn(item, text)
+            self.assertNotIn("Follow the host persona and language", text)
             self.assertNotIn("[OMH Awareness]", self.first_turn_context("local-files"))
 
     def test_lean_terminal_guidance_preserves_verification_and_discovery(self) -> None:

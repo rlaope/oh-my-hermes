@@ -521,9 +521,10 @@ HEADROOM_DEMOTE_INSTRUCTION = (
     "demoted or already_covered. Keep anything refused or pending_review."
 )
 # Only with a USER.md row. The model decides what is about the user; OMH does
-# not read the entries to guess. SOUL owns voice and language, not memory.
+# not read the entries to guess. Reply language follows the active user or
+# channel dynamically rather than being pinned globally in USER.md.
 HEADROOM_USER_GUARD_INSTRUCTION = (
-    "In USER.md keep entries about who the user is, how to address them, and reply language or voice; "
+    "In USER.md keep entries about who the user is, how to address them, and persona voice; "
     "demote only the other entries."
 )
 HEADROOM_TRIM_INSTRUCTION = "When Hermes memory headroom is low, trim or merge its entries with Hermes' own memory tool."

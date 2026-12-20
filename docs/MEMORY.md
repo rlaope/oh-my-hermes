@@ -2802,8 +2802,10 @@ unrecognized candidate, or that the other Hermes memory file also holds.
 ```
 
 When a row comes from USER.md the brief adds one instruction: keep entries about
-who the user is, how to address them, and reply language or voice, and demote
-only the others. That is the model's judgement; OMH does not read the entries.
+who the user is, how to address them, and persona voice, and demote only the
+others (reply language follows the active user or channel dynamically rather
+than being pinned in USER.md). That is the model's judgement; OMH does not read
+the entries.
 
 On disk the brief names rows by file, sha256 prefix, and length only — the
 brief file and its journal never carry entry text. The preview is read from
