@@ -6,13 +6,13 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, patch
 
 from _local_package import load_local_package
+from _module_patch import patch_modules
 
 load_local_package()
 
@@ -30,7 +30,7 @@ class ChatWorker(unittest.TestCase):
         self.source = NS(platform=NS(value="telegram"), user_id="private-user", chat_id="private-chat", chat_type="dm")
         self.scope = ledger.digest("one user in one chat")
         self.notify = Mock()
-        self.enterContext(patch.dict(sys.modules, {"hermes_cli": NS(kanban_db_notify=self.notify)}))
+        self.enterContext(patch_modules({"hermes_cli": NS(kanban_db_notify=self.notify)}))
         self.cards = {}
         self.host = NS(kanban_home=lambda: self.root, kanban_db_path=self.board_path, create_task=self.create,
                        get_task=self.get, archive_task=lambda c, t: self.transition(c, t, "archived"),
