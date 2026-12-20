@@ -330,6 +330,13 @@ def record_observed_receipt(
 def classify_probe_status(result: Mapping[str, Any]) -> str:
     """Map an allowlisted `omh_gather_evidence` command result to passed/failed/skipped."""
     exit_code = result.get("exit_code")
+    # The local runner already checked the full output using the parsed command.
+    # A second parser can mistake another framework's logged summary for this run.
+    if result.get("evidence_type") == "observed_local_command":
+        if result.get("reason") == "no tests ran":
+            return "skipped"
+        return "passed" if exit_code == 0 and result.get("passed") is True else "failed"
+
     combined = "\n".join(
         str(result.get(key) or "") for key in ("output", "output_tail", "stdout", "stderr", "reason") if result.get(key)
     )
