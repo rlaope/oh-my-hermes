@@ -267,11 +267,14 @@ def read_observed_receipt(
         if path.stat().st_size > _MAX_RECEIPT_BYTES:
             return None
         parsed = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         return None
     if not isinstance(parsed, dict) or parsed.get("schema_version") != EVIDENCE_RECEIPT_SCHEMA:
         return None
-    if parsed.get("status") not in VALID_EVIDENCE_STATUSES or parsed.get("source") not in VALID_EVIDENCE_SOURCES:
+    status, source = parsed.get("status"), parsed.get("source")
+    if not isinstance(status, str) or status not in VALID_EVIDENCE_STATUSES:
+        return None
+    if not isinstance(source, str) or source not in VALID_EVIDENCE_SOURCES:
         return None
     if not isinstance(parsed.get("tree_digest"), str) or not _TREE_DIGEST_RE.fullmatch(parsed["tree_digest"]):
         return None
@@ -407,6 +410,19 @@ def record_from_evidence_probe(
         )
 
 
+def _receipt_absent(path: Path | None) -> bool:
+    """Only a missing result permits fallback. A broken or unreadable one still takes precedence."""
+    if path is None:
+        return False
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def _matching_lifecycle_receipt(
     omh_home: str | Path,
     *,
@@ -483,7 +499,8 @@ def verify_observed_criteria(
         wanted_check = normalize_check_id(item["check"])
         receipt = read_observed_receipt(omh_home, dispatch_digest=dispatch, run=run_id, criterion_id=cid)
         if receipt is None:
-            reused = record.get("kanban_dispatch") and _matching_lifecycle_receipt(
+            path = receipt_path(omh_home, dispatch, run_id, cid)
+            reused = record.get("kanban_dispatch") and _receipt_absent(path) and _matching_lifecycle_receipt(
                 omh_home,
                 board=board,
                 task_id=task_id,

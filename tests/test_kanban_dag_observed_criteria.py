@@ -314,6 +314,15 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertIsNotNone(blocked_write)
         self.assertEqual(blocked_write["action"], "block")
 
+        # An unreadable local result must not silently fall back to a passing host receipt.
+        forged_target.parent.mkdir(parents=True, exist_ok=True)
+        forged_target.write_text("{", encoding="utf-8")
+        blocked = self._complete()
+        self.assertIsNotNone(blocked)
+        self.assertIn("criteria_evidence_missing", blocked["message"])
+        forged_target.unlink()
+        self.assertIsNone(self._complete())
+
     @unittest.skipUnless(os.name == "posix", "requires POSIX permissions")
     def test_untracked_script_mode_change_invalidates_observed_pass(self) -> None:
         script = self.repo / "run.sh"
