@@ -15,12 +15,12 @@
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta property="og:image:alt" content="Oh My Hermes brings parallel agents and verified results to Hermes Agent.">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="OMH TUI: Hermes sessions, graph controls and recovery">
     <meta name="twitter:description" content="Open the OMH terminal frontend, resume Hermes profiles and sessions, inspect graph runs, and understand parent-only Esc interruption and gateway recovery limits.">
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:image:alt" content="Oh My Hermes brings parallel agents and verified results to Hermes Agent.">
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="../../favicon.ico" sizes="48x48">
@@ -62,7 +62,7 @@
   "mainEntity": [
     {
       "@type": "Question",
-      "name": "Does Esc stop every dag-ulw child?",
+      "name": "Does Esc stop every DAG child?",
       "acceptedAnswer": {
         "@type": "Answer",
         "text": "No. When used as the stop key, Esc stops the parent turn only; running children can continue. Use the confirmed run-pause control for that run."
@@ -117,20 +117,21 @@ omh -p &lt;profile&gt;</code></pre>
 </section><section class="docs-section" id="surfaces"><h2>Agent engine, terminal frontend or desktop app?</h2>
 <p>Hermes Agent owns the engine: model calls, tools, session state and approval processing. The OMH TUI draws a terminal interface and relays supported requests. <a href="/desktop/download/">omher desktop</a> is the GUI for bots and threads. Choosing a different frontend does not replace Hermes with an OMH model-execution engine.</p>
 <p>The adapter attaches through Hermes' native shared-gateway API when that API is present. On hosts without it, the adapter uses Hermes' stdio gateway entry. Selection is based on available host APIs, not a guess from an error string. A successful attach is not a promise that every host revision or terminal supports every control.</p>
-<figure><img src="/assets/omh-dag-ulw-tui-poster.webp" width="1280" height="960" loading="lazy" alt="Existing OMH terminal demo frame showing a dag-ulw task graph and lane status"><figcaption>Existing terminal demo frame, reused from the site. It illustrates the interface, not a live run or platform certification.</figcaption></figure>
+<figure><img src="/assets/omh-dag-ulw-tui-poster.webp" width="1280" height="960" loading="lazy" alt="Existing OMH terminal demo frame showing a DAG task graph and lane status"><figcaption>Existing terminal demo frame, reused from the site. It illustrates the interface, not a live run or platform certification.</figcaption></figure>
 </section><section class="docs-section" id="controls"><h2>Sessions and graph controls</h2>
 <p>Open <code>/sessions</code> to inspect authorized conversations. The picker distinguishes resumable sessions from transcript-only rows. Renaming and deleting require explicit controls; browsing a session list does not execute its past prompts. Approval choices are relayed to Hermes rather than decided automatically by the frontend.</p>
+<p>Use <code>/agents</code> with a task to coordinate agents. When the input is empty, press ↓ to select a worker and Enter to open its session. For steps that depend on one another, type <code>/dag</code> followed by the task. The DAG tree shows which steps are ready. Use <code>/dag</code> alone to inspect the graph.</p>
 <p>The agent list and run tree expose targeted controls. On a highlighted child, <code>x</code>, confirmed with a second press, requests interruption; <code>s</code> sends steering text you explicitly enter. On the run's top row, confirmed <code>x</code> records a pause and asks Hermes to interrupt that run's children and the parent turn. It does not cancel unrelated agents or close the session.</p>
-<p>On a paused run, <code>r</code> reopens only the stopped nodes as fresh attempts and sends a continue prompt, queued behind a running turn. Acknowledgment counts are not proof that every child already stopped. For graph dependencies and verification, continue with <a href="/docs/dag-ulw/">Graph Engineering with dag-ulw</a>.</p>
+<p>On a paused run, <code>r</code> reopens only the stopped nodes as fresh attempts and sends a continue prompt, queued behind a running turn. Acknowledgment counts are not proof that every child already stopped. For graph dependencies and verification, continue with <a href="/docs/dag-ulw/">Graph Engineering with DAG</a>.</p>
 </section><section class="docs-section" id="stop"><h2>Esc stops a parent turn, not every child</h2>
-<p>When Esc is acting as the stop key, it requests interruption of the parent's turn only. Already-running dag-ulw children can continue. Read the remaining-child notice, inspect the run tree and use its confirmed pause control when the whole run should pause. Do not interpret the parent's stopped indicator as a global cancellation receipt.</p>
+<p>When Esc is acting as the stop key, it requests interruption of the parent's turn only. Already-running DAG children can continue. Read the remaining-child notice, inspect the run tree and use its confirmed pause control when the whole run should pause. Do not interpret the parent's stopped indicator as a global cancellation receipt.</p>
 <p>Key meaning depends on context: Esc can close a picker or, in Vim INSERT mode, enter NORMAL mode rather than stop a turn. A targeted interrupt or pause is not rollback of files, messages or other external effects that already happened. Inspect those effects before retrying or resuming.</p>
 </section><section class="docs-section" id="recovery"><h2>Gateway loss and platform limits</h2>
 <p>For an eligible failed gateway child, recovery can restart the connection and resume the open session within bounded retry limits. Open questions close unanswered, and a running turn is reported lost. Recovery never automatically resends that lost turn. Inspect history and any external effects before explicitly submitting again, because an uncertain acknowledgment does not establish that nothing happened.</p>
 <p>If recovery cannot continue, reopen with the resume command and correct profile. Read <a href="/docs/plugin/">plugin diagnostics</a> when the gateway still has old plugin code. Documented Windows console paths and source tests do not establish observed real-console behavior on every platform; this guide makes no such guarantee.</p>
 <p>Before you retry a send or a file change, <a href="/faq/#restart-check">check what finished before the restart</a>.</p>
 </section><section class="docs-section" id="faq"><h2>Questions</h2>
-<h3>Does Esc stop every dag-ulw child?</h3><p>No. When used as the stop key, Esc stops the parent turn only; running children can continue. Use the confirmed run-pause control for that run.</p>
+<h3>Does Esc stop every DAG child?</h3><p>No. When used as the stop key, Esc stops the parent turn only; running children can continue. Use the confirmed run-pause control for that run.</p>
 <h3>Does gateway recovery automatically resend a lost turn?</h3><p>No. Recovery can resume the session, but a lost running turn is not automatically sent again. Inspect history and effects before explicitly retrying.</p>
 </section><section class="docs-section" id="sources"><h2>Implementation sources</h2>
 <ul class="feature-guide__sources"><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/OMH-TUI-BOUNDARY.md">Transport, controls, interruption and recovery</a> <code>docs/OMH-TUI-BOUNDARY.md</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/launch.py">Hermes launcher and frontend environment</a> <code>src/tui/launch.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/attach/gateway_attach.py">Native gateway attach and stdio fallback</a> <code>src/tui/attach/gateway_attach.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/src/tui/app.py">Stop-key implementation</a> <code>src/tui/app.py</code></li><li><a href="https://github.com/rlaope/oh-my-hermes/blob/e3239885751a8c0b61e52dafb7efd87279976a92/docs/INSTALLATION.md">Profile and resume command reference</a> <code>docs/INSTALLATION.md</code></li></ul><p class="feature-guide__maintenance">Maintenance: this hand-authored guide follows the linked implementation snapshot. Recheck its source contracts when behavior changes; keep visible answers and structured data aligned. Examples describe supported paths, not observed execution on your machine.</p>

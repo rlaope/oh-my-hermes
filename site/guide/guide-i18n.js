@@ -25,10 +25,10 @@
     zh: "类别"
   },
   "guide.toc.dag": {
-    en: "plan · dag-ulw",
-    ko: "plan · dag-ulw",
-    ja: "plan · dag-ulw",
-    zh: "plan · dag-ulw"
+    en: "Agents · DAG",
+    ko: "Agents · DAG",
+    ja: "Agents · DAG",
+    zh: "Agents · DAG"
   },
   "guide.toc.fresh": {
     en: "Always current",
@@ -103,16 +103,16 @@
     zh: "每条 lane 都带一个类别，比如 <code>quick</code> 或 <code>deep</code>；类别决定用哪个模型、想得多深（effort）。"
   },
   "guide.what.c2.t": {
-    en: "Parallel runs with dag-ulw",
-    ko: "dag-ulw 병렬 실행",
-    ja: "dag-ulw の並列実行",
-    zh: "dag-ulw 并行运行"
+    en: "Parallel runs with DAG",
+    ko: "DAG 병렬 실행",
+    ja: "DAG の並列実行",
+    zh: "DAG 并行运行"
   },
   "guide.what.c2.d": {
-    en: "Type <code>/dag-ulw</code> and a goal. It becomes small steps, the ready ones run in parallel, and a separate step checks the result.",
-    ko: "<code>/dag-ulw</code>에 목표를 적으면 작은 단계로 쪼개지고, 준비된 단계부터 동시에 돌며, 마지막에 별도 단계가 결과를 확인합니다.",
-    ja: "<code>/dag-ulw</code> と目標を書くと小さなステップに分かれ、準備できたものから並行して動き、最後に別のステップが結果を確かめます。",
-    zh: "输入 <code>/dag-ulw</code> 加上目标，它会拆成小步骤，就绪的并行运行，最后由单独一步检查结果。"
+    en: "Type <code>/dag</code> and a goal. It becomes small steps, the ready ones run in parallel, and a separate step checks the result.",
+    ko: "<code>/dag</code>에 목표를 적으면 작은 단계로 쪼개지고, 준비된 단계부터 동시에 돌며, 마지막에 별도 단계가 결과를 확인합니다.",
+    ja: "<code>/dag</code> と目標を書くと小さなステップに分かれ、準備できたものから並行して動き、最後に別のステップが結果を確かめます。",
+    zh: "输入 <code>/dag</code> 加上目标，它会拆成小步骤，就绪的并行运行，最后由单独一步检查结果。"
   },
   "guide.what.c3.t": {
     en: "Expert skills",
@@ -265,34 +265,34 @@
     zh: "模型路由详解"
   },
   "guide.dag.title": {
-    en: "plan and dag-ulw",
-    ko: "plan과 dag-ulw",
-    ja: "plan と dag-ulw",
-    zh: "plan 与 dag-ulw"
+    en: "Agents, DAG and Persistent",
+    ko: "Agents, DAG, Persistent",
+    ja: "Agents、DAG、Persistent",
+    zh: "Agents、DAG 和 Persistent"
   },
   "guide.dag.plan.t": {
-    en: "plan",
-    ko: "plan",
-    ja: "plan",
-    zh: "plan"
+    en: "Agents",
+    ko: "Agents",
+    ja: "Agents",
+    zh: "Agents"
   },
   "guide.dag.plan.d": {
-    en: "<code>ulw-plan</code> writes the list and gets it agreed. <code>ulw-work</code> then works through it.",
-    ko: "<code>ulw-plan</code>이 목록을 만들어 합의하고, <code>ulw-work</code>가 그 목록대로 진행합니다.",
-    ja: "<code>ulw-plan</code> がリストを作って合意を取り、<code>ulw-work</code> がそのとおりに進めます。",
-    zh: "<code>ulw-plan</code> 写出清单并确认，<code>ulw-work</code> 照着清单去做。"
+    en: "Agree on a plan with <code>ulw-plan</code>. Use <code>/agents</code> with the task to share it across agents. You can check each agent’s progress and give it new instructions.",
+    ko: "<code>ulw-plan</code>으로 계획을 정합니다. <code>/agents</code> 뒤에 할 일을 적으면 에이전트들이 나눠 맡습니다. 진행 상황을 보며 개별적으로 지시할 수 있습니다.",
+    ja: "<code>ulw-plan</code> で計画を決め、<code>/agents</code> の後に作業を入力して分担します。各エージェントの進捗を見て指示を追加できます。",
+    zh: "先用 <code>ulw-plan</code> 确定计划，然后在 <code>/agents</code> 后写上任务来分工。可以分别查看进度并追加指示。"
   },
   "guide.dag.dag.t": {
-    en: "dag-ulw",
-    ko: "dag-ulw",
-    ja: "dag-ulw",
-    zh: "dag-ulw"
+    en: "DAG",
+    ko: "DAG",
+    ja: "DAG",
+    zh: "DAG"
   },
   "guide.dag.dag.d": {
-    en: "<code>dag-ulw</code> turns the list into a flowchart. Only a step that needs an earlier one waits; the rest run at the same time. A separate step checks the goal, and anything that failed is fixed before you get the report.",
-    ko: "<code>dag-ulw</code>는 목록을 순서도로 바꿉니다. 앞 단계가 필요한 것만 기다리고 나머지는 동시에 실행됩니다. 마지막에 별도 단계가 목표를 확인하고, 실패한 단계는 고친 뒤 보고합니다.",
-    ja: "<code>dag-ulw</code> はリストをフローチャートに変えます。前のステップが必要なものだけ待ち、残りは同時に動きます。最後に別のステップが目標を確かめ、失敗したものは直してから報告します。",
-    zh: "<code>dag-ulw</code> 把清单变成流程图。只有依赖前一步的步骤要等，其余同时运行。最后由单独一步核对目标，失败的步骤修好之后才给你报告。"
+    en: "Type <code>/dag</code> followed by a task. Independent steps run together. Other steps wait for the results they need. A final check can send a failed step back for repair. Use <code>/dag</code> alone to see the graph.",
+    ko: "<code>/dag</code> 뒤에 할 일을 적으세요. 독립적인 단계는 동시에 실행하고, 앞선 결과가 필요하면 기다립니다. 마지막 검증에서 실패한 단계는 다시 고칠 수 있습니다. <code>/dag</code>만 입력하면 그래프를 봅니다.",
+    ja: "<code>/dag</code> の後に作業を入力します。独立した作業は同時に進み、依存する手順は先に必要な結果を待ちます。最後の検証で失敗した手順は修正できます。<code>/dag</code> だけならグラフを表示します。",
+    zh: "在 <code>/dag</code> 后写上任务。独立的步骤可以同时进行，有依赖的步骤会等待所需的结果。最后的验证可以让失败的步骤回到修复环节。单独输入 <code>/dag</code> 即可查看任务图。"
   },
   "guide.dag.n.read": {
     en: "Read the code",
@@ -361,10 +361,10 @@
     zh: "完成"
   },
   "guide.dag.tip": {
-    en: "Not sure which one? Type <code>/dag-ulw</code> and what you want.",
-    ko: "뭘 써야 할지 모르겠으면 <code>/dag-ulw</code> 뒤에 하고 싶은 말만 적으세요.",
-    ja: "迷ったら <code>/dag-ulw</code> のあとにやりたいことを書くだけ。",
-    zh: "拿不准用哪个？输入 <code>/dag-ulw</code>，后面写上你想做的事就行。"
+    en: "If one plan might not be enough, use <code>/persistent start</code> with your goal to carry progress across attempts. In the OMH terminal, choose <code>/persistent background</code> with your goal if you need to close the window. Wait for the task ID and keep the Hermes gateway running.",
+    ko: "계획을 바꿔도 계속할 일은 <code>/persistent start</code> 뒤에 목표를 적으세요. 터미널 창을 닫을 예정이면 <code>/persistent background</code> 뒤에 목표를 적고 작업 ID가 나올 때까지 기다리세요. Hermes 게이트웨이는 켜 두세요.",
+    ja: "計画を変えても同じ目標を続けるには、<code>/persistent start</code> の後に目標を入力します。ターミナルを閉じたい場合は <code>/persistent background</code> の後に目標を入力し、タスク ID が届くまで待ちます。Hermes ゲートウェイは起動したままにします。",
+    zh: "如果可能需要更换计划，请在 <code>/persistent start</code> 后写上目标，保留每次尝试的进度。如果要关闭终端窗口，改用 <code>/persistent background</code> 加上目标，等任务 ID 出现后再关闭。保持 Hermes 网关运行。"
   },
   "guide.fresh.title": {
     en: "Updates and compatibility checks",
@@ -445,10 +445,10 @@
     zh: "<code>omh</code> TUI"
   },
   "guide.tui.body": {
-    en: "Bare <code>omh</code> opens OMH's own terminal on your Hermes. Every model call and approval is still Hermes'; the screen is OMH's. <code>/dag-ulw</code> draws the graph, then a live tree with each lane's model, effort and tokens.",
-    ko: "<code>omh</code>만 치면 내 Hermes 위에서 OMH 전용 터미널이 열립니다. 모델 호출과 승인은 그대로 Hermes가 하고, 화면만 OMH 것입니다. <code>/dag-ulw</code>는 그래프를 그린 뒤 lane마다 모델·effort·토큰이 보이는 실시간 트리를 띄웁니다.",
-    ja: "<code>omh</code> だけで、手元の Hermes の上に OMH 専用のターミナルが開きます。モデル呼び出しと承認はこれまでどおり Hermes が行い、画面だけが OMH のものです。<code>/dag-ulw</code> はグラフを描いたあと、レーンごとのモデル・effort・トークンが見えるライブツリーを表示します。",
-    zh: "只输入 <code>omh</code>，就会在你的 Hermes 上打开 OMH 自己的终端。模型调用和审批仍由 Hermes 负责，只有界面是 OMH 的。<code>/dag-ulw</code> 先画出图，再显示一棵实时树，每条 lane 的模型、effort 和 token 一目了然。"
+    en: "Bare <code>omh</code> opens OMH's own terminal on your Hermes. Every model call and approval is still Hermes'; the screen is OMH's. <code>/dag</code> draws the graph, then a live tree with each lane's model, effort and tokens.",
+    ko: "<code>omh</code>만 치면 내 Hermes 위에서 OMH 전용 터미널이 열립니다. 모델 호출과 승인은 그대로 Hermes가 하고, 화면만 OMH 것입니다. <code>/dag</code>는 그래프를 그린 뒤 lane마다 모델·effort·토큰이 보이는 실시간 트리를 띄웁니다.",
+    ja: "<code>omh</code> だけで、手元の Hermes の上に OMH 専用のターミナルが開きます。モデル呼び出しと承認はこれまでどおり Hermes が行い、画面だけが OMH のものです。<code>/dag</code> はグラフを描いたあと、レーンごとのモデル・effort・トークンが見えるライブツリーを表示します。",
+    zh: "只输入 <code>omh</code>，就会在你的 Hermes 上打开 OMH 自己的终端。模型调用和审批仍由 Hermes 负责，只有界面是 OMH 的。<code>/dag</code> 先画出图，再显示一棵实时树，每条 lane 的模型、effort 和 token 一目了然。"
   },
   "guide.tui.k.theme": {
     en: "Change the launch look",

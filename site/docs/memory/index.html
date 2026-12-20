@@ -15,12 +15,12 @@
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta property="og:image:alt" content="Oh My Hermes brings parallel agents and verified results to Hermes Agent.">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="OMH long-term project memory for Hermes Agent">
     <meta name="twitter:description" content="How OMH stores reviewed project memory, selects scoped recall within a budget, and distinguishes host context from model use without rewriting Hermes-owned files.">
     <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
-    <meta name="twitter:image:alt" content="Oh My Hermes: the ultrawork agent with AI coworkers wired into you.">
+    <meta name="twitter:image:alt" content="Oh My Hermes brings parallel agents and verified results to Hermes Agent.">
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
     <link rel="icon" href="../../favicon.ico" sizes="48x48">
@@ -115,7 +115,7 @@
 <p>User-scoped records need an authenticated principal context. Shared conversations have stricter admission and recall rules; a profile label is not proof of a person's identity. OMH cannot isolate native context Hermes already injected outside this provider. Ask for a project-scoped record when a preference belongs to one repository, not every conversation.</p>
 </section><section class="docs-section" id="storage"><h2>JSON, search, drawers and time</h2>
 <p>Canonical records and reviews are JSON under <code>.omh/memory/</code>. They remain the source of truth. The disposable SQLite search index accelerates retrieval; it is not a second authoritative memory store. The compact “Closet” summary is distinct from an optional verbatim “Drawer,” which is read on demand only after the parent record passes its gates.</p>
-<p>The disposable bitemporal entity graph holds scope-isolated entities and time-aware relationships, including historical <code>as_of</code> queries. It is not the task-dependency graph used by <a href="/docs/dag-ulw/">dag-ulw</a>. Neither an index hit nor a graph neighbor bypasses scope or review.</p>
+<p>The disposable bitemporal entity graph holds scope-isolated entities and time-aware relationships, including historical <code>as_of</code> queries. It is not the task-dependency graph used by <a href="/docs/dag-ulw/">DAG</a>. Neither an index hit nor a graph neighbor bypasses scope or review.</p>
 </section><section class="docs-section" id="diagnosis"><h2>When a remembered rule was not followed</h2>
 <p>Diagnose in order: was a record stored; was it approved and current; did its scope and principal match this surface; was it selected; did it fit the rendered budget; did the host receive it; and did the model actually use it? A recall indicator answers less than that whole chain. A record already served in the conversation may also be withheld from repeated full injection.</p>
 <p>Ask Hermes to inspect the relevant record and recall exclusions, not to assume that “memory is broken.” Correct stale scope or review decisions before increasing budgets. If context arrived but the answer ignored it, investigate instruction conflicts and model behavior separately from storage. Use the <a href="/docs/skill-router/">skill router guide</a> when the wrong workflow, rather than missing context, caused the result.</p>

@@ -123,7 +123,9 @@ def stamp_counts(site: Path, names: list[str]) -> dict[str, str]:
             raise SystemExit(f"{rel}: expected one match for {pattern!r}, found {hits}")
         out[rel] = new
     home = out["index.html"]
-    array = "const SKILLS = " + json.dumps(names, ensure_ascii=False) + ";"
+    # The animation shows workflow names. Keep the on-disk IDs for catalog lookups.
+    labels = {"dag-ulw": "DAG", "ulw-work": "Agents", "ulw-loop": "Persistent"}
+    array = "const SKILLS = " + json.dumps([labels.get(n, n) for n in names], ensure_ascii=False) + ";"
     home, hits = SKILL_ARRAY.subn(lambda _m: array, home)
     if hits != 1:
         raise SystemExit(f"index.html: expected one `const SKILLS = [...]`, found {hits}")
@@ -339,7 +341,7 @@ def render_llms_full(site: Path) -> str:
         if url_path(url) == SKILL_GUIDE:
             names = [n for n in skill_names() if not is_ulw(n)]
             body = "\n".join(
-                [f"{len(names)} OMH skills outside the ULW engine. Hermes loads the right one "
+                [f"{len(names)} OMH skills in addition to the main workflows. Hermes loads the right one "
                  "on its own; full cards with examples are on the page above.", ""]
                 + [f"- {n}: {skill_summary(n)}" for n in names]
             )

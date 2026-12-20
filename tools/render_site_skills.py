@@ -31,7 +31,7 @@ LANES = (
 )
 LANE_FALLBACK = "Research and company ops"
 ORIGIN = "https://omher.app"
-SHARE_ALT = "Oh My Hermes: the ultrawork agent with AI coworkers wired into you."
+SHARE_ALT = "Oh My Hermes brings parallel agents and verified results to Hermes Agent."
 # One public page per lane: (url slug, page name, what the lane's skills do,
 # related focused guide (path, label) or None).
 LANE_PAGES = {
@@ -481,8 +481,8 @@ def render(recs: list[dict]) -> str:
             {total} skills, grouped by the kind of work they take on. Open a card to read what the
             skill is for, when it fits, a request that triggers it, and what has to be true before
             it calls the work done. You never run these by hand: ask Hermes in your own words, or
-            name the skill (<code>/omh-plan</code>), and Hermes loads the right one. The ULW engine
-            (<code>ulw-*</code>, <code>dag-ulw</code>) has its own section on the
+            name the skill (<code>/omh-plan</code>), and Hermes loads the right one. The main workflows,
+            including Agents, DAG and Persistent, have their own section on the
             <a href="../../#workflows">home page</a>.
             For how requests become candidates rather than execution, read the
             <a href="/docs/skill-router/">skill router guide</a>; model-chain selection is covered in

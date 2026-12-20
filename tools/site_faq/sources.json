@@ -325,6 +325,26 @@
       "/docs/skill-router/"
     ]
   },
+  "workflows": {
+    "product": "OMH",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ],
+    "version": "main",
+    "reviewed": "2026-12-20",
+    "sources": [
+      "docs/CODING-OBSERVABILITY.md",
+      "site/docs/dag-ulw/index.html",
+      "site/docs/loop/index.html"
+    ],
+    "issues": [],
+    "related": [
+      "/docs/dag-ulw/",
+      "/docs/loop/"
+    ]
+  },
   "resume-work": {
     "product": "both",
     "platforms": [
