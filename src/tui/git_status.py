@@ -40,7 +40,7 @@ def parse_status(text: str) -> GitState | None:
     """`git status --porcelain=v2 --branch` read as a `GitState`; None when it names no head."""
     head = oid = ""
     changed = untracked = 0
-    for line in text.split("\n"):
+    for line in text.splitlines():
         if line.startswith("# branch.head "):
             head = line.removeprefix("# branch.head ").strip()
         elif line.startswith("# branch.oid "):
