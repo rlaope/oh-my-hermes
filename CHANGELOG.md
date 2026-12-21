@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Shift+Enter adds a new line right after typing Korean (or any IME text).**
+  In an omher terminal, Shift+Enter pressed straight after composing Hangul
+  arrives with keyCode 229 (key `Process` on Windows WebView2). The input
+  method layer took every such key away from the terminal, so the agent never
+  got its new line. Shift+Enter now ends the composition like any real key,
+  sends the composed text first, and reaches the agent as a new line. Shells
+  still get Enter.
 - **Shift+Enter adds a new line in npm-installed agents on Windows.** In an
   omher terminal on Windows, Claude Code (and any agent) installed with npm
   runs as `node.exe` under its `.cmd` shim. omher looked only at process image

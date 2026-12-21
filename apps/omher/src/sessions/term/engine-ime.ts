@@ -109,10 +109,12 @@ export class ImeInput {
 
   /** A keydown. True: xterm must not see it (the input method took the key, keyCode 229; its text comes as input). A
    *  real key pressed while a composition is open (Enter right after the last syllable) ends it: what was composed
-   *  goes out first, then the key is xterm's. */
-  keydown(e: { key: string; keyCode: number }): boolean {
+   *  goes out first, then the key is xterm's. Shift+Enter pressed right after a syllable comes as keyCode 229 on
+   *  Windows (WebView2: key `Process`) and in Chromium while composing; no input method reads Shift+Enter, so it ends
+   *  the composition as a real key does and goes on to xterm, where an agent gets its new line (engine-input.ts). */
+  keydown(e: ImeKey): boolean {
     if (MODIFIERS.has(e.key)) return false;
-    if (e.keyCode === 229) return true;
+    if (e.keyCode === 229 && !isShiftEnter(e)) return true;
     if (this.composing) {
       // a key the input method let through while composing: what was composed goes out first
       this.composing = false;
@@ -126,6 +128,13 @@ export class ImeInput {
     return false;
   }
 }
+
+/** What the IME layer reads of a keydown. */
+export type ImeKey = { key: string; keyCode: number; code?: string; shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean };
+
+/** Shift+Enter alone, by its key or, when an input method took it (key `Process`), by where it stands. */
+export const isShiftEnter = (e: ImeKey): boolean =>
+  Boolean(e.shiftKey) && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "Enter" || (e.key === "Process" && (e.code === "Enter" || e.code === "NumpadEnter")));
 
 /** Put the IME handling in front of xterm's for `term` (open, inside `host`). Returns what undoes it. */
 export function attachIme(term: Terminal, host: HTMLElement): () => void {
@@ -192,7 +201,7 @@ export function attachIme(term: Terminal, host: HTMLElement): () => void {
       "keydown",
       (e) => {
         const k = e as KeyboardEvent;
-        if (mine(e) && ime.keydown({ key: k.key, keyCode: k.keyCode })) stop(e);
+        if (mine(e) && ime.keydown(k)) stop(e);
       },
     ],
     ["focusout", (e) => mine(e) && ime.flush()],

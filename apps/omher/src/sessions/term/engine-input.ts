@@ -42,6 +42,7 @@ import { kittyKeysOn } from "./park";
 import { TERM_MENU_EVENT, type TermMenuRequest } from "./menu-event";
 import { historyChanged } from "./history";
 import { attachPasteGuard, guardedPaste, saidInto } from "./paste-guard";
+import { isShiftEnter } from "./engine-ime";
 import type { FindOptions } from "./engine-find";
 
 type KeyLike = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; getModifierState?(key: "AltGraph"): boolean };
@@ -129,7 +130,8 @@ export const SHIFT_ENTER_ESC_CR = "\x1b\r";
  *  Claude Code, Codex, Antigravity, omh, Hermes, and it is what Claude Code's own /terminal-setup binds Shift+Enter
  *  to. A shell keeps `\r`: zsh and bash run the line on it, and `ESC CR` would insert a raw CR there instead. */
 export function shiftEnterBytes(e: KeyLike, kitty: boolean, agent: string | null): string | null {
-  if (e.key !== "Enter" || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return null;
+  // an input method's Shift+Enter (keyCode 229) reads as key `Process` on Windows: engine-ime.ts isShiftEnter
+  if (!isShiftEnter({ ...e, keyCode: 0 })) return null;
   if (kitty || !agent) return null;
   return CSI_U_AGENTS.has(agent) ? SHIFT_ENTER_CSI_U : SHIFT_ENTER_ESC_CR;
 }
@@ -238,7 +240,7 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
     // Only Shift+Enter and Shift+Insert can be shortcuts without Cmd/Ctrl/Alt.
     // Keep the normal typing path out of the session list, buffer and selection.
     const modified = e.metaKey || e.ctrlKey || e.altKey;
-    const shiftEnter = !modified && e.shiftKey && e.key === "Enter";
+    const shiftEnter = isShiftEnter({ ...e, keyCode: 0 });
     if (!modified && !shiftEnter && !(e.shiftKey && e.key === "Insert")) return passThrough(e);
     const font = fontKey(e, mac);
     if (font) {

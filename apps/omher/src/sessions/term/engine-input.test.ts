@@ -343,3 +343,12 @@ it("passes ordinary typing straight to xterm and looks up the live agent only fo
     term.dispose();
   }
 });
+
+it("Shift+Enter the input method took on Windows (key Process, keyCode 229) is an agent's new line; a shell keeps xterm's", () => {
+  const e = { ...key({ key: "Process", code: "Enter", shiftKey: true }) };
+  expect(shiftEnterBytes(e, false, "claude")).toBe("\x1b\r");
+  expect(shiftEnterBytes(e, false, "pi")).toBe("\x1b[13;2u");
+  expect(shiftEnterBytes(e, false, null)).toBeNull();
+  expect(shiftEnterBytes(e, true, "claude")).toBeNull();
+  expect(shiftEnterBytes({ ...e, code: "KeyA" }, false, "claude")).toBeNull();
+});

@@ -122,3 +122,35 @@ describe("composition events (Chromium, and Japanese or Chinese everywhere)", ()
     expect(sent).toEqual(["한", "글"]);
   });
 });
+
+describe("Shift+Enter right after Hangul (an agent's new line)", () => {
+  const shiftEnter229 = { key: "Process", code: "Enter", keyCode: 229, shiftKey: true };
+  it("Windows WebView2: the input method's keyCode 229 Shift+Enter is not taken; the syllable goes out first", () => {
+    const sent: string[] = [];
+    const ime = new ImeInput({ send: (d) => sent.push(d), show: () => undefined });
+    ime.compositionStart();
+    ime.compositionUpdate("한");
+    expect(ime.keydown(shiftEnter229)).toBe(false);
+    expect(sent).toEqual(["한"]);
+    // its late end sends nothing again
+    ime.compositionEnd("한");
+    expect(sent).toEqual(["한"]);
+  });
+  it("macOS WebKit: a held syllable goes out before Shift+Enter (229 or not)", () => {
+    for (const k of [shiftEnter229, { key: "Enter", code: "Enter", keyCode: 13, shiftKey: true }]) {
+      const sent: string[] = [];
+      const ime = new ImeInput({ send: (d) => sent.push(d), show: () => undefined });
+      ime.input("insertText", "ㅎ", true);
+      ime.input("insertText", "ㅎ");
+      ime.input("insertReplacementText", "한");
+      expect(ime.keydown(k)).toBe(false);
+      expect(sent).toEqual(["한"]);
+    }
+  });
+  it("other keyCode 229 keys stay the input method's", () => {
+    const ime = new ImeInput({ send: () => undefined, show: () => undefined });
+    expect(ime.keydown({ key: "Process", code: "Enter", keyCode: 229 })).toBe(true);
+    expect(ime.keydown({ key: "Process", code: "KeyA", keyCode: 229, shiftKey: true })).toBe(true);
+    expect(ime.keydown({ key: "Process", code: "Enter", keyCode: 229, shiftKey: true, ctrlKey: true })).toBe(true);
+  });
+});
