@@ -2,6 +2,8 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url><loc>https://omher.app/</loc><xhtml:link rel="alternate" hreflang="en" href="https://omher.app/" /><xhtml:link rel="alternate" hreflang="ko" href="https://omher.app/ko/" /><xhtml:link rel="alternate" hreflang="ja" href="https://omher.app/ja/" /><xhtml:link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/" /><xhtml:link rel="alternate" hreflang="x-default" href="https://omher.app/" /></url>
   <url><loc>https://omher.app/guide/</loc><xhtml:link rel="alternate" hreflang="en" href="https://omher.app/guide/" /><xhtml:link rel="alternate" hreflang="ko" href="https://omher.app/ko/guide/" /><xhtml:link rel="alternate" hreflang="ja" href="https://omher.app/ja/guide/" /><xhtml:link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/guide/" /><xhtml:link rel="alternate" hreflang="x-default" href="https://omher.app/guide/" /></url>
+  <url><loc>https://omher.app/blog/</loc></url>
+  <url><loc>https://omher.app/blog/first-memory-save/</loc></url>
   <url><loc>https://omher.app/docs/</loc></url>
   <url><loc>https://omher.app/docs/model-routing/</loc></url>
   <url><loc>https://omher.app/docs/local-models/</loc></url>

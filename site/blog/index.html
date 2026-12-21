@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Engineering blog | Oh My Hermes</title>
+    <meta name="description" content="Engineering stories from Oh My Hermes. Follow a bug from the first symptom to the measurements that tell us whether the fix worked.">
+    <link rel="canonical" href="https://omher.app/blog/">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="Blog">
+    <meta property="og:description" content="Engineering stories from Oh My Hermes. Follow a bug from the first symptom to the measurements that tell us whether the fix worked.">
+    <meta property="og:url" content="https://omher.app/blog/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes, a plugin for Hermes Agent.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Blog">
+    <meta name="twitter:description" content="Engineering stories from Oh My Hermes. Follow a bug from the first symptom to the measurements that tell us whether the fix worked.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes, a plugin for Hermes Agent.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/blog/blog.css">
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Blog",
+  "url": "https://omher.app/blog/",
+  "inLanguage": "en",
+  "name": "Blog",
+  "description": "Engineering stories from Oh My Hermes. Follow a bug from the first symptom to the measurements that tell us whether the fix worked.",
+  "publisher": {
+    "@type": "Organization",
+    "name": "Oh My Hermes",
+    "url": "https://omher.app/"
+  }
+}
+    </script>
+  </head>
+  <body class="journal">
+    <a class="skip-link" href="/blog/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/"><img src="/assets/omh-logo-pinklight-64.png" width="30" height="30" alt="">Oh My Hermes</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/blog/" aria-current="page">Blog</a>
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/features/">Features</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+    <main class="blog-index" id="content" tabindex="-1">
+    <nav class="journal-crumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true"> / </span><span aria-current="page">Blog</span></nav>
+    <div class="journal-title">
+      <h1>Blog</h1>
+      <p>How we build Oh My Hermes, from the first sign of a problem to the test that proves the fix.</p>
+    </div>
+    <article class="story-head story-head--link">
+      <div class="story-intro">
+        <div class="byline"><span>Engineering</span><time datetime="2026-12-22">December 22, 2026</time></div>
+        <h2>Why did saving one line open 10,000 files?</h2>
+        <p>After a restart, Oh My Hermes opened 10,000 existing files to save one sentence. We followed the reads through SQLite and found the step we’d lost.</p>
+        <a class="journal-link" href="/blog/first-memory-save/">Read the story <span aria-hidden="true">→</span></a>
+      </div>
+      <figure class="pixel-chart">
+        <figcaption>Files reopened on the first save after restart</figcaption>
+        <div class="pixel-chart__pair">
+          <div class="pixel-set pixel-set--earlier">
+            <span>First fix</span>
+            <strong>10,000</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="earlier-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+          <div class="pixel-set pixel-set--verified">
+            <span>With verification</span>
+            <strong>18</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="verified-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#verified-dots)"/>
+              <rect class="pixel-set__hits" width="54" height="3" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+        </div>
+        <p>Each dot represents one existing file. The bright dots are the ones we reopened.</p>
+      </figure>
+    </article>
+  </main>
+    <footer class="footer">
+      <a href="/">Oh My Hermes</a>
+      <a href="/blog/">Blog</a>
+      <a href="/docs/">Docs</a>
+      <a href="https://github.com/rlaope/oh-my-hermes">GitHub</a>
+    </footer>
+  </body>
+</html>

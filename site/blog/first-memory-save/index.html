@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Why did saving one line open 10,000 files? | Oh My Hermes</title>
+    <meta name="description" content="One save in Oh My Hermes reopened 10,000 JSON files after a restart. Following the reads exposed a missing filter and a cost hidden in session startup.">
+    <link rel="canonical" href="https://omher.app/blog/first-memory-save/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:title" content="Why did saving one line open 10,000 files?">
+    <meta property="og:description" content="One save in Oh My Hermes reopened 10,000 JSON files after a restart. Following the reads exposed a missing filter and a cost hidden in session startup.">
+    <meta property="og:url" content="https://omher.app/blog/first-memory-save/">
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Oh My Hermes, a plugin for Hermes Agent.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Why did saving one line open 10,000 files?">
+    <meta name="twitter:description" content="One save in Oh My Hermes reopened 10,000 JSON files after a restart. Following the reads exposed a missing filter and a cost hidden in session startup.">
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image:alt" content="Oh My Hermes, a plugin for Hermes Agent.">
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/blog/blog.css">
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "url": "https://omher.app/blog/first-memory-save/",
+  "inLanguage": "en",
+  "headline": "Why did saving one line open 10,000 files?",
+  "description": "One save in Oh My Hermes reopened 10,000 JSON files after a restart. Following the reads exposed a missing filter and a cost hidden in session startup.",
+  "publisher": {
+    "@type": "Organization",
+    "name": "Oh My Hermes",
+    "url": "https://omher.app/"
+  },
+  "datePublished": "2026-12-22",
+  "author": {
+    "@type": "Organization",
+    "name": "Oh My Hermes"
+  },
+  "isPartOf": "https://omher.app/blog/",
+  "mainEntityOfPage": "https://omher.app/blog/first-memory-save/",
+  "image": "https://omher.app/assets/og/omh-share.png"
+}
+    </script>
+  </head>
+  <body class="journal">
+    <a class="skip-link" href="/blog/first-memory-save/#content">Skip to content</a>
+    <header class="topbar topbar--solid" aria-label="Primary">
+      <a class="brand brand--link" href="/"><img src="/assets/omh-logo-pinklight-64.png" width="30" height="30" alt="">Oh My Hermes</a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/blog/" aria-current="location">Blog</a>
+        <a href="/docs/">Docs</a>
+        <a href="/guide/">Start Guide</a>
+        <a href="/features/">Features</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="Open OMH on GitHub" title="GitHub repository">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      </nav>
+    </header>
+    <main class="blog-post" id="content" tabindex="-1">
+    <nav class="journal-crumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true"> / </span><a href="/blog/">Blog</a><span aria-hidden="true"> / </span><span aria-current="page">Project memory</span></nav>
+    <article>
+      <div class="story-head">
+      <div class="story-intro">
+        <div class="byline"><span>Engineering</span><time datetime="2026-12-22">December 22, 2026</time></div>
+        <h1>Why did saving one line open 10,000 files?</h1>
+        <p>A faster way to load memories made the first save slow again. We counted file opens to find out why.</p>
+        <a class="journal-link" href="/blog/first-memory-save/#overview">Overview <span aria-hidden="true">↓</span></a>
+      </div>
+      <figure class="pixel-chart">
+        <figcaption>Files reopened on the first save after restart</figcaption>
+        <div class="pixel-chart__pair">
+          <div class="pixel-set pixel-set--earlier">
+            <span>First fix</span>
+            <strong>10,000</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="earlier-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+          <div class="pixel-set pixel-set--verified">
+            <span>With verification</span>
+            <strong>18</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="verified-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#verified-dots)"/>
+              <rect class="pixel-set__hits" width="54" height="3" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+        </div>
+        <p>Each dot represents one existing file. The bright dots are the ones we reopened.</p>
+      </figure>
+      </div>
+      <div class="story-grid">
+        <nav class="journal-toc" aria-label="In this article">
+          <p>In this article</p>
+          <ol>
+          <li><a href="/blog/first-memory-save/#overview">Overview</a></li>
+          <li><a href="/blog/first-memory-save/#timing">The two clocks</a></li>
+          <li><a href="/blog/first-memory-save/#restart">The missing step</a></li>
+          <li><a href="/blog/first-memory-save/#filter">When to read</a></li>
+          <li><a href="/blog/first-memory-save/#evidence">File counts</a></li>
+          <li><a href="/blog/first-memory-save/#first-query">First question</a></li>
+          <li><a href="/blog/first-memory-save/#sources">How we measured</a></li>
+          </ol>
+        </nav>
+        <div class="story-copy">
+        <section id="overview">
+          <h2>Overview</h2>
+          <blockquote>“The archive for flight QZ2246 is in blue cabinet 318.”</blockquote>
+          <p>That was the whole request. In a store with 100,000 memories, saving it took 21.15 seconds. We found a second pass over the files and cut the first save to under two seconds in a development build.</p>
+          <p>Then we restarted with an index already on disk. The first save took <strong>25.81 seconds</strong>. How did having a head start make us slower?</p>
+          <p class="store-note">These measurements cover OMH’s reviewed project memory. Hermes Agent keeps its own built-in memory in <code>MEMORY.md</code> and <code>USER.md</code>. We left both empty.</p>
+        </section>
+        <section id="timing">
+          <h2><span aria-hidden="true">01</span>Where did the time go?</h2>
+          <p>We’d been starting the timer too late. Before a tool can save a sentence, Hermes opens a session. At the time, OMH loaded records and reviews, checked expiry and picked memories to show before the user had even asked a question.</p>
+          <p>Only then did <code>omh_remember</code> check for duplicates, write the record and its approval, and verify that the new fact could be recalled.</p>
+          <figure class="two-clocks">
+            <figcaption>One restart, two clocks</figcaption>
+            <div><span>Session setup<b>35.94s</b></span><span>First save<b>25.81s</b></span></div>
+            <p>The intermediate build spent 35.94 seconds preparing the session, then 25.81 seconds saving the sentence. We didn’t time the SQLite connection separately.</p>
+          </figure>
+        </section>
+        <section id="restart">
+          <h2><span aria-hidden="true">02</span>What disappeared on restart?</h2>
+          <p>Each memory has a JSON record and a separate review. With 100,000 of each, even a short note can trigger a long search for duplicates. Our first fix collected small fingerprints of the summary, subject and words while we read each record. Together they formed an in-memory filter.</p>
+          <p>The filter answered one narrow question. Could we safely rule this file out? A definite yes let us skip opening and parsing its contents. We still listed the directory and checked file identities and timestamps.</p>
+          <figure class="paths">
+            <figcaption>Two ways to load the same records</figcaption>
+            <ol>
+              <li><strong>New index</strong><span>Read original JSON</span><span>Build filter</span><span>Open candidates</span></li>
+              <li><strong>Restart, first fix</strong><span>Read SQLite copies</span><span>Filter missing</span><span>Reopen originals</span></li>
+              <li><strong>Restart, verified cache</strong><span>Verify cached copies</span><span>Rebuild filter</span><span>Open candidates</span></li>
+            </ol>
+          </figure>
+          <p>On exit, the filter vanished. On restart, SQLite supplied the text of unchanged records, so OMH skipped the original JSON reader. The only code that built the filter lived inside that reader. By the time we tried to save, there was nothing to narrow the search.</p>
+        </section>
+        <section id="filter">
+          <h2><span aria-hidden="true">03</span>Which files can we skip?</h2>
+          <p>Suppose another note says cabinet <strong>319</strong>. One digit could be a correction. A filter can tell us to take a closer look, but it can’t decide which fact to keep.</p>
+          <figure class="decisions">
+            <figcaption>Three files, one new sentence</figcaption>
+            <ul>
+              <li><div><b>Unchanged travel policy</b><span>No overlap with the new fact</span></div><strong>Skip the body</strong></li>
+              <li><div><b>Flight QZ2246, cabinet 319</b><span>Nearly the same wording</span></div><strong>Read the body</strong></li>
+              <li><div><b>A file edited outside OMH</b><span>Previous fingerprint no longer applies</span></div><strong>Read the body</strong></li>
+            </ul>
+          </figure>
+          <p>We now attach a 32-byte verification tag to each original read in a large owner store. It binds the filename, file identity and exact contents to that store. A verified SQLite copy can rebuild the filter. If a tag fails or a file changes, OMH goes back to the original. Possible matches still go through the usual review and scope checks.</p>
+        </section>
+        <section id="evidence">
+          <h2><span aria-hidden="true">04</span>Did the fix work?</h2>
+          <p>Timing alone couldn’t tell us if we’d simply warmed the disk cache. We ran a separate experiment with <strong>5,000 records and 5,000 reviews</strong>. We counted distinct existing JSON files opened for reading during the first save. We excluded directory listings, metadata checks and new files.</p>
+          <table class="compact-data">
+            <caption>Files reopened on the first save after restart</caption>
+            <thead><tr><th scope="col">Starting state</th><th scope="col">First fix</th><th scope="col">With verification</th></tr></thead>
+            <tbody><tr><th scope="row">Indexed restart</th><td>10,000</td><td>18</td></tr></tbody>
+          </table>
+          <p>The 18 remaining files were ten records and eight reviews. Their change times fell exactly on microsecond boundaries, so OMH conservatively read their contents to catch edits that timestamps might miss.</p>
+          <p>Back at 100,000 records, the first save with no prior index fell from 21.15 to 1.14 seconds. That’s <strong>18.53× faster</strong> using unrounded times. But the session had already spent 53.40 seconds getting ready. Starting the clock at session launch gave us a much smaller gain.</p>
+          <table class="compact-data">
+            <caption>From session start to first save</caption>
+            <thead><tr><th scope="col">Starting state</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">No index</th><td>76.36s</td><td>54.55s</td></tr>
+              <tr><th scope="row">Indexed restart</th><td>49.66s</td><td>30.91s</td></tr>
+            </tbody>
+          </table>
+          <p>The verified index added about 6.4 MB. Writing its separate path list in batches cut peak temporary allocations in the writer from 26.43 MB to 0.75 MB. Across the entire restart process, peak resident memory actually rose from 1,366 MB to 1,387 MB.</p>
+        </section>
+        <section id="first-query">
+          <h2><span aria-hidden="true">05</span>What did the first question cost?</h2>
+          <p>The biggest remaining delay happened before we knew what to look for. In a follow-up, we deferred selection until the first question in large interactive sessions. We also saved a verified copy of the filter itself so a returning owner could start without decoding every SQLite row.</p>
+          <p>This time we used the previous fix as the baseline. We started a session, saved five facts, then asked, “Where is the archive for flight QZ2246?” We stopped the clock when OMH returned the matching memories.</p>
+          <table class="timings">
+            <caption>Through the first question, 100,000 memories (s)</caption>
+            <thead><tr><th scope="col"></th><th scope="col">Session setup</th><th scope="col">Five saves</th><th scope="col">First lookup</th><th scope="col">Total</th></tr></thead>
+              <tbody>
+                <tr><th colspan="5" scope="rowgroup">No index</th></tr>
+                <tr><th scope="row">Before</th><td>59.70</td><td>14.43</td><td>10.94</td><td>85.06</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:66.328%"></i><i style="width:16.031%"></i><i style="width:12.155%"></i></div></td></tr>
+                <tr><th scope="row">After</th><td>43.47</td><td>10.56</td><td>26.10</td><td>80.14</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:48.302%"></i><i style="width:11.738%"></i><i style="width:29.004%"></i></div></td></tr>
+              </tbody>
+              <tbody>
+                <tr><th colspan="5" scope="rowgroup">Indexed restart</th></tr>
+                <tr><th scope="row">Before</th><td>31.27</td><td>10.32</td><td>12.02</td><td>53.61</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:34.744%"></i><i style="width:11.465%"></i><i style="width:13.357%"></i></div></td></tr>
+                <tr><th scope="row">After</th><td>0.95</td><td>7.92</td><td>24.19</td><td>33.05</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:1.052%"></i><i style="width:8.798%"></i><i style="width:26.878%"></i></div></td></tr>
+              </tbody>
+          </table>
+          <p>With a prepared index, setup fell from <strong>31.27 to 0.95 seconds</strong>. The first lookup took longer, rising from 12.02 to 24.19 seconds. Counting all five writes and that lookup, the wait fell from <strong>53.61 to 33.05 seconds</strong>.</p>
+          <p>A new index still took 43.47 seconds to prepare the session. Even on restart, the first save took 1.12 seconds against a 50 ms goal. Checking every file’s metadata and rewriting the complete inventory remain expensive.</p>
+          <p>Every run returned cabinet 318. That’s where we stop the timer now, when we can use the fact we just saved.</p>
+        </section>
+        <section id="sources">
+          <h2>How we measured</h2>
+          <p>One complete run per revision and starting state on an arm64 Mac with Python 3.11.16, SQLite 3.53.1 and Hermes Agent <code>a6a705983d</code>. Of the 100,000 synthetic records, 20,000 belonged to another project. We left the OS file cache alone. The timings exclude model calls, network traffic and fixture creation.</p>
+          <ul>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/blob/efdfb7332f5664cc627e663b76b1d33ab7ad1747/tools/benchmarks/memory_scale_results.md#starting-a-session-and-saving-before-the-first-question">Benchmark results and revisions</a></li>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/blob/efdfb7332f5664cc627e663b76b1d33ab7ad1747/tools/benchmarks/memory_scale_results.md#what-the-first-save-reopened">File-open counts and method</a></li>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/pull/4040">First save</a></li>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/pull/4042">Session startup</a></li>
+            <li><a href="/docs/memory/">How OMH memory works</a></li>
+          </ul>
+          <a class="journal-link" href="/blog/"><span aria-hidden="true">←</span> Back to the blog</a>
+        </section>
+        </div>
+      </div>
+    </article>
+  </main>
+    <footer class="footer">
+      <a href="/">Oh My Hermes</a>
+      <a href="/blog/">Blog</a>
+      <a href="/docs/">Docs</a>
+      <a href="https://github.com/rlaope/oh-my-hermes">GitHub</a>
+    </footer>
+  </body>
+</html>
