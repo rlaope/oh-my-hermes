@@ -35,6 +35,34 @@ const settle = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 const lines = (f: ReturnType<typeof fixture>, key: string) =>
   (f.store.getState().chats[key]?.items ?? []).filter((i) => i.kind === "system").map((i) => (i as { text: string }).text);
 
+it("opens the main-chat ask of the same bot and returns to the thread for a thread ask", async () => {
+  const { store } = fixture();
+  await store.actions.init();
+  const thread = await store.actions.newThread("kami");
+  expect(thread).toBe("th1");
+  await store.actions.jumpToAsk("kami", "main-ask");
+  expect(store.getState().ui).toMatchObject({ thread: null, view: "chat", focusAsk: { bot: "kami", id: "main-ask" } });
+  await store.actions.jumpToAsk("fold:kami:th1", "thread-ask");
+  expect(store.getState().ui).toMatchObject({ thread, view: "chat", focusAsk: { bot: "fold:kami:th1", id: "thread-ask" } });
+  store.dispose();
+});
+
+it("only marks a sidebar thread read when leaving the Kanban board for its chat", async () => {
+  const { store } = fixture();
+  await store.actions.init();
+  const thread = await store.actions.newThread("kami");
+  store.actions.setKanbanBoard(true);
+  store.dispatch({ type: "event", now: 50, ev: { event: "message", bot: "kami", session: "th1", id: "m", text: "done" } });
+  expect(store.getState().unread["fold:kami:th1"]).toBe(1);
+  await store.actions.openThread("kami", thread);
+  expect(store.getState().ui).toMatchObject({ view: "chat", thread, kanbanBoard: false });
+  expect(store.getState().unread["fold:kami:th1"]).toBe(0);
+  store.actions.setKanbanBoard(true);
+  await store.actions.jumpToAsk("kami", "main-ask");
+  expect(store.getState().ui).toMatchObject({ thread: null, kanbanBoard: false });
+  store.dispose();
+});
+
 it("a second press while the create is out reuses it: one thread", async () => {
   const f = fixture();
   await f.store.actions.init();

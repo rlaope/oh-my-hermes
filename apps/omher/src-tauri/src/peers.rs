@@ -139,7 +139,6 @@ impl Peer {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct PeersFile {
-    #[serde(default)]
     peers: Vec<serde_json::Value>,
 }
 
@@ -154,7 +153,26 @@ pub fn read_peers(home: &Path) -> Vec<Peer> {
 }
 
 pub fn parse_peers(text: &str) -> Vec<Peer> {
-    let file: PeersFile = serde_json::from_str(text).unwrap_or_default();
+    checked_peers(serde_json::from_str(text).unwrap_or_default())
+}
+
+/// A display can skip broken rows. An edit must preserve the file until every row can be read.
+fn peers_for_edit(home: &Path) -> Result<Vec<Peer>, String> {
+    let text = match std::fs::read_to_string(peers_path(home)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("could not read peers.json: {e}")),
+    };
+    let file: PeersFile = serde_json::from_str(&text).map_err(|e| format!("invalid peers.json: {e}"))?;
+    let count = file.peers.len();
+    let peers = checked_peers(file);
+    if peers.len() != count {
+        return Err("peers.json contains invalid or duplicate remote machines, or too many entries".into());
+    }
+    Ok(peers)
+}
+
+fn checked_peers(file: PeersFile) -> Vec<Peer> {
     let mut out: Vec<Peer> = Vec::new();
     for v in file.peers {
         let Ok(p) = serde_json::from_value::<Peer>(v) else { continue };
@@ -1299,7 +1317,7 @@ impl Peers {
         if let Some(c) = check {
             self.check_close(c);
         }
-        let mut peers = read_peers(&self.home);
+        let mut peers = peers_for_edit(&self.home)?;
         // the same computer under another name is refused too: read from the ssh config the host field's
         // suggestions come from (read only), and the account running omher as ssh's default user
         let config = read_ssh_config(&self.home);
@@ -1325,7 +1343,7 @@ impl Peers {
 
     /// Remove a peer: its row leaves peers.json and its link stops (the remote bridge ends on stdin EOF).
     pub fn remove(&self, id: &str) -> Result<(), String> {
-        let mut peers = read_peers(&self.home);
+        let mut peers = peers_for_edit(&self.home)?;
         let Some(peer) = peers.iter().find(|p| p.id == id).cloned() else { return Err("no such remote machine".into()) };
         peers.retain(|p| p.id != id);
         write_peers(&self.home, &peers)?;
@@ -2013,6 +2031,26 @@ mod tests {
         }
         assert_eq!(peers.add("Again", "me@mini.local", Some(22), None, PeerMode::Hermes).unwrap_err(), "that computer is already connected as Mac mini");
         assert_eq!(read_peers(&home).len(), 1, "nothing was written");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn peer_edits_preserve_unreadable_or_invalid_files() {
+        let home = std::env::temp_dir().join(format!("omher-peers-invalid-{}", std::process::id()));
+        let peers = Peers::new(home.clone());
+        let path = peers_path(&home);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for bytes in [b"not json".as_slice(), &[0xff], br#"{"peers":[{"id":"bad"}]}"#, b"{}"] {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(peers.add("Other", "other", None, None, PeerMode::Ssh).is_err());
+            assert!(peers.remove("other").unwrap_err().contains("peers.json"));
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        std::fs::remove_file(&path).unwrap();
+        peers.add("Other", "other", None, None, PeerMode::Ssh).unwrap();
+        assert_eq!(read_peers(&home)[0].id, "other");
+        peers.remove("other").unwrap();
+        assert!(read_peers(&home).is_empty());
         let _ = std::fs::remove_dir_all(&home);
     }
 

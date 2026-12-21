@@ -159,6 +159,20 @@ describe("layoutConfig validator & normalizer", () => {
     expect(normalizeLayoutConfig({ version: 1, kanban: { columns: ["nope"] } }).error).toContain("invalid kanban column");
   });
 
+  it("keeps fallback settings read-only until an explicit reset", async () => {
+    ensureLayoutStarted({
+      read: async () => ({ config: defaultLayoutConfig(), custom: true, path: "layout.json", error: "invalid accent" }),
+      listen: async () => {},
+    });
+    await Promise.resolve();
+    const fallback = getLayoutSnapshot();
+    expect(fallback.error).toBe("invalid accent");
+    expect(await writeLayout({ ...fallback.config, view: "kanban" })).toBe(fallback);
+    expect(getLayoutSnapshot()).toBe(fallback);
+    await resetLayout();
+    expect((await writeLayout({ ...fallback.config, view: "kanban" })).config.view).toBe("kanban");
+  });
+
   it("gracefully writes, resets, and writes guide in plain browser mode", async () => {
     const custom = defaultLayoutConfig();
     custom.view = "kanban";

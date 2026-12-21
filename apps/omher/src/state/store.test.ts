@@ -892,6 +892,35 @@ describe("store", () => {
     expect(store.getState().selectedBot).toBe("friren");
   });
 
+  it("sends a bot edit only to its original recipient across a selection change", async () => {
+    const f = fakeBridge();
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    const pending = store.actions.sendTo("friren", "Please update your role");
+    await store.actions.selectBot("kami");
+    await pending;
+    expect(f.calls.filter(c => c.op === "chat.send").map(c => c.params)).toEqual([
+      { bot: "friren", text: "Please update your role" },
+    ]);
+    expect(store.getState().selectedBot).toBe("kami");
+    store.dispose();
+  });
+
+  it("prefill opens the main composer and appends to its draft even from a thread", async () => {
+    const store = createStore(fakeBridge().bridge, { now: () => T0 });
+    await store.actions.init();
+    try {
+      setDraft("kami", "not sent");
+      store.dispatch({ type: "ui.thread", bot: "kami", thread: "t" });
+      store.actions.openSettings("agents");
+      store.actions.prefill("request");
+      expect(store.getState().ui).toMatchObject({ view: "chat", thread: null, draft: { bot: "kami", text: "not sent\nrequest" } });
+    } finally {
+      setDraft("kami", "");
+      store.dispose();
+    }
+  });
+
   it("the bot page's Edit opens that bot's main chat with a draft and sends nothing", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0, hiddenBots: () => [] });

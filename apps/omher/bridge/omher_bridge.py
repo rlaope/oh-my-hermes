@@ -10603,7 +10603,18 @@ def _ns_masked(value):
 def _ns_finish(kind: str, items: list[dict], **extra) -> dict:
     """The session dict: its items, plus the brief's flat view of them (prompt, steps, answer, children). Every
     string in it (title, goals, summaries, prompt, answer, the parent's name…) is masked on the way out."""
-    items = items[:NS_ITEMS]
+    # Preserve the prompt and answer even when trailing tool steps or child cards fill the entire window.
+    if len(items) > NS_ITEMS:
+        keep = set()
+        for indices, kind_name in ((range(len(items)), "user"), (reversed(range(len(items))), "assistant")):
+            index = next((i for i in indices if items[i]["type"] == kind_name), None)
+            if index is not None:
+                keep.add(index)
+        for i in reversed(range(len(items))):
+            if len(keep) == NS_ITEMS:
+                break
+            keep.add(i)
+        items = [items[i] for i in sorted(keep)]
     prompt = next((i["text"] for i in items if i["type"] == "user"), "")
     answer = next((i["text"] for i in reversed(items) if i["type"] == "assistant"), "")
     steps = [{k: i[k] for k in ("tool", "input", "result", "ok") if k in i} for i in items if i["type"] == "step"]
@@ -10786,8 +10797,18 @@ class NodeSessions:
             if row is None:
                 raise BridgeError("not_found", f"no session {sid}")
             # only these columns: never reasoning / reasoning_content / reasoning_details / codex_reasoning_items
-            msgs = con.execute("SELECT role, content, tool_calls, tool_name, tool_call_id, timestamp FROM messages"
-                               " WHERE session_id = ? ORDER BY id LIMIT 4000", (sid,)).fetchall()
+            # Reserve two of the 4,000 raw rows for the first prompt and the final answer, then restore
+            # chronological order. The caller-visible projection applies the smaller NS_ITEMS limit below.
+            msgs = con.execute("""
+                WITH recent AS (SELECT id FROM messages WHERE session_id = :sid ORDER BY id DESC LIMIT 3998),
+                     prompt AS (SELECT id FROM messages WHERE session_id = :sid AND role = 'user'
+                                AND trim(content, char(9, 10, 13, 32)) != '' ORDER BY id LIMIT 1),
+                     answer AS (SELECT id FROM messages WHERE session_id = :sid AND role = 'assistant'
+                                AND trim(content, char(9, 10, 13, 32)) != '' ORDER BY id DESC LIMIT 1)
+                SELECT role, content, tool_calls, tool_name, tool_call_id, timestamp FROM messages
+                WHERE id IN (SELECT id FROM recent UNION SELECT id FROM prompt UNION SELECT id FROM answer)
+                ORDER BY id
+            """, {"sid": sid}).fetchall()
             kids = con.execute("SELECT s.id, s.model, s.billing_provider, s.started_at, s.ended_at, s.end_reason,"
                                " (SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id"
                                " LIMIT 1), (SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant'"
@@ -14415,39 +14436,47 @@ def _folder_chats_doc(rows: list[dict]) -> bytes | None:
     return data if len(data) <= _FOLDER_CHATS_BYTES else None
 
 
-def read_folder_chats(omher_home: Path) -> list[dict]:
-    """The folder chat records, oldest first; [] when there is no file, it is a link or not a plain file, too big or
-    not the shape this bridge writes."""
-    path = Path(omher_home) / FOLDER_CHATS_FILE
-    if Path(omher_home).is_symlink():
-        return []
-    if not hasattr(os, "O_NOFOLLOW") and path.is_symlink():
-        return []  # Windows has no O_NOFOLLOW: refuse a link to the record before opening it
+def _chat_records(home: Path, name: str, key: str, limit: int, valid, *, for_update: bool) -> list[dict]:
+    """A missing record starts empty. Only display and lookup may ignore an unreadable file or skip bad rows."""
+    path = home / name
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    except OSError:
-        return []
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        if home.is_symlink() or (not hasattr(os, "O_NOFOLLOW") and path.is_symlink()):
+            raise OSError(f"refusing link to {name}")
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        except FileNotFoundError:
             return []
-        raw = b""
-        while len(raw) <= _FOLDER_CHATS_BYTES:
-            part = os.read(fd, _FOLDER_CHATS_BYTES + 1 - len(raw))
-            if not part:
-                break
-            raw += part
-    except OSError:
-        return []
-    finally:
-        os.close(fd)
-    if len(raw) > _FOLDER_CHATS_BYTES:
-        return []
-    try:
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError(f"{name} is not a regular file")
+            raw = b""
+            while len(raw) <= limit:
+                part = os.read(fd, limit + 1 - len(raw))
+                if not part:
+                    break
+                raw += part
+        finally:
+            os.close(fd)
+        if len(raw) > limit:
+            raise OSError(f"{name} exceeds the record limit")
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+        rows = data.get(key) if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            raise OSError(f"invalid {name}")
+        checked = [row for row in rows if valid(row)]
+        if for_update and (type(data.get("version")) is not int or data["version"] != 1 or len(checked) != len(rows)):
+            raise OSError(f"unknown or invalid {name} format")
+        return checked
+    except (OSError, ValueError, RecursionError) as exc:
+        if for_update:
+            raise OSError(f"cannot read {name}: {exc}") from exc
         return []
-    rows = data.get("chats") if isinstance(data, dict) else None
-    return [r for r in rows if _folder_chat_row(r)] if isinstance(rows, list) else []
+
+
+def read_folder_chats(omher_home: Path, *, for_update: bool = False) -> list[dict]:
+    """The folder chat records, oldest first."""
+    return _chat_records(Path(omher_home), FOLDER_CHATS_FILE, "chats", _FOLDER_CHATS_BYTES, _folder_chat_row,
+                         for_update=for_update)
 
 
 @contextlib.contextmanager
@@ -14530,7 +14559,7 @@ def record_folder_chat(omher_home: Path, profile: str, cwd: str, stored: str, *,
     if home.is_symlink():
         raise OSError("omher's folder is a link")
     with _folder_chats_locked(home):
-        rows = [r for r in read_folder_chats(home) if (r["profile"], r["stored"]) != (profile, stored)]
+        rows = [r for r in read_folder_chats(home, for_update=True) if (r["profile"], r["stored"]) != (profile, stored)]
         rows.append(row)
         held = set(attached() if callable(attached) else attached)
         kept = _kept_folder_chats(rows, held, row["created_at"])
@@ -14595,39 +14624,10 @@ def _split_thread_row(r) -> bool:
     return _thread_record_row(r) and isinstance(r.get("input"), str) and bool(r["input"])
 
 
-def _read_thread_doc(omher_home: Path, name: str = SPLIT_THREADS_FILE) -> list[dict]:
-    """The thread records of record file ``name``, oldest first; [] when there is no file, it is a link or not a
-    plain file, too big or not the shape this bridge writes."""
-    path = Path(omher_home) / name
-    if Path(omher_home).is_symlink():
-        return []
-    if not hasattr(os, "O_NOFOLLOW") and path.is_symlink():
-        return []  # Windows has no O_NOFOLLOW: refuse a link to the record before opening it
-    try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    except OSError:
-        return []
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return []
-        raw = b""
-        while len(raw) <= _SPLIT_THREADS_BYTES:
-            part = os.read(fd, _SPLIT_THREADS_BYTES + 1 - len(raw))
-            if not part:
-                break
-            raw += part
-    except OSError:
-        return []
-    finally:
-        os.close(fd)
-    if len(raw) > _SPLIT_THREADS_BYTES:
-        return []
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return []
-    rows = data.get("threads") if isinstance(data, dict) else None
-    return [r for r in rows if _thread_record_row(r)] if isinstance(rows, list) else []
+def _read_thread_doc(omher_home: Path, name: str = SPLIT_THREADS_FILE, *, for_update: bool = False) -> list[dict]:
+    """The thread records of record file ``name``, oldest first."""
+    return _chat_records(Path(omher_home), name, "threads", _SPLIT_THREADS_BYTES, _thread_record_row,
+                         for_update=for_update)
 
 
 def read_split_threads(omher_home: Path) -> list[dict]:
@@ -14650,7 +14650,7 @@ def _update_thread_records(omher_home: Path, change, name: str = SPLIT_THREADS_F
     if home.is_symlink():
         raise OSError("omher's folder is a link")
     with _folder_chats_locked(home):
-        got = change(_read_thread_doc(home, name))
+        got = change(_read_thread_doc(home, name, for_update=True))
         if got is None:
             return
         rows = got[-SPLIT_THREADS_MAX:]
@@ -15290,6 +15290,7 @@ class Conn:
         self.resuming: dict[str, asyncio.Future] = {}
         self.main_lock = asyncio.Lock()  # finds or makes the Bot Chat one request at a time: never two of them
         self.threads: dict[str, dict] = {}  # threads `thread.list` found (stored id -> row): what `thread.open` takes
+        self.archiving_threads: set[str] = set()  # refuse a stale open while its archive is being committed
         self.threads_shown = False  # an app that shows threads read them: main-chat turns carry the threads note
         self.thread_ids: set[str] = set()  # the ids omher's record holds for this bot, plus the threads made this run
         self.split_done: set[str] = set()  # answers whose thread blocks were acted on (never twice)
@@ -18277,13 +18278,22 @@ class Bridge:
         main, chat = await self._target(conn, p)
         if chat is None and conn.persistent:
             conn.persistent.hold("Interrupted by user")
-        paused = await self._pause_goal(conn, main)
-        await self._call(conn, "session.interrupt", session_id=main, execution_generation=await self._generation(conn, main, chat))
+        target = chat or conn
+        generation = await self._generation(conn, main, chat)
+        active = target.in_turn
+
+        def same_turn():
+            return target.in_turn == active and (target.generation or 0) == generation
+
+        paused = await self._pause_goal(conn, main, same_turn)
+        if not same_turn():
+            return {}  # the turn the person stopped already ended
+        await self._call(conn, "session.interrupt", session_id=main, execution_generation=generation)
         if paused:
             await self._command_note(conn, chat, paused)
         return {}
 
-    async def _pause_goal(self, conn: Conn, main: str) -> str | None:
+    async def _pause_goal(self, conn: Conn, main: str, same_turn) -> str | None:
         """Stop during a /goal pauses the goal first, as Ctrl+C does in Hermes' CLI. Hermes' gateway judges a stopped
         turn like a finished one and starts the goal's next turn, so a Stop alone never ends the run. Only an
         ``active`` goal is paused (pausing a done goal would make it paused again); the pause runs before the
@@ -18293,7 +18303,7 @@ class Bridge:
             snap = await self._call(conn, "session.control.read", session_id=main)
             control = snap.get("control") if isinstance(snap, dict) else None
             goal = control.get("goal") if isinstance(control, dict) else None
-            if not isinstance(goal, dict) or goal.get("status") != "active":
+            if not same_turn() or not isinstance(goal, dict) or goal.get("status") != "active":
                 return None
             res = await self._call(conn, "session.control", session_id=main, action="goal.pause")
         except BridgeError:
@@ -19179,6 +19189,8 @@ class Bridge:
                     continue
                 row["running"] = r.get("status") in ("starting", "working", "waiting", "streaming")
                 row["needs"] = r.get("status") == "waiting"
+                if row["running"] and row["thread"] in conn.threads:
+                    conn.threads[row["thread"]]["running"] = True
         # a thread not attached in this run: the folder Hermes saved it with, so its terminal starts there
         bare = [t["thread"] for t in out.values() if not t["cwd"]]
         for sid, cwd in (await asyncio.to_thread(read_session_cwds, conn.bot["path"], bare)).items():
@@ -19250,8 +19262,16 @@ class Bridge:
         async def run() -> Reply:
             conn = await self._conn(bot_name)
             tid = self._thread_known(conn, tid_arg)
+            if tid in conn.archiving_threads:
+                raise BridgeError("busy", "this thread is being archived")
             chat = conn.folders.get(tid)
             snap = await self._read_call(conn, "session.resume", session_id=chat.stored_id if chat else tid)
+            if tid in conn.archiving_threads or not self._is_thread(conn, tid):
+                if snap.get("subscription_id") and snap.get("session_id"):
+                    with contextlib.suppress(Exception):
+                        await self._call(conn, "session.detach", session_id=snap["session_id"],
+                                         subscription_id=snap["subscription_id"], end_reason="omher_archive")
+                raise BridgeError("not_found", "no such thread")
             info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
             running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
             if chat is None:
@@ -19638,34 +19658,47 @@ class Bridge:
         never a delete."""
         conn = await self._conn(p.get("bot"))
         tid = self._thread_known(conn, p.get("thread"))
-        chat = conn.folders.get(tid)
-        if chat is not None and chat.in_turn:
-            await self._call(conn, "session.interrupt", session_id=chat.runtime_id,
-                             execution_generation=await self._generation(conn, chat.runtime_id, chat))
-        if chat is not None:
-            for pid in [*chat.prompts, *chat.batches]:
-                await self._chat_emit(conn, chat, "prompt.expired", request_id=pid, reason="cancelled")
-            chat.prompts.clear()
-            chat.replying.clear()
-            chat.prompt_replay.clear()
-            chat.resume_admission = None
-            chat.batches.clear()
-            chat.asked.clear()
-        await self._set_meta(conn, chat.stored_id if chat else tid, "archive", chat, archived=True)
-        await asyncio.to_thread(_update_approvals, self.omher_home, conn.name, chat.stored_id if chat else tid)
-        await asyncio.to_thread(_update_durations, self.omher_home, conn.name, chat.stored_id if chat else tid)
-        conn.threads.pop(tid, None)
-        if chat is not None:
-            conn.folders.pop(tid, None)
-            if chat.in_turn:
-                chat.in_turn = False
-                await self._chat_emit(conn, chat, "turn.end", outcome="interrupted")
-            if chat.subscription_id:  # Hermes lets go of the agent; the archived conversation stays saved
-                with contextlib.suppress(Exception):
-                    await self._call(conn, "session.detach", session_id=chat.runtime_id,
-                                     subscription_id=chat.subscription_id, end_reason="omher_archive")
-        await self.emit("thread.removed", conn.name, thread=tid)
-        return {"thread": tid, "archived": True}
+        # A restarted bridge may know the thread runs before its automatic open completes. Join that
+        # resume (or start it) to obtain the runtime id and generation. A failed resume must not archive.
+        if tid not in conn.folders and conn.threads[tid].get("running"):
+            await self.op_thread_open(p)
+            self._thread_known(conn, tid)
+            if tid not in conn.folders:
+                raise BridgeError("busy", "the running thread could not be attached")
+        if tid in conn.archiving_threads:
+            raise BridgeError("busy", "this thread is being archived")
+        conn.archiving_threads.add(tid)
+        try:
+            chat = conn.folders.get(tid)
+            if chat is not None and chat.in_turn:
+                await self._call(conn, "session.interrupt", session_id=chat.runtime_id,
+                                 execution_generation=await self._generation(conn, chat.runtime_id, chat))
+            if chat is not None:
+                for pid in [*chat.prompts, *chat.batches]:
+                    await self._chat_emit(conn, chat, "prompt.expired", request_id=pid, reason="cancelled")
+                chat.prompts.clear()
+                chat.replying.clear()
+                chat.prompt_replay.clear()
+                chat.resume_admission = None
+                chat.batches.clear()
+                chat.asked.clear()
+            await self._set_meta(conn, chat.stored_id if chat else tid, "archive", chat, archived=True)
+            await asyncio.to_thread(_update_approvals, self.omher_home, conn.name, chat.stored_id if chat else tid)
+            await asyncio.to_thread(_update_durations, self.omher_home, conn.name, chat.stored_id if chat else tid)
+            conn.threads.pop(tid, None)
+            if chat is not None:
+                conn.folders.pop(tid, None)
+                if chat.in_turn:
+                    chat.in_turn = False
+                    await self._chat_emit(conn, chat, "turn.end", outcome="interrupted")
+                if chat.subscription_id:  # Hermes lets go of the agent; the archived conversation stays saved
+                    with contextlib.suppress(Exception):
+                        await self._call(conn, "session.detach", session_id=chat.runtime_id,
+                                         subscription_id=chat.subscription_id, end_reason="omher_archive")
+            await self.emit("thread.removed", conn.name, thread=tid)
+            return {"thread": tid, "archived": True}
+        finally:
+            conn.archiving_threads.discard(tid)
 
     # ------------------------------------------------------------ models
 

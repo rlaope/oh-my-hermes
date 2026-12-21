@@ -16,6 +16,7 @@ import { buildResume, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } 
 import { onEndSave, sessionEnding } from "./sessionEnd";
 import { ASK_KEY, askAtBoot, parseAsk, readLastEnd } from "./lastEnd";
 import { heldSaved, onAskChange, startAsk } from "./restoreAsk";
+import { modeIsKnown, modeKnown } from "./remote";
 import { isKept } from "../sessions/kept";
 
 const DEBOUNCE_MS = 400;
@@ -158,7 +159,10 @@ export function bootResume(): void {
   booted = true;
   previous = read();
   if (previous) {
-    loadDrafts(stripSavedHeldFromDrafts(previous.drafts, readSavedHeldQueues()));
+    const drafts = previous.drafts;
+    const restoreDrafts = () => loadDrafts(stripSavedHeldFromDrafts(drafts, readSavedHeldQueues()));
+    if (modeIsKnown()) restoreDrafts();
+    else void modeKnown().then(restoreDrafts);
     // after an unclean end, or a question left for later: the person picks what comes back (restoreAsk.ts)
     const ask = askAtBoot(readLastEnd(), readAsk());
     // only the TERMINALS rows it lists wait for the answer; everything else comes back now, as at a clean start

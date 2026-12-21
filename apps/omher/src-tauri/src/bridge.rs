@@ -417,6 +417,8 @@ pub struct BridgeStatus {
     pub mode: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
 }
 
 impl BridgeStatus {
@@ -425,12 +427,12 @@ impl BridgeStatus {
             Some(HERMES_NOT_FOUND) => Some("hermes"),
             _ => None,
         };
-        BridgeStatus { state, error, missing, mode: "local", host: None }
+        BridgeStatus { state, error, missing, mode: "local", host: None, port: None }
     }
 
     /// The remote link's status: never `missing` (nothing is installed here to fix it).
-    pub fn remote(state: &'static str, error: Option<String>, host: String) -> BridgeStatus {
-        BridgeStatus { state, error, missing: None, mode: "remote", host: Some(host) }
+    pub fn remote(state: &'static str, error: Option<String>, host: String, port: Option<u16>) -> BridgeStatus {
+        BridgeStatus { state, error, missing: None, mode: "remote", host: Some(host), port }
     }
 }
 

@@ -337,8 +337,9 @@ class FolderResume(BridgeCase):
             (home / ob.FOLDER_CHATS_FILE).unlink()
             (home / ob.FOLDER_CHATS_FILE).write_text("not json", encoding="utf-8")
             self.assertEqual(ob.read_folder_chats(home), [])
-            ob.record_folder_chat(home, "kami", d, "x")  # a broken file is replaced whole, never appended to
-            self.assertTrue(ob.is_folder_chat(home, "kami", d, "x"))
+            with self.assertRaises(OSError):
+                ob.record_folder_chat(home, "kami", d, "x")
+            self.assertEqual((home / ob.FOLDER_CHATS_FILE).read_text(encoding="utf-8"), "not json")
 
     def test_the_reader_opens_state_db_read_only(self):
         with tempfile.TemporaryDirectory() as d:
@@ -363,9 +364,14 @@ def _rows(home: Path) -> list[dict]:
 def _backdate(home: Path, days: float) -> None:
     """Every record in the file made `days` ago (the file written as the bridge writes it)."""
     rows = _rows(home)
+    # A new fractional timestamp or CRLF can push a nearly full fixture past the reader's limit.
+    stamp = int(time.time() - days * 86400)
     for r in rows:
-        r["created_at"] = time.time() - days * 86400
-    (home / ob.FOLDER_CHATS_FILE).write_text(json.dumps({"version": 1, "chats": rows}) + "\n", encoding="utf-8")
+        r["created_at"] = stamp
+    data = ob._folder_chats_doc(rows)
+    if data is None:
+        raise AssertionError("backdated fixture exceeds the folder chat limit")
+    (home / ob.FOLDER_CHATS_FILE).write_bytes(data)
 
 
 # A second process that adds one record: it waits until every writer is ready, then reads, holds that snapshot
@@ -377,8 +383,8 @@ sys.path.insert(0, sys.argv[1])
 import omher_bridge as ob
 home, cwd, label = Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 read = ob.read_folder_chats
-def held(path):
-    rows = read(path)
+def held(path, **kwargs):
+    rows = read(path, **kwargs)
     time.sleep(0.4)
     return rows
 ob.read_folder_chats = held
@@ -433,6 +439,7 @@ class FolderChatRecord(unittest.TestCase):
         self.assertEqual(ids[-100:], [f"old-{i}" for i in range(300, 400)])  # recent ones all stay
         # every record recent: nothing may go, so a write that would not fit fails and the file stays as it was
         _backdate(self.home, 0)
+        self.assertEqual([r["stored"] for r in ob.read_folder_chats(self.home)], ids)
         before = (self.home / ob.FOLDER_CHATS_FILE).read_bytes()
         with self.assertRaises(OSError):
             for i in range(400):
@@ -608,8 +615,8 @@ class AnotherBotsWriteKeepsAResumedRecord(BridgeCase):
                 entered, go = threading.Event(), threading.Event()
                 real, armed = ob.read_folder_chats, [True]
 
-                def held_read(home):
-                    rows = real(home)
+                def held_read(home, **kwargs):
+                    rows = real(home, **kwargs)
                     if armed:
                         armed.clear()
                         entered.set()

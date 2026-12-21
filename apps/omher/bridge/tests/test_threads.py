@@ -5,9 +5,12 @@ withdraw asks + archive in Hermes. The fake stands in for Hermes' canonical gate
 from __future__ import annotations
 
 import asyncio
+import errno
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -209,6 +212,28 @@ class Threads(BridgeCase):
         s = await super().open(env)
         ok(await s.req("chat.open", bot="kami"))
         return s
+
+    async def test_thread_and_folder_history_survive_a_read_error(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            home = env.bridge.omher_home
+            old = ok(await s.req("thread.create", bot="kami", key="old"))["thread"]
+            folder = ok(await s.req("folder.open", bot="kami", cwd=str(env.home)))
+            real_open = os.open
+
+            def fail_read(path, *args, **kwargs):
+                if path in (home / ob.THREADS_FILE, home / ob.FOLDER_CHATS_FILE):
+                    raise OSError(errno.EIO, "read failed")
+                return real_open(path, *args, **kwargs)
+
+            with mock.patch.object(os, "open", fail_read), self.assertLogs("omher.bridge", "ERROR") as logs:
+                new = ok(await s.req("thread.create", bot="kami", key="new"))["thread"]
+                other = ok(await s.req("folder.open", bot="kami", cwd=str(env.home)))
+            self.assertFalse(other["recorded"])
+            self.assertIn(new, env.bridge.conns["kami"].folders)
+            self.assertEqual(sum("NOT recorded" in line for line in logs.output), 2)
+            self.assertEqual(ob.thread_record_ids(home, "kami"), {old})
+            self.assertTrue(ob.is_folder_chat(home, "kami", str(env.home), folder["stored"]))
 
     async def test_interim_progress_is_live_and_scoped_to_its_chat(self):
         async with ThreadEnv() as env:
@@ -791,6 +816,82 @@ class Threads(BridgeCase):
                     bad = await s.req("chat.set_model", bot="kami", session=sid, model="gpt-6-sol")
                     self.assertEqual(bad["error"]["code"], "not_found", sid)
                 self.assertEqual(len(c.find("session.mutate")), before)
+
+    async def _restart_with_thread(self):
+        store = HermesStore()
+        async with ThreadEnv(store) as first:
+            s = await self.open(first)
+            tid = ok(await s.req("thread.create", bot="kami"))["thread"]
+            ok(await s.req("chat.send", bot="kami", session=tid, text="work"))
+        env = await self.enterAsyncContext(ThreadEnv(store))
+        return env, await self.open(env), tid
+
+    async def test_remove_after_restart_attaches_and_interrupts_a_running_thread_before_archive(self):
+        env, s, tid = await self._restart_with_thread()
+        c = env.clients["kami"]
+        c.running.add("rt-" + tid)
+        c.active = [{"session_key": tid, "status": "working"}]
+        self.assertTrue(ok(await s.req("thread.list", bot="kami"))["threads"][0]["running"])
+        self.assertNotIn(tid, env.bridge.conns["kami"].folders)
+        ok(await s.req("thread.remove", bot="kami", thread=tid))
+        self.assertEqual(c.find("session.interrupt"), [{"session_id": "rt-" + tid, "execution_generation": 5}])
+        self.assertTrue(env.store.rows[tid]["archived"])
+        self.assertEqual(ok(await s.req("thread.list", bot="kami"))["threads"], [])
+
+    async def test_stop_and_remove_joins_an_automatic_open_already_in_flight(self):
+        env, s, tid = await self._restart_with_thread()
+        c = env.clients["kami"]
+        c.running.add("rt-" + tid)
+        c.active = [{"session_key": tid, "status": "working"}]
+        ok(await s.req("thread.list", bot="kami"))
+        entered, joined = asyncio.Event(), asyncio.Event()
+        rpc, join = c.rpc, env.bridge._join_opening
+
+        async def hold_resume(method, **params):
+            result = await rpc(method, **params)
+            if method == "session.resume" and params["session_id"] == tid:
+                entered.set()
+                await asyncio.wait_for(joined.wait(), 2)
+            return result
+
+        async def joining(pending):
+            joined.set()
+            return await join(pending)
+
+        with mock.patch.object(c, "rpc", hold_resume), mock.patch.object(env.bridge, "_join_opening", joining):
+            opening = asyncio.create_task(s.req("thread.open", bot="kami", thread=tid))
+            await asyncio.wait_for(entered.wait(), 2)
+            ok(await s.req("thread.remove", bot="kami", thread=tid))
+            ok(await opening)
+        self.assertEqual(len([r for r in c.find("session.resume") if r["session_id"] == tid]), 1)
+        self.assertEqual(c.find("session.interrupt"), [{"session_id": "rt-" + tid, "execution_generation": 5}])
+        self.assertNotIn(tid, env.bridge.conns["kami"].folders)
+        self.assertEqual(ok(await s.req("thread.list", bot="kami"))["threads"], [])
+
+    async def test_an_idle_thread_resume_arriving_after_archive_does_not_reattach_it(self):
+        env, s, tid = await self._restart_with_thread()
+        c = env.clients["kami"]
+        self.assertFalse(ok(await s.req("thread.list", bot="kami"))["threads"][0]["running"])
+        entered, release = asyncio.Event(), asyncio.Event()
+        rpc = c.rpc
+
+        async def hold_resume(method, **params):
+            result = await rpc(method, **params)
+            if method == "session.resume" and params["session_id"] == tid:
+                entered.set()
+                await release.wait()
+            return result
+
+        with mock.patch.object(c, "rpc", hold_resume):
+            opening = asyncio.create_task(s.req("thread.open", bot="kami", thread=tid))
+            await asyncio.wait_for(entered.wait(), 2)
+            try:
+                ok(await s.req("thread.remove", bot="kami", thread=tid))
+            finally:
+                release.set()
+            self.assertFalse((await opening)["ok"])
+        self.assertNotIn(tid, env.bridge.conns["kami"].folders)
+        self.assertEqual(ok(await s.req("thread.list", bot="kami"))["threads"], [])
 
     async def test_remove_interrupts_then_archives_in_order(self):
         async with ThreadEnv() as env:

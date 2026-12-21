@@ -91,9 +91,9 @@ export function useRunsPoll(bot: string): void {
   useEffect(() => {
     void refreshRuns(bot);
     const off = onBridgeEvent((ev) => {
-      if (ev.bot !== bot || ev.session) return;
+      if (ev.bot !== bot) return;
       if ((ev.event === "tool.start" || ev.event === "tool.end") && ev.name === "delegate_task") {
-        if (ev.event === "tool.start") autoOpen(bot, ev.dag?.[0]?.run);
+        if (ev.event === "tool.start" && !ev.session) autoOpen(bot, ev.dag?.[0]?.run);
         void refreshRuns(bot);
       } else if (ev.event === "turn.end") void refreshRuns(bot);
     });

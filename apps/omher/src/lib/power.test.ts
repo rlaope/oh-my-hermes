@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createEdges, working } from "./power";
+import { initialState, reduce } from "../state/store";
+import { createEdges, botWorking, working } from "./power";
 
 describe("power busy edges", () => {
   it("sends busy once and idle only after the quiet spell", () => {
@@ -39,6 +40,14 @@ describe("power busy edges", () => {
 });
 
 describe("what counts as work", () => {
+  it("reports work when only a thread is running and clears it when the thread ends", () => {
+    const start = reduce(initialState(), { type: "event", now: 10, ev: { event: "turn.start", bot: "kami", session: "t" } });
+    expect(start.chats["fold:kami:t"].turn).toBeTruthy();
+    expect(botWorking(start)).toBe(true);
+    const end = reduce(start, { type: "event", now: 20, ev: { event: "turn.end", bot: "kami", session: "t", outcome: "done" } });
+    expect(botWorking(end)).toBe(false);
+  });
+
   it("an agent that works (termActivity.ts flowing), or a bot turn", () => {
     expect(working([{ agent: true, running: true, busy: true }], false)).toBe(true);
     expect(working([{ agent: true, running: true, busy: false }], false)).toBe(false);

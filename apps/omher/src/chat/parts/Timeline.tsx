@@ -329,7 +329,7 @@ const Transcript = memo(function Transcript({
             heldWhy={it.held && chat?.stale ? t("sq.heldReread") : undefined}
             onRetry={speak && (it.error || it.steerUnknown) && !it.files?.length ? () => void retryMessage(bot.name, it.id) : undefined}
             onQueueSend={queuedControls ? () => void queueSteer(it.id, bot.name) : undefined}
-            onQueueEdit={queuedControls ? () => queueEdit(it.id, bot.name) : undefined}
+            onQueueEdit={queuedControls && !it.reply && !it.files?.length ? () => queueEdit(it.id, bot.name) : undefined}
             onQueueDrop={queuedControls ? () => queueDrop(it.id, bot.name) : undefined}
             last={it.id === lastSent}
             paused={!!chat?.lost?.length}
