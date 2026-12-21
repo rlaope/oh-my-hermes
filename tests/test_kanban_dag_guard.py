@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -60,6 +61,8 @@ class KanbanDagGuardTests(unittest.TestCase):
         self.assertEqual(directive["action"], "block")
         self.assertIn("feature", directive["message"])
         self.assertIn("check", directive["message"])
+        # A hold only a person can lift is reported typed, so the board can surface it (kind=needs_input).
+        self.assertIn("kanban_block kind=needs_input", directive["message"])
         self.assertEqual(path.read_bytes(), before)
         self.assertIsNone(self.complete("kanban_block"))
         review = self.complete("kanban_request_review")
@@ -155,6 +158,21 @@ class KanbanDagGuardTests(unittest.TestCase):
         self.accept("check")
         self.assertIsNone(self.complete(review))
         self.assertIsNone(self.complete())
+
+    def test_advised_hold_kind_posts_for_goal_mode_workers_and_reaches_the_board(self):
+        """Hermes goal-mode workers refuse kanban_block kinds outside {dependency, needs_input}
+        (hermes-agent tools/kanban_tools.py _GOAL_MODE_BLOCK_ALLOWED_KINDS), so the advised kind
+        must be one of those, and one the board shows to a person."""
+        from omh.maintenance.kanban_board import _HUMAN_BLOCK_KINDS
+
+        goal_mode_kinds = {"dependency", "needs_input"}
+        self.define()
+        for tool in ("kanban_complete", "kanban_request_review"):
+            with self.subTest(tool=tool):
+                message = self.complete(tool)["message"]
+                advised = re.findall(r"kanban_block kind=(\w+)", message)
+                self.assertEqual(len(advised), 1, message)
+                self.assertIn(advised[0], goal_mode_kinds & _HUMAN_BLOCK_KINDS)
 
     def test_review_handoff_passes_once_the_verifier_run_is_cancelled(self):
         self.define(local=False)

@@ -591,6 +591,10 @@ def read_kanban_board(
             )
             task["verification_status"] = verification_status
             task["verified_commit_sha"] = verified_commit_sha
+            # The receipt and target the reader resolved, so the board can ask readback for its verdict.
+            task["verification_event"] = receipt_event if isinstance(receipt_event, dict) else {}
+            task["verification_run_id"] = expected_run_id
+            task["verification_head_sha"] = expected_head_sha
             # A task that never ran has no worker session to look for.
             task["usage"] = (
                 _task_worker_usage(task, root=root, connections=connections)
