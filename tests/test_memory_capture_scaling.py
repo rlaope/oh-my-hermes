@@ -14,8 +14,9 @@ from _local_package import load_local_package
 from _platform_support import requires_secure_dir_io
 
 load_local_package()
-from omh.plugin_bundle.omh import _memory_capture_scan as scan, memory_admission, memory_store_io
+from omh.plugin_bundle.omh import _memory_capture_scan as scan, memory_admission, memory_sqlite_index, memory_store_io
 from omh.plugin_bundle.omh.tools import memory_tool
+from omh.workflows.memory_multisession_bench import _bench_record, _seed_store
 from project_identity_fixture import seed_project_identity
 from test_memory_prefetch_canonical import SESSION, provider
 
@@ -38,6 +39,81 @@ class CaptureScalingTests(unittest.TestCase):
     def seed(self) -> None:
         for i in range(12):
             self.assertEqual(self.save(f"The warehouse {i} stores crates at aisle {i}.")["status"], "remembered")
+
+    def cold_store(self) -> None:
+        _seed_store(self.store, [
+            _bench_record(
+                f"record_{i:06d}", f"The warehouse {i} stores crates at aisle {i}.",
+                approved_at="2031-06-09T09:00:00Z", scope_kind="user-global", scope_ref="default",
+            )
+            for i in range(32)
+        ])
+        for memo in (scan._records, scan._reviews):
+            self.enterContext(patch.object(memo, "entries", {}))
+
+    @requires_secure_dir_io
+    def test_first_save_reuses_only_unrelated_owner_reads(self) -> None:
+        self.cold_store()
+        # Account for uncacheable coarse clocks on real filesystems.
+        eligible = {}
+        for kind in ("records", "reviews"):
+            directory = self.memory / kind
+            eligible[kind] = {
+                p.name for p in directory.iterdir() if scan._pack_stamp(p.stat(), hash(directory.absolute()))
+            }
+        provider(self.root)
+        for kind, memo in (("records", scan._records), ("reviews", scan._reviews)):
+            self.assertEqual(len(memo.entries), len(eligible[kind]))
+            self.assertNotIn("warehouse", repr(memo.entries))
+        with patch.object(memory_store_io, "_read_object_at", wraps=memory_store_io._read_object_at) as read:
+            saved = self.save("The crew meets every Tuesday at noon.", scope="user")
+        self.assertEqual(saved["receipt_state"], "replay_ready")
+        opened = {call.args[1] for call in read.call_args_list}
+        self.assertFalse(opened & (eligible["records"] | eligible["reviews"]))
+        # A possible duplicate and its review must still be read from disk.
+        with patch.object(memory_store_io, "_read_object_at", wraps=memory_store_io._read_object_at) as read:
+            duplicate = self.save("The warehouse 9 stores crates at aisle 9.", scope="user")
+        self.assertEqual(duplicate["status"], "already_remembered")
+        self.assertEqual(duplicate["record_id"], "record_000009")
+        self.assertIn("record_000009.json", {call.args[1] for call in read.call_args_list})
+
+    @requires_secure_dir_io
+    def test_first_save_checks_late_replacements_and_misnamed_reviews(self) -> None:
+        self.cold_store()
+        provider(self.root)
+        record = json.loads((self.memory / "records" / "record_000009.json").read_text())
+        reviews = self.memory / "reviews"
+        review = json.loads((reviews / (record["admission"]["review_id"] + ".json")).read_text())
+        memory_store_io.atomic_write_json(reviews / "zzz.json", {**review, "payload_digest": "0" * 64})
+        retried = self.save(record["summary"], scope="user")
+        self.assertEqual(retried["status"], "remembered")
+        self.assertNotEqual(retried["record_id"], record["record_id"])
+
+    @requires_secure_dir_io
+    def test_cache_hits_cannot_seed_a_negative_capture_decision(self) -> None:
+        self.cold_store()
+        directory = self.memory / "records"
+        memory_sqlite_index.load_cached_json_dir(self.memory, "records", directory)
+        with patch.object(scan, "_record_keys", wraps=scan._record_keys) as project:
+            memory_sqlite_index.load_cached_json_dir(self.memory, "records", directory, compact=True)
+        project.assert_not_called()
+        self.assertEqual(scan._records.entries, {})
+
+    @requires_secure_dir_io
+    def test_disappearing_section_cannot_escape_or_retry_by_path(self) -> None:
+        self.cold_store()
+        directory = self.memory / "records"
+        errors = []
+        with (
+            patch.object(memory_store_io, "_open_flat_section", side_effect=FileNotFoundError),
+            patch.object(memory_sqlite_index, "_read_json_file", side_effect=AssertionError("path retry")),
+        ):
+            rows = memory_sqlite_index.load_cached_json_dir(
+                self.memory, "records", directory, compact=True, unreadable=errors,
+            )
+        self.assertEqual(rows, [])
+        self.assertEqual(errors, sorted(path.name for path in directory.iterdir()))
+        self.assertEqual(scan._records.entries, {})
 
     @requires_secure_dir_io
     def test_a_warm_save_does_not_reopen_every_unrelated_payload(self) -> None:

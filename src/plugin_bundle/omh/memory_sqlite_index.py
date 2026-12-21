@@ -27,6 +27,7 @@ directory with its own interpreter).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 import hashlib
 import json
@@ -39,6 +40,9 @@ import struct
 import time
 from typing import Any
 
+from . import memory_store_io as store
+from ._memory_capture_origin import capture_origins
+from ._memory_capture_scan import CaptureSeed, _MAX_FILES
 from .memory_recall_support import (
     _memory_index_terms,
     _memory_query_split,
@@ -818,6 +822,12 @@ def _sync_kind_on_connection(
     deleted: list[str] = []
     deleted_record_ids: list[str] = []
     unreadable_names = list(stat_unreadable)
+    owner = (
+        compact and collect and bool(entries) and store._CAN_SCAN_AT
+        and kind in {"records", "reviews"} and directory.name == kind
+    )
+    origins = capture_origins(conn, directory, len(entries), _MAX_FILES) if owner and write_cache else None
+    seed = CaptureSeed(directory, origins) if origins is not None else None
     for row in _cached_files(conn, kind, collect=collect):
         filename = row[0]
         position = pending.get(filename)
@@ -851,6 +861,10 @@ def _sync_kind_on_connection(
             except (ValueError, TypeError, RecursionError):
                 continue  # Recover a malformed payload from canonical JSON.
             if isinstance(data, dict):
+                # Missing provenance is a one-time canonical refresh, never
+                # permission to manufacture a tag from an SQLite payload.
+                if seed is not None and (not isinstance(row[6], str) or not seed.cached(entries[position], row[6], data)):
+                    continue
                 count += 1
                 if collect:
                     ordered[position] = data
@@ -859,31 +873,45 @@ def _sync_kind_on_connection(
     to_upsert: list[tuple[str, str, int, int, int, int, str, str]] = []
     fts_delete_filenames: list[str] = []
     fts_insert_rows: list[tuple[str, str, str]] = []
-    for position in pending.values():
-        filename, mtime_ns, size, ino, ctime_ns = entries[position]
-        path = directory / filename
+    if owner and seed is None and len(pending) == len(entries):
+        seed = CaptureSeed(directory, None)
+    with ExitStack() as stack:
         try:
-            if path.is_symlink() or not path.is_file():
+            read_at = stack.enter_context(seed.reader(decode)) if seed is not None and pending else None
+        except OSError:
+            # The scanned section vanished or changed into a link. Do not
+            # retry by pathname or publish a fabricated empty directory.
+            if unreadable is not None:
+                unreadable.extend(sorted([*stat_unreadable, *pending]))
+            return [], 0
+        for position in pending.values():
+            filename, mtime_ns, size, ino, ctime_ns = entries[position]
+            try:
+                if read_at is not None:
+                    raw_text, data = read_at(filename)
+                else:
+                    path = directory / filename
+                    if path.is_symlink() or not path.is_file():
+                        continue
+                    raw_text, data = _read_json_file(path, decode)
+            except (OSError, ValueError, RecursionError):
+                unreadable_names.append(filename)
+                if write_cache:
+                    to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "unreadable", ""))
+                    if kind == "records":
+                        fts_delete_filenames.append(filename)
                 continue
-            raw_text, data = _read_json_file(path, decode)
-        except (OSError, ValueError, RecursionError):
-            unreadable_names.append(filename)
+            if isinstance(data, dict):
+                count += 1
+                if collect:
+                    ordered[position] = data
             if write_cache:
-                to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "unreadable", ""))
-                if kind == "records":
+                to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "ok", raw_text))
+                if kind == "records" and fts5_enabled:
                     fts_delete_filenames.append(filename)
-            continue
-        if isinstance(data, dict):
-            count += 1
-            if collect:
-                ordered[position] = data
-        if write_cache:
-            to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "ok", raw_text))
-            if kind == "records" and fts5_enabled:
-                fts_delete_filenames.append(filename)
-                record_id = str(data.get("record_id", "") or "") if isinstance(data, dict) else ""
-                if record_id:
-                    fts_insert_rows.append((record_id, filename, record_fts_text(data)))
+                    record_id = str(data.get("record_id", "") or "") if isinstance(data, dict) else ""
+                    if record_id:
+                        fts_insert_rows.append((record_id, filename, record_fts_text(data)))
 
     if kind == "records" and deleted:
         fts_delete_filenames.extend(deleted)
@@ -893,6 +921,8 @@ def _sync_kind_on_connection(
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         with conn:
+            if origins is not None:
+                origins.publish(conn)
             if deleted:
                 conn.executemany(
                     "DELETE FROM indexed_files WHERE kind = ? AND filename = ?",
@@ -924,6 +954,8 @@ def _sync_kind_on_connection(
         key = _name_sort_key()
         unreadable.extend(sorted(unreadable_names, key=key) if key is not None else sorted(unreadable_names))
 
+    if seed is not None:
+        seed.publish()
     return [data for data in ordered if data is not None], count
 
 

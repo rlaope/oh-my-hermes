@@ -71,12 +71,29 @@ runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
   every turn. Equal term counts and length bands can reuse a score within
   one selection. Queries and scores are discarded after that selection.
   Capture retains hashed filters, packed file identities and a coarse
-  approval ordering key for up to 131,072 files per section. After finding
-  a visible similarity candidate, the skip-on-duplicate path can rule out
+  approval ordering key for up to 131,072 files per section. When an owner
+  first loads an entire records or reviews section from canonical JSON on
+  supported POSIX systems, that read also populates capture's filters.
+  Each save still lists the files and checks their identities. A possible
+  match, a changed file or a coarse clock requires a fresh read.
+  For 4,096 through 131,072 files per section, a writable POSIX owner
+  window also stores 32-byte per-file HMAC tags in the disposable SQLite
+  index under `capture-origin/v1`. Only a rechecked canonical read can
+  issue a tag. On restart, the section, filename, file identity and exact
+  UTF-8 payload must verify before a cached row can supply a negative
+  filter. Older indexes without tags need a one-time canonical refresh.
+  A private 32-byte `memory/.capture-cache.key` belongs only to this cache.
+  Losing it forces a refresh without changing principal identities or
+  records. An incomplete, linked, non-private or unavailable key disables
+  indexed reuse until repaired or removed. Read-only loads never create a
+  key or write tags. Other stores can still require a full first-save scan.
+  After finding a visible similarity candidate, the skip-on-duplicate path can rule out
   weaker hints using an upper bound on term overlap. Exact duplicates,
   subject holders and unresolved ties still require reading the files.
   An ordinary auto-safe capture publishes one inventory under the index
-  lock after approval. An interrupted approval that raises publishes the
+  lock after approval. The writer streams the sorted inventory in batches
+  to a private file and replaces the old index only after encoding succeeds.
+  An interrupted approval that raises publishes the
   pending inventory without new partial record or review paths. Review
   requirements and correction handling are unchanged. Process termination
   during a write can still interrupt publication.

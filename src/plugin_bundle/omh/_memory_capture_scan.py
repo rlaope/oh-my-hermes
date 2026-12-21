@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ import struct
 from typing import Any, Generic, TypeVar
 
 from . import memory_store_io as store
+from ._memory_capture_origin import FILE_ID, CaptureOrigins
 from .memory_recall_support import (
     _approval_order,
     _redact_admitted_text,
@@ -33,7 +35,7 @@ from .memory_recall_support import (
 _MAX_FILES = 131_072
 # Preserve every component rather than reducing file identity to a hash.
 # A single 48-byte key avoids retaining a tuple and six Python integers.
-_FILE_ID = struct.Struct("<qQQqqq")
+_DIRECTORY_KEY = struct.Struct("<q")
 _Row = dict[str, Any]
 _T = TypeVar("_T")
 
@@ -49,7 +51,9 @@ def _pack_stamp(info: os.stat_result, directory_key: int) -> bytes | None:
     if not stat.S_ISREG(info.st_mode) or not info.st_ino or info.st_ctime_ns % 1000 == 0:
         return None
     try:
-        return _FILE_ID.pack(directory_key, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return _DIRECTORY_KEY.pack(directory_key) + FILE_ID.pack(
+            info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+        )
     except (OverflowError, struct.error):
         return None
 
@@ -156,6 +160,54 @@ def _record_keys(record: _Row) -> _RecordKeys:
         _mask(terms) if terms is not None else 0,
         _order_bucket(record),
     )
+
+
+class CaptureSeed:
+    """Only fresh canonical reads or their exact authenticated bytes supply keys."""
+
+    def __init__(self, directory: Path, origins: CaptureOrigins | None) -> None:
+        self.directory = directory
+        self.origins = origins
+        self.directory_key = hash(directory.absolute())
+        self.prefix = _DIRECTORY_KEY.pack(self.directory_key)
+        self.records = directory.name == "records"
+        self.memo = _records if self.records else _reviews
+        self.current: dict[bytes, Any] = {}
+
+    def _add(self, stamp: bytes, data: _Row) -> None:
+        keys = self.memo.entries.get(stamp)
+        if keys is None:
+            keys = _record_keys(data) if self.records else hash(str(data.get("review_id", "")))
+        self.current[stamp] = keys
+
+    def cached(self, entry: tuple[str, int, int, int, int], text: str, data: _Row) -> bool:
+        # A coarse clock still needs a fresh read at capture, so skip it.
+        if self.origins is None or not entry[3] or entry[4] % 1000 == 0:
+            return True
+        identity = self.origins.verify(entry, text)
+        if identity is None:
+            return False
+        self._add(self.prefix + identity, data)
+        return True
+
+    @contextmanager
+    def reader(self, decode: Callable[[str], Any]) -> Iterator[Callable[[str], tuple[str, Any]]]:
+        def read(name: str) -> tuple[str, Any]:
+            text, info = store._read_text_at(fd, name)
+            data = decode(text)
+            if isinstance(data, dict) and len(self.current) < _MAX_FILES:
+                stamp = _pack_stamp(info, self.directory_key)
+                if stamp is not None and _stamp(fd, name, self.directory_key) == stamp:
+                    self._add(stamp, data)
+                    if self.origins is not None:
+                        self.origins.observe(name, info, text)
+            return text, data
+
+        with store._open_flat_section(self.directory.parent, self.directory.name) as fd:
+            yield read
+
+    def publish(self) -> None:
+        self.memo.entries = self.current
 
 
 def matching_records(
