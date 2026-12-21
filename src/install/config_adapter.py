@@ -2793,11 +2793,10 @@ def update_config(
     which the restore record saw a value it had not written and dropped the
     person's baseline as a foreign edit (#1742).
 
-    `mutate` receives the text just read and returns the text to write. It
-    runs again on every retry, and that is what makes retrying safe: the
-    second attempt derives its change from the OTHER writer's file, so
-    neither update is lost. Keep it pure with respect to the config; it may
-    be called more than once.
+    `mutate` receives the text with universal newlines, as in `read_config`,
+    and returns the text to write. Each retry derives its change from
+    the other writer's file so neither update is lost. Keep the mutation
+    pure with respect to the config. It may be called more than once.
 
     Two mechanisms, and they are not redundant:
 
@@ -2864,7 +2863,9 @@ def update_config(
         if error:
             raise ConfigUnwritable(error)
         try:
-            change = mutate(text)
+            # Route snapshots retain line endings for the atomic compare.
+            # CLI editors expect LF throughout, including the YAML envelope.
+            change = mutate(text.replace("\r\n", "\n").replace("\r", "\n"))
         except TimeoutError as exc:
             raise ConfigMutationFailed(f"the config mutation timed out: {exc}") from exc
         if not change.changed or dry_run:
