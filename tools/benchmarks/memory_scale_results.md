@@ -45,6 +45,20 @@ traced peak met the 20 MB target. The 100 ms warm wall target was missed.
 Beyond the 16,384-file decoded window, the provider returns to a complete
 read. It still checks the corpus, so a six-figure lookup takes seconds.
 
+### Integration check on 6.0
+
+The same five-size prefetch run at `867c9398e`, including main through
+`de19d372d`, again matched all 100 baseline output hashes. This repeat
+used the same selection rule. It is separate from the original comparison.
+
+| Records | Warm wall ms | Warm CPU ms | Traced MB | Peak RSS MB |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 14.66 | 14.62 | 1.61 | 110.20 |
+| 5,000 | 68.75 | 67.97 | 7.30 | 147.57 |
+| 10,000 | 146.46 | 144.34 | 14.34 | 229.90 |
+| 50,000 | 3,529.94 | 3,512.92 | 311.73 | 848.94 |
+| 100,000 | 7,203.32 | 7,191.03 | 622.77 | 1,624.85 |
+
 ## Attended turns and shutdown
 
 The attended test calls `on_turn_start` followed by `prefetch`, including
@@ -153,3 +167,55 @@ alone in 0 of 14 baseline cases and 12 of 14 candidate cases. Both arms
 rejected all ten negative controls. The two misses used an unsupported
 question form and a noun outside the vocabulary. The finite phrase list
 does not provide general translation.
+
+## Resident provider over 24 hours
+
+The two processes ran the same [offline probe](memory_soak.py) over
+1,000 records from separate disposable homes. We verified their Python
+sources against the two commits below. The provider snapshot predates
+the capture-only follow-up, the TUI benchmark fix and later main merges.
+This workload does not time writes to the capture store.
+
+```sh
+PYTHONHASHSEED=15 PYTHONPATH=. .venv/bin/python -PB \
+  tools/benchmarks/memory_soak.py --records 1000 \
+  --duration-seconds 86400 --interval-seconds 60
+```
+
+One initial lookup established the resident session. Each batch checked
+two held lookups, a foreign-scope query and target recovery in a fresh
+session. The clock started after seeding and initialization. Both arms
+exited successfully and emitted a passing end event. Every observed
+batch is included, with no synthetic samples added for scheduling gaps.
+
+| Metric | `ea7759de4` | `6a7dfc9cd` |
+| --- | ---: | ---: |
+| Elapsed seconds | 86,400.85 | 86,400.39 |
+| Completed batches | 1,351 | 1,382 |
+| Completed turns | 5,405 | 5,529 |
+| Reported errors | 0 | 0 |
+| Idle seconds | 81,026.68 | 82,917.37 |
+| Idle CPU seconds | 0.0463 | 0.0490 |
+| Active CPU ms per turn | 623.48 | 361.79 |
+| Process peak RSS, MB | 116.26 | 112.84 |
+| Retained traced MB, first 30 batches | 0.215 | 0.723 |
+| Retained traced MB, last 30 batches | 1.024 | 1.566 |
+| Longest gap between batch starts, seconds | 635.50 | 583.56 |
+| Gaps longer than 90 seconds | 13 | 6 |
+| Peak traced MB | 17.75 | 16.01 |
+
+The 60 seconds are requested idle time between batches. Idle CPU covers
+the sleep calls only. Active CPU divides total timed batch CPU by completed
+turns, including fresh session setup and shutdown. Each batch ran with
+allocation tracing enabled. Retained values are medians after garbage
+collection. Tracing started after the resident provider initialized.
+Both runs retained more traced memory at the end. The comparison covers
+a finite run with gaps and cannot establish leak freedom or continuous
+gateway availability.
+
+The candidate retained more traced bytes at both sample windows. Between
+batches 1,378 and 1,379 its post-collection reading fell from 1,569,027
+to 1,003,837 bytes. The process peak RSS stayed at 112.84 MB. A separate
+short probe reproduced the growth and clearing of the existing bounded
+clean-string cache. That cache explains part of the change. A peak RSS
+counter cannot show when resident memory falls.
