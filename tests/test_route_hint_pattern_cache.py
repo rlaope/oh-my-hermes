@@ -71,7 +71,7 @@ def _per_call_report_on_a_name(name: str) -> re.Pattern[str]:
 
 def _per_call_direct_workflow_alias(alias: str) -> re.Pattern[str]:
     """The pattern `_starts_with_direct_workflow_alias` built on every call before it was cached."""
-    return re.compile(rf"^(?P<verb>use\s+(?:omh\s+)?|run\s+)?{re.escape(alias)}(?:\b|$)")
+    return re.compile(rf"^(?P<verb>use\s+(?:omh\s+)?|run\s+)?{re.escape(alias)}(?:\b|$)(?!-)")
 
 
 def _per_call_invocation_alias(alias: str) -> re.Pattern[str]:

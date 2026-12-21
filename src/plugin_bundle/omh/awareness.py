@@ -8200,7 +8200,7 @@ def _report_on_a_name_pattern(name: str) -> re.Pattern[str]:
 @lru_cache(maxsize=None)
 def _direct_workflow_alias_pattern(alias: str) -> re.Pattern[str]:
     """One alias's opening pattern, compiled once per process (see `_report_on_a_name_pattern`)."""
-    return re.compile(rf"^(?P<verb>use\s+(?:omh\s+)?|run\s+)?{re.escape(alias)}(?:\b|$)")
+    return re.compile(rf"^(?P<verb>use\s+(?:omh\s+)?|run\s+)?{re.escape(alias)}(?:\b|$)(?!-)")
 
 
 @lru_cache(maxsize=None)
