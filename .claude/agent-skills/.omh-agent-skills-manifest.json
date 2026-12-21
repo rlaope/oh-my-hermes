@@ -1,5 +1,5 @@
 {
-  "catalog_revision": "4bce00fe942e2b6c624c1510fc34cea97f4ce34264da7c2ae99411b0922ae906",
+  "catalog_revision": "34bcfaabb6d66b02922b5122f355bbd34b413d315c2d6b58fbdcee42161ee52a",
   "files": {
     "omh-accessibility-audit/SKILL.md": "c79ce3a72582d0595af1f97e3d720255b4b1f186f5a1c9cc939009bba88cb80c",
     "omh-accessibility-audit/references/a11y-rules.md": "615cc9eaa24ee36089d395b215cc25b2d9b0d2549f228a5f81df0553f45d2f75",
@@ -111,7 +111,7 @@
     "omh-design-quality-gate/references/design-critique-rubric.md": "3e503b53dd57af1f8388240334ed765c8d5ca54df3d1195d341f152649b18029",
     "omh-design-quality-gate/references/design-study.md": "32036c3c0ff5f993c1ce3097ce153102959bd0e924362bdda185fd9b22ba8ca5",
     "omh-design-quality-gate/references/interaction-engineering.md": "39c3948c2ec090c7af5bcbaa510ad3e194c15168e010facd10f5bf4f3e44c649",
-    "omh-docs/SKILL.md": "ad1eac17b736c5c415baba7cc1eae4c61008f2cea69aee988baf348179aa9c8f",
+    "omh-docs/SKILL.md": "4e984b64de5282816c76aa0cb874482e91beafdc375167cf4b0347cf5bba1167",
     "omh-external-connector-readiness/SKILL.md": "655c89aa0917afe76d1ae025995db80619554b0da46d714daa66e457cf22cb88",
     "omh-external-connector-readiness/references/details.md": "6342b39d3374bc86ca4f5732104b6bfde8f4614c0bb1684d8b0b3f7a8d626621",
     "omh-external-connector-readiness/references/memory-provider-trial.md": "b6eda7efc3307d8bd6540bec47b2564f3e565da5ad8133bd998b2ebcabdf29a3",
