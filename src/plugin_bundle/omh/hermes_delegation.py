@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from . import runtime_paths
 from .live_session import conversation_segments
-from .provider_detection import detect_linked_providers, env_row_is_covered, route_only_provider_ids
+from .provider_detection import detect_linked_providers, env_row_is_covered, local_route_provider_ids, route_only_provider_ids
 from .sqlite_readonly import connect_readonly
 
 import json
@@ -1166,7 +1166,12 @@ def effective_provider_entitlements(
     entitlements: dict[str, Any] = {"providers": {row["id"]: row["kind"] for row in ordered}, "subscription_clis": clis}
     if recorded is not None and "gemini_route" in recorded:
         entitlements["gemini_route"] = recorded["gemini_route"]
-    route_only = sorted(route_only_provider_ids(hermes_home) - excluded)
+    route_only_ids = route_only_provider_ids(hermes_home) - excluded
+    for block in local_route_provider_ids(hermes_home):
+        spellings = {block, f"custom:{block}"}
+        if not spellings.intersection(excluded):
+            route_only_ids.update(spellings)
+    route_only = sorted(route_only_ids)
     if route_only:
         entitlements["route_only_providers"] = route_only
     # The linked rows the record clears, with their kinds, so a surface can

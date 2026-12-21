@@ -158,6 +158,19 @@ class InheritedProviderRouteTests(unittest.TestCase):
         text = self.config.read_text(encoding="utf-8")
         return text.split("delegation:", 1)[1] if "delegation:" in text else ""
 
+    def test_tagged_provider_models_are_preserved_in_every_supported_shape(self) -> None:
+        for entry in ("- qwen3:8b", "- 'qwen3:8b'", "- id: qwen3:8b", "- name: qwen3:8b", "'qwen3:8b': {}", "qwen3:8b:"):
+            with self.subTest(entry=entry):
+                second = "- small" if entry.startswith("-") else "small: {}"
+                text = (
+                    "model:\n  provider: custom:lab\nproviders:\n  lab:\n    models:\n"
+                    f"      {entry}\n      {second}\n"
+                )
+                self.config.write_text(text, encoding="utf-8")
+                self.assertEqual(config_provider_declared_models(text), {"lab": {"small", "qwen3:8b"}})
+                self.assertEqual(self.call(action="set", model="qwen3:8b")["status"], "routed")
+                self.assertEqual(self.call(action="set", model="qwen3:7b")["status"], "error")
+
     def test_the_incident_head_is_pinned_to_the_one_provider_that_serves_it(self) -> None:
         result = self.call(action="set", category="deep")
         self.assertEqual(result["status"], "routed", result)

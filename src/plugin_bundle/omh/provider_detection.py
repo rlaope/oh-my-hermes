@@ -352,15 +352,18 @@ def config_provider_declared_models(config_text: str) -> dict[str, frozenset[str
         if not in_models or line.startswith("        "):
             continue
         entry = stripped.split("#", 1)[0].strip()
-        if entry.startswith("- "):
-            item = entry[2:].strip()
-            key, separator, rest = item.partition(":")
-            if separator and key.strip() not in ("id", "name"):
+        # A colon inside a tag (qwen3:8b) belongs to the id, including
+        # when that id is itself a mapping key. A block mapping delimiter
+        # must follow the closing quote and precede whitespace or EOL.
+        listing = entry.startswith("- ")
+        item = entry[2:].strip() if listing else entry
+        pair = re.fullmatch(r"""("[^"]*"|'[^']*'|[^'"].*?):(?:\s+(.*))?""", item)
+        if listing:
+            if pair and pair[1].strip() not in ("id", "name"):
                 continue
-            model_id = (rest if separator else item).strip().strip("\"'")
+            model_id = ((pair[2] or "") if pair else item).strip().strip("\"'")
         else:
-            key, separator, _rest = entry.partition(":")
-            model_id = key.strip().strip("\"'") if separator else ""
+            model_id = pair[1].strip().strip("\"'") if pair else ""
         if model_id:
             declared.setdefault(current, set()).add(model_id.casefold())
     return {provider_id: frozenset(models) for provider_id, models in declared.items()}
@@ -669,6 +672,14 @@ def auth_store_provider_ids(text: str, env_names: Iterable[str] = ()) -> list[st
     if isinstance(active, str) and active:
         found.add(active)
     return sorted(name for name in found if PROVIDER_ID_RE.fullmatch(name))
+
+
+def local_route_provider_ids(hermes_home: str | Path | None = None) -> set[str]:
+    """Local blocks can serve an explicit route without linking a gateway."""
+    home = _hermes_home(hermes_home)
+    if home is None:
+        return set()
+    return set(local_config_provider_ids(_read_text(home / "config.yaml")))
 
 
 def route_only_provider_ids(hermes_home: str | Path | None = None) -> set[str]:
