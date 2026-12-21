@@ -2648,3 +2648,25 @@ body.row-dragging .bot-w .bot-new {
     transition: none;
   }
 }
+
+/* The Needs you line, after its last ask is answered: it folds to nothing so the bot rows glide up (useLinger keeps
+   it 220ms); a copy of its text, no controls. */
+.needs-w.leaving {
+  height: 28px;
+  overflow: hidden;
+  pointer-events: none;
+  animation: needs-leave 200ms var(--ease-snappy, ease-out) forwards;
+}
+@keyframes needs-leave {
+  to {
+    height: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .needs-w.leaving {
+    display: none;
+  }
+}

@@ -42,6 +42,7 @@ import { useOverlapPairs } from "../sessions/editOverlap";
 import { OverlapEntry, overlapName } from "../sessions/OverlapMark";
 import { reopen, useRestoreAsk } from "../app/restoreAsk";
 import { blockedKey, useBlockedAsks, useBoardNow, type BlockedAsk } from "../items/blocked";
+import { useLinger } from "../app/useLinger";
 
 /** An ask as one plain line, with `code` spans set in mono instead of showing raw backticks. */
 export function AskLine({ text }: { text: string }) {
@@ -196,7 +197,24 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   useEffect(() => {
     if (!total) setOpen(false);
   }, [total]);
-  if (!total) return null;
+  // the line folds away (height, margins, opacity; sidebar.css .needs-w.leaving) so the rows below glide up into its
+  // place instead of jumping a row in one frame; a still copy of its last text, no controls, under reduced motion none
+  const lingering = useLinger(total > 0, 220);
+  const last = useRef<{ count: string; rest: string } | null>(null);
+  if (!total) {
+    const was = last.current;
+    return lingering && was ? (
+      <div className="needs-w leaving" aria-hidden="true">
+        <div className="needs-strip">
+          <span className="needs-ic" />
+          <span className="needs-t">
+            {was.count}
+            <span className="needs-who">{glued(was.rest)}</span>
+          </span>
+        </div>
+      </div>
+    ) : null;
+  }
   const name = (bot: string) => askFrom(s, bot);
   const n = total;
   const { shown, shownOverlaps, shownPrs, more } = needsShown(!!restore, entries, overlaps, prs, all);
@@ -204,6 +222,7 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   // then the failing pull requests)
   const agents = getSessions().getState().agents;
   const line = stripText(n, [...(restore ? [t("restore.who")] : []), ...entries.map((e) => ("bot" in e ? name(e.bot.bot) : "kanban" in e ? name(e.kanban.bot) : e.term.name)), ...overlaps.flatMap((p) => [overlapName(p.a, agents), overlapName(p.b, agents)]), ...prs.map((f) => prWho(s, f, name(f.bot)))]);
+  last.current = line;
   const key = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘J" : "Ctrl+J";
   return (
     <div

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useLinger } from "./useLinger";
 import "../theme/tokens.css";
 import "../theme/base.css";
 import "../theme/hermes.css";
@@ -126,6 +127,8 @@ export function App() {
   const panelOpen = !focusTerminals && s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || (onSession && !remote));
   // maximised in place: the panel takes the chat column's room; the chat stays mounted (draft, scroll, stream)
   const panelMax = panelOpen && !onSession && s.ui.panelMax;
+  // the session panel stays mounted while the panel narrows shut, so its content leaves with it (useLinger)
+  const panelShown = useLinger(panelOpen, 320);
   const Details = slots.detailsPanel;
   const close = () => s.togglePanel(false);
   const exitFocusTerminals = () => void layout.writeLayout({ ...layout.config, view: "default" });
@@ -280,7 +283,7 @@ export function App() {
         <PanelResizer open={panelOpen} tab={onSession ? "runs" : s.ui.panelTab} max={panelMax} />
         {onSession ? (
           // mounted only while open: a closed panel reads nothing, and reopening it reads the session's run afresh
-          panelOpen && (
+          panelShown && (
             <Suspense fallback={null}>
               <SessionPanel onClose={close} />
             </Suspense>
