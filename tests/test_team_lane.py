@@ -312,13 +312,13 @@ class T6InconclusiveSpendsNothing(TeamHarness):
     def test_undecodable_check_releases_lease_without_spending_an_attempt(self) -> None:
         self.dispatch_all(self.start([unit("a", CHECK_A)]))
         original = self.runner
-        self.runner = mock.Mock(side_effect=UnicodeDecodeError("utf-8", b"private\xff", 7, 8, "invalid byte"))
+        self.runner = mock.Mock(side_effect=UnicodeDecodeError("utf-8", b"check-marker\xff", 12, 13, "invalid byte"))
         result = self.reconcile()
         view = result["units"][0]
         self.assertEqual((view["state"], view["attempts_used"]), ("awaiting_check", 1))
         attempt = self.record()["units"][0]["attempts"][0]
         self.assertEqual(attempt["inconclusive"][0]["reason"], "check_output_unreadable")
-        self.assertNotIn("private", json.dumps(self.record()))
+        self.assertNotIn("check-marker", json.dumps(self.record()))
         self.runner = original
         self.assertEqual(self.states(self.reconcile()), {"a": "accepted"})
 
