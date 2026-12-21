@@ -312,3 +312,47 @@ seconds CPU. Both returned 5,000 active edges. All columns of both
 tables, sorted by primary key, had the same SHA-256 digest. This times
 graph synchronization alone. The regression test compares whole rows
 against incremental insertion and exercises historical backfills.
+
+## First save into a populated OMH store
+
+Compare `5568f40d5` to `e6990671c` on the same arm64 Mac with Python
+3.11.16, SQLite 3.53.1 and Hermes Agent `a6a705983d`. This isolates the
+OMH plugin. Hermes' built-in memory files start empty in both arms.
+There is no model call, network request or chat delivery.
+
+For each arm, use a fresh process with `PYTHONHASHSEED=15` and a disposable
+copy of the 100,000-record service fixture above, including all 100,000
+reviews and 20,000 out-of-scope records. Start with no SQLite index or
+graph. Initialize a CLI owner through Hermes' MemoryManager, then call
+`omh_remember` with action `save` for the first five flight summaries
+above. Time initialization, each synchronous tool call, one provider
+prefetch for the first flight and shutdown separately. File checks and
+fixture creation are outside those clocks. Both processes used the same
+input bytes. The OS disk cache was not flushed.
+
+| Stage | Wall ms, before → after | Process CPU ms, before → after |
+| --- | ---: | ---: |
+| Initialize | 55,211.74 → 52,592.96 | 38,752.40 → 37,528.22 |
+| First save | 21,147.01 → 1,949.97 | 8,911.12 → 1,278.37 |
+| Initialize + first save | 76,358.74 → 54,542.93 | 47,663.52 → 38,806.59 |
+| Median of saves 2–5 | 1,662.81 → 1,948.66 | 1,653.45 → 1,806.21 |
+| First post-save prefetch | 9,913.60 → 10,430.64 | 9,502.06 → 9,624.97 |
+| Shutdown with graph refresh | 54,273.24 → 58,262.78 | 53,122.44 → 55,904.83 |
+
+This baseline-first pair measured one first save per arm. The ratio of
+those two wall times was 10.84×. Later writes and the next read were
+slower in this pair. Peak process RSS was 1,562.92 → 1,560.63 MB.
+Every call returned `remembered` and `replay_ready`. All five new records
+and matching review IDs, artifact IDs and payload digests were checked.
+Both prefetches included the first flight and both graphs contained
+80,000 active edges. A fresh process using an existing SQLite index can
+still need to read the canonical files on its first save. The ratio above
+does not describe that case, subsequent saves or full session speed.
+
+In a separate Python 3.11.16 allocation check, build the inventory for
+100,000 record paths, 100,000 review paths and one candidate before
+starting `tracemalloc`. Measure the peak during one `atomic_write_json`
+call, then compare the resulting bytes with sorted two-space JSON plus
+a final newline. The 7,500,297 bytes matched. Peak traced allocations
+during that write fell from 26,427,985 to 747,188 bytes. This excludes
+the original lists of paths and measures only the index writer.
