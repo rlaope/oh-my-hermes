@@ -705,6 +705,10 @@ pub fn write_config(home: &Path, config: LayoutConfig) -> Result<LayoutState, St
     if body.len() as u64 > MAX_FILE {
         return Err(format!("layout config exceeds {MAX_FILE} bytes"));
     }
+    // The file may have changed since the last watcher event. Only Reset can discard an invalid layout.
+    if let Some(err) = read_state(home).error {
+        return Err(err);
+    }
     atomic_write_owner_only(home, &path, body.as_bytes())?;
     Ok(LayoutState {
         config: normalized,
@@ -1021,6 +1025,21 @@ mod tests {
         assert_eq!(st.config, LayoutConfig::default());
         assert!(st.custom);
         assert!(st.error.as_deref().unwrap_or("").contains("invalid JSON"));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn settings_cannot_replace_an_invalid_layout_until_reset() {
+        let home = temp_home("invalid-edit");
+        fs::create_dir_all(config_dir(&home)).unwrap();
+        let original = r##"{"version":1,"view":"kanban","accent":"#BAD"}"##;
+        fs::write(layout_path(&home), original).unwrap();
+        let mut fallback = read_state(&home).config;
+        fallback.sidebar.compact = true;
+        assert!(write_config(&home, fallback).is_err());
+        assert_eq!(fs::read_to_string(layout_path(&home)).unwrap(), original);
+        assert!(!reset_config(&home).unwrap().custom);
+        assert!(write_config(&home, LayoutConfig::default()).is_ok());
         let _ = fs::remove_dir_all(&home);
     }
 
