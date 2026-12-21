@@ -374,6 +374,7 @@ KOREAN_WORK_REQUESTS = (
     ("램 64기가 맥스튜디오에서 omh 로컬 추천 레시피 알려줘", "omh-docs"),
     ("우리 omh 카테고리 스팩별 라우팅 추천 레시피 알려줘", "omh-docs"),
     ("omh routing recipe for 128GB mac studio", "omh-docs"),
+    ("우리 omh 로컬 유저용 스팩별 카테거리라우팅 추천레시피 알려줘", "omh-docs"),
 )
 
 # Everyday Korean: weather, food, weekend plans, feelings, family. Several
