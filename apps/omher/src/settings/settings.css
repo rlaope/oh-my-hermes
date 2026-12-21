@@ -214,6 +214,23 @@
   height: 28px;
   border: 1px solid var(--line);
 }
+/* Sounds has both a volume control and a switch. Give the group its
+   actual width, moving it below the hint when the two no longer fit. */
+.st-row:has(.st-range) {
+  flex-wrap: wrap;
+}
+.st-row:has(.st-range) .st-k {
+  flex: 1 1 168px;
+}
+.st-v:has(.st-range) {
+  max-width: 100%;
+  margin-left: auto;
+}
+.st-pair:has(.st-range) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 6px;
+}
 /* Sounds: the volume slider, gray like every other selection state */
 .st-range {
   width: 96px;
@@ -227,7 +244,8 @@
   cursor: default;
 }
 .st-range-n {
-  min-width: 32px;
+  /* Reserve the full 100% readout so the switch stays put during a drag. */
+  min-width: 36px;
   font-size: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;

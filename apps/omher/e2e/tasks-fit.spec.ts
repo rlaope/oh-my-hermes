@@ -129,6 +129,58 @@ for (const [w, lang] of [
   });
 }
 
+// A 44px flex header can still clip its title or reduce the search field to a few letters.
+for (const theme of ["dark", "light"] as const) {
+  test(`Tasks header keeps the title, search and controls usable in ${theme}`, async ({ page }) => {
+    await setup(page, { theme, lang: "en", w: 900 });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const header = page.locator(".tk-head");
+    const search = page.getByTestId("tasks-search");
+    await expect(header.locator(".head-title")).toHaveText("Tasks");
+    await expect(page.getByTestId("tasks-scope-repo")).toHaveAttribute("aria-pressed", "true");
+    await expect(search).toHaveAttribute("placeholder", "Search this page");
+    await expect(header.locator(".tk-src button")).toHaveCount(3);
+    await expect(header.getByRole("button", { name: "Close tasks" })).toBeVisible();
+
+    for (const width of [900, 1280]) {
+      await page.setViewportSize({ width, height: 600 });
+      await expect(page.getByTestId("tasks-open")).toBeInViewport();
+      for (const query of ["", "Measurement path for the Claude composer calibration"]) {
+        await search.fill(query);
+        await expect(search).toHaveValue(query);
+        const fit = await header.evaluate(async (head) => {
+          await document.fonts.ready;
+          const bounds = head.getBoundingClientRect();
+          const inside = (r: DOMRect) =>
+            r.width > 0 && r.height > 0 && r.left >= Math.max(0, bounds.left) && r.right <= Math.min(innerWidth, bounds.right)
+            && r.top >= Math.max(0, bounds.top) && r.bottom <= Math.min(innerHeight, bounds.bottom);
+          const title = document.createRange();
+          title.selectNodeContents(head.querySelector(".head-title")!);
+          const lines = Array.from(title.getClientRects()).filter((r) => r.width > 0);
+          const input = head.querySelector<HTMLInputElement>("input[type=search]")!;
+          const font = getComputedStyle(input, "::placeholder");
+          const ctx = document.createElement("canvas").getContext("2d")!;
+          ctx.font = font.font || `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
+          const css = getComputedStyle(input);
+          const controls = Array.from(head.querySelectorAll(".head-title, button, .tk-search"), (el) => el.getBoundingClientRect());
+          return {
+            height: bounds.height,
+            titleLines: new Set(lines.map((line) => line.top)).size,
+            titleInside: lines.every(inside),
+            inputWidth: input.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight),
+            placeholder: ctx.measureText(input.placeholder).width,
+            controlsFit: controls.every((box, i) => inside(box) && (i === 0 || box.left >= controls[i - 1].right)),
+          };
+        });
+        expect(fit, JSON.stringify({ width, query, fit })).toMatchObject({ height: 44, titleLines: 1, titleInside: true, controlsFit: true });
+        expect(fit.inputWidth).toBeGreaterThanOrEqual(fit.placeholder);
+      }
+      await expect(page.getByTestId("tasks-row-1836")).toBeVisible();
+      await expect(page.getByTestId("tasks-row-1817")).toHaveCount(0);
+    }
+  });
+}
+
 test("the repo account chip names gh's active login with its dot, in the UI font", async ({ page }) => {
   await setup(page, { lang: "ko" });
   const chip = page.getByTestId("tasks-repo-account");
