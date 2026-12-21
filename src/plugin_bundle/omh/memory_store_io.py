@@ -202,6 +202,15 @@ def ensure_private_dir(path: Path, *, omh_home: Path | None = None) -> None:
     for part in relative.parts:
         current = current / part
         _ensure_store_component(current)
+    # A flat section can be proven to sit directly under the real
+    # store by opening both components without following links. Check the
+    # named directory before applying permissions through the descriptor.
+    if _CAN_SCAN_AT and hasattr(os, "fchmod") and len(relative.parts) == 1:
+        with _open_flat_section(root, relative.name) as fd:
+            if not os.path.samestat(os.fstat(fd), os.lstat(directory)):
+                raise _store_refusal(directory, "a changed store directory")
+            os.fchmod(fd, 0o700)
+        return
     # A root has no intervening components to resolve. It was checked
     # above and the chmod opens the directory itself with O_NOFOLLOW.
     if relative.parts:
@@ -231,6 +240,10 @@ def guard_store_write(path: Path, *, omh_home: Path | None = None) -> None:
         raise _store_refusal(path, "a write target that is a link or not a regular file")
 
 
+def _open_private_file(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
+
+
 def atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     """Replace ``path`` whole with private permissions; the store's one write shape."""
     guard_store_write(path)
@@ -238,13 +251,24 @@ def atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}-{secrets.token_hex(8)}.tmp")
     created_tmp = False
     try:
-        # newline="" keeps written bytes platform-stable ("\n" stays "\n").
-        with tmp.open("x", encoding="utf-8", newline="") as handle:
-            created_tmp = True
-            handle.write(text)
-        tmp.chmod(0o600)
-        _with_windows_retry(lambda: tmp.replace(path))
-        _with_windows_retry(lambda: path.chmod(0o600))
+        # On POSIX create it private from the start. Renaming preserves
+        # that mode, so there is no chmod through a path after publication.
+        # A restrictive umask may also have removed owner permissions.
+        if os.name == "posix" and hasattr(os, "fchmod"):
+            with open(tmp, "xb", opener=_open_private_file) as handle:
+                created_tmp = True
+                fd = handle.fileno()
+                if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
+                    os.fchmod(fd, 0o600)
+                handle.write(text.encode("utf-8"))
+            tmp.replace(path)
+        else:
+            with tmp.open("x", encoding="utf-8", newline="") as handle:
+                created_tmp = True
+                handle.write(text)
+            tmp.chmod(0o600)
+            _with_windows_retry(lambda: tmp.replace(path))
+            _with_windows_retry(lambda: path.chmod(0o600))
     except OSError:
         if created_tmp and tmp.exists() and not tmp.is_symlink():
             tmp.unlink()
@@ -279,11 +303,29 @@ def memory_reviews_dir(omh_home: Path) -> Path:
     return memory_dir(omh_home) / "reviews"
 
 
+def _check_flat_path(omh_home: Path, path: Path) -> None:
+    """A fixed section and a validated basename can only escape through a link.
+
+    Resolve aliases as before (including links to another file inside the
+    store). For a regular file or a new name there is no need to resolve
+    the same chain of ancestors twice. Writers also run guard_store_write.
+    """
+    if _CAN_SCAN_AT:
+        try:
+            if not _is_link_stat(os.lstat(path.parent)) and not _is_link_stat(os.lstat(path)):
+                return
+        except FileNotFoundError:
+            return
+        except OSError:
+            pass
+    assert_under_memory_root(omh_home, path)
+
+
 def memory_candidate_path(omh_home: Path, candidate_id: str) -> Path:
     if not _SAFE_REF.match(candidate_id):
         raise ValueError(f"unsafe memory candidate id: {candidate_id!r}")
     path = memory_candidates_dir(omh_home) / f"{candidate_id}.json"
-    assert_under_memory_root(omh_home, path)
+    _check_flat_path(omh_home, path)
     return path
 
 
@@ -291,7 +333,7 @@ def memory_record_path(omh_home: Path, record_id: str) -> Path:
     if not _SAFE_REF.match(record_id):
         raise ValueError(f"unsafe memory record id: {record_id!r}")
     path = memory_records_dir(omh_home) / f"{record_id}.json"
-    assert_under_memory_root(omh_home, path)
+    _check_flat_path(omh_home, path)
     return path
 
 
@@ -299,7 +341,7 @@ def memory_review_path(omh_home: Path, review_id: str) -> Path:
     if not _SAFE_REF.match(review_id):
         raise ValueError(f"unsafe memory review id: {review_id!r}")
     path = memory_reviews_dir(omh_home) / f"{review_id}.json"
-    assert_under_memory_root(omh_home, path)
+    _check_flat_path(omh_home, path)
     return path
 
 
@@ -471,14 +513,19 @@ def _iter_memory_json_files(
 ) -> Iterator[tuple[dict[str, Any] | None, str]]:
     if not directory.is_dir():
         return
-    root = memory_root(omh_home)
     if (
         _CAN_SCAN_AT and directory.parent == memory_dir(omh_home)
         and directory.name in {"candidates", "records", "reviews"} and not directory.is_symlink()
     ):
+        # Both opens use O_NOFOLLOW. Preserve the reader's support for a
+        # linked store root, resolving that alias only when present.
+        root = directory.parent
+        if root.is_symlink():
+            root = memory_root(omh_home)
         yield from _scan_flat_store(root, directory.name, read_at=read_at)
         return
     # The portable path still checks every resolved target under the same root.
+    root = memory_root(omh_home)
     for path in sorted(directory.glob("*.json")):
         if path.is_symlink() or not path.is_file():
             continue
@@ -557,21 +604,24 @@ def write_memory_index_unlocked(omh_home: Path, *, updated_at: str) -> None:
     approval transactions that already hold the lock must come through here,
     or they wait out the full timeout against themselves.
     """
+    payload = memory_index_payload_unlocked(omh_home, updated_at=updated_at)
+    atomic_write_json(memory_index_path(omh_home), payload)
+
+
+def memory_index_payload_unlocked(omh_home: Path, *, updated_at: str) -> dict[str, Any]:
+    """Inventory the store while holding its index lock, without publishing yet."""
     root = memory_dir(omh_home)
     ensure_private_dir(root, omh_home=omh_home)
     scopes = [path.relative_to(root).as_posix() for path in memory_scope_paths(omh_home)]
-    atomic_write_json(
-        memory_index_path(omh_home),
-        {
-            "schema_version": MEMORY_INDEX_SCHEMA_VERSION,
-            "updated_at": updated_at,
-            "scope_files": sorted(scopes),
-            "candidate_files": _index_files(omh_home, memory_candidates_dir(omh_home)),
-            "record_files": _index_files(omh_home, memory_records_dir(omh_home)),
-            "review_files": _index_files(omh_home, memory_reviews_dir(omh_home)),
-            "claim_boundary": "OMH local memory only; this index is not Hermes internal memory.",
-        },
-    )
+    return {
+        "schema_version": MEMORY_INDEX_SCHEMA_VERSION,
+        "updated_at": updated_at,
+        "scope_files": sorted(scopes),
+        "candidate_files": _index_files(omh_home, memory_candidates_dir(omh_home)),
+        "record_files": _index_files(omh_home, memory_records_dir(omh_home)),
+        "review_files": _index_files(omh_home, memory_reviews_dir(omh_home)),
+        "claim_boundary": "OMH local memory only; this index is not Hermes internal memory.",
+    }
 
 
 def _index_files(omh_home: Path, directory: Path) -> list[str]:

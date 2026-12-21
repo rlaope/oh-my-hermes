@@ -51,13 +51,22 @@ runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
   name, device, inode, size, ctime and mtime on reuse. Coarse change times
   require a content check. Removing a review invalidates the old snapshot.
   Unreadable input, an unsafe link, an unsupported scan or overflow prevents
-  reuse. Each directory has a 16,384-file ceiling, and the combined
-  serialized input budget is 24 MiB. This bounds the input to the window.
-  Decoded Python objects and lexical terms need additional RAM. Larger
-  stores still go through the complete reader. Session changes and shutdown
-  discard the window. Shared surfaces and guest sessions bypass it.
+  reuse. Up to 16,384 rows per section can stay decoded. For larger
+  stores, up to 131,072 files per directory, the provider keeps compressed
+  pages in session memory and restores fresh objects on demand. The combined
+  window holds at most 24 MiB of serialized or compressed data across homes.
+  Packed pages have a second ceiling of 320 MiB before compression. Inputs
+  above either budget still take the full read path. Session changes and
+  shutdown discard the window. Shared surfaces and guest sessions bypass it.
+  A pending owner digest can count this turn's complete v2 directory at a
+  matching fingerprint. Incomplete, legacy or mixed schemas use the full
+  digest scan.
   Replay checks can be reused only for the same fresh record and review
-  objects with no pending operation, source or time dependency. Scope,
+  objects or the same exact contents, with no pending operation, source or
+  time dependency. In packed mode, replay and lexical entries retain bytes
+  keyed by digests of their inputs, up to 64 MiB and 32 MiB respectively,
+  with at most 131,072 keys each. These limits exclude Python overhead and
+  temporary objects needed to rank a full store. Scope,
   principal, perspective, pins, usage and the delivery budget are checked on
   every turn. Equal term counts and length bands can reuse a score within
   one selection. Queries and scores are discarded after that selection.
@@ -66,6 +75,11 @@ runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
   a visible similarity candidate, the skip-on-duplicate path can rule out
   weaker hints using an upper bound on term overlap. Exact duplicates,
   subject holders and unresolved ties still require reading the files.
+  An ordinary auto-safe capture publishes one inventory under the index
+  lock after approval. An interrupted approval that raises publishes the
+  pending inventory without new partial record or review paths. Review
+  requirements and correction handling are unchanged. Process termination
+  during a write can still interrupt publication.
 - **Expiry reminders**. An attended session can retain a records-directory
   fingerprint and the earliest possible deadline across current and legacy
   records, including those with missing reviews. With an unchanged fingerprint and no deadline in
@@ -3053,7 +3067,10 @@ provider's prefetch block before Hermes wraps it for a model request.
 It does not estimate token billing or answer accuracy.
 `uv run python tools/benchmarks/memory_runtime.py prefetch --records 10000 --repeats 3`
 reports first-pass and warm samples, including separate Python allocation
-peaks. `uv run python tools/benchmarks/memory_soak.py --records 1000 --duration-seconds 86400 --interval-seconds 60`
+peaks. Add `--no-trace` to omit the separate allocation pass for large
+stores. This leaves the first and warm calls and fresh-session check intact
+and reports a null allocation measurement.
+`uv run python tools/benchmarks/memory_soak.py --records 1000 --duration-seconds 86400 --interval-seconds 60`
 pairs an idle interval with short, long, foreign-scope and fresh-session
 lookups. Check the final `end` event, its `passed` field and the process exit
 code. The soak traces Python allocations throughout. Its active timings

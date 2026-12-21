@@ -34,3 +34,17 @@ class MemoryRuntimeProbeTests(unittest.TestCase):
                         self.assertGreaterEqual(row["cpu_ms"], 0)
                 first = report["first_pass"]["status" if mode == "status" else "specific"]
                 self.assertNotEqual(first["sha256"], hashlib.sha256(b"").hexdigest())
+
+    def test_no_trace_keeps_all_queries_and_reports_missing_allocation_measurement(self) -> None:
+        repo = Path(__file__).resolve().parents[1]
+        result = subprocess.run(
+            [sys.executable, "tools/benchmarks/memory_runtime.py", "prefetch",
+             "--records", "11", "--repeats", "1", "--no-trace"],
+            cwd=repo, env={**os.environ, "PYTHONPATH": str(repo)},
+            capture_output=True, text=True, check=True,
+        )
+        report = json.loads(result.stdout)
+        self.assertIsNone(report["python_peak_bytes"])
+        self.assertEqual(set(report["first_pass"]), {"specific", "miss", "multilingual", "broad", "tag"})
+        self.assertEqual(set(report["warm"]), set(report["first_pass"]))
+        self.assertTrue(all(len(group) == 1 for group in report["warm"].values()))

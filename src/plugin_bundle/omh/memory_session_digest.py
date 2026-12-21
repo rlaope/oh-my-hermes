@@ -197,6 +197,7 @@ def session_digest_counts(
     until: datetime,
     journal_limit: int,
     in_lens: Callable[[dict[str, Any]], bool] | None = None,
+    _snapshot_rows: Callable[[Path], list[dict[str, Any]] | None] | None = None,
 ) -> tuple[dict[str, int], bool]:
     """The counts over ``[since, until)`` and whether the write journal was at its cap.
 
@@ -211,7 +212,8 @@ def session_digest_counts(
     seen_records: set[str] = set()
     seen_retirements: set[tuple[str, str]] = set()
     for home in dict.fromkeys(Path(home) for home in record_homes):
-        for record in _records(home):
+        rows = _snapshot_rows(home) if _snapshot_rows is not None and in_lens is None else None
+        for record in rows if rows is not None else _records(home):
             record_id = str(record.get("record_id", ""))
             if record_id in seen_records:
                 continue

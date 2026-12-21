@@ -25,6 +25,7 @@ vocabulary and wording here are OMH's own.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -92,11 +93,14 @@ from .memory_store_io import (
     StoreLock,
     assert_under_memory_root,
     atomic_write_json,
+    guard_store_write,
     read_project_memory_candidates,
     memory_capture_lock_path,
     memory_dir,
     memory_index_path,
+    memory_index_payload_unlocked,
     memory_record_path,
+    memory_review_path,
     memory_records_dir,
     memory_store_lock,
     read_json_object,
@@ -105,7 +109,6 @@ from .memory_store_io import (
     read_project_memory_records,
     recall_operation_states,
     utc_now,
-    write_memory_index,
     write_memory_index_unlocked,
     write_project_memory_candidate_unlocked,
     write_project_memory_record,
@@ -517,35 +520,65 @@ def capture_project_memory_candidate(
                     "(--stale-after YYYY-MM-DD / --stale-after-days N) and approve as-is."
                 ),
             }
-        write_project_memory_candidate_unlocked(omh_home, candidate)
-        write_memory_index(omh_home, lock=lock, clock=clock)
-        auto_approved = False
-        record: dict[str, object] = {}
-        supersession = None
-        # force_review keeps derived aggregates (e.g. rollup episodes) on the
-        # review path even under auto-safe: derived content is a curation act,
-        # not a captured observation.
-        if bool(policy.get("auto_approve_safe")) and candidate.get("safety", {}).get("status") == "safe" and not duplicate_of and not force_review and not relative_phrase:
-            # Auto-safe binds to the candidate it just wrote: the revision comes
-            # from that object, so this path proves the same payload it approved
-            # rather than skipping the guard it asks reviewers to carry.
-            approved = approve_project_memory_candidate(
-                omh_home,
-                str(candidate["candidate_id"]),
-                approved_by="auto-safe",
-                expected_revision=project_memory_review_revision(candidate),
-                clock=clock,
-                lock=lock,
+        # Hold the same non-reentrant index lock through publication and
+        # retirement. Both nested operations accept a lock factory, so
+        # share only this exact lock, never silently skip a different one.
+        index_path = memory_index_path(omh_home)
+        if lock is not memory_store_lock:
+            # The CLI provides a general file lock rather than a store guard.
+            guard_store_write(index_path)
+        with lock(index_path) as mechanism:
+            def held_index(path: Path):
+                if path != index_path:
+                    raise ValueError("capture only holds the memory index lock")
+                return nullcontext(mechanism)
+
+            write_project_memory_candidate_unlocked(omh_home, candidate)
+            # Ordinary saves only add files. Enumerate after approval, or
+            # on failure exclude just the two new names an interrupted
+            # approval could have added. Corrections can also remove a file,
+            # so keep the pre-approval inventory for them.
+            pending_at = clock()
+            pending_index = (
+                memory_index_payload_unlocked(omh_home, updated_at=pending_at)
+                if correction_of or (memory_dir(omh_home) / "scopes").is_symlink() else None
             )
-            record = approved.get("record", {}) if isinstance(approved.get("record"), dict) else {}
-            candidate = approved.get("candidate", candidate) if isinstance(approved.get("candidate"), dict) else candidate
-            supersession = approved.get("supersession")
-            auto_approved = True
-        # Retire the earlier held copies only once this capture has finished: an
-        # auto-safe approval that raises leaves them held, so an error result that
-        # says nothing is confirmed saved is true of them as well. The index lists
-        # candidate files, not statuses, so it needs no rewrite here.
-        retired_held = _retire_held_recaptures(omh_home, candidate, lock=lock, clock=clock)
+            added: set[str] = set()
+            auto_approved = False
+            record: dict[str, object] = {}
+            supersession = None
+            try:
+                if (
+                    bool(policy.get("auto_approve_safe"))
+                    and candidate.get("safety", {}).get("status") == "safe"
+                    and not duplicate_of
+                    and not force_review
+                    and not relative_phrase
+                ):
+                    approved = approve_project_memory_candidate(
+                        omh_home,
+                        str(candidate["candidate_id"]),
+                        approved_by="auto-safe",
+                        expected_revision=project_memory_review_revision(candidate),
+                        clock=clock,
+                        lock=held_index,
+                        _added_files=added if pending_index is None else None,
+                    )
+                    auto_approved = True
+                    record = approved.get("record", {}) if isinstance(approved.get("record"), dict) else {}
+                    candidate = approved.get("candidate", candidate) if isinstance(approved.get("candidate"), dict) else candidate
+                    supersession = approved.get("supersession")
+            finally:
+                if not auto_approved:
+                    if pending_index is None:
+                        pending_index = memory_index_payload_unlocked(omh_home, updated_at=pending_at)
+                        if added:
+                            for key in ("record_files", "review_files"):
+                                pending_index[key] = [name for name in pending_index[key] if name not in added]
+                    atomic_write_json(index_path, pending_index)
+            # An approval that raises leaves earlier held copies untouched.
+            # Retiring one changes its status but not its indexed file name.
+            retired_held = _retire_held_recaptures(omh_home, candidate, lock=held_index, clock=clock)
     review_reason = "" if auto_approved else _capture_review_reason(
         candidate, policy, duplicate_of=duplicate_of, relative_phrase=relative_phrase, force_review=force_review
     )
@@ -764,6 +797,7 @@ def approve_project_memory_candidate(
     unresolved: bool = False,
     clock: Clock = utc_now,
     lock: StoreLock = memory_store_lock,
+    _added_files: set[str] | None = None,
 ) -> dict[str, object]:
     omh_home = Path(omh_home)
     reviewer_safety = classify_memory_admission(
@@ -830,6 +864,13 @@ def approve_project_memory_candidate(
             open_max_days=_cadence_value(policy, "open_max_days"),
         )
         review = _project_memory_review_record(record, review_id=review_id, reviewer=approved_by, decision=admission_state)
+        if _added_files is not None:
+            # Protect an existing entry even on a generated id collision.
+            for path in (memory_record_path(omh_home, str(record["record_id"])), memory_review_path(omh_home, review_id)):
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    _added_files.add(path.relative_to(memory_dir(omh_home)).as_posix())
         write_project_memory_record(omh_home, record)
         candidate = {
             **candidate,

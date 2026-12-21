@@ -172,6 +172,7 @@ from .memory_session_lens import (
 from . import live_session
 from .memory_records import (
     RecordReadWindow,
+    RecordStoreSnapshot,
     PREFETCH_EXECUTOR_TARGET,
     origin_record_ids,
     prefetch_required_scope_kinds,
@@ -1448,7 +1449,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # Withheld for a turn that is not the owner's DM: it stays pending,
         # never spent where it cannot be shown.
         digest_withheld = self._digest_withheld()
-        digest = "" if digest_withheld else self._session_digest_section()
+        digest = "" if digest_withheld else self._session_digest_section(snapshot)
         # The episodes approved today and yesterday ride with the digest: the
         # first pack of a session, on an attended console only, never a shared
         # surface or a background or Kanban run.
@@ -1593,7 +1594,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._digest_window = self._guard_digest(window, None)
         self._digest_pending = self._digest_window is not None
 
-    def _session_digest_section(self) -> str:
+    def _session_digest_section(self, snapshot: RecordStoreSnapshot) -> str:
         """The digest for this render while it is pending; "" otherwise or when nothing changed.
 
         Counted per render, so a shared surface is judged by the lens this
@@ -1616,6 +1617,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
                 until=until,
                 journal_limit=JOURNAL_LIMIT,
                 in_lens=self._recall_lens() if self._shared_surface else None,
+                _snapshot_rows=snapshot.digest_records,
             )
             return render_session_digest(counts, since=start, shared=self._shared_surface, journal_at_cap=journal_at_cap)
 

@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from itertools import chain
 import hashlib
+import marshal
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -1039,12 +1040,35 @@ class LiveTerms:
     whose acronym expansion depends on the spelling of the current query.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, packed: bool = False) -> None:
+        self._packed: dict[bytes, bytes] | None = {} if packed else None
         self._rows: dict[int, tuple[dict[str, Any], tuple[str, ...], tuple[str, ...], str]] = {}
         self._words: dict[str, str] = {}
-        self._remaining = 262144
+        self._remaining = 32 * 1024 * 1024 if packed else 262144
 
     def lookup(self, record: dict[str, Any], text: str) -> tuple[tuple[str, ...], tuple[str, ...], str] | None:
+        if self._packed is not None:
+            # Restoring a page creates new objects. Bind only the two
+            # lexical inputs and retain no reference to a restored row.
+            if len(text) > 2048:
+                return None
+            try:
+                key = hashlib.sha256(marshal.dumps((text, record.get("tags")), 2)).digest()
+            except (ValueError, OverflowError, RecursionError):
+                return None
+            data = self._packed.get(key)
+            if data is not None:
+                return marshal.loads(data)
+            if self._remaining <= 0 or len(self._packed) >= 131_072:
+                return None
+            words = tuple(_memory_token_list(text))
+            stems = tuple(map(_stem_memory_token, words))
+            tags = " ".join(_normalize_tags(record.get("tags", [])))
+            data = marshal.dumps((words, stems, tags), 4)
+            if len(key) + len(data) <= self._remaining:
+                self._packed[key] = data
+                self._remaining -= len(key) + len(data)
+            return words, stems, tags
         cached = self._rows.get(id(record))
         if cached is not None and cached[0] is record:
             return cached[1], cached[2], cached[3]

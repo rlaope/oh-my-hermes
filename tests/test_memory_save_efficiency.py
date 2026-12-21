@@ -1,6 +1,7 @@
 """Capture optimizations preserve live duplicate, scope and tie decisions."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from _local_package import load_local_package
-from _platform_support import requires_secure_dir_io
+from _platform_support import requires_secure_dir_io, requires_symlinks
 
 load_local_package()
 from omh.plugin_bundle.omh import memory_admission as admission, memory_graph as graph, memory_store_io as store
@@ -47,6 +48,107 @@ class SaveEfficiencyTests(unittest.TestCase):
             confined_only=True,
             hint_admits=lambda row: not row.get("hidden"),
         )
+
+    def test_auto_safe_publishes_once_with_review_and_candidate_under_one_index_lock(self) -> None:
+        index_path = store.memory_index_path(self.home)
+        held: list[Path] = []
+        writes: list[dict] = []
+        locks: list[Path] = []
+        real_write = store.atomic_write_json
+
+        @contextmanager
+        def lock(path):
+            locks.append(path)
+            with store.memory_store_lock(path):
+                held.append(path)
+                try:
+                    yield
+                finally:
+                    held.pop()
+
+        def observed(path, data):
+            self.assertIn(index_path, held)
+            if path == index_path:
+                writes.append(data)
+            real_write(path, data)
+
+        with (
+            patch.object(store, "atomic_write_json", observed),
+            patch.object(admission, "atomic_write_json", observed),
+            patch.object(store, "_index_files", wraps=store._index_files) as inventory,
+        ):
+            saved = admission.capture_project_memory_candidate(self.home, _QUERY, scope_kind="user-global", lock=lock)
+        self.assertEqual(saved["receipt_state"], "replay_ready")
+        self.assertEqual(locks, [store.memory_capture_lock_path(self.home), index_path])
+        self.assertCountEqual([call.args[1].name for call in inventory.call_args_list], ["records", "candidates", "reviews"])
+        self.assertEqual(writes, [json.loads(index_path.read_text())])
+        self.assertEqual(writes[0]["candidate_files"], [f"candidates/{saved['candidate']['candidate_id']}.json"])
+        self.assertEqual(writes[0]["record_files"], [f"records/{saved['record']['record_id']}.json"])
+        self.assertEqual(writes[0]["review_files"], [f"reviews/{saved['candidate']['review_id']}.json"])
+
+    def test_failed_review_leaves_candidate_inventory_without_promoting_partial_record(self) -> None:
+        previous = admission.capture_project_memory_candidate(self.home, "The office is in Tokyo.", scope_kind="user-global")
+        index_path = store.memory_index_path(self.home)
+        before = json.loads(index_path.read_text())
+        with patch.object(admission, "write_project_memory_review_decision", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                admission.capture_project_memory_candidate(self.home, _QUERY, scope_kind="user-global")
+        after = json.loads(index_path.read_text())
+        self.assertEqual(len(after["candidate_files"]), 2)
+        self.assertEqual(after["record_files"], before["record_files"])
+        self.assertEqual(after["review_files"], before["review_files"])
+        self.assertEqual(after["record_files"], [f"records/{previous['record']['record_id']}.json"])
+        self.assertEqual(len(list(self.folder.glob("*.json"))), 2)
+
+    def test_an_interruption_at_publication_keeps_candidate_only_inventory(self) -> None:
+        with patch.object(admission, "write_memory_index_unlocked", side_effect=InterruptedError("publish")):
+            with self.assertRaisesRegex(InterruptedError, "publish"):
+                admission.capture_project_memory_candidate(self.home, _QUERY, scope_kind="user-global")
+        pending = json.loads(store.memory_index_path(self.home).read_text())
+        self.assertEqual(len(pending["candidate_files"]), 1)
+        self.assertEqual(pending["record_files"], [])
+        self.assertEqual(pending["review_files"], [])
+        self.assertEqual(len(list(self.folder.glob("*.json"))), 1)
+        self.assertEqual(len(list(store.memory_reviews_dir(self.home).glob("*.json"))), 1)
+
+    @requires_symlinks
+    def test_flat_path_optimizations_still_resolve_linked_names_and_directories(self) -> None:
+        outside = self.home.parent / "private.json"
+        outside.write_text("{}")
+        alias = self.folder / "copy.json"
+        alias.symlink_to(outside)
+        with self.assertRaises(ValueError):
+            store.memory_record_path(self.home, "copy")
+        alias.unlink()
+        self.put("source", 0)
+        alias.symlink_to(self.folder / "source.json")
+        self.assertEqual(store.memory_record_path(self.home, "copy"), alias)
+        with self.assertRaises(OSError):
+            store.atomic_write_json(alias, {})
+        store.memory_reviews_dir(self.home).symlink_to(outside.parent, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            store.memory_review_path(self.home, "private")
+        with self.assertRaises((ValueError, OSError)):
+            admission.capture_project_memory_candidate(self.home, _QUERY, scope_kind="user-global")
+        self.assertEqual(outside.read_text(), "{}")
+        self.assertEqual(sorted(path.name for path in self.folder.iterdir()), ["copy.json", "source.json"])
+
+    @requires_secure_dir_io
+    def test_atomic_publication_has_private_permissions_before_rename(self) -> None:
+        path = self.folder / "item.json"
+        data = {"summary": "한글", "number": 123}
+        real_replace = Path.replace
+        checks = []
+
+        def observed(source, target):
+            checks.append(source.stat().st_mode & 0o777)
+            return real_replace(source, target)
+
+        with patch.object(Path, "replace", observed), patch.object(Path, "chmod", side_effect=AssertionError("path chmod")):
+            store.atomic_write_json(path, data)
+        self.assertEqual(checks, [0o600])
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(path.read_bytes(), (json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8"))
 
     def test_only_proven_losers_are_removed_and_a_replaced_or_deleted_winner_does_not_stick(self) -> None:
         rows = [self.put(f"{i:02}", i) for i in range(24)]
