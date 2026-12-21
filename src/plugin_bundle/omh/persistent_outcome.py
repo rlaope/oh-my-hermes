@@ -4,10 +4,8 @@ The model only drafts the metric command. Every decision below is code.
 """
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import time
@@ -308,7 +306,8 @@ package = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = package
 spec.loader.exec_module(package)
 po = importlib.import_module(spec.name + ".persistent_outcome")
-print(json.dumps(po.cron_tick({record!r})))
+out = po.cron_tick({record!r})
+print(out.get("message") or json.dumps(out))  # a message is not JSON, so Hermes delivers it: the one wake
 """
 
 
@@ -357,61 +356,35 @@ def handle(home: str | Path, action: str, arg: str) -> str:
     return stop_outcome(home, arg)
 
 
-def _snapshot(record: dict) -> dict:
-    """Byte-exact pre-attempt image of every work path (base64 of the raw bytes, so the JSON record holds any
-    encoding or line ending unchanged); None = absent, so a file the attempt creates is undone too."""
-    return {p: None if (raw := _current(p)) is None else base64.b64encode(raw).decode("ascii")
-            for p in record.get("work", [])}
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
-def _current(path: str) -> bytes | None:
-    """Raw bytes, never decoded: a CRLF or UTF-16 save by the user is a different file, not the same text."""
-    return Path(path).read_bytes() if Path(path).is_file() else None
+def _git(workdir: str | Path, *args: str) -> tuple[int | None, str]:
+    """git through the allowlisted evidence runner (shell=False, no stdin): exit code (None = did not run), output."""
+    done = evidence_tool.run_verification_command(["git", *args], workdir=Path(workdir), timeout=60)
+    return done.get("exit_code"), str(done.get("output") or "").strip()
 
 
-def _sha(raw: bytes | None) -> str | None:
-    return None if raw is None else hashlib.sha256(raw).hexdigest()
-
-
-def _revert(record: dict, snapshot: dict, edited: list[str], written: object) -> str:
-    """Undo only the attempt's own diff: restore what it modified, delete what it created.
-
-    Ownership must be provable or nothing is touched ("revert_refused", the caller pauses): an undeclared
-    work file that moved, a declared path outside the work scope, or a declared path whose content hash is
-    not the one recorded at the attempt's end (completion metadata "written_sha256"; null = it deleted the
-    file). A timestamp is never the proof: a rename keeps the older mtime of the file moved in.
-
-    All or nothing, on raw bytes: every file of the rollback set is read and checked before any byte is written,
-    every declared end hash is checked before no-ops are filtered out, and the restored images are staged next to
-    their targets first, so one mismatch or one failed write leaves every file exactly as it is."""
-    work, edited = set(record.get("work", [])), set(edited)
-    if edited - work or not isinstance(written, dict):
-        return "revert_refused"
-    before = {p: None if snapshot.get(p) is None else base64.b64decode(snapshot[p], validate=True) for p in work}
-    now = {p: _current(p) for p in work}
-    if any(now[p] != before[p] for p in work - edited) or any(
-            p not in written or written[p] != _sha(now[p]) for p in edited):
-        return "revert_refused"
-    undo = [p for p in sorted(edited) if now[p] != before[p]]
-    staged = []
-    try:
-        for path in undo:
-            if before[path] is not None:
-                temp = Path(path).with_name(f".{Path(path).name}.omh-revert")
-                staged.append((temp, path))
-                temp.write_bytes(before[path])
-                if now[path] is not None:
-                    os.chmod(temp, Path(path).stat().st_mode & 0o7777)
-    except OSError:
-        for temp, _ in staged:
-            temp.unlink(missing_ok=True)
-        raise
-    for temp, path in staged:
-        os.replace(temp, path)
-    for path in undo:
-        if before[path] is None:
-            Path(path).unlink()
-    return "revert"
+def _git_revert(record: dict, commit: object) -> tuple[str, str | None, str | None]:
+    """Undo a worse attempt with git only, never by rewriting files: `git revert --no-edit <sha>` of the attempt's
+    own recorded commit, and only while every work path is in one git repo, HEAD is still exactly that commit and
+    the tree is clean (untracked files count). Revert, not reset: it adds a commit instead of dropping one, so it is
+    safe pushed or not and the attempt stays recoverable. Anything else touches nothing: ("revert_refused", kind,
+    reason) and the person is asked."""
+    tops = {_git(Path(p).parent, "rev-parse", "--show-toplevel") for p in record.get("work", [])}
+    if len(tops) != 1 or next(iter(tops))[0] != 0:
+        return "revert_refused", "not_git", "work files are not in one git repository"
+    top = next(iter(tops))[1]
+    if not isinstance(commit, str) or not _SHA.fullmatch(commit):
+        return "revert_refused", "no_commit", "the attempt recorded no commit sha"
+    if _git(top, "rev-parse", "--verify", "HEAD") != (0, commit):
+        return "revert_refused", "head_moved", "HEAD is no longer the attempt's commit"
+    if _git(top, "status", "--porcelain", "--untracked-files=all") != (0, ""):
+        return "revert_refused", "dirty_tree", "the working tree has uncommitted changes"
+    if _git(top, "revert", "--no-edit", commit)[0] != 0:
+        _git(top, "revert", "--abort")  # leave no half-made revert behind
+        return "revert_refused", "revert_failed", "git revert did not complete"
+    return "revert", None, None
 
 
 def _open_card(path: str | Path, record: dict, value: float) -> dict:
@@ -425,10 +398,10 @@ def _open_card(path: str | Path, record: dict, value: float) -> dict:
     n = record["attempts"] + 1
     body = (f"Bounded Outcome attempt {n}/{record['max_attempts']}. Objective: {record['objective']}\n"
             f"Metric (frozen, do not edit): sh {record['metric']} -> now {value:g}, want {record['direction']} "
-            f"{record['target']:g}. Edit only: {', '.join(record['work'])}. Make one change, then complete the "
-            f'task with metadata {{"changed_files": [<each file you edited>], "written_sha256": {{"<file>": '
-            f'"<sha256 of its content as you leave it, or null if you deleted it>"}}}}; an undeclared edit, or one '
-            f"whose hash no longer matches, is never reverted.")
+            f"{record['target']:g}. Edit only: {', '.join(record['work'])}. Make one change, commit it in the "
+            f'git repository that holds those files, then complete the task with metadata {{"changed_files": '
+            f'[<each file you edited>], "commit": "<full sha of that commit>"}}. A worse metric is undone only by '
+            f"`git revert` of that commit while it is still HEAD on a clean tree; otherwise the person is asked.")
     # No max_retries=0: Hermes trips its breaker on the first crash at 0, so one worker crash after a landed
     # edit blocked the card (t_2e864d76). A crash retry is the same attempt; the Outcome budget bounds the work.
     with kanban_db_connect.connect_closing() as conn:
@@ -436,13 +409,13 @@ def _open_card(path: str | Path, record: dict, value: float) -> dict:
                                      assignee="default", workspace_kind="scratch",
                                      max_runtime_seconds=max(1, int(seconds)),
                                      idempotency_key=f"omh-outcome-{record['id']}-{n}")
-    return {"task": getattr(task, "id", task), "before": value, "snapshot": _snapshot(record), "opened": time.time()}
+    return {"task": getattr(task, "id", task), "before": value, "opened": time.time()}
 
 
 def _card_state(task_id: str, opened: float | None = None) -> tuple[str, float | None, float, list[str], object]:
     """Status, recorded cost (Kanban rows carry none: None), the card's wall seconds, the files its last
-    run declared it changed (completion metadata "changed_files"), and their content hashes at the attempt's
-    end (completion metadata "written_sha256", unvalidated: _revert refuses anything that does not match)."""
+    run declared it changed (completion metadata "changed_files"), and the commit it recorded (completion
+    metadata "commit", unvalidated: _git_revert refuses anything that is not HEAD of a clean repository)."""
     from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
     with kanban_db_connect.connect_closing() as conn:
         task = kanban_db.get_task(conn, task_id)
@@ -453,14 +426,15 @@ def _card_state(task_id: str, opened: float | None = None) -> tuple[str, float |
     meta = getattr(run, "metadata", None)
     edited = meta.get("changed_files") if isinstance(meta, dict) else None
     edited = [str(p) for p in edited if isinstance(p, str)] if isinstance(edited, list) else []
-    written = meta.get("written_sha256") if isinstance(meta, dict) else None
-    return getattr(task, "status", "unknown"), None, max(0.0, float(end) - float(start)), edited, written
+    commit = meta.get("commit") if isinstance(meta, dict) else None
+    return getattr(task, "status", "unknown"), None, max(0.0, float(end) - float(start)), edited, commit
 
 
 def _settle_card(path: str | Path, record: dict, card: dict, status: str, cost: float | None, seconds: float,
-                 edited: list[str], written: object) -> dict:
+                 edited: list[str], commit: object) -> dict:
     """Total settlement of one finished card: the attempt is counted once, and the count, the verdict, the card's
-    retirement and any pause land in ONE save. A read, decode or OS error pauses with a typed reason."""
+    retirement and any pause land in ONE save. A read, decode or OS error pauses with a typed reason. A worse
+    attempt git cannot revert pauses and wakes the person once with the changed-file list."""
     _account(record, cost, seconds)
     kind = reason = after = None
     try:
@@ -471,19 +445,25 @@ def _settle_card(path: str | Path, record: dict, card: dict, status: str, cost: 
             after = measure(record["metric"])
             verdict = _judge(record, card["before"], cost, after)
             if verdict == "revert":
-                verdict = _revert(record, card["snapshot"], edited, written)
-            if verdict == "revert_refused":
-                kind, reason = "revert_refused", "work files changed outside the attempt"
-    except (OSError, ValueError, KeyError, TypeError) as error:  # UnicodeDecodeError and bad base64 are ValueError
+                verdict, kind, reason = _git_revert(record, commit)
+    except (OSError, ValueError, KeyError, TypeError) as error:  # UnicodeDecodeError is a ValueError
         kind, verdict, reason = "settle_error", "paused", f"settlement failed: {type(error).__name__}"
-    if kind and (kind != "revert_refused" or record["state"] == "active"):
-        record.update(state="paused", paused_reason=reason, paused_kind=kind)
-        wake(record, "permission")
+    woke = False
+    if kind:
+        if verdict == "paused" or record["state"] == "active":  # a refused revert keeps an earlier terminal state
+            record["state"] = "paused"
+        record.update(paused_reason=reason, paused_kind=kind)
+        woke = wake(record, "permission")
     record.pop("card", None)
     record.setdefault("settled", []).append({"task": card["task"], "verdict": verdict, "kind": kind,
-                                             "card_status": status, "after": after, "edited": edited})
+                                             "card_status": status, "after": after, "edited": edited,
+                                             "commit": commit if isinstance(commit, str) else None})
     _save(path, record)
     out = {"wakeAgent": False, "settled": verdict, "state": record["state"]}
+    if verdict == "revert_refused" and woke:
+        out.update(wakeAgent=True, message=(
+            f"metric got worse after attempt {record['attempts']}; revert needs you ({reason}). "
+            f"Changed files: {', '.join(edited) or 'none declared'}."))
     return dict(out, stopJob=True, reason=record.get("paused_reason")) if record["state"] == "paused" else out
 
 
