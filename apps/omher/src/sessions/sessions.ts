@@ -1954,8 +1954,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     try {
       const onExit = (code: number | null) => {
         // a program omher stopped (the row closed, Restart) or one already replaced says nothing more
-        if (terms.get(id) !== t || t.run !== run) return;
+        if (terms.get(id) !== t || t.run !== run || t.closed) return;
         t.closed = true;
+        // The shell exited on its own. Release its host entry too, even if the row is
+        // waiting for Undo. Exits before start resolves are handled by the late-start guard.
+        if (shell && pty !== null) void io.close(pty).catch(() => undefined);
         if (quiet !== null) clearTimeout(quiet);
         stopPrompt?.();
         t.restore = undefined;
@@ -3273,6 +3276,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const back = g.data.rec.moving && movingId !== g.id ? { ...g.data.rec, moving: undefined } : g.data.rec;
     list.splice(Math.max(0, Math.min(g.data.index, list.length)), 0, back);
     set({ list });
+    // An ask that came due while the row was hidden stopped its loop. Keep any
+    // outstanding timer, otherwise ask again for the same live program.
+    if (t && !t.closed && t.hostId !== null) {
+      if (tracksId(back.agent) && !termIdTimer.has(g.id)) findTermId(g.id, t, t.run, t.hostId, ID_ASK_FIRST_MS);
+      if (isShell(back.agent) && isFgCli(back.fgAgent) && fgHasId(back.fgAgent) && !fgIdTimer.has(g.id))
+        findFgId(g.id, t, t.run, t.hostId, back.fgAgent, ID_ASK_FIRST_MS);
+    }
     if (g.data.split) {
       const groups = restoreSplitIn(getSplit().groups, g.id, g.data.split, new Set(list.map((r) => r.id)));
       if (groups !== getSplit().groups) setSplit({ groups });

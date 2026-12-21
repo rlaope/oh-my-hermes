@@ -137,6 +137,29 @@ class OutputCompactorTests(unittest.TestCase):
             output_compactor.compact_large_tool_output(tool_name="search_files", result=big_array, session_id="s1")
         )
 
+    def test_compiler_diagnostics_survive_a_warning_flood(self) -> None:
+        for count in (40, 150):
+            with self.subTest(warnings=count), tempfile.TemporaryDirectory() as tmp:
+                lines = ["    Compiling example v1.0.0"]
+                lines.extend(f"warning: unused variable in module {i} " + "x" * 50 for i in range(count))
+                errors = ["error[E0425]: missing value", "  --> src/main.rs:20:4",
+                          "error[E0308]: wrong type", "  --> src/lib.rs:8:12"]
+                lines.extend(errors)
+                lines.extend("diagnostic details " + "x" * 100 for _ in range(120))
+                lines.append("error: could not compile example")
+                raw = json.dumps({"output": "\n".join(lines), "exit_code": 1})
+                result = output_compactor.compact_large_tool_output(
+                    tool_name="terminal", result=raw, omh_home=tmp, session_id="build", tool_call_id="cargo",
+                )
+                self.assertIsNotNone(result)
+                compact = json.loads(result)
+                self.assertEqual(compact["exit_code"], 1)
+                for line in errors:
+                    self.assertIn(line, compact["output"])
+                self.assertIn("warning: unused variable in module 0 ", compact["output"])
+                self.assertIn("error: could not compile example", compact["output"])
+                self.assertLess(len(compact["output"]), output_compactor.MAX_COMPACT_CHARS)
+
     def test_oversized_pytest_with_warnings_preserves_real_failure_and_summary(self) -> None:
         """H4: warnings banners must not crowd out FAILURES or truncate the final summary."""
         lines = ["=== warnings summary ==="]

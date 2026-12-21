@@ -110,9 +110,10 @@ test("a Shell row closes when its shell exits: the row, its tab and view go, and
   await expect(page.getByTestId("terminal")).toHaveAttribute("data-session", keep);
   await expect(page.getByTestId(`session-${keep}`)).toHaveClass(/active/);
   await expect(page.getByTestId("session-ended")).toHaveCount(0);
-  // its shell is not closed twice (it is gone already)
-  const id = (await shellCalls(page)).filter((c) => c.op === "start")[1].id;
-  expect((await shellCalls(page)).filter((c) => c.op === "close" && c.id === id)).toEqual([]);
+  // Natural exit still releases the backend PTY exactly once. The neighbour stays open.
+  const [first, second] = (await shellCalls(page)).filter((c) => c.op === "start");
+  const released = async () => (await shellCalls(page)).filter((c) => c.op === "close").map((c) => c.id);
+  await expect.poll(released).toEqual([second.id]);
 
   // a non-zero exit after typing closes it too; then nothing is left and the bot chat shows
   await typeLine(page, "exit 3");
@@ -120,6 +121,7 @@ test("a Shell row closes when its shell exits: the row, its tab and view go, and
   await expect(page.getByTestId("terminal")).toHaveCount(0);
   await expect(page.getByTestId("session-none")).toBeVisible();
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await expect.poll(released).toEqual([second.id, first.id]);
 });
 
 test("Ctrl+D at the prompt closes the Shell row; one ending while another session is open closes without moving you", async ({ page }) => {

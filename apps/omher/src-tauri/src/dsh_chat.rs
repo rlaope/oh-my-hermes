@@ -209,6 +209,8 @@ struct Run {
     child: Arc<Mutex<Child>>,
     pid: u32,
     exited: Arc<AtomicBool>,
+    /// A final result becomes actionable only after this process releases the run slot.
+    pending_end: Option<Event>,
 }
 
 struct Inner {
@@ -334,7 +336,7 @@ impl DshChat {
         let pid = child.id();
         let child = Arc::new(Mutex::new(child));
         let exited = Arc::new(AtomicBool::new(false));
-        *slot = Some(Run { child: child.clone(), pid, exited: exited.clone() });
+        *slot = Some(Run { child: child.clone(), pid, exited: exited.clone(), pending_end: None });
         drop(slot);
         if first {
             deliver(&inner.sink, inner.state.lock().unwrap().begin());
@@ -360,13 +362,19 @@ impl DshChat {
         }
         let read_done = Arc::new(AtomicBool::new(false));
         {
-            let (me, done) = (self.clone(), read_done.clone());
+            let (me, done, run_id) = (self.clone(), read_done.clone(), exited.clone());
             thread::spawn(move || {
                 let mut pending: Vec<u8> = Vec::new();
                 let mut buf = [0u8; 16 * 1024];
                 let feed = |raw: &[u8]| {
                     let line = String::from_utf8_lossy(raw);
-                    let events = me.0.state.lock().unwrap().on_line(line.trim_end_matches('\r'));
+                    let mut slot = me.0.run.lock().unwrap();
+                    let Some(run) = slot.as_mut().filter(|r| Arc::ptr_eq(&r.exited, &run_id)) else { return };
+                    let mut events = me.0.state.lock().unwrap().on_line(line.trim_end_matches('\r'));
+                    if events.last().is_some_and(|e| e["event"] == "turn.end") {
+                        run.pending_end = events.pop();
+                    }
+                    drop(slot);
                     deliver(&me.0.sink, events);
                 };
                 loop {
@@ -404,12 +412,7 @@ impl DshChat {
                 }
                 // code 0 is an orderly end: what it printed on the way is no reason
                 let err = exit_why(code, &tail.lock().unwrap());
-                let (events, again) = {
-                    let mut st = me.0.state.lock().unwrap();
-                    let events = st.finish(code, &err);
-                    (events, st.retry_fresh())
-                };
-                *me.0.run.lock().unwrap() = None;
+                let Some((events, again)) = me.finish_run(&exited, code, &err) else { return };
                 deliver(&me.0.sink, events);
                 // the session it continued is gone: the same message once more, as a new session
                 if let Some(notice) = again {
@@ -422,6 +425,20 @@ impl DshChat {
             });
         }
         Ok(())
+    }
+
+    /// Stop can have detached this process while its pipes drained. Only its own
+    /// waiter may release a slot, and the queue may send again as soon as it hears turn.end.
+    fn finish_run(&self, run_id: &Arc<AtomicBool>, code: Option<i32>, err: &str) -> Option<(Vec<Event>, Option<Vec<Event>>)> {
+        let mut slot = self.0.run.lock().unwrap();
+        let run = slot.as_mut().filter(|r| Arc::ptr_eq(&r.exited, run_id))?;
+        let mut st = self.0.state.lock().unwrap();
+        let events = match run.pending_end.take() {
+            Some(end) => vec![end],
+            None => st.finish(code, err),
+        };
+        *slot = None;
+        Some((events, st.retry_fresh()))
     }
 
     /// Stop a running message (interrupt, then a hard kill after `grace`). The chat itself holds no process.
@@ -726,7 +743,7 @@ mod tests {
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\necho \"$@\" >> '{log}'\ncat >> '{log}'\necho >> '{log}'\ncase \"$*\" in *--session-id*) cat '{b}';; *) cat '{a}';; esac\n",
+                "#!/bin/sh\necho \"$@\" >> '{log}'\ncat >> '{log}'\necho >> '{log}'\ncase \"$*\" in *--session-id*) cat '{b}';; *) cat '{a}';; esac\nsleep 0.3\n",
                 log = tmp.join("log").display(),
                 a = fx.join("dsh-1-first.jsonl").display(),
                 b = fx.join("dsh-2-second.jsonl").display()
@@ -760,11 +777,10 @@ mod tests {
         };
         chat.input(Input::Send { text: "first message".into(), images: vec![], id: String::new() }).unwrap();
         assert!(wait(1));
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while chat.0.run.lock().unwrap().is_some() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
-        }
+        // The queue sends immediately on turn.end, even when the process lingers after its final line.
         chat.input(Input::Send { text: "second message".into(), images: vec![], id: String::new() }).unwrap();
+        // A late waiter, as after Stop detached an old process, cannot release the new slot.
+        assert!(chat.finish_run(&Arc::new(AtomicBool::new(true)), None, "late exit").is_none());
         assert!(wait(2));
         let log = std::fs::read_to_string(tmp.join("log")).unwrap();
         let lines: Vec<&str> = log.lines().collect();

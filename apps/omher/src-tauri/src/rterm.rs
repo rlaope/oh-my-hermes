@@ -181,7 +181,8 @@ pub struct RemoteProbe {
 /// POSIX shell snippet that augments `PATH` with common CLI install directories and nvm node bins.
 fn remote_path_setup() -> String {
     format!(
-        "PATH=\"$PATH:{REMOTE_CLI_DIRS}\"; for _d in \"$HOME\"/.nvm/versions/node/*/bin; do [ -d \"$_d\" ] && PATH=\"$_d:$PATH\"; done; export PATH"
+        "if [ -n \"${{ZSH_VERSION:-}}\" ]; then setopt NULL_GLOB; fi; \
+         PATH=\"$PATH:{REMOTE_CLI_DIRS}\"; for _d in \"$HOME\"/.nvm/versions/node/*/bin; do [ -d \"$_d\" ] && PATH=\"$_d:$PATH\"; done; export PATH"
     )
 }
 
@@ -839,6 +840,34 @@ mod tests {
             assert!(!valid_remote_cwd(bad), "{bad:?}");
             assert_eq!(attach_command_with(ID, Some("claude"), Some(bad)), None, "{bad:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remote_path_setup_handles_absent_and_installed_nvm_bins() {
+        let home = std::env::temp_dir().join(format!("omher-nvm-{}", std::process::id()));
+        std::fs::create_dir(&home).unwrap();
+        let bin = home.join(".nvm/versions/node/v24/bin");
+        for installed in [false, true] {
+            if installed {
+                std::fs::create_dir_all(&bin).unwrap();
+            }
+            for shell in ["/bin/sh", "/bin/zsh"] {
+                if !std::path::Path::new(shell).is_file() {
+                    continue;
+                }
+                let mut command = std::process::Command::new(shell);
+                if shell.ends_with("zsh") {
+                    command.arg("-f");
+                }
+                let result = command.env_clear().env("HOME", &home).env("PATH", "/usr/bin:/bin")
+                    .args(["-c", &format!(r#"{}; printf '%s' "$PATH""#, remote_path_setup())]).output().unwrap();
+                assert!(result.status.success(), "{shell}: {}", String::from_utf8_lossy(&result.stderr));
+                let path = String::from_utf8(result.stdout).unwrap();
+                assert_eq!(std::env::split_paths(&path).any(|p| p == bin), installed);
+            }
+        }
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
