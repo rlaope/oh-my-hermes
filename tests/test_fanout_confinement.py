@@ -733,6 +733,19 @@ class FanoutConfinementPolicyTests(unittest.TestCase):
                 {"CLAUDE_CODE_TMPDIR": "/outside"},
             )
 
+    def test_macos_broad_reads_exclude_terminal_devices(self) -> None:
+        root = Path("/tmp/fanout-seatbelt-worktree")
+        child = ChildContext(
+            root, root, root, root, root, root / "request", root / "artifact", "fanout-filesystem-confinement",
+        )
+        command = sandbox_command(
+            ("/bin/sh", "-c", "exit 0"), "sandbox-exec", (root,), child, False, {},
+            allow_broad_file_read=True, macos_write_data_literals=(Path("/dev/null"),),
+        )
+        policy = command[2]
+        self.assertIn('(allow file-read*)(deny file-read* (regex #"^/dev/ttys"))', policy)
+        self.assertIn('(allow file-write-data (literal "/dev/null"))', policy)
+
     def test_seatbelt_profile_adds_only_the_preference_read_ipc_and_no_write(self) -> None:
         # #1996: Codex fails startup when CFPreferencesAppSynchronize returns
         # false. The fence adds the cfprefsd lookups and read-only cfprefs

@@ -844,6 +844,7 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
             # The root a node's write_scope is read against (`dag_scope_guard`), fixed here so a child's `cd` cannot
             # move it.
             record["workspace_root"] = os.path.realpath(workspace)
+        dag_run.require_workspace_scopes(record)
         carry = None
         if base is not None:
             carry = dag_run.carry_forward(

@@ -80,8 +80,9 @@ if MODE == "fail":
 if MODE == "prose":
     print("Committed the change. All checks pass.")
     raise SystemExit(0)
-pathlib.Path("agent_output.txt").write_text("worked: " + prompt.splitlines()[0] + "\\n", encoding="utf-8")
-subprocess.run(["git", "add", "agent_output.txt"], check=True)
+pathlib.Path("src").mkdir(exist_ok=True)
+pathlib.Path("src/agent_output.txt").write_text("worked: " + prompt.splitlines()[0] + "\\n", encoding="utf-8")
+subprocess.run(["git", "add", "src/agent_output.txt"], check=True)
 subprocess.run(
     ["git", "-c", "user.name=fake-agent", "-c", "user.email=fake@example.test",
      "commit", "-q", "-m", "agent: unit work"],
@@ -107,8 +108,9 @@ if args[:1] == ["--version"]:
     print("fake-agent 2.3.4")
     raise SystemExit(0)
 text = pathlib.Path(args[1]).read_text(encoding="utf-8")
-pathlib.Path("prompt_copy.txt").write_text(text, encoding="utf-8")
-subprocess.run(["git", "add", "prompt_copy.txt"], check=True)
+pathlib.Path("src").mkdir(exist_ok=True)
+pathlib.Path("src/prompt_copy.txt").write_text(text, encoding="utf-8")
+subprocess.run(["git", "add", "src/prompt_copy.txt"], check=True)
 subprocess.run(
     ["git", "-c", "user.name=fake-agent", "-c", "user.email=fake@example.test",
      "commit", "-q", "-m", "agent: file transport"],
@@ -818,7 +820,7 @@ class ExternalDispatchTests(unittest.TestCase):
             self.assertEqual(unit["status"], "completed", unit)
             self.assertTrue(unit["process_succeeded"], unit)
             self.assertNotEqual(head, sha, "the fake CLI committed in the unit worktree")
-            self.assertEqual(_git(worktree, "show", "--name-only", "--format=", head), "agent_output.txt")
+            self.assertEqual(_git(worktree, "show", "--name-only", "--format=", head), "src/agent_output.txt")
             # The private scratch the dispatcher wrote is gone.
             self.assertEqual(list(worktree.glob(".omh-executor-tmp-*")), [])
 
@@ -886,7 +888,7 @@ class ExternalDispatchTests(unittest.TestCase):
             worktree = repo.parent / "repo-fanout-core"
             head = _git(worktree, "rev-parse", "HEAD")
             committed = sorted(_git(worktree, "show", "--name-only", "--format=", head).splitlines())
-            copied = (worktree / "prompt_copy.txt").read_text(encoding="utf-8")
+            copied = (worktree / "src/prompt_copy.txt").read_text(encoding="utf-8")
             leftovers = list(worktree.glob(".omh-executor-tmp-*"))
         self.assertEqual(unit["status"], "completed", unit)
         # The file transport carried the assembled prompt verbatim ...
@@ -894,7 +896,7 @@ class ExternalDispatchTests(unittest.TestCase):
         self.assertIn("Stay strictly inside these paths: src/", copied)
         # ... its scratch was private and is gone, and only the executor's own
         # file was committed -- never the prompt.
-        self.assertEqual(committed, ["prompt_copy.txt"])
+        self.assertEqual(committed, ["src/prompt_copy.txt"])
         self.assertEqual(leftovers, [])
 
     def test_a_changed_definition_is_refused_before_any_spawn(self) -> None:

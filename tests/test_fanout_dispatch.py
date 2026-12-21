@@ -147,6 +147,19 @@ def _unit_result_payload(contract, sha: str, unit_id: str = "core", **overrides)
     return payload
 
 
+def _completed_runner(contract, sha: str):
+    """A successful attempt includes a valid result, even when no checks were requested."""
+    def runner(argv, **kwargs):
+        if argv[0] == "git":
+            return subprocess.run(argv, **kwargs)
+        unit_id = Path(kwargs["cwd"]).name.rsplit("-fanout-", 1)[1]
+        payload = _unit_result_payload(contract, sha, unit_id=unit_id)
+        _prompted_sidecar(argv).write_text(json.dumps(payload), encoding="utf-8")
+        return _FakeCompleted(0, "done")
+
+    return runner
+
+
 def _stub_executor_script(root: Path) -> Path:
     """Real subprocess fixture that writes, omits, or corrupts a sidecar."""
     script = root / "stub_executor.py"
@@ -1491,6 +1504,28 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             self.assertTrue(receipt["enforced"])
             self.assertEqual(receipt["probe"]["outside_write_exit_code"], 1)
 
+    def test_a_missing_result_cannot_unlock_dependents_on_redispatch(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths, repo, sha, contract = self._setup(tmp)
+            arguments = dict(goal_text=_GOAL, repo_root=repo, base_sha=sha, readiness=_ready)
+            first = dispatch_fanout(paths, contract, only_units=["core"], runner=_agent_runner(), **arguments)
+            core = next(entry for entry in first["units"] if entry["unit_id"] == "core")
+            self.assertEqual(core["unit_state_reason"], "result_missing")
+            journal = build_fanout_run_journal(first)
+            self.assertEqual(next(row for row in journal["units"] if row["unit_id"] == "core")["terminal_state"], "failed")
+            runner = _agent_runner()
+            partial = dispatch_fanout(paths, contract, only_units=["tests"], runner=runner, **arguments)
+            states = {entry["unit_id"]: entry["status"] for entry in partial["units"]}
+            self.assertEqual(states["core"], "not_selected")
+            self.assertEqual(states["tests"], "blocked_by_dependency")
+            for _ in range(2):
+                second = dispatch_fanout(paths, contract, only_units=["core", "tests"], runner=runner, **arguments)
+                by_id = {entry["unit_id"]: entry for entry in second["units"]}
+                self.assertNotEqual(by_id["core"]["status"], "already_completed")
+                self.assertEqual(by_id["tests"]["status"], "blocked_by_dependency")
+                self.assertNotEqual(_fanout_dispatch_exit_code(second), 0)
+            self.assertEqual(runner.spawned, [])
+
     def test_resume_skips_completed_units(self) -> None:
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
@@ -1500,7 +1535,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
                 goal_text=_GOAL,
                 repo_root=repo,
                 base_sha=sha,
-                runner=_agent_runner(),
+                runner=_completed_runner(contract, sha),
                 readiness=_ready,
             )
             self.assertEqual(len({e["unit_id"] for e in first["units"] if e["status"] == "completed"}), 3)
@@ -1529,7 +1564,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
                 repo_root=repo,
                 base_sha=sha,
                 only_units=["core"],
-                runner=_agent_runner(),
+                runner=_completed_runner(contract, sha),
                 readiness=_ready,
             )
             self.assertEqual(
@@ -1656,7 +1691,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
                 repo_root=repo,
                 base_sha=sha,
                 only_units=["core"],
-                runner=_agent_runner(),
+                runner=_completed_runner(contract, sha),
                 readiness=_ready,
             )
 
@@ -4047,6 +4082,45 @@ class FanoutDispatchVerificationTests(unittest.TestCase):
             **kwargs,
         )
         return {entry["unit_id"]: entry for entry in summary["units"]}["core"]
+
+    def test_commit_scope_uses_git_for_both_sources_and_both_sides_of_a_move(self) -> None:
+        for action, outside in (("inside", ""), ("add", "src/core-other/new.txt"),
+                                ("delete", "seed.txt"), ("move", "seed.txt"), ("unknown", "cannot read")):
+            with self.subTest(action=action), TemporaryDirectory() as tmp:
+                paths, repo, sha, contract, _ = self._setup(tmp, [_PASSING_COMMAND])
+
+                def runner(argv, **kwargs):
+                    if argv[0] == "git":
+                        if action == "unknown" and "--name-only" in argv and "diff" in argv:
+                            return _FakeCompleted(1)
+                        return subprocess.run(argv, **kwargs)
+                    if argv[0] != "codex":
+                        self.assertFalse(outside, "must check scope before running verification")
+                        return _FakeCompleted(0)
+                    tree = Path(kwargs["cwd"])
+                    target = tree / ("src/core-other/new.txt" if action == "add" else "src/core/new.txt")
+                    target.parent.mkdir(parents=True)
+                    if action == "move":
+                        (tree / "seed.txt").rename(target)
+                    elif action == "delete":
+                        (tree / "seed.txt").unlink()
+                    else:
+                        target.write_text("new", encoding="utf-8")
+                    _git(tree, "add", "-A")
+                    _git(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "edit")
+                    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tree, text=True).strip()
+                    # Deliberately omit the outside path from the report.
+                    report = json.dumps(_unit_result_payload(contract, sha, head_sha=head, changed_paths=["src/core/new.txt"]))
+                    if action == "move":
+                        return _FakeCompleted(0, f"```json\n{report}\n```")
+                    _prompted_sidecar(argv).write_text(report, encoding="utf-8")
+                    return _FakeCompleted(0)
+
+                result = self._dispatch(paths, repo, sha, contract, runner, run_verification=True)
+                self.assertEqual(result["integration_ready"], not outside, result)
+                self.assertEqual(result["unit_state"], "failed" if outside else "verified")
+                if outside:
+                    self.assertIn(outside, result["unit_result_error"])
 
     def test_all_passing_commands_are_dispatcher_observed_and_flip_the_ladder(self) -> None:
         with TemporaryDirectory() as tmp:

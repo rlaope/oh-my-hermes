@@ -358,6 +358,27 @@ class DefineTests(unittest.TestCase):
             self.assertEqual(chained["reason"], "write_scope_overlap", chained)
             self.assertEqual(joined["status"], "ok", joined)
 
+    def test_absolute_scopes_are_checked_against_the_pinned_workspace(self) -> None:
+        with homes() as home, TemporaryDirectory() as workspace, patch.dict(os.environ, {"TERMINAL_CWD": workspace}):
+            slots_table(home)
+            absolute = str(Path(workspace).resolve() / "src" / "api.py")
+            for relative in ("src/api.py", "src/", "src/*.py"):
+                with self.subTest(relative=relative):
+                    result = call(action="define", run="conflict", nodes=[
+                        node("api", scope=(relative,)), node("ui", scope=(absolute,))])
+                    self.assertEqual(result.get("reason"), "write_scope_overlap", result)
+                    self.assertIn(f"api writes {relative} and ui writes {absolute}", result["say"])
+            ordered = call(action="define", run="ordered", nodes=[
+                node("api", scope=("src/",)), node("ui", scope=(absolute,), depends_on=("api",))])
+            self.assertEqual(ordered["status"], "ok", ordered)
+            independent = call(action="define", run="feat", nodes=[
+                node("api", scope=("src/api.py",)), node("ui", scope=("src/ui.py",))])
+            self.assertEqual(independent["status"], "ok", independent)
+            call(action="settle", run="feat", node="ui", outcome="failed")
+            with patch.dict(os.environ, {"TERMINAL_CWD": str(home.omh)}):
+                repair = call(action="repair", run="feat", node="ui", nodes=[node("fix", scope=(absolute,))])
+            self.assertEqual(repair.get("reason"), "write_scope_overlap", repair)
+
     def test_neighbouring_names_do_not_overlap(self) -> None:
         for first, second in (("src/a", "src/ab"), ("docs/x.md", "docs/xy.md")):
             with self.subTest(first=first, second=second), homes():
@@ -1487,6 +1508,34 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(third["reason"], "repair_limit_reached")
         superseded = {row["id"]: row["state"] for row in second["nodes"]}
         self.assertEqual(superseded["v2"], "superseded")
+
+    def test_new_repair_waits_for_a_running_sibling_and_cancel_still_names_it(self) -> None:
+        for cancel in (True, False):
+            with self.subTest(cancel=cancel), homes() as home:
+                slots_table(home)
+                call(action="define", run="feat", nodes=[
+                    node("api", scope=("api.py",)), node("check", role="verify", depends_on=("api",))])
+                call(action="settle", run="feat", node="api", outcome="failed")
+                call(action="repair", run="feat", node="api", nodes=[
+                    node("fix", scope=("api.py",)), node("slow", scope=("other.py",))])
+                child_started(home, "feat", "slow")
+                call(action="settle", run="feat", node="fix", outcome="failed")
+                second = call(action="repair", run="feat", node="fix", nodes=[node("retry", scope=("api.py",))])
+                states = {row["id"]: row["state"] for row in second["nodes"]}
+                self.assertEqual(states["fix"], "superseded")
+                self.assertEqual(states["slow"], "running")
+                handoff(home, "feat", "retry")
+                held = call(action="settle", run="feat", node="retry", outcome="accepted")
+                self.assertEqual(held["state"], "running")
+                self.assertFalse(held.get("calls"), held)
+                if cancel:
+                    result = call(action="cancel", run="feat")
+                    self.assertEqual([row["subagent_id"] for row in result["still_running"]], ["sa-slow"])
+                else:
+                    stop(home, "child-slow", now=time.time())
+                    ready = call(action="ready", run="feat")
+                    self.assertEqual([item["nodes"] for item in ready["calls"]], [["check"]], ready)
+                    self.assertEqual({row["id"]: row["state"] for row in ready["nodes"]}["slow"], "superseded")
 
     def test_a_repair_writing_a_runnable_nodes_file_under_another_spelling_is_refused(self) -> None:
         with homes() as home:

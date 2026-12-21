@@ -526,7 +526,10 @@ def _runner(*, fail_units: set[str] | None = None, write_units: set[str] | None 
         for unit_id in fail_units or set():
             if owns(prompt, unit_id):
                 return _FakeCompleted(1, f"unit {unit_id} failed")
-        return _FakeCompleted(0, "done")
+        # A successful producer reports the result used by resume decisions.
+        from test_fanout_dispatch import _completed_runner
+        base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=cwd, text=True).strip()
+        return _completed_runner(build_fanout_contract(_GOAL, _UNITS), base)(argv, **kwargs)
 
     runner.spawned = spawned
     return runner

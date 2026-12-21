@@ -96,16 +96,17 @@ if MODE == "untracked-again":
 marker = "resumed" if resumed else "first"
 # One file per attempt, numbered from what earlier attempts already committed,
 # so the test can read every attempt's argv out of the worktree history.
-index = len(list(pathlib.Path(".").glob("argv-*.txt"))) + 1
-argv_name = "argv-%d.txt" % index
+pathlib.Path("src").mkdir(exist_ok=True)
+index = len(list(pathlib.Path("src").glob("argv-*.txt"))) + 1
+argv_name = "src/argv-%d.txt" % index
 pathlib.Path(argv_name).write_text(
     json.dumps([part if part != prompt else "<prompt>" for part in args]), encoding="utf-8")
-pathlib.Path("agent_output.txt").write_text("attempt " + marker + "\\n", encoding="utf-8")
-changed = [argv_name, "agent_output.txt"]
+pathlib.Path("src/agent_output.txt").write_text("attempt " + marker + "\\n", encoding="utf-8")
+changed = [argv_name, "src/agent_output.txt"]
 # "repair" fixes on the first resumed attempt; "repair2" only on the second.
 if resumed and (MODE == "repair" or (MODE == "repair2" and index >= 3)):
-    pathlib.Path("repair_done.txt").write_text("fixed\\n", encoding="utf-8")
-    changed.append("repair_done.txt")
+    pathlib.Path("src/repair_done.txt").write_text("fixed\\n", encoding="utf-8")
+    changed.append("src/repair_done.txt")
 subprocess.run(["git", "add", *changed], check=True)
 subprocess.run(
     ["git", "-c", "user.name=fake-agent", "-c", "user.email=fake@example.test",
@@ -129,7 +130,7 @@ raise SystemExit(0)
 _CHECK_REPAIR = '''import pathlib
 import sys
 
-raise SystemExit(0 if pathlib.Path("repair_done.txt").exists() else 1)
+raise SystemExit(0 if pathlib.Path("src/repair_done.txt").exists() else 1)
 '''
 
 
@@ -235,7 +236,7 @@ def _worktree(repo: Path) -> Path:
 
 def _attempt_argv(worktree: Path, index: int) -> list[str]:
     """The argv one attempt recorded in its own committed file."""
-    return json.loads(_git(worktree, "show", f"HEAD:argv-{index}.txt"))
+    return json.loads(_git(worktree, "show", f"HEAD:src/argv-{index}.txt"))
 
 
 class FileExportReceiptTests(unittest.TestCase):

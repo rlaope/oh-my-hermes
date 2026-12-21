@@ -39,6 +39,8 @@ export interface RunNode {
   routeWhy?: string;
   /** For a repair node: the failed node it repairs (drawn as a link, laid out after it). */
   repairOf?: string;
+  /** An accepted repair cannot stand in for this verifier’s own result. */
+  requiresRecheck?: boolean;
   /** The helper's final summary or error (≤ 600 chars). */
   summary?: string;
   /** The dag's role for the node ("build", "verify", "plan"…). */
@@ -239,6 +241,8 @@ interface DagAttempt {
 }
 interface DagNode {
   id: string;
+  answers?: number;
+  reruns_root?: boolean;
   label?: string;
   role?: string;
   depends_on?: string[];
@@ -272,6 +276,23 @@ const oneLine = (text: string, n: number) => {
   const s = text.split(/\s+/).filter(Boolean).join(" ");
   return s.length <= n ? s : `${s.slice(0, n - 1).trimEnd()}…`;
 };
+
+/** Mirrors dag_run._group_answers_last_failure for stamped and legacy repair groups. */
+function recheckDue(root: RunNode, group: DagNode[], cycles: number): boolean {
+  const failed = root.attempts.filter((a) => a.outcome === "failed" || a.outcome === "blocked");
+  const stamp = group[0].answers;
+  if (Number.isInteger(stamp) && group.every((m) => m.answers === stamp)) return failed.length === stamp;
+  const starts = group.map((m) => num(m.attempts?.[0]?.handed_out_at));
+  if (starts.every((t): t is number => t !== undefined) && failed.every((a) => a.ended !== undefined))
+    return failed.every((a) => a.ended! <= Math.min(...starts));
+  return failed.length <= cycles;
+}
+
+function dagVerifies(n: DagNode): boolean {
+  if (n.role && ["build", "baseline", "verify", "review"].includes(n.role)) return n.role === "verify";
+  const text = `${n.id} ${n.label ?? ""}`.toLowerCase();
+  return !/(?:^|[^a-z])baseline(?![a-z])/.test(text) && /(?:^|[^a-z])(verif|audit|validat|qa(?![a-z]))/.test(text);
+}
 
 export function fromDag(rec: DagRecord, bot: string, handoffs: Iterable<string> = []): AgentRun {
   const withHandoff = new Set(handoffs);
@@ -322,11 +343,26 @@ export function fromDag(rec: DagRecord, bot: string, handoffs: Iterable<string> 
   const superseded = new Set<string>();
   for (const g of Object.values(groups))
     for (const older of g.slice(0, -1)) for (const m of older) if (byId.get(m)?.state !== "done") superseded.add(m);
+  const source = new Map(raw.map((n) => [n.id, n]));
+  for (const [target, cycles] of Object.entries(groups)) {
+    const root = byId.get(target);
+    if (!root || (root.state !== "failed" && root.state !== "blocked")) continue;
+    const latest = cycles[cycles.length - 1];
+    if (!latest?.length || !latest.every((m) => byId.get(m)?.state === "done")) continue;
+    const members = latest.map((m) => source.get(m)!);
+    if (dagVerifies(source.get(target)!) || members.some((m) => m.reruns_root)) {
+      root.requiresRecheck = true;
+      if (recheckDue(root, members, cycles.length)) {
+        root.state = cancelled ? "cancelled" : "waiting";
+        delete root.ended;
+      }
+    }
+  }
   // A failed node whose latest repair group all finished counts as settled, as OMH's own derivation says.
   const satisfied = (n: RunNode) => {
     if (n.state === "done") return true;
     const latest = groups[n.id]?.[groups[n.id].length - 1] ?? [];
-    return (n.state === "failed" || n.state === "blocked") && latest.length > 0 && latest.every((m) => byId.get(m)?.state === "done");
+    return !n.requiresRecheck && (n.state === "failed" || n.state === "blocked") && latest.length > 0 && latest.every((m) => byId.get(m)?.state === "done");
   };
   const live = nodes.filter((n) => !superseded.has(n.id));
   let state: RunState;
@@ -568,7 +604,7 @@ export function attachPlanned(run: AgentRun, table: Record<string, NonNullable<R
 /** A failed node whose repairs all finished: OMH counts it as satisfied, so it reads as "repaired", not as an
  *  open failure. */
 export function isRepaired(n: RunNode, nodes: RunNode[]): boolean {
-  if (n.state !== "failed" && n.state !== "blocked") return false;
+  if (n.requiresRecheck || (n.state !== "failed" && n.state !== "blocked")) return false;
   const fixes = nodes.filter((m) => m.repairOf === n.id);
   return fixes.length > 0 && fixes.every((m) => m.state === "done");
 }
