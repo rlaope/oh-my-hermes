@@ -479,11 +479,14 @@ def _add_fanout(
         summary = _read_hud_json(summary_path, root=omh_home)
         if summary.get("schema_version") != _FANOUT_DISPATCH_SCHEMA_VERSION:
             continue
-        for unit in summary.get("units") or ():
+        units = summary.get("units")
+        for unit in units if isinstance(units, list) else ():
             if isinstance(unit, dict) and str(unit.get("origin_session_id") or "") in lineage_ids:
                 _add_fanout_run(bucket, missing, unit, f"{name}/{unit.get('unit_id', '')}")
         if str(summary.get("origin_session_id") or "") in lineage_ids:
-            for decision in (summary.get("failure_recovery") or {}).get("decisions") or ():
+            recovery = summary.get("failure_recovery")
+            decisions = recovery.get("decisions") if isinstance(recovery, dict) else None
+            for decision in decisions if isinstance(decisions, list) else ():
                 attempt = decision.get("attempt") if isinstance(decision, dict) else None
                 if isinstance(attempt, dict):
                     _add_fanout_run(
