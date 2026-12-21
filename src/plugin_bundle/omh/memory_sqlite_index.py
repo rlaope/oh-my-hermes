@@ -41,7 +41,8 @@ import time
 from typing import Any
 
 from . import memory_store_io as store
-from ._memory_capture_scan import capture_seed_reader
+from ._memory_capture_origin import capture_origins
+from ._memory_capture_scan import CaptureSeed, _MAX_FILES
 from .memory_recall_support import (
     _memory_index_terms,
     _memory_query_split,
@@ -821,6 +822,12 @@ def _sync_kind_on_connection(
     deleted: list[str] = []
     deleted_record_ids: list[str] = []
     unreadable_names = list(stat_unreadable)
+    owner = (
+        compact and collect and bool(entries) and store._CAN_SCAN_AT
+        and kind in {"records", "reviews"} and directory.name == kind
+    )
+    origins = capture_origins(conn, directory, len(entries), _MAX_FILES) if owner and write_cache else None
+    seed = CaptureSeed(directory, origins) if origins is not None else None
     for row in _cached_files(conn, kind, collect=collect):
         filename = row[0]
         position = pending.get(filename)
@@ -854,6 +861,10 @@ def _sync_kind_on_connection(
             except (ValueError, TypeError, RecursionError):
                 continue  # Recover a malformed payload from canonical JSON.
             if isinstance(data, dict):
+                # Missing provenance is a one-time canonical refresh, never
+                # permission to manufacture a tag from an SQLite payload.
+                if seed is not None and (not isinstance(row[6], str) or not seed.cached(entries[position], row[6], data)):
+                    continue
                 count += 1
                 if collect:
                     ordered[position] = data
@@ -862,15 +873,11 @@ def _sync_kind_on_connection(
     to_upsert: list[tuple[str, str, int, int, int, int, str, str]] = []
     fts_delete_filenames: list[str] = []
     fts_insert_rows: list[tuple[str, str, str]] = []
-    # A cold owner window already needs every canonical payload. A delta
-    # must not displace the full capture map with just a handful of keys.
-    seed = (
-        compact and collect and pending and len(pending) == len(entries)
-        and store._CAN_SCAN_AT and kind in {"records", "reviews"} and directory.name == kind
-    )
+    if owner and seed is None and len(pending) == len(entries):
+        seed = CaptureSeed(directory, None)
     with ExitStack() as stack:
         try:
-            read_at = stack.enter_context(capture_seed_reader(directory, decode)) if seed else None
+            read_at = stack.enter_context(seed.reader(decode)) if seed is not None and pending else None
         except OSError:
             # The scanned section vanished or changed into a link. Do not
             # retry by pathname or publish a fabricated empty directory.
@@ -914,6 +921,8 @@ def _sync_kind_on_connection(
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         with conn:
+            if origins is not None:
+                origins.publish(conn)
             if deleted:
                 conn.executemany(
                     "DELETE FROM indexed_files WHERE kind = ? AND filename = ?",
@@ -945,6 +954,8 @@ def _sync_kind_on_connection(
         key = _name_sort_key()
         unreadable.extend(sorted(unreadable_names, key=key) if key is not None else sorted(unreadable_names))
 
+    if seed is not None:
+        seed.publish()
     return [data for data in ordered if data is not None], count
 
 
