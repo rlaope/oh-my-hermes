@@ -122,6 +122,20 @@ class RouteRestoreTestCase(unittest.TestCase):
 
 
 class BaselineCaptureTest(RouteRestoreTestCase):
+    def test_a_restored_pin_identical_to_the_last_route_survives_later_turns(self) -> None:
+        self.config.write_text(PINNED_CONFIG, encoding="utf-8")
+        pin = self.current()
+        for model in ("person-model", "a-new-route", "another-route"):
+            result = self.route(session_id="A", model=model, effort="medium", provider="")
+            self.assertEqual(result["status"], "routed")
+            append_delegation_route_provenance(
+                {"origin": "explicit", "alias": model, "reasoning_effort": "medium",
+                 "session_id": "A", "written_at": time.time()}, self.omh_home,
+            )
+            restored = self.restore(trigger="turn_end", require_writer_session="A")
+            self.assertEqual(restored["status"], "restored", restored)
+            self.assertEqual(self.current(), pin)
+
     def test_a_route_over_an_empty_section_records_an_absent_key_baseline(self) -> None:
         result = self.route(session_id="s1")
 
@@ -1109,6 +1123,53 @@ class SharedOmhHomeTest(RouteRestoreTestCase):
         self.other_config = self.other_home / "config.yaml"
         self.other_config.write_text(PINNED_CONFIG, encoding="utf-8")
 
+    def test_malformed_ownership_never_becomes_an_unscoped_route(self) -> None:
+        for fields in ({"config_id": "invalid"}, {"baseline_restored": "true"}):
+            with self.subTest(fields=fields):
+                result = append_delegation_route_provenance(
+                    {"origin": "explicit", "alias": "person-model", "written_at": 1.0, **fields},
+                    self.omh_home,
+                )
+                self.assertEqual(result, "unrecorded: invalid record")
+                self.assertEqual(load_delegation_route_provenance(self.omh_home), [])
+
+    def test_a_route_cannot_claim_another_profiles_matching_pin(self) -> None:
+        for home, writer, model in (
+            (self.hermes_home, "A", "person-model"),
+            (self.other_home, "B", "second-route"),
+        ):
+            routed = json.loads(omh_delegate_route_handler(
+                {"action": "set", "model": model, "reasoning_effort": "medium",
+                 "hermes_home": str(home), "omh_home": str(self.omh_home)},
+                session_id=writer,
+            ))
+            self.assertEqual(routed["status"], "routed", routed)
+        for home, writer, expected in (
+            (self.hermes_home, "A", {}),
+            (self.other_home, "B", {"model": "person-model", "reasoning_effort": "medium"}),
+        ):
+            restore_delegation_baseline(
+                home, omh_home=self.omh_home, trigger="turn_end", require_writer_session=writer,
+            )
+            self.assertEqual(read_delegation_route(home), expected)
+
+    def test_overlapping_writes_restore_both_profiles_in_either_order(self) -> None:
+        for other_first in (False, True):
+            with self.subTest(other_first=other_first):
+                self.config.write_text(PINNED_CONFIG.replace("person-model", "first-pin"), encoding="utf-8")
+                self.assertEqual(self.route(session_id="A", model="first-route")["status"], "routed")
+                routed = write_route_with_baseline(
+                    self.other_home, omh_home=self.omh_home, session_id="B", model="second-route", reasoning_effort="high",
+                )
+                self.assertEqual(routed["status"], "routed")
+                homes = [(self.hermes_home, "A", "first-pin"), (self.other_home, "B", "person-model")]
+                for home, writer, pin in (reversed(homes) if other_first else homes):
+                    result = restore_delegation_baseline(
+                        home, omh_home=self.omh_home, trigger="turn_end", require_writer_session=writer,
+                    )
+                    self.assertEqual(result["status"], "restored", result)
+                    self.assertEqual(read_delegation_route(home)["model"], pin)
+
     def test_another_profile_s_session_start_neither_acts_nor_drops_the_record(self) -> None:
         self.route(session_id="A", now=0.0)
 
@@ -1168,8 +1229,12 @@ class SharedOmhHomeTest(RouteRestoreTestCase):
             self.hermes_home, omh_home=self.omh_home, trigger="turn_end"
         )
 
-        self.assertEqual(result["status"], "foreign_config")
-        self.assertEqual(self.current()["model"], "routed-model")
+        self.assertEqual(result["status"], "cleared")
+        self.assertEqual(self.current(), {})
+        self.assertEqual(read_delegation_route(self.other_home)["model"], "routed-model")
+        other = restore_delegation_baseline(self.other_home, omh_home=self.omh_home, trigger="turn_end")
+        self.assertEqual(other["status"], "cleared")
+        self.assertEqual(read_delegation_route(self.other_home), {})
 
 
 class RestoredBytesTest(RouteRestoreTestCase):

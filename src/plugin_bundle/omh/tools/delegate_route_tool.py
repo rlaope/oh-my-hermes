@@ -13,6 +13,7 @@ from ..delegation_route_restore import (
     newest_written_provenance,
     provenance_route_keys,
     restore_delegation_baseline,
+    route_config_id,
     write_route_with_baseline,
 )
 # Every write of the three keys now goes through `delegation_route_restore`,
@@ -21,6 +22,7 @@ from ..delegation_route_restore import (
 from ..delegation_routing import (
     FALLBACK_CHAIN_KEY,
     _read_delegation_route_text,
+    delegation_config_path,
     encode_fallback_chain,
     read_child_endpoint,
     read_config_snapshot,
@@ -777,12 +779,14 @@ def _fallback_position(
     starts after it.
     """
     conversation = _conversation(hermes_home, session_id)
-    newest = newest_written_provenance(omh_home, session_ids=conversation)
+    config_path = str(delegation_config_path(hermes_home))
+    newest = newest_written_provenance(omh_home, session_ids=conversation, config_path=config_path)
     recovered = provenance_route_keys(newest)
-    record = load_route_restore_record(omh_home)
+    record = load_route_restore_record(omh_home, config_path=config_path)
     if (
         route.get("model")
         and record
+        and record["config_path"] == config_path
         and record["writer_session_id"] in conversation
         and route_like(route, record["written"]) == record["written"]
     ):
@@ -1414,6 +1418,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
             result["route_provenance"] = append_delegation_route_provenance(
                 {
                     "origin": "fallback",
+                    "config_id": route_config_id(str(delegation_config_path(hermes_home))),
                     "category": category,
                     "alias": next_model,
                     "wire_model": wire_model,
@@ -1639,6 +1644,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
         result["route_provenance"] = append_delegation_route_provenance(
             {
                 "origin": "head" if (category or identity_routed) and not model else "explicit",
+                "config_id": route_config_id(str(delegation_config_path(hermes_home))),
                 "category": category,
                 "alias": alias,
                 "wire_model": wire_model,

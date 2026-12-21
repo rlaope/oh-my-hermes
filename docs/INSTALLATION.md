@@ -3119,11 +3119,16 @@ own leftover rather than a value the person set, and is recorded as "keys
 absent" with `baseline_origin: omh_leftover`. Two things follow that are
 worth knowing before pinning a model by hand. Pinning exactly the model,
 provider and effort OMH last wrote is indistinguishable on disk from OMH's
-own leftover, and such a pin will not be restored. And if
+own leftover while the write is open. When OMH itself restores a pin that
+matches the temporary route, it marks that route as restored for ownership
+checks and retains the conversation’s fallback position. If
 `route-provenance.json` is missing or unreadable the check cannot run, which
 is reported as `baseline_captured_provenance_unavailable` rather than
 assumed either way. The record also names the `config.yaml` it describes,
-since two profiles may share one OMH home.
+since two profiles may share one OMH home. During overlapping routes,
+each additional profile keeps its own v2 record beside the first in
+`route-restore-<sha256-of-config-path>.json`. All writers still share one
+lock. Each restore removes only its own file.
 
 A route is scoped to the task that wrote it. `action=clear`, the end of that
 task, and the start of a later session when the writing session is gone all

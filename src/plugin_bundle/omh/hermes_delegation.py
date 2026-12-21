@@ -1649,6 +1649,16 @@ def _valid_provenance_record(record: object) -> dict[str, Any] | None:
     ):
         return None
     cleaned: dict[str, Any] = {"origin": origin, "written_at": float(written_at)}
+    # A malformed owner must never degrade to an unscoped, open legacy write.
+    if not isinstance(record.get("baseline_restored", False), bool):
+        return None
+    if record.get("baseline_restored"):
+        cleaned["baseline_restored"] = True
+    if "config_id" in record:
+        config_id = record["config_id"]
+        if not isinstance(config_id, str) or not re.fullmatch(r"[0-9a-f]{64}", config_id):
+            return None
+        cleaned["config_id"] = config_id
     for field in ("category", "alias", "wire_model", "provider", "reasoning_effort", "from_alias"):
         value = record.get(field, "")
         if not isinstance(value, str) or len(value) > 160:
@@ -1737,6 +1747,20 @@ def append_delegation_route_provenance(
         return "unrecorded: invalid record"
     records = load_delegation_route_provenance(omh_home)
     records.append(valid)
+    return _write_route_provenance(records, omh_home)
+
+
+def mark_delegation_route_restored(record: dict[str, Any], omh_home: str | Path | None) -> str:
+    """Close a route for ownership checks, preserving its fallback position."""
+    records = load_delegation_route_provenance(omh_home)
+    for entry in reversed(records):
+        if entry == record:
+            entry["baseline_restored"] = True
+            return _write_route_provenance(records, omh_home)
+    return "unrecorded: route no longer available"
+
+
+def _write_route_provenance(records: list[dict[str, Any]], omh_home: str | Path | None) -> str:
     records = records[-_PROVENANCE_RECORD_LIMIT:]
     payload = {
         "schema_version": DELEGATION_ROUTE_PROVENANCE_SCHEMA_VERSION,
