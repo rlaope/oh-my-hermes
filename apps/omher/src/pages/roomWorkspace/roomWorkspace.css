@@ -102,6 +102,11 @@
   row-gap: 2px;
 }
 
+.rm-ws.split .rm-sender {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .rm-board-toggle-btn {
   display: inline-flex;
   align-items: center;
