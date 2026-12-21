@@ -34,6 +34,7 @@ import { useHerPrefs } from "../her/prefs";
 import { markTabPicked } from "../chat/parts/PanelButton";
 import "./elsewhere.css";
 import { t as tr } from "../i18n";
+import { useLinger } from "../app/useLinger";
 
 // oh-my-her's tab: its own chunk (three.js loads inside it, the first time she is drawn)
 const HerTab = lazy(() => import("../her/HerDock").then((m) => ({ default: m.HerTab })));
@@ -65,6 +66,9 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
   const s = useStore();
   const her = useHerPrefs();
   const tab = s.ui.panelTab;
+  // a tab's content stays mounted while the panel narrows shut (app.css --dur-panel) and fades with it, so the graph
+  // does not vanish a frame before an empty panel slides away
+  const shown = useLinger(open, 320);
   const [diffPath, setDiffPath] = useState<string | null>(null);
   const [docked, setDockedState] = useState<boolean>(readDocked);
   const setDocked = useCallback((v: boolean) => {
@@ -209,13 +213,13 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
       <div ref={panelRef} className="details-in ew-panel pn-wide" data-testid="details-panel" data-tab={tab} data-mode="sidebar">
         {head}
         <div className="pn-scroll">
-          {open && tab === "terminal" && <TerminalTab bot={bot} />}
-          {open && tab === "schedule" && <ScheduleTab bot={bot} />}
-          {open && tab === "worktrees" && <WorktreesTab bot={bot} onOpenDiff={openDiff} />}
-          {open && tab === "diff" && <DiffTab bot={bot} path={diffPath} onPick={setDiffPath} />}
-          {open && tab === "runs" && <RunsTab bot={bot} />}
-          {open && tab === "needs" && <NeedsTab bot={bot} />}
-          {open && tab === "her" && !her.hidden && (
+          {shown && tab === "terminal" && <TerminalTab bot={bot} />}
+          {shown && tab === "schedule" && <ScheduleTab bot={bot} />}
+          {shown && tab === "worktrees" && <WorktreesTab bot={bot} onOpenDiff={openDiff} />}
+          {shown && tab === "diff" && <DiffTab bot={bot} path={diffPath} onPick={setDiffPath} />}
+          {shown && tab === "runs" && <RunsTab bot={bot} />}
+          {shown && tab === "needs" && <NeedsTab bot={bot} />}
+          {shown && tab === "her" && !her.hidden && (
             <Suspense fallback={null}>
               <HerTab bot={bot} open={open} />
             </Suspense>
