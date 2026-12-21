@@ -1343,11 +1343,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         what the returned text carries.
         """
         self._observe_lens()
-        # None is a bound absence, not permission to inspect the process cwd.
-        self._project_resolution = (
-            resolve_project_identity(self._project_cwd) if self._project_cwd is not None
-            else ProjectIdentityResolution(diagnostics=("outside_repository",))
-        )
+        self._project_resolution = self._resolve_session_project()
         moment = now or datetime.now(timezone.utc)
         # Per-turn recall needs both the project memory policy (`memory_mode`
         # off, or a disabled retain_knowledge family, turns it off) and this
@@ -1434,10 +1430,17 @@ class OmhMemoryProvider(_MemoryProviderBase):
             brief = None
         if brief is not None and _brief_key(brief) == self._served_brief_at:
             brief = None
-        # Promote/stale rows hold ids only; their preview is the live summary.
-        summaries = {
-            str(record.get("record_id", "")): str(record.get("summary", "") or "") for record in snapshot.records
-        } if brief else {}
+        # A pending brief belongs to the profile, which may have raised it
+        # in another project. Resolve only ids this session can still recall.
+        summaries = {}
+        if brief and brief.get("recall_candidates"):
+            requested = {row["record_id"] for row in brief["recall_candidates"]}
+            admits = self._recall_lens()
+            summaries = {
+                str(record["record_id"]): str(record.get("summary", "") or "")
+                for record in snapshot.records
+                if str(record.get("record_id", "")) in requested and admits(record)
+            }
         # A status, not a memory either: counts only, and never the recall count.
         # Withheld for a turn that is not the owner's DM: it stays pending,
         # never spent where it cannot be shown.
@@ -1638,6 +1641,12 @@ class OmhMemoryProvider(_MemoryProviderBase):
         shown |= {record_id for record_id, token in self._recalled.items() if not token.startswith("listed:")}
         episodes = select_recent_episodes(records, now=now, tz=profile_timezone(self._profile_home), live_ids=live, shown_ids=shown)
         return render_recent_work(episodes)
+
+    def _resolve_session_project(self) -> ProjectIdentityResolution:
+        # None is a bound absence, not permission to inspect the process cwd.
+        if self._project_cwd is None:
+            return ProjectIdentityResolution(diagnostics=("outside_repository",))
+        return resolve_project_identity(self._project_cwd)
 
     def _recall_lens(self):
         """The gate prefetch and `omh_memory` recall apply, in their order: principal, scope, perspective.
@@ -2002,6 +2011,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
             served: dict[str, dict[str, object]] = {}
             records: list[dict[str, Any]] = []
             seen: set[str] = set()
+            # A due turn evaluates before render_pack refreshes the project.
+            self._project_resolution = self._resolve_session_project()
+            admits = self._recall_lens()
             for home in homes:
                 for record_id, entry in read_served_counts(home).items():
                     served.setdefault(record_id, entry)
@@ -2009,7 +2021,10 @@ class OmhMemoryProvider(_MemoryProviderBase):
                     record_id = str(record.get("record_id", "") or "")
                     if record_id and record_id not in seen:
                         seen.add(record_id)
-                        records.append(record)
+                        # Scope before ranking: foreign rows cannot displace
+                        # an eligible record from either bounded list.
+                        if admits(record):
+                            records.append(record)
             return recall_candidate_rows(records, served, held=held, now=now)
         except (OSError, ValueError, TypeError) as error:
             self._write_failure_count += 1
