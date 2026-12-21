@@ -10573,7 +10573,18 @@ def _ns_masked(value):
 def _ns_finish(kind: str, items: list[dict], **extra) -> dict:
     """The session dict: its items, plus the brief's flat view of them (prompt, steps, answer, children). Every
     string in it (title, goals, summaries, prompt, answer, the parent's name…) is masked on the way out."""
-    items = items[:NS_ITEMS]
+    # Preserve the prompt and answer even when trailing tool steps or child cards fill the entire window.
+    if len(items) > NS_ITEMS:
+        keep = set()
+        for indices, kind_name in ((range(len(items)), "user"), (reversed(range(len(items))), "assistant")):
+            index = next((i for i in indices if items[i]["type"] == kind_name), None)
+            if index is not None:
+                keep.add(index)
+        for i in reversed(range(len(items))):
+            if len(keep) == NS_ITEMS:
+                break
+            keep.add(i)
+        items = [items[i] for i in sorted(keep)]
     prompt = next((i["text"] for i in items if i["type"] == "user"), "")
     answer = next((i["text"] for i in reversed(items) if i["type"] == "assistant"), "")
     steps = [{k: i[k] for k in ("tool", "input", "result", "ok") if k in i} for i in items if i["type"] == "step"]
@@ -10756,8 +10767,18 @@ class NodeSessions:
             if row is None:
                 raise BridgeError("not_found", f"no session {sid}")
             # only these columns: never reasoning / reasoning_content / reasoning_details / codex_reasoning_items
-            msgs = con.execute("SELECT role, content, tool_calls, tool_name, tool_call_id, timestamp FROM messages"
-                               " WHERE session_id = ? ORDER BY id LIMIT 4000", (sid,)).fetchall()
+            # Reserve two of the 4,000 raw rows for the first prompt and the final answer, then restore
+            # chronological order. The caller-visible projection applies the smaller NS_ITEMS limit below.
+            msgs = con.execute("""
+                WITH recent AS (SELECT id FROM messages WHERE session_id = :sid ORDER BY id DESC LIMIT 3998),
+                     prompt AS (SELECT id FROM messages WHERE session_id = :sid AND role = 'user'
+                                AND trim(content, char(9, 10, 13, 32)) != '' ORDER BY id LIMIT 1),
+                     answer AS (SELECT id FROM messages WHERE session_id = :sid AND role = 'assistant'
+                                AND trim(content, char(9, 10, 13, 32)) != '' ORDER BY id DESC LIMIT 1)
+                SELECT role, content, tool_calls, tool_name, tool_call_id, timestamp FROM messages
+                WHERE id IN (SELECT id FROM recent UNION SELECT id FROM prompt UNION SELECT id FROM answer)
+                ORDER BY id
+            """, {"sid": sid}).fetchall()
             kids = con.execute("SELECT s.id, s.model, s.billing_provider, s.started_at, s.ended_at, s.end_reason,"
                                " (SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id"
                                " LIMIT 1), (SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant'"
