@@ -35,23 +35,30 @@ async function connect(page: Page, bidi: boolean) {
   await page.clock.install();
   await page.addInitScript(() => {
     const audio = new AudioContext();
-    const { stream } = audio.createMediaStreamDestination();
-    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: async () => stream } });
-    const peer = new RTCPeerConnection();
-    window.livePeer = { peer, mic: stream.getAudioTracks()[0], frames: [] };
-    peer.ondatachannel = ({ channel }) => {
-      window.livePeer.channel = channel;
-      channel.onmessage = ({ data }) => window.livePeer.frames.push(JSON.parse(data));
+    const getUserMedia = async () => {
+      window.livePeer?.peer.close();
+      const { stream } = audio.createMediaStreamDestination();
+      const peer = new RTCPeerConnection();
+      const live: Window["livePeer"] = { peer, mic: stream.getAudioTracks()[0], frames: [] };
+      window.livePeer = live;
+      peer.ondatachannel = ({ channel }) => {
+        live.channel = channel;
+        channel.onmessage = ({ data }) => live.frames.push(JSON.parse(data));
+      };
+      return stream;
     };
-    window.addEventListener("pagehide", () => { peer.close(); void audio.close(); });
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia } });
+    window.addEventListener("pagehide", () => { window.livePeer?.peer.close(); void audio.close(); });
   });
   const sends: unknown[] = [];
+  const histories: unknown[][] = [];
   await page.routeWebSocket(url => url.port === String(port), ws => {
     const server = ws.connectToServer();
     ws.onMessage(async raw => {
       const request = JSON.parse(String(raw));
       if (request.op === "chat.send") sends.push(request);
       if (request.op !== "voice.live_session") return server.send(raw);
+      histories.push(request.history ?? []);
       const sdp = await page.evaluate(async (offer: string) => {
         const { peer } = window.livePeer;
         await peer.setRemoteDescription({ type: "offer", sdp: offer });
@@ -85,7 +92,7 @@ async function connect(page: Page, bidi: boolean) {
   const delegate = bidi ? { type: "delegation.created", item } : { type: "session.delegation.created", delegation: item };
   const speech = () => page.evaluate(() => window.livePeer.frames.filter(f =>
     f.type === "session.commentary.append" || f.channel === "speakable"));
-  return { send, words, delegate, sends, speech, strip };
+  return { send, words, delegate, sends, speech, strip, histories };
 }
 
 async function hangUp(page: Page, acknowledge = true) {
@@ -194,4 +201,36 @@ test("losing the microphone is not a mute: report the failure and close the chan
   await expect(page.getByTestId("voice-call-error")).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.livePeer.channel!.readyState)).toBe("closed");
   expect(sends).toEqual([]);
+});
+
+test("manual reconnect shows chat work without taking its answer or replaying its request", async ({ page }) => {
+  const { strip, send, words, delegate, sends, speech, histories } = await connect(page, true);
+  await send(words("Check inventory."), delegate);
+  await expect.poll(() => sends.length).toBe(1);
+  await expect(page.getByTestId("stop")).toBeVisible();
+  await mock("mock.emit", { events: [{ event: "delta", bot, text: "Private draft.\n" }] });
+  await expect(page.getByTestId("bubble-streaming")).toContainText("Private draft.");
+  await hangUp(page);
+  await page.getByTestId("voice-call").click();
+  await page.waitForFunction(() => window.livePeer.channel?.readyState === "open");
+  await expect(strip).toHaveAttribute("data-status", "thinking");
+  expect(histories).toHaveLength(2);
+  expect(histories[0].length).toBeGreaterThan(0);
+  expect(histories[1]).toEqual(histories[0]);
+  await mock("mock.emit", { events: [{ event: "message", bot, id: "late", text: "Inventory counted." }] });
+  await expect(page.getByTestId("bubble-bot").last()).toContainText("Inventory counted.");
+  await mock("mock.endTurn", { bot, outcome: "done" });
+  await expect(strip).toHaveAttribute("data-status", "listening");
+  await page.clock.fastForward(9000);
+  expect(sends).toHaveLength(1);
+  expect(await speech()).toEqual([]);
+  await send(words("Fresh question."), delegate);
+  await expect.poll(() => sends.length).toBe(2);
+  expect(sends[1]).toMatchObject({ bot, text: "Fresh question.", voice_context: "User: Fresh question." });
+  await mock("mock.emit", { events: [{ event: "message", bot, id: "fresh", text: "Fresh result." }] });
+  await mock("mock.endTurn", { bot, outcome: "done" });
+  await expect.poll(speech).toEqual([expect.objectContaining({ delegation_item_id: "task-1",
+    content: [{ type: "input_text", text: "Fresh result." }] })]);
+  await hangUp(page);
+  expect(sends).toHaveLength(2);
 });

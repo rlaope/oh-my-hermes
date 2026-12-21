@@ -10,7 +10,7 @@
 // Before the first voice call per bot (or via the mode chevron, or when GPT-Live lacks a key), shows VoiceCallCard.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bot, VoiceChatMode, VoiceLiveStatus, VoiceSendOptions } from "../../lib/protocol";
-import { getStore, mustHold, type Chat, type MessageItem } from "../../state/store";
+import { askOpen, getStore, mustHold, subagentEnded, type Chat, type MessageItem } from "../../state/store";
 import { useServerMode } from "../../app/remote";
 import { t, type Key } from "../../i18n";
 import { openTtsStream, type TtsStreamSession } from "./pcmPlayer";
@@ -148,6 +148,12 @@ function isTurnReply(row: MessageItem): boolean {
   return row.kind === "assistant" && !row.watch && !row.command && !row.id.startsWith("clarify-note-");
 }
 
+function hasLiveChildren(chat: Chat): boolean {
+  const running = (turn: Chat["turn"]) => turn?.fanouts?.some(f => f.subs.some(sub => !subagentEnded(sub)));
+  return !!running(chat.turn) || !!running(chat.lastTurn) ||
+    chat.items.some(row => row.kind === "activity" && running(row.turn));
+}
+
 // Main and thread sends add a local row before turn.start. Even send.ok alone
 // doesn't bind the next stream to an input. Don't let voice overtake that row.
 function awaitingTurn(chat: Chat): boolean {
@@ -166,6 +172,69 @@ function awaitingTurn(chat: Chat): boolean {
     }
   }
   return false;
+}
+
+function canSeed(chat: Chat | undefined): chat is Chat {
+  return !!chat?.loaded && !chat.stale && !chat.openError;
+}
+
+// Filter before budgeting: a queue of failed sends must not crowd out real conversation.
+function settledLiveHistory(chat: Chat | undefined) {
+  if (!canSeed(chat)) return [];
+  const pending = new Set([chat.pendingTurn, chat.steering, ...(chat.queue ?? [])]);
+  const excludedAnswers = new Set<string>();
+  const turns: { role: MessageItem["kind"]; text: string }[] = [];
+  let settled = 0;
+  let beforeRequest: number | undefined;
+  let interrupted = false;
+  for (const row of chat.items) {
+    if (row.kind === "activity") {
+      // A retained outage marker can split a request from its saved clarification.
+      // Keep the request provisional across repeated outages, never the preface.
+      if (row.turn.connLost) {
+        interrupted = true;
+        settled = beforeRequest ?? settled;
+        while (turns.length > settled && turns.at(-1)?.role === "assistant") turns.pop();
+        continue;
+      }
+      const active = row.id === chat.turn?.id;
+      const unfinished = active || row.turn.outcome !== "done" || row.turn.goalPending ||
+        (row.turn.resumed && !chat.items.some(m => m.kind === "assistant" && m.id === row.turn.answerId &&
+          isTurnReply(m) && !m.previewOnly && m.text.trim()));
+      if (interrupted && !row.turn.resumed) turns.length = settled;
+      if (unfinished && row.turn.resumed) settled = beforeRequest ?? settled;
+      interrupted = false;
+      beforeRequest = undefined;
+      if (active) break;
+      if (unfinished) {
+        turns.length = settled;
+        if (row.turn.answerId) excludedAnswers.add(row.turn.answerId);
+      }
+    } else if (row.kind === "user") {
+      if (pending.has(row.id) || row.error || row.held || row.wait || row.waiting || row.goalWait || row.steerPending ||
+          row.steerUnknown || row.steerUnused || (row.id.startsWith("local-") && row.readAt === undefined)) continue;
+      if (!row.steered && !row.autoSteer) {
+        if (interrupted) turns.length = settled;
+        interrupted = false;
+        beforeRequest = settled;
+      }
+      if (row.admissionKey && row.admissionKey === chat.turn?.admissionKey) continue;
+      turns.push({ role: row.kind, text: row.text });
+    } else if (row.kind === "assistant") {
+      if (row.id === chat.turn?.answerId) break;
+      if (interrupted || !isTurnReply(row) || excludedAnswers.has(row.id)) continue;
+      if (row.previewOnly || !row.text.trim()) {
+        turns.length = settled;
+        continue;
+      }
+      turns.push({ role: row.kind, text: row.text });
+      settled = turns.length;
+    }
+  }
+  // If the active activity is missing, its apparent reply is no safer than a preface.
+  if (chat.turn && beforeRequest !== undefined) settled = beforeRequest;
+  // A receipt is not a reply. Never end the seed with an outstanding request.
+  return toLiveHistory(turns.slice(0, settled));
 }
 
 function chatSnapshot(chatKey: string) {
@@ -798,21 +867,32 @@ export function useVoiceCall({
 
     let ready = false;
     let speaking = false;
+    // Reconnect can reflect the chat's outstanding work, never adopt its delegation or reply.
+    const busy = () => {
+      const state = getStore().getState();
+      const chat = state.chats[chatKey];
+      return !!lv.delegationId || mustHold(state, chatKey) || !chat || (chat.bgWaiting ?? 0) > 0 ||
+        hasLiveChildren(chat) || awaitingTurn(chat) || chat.items.some(row =>
+          (row.kind === "approval" || row.kind === "clarify") && askOpen(chat.items, row));
+    };
+    let chatWork = false;
     const refreshStatus = () => {
       if (!ready || my !== gen.current) return;
       dotRef.current?.style.setProperty("--lvl", speaking ? "0.75" : "0.1");
-      setStatus(speaking ? "speaking" : lv.delegationId ? "thinking" : "listening");
+      setStatus(speaking ? "speaking" : lv.delegationId || chatWork ? "thinking" : "listening");
     };
     let priorTurn: string | undefined;
     let priorEnd: number | undefined;
     let missingSince: number | undefined;
     // A new conversation can replace a bot's chat without changing its key.
-    let sessionId = getStore().getState().chats[chatKey]?.sessionId;
+    const initialChat = getStore().getState().chats[chatKey];
+    let sessionId = initialChat?.sessionId;
+    const resetSeq = initialChat?.resetSeq;
     const current = () => {
       if (lv.my !== gen.current || liveRef.current !== lv || chatKeyRef.current !== chatKey) return false;
       const chat = getStore().getState().chats[chatKey];
       sessionId ??= chat?.sessionId;
-      if (sessionId && chat?.sessionId !== sessionId) {
+      if ((sessionId && chat?.sessionId !== sessionId) || chat?.resetSeq !== resetSeq) {
         teardown();
         return false;
       }
@@ -841,11 +921,7 @@ export function useVoiceCall({
     const utterances = new LiveUtteranceHold({
       stop: () => { if (current()) teardown(); },
       watch: listener => getStore().subscribe(listener),
-      busy: () => {
-        const state = getStore().getState();
-        const chat = state.chats[chatKey];
-        return !!lv.delegationId || mustHold(state, chatKey) || !chat || awaitingTurn(chat);
-      },
+      busy,
       repeat: (id, busy) => {
         const message = busy ? "A task was still in progress. Please ask again." : "Please repeat the full request.";
         if (current() && !session.speak(id, message)) lost();
@@ -897,6 +973,7 @@ export function useVoiceCall({
         onReady: () => {
           if (!current()) return;
           ready = true;
+          chatWork = canSeed(getStore().getState().chats[chatKey]) && busy();
           refreshStatus();
         },
         onTranscript: (frag) => {
@@ -932,7 +1009,11 @@ export function useVoiceCall({
           teardown();
         },
       },
-      (sdp, history) => store.voiceLiveSession(bot.name, sdp, history),
+      async (sdp, history) => {
+        // Permission and ICE gathering can outlive the chat that supplied the seed.
+        if (!current()) throw new DOMException("Chat changed", "AbortError");
+        return store.voiceLiveSession(bot.name, sdp, canSeed(getStore().getState().chats[chatKey]) ? history : []);
+      },
     );
     lv.session = session;
     liveRef.current = lv;
@@ -940,7 +1021,12 @@ export function useVoiceCall({
     // Stream tool progress, but send only the settled reply to the speech channel.
     lv.pollTimer = window.setInterval(() => {
       const id = lv.delegationId;
-      if (!current() || !id || !lv.request) return;
+      if (!current()) return;
+      if (chatWork && !busy()) {
+        chatWork = false;
+        refreshStatus();
+      }
+      if (!id || !lv.request) return;
       const snap = chatSnapshot(chatKey);
       if (!snap) return refused(id);
       const recent = [...snap.messages].reverse();
@@ -996,11 +1082,7 @@ export function useVoiceCall({
     }, TURN_POLL_MS);
 
     try {
-      const snap = chatSnapshot(chatKeyRef.current);
-      const history = toLiveHistory(
-        (snap?.messages ?? []).map((m) => ({ role: m.kind, text: m.text })),
-      );
-      await session.start(history);
+      await session.start(settledLiveHistory(initialChat));
       if (lv.my !== gen.current || liveRef.current !== lv) {
         session.close();
         return;
@@ -1040,7 +1122,12 @@ export function useVoiceCall({
     if (offline) return;
     setFail(null);
     const my = ++gen.current;
-    const stale = () => gen.current !== my || chatKeyRef.current !== chatKey || botRef.current?.name !== bot.name;
+    const { sessionId, resetSeq } = getStore().getState().chats[chatKey] ?? {};
+    const stale = () => {
+      const chat = getStore().getState().chats[chatKey];
+      return gen.current !== my || chatKeyRef.current !== chatKey || botRef.current?.name !== bot.name ||
+        (sessionId && chat?.sessionId !== sessionId) || chat?.resetSeq !== resetSeq;
+    };
     let info: VoiceLiveStatus;
     try {
       info = await store.voiceLiveStatus(bot.name);
