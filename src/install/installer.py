@@ -2011,6 +2011,88 @@ def _is_omh_created_entry(entry: Path, names: frozenset[str]) -> bool:
     return False
 
 
+# These names also occur in personal folders. Documents and plans have no
+# installation receipts. Only the skills pack has per-file ownership proof.
+_SHARED_HOME_DIRS = frozenset({"documents", "plans", "plan-context", "plan-variants", "skills"})
+
+
+def _uninstall_skill_digests(paths: OmhPaths) -> dict[str, str]:
+    """Expected bytes below the local skills root, never paths to follow.
+
+    Setup inventories even a person's own SKILL.md. Only a render mark
+    distinguishes an installed skill. References have no recorded hash, so
+    only an exact catalog copy under a marked skill is attributable.
+    """
+    root = paths.omh_home / "skills"
+    if is_directory_link(root) or not root.is_dir():
+        return {}
+    manifest = read_manifest(paths.manifest_path)
+    if not manifest or not isinstance(manifest.get("skills"), list) or not same_directory(root, manifest_pack(manifest, paths)):
+        return {}
+    marks = _render_marks(manifest)
+    digests = {rel: digest for rel, digest in marks.items() if PurePosixPath(rel).name == "SKILL.md"}
+    for name, files in _catalog_skill_files().items():
+        directory = skill_install_relative_dir(name)
+        if (directory / "SKILL.md").as_posix() not in marks:
+            continue
+        for relative, content in files.items():
+            if relative != "SKILL.md":
+                digests[(directory / relative).as_posix()] = sha256_text(content)
+    return digests
+
+
+def _collect_shared_home_dir(
+    root: Path, digests: dict[str, str], *, kept: list[dict[str, str]], removals: list[str], dry_run: bool,
+) -> bool:
+    """Keep unproven entries, unlink only matched files, and rmdir empty parents.
+
+    Plan from directory entries, without descending into links or using a
+    manifest path for I/O. Report one root for a completely managed pack,
+    preserving the usual uninstall summary.
+    """
+    pending = [root]
+    folders: list[Path] = []
+    files: list[Path] = []
+    retained: set[Path] = set()
+    while pending:
+        path = pending.pop()
+        if not is_directory_link(path):
+            try:
+                if path.is_dir():
+                    children = sorted(path.iterdir(), reverse=True)
+                    if children:
+                        pending.extend(children)
+                        folders.append(path)
+                        continue
+                expected = digests.get(path.relative_to(root).as_posix())
+                if expected and path.is_file() and sha256_file(path) == expected and not linked_removal_reason(path, root):
+                    if not dry_run:
+                        path.unlink()
+                    files.append(path)
+                    continue
+            except OSError:
+                pass  # Unreadable or unremovable entries stay with the person.
+        retained.update((path, path.parent))
+        kept.append({"path": str(path), "reason": "not created by OMH"})
+    empty: list[Path] = []
+    for folder in reversed(folders):
+        if folder in retained:
+            kept.append({"path": str(folder), "reason": "contains entries not created by OMH"})
+            retained.add(folder.parent)
+        else:
+            empty.append(folder)
+    if not dry_run:
+        for folder in empty:
+            if linked_removal_reason(folder, root):
+                raise OmhError("shared directory changed during uninstall")
+            folder.rmdir()
+    if root in retained:
+        removals.extend(str(path) for path in [*files, *empty])
+        return True
+    removals.append(str(root))
+    return False
+
+
 def _collect_omh_home_contents(
     paths: OmhPaths,
     *,
@@ -2029,8 +2111,15 @@ def _collect_omh_home_contents(
     if not home.exists():
         return
     names = _omh_created_names()
+    skill_digests = _uninstall_skill_digests(paths)
     foreign = False
     for entry in sorted(home.iterdir(), key=lambda item: item.name):
+        if entry.name in _SHARED_HOME_DIRS:
+            foreign |= _collect_shared_home_dir(
+                entry, skill_digests if entry.name == "skills" else {},
+                kept=kept, removals=would_remove if dry_run else removed, dry_run=dry_run,
+            )
+            continue
         if not _is_omh_created_entry(entry, names):
             kept.append({"path": str(entry), "reason": "not created by OMH"})
             foreign = True
