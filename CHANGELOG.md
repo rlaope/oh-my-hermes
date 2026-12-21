@@ -19,6 +19,19 @@ All notable changes will be documented here.
   - Bot work logs and inline approvals are simpler, per-command durations and Resume placement survive reopening, and selection, focus and pending work are kept (#3668, #3677, #3686, #3690, #3691, #3692).
   - Sound volume slider, hover cards off, and a steady reading position on resize (#3746); local OMH and Hermes releases are discoverable from the app (#3688).
   - Fixes: missing bridge dependencies are named at startup (#3705), unsupported gateway requests are declined with JSON-RPC -32601 (#3740, #3741), updates cancelled before handle registration stop (#3770), the Rooms copy checkmark waits for the clipboard write (#3735), and PR dashboard tabs and automation schedule hints are more accessible (#3737, #3734).
+- **A new omher thread shows at the press.** The thread row and its chat open
+  at once, marked starting (send held), while `thread.create` runs; a bot whose
+  gateway is not running yet took ~10 s before anything appeared. The reply swaps
+  the real thread into the same place; a refused create removes the row and
+  keeps the failure line.
+- **Shift+Enter adds a new line in npm-installed agents on Windows.** In an
+  omher terminal on Windows, Claude Code (and any agent) installed with npm
+  runs as `node.exe` under its `.cmd` shim. omher looked only at process image
+  names there, so it did not recognize the agent and Shift+Enter sent the
+  prompt. omher now reads the command line of a `node.exe` or `python.exe`
+  process and recognizes the agent from the script it runs, so Shift+Enter
+  inserts a new line just as it does with the native `claude.exe`.
+- **omher: the Needs you line and the Plans panel no longer cut in one frame.** Answering the last ask folds the line away over 200ms so the bot rows below glide up instead of jumping a row; closing the panel keeps its graph in place and fades it while the column narrows, instead of an empty grey panel shrinking after the content vanished. Reduced motion keeps the instant change.
 
 ## 6.0.0 - 2026-12-20
 

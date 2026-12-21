@@ -87,7 +87,9 @@ for (const first of ["kami", "friren"]) {
     f.finish(first);
     if (first === "kami") {
       await kami;
-      expect(f.store.getState().ui.thread).toBeNull();
+      // friren's thread already shows at the press (its pending row), and kami's reply does not take it away
+      expect(f.store.getState()).toMatchObject({ selectedBot: "friren" });
+      expect(f.store.getState().ui.thread).toMatch(/^pending-/);
       f.finish("friren");
     } else {
       await friren;

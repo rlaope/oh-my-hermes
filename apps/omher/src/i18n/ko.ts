@@ -2527,6 +2527,7 @@ export const ko: Record<Key, string> = {
   "thread.stopRemove": "멈추고 빼기",
   "thread.cancel": "취소",
   "thread.removeFailed": "스레드를 빼지 못했어요: {error}",
+  "thread.starting": "스레드를 여는 중…",
   "thread.newFailed": "스레드를 시작하지 못했어요: {error}",
   "thread.splitFailed": "“{title}” 스레드가 열리지 않았어요: {error}",
   "thread.splitSendFailed": "“{title}” 스레드는 열렸지만 작업을 보내지 못했어요: {error}",
