@@ -4,8 +4,10 @@ The model only drafts the metric command. Every decision below is code.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -201,10 +203,21 @@ def settle(path: str | Path, before: float, recorded_usd: float | None, seconds:
            after: float | None = None) -> str:
     """After the one bounded card: re-measure, then keep or revert by script. A one-shot target met here ends it."""
     record = _load(path)
+    _account(record, recorded_usd, seconds)
+    verdict = _judge(record, before, recorded_usd, measure(record["metric"]) if after is None else after)
+    _save(path, record)
+    return verdict
+
+
+def _account(record: dict, recorded_usd: float | None, seconds: float) -> None:
+    """Count one finished attempt and what it spent. Called once per attempt, before anything can fail."""
     record["attempts"] += 1
     record["spent_usd"] += recorded_usd or 0.0
     record["spent_seconds"] = record.get("spent_seconds", 0.0) + max(0.0, float(seconds))
-    after = measure(record["metric"]) if after is None else after
+
+
+def _judge(record: dict, before: float, recorded_usd: float | None, after: float) -> str:
+    """Keep or revert by the metric, in memory; the caller saves the record once."""
     record["last"] = after
     better = after > before if record["direction"] == "at_least" else after < before
     verdict = "keep" if better else "revert"
@@ -218,7 +231,6 @@ def settle(path: str | Path, before: float, recorded_usd: float | None, seconds:
     if record["state"] == "active" and budget_hold(record, 0.0 if recorded_usd is not None else None):
         record["state"] = "budget_out"
         wake(record, "budget_out")
-    _save(path, record)
     return verdict
 
 
@@ -346,12 +358,19 @@ def handle(home: str | Path, action: str, arg: str) -> str:
 
 
 def _snapshot(record: dict) -> dict:
-    """Pre-attempt image of every work path; None = absent, so a file the attempt creates is undone too."""
-    return {p: Path(p).read_text(encoding="utf-8") if Path(p).is_file() else None for p in record.get("work", [])}
+    """Byte-exact pre-attempt image of every work path (base64 of the raw bytes, so the JSON record holds any
+    encoding or line ending unchanged); None = absent, so a file the attempt creates is undone too."""
+    return {p: None if (raw := _current(p)) is None else base64.b64encode(raw).decode("ascii")
+            for p in record.get("work", [])}
 
 
-def _current(path: str) -> str | None:
-    return Path(path).read_text(encoding="utf-8") if Path(path).is_file() else None
+def _current(path: str) -> bytes | None:
+    """Raw bytes, never decoded: a CRLF or UTF-16 save by the user is a different file, not the same text."""
+    return Path(path).read_bytes() if Path(path).is_file() else None
+
+
+def _sha(raw: bytes | None) -> str | None:
+    return None if raw is None else hashlib.sha256(raw).hexdigest()
 
 
 def _revert(record: dict, snapshot: dict, edited: list[str], written: object) -> str:
@@ -360,20 +379,38 @@ def _revert(record: dict, snapshot: dict, edited: list[str], written: object) ->
     Ownership must be provable or nothing is touched ("revert_refused", the caller pauses): an undeclared
     work file that moved, a declared path outside the work scope, or a declared path whose content hash is
     not the one recorded at the attempt's end (completion metadata "written_sha256"; null = it deleted the
-    file). A timestamp is never the proof: a rename keeps the older mtime of the file moved in."""
+    file). A timestamp is never the proof: a rename keeps the older mtime of the file moved in.
+
+    All or nothing, on raw bytes: every file of the rollback set is read and checked before any byte is written,
+    every declared end hash is checked before no-ops are filtered out, and the restored images are staged next to
+    their targets first, so one mismatch or one failed write leaves every file exactly as it is."""
     work, edited = set(record.get("work", [])), set(edited)
-    if edited - work or any(_current(p) != snapshot.get(p) for p in work - edited):
+    if edited - work or not isinstance(written, dict):
         return "revert_refused"
-    undo = [p for p in sorted(edited) if _current(p) != snapshot.get(p)]
+    before = {p: None if snapshot.get(p) is None else base64.b64decode(snapshot[p], validate=True) for p in work}
+    now = {p: _current(p) for p in work}
+    if any(now[p] != before[p] for p in work - edited) or any(
+            p not in written or written[p] != _sha(now[p]) for p in edited):
+        return "revert_refused"
+    undo = [p for p in sorted(edited) if now[p] != before[p]]
+    staged = []
+    try:
+        for path in undo:
+            if before[path] is not None:
+                temp = Path(path).with_name(f".{Path(path).name}.omh-revert")
+                staged.append((temp, path))
+                temp.write_bytes(before[path])
+                if now[path] is not None:
+                    os.chmod(temp, Path(path).stat().st_mode & 0o7777)
+    except OSError:
+        for temp, _ in staged:
+            temp.unlink(missing_ok=True)
+        raise
+    for temp, path in staged:
+        os.replace(temp, path)
     for path in undo:
-        now = _digest(path) if Path(path).is_file() else None
-        if not isinstance(written, dict) or path not in written or written[path] != now:
-            return "revert_refused"
-    for path in undo:
-        if snapshot.get(path) is None:
+        if before[path] is None:
             Path(path).unlink()
-        else:
-            Path(path).write_text(snapshot[path], encoding="utf-8")
     return "revert"
 
 
@@ -420,33 +457,49 @@ def _card_state(task_id: str, opened: float | None = None) -> tuple[str, float |
     return getattr(task, "status", "unknown"), None, max(0.0, float(end) - float(start)), edited, written
 
 
+def _settle_card(path: str | Path, record: dict, card: dict, status: str, cost: float | None, seconds: float,
+                 edited: list[str], written: object) -> dict:
+    """Total settlement of one finished card: the attempt is counted once, and the count, the verdict, the card's
+    retirement and any pause land in ONE save. A read, decode or OS error pauses with a typed reason."""
+    _account(record, cost, seconds)
+    kind = reason = after = None
+    try:
+        reason = _tampered(record)
+        if reason:  # never settle against an edited metric or widened terms: the measurement is not trusted
+            kind, verdict = "tampered", "paused"
+        else:
+            after = measure(record["metric"])
+            verdict = _judge(record, card["before"], cost, after)
+            if verdict == "revert":
+                verdict = _revert(record, card["snapshot"], edited, written)
+            if verdict == "revert_refused":
+                kind, reason = "revert_refused", "work files changed outside the attempt"
+    except (OSError, ValueError, KeyError, TypeError) as error:  # UnicodeDecodeError and bad base64 are ValueError
+        kind, verdict, reason = "settle_error", "paused", f"settlement failed: {type(error).__name__}"
+    if kind and (kind != "revert_refused" or record["state"] == "active"):
+        record.update(state="paused", paused_reason=reason, paused_kind=kind)
+        wake(record, "permission")
+    record.pop("card", None)
+    record.setdefault("settled", []).append({"task": card["task"], "verdict": verdict, "kind": kind,
+                                             "card_status": status, "after": after, "edited": edited})
+    _save(path, record)
+    out = {"wakeAgent": False, "settled": verdict, "state": record["state"]}
+    return dict(out, stopJob=True, reason=record.get("paused_reason")) if record["state"] == "paused" else out
+
+
 def cron_tick(path: str | Path) -> dict:
     """The no_agent cron body. Settles a finished card (keep/revert), otherwise ticks; drift opens one card."""
     record = _load(path)
     card = record.get("card")
     if record["state"] == "active" and card:
+        if any(done.get("task") == card["task"] for done in record.get("settled", [])):
+            record.pop("card")  # this attempt was already counted: retire the card, never count it again
+            _save(path, record)
+            return {"wakeAgent": False, "settled": "already", "state": record["state"]}
         status, cost, seconds, edited, written = _card_state(card["task"], card.get("opened"))
         if status not in ("done", "archived", "blocked", "failed"):
             return {"wakeAgent": False, "waiting": card["task"]}
-        reason = _tampered(record)
-        if reason:  # never settle against an edited metric or widened terms: the measurement is not trusted
-            record.pop("card", None)
-            record.setdefault("settled", []).append({"task": card["task"], "verdict": "paused", "card_status": status,
-                                                     "after": None, "reason": reason})
-            return dict(_pause(path, record, reason), settled="paused")
-        after = measure(record["metric"])
-        verdict = settle(path, card["before"], cost, seconds, after=after)
-        if verdict == "revert":
-            verdict = _revert(record, card["snapshot"], edited, written)
-        record = _load(path)
-        if verdict == "revert_refused" and record["state"] == "active":
-            record["state"], record["paused_reason"] = "paused", "work files changed outside the attempt"
-            wake(record, "permission")
-        record.pop("card", None)
-        record.setdefault("settled", []).append({"task": card["task"], "verdict": verdict, "card_status": status,
-                                                 "after": after, "edited": edited})
-        _save(path, record)
-        return {"wakeAgent": False, "settled": verdict, "state": record["state"]}
+        return _settle_card(path, record, card, status, cost, seconds, edited, written)
     out = tick(path)
     if out.get("drift"):
         record = _load(path)

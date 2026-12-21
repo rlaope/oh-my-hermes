@@ -133,7 +133,7 @@ class OutcomeWiring(unittest.TestCase):
         self.assertTrue(po.cron_tick(path)["in_band"])
         self.counter.write_text("4")
         with mock.patch.object(po, "_open_card", return_value={"task": "t_1", "before": 4.0,
-                                                               "snapshot": {str(self.counter): "4"}}) as opened:
+                                                               "snapshot": {str(self.counter): "NA=="}}) as opened:  # b"4"
             self.assertEqual(po.cron_tick(path)["card"], "t_1")
             self.counter.write_text("2")  # the bounded card made it worse
             with _kanban_host(changed=[str(self.counter)]):
@@ -556,6 +556,143 @@ class AstraReReviewProbes(unittest.TestCase):
                           ("Keep unit price below $.50.", None)):  # a target is not a budget
             with self.subTest(text=text):
                 self.assertEqual(po.stated_budget(text), usd)
+
+
+def _bsha(data):
+    import hashlib
+    return None if data is None else hashlib.sha256(data).hexdigest()
+
+
+def _bytes_or_none(path):
+    return path.read_bytes() if path.is_file() else None
+
+
+class AstraFinalReviewProbes(unittest.TestCase):
+    """The two blockers of the final re-review of 2a83c0f98 (#4043), with the reviewer's exact inputs: metric 4
+    against target 10, worker-end hashes declared before the user saves. Rollback is byte-exact and all-or-nothing;
+    settlement is total and counts each attempt once."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    open_then_settle = AstraReviewProbes.open_then_settle
+
+    def two_files(self, a, b):
+        files = (self.home / "a.txt", self.home / "b.txt")
+        for path, data in zip(files, (a, b)):
+            if data is not None:
+                path.write_bytes(data)
+        _, path = self.outcome(work=[str(p) for p in files])
+        return files, path
+
+    def assert_settled_once(self, path, state):
+        record = self.record(path)
+        self.assertEqual((record["state"], record["attempts"], "card" in record, len(record["settled"])),
+                         (state, 1, False, 1))
+        return record
+
+    # P1-1: B saved by the user as CRLF; a text read normalised it to the snapshot and A alone was reverted
+    def test_crlf_user_save_refuses_the_whole_rollback(self):
+        (a, b), path = self.two_files(b"original\n", b"draft\n")
+
+        def finish():
+            a.write_bytes(b"bad attempt\n")
+            b.write_bytes(b"worker draft\n")
+            b.write_bytes(b"draft\r\n")  # the user's save, after the worker declared its end hashes
+        out = self.open_then_settle(path, finish, changed=[str(a), str(b)],
+                                    written={str(a): _bsha(b"bad attempt\n"), str(b): _bsha(b"worker draft\n")})
+        self.assertEqual((a.read_bytes(), b.read_bytes()), (b"bad attempt\n", b"draft\r\n"))
+        self.assertEqual((out["settled"], out["state"]), ("revert_refused", "paused"))
+        self.assertEqual(self.assert_settled_once(path, "paused")["paused_kind"], "revert_refused")
+
+    # P1-2: B created by the worker, then saved by the user as UTF-16; settlement crashed on byte 0xff after the
+    # attempt was saved, so the next tick counted the same card again
+    def test_utf16_user_save_settles_once_and_pauses(self):
+        (a, b), path = self.two_files(b"original\n", None)
+        user = "user".encode("utf-16")
+
+        def finish():
+            a.write_bytes(b"bad attempt\n")
+            b.write_bytes(b"worker draft\n")
+            b.write_bytes(user)
+        written = {str(a): _bsha(b"bad attempt\n"), str(b): _bsha(b"worker draft\n")}
+        out = self.open_then_settle(path, finish, changed=[str(a), str(b)], written=written)
+        self.assertEqual((out["settled"], out["state"]), ("revert_refused", "paused"))
+        with _kanban_host(changed=[str(a), str(b)], written=written):
+            self.assertTrue(po.cron_tick(path)["stopJob"])
+        self.assertEqual((a.read_bytes(), b.read_bytes()), (b"bad attempt\n", user))
+        self.assertEqual(self.assert_settled_once(path, "paused")["paused_kind"], "revert_refused")
+
+    def test_an_error_while_settling_pauses_once_with_a_typed_reason(self):
+        _, path = self.outcome()
+        out = self.open_then_settle(path, lambda: self.counter.write_bytes(b"\xff\xfe4\x00"),
+                                    changed=[str(self.counter)], written={str(self.counter): _bsha(b"\xff\xfe4\x00")})
+        self.assertEqual((out["settled"], out["state"]), ("paused", "paused"))
+        with _kanban_host():
+            po.cron_tick(path)
+        record = self.assert_settled_once(path, "paused")
+        self.assertEqual((record["paused_kind"], record["settled"][0]["kind"]), ("settle_error", "settle_error"))
+        self.assertEqual([w["event"] for w in record["wakes"]], ["permission"])
+        self.assertEqual(self.counter.read_bytes(), b"\xff\xfe4\x00")  # nothing judged, nothing touched
+
+    def test_a_card_already_settled_is_retired_without_a_second_count(self):
+        _, path = self.outcome()
+        with _kanban_host():
+            po.cron_tick(path)
+        record = self.record(path)
+        record["settled"] = [{"task": record["card"]["task"], "verdict": "revert"}]
+        path.write_text(json.dumps(record))
+        with _kanban_host(changed=[str(self.counter)]):
+            po.cron_tick(path)
+        record = self.record(path)
+        self.assertEqual((record["attempts"], "card" in record, len(record["settled"])), (0, False, 1))
+
+    def test_property_rollback_is_all_or_nothing_and_each_attempt_counts_once(self):
+        import random
+        rng = random.Random(4043)
+        encodings = ("utf-8", "utf-16", "utf-16-be", "utf-32", "latin-1", "cp1252", "shift_jis")
+
+        def blob():
+            if rng.random() < 0.3:
+                return bytes(rng.randrange(256) for _ in range(rng.randrange(0, 16)))
+            text = rng.choice(("draft", "user", "worker draft", "ünïcödé", "")) + rng.choice(("\n", "\r\n", "\r", ""))
+            return text.encode(rng.choice(encodings), errors="replace")
+
+        def place(path, data):
+            if data is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(data)
+        outcomes = set()
+        for case in range(40):
+            with self.subTest(case=case):
+                self.setUp()  # a fresh home: the same card id cannot be approved twice
+                files = [self.home / f"w{i}.txt" for i in range(rng.randrange(1, 4))]
+                original = {f: blob() if rng.random() < 0.7 else None for f in files}
+                worker = {f: blob() if rng.random() < 0.85 else None for f in files}
+                user = {f: worker[f] if rng.random() < 0.6 else (blob() if rng.random() < 0.9 else None)
+                        for f in files}
+                for f in files:
+                    place(f, original[f])
+                _, path = self.outcome(work=[str(f) for f in files])
+
+                def finish():
+                    for f in files:
+                        place(f, worker[f])
+                    for f in files:
+                        place(f, user[f])
+                written = {str(f): _bsha(worker[f]) for f in files}
+                out = self.open_then_settle(path, finish, changed=[str(f) for f in files], written=written)
+                final = {f: _bytes_or_none(f) for f in files}
+                if user == worker:  # nothing changed after the attempt: fully restored
+                    self.assertEqual((out["settled"], final), ("revert", original))
+                else:  # any byte changed after the attempt: fully refused, every file exactly as the user left it
+                    self.assertEqual((out["settled"], out["state"], final), ("revert_refused", "paused", user))
+                outcomes.add(out["settled"])
+                with _kanban_host():
+                    po.cron_tick(path)  # a later tick never counts the settled attempt again
+                self.assertEqual(self.record(path)["attempts"], 1)
+        self.assertEqual(outcomes, {"revert", "revert_refused"})
 
 
 if __name__ == "__main__":
