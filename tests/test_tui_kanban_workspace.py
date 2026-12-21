@@ -119,6 +119,22 @@ class KanbanWorkspaceTests(unittest.TestCase):
         self.assertEqual(arch_page.total_matching, 750)
         self.assertTrue(all(t.status == "archived" for t in arch_page.tickets))
 
+    def test_board_metadata_refuses_partial_json_and_non_boolean_archive(self) -> None:
+        from omh.tui.kanban_query import _BOARD_JSON_LIMIT, read_board_info
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            board = root / "kanban" / "boards" / "demo"
+            board.mkdir(parents=True)
+            meta = board / "board.json"
+            for value in ('{"archived":"false"}', '{"archived":true}'.ljust(_BOARD_JSON_LIMIT) + "junk",
+                          "[" * 10000 + "]" * 10000):
+                with self.subTest(length=len(value)):
+                    meta.write_text(value, encoding="utf-8")
+                    self.assertFalse(read_board_info(root, "demo", "default").is_archived)
+            meta.write_text('{"archived":true}', encoding="utf-8")
+            self.assertTrue(read_board_info(root, "demo", "default").is_archived)
+
     def test_board_discovery_and_local_pinning_leaves_global_current_untouched(self) -> None:
         client = self._client()
         current_file = self.fixture_home / "kanban" / "current"

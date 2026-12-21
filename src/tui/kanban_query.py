@@ -82,13 +82,16 @@ def _read_board_meta(board_dir: Path) -> tuple[bool, bool | None, str | None]:
     if not meta_path.is_file() or meta_path.is_symlink():
         return False, None, None
     try:
-        raw = meta_path.read_text(encoding="utf-8")[:_BOARD_JSON_LIMIT]
+        with meta_path.open(encoding="utf-8") as stream:
+            raw = stream.read(_BOARD_JSON_LIMIT + 1)
+        if len(raw) > _BOARD_JSON_LIMIT:
+            return False, None, None
         data = json.loads(raw)
-    except (OSError, UnicodeError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return False, None, None
     if not isinstance(data, dict):
         return False, None, None
-    archived = bool(data.get("archived", False))
+    archived = data.get("archived") is True
     dispatch_raw = data.get("dispatch_enabled")
     dispatch_enabled = dispatch_raw if isinstance(dispatch_raw, bool) else None
     assignee_raw = data.get("default_assignee")
