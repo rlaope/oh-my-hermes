@@ -86,6 +86,16 @@ class VerifyLandedTest(unittest.TestCase):
         self.assertEqual(report["facts"]["local_head"], self.head())
         self.assertEqual(len(report["digest"]), 64)
 
+    def test_hidden_untracked_file_prevents_clean_claim(self):
+        self.git(self.work, "config", "status.showUntrackedFiles", "no")
+        extra = self.work / "pending.txt"
+        extra.touch()
+        code, report = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("worktree_not_clean", report["mismatches"])
+        extra.unlink()
+        self.assertEqual(self.verify()[0], 0)
+
     def test_dirty_worktree_fails(self):
         (self.work / "untracked.txt").write_text("dirty\n", encoding="utf-8")
         code, report = self.verify()
