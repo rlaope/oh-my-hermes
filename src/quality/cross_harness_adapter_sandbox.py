@@ -319,7 +319,8 @@ def sandbox_command(
         )
         read_literal_clause = f" {read_literals}" if read_literals else ""
         file_read = (
-            "(allow file-read*)"
+            # Broad reads cover ordinary host files, not other terminal sessions.
+            '(allow file-read*)(deny file-read* (regex #"^/dev/ttys"))'
             if allow_broad_file_read
             else f'(allow file-read* (literal "/") {literals}{read_literal_clause} {subpaths})'
         )
