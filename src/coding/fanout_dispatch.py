@@ -2745,6 +2745,9 @@ def dispatch_fanout(
                                          if resume_decisions[uid]['action'] not in RESUME_HOLD_ACTIONS]
         resume_plan['held_units'] = [uid for uid in order if resume_decisions[uid]['action'] in RESUME_HOLD_ACTIONS]
 
+    # The stored summary carries the terminal verdict, including checks run
+    # after worker_result. A later worktree refusal cannot erase a failure.
+    prior_failures = _prior_failed_runs(paths, fanout_id)
     if selected_capability_invalid:
         invalid_reason = (
             "selected batch refused because capability evidence is invalid for "
@@ -2756,7 +2759,7 @@ def dispatch_fanout(
             if held is not None:
                 results[unit_id] = held
                 continue
-            if _already_completed(paths, unit):
+            if _already_completed(paths, unit, prior_failures):
                 results[unit_id] = _skipped(
                     unit,
                     "already_completed",
@@ -2813,7 +2816,7 @@ def dispatch_fanout(
         held = _resume_hold(paths, unit, resume_decisions.get(unit_id))
         if held is not None:
             results[unit_id] = held
-        elif _already_completed(paths, unit):
+        elif _already_completed(paths, unit, prior_failures):
             # Completed units satisfy dependencies whether or not they are in
             # the current selection, so partial re-dispatch of downstream
             # units works after an earlier run (or manual recovery) finished
@@ -7644,26 +7647,44 @@ def _ensure_unit_run(paths: OmhPaths, unit: Mapping[str, Any], owner: str) -> No
     )
 
 
-def _already_completed(paths: OmhPaths, unit: Mapping[str, Any]) -> bool:
+def _prior_failed_runs(paths: OmhPaths, fanout_id: str) -> set[str]:
+    from .fanout_artifacts import fanout_dispatch_summary_path
+
+    if not fanout_id:
+        return set()
+    summary, _error = read_json_object_result(fanout_dispatch_summary_path(paths, fanout_id))
+    return {
+        str(row.get("run_ref", ""))
+        for row in (summary or {}).get("units", []) if isinstance(row, dict)
+        if row.get("unit_state") == UNIT_STATE_FAILED or row.get("status") in {"failed", "worktree_failed"}
+    }
+
+
+def _already_completed(paths: OmhPaths, unit: Mapping[str, Any], prior_failures: set[str]) -> bool:
     run_ref = str(unit.get("run_ref", ""))
+    if run_ref in prior_failures:
+        # A blocked repair loop already spent its budget. Keep its existing
+        # hold and nonzero exit instead of starting a new attempt.
+        if not declared_max_repair_attempts(unit) or _journaled_unit_repair(paths, unit)["state"] != REPAIR_STATE_BLOCKED:
+            return False
     try:
-        shown = show_run(paths, run_ref)
+        shown = show_run(paths, run_ref, history_limit=None)
     except (OSError, ValueError, KeyError):
         return False
     if not isinstance(shown, dict):
         return False
-    for event in shown.get("journal_events", []) or []:
-        if (
-            isinstance(event, dict)
-            and str(event.get("event", "")) in {"worker_result", "executor_result_observed"}
-            and str(event.get("status", "")) == "observed"
-        ):
-            return True
+    for event in reversed(shown.get("journal_events", []) or []):
+        if not isinstance(event, dict):
+            continue
+        if event.get("event") in {"worker_result", "executor_result_observed"}:
+            return event.get("status") == "observed"
+        if event.get("event") in {"worker_dispatch", "executor_dispatch_observed"}:
+            return False
     return False
 
 
 def _dependency_satisfied(result: dict[str, Any] | None) -> bool:
-    if result is None:
+    if result is None or _dependency_failed(result):
         return False
     # dry_run_planned satisfies dependencies so a --dry-run renders the full
     # plan; live dispatch only advances on an observed exit-0 result.
@@ -7676,6 +7697,8 @@ def _dependency_satisfied(result: dict[str, Any] | None) -> bool:
 def _dependency_failed(result: dict[str, Any] | None) -> bool:
     if result is None:
         return False
+    if result.get("verification_status") == "failed" or (result.get("repair") or {}).get("status") == REPAIR_STATE_BLOCKED:
+        return True
     return result.get("status") in {
         "capability_snapshot_invalid",
         OWNER_PROFILE_RENAMED,

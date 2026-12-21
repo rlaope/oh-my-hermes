@@ -653,6 +653,8 @@ def _carried_forward(entry: Mapping[str, Any]) -> dict[str, Any] | None:
 def _terminal_state(entry: Mapping[str, Any]) -> str:
     if entry.get("status") == "input_required":
         return TERMINAL_INPUT_REQUIRED
+    if entry.get("unit_state") == "failed" and not _unit_result_declined(entry):
+        return TERMINAL_FAILED
     if entry.get("status") in _SUCCEEDED_STATUSES or bool(entry.get("process_succeeded")):
         return TERMINAL_SUCCEEDED
     if entry.get("status") in {"blocked_by_dependency", "blocked_by_cancelled_dependency", 'blocked_by_capacity_dependency'}:
