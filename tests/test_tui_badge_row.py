@@ -45,6 +45,10 @@ def native(look: str, background: str):
 
 
 class StatusTests(unittest.TestCase):
+    def test_unicode_separators_in_paths_do_not_create_status_records(self) -> None:
+        text = "# branch.head main\r\n? notes\u2028# branch.head other\u0085? extra\n"
+        self.assertEqual(parse_status(text), GitState("main", 0, 1))
+
     def test_porcelain_v2_names_the_branch_and_counts_tracked_and_untracked_files(self) -> None:
         self.assertEqual(parse_status(PORCELAIN), GitState("omh/terminology-unification", 3, 2))
 
