@@ -123,7 +123,8 @@ def parse(text: str, *, policy: str = "explicit") -> tuple[str, str] | None:
         return None
     folded = unicodedata.normalize("NFKC", raw).casefold().replace("’", "'")
     # "no more than $0.50" is a bound (a budget or a level), not the negation _EXAMPLE screens for.
-    bounded = re.sub(r"\bno (?:more|less|fewer|higher|lower) than\b", "at most", folded)
+    bounded = re.sub(r"\bno[t]? (?:(?:more|less|fewer|higher|greater|lower) than|above(?: than)?)(?!\w)", "at most",
+                     folded)
     if _EXAMPLE.search(bounded.replace("do not stop until", "don't stop until")) or re.search(
         r"(?<!\w)'|'(?!\w)", folded
     ):

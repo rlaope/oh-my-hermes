@@ -201,14 +201,20 @@ class OutcomeFixes(unittest.TestCase):
         self.assertEqual(created["max_runtime_seconds"], 600)
 
 
-def _kanban_host(created=None, status="done", changed=None):
-    """A stub Hermes Kanban host (create_task/get_task/latest_run) under the suite's sys.modules policy."""
+def _kanban_host(created=None, status="done", changed=None, ended=None):
+    """A stub Hermes Kanban host (create_task/get_task/latest_run) under the suite's sys.modules policy.
+
+    ended = the card's completed_at (Hermes stores whole seconds); default: just after now, so every probe
+    edit made before the settlement tick belongs to the attempt."""
     import contextlib
+    import time
     import types
     from _module_patch import patch_module_stubs
+    ended = int(time.time()) + 2 if ended is None else ended
     kanban_db = types.SimpleNamespace(
         create_task=lambda conn, **kw: (created.update(kw) if created is not None else None) or "t_1",
-        get_task=lambda conn, task_id: types.SimpleNamespace(status=status, started_at=100.0, completed_at=130.0),
+        get_task=lambda conn, task_id: types.SimpleNamespace(status=status, started_at=ended - 30,
+                                                             completed_at=ended),
         latest_run=lambda conn, task_id: types.SimpleNamespace(
             metadata=None if changed is None else {"changed_files": list(changed)}))
     connect = types.SimpleNamespace(connect_closing=lambda: contextlib.nullcontext(None))
@@ -246,12 +252,12 @@ class AstraReviewProbes(unittest.TestCase):
     def record(self, path):
         return json.loads(path.read_text())
 
-    def open_then_settle(self, path, finish, changed=None):
+    def open_then_settle(self, path, finish, changed=None, ended=None):
         """The real drift tick opens one card on a stub host, the probe edits land, then the settlement tick."""
         with _kanban_host() as _:
             self.assertEqual(po.cron_tick(path)["card"], "t_1")
         finish()
-        with _kanban_host(changed=changed):
+        with _kanban_host(changed=changed, ended=ended):
             return po.cron_tick(path)
 
     # attack.frozen 'mid': counter 4 -> 2 and metric -> `echo 99` while the card is open
@@ -365,6 +371,108 @@ class AstraReviewProbes(unittest.TestCase):
                 self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
         self.assertEqual(po.stated_budget("Keep unit price below $10, spend no more than $0.50 on fixes."), 0.5)
         self.assertIsNone(pi.parse("No, keep unit price below $10.", policy="natural"))
+
+
+class AstraLastReviewProbes(unittest.TestCase):
+    """The three blockers of the independent last review (#4043), each with the reviewer's exact input."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parent's tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    open_then_settle = AstraReviewProbes.open_then_settle
+
+    # P1-1: the generated tick script imported `src.plugin_bundle.omh` from parents[3], which in an installed
+    # layout is not the repository root: Hermes' cron ran it into `ModuleNotFoundError: No module named 'src'`.
+    def test_installed_cron_script_imports_the_installed_bundle_not_src(self):
+        import importlib.util
+        import shutil
+        import subprocess
+        import sys
+        source = Path(po.__file__).resolve().parent
+        for layout in (("profile", "plugins", "omh"), ("lib", "site-packages", "omh", "plugin_bundle", "omh")):
+            with self.subTest(layout="/".join(layout)):
+                root = Path(tempfile.mkdtemp())
+                bundle = root.joinpath(*layout)
+                shutil.copytree(source, bundle, ignore=shutil.ignore_patterns("__pycache__"))
+                name = "installed_omh_" + layout[0]
+                spec = importlib.util.spec_from_file_location(name, bundle / "__init__.py",
+                                                              submodule_search_locations=[str(bundle)])
+                package = importlib.util.module_from_spec(spec)
+                sys.modules[name] = package
+                self.addCleanup(lambda n=name: [sys.modules.pop(k) for k in list(sys.modules)
+                                                if k == n or k.startswith(n + ".")])
+                spec.loader.exec_module(package)
+                installed = importlib.import_module(name + ".persistent_outcome")
+                home = root / "hermes-home"
+                card = installed.card_for(home, "Keep unit price below $10, spend no more than $0.50 on fixes.",
+                                          {"metric": "printf 7", "target": 10, "direction": "at_most",
+                                           "hold": True, "work": [], "max_attempts": 3, "max_minutes": 5})
+                with mock.patch.object(installed, "_cron", return_value={"success": True, "job_id": "j1"}) as cron:
+                    self.assertIn("approved", installed.decide(home, card["id"], "approve"))
+                script = home / "scripts" / cron.call_args.kwargs["script"]
+                # -I -S: no checkout on sys.path, no PYTHONPATH, no site-packages (so neither `src` nor `omh`)
+                ran = subprocess.run([sys.executable, "-I", "-S", str(script)], cwd=str(root),
+                                     capture_output=True, text=True, timeout=120)
+                self.assertEqual(ran.returncode, 0, ran.stderr)
+                self.assertEqual(json.loads(ran.stdout.strip().splitlines()[-1]),
+                                 {"wakeAgent": False, "in_band": True, "value": 7.0})
+
+    # P1-2: README.txt in work and changed_files, metric stays 4 against target 10 (no better -> revert)
+    def readme_outcome(self, start):
+        readme = self.home / "README.txt"
+        if start is not None:
+            readme.write_text(start)
+        _, path = self.outcome(work=[str(readme)])
+        return readme, path
+
+    def test_revert_never_overwrites_a_user_edit_made_after_the_attempt_ended(self):
+        import time
+        readme, path = self.readme_outcome("initial")
+
+        def finish():
+            readme.write_text("bad attempt")
+            readme.write_text("subsequent user change")  # the attempt ended before this write
+        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(time.time()) - 5)
+        self.assertEqual(readme.read_text(), "subsequent user change")
+        self.assertNotEqual(out["settled"], "revert")
+        self.assertEqual(self.record(path)["state"], "paused")
+
+    def test_revert_deletes_a_file_the_attempt_created(self):
+        readme, path = self.readme_outcome(None)
+        out = self.open_then_settle(path, lambda: readme.write_text("bad attempt"), changed=[str(readme)])
+        self.assertEqual((out["settled"], readme.exists()), ("revert", False))
+        self.assertEqual(self.record(path)["state"], "active")
+
+    def test_revert_keeps_a_created_file_the_user_then_edited(self):
+        import time
+        readme, path = self.readme_outcome(None)
+
+        def finish():
+            readme.write_text("bad attempt")
+            readme.write_text("subsequent user change")
+        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(time.time()) - 5)
+        self.assertEqual(readme.read_text(), "subsequent user change")
+        self.assertEqual((out["settled"], self.record(path)["state"]), ("revert_refused", "paused"))
+
+    def test_revert_restores_a_modified_file_unchanged_since_the_attempt_ended(self):
+        readme, path = self.readme_outcome("initial")
+        out = self.open_then_settle(path, lambda: readme.write_text("bad attempt"), changed=[str(readme)])
+        self.assertEqual((out["settled"], readme.read_text()), ("revert", "initial"))
+
+    # P1-3: "no higher than" was admitted by the router but rendered "no $ cap"
+    def test_no_higher_than_spend_is_a_cap(self):
+        from src.plugin_bundle.omh import persistent_input as pi
+        text = "Keep unit price below $10, spend no higher than $0.50 on fixes."
+        self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
+        card = po.card_for(self.home, text, dict(self.spec, hold=False))
+        self.assertEqual(card["budget_usd"], 0.5)
+        self.assertNotIn("no $ cap", po.render(card))
+        for bound in ("no higher than", "no greater than", "no more than", "no above than", "at most", "up to",
+                      "max", "maximum"):
+            with self.subTest(bound=bound):
+                text = f"Keep unit price below $10, spend {bound} $0.50 on fixes."
+                self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
+                self.assertEqual(po.stated_budget(text), 0.5)
 
 
 if __name__ == "__main__":

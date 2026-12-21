@@ -17,7 +17,10 @@ WAKE_EVENTS = frozenset({"budget_out", "two_discards", "permission", "target_met
 WAKE_CAP = 3  # unprompted messages per outcome
 _AMOUNT = r"(?:\$\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:usd|dollars?)\b)"
 # Only an amount tied to spending is a budget: in "keep unit price below $10" the $10 is the target.
-_SPEND = re.compile(r"(?i)\b(?:spend(?:ing)?|budget|pay)\b(?:\s+(?:at most|up to|no more than|under|below|of|max(?:imum)?))?"
+# The cap forms persistent_input admits as a bound must parse here too, or a routed card renders "no $ cap".
+_CAP = (r"at\s+most|up\s+to|no[t]?\s+(?:more|higher|greater)\s+than|no[t]?\s+above(?:\s+than)?|under|below|of"
+        r"|(?:a\s+)?max(?:imum)?(?:\s+of)?")
+_SPEND = re.compile(r"(?i)\b(?:spend(?:ing)?|budget|pay)\b(?:\s+(?:" + _CAP + r"))?"
                     r"\s*:?\s*" + _AMOUNT + r"|" + _AMOUNT + r"\s+(?:budget|to spend)\b")
 # The approved terms. The card id is their digest, so a card or record edited after rendering is a different card.
 TERMS = ("kind", "objective", "metric", "baseline", "target", "direction", "budget_usd", "max_attempts",
@@ -281,6 +284,20 @@ def _cron(**kwargs) -> dict:
     return json.loads(cronjob(**kwargs))
 
 
+# The cron script loads this bundle from the directory it is installed in (a profile's plugins/omh, or
+# omh/plugin_bundle/omh in site-packages), never `src.*` off a checkout that an install does not have.
+_TICK_SCRIPT = """import importlib, importlib.util, json, sys
+bundle = {bundle!r}
+spec = importlib.util.spec_from_file_location("_omh_outcome_bundle", bundle + "/__init__.py",
+                                              submodule_search_locations=[bundle])
+package = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = package
+spec.loader.exec_module(package)
+po = importlib.import_module(spec.name + ".persistent_outcome")
+print(json.dumps(po.cron_tick({record!r})))
+"""
+
+
 def decide(home: str | Path, card_id: str, choice: str, *, schedule: str = "every 1m") -> str:
     """The confirm gate. Reject leaves nothing behind; approve freezes the record and registers a no_agent job."""
     pending = _dir(home) / "pending" / (str(card_id) + ".json")
@@ -292,11 +309,8 @@ def decide(home: str | Path, card_id: str, choice: str, *, schedule: str = "ever
     path = approve(json.loads(pending.read_text(encoding="utf-8")), home)
     tick_script = Path(home) / "scripts" / f"omh-outcome-{card_id}.py"
     tick_script.parent.mkdir(parents=True, exist_ok=True)
-    tick_script.write_text(
-        "import json, sys\n"
-        f"sys.path.insert(0, {str(Path(__file__).resolve().parents[3])!r})\n"
-        "from src.plugin_bundle.omh import persistent_outcome as po\n"
-        f"print(json.dumps(po.cron_tick({str(path)!r})))\n", encoding="utf-8")
+    tick_script.write_text(_TICK_SCRIPT.format(bundle=str(Path(__file__).resolve().parent), record=str(path)),
+                           encoding="utf-8")
     job = _cron(action="create", schedule=schedule, name=f"omh-outcome-{card_id}", script=tick_script.name,
                 no_agent=True, deliver="local")
     if not job.get("success"):
@@ -330,21 +344,32 @@ def handle(home: str | Path, action: str, arg: str) -> str:
 
 
 def _snapshot(record: dict) -> dict:
-    return {p: Path(p).read_text(encoding="utf-8") for p in record.get("work", []) if Path(p).is_file()}
+    """Pre-attempt image of every work path; None = absent, so a file the attempt creates is undone too."""
+    return {p: Path(p).read_text(encoding="utf-8") if Path(p).is_file() else None for p in record.get("work", [])}
 
 
-def _revert(record: dict, snapshot: dict, edited: list[str]) -> str:
-    """Undo only the attempt's own diff: the work files the card declared it changed.
+def _current(path: str) -> str | None:
+    return Path(path).read_text(encoding="utf-8") if Path(path).is_file() else None
 
-    A work file that changed without being declared means the tree moved under someone else (a user edit, a
-    second writer): restore nothing and refuse, so a revert never overwrites a change it does not own."""
-    edited = set(edited)
-    moved = [p for p in record.get("work", []) if p not in edited
-             and (Path(p).read_text(encoding="utf-8") if Path(p).is_file() else None) != snapshot.get(p)]
-    if moved:
+
+def _revert(record: dict, snapshot: dict, edited: list[str], ended: float | None) -> str:
+    """Undo only the attempt's own diff: restore what it modified, delete what it created.
+
+    Ownership must be provable or nothing is touched ("revert_refused", the caller pauses): an undeclared
+    work file that moved, a declared path outside the work scope, or a declared path written at or after
+    the second the attempt ended (Hermes completed_at), i.e. not provably unchanged since the attempt."""
+    work, edited = set(record.get("work", [])), set(edited)
+    if edited - work or any(_current(p) != snapshot.get(p) for p in work - edited):
         return "revert_refused"
-    for file in sorted(edited & set(snapshot)):
-        Path(file).write_text(snapshot[file], encoding="utf-8")
+    undo = [p for p in sorted(edited) if _current(p) != snapshot.get(p)]
+    for path in undo:
+        if Path(path).exists() and (ended is None or Path(path).stat().st_mtime_ns >= int(ended) * 10**9):
+            return "revert_refused"
+    for path in undo:
+        if snapshot.get(path) is None:
+            Path(path).unlink()
+        else:
+            Path(path).write_text(snapshot[path], encoding="utf-8")
     return "revert"
 
 
@@ -371,19 +396,20 @@ def _open_card(path: str | Path, record: dict, value: float) -> dict:
     return {"task": getattr(task, "id", task), "before": value, "snapshot": _snapshot(record), "opened": time.time()}
 
 
-def _card_state(task_id: str, opened: float | None = None) -> tuple[str, float | None, float, list[str]]:
-    """Status, recorded cost (Kanban rows carry none: None), the card's wall seconds, and the files its last
-    run declared it changed (completion metadata "changed_files")."""
+def _card_state(task_id: str, opened: float | None = None) -> tuple[str, float | None, float, list[str], float | None]:
+    """Status, recorded cost (Kanban rows carry none: None), the card's wall seconds, the files its last
+    run declared it changed (completion metadata "changed_files"), and when the attempt ended (None: unknown)."""
     from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
     with kanban_db_connect.connect_closing() as conn:
         task = kanban_db.get_task(conn, task_id)
         run = kanban_db.latest_run(conn, task_id)
     start = getattr(task, "started_at", None) or opened or time.time()
-    end = getattr(task, "completed_at", None) or time.time()
+    ended = getattr(task, "completed_at", None) or getattr(run, "ended_at", None)
+    end = ended or time.time()
     meta = getattr(run, "metadata", None)
     edited = meta.get("changed_files") if isinstance(meta, dict) else None
     edited = [str(p) for p in edited if isinstance(p, str)] if isinstance(edited, list) else []
-    return getattr(task, "status", "unknown"), None, max(0.0, float(end) - float(start)), edited
+    return getattr(task, "status", "unknown"), None, max(0.0, float(end) - float(start)), edited, ended
 
 
 def cron_tick(path: str | Path) -> dict:
@@ -391,7 +417,7 @@ def cron_tick(path: str | Path) -> dict:
     record = _load(path)
     card = record.get("card")
     if record["state"] == "active" and card:
-        status, cost, seconds, edited = _card_state(card["task"], card.get("opened"))
+        status, cost, seconds, edited, ended = _card_state(card["task"], card.get("opened"))
         if status not in ("done", "archived", "blocked", "failed"):
             return {"wakeAgent": False, "waiting": card["task"]}
         reason = _tampered(record)
@@ -403,7 +429,7 @@ def cron_tick(path: str | Path) -> dict:
         after = measure(record["metric"])
         verdict = settle(path, card["before"], cost, seconds, after=after)
         if verdict == "revert":
-            verdict = _revert(record, card["snapshot"], edited)
+            verdict = _revert(record, card["snapshot"], edited, ended)
         record = _load(path)
         if verdict == "revert_refused" and record["state"] == "active":
             record["state"], record["paused_reason"] = "paused", "work files changed outside the attempt"
