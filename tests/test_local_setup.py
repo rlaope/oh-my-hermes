@@ -339,7 +339,7 @@ class CommandTests(unittest.TestCase):
             omh, hermes = self._homes(tmp)
             config = hermes / "config.yaml"
             for url in ("https://example.com/v1", "http://localhost:8000/v1", "http://192.168.0.4:8000",
-                        "http://name:private-value@gpu.tail.ts.net", "http://gpu.ts.net.invalid",
+                        "http://name:private-value@100.64.0.1", "http://gpu.ts.net.invalid",
                         "http://100.64.0.1/v1?private-value", "http://100.64.0.1/v1#x", "http://100.64.0.1:99999",
                         "http://100.64.0.1/private-value", "file:///v1", "http://[bad/v1", "http://100.64.0.1:0"):
                 with self.subTest(url=url):
