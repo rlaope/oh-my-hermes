@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -156,6 +157,36 @@ def _record_keys(record: _Row) -> _RecordKeys:
         _mask(terms) if terms is not None else 0,
         _order_bucket(record),
     )
+
+
+@contextmanager
+def capture_seed_reader(
+    directory: Path, decode: Callable[[str], Any],
+) -> Iterator[Callable[[str], tuple[str, Any]]]:
+    """Collect negative keys during an owner's full canonical JSON load.
+
+    Only the descriptor reader can seed this map. SQLite payloads, even
+    those with matching metadata, never supply capture filters. Use the
+    opened inode, check it after reading, and re-stat on every later save.
+    Never align a filtered record or collapsed review list with filenames.
+    """
+    records = directory.name == "records"
+    directory_key = hash(directory.absolute())
+    current: dict[bytes, Any] = {}
+
+    def read(name: str) -> tuple[str, Any]:
+        text, info = store._read_text_at(fd, name)
+        data = decode(text)
+        if isinstance(data, dict) and len(current) < _MAX_FILES:
+            stamp = _pack_stamp(info, directory_key)
+            if stamp is not None and _stamp(fd, name, directory_key) == stamp:
+                current[stamp] = _record_keys(data) if records else hash(str(data.get("review_id", "")))
+        return text, data
+
+    with store._open_flat_section(directory.parent, directory.name) as fd:
+        yield read
+    memo = _records if records else _reviews
+    memo.entries = current
 
 
 def matching_records(

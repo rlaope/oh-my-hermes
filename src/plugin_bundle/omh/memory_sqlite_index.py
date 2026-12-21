@@ -27,6 +27,7 @@ directory with its own interpreter).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 import hashlib
 import json
@@ -39,6 +40,8 @@ import struct
 import time
 from typing import Any
 
+from . import memory_store_io as store
+from ._memory_capture_scan import capture_seed_reader
 from .memory_recall_support import (
     _memory_index_terms,
     _memory_query_split,
@@ -859,31 +862,49 @@ def _sync_kind_on_connection(
     to_upsert: list[tuple[str, str, int, int, int, int, str, str]] = []
     fts_delete_filenames: list[str] = []
     fts_insert_rows: list[tuple[str, str, str]] = []
-    for position in pending.values():
-        filename, mtime_ns, size, ino, ctime_ns = entries[position]
-        path = directory / filename
+    # A cold owner window already needs every canonical payload. A delta
+    # must not displace the full capture map with just a handful of keys.
+    seed = (
+        compact and collect and pending and len(pending) == len(entries)
+        and store._CAN_SCAN_AT and kind in {"records", "reviews"} and directory.name == kind
+    )
+    with ExitStack() as stack:
         try:
-            if path.is_symlink() or not path.is_file():
+            read_at = stack.enter_context(capture_seed_reader(directory, decode)) if seed else None
+        except OSError:
+            # The scanned section vanished or changed into a link. Do not
+            # retry by pathname or publish a fabricated empty directory.
+            if unreadable is not None:
+                unreadable.extend(sorted([*stat_unreadable, *pending]))
+            return [], 0
+        for position in pending.values():
+            filename, mtime_ns, size, ino, ctime_ns = entries[position]
+            try:
+                if read_at is not None:
+                    raw_text, data = read_at(filename)
+                else:
+                    path = directory / filename
+                    if path.is_symlink() or not path.is_file():
+                        continue
+                    raw_text, data = _read_json_file(path, decode)
+            except (OSError, ValueError, RecursionError):
+                unreadable_names.append(filename)
+                if write_cache:
+                    to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "unreadable", ""))
+                    if kind == "records":
+                        fts_delete_filenames.append(filename)
                 continue
-            raw_text, data = _read_json_file(path, decode)
-        except (OSError, ValueError, RecursionError):
-            unreadable_names.append(filename)
+            if isinstance(data, dict):
+                count += 1
+                if collect:
+                    ordered[position] = data
             if write_cache:
-                to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "unreadable", ""))
-                if kind == "records":
+                to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "ok", raw_text))
+                if kind == "records" and fts5_enabled:
                     fts_delete_filenames.append(filename)
-            continue
-        if isinstance(data, dict):
-            count += 1
-            if collect:
-                ordered[position] = data
-        if write_cache:
-            to_upsert.append((kind, filename, mtime_ns, size, ino, ctime_ns, "ok", raw_text))
-            if kind == "records" and fts5_enabled:
-                fts_delete_filenames.append(filename)
-                record_id = str(data.get("record_id", "") or "") if isinstance(data, dict) else ""
-                if record_id:
-                    fts_insert_rows.append((record_id, filename, record_fts_text(data)))
+                    record_id = str(data.get("record_id", "") or "") if isinstance(data, dict) else ""
+                    if record_id:
+                        fts_insert_rows.append((record_id, filename, record_fts_text(data)))
 
     if kind == "records" and deleted:
         fts_delete_filenames.extend(deleted)

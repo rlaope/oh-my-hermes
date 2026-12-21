@@ -18,6 +18,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -244,10 +245,23 @@ def _open_private_file(path: str, flags: int) -> int:
     return os.open(path, flags, 0o600)
 
 
+def _index_json_chunks(data: dict[str, Any]) -> Iterator[str]:
+    """Bound temporary strings while preserving the canonical pretty JSON."""
+    parts = json.JSONEncoder(indent=2, sort_keys=True).iterencode(data)
+    # Each filename is an encoder fragment. Batch them to avoid both a
+    # write per filename and whole-index copies for the newline and UTF-8.
+    while chunk := "".join(islice(parts, 4096)):
+        yield chunk
+    yield "\n"
+
+
 def atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     """Replace ``path`` whole with private permissions; the store's one write shape."""
     guard_store_write(path)
-    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    chunks = (
+        _index_json_chunks(data) if data.get("schema_version") == MEMORY_INDEX_SCHEMA_VERSION
+        else (json.dumps(data, indent=2, sort_keys=True) + "\n",)
+    )
     tmp = path.with_name(f".{path.name}.{os.getpid()}-{secrets.token_hex(8)}.tmp")
     created_tmp = False
     try:
@@ -260,19 +274,21 @@ def atomic_write_json(path: Path, data: dict[str, Any]) -> None:
                 fd = handle.fileno()
                 if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
                     os.fchmod(fd, 0o600)
-                handle.write(text.encode("utf-8"))
+                for chunk in chunks:
+                    handle.write(chunk.encode("utf-8"))
             tmp.replace(path)
         else:
             with tmp.open("x", encoding="utf-8", newline="") as handle:
                 created_tmp = True
-                handle.write(text)
+                handle.writelines(chunks)
             tmp.chmod(0o600)
             _with_windows_retry(lambda: tmp.replace(path))
             _with_windows_retry(lambda: path.chmod(0o600))
-    except OSError:
+        created_tmp = False
+    finally:
+        # Encoding a later index chunk can also fail after staging began.
         if created_tmp and tmp.exists() and not tmp.is_symlink():
             tmp.unlink()
-        raise
 
 
 def read_json_object(path: Path) -> dict[str, Any] | None:
@@ -446,30 +462,34 @@ _CAN_SCAN_AT = (
 )
 
 
+def _read_text_at(directory_fd: int, name: str) -> tuple[str, os.stat_result]:
+    """Return UTF-8 and the identity of the open file, never of a later replacement."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(name, flags, dir_fd=directory_fd)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("Not a regular file")
+        # Most objects fit in one read. Request the extra byte to
+        # detect growth. Finish short reads before decoding UTF-8.
+        raw = os.read(fd, info.st_size + 1) if 0 <= info.st_size <= 64 * 1024 else b""
+        if len(raw) != info.st_size:
+            with open(fd, "rb", buffering=0, closefd=False) as handle:
+                raw += handle.read()
+        return raw.decode("utf-8"), info
+    finally:
+        os.close(fd)
+
+
 def _read_object_at(
     directory_fd: int, name: str, *, opened: list[os.stat_result] | None = None,
 ) -> dict[str, Any] | None:
     """Read a scanned basename. A late link or FIFO must never redirect or stall a scan."""
-    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
-        fd = os.open(name, flags, dir_fd=directory_fd)
-        try:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode):
-                return None
-            # A cold capture scan can compare the opened file's identity
-            # with the directory entry after reading, without a prior stat.
-            if opened is not None:
-                opened.append(info)
-            # Most objects fit in one read. Request the extra byte to
-            # detect growth. Finish short reads before decoding UTF-8.
-            raw = os.read(fd, info.st_size + 1) if 0 <= info.st_size <= 64 * 1024 else b""
-            if len(raw) != info.st_size:
-                with open(fd, "rb", buffering=0, closefd=False) as handle:
-                    raw += handle.read()
-            data = json.loads(raw.decode("utf-8"))
-        finally:
-            os.close(fd)
+        text, info = _read_text_at(directory_fd, name)
+        if opened is not None:
+            opened.append(info)
+        data = json.loads(text)
     except (OSError, ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
@@ -635,12 +655,17 @@ def _index_files(omh_home: Path, directory: Path) -> list[str]:
     prefix = directory.relative_to(root).as_posix()
 
     def inventory(target: Path | int) -> list[str]:
+        stem = prefix + "/"
+        posix = os.name == "posix"
         with os.scandir(target) as entries:
-            return sorted(
-                f"{prefix}/{entry.name}"
+            paths = [
+                stem + entry.name
                 for entry in entries
-                if os.path.normcase(entry.name).endswith(".json") and entry.is_file(follow_symlinks=False)
-            )
+                if (entry.name if posix else os.path.normcase(entry.name)).endswith(".json")
+                and entry.is_file(follow_symlinks=False)
+            ]
+        paths.sort()
+        return paths
 
     if not directory.exists():
         return []

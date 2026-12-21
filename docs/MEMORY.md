@@ -71,12 +71,20 @@ runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
   every turn. Equal term counts and length bands can reuse a score within
   one selection. Queries and scores are discarded after that selection.
   Capture retains hashed filters, packed file identities and a coarse
-  approval ordering key for up to 131,072 files per section. After finding
-  a visible similarity candidate, the skip-on-duplicate path can rule out
+  approval ordering key for up to 131,072 files per section. When an owner
+  first loads an entire records or reviews section from canonical JSON on
+  supported POSIX systems, that read also populates capture's filters.
+  Each save still lists the files and checks their identities. A possible
+  match, a changed file or a coarse clock requires a fresh read. SQLite
+  hits never supply these filters. In a new process with an existing index,
+  the first save can still require a full scan. After finding a visible
+  similarity candidate, the skip-on-duplicate path can rule out
   weaker hints using an upper bound on term overlap. Exact duplicates,
   subject holders and unresolved ties still require reading the files.
   An ordinary auto-safe capture publishes one inventory under the index
-  lock after approval. An interrupted approval that raises publishes the
+  lock after approval. The writer streams the sorted inventory in batches
+  to a private file and replaces the old index only after encoding succeeds.
+  An interrupted approval that raises publishes the
   pending inventory without new partial record or review paths. Review
   requirements and correction handling are unchanged. Process termination
   during a write can still interrupt publication.
