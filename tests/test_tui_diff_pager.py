@@ -505,6 +505,16 @@ class GitSafetyAndModesTests(unittest.TestCase):
         self.assertTrue(res.timed_out)
         self.assertIn("timed out", res.error)
 
+    def test_new_and_deleted_files_have_one_heading_per_file(self) -> None:
+        raw = ("diff --git a/new b/new\nnew file mode 100644\n--- /dev/null\n+++ b/new\n"
+               "@@ -0,0 +1 @@\n+text\n"
+               "diff --git a/old b/old\ndeleted file mode 100644\n--- a/old\n+++ /dev/null\n"
+               "@@ -1 +0,0 @@\n-text\n")
+        lines, count, added, removed = parse_unified_diff(raw)
+        self.assertEqual((count, added, removed), (2, 1, 1))
+        self.assertEqual([line.text for line in lines if line.kind == DIFF_FILE], ["new", "old"])
+        self.assertEqual(sum(line.kind == DIFF_NOTE for line in lines), 2)
+
     def test_binary_file_and_inert_ansi_osc_stripping(self) -> None:
         raw = (
             "diff --git a/img.png b/img.png\n"
