@@ -4,6 +4,21 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher 1.3.7.** Bots show what they are doing on their faces, poses change smoothly, the Needs you line and the Plans graph close without a cut, follow-ups queue with Ctrl+Enter, and Multi-Bot Rooms gain Kanban, sidebar and task links.
+  - Built-in bot faces show the current work pose on avatars (#3894).
+  - Work poses cross-fade, settle at the end of a turn, and the live face stays after you answer mid-turn (#3913).
+  - Answering the last ask folds the Needs you line away, and the Plans graph fades out with its panel (#4012).
+  - Shift+Enter adds a new line for npm-installed agents running under `node.exe` in Windows terminals (#4011).
+  - Ctrl+Enter queues a follow-up, and queued bubbles get their own controls (#3893).
+  - GPT-Live waits for complete requests and confirmed readiness before handing off or speaking (#3924, #3935), and dictation warns when its model fails to warm up (#3936).
+  - Online Tailscale peers are suggested as SSH host candidates (#3874), and bots can run commands on Remote machines through Hermes named machines (#3748).
+  - Rooms: Kanban cards stack member avatars, show a LiveRing while working and open the linked Hermes task, search finds rooms by member, the sidebar row shows the last activity time, and a room opened from a card returns to Kanban (#3763, #3764, #3791, #3765, #3768, #3704).
+  - Plan cards and the Plans tab show recorded goal criterion status (#3759, #3804).
+  - Bot Chat: reply to a thread from its link, threads explain where their reasoning effort comes from, the selected chat restores its model and reasoning defaults, and the last message you were reading returns across restarts (#3753, #3762, #3761, #3708).
+  - The Diff tab gains a whole-branch scope against the pinned base commit, and per-file totals count lines starting with `--` or `++` (#3752, #3901).
+  - Bot work logs and inline approvals are simpler, per-command durations and Resume placement survive reopening, and selection, focus and pending work are kept (#3668, #3677, #3686, #3690, #3691, #3692).
+  - Sound volume slider, hover cards off, and a steady reading position on resize (#3746); local OMH and Hermes releases are discoverable from the app (#3688).
+  - Fixes: missing bridge dependencies are named at startup (#3705), unsupported gateway requests are declined with JSON-RPC -32601 (#3740, #3741), updates cancelled before handle registration stop (#3770), the Rooms copy checkmark waits for the clipboard write (#3735), and PR dashboard tabs and automation schedule hints are more accessible (#3737, #3734).
 - **A new omher thread shows at the press.** The thread row and its chat open
   at once, marked starting (send held), while `thread.create` runs; a bot whose
   gateway is not running yet took ~10 s before anything appeared. The reply swaps
