@@ -10,7 +10,7 @@
 // Before the first voice call per bot (or via the mode chevron, or when GPT-Live lacks a key), shows VoiceCallCard.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bot, VoiceChatMode, VoiceLiveStatus, VoiceSendOptions } from "../../lib/protocol";
-import { getStore, mustHold, type Chat, type MessageItem } from "../../state/store";
+import { askOpen, getStore, mustHold, subagentEnded, type Chat, type MessageItem } from "../../state/store";
 import { useServerMode } from "../../app/remote";
 import { t, type Key } from "../../i18n";
 import { openTtsStream, type TtsStreamSession } from "./pcmPlayer";
@@ -19,6 +19,7 @@ import { readAloud, setMicBusy, stopSpeech } from "./speech";
 import { allowVoice, blobBase64, canRecord, micFailure, osOf, pickMime, voiceAllowed, voiceFailure } from "./voice";
 import { AudibleWindow, isTtsEcho, isVoiceStopPhrase, unsentReplyDelta, type AudibleHandle } from "./voiceGuard";
 import { LiveUtteranceHold } from "./liveUtteranceHold";
+import { LiveStandby } from "./liveStandby";
 import { toLiveHistory, VoiceLiveSession } from "./voiceLive";
 import { VoiceCallCard } from "./VoiceCallCard";
 import "./voice.css";
@@ -142,10 +143,17 @@ interface LiveState {
   lastTool: string | null;
   pollTimer: number | null;
   utterances: LiveUtteranceHold;
+  standby?: LiveStandby;
 }
 
 function isTurnReply(row: MessageItem): boolean {
   return row.kind === "assistant" && !row.watch && !row.command && !row.id.startsWith("clarify-note-");
+}
+
+function hasLiveChildren(chat: Chat): boolean {
+  const running = (turn: Chat["turn"]) => turn?.fanouts?.some(f => f.subs.some(sub => !subagentEnded(sub)));
+  return !!running(chat.turn) || !!running(chat.lastTurn) ||
+    chat.items.some(row => row.kind === "activity" && running(row.turn));
 }
 
 // Main and thread sends add a local row before turn.start. Even send.ok alone
@@ -199,6 +207,7 @@ export function useVoiceCall({
   onVoiceSend,
   onStop,
   cancelDictation,
+  dictating = false,
 }: {
   bot?: Bot;
   chatKey: string;
@@ -206,6 +215,7 @@ export function useVoiceCall({
   onVoiceSend?: (text: string, opts: VoiceSendOptions) => Promise<void> | void;
   onStop?: () => void;
   cancelDictation: () => void;
+  dictating?: boolean;
 }): VoiceCall {
   const store = getStore().actions;
   const remote = useServerMode().mode === "remote";
@@ -214,6 +224,9 @@ export function useVoiceCall({
   const [engine, setEngine] = useState<VoiceChatMode>("chained");
   const [muted, setMuted] = useState(false);
   const [liveWarning, setLiveWarning] = useState(false);
+  const [standby, setStandby] = useState<"off" | "on" | "ended" | "unavailable">("off");
+  const blocked = useRef(false);
+  blocked.current = offline || dictating || remote || !!bot?.host || !bot || !onVoiceSend;
   const [caption, setCaption] = useState("");
   const [fail, setFail] = useState<Fail | null>(null);
   const [card, setCard] = useState<{ status: VoiceLiveStatus; selected: VoiceChatMode; checking: boolean } | null>(null);
@@ -305,6 +318,8 @@ export function useVoiceCall({
       lv.utterances.dispose();
       lv.session.close();
     }
+    setStandby("off");
+    setCard(null);
     setLiveWarning(false);
     setMuted(false);
     setCaption("");
@@ -333,6 +348,7 @@ export function useVoiceCall({
     return { button: null, strip: null, active: false, cardOpen: false, end: () => {}, closeCard: () => {} };
   }
   const closeCard = () => {
+    gen.current += 1;
     setCard(null);
     requestAnimationFrame(() => callBtnRef.current?.focus());
   };
@@ -819,6 +835,7 @@ export function useVoiceCall({
       return true;
     };
     const settle = () => {
+      lv.standby?.reset();
       lv.delegationId = null;
       lv.unwatchAdmission?.();
       lv.unwatchAdmission = undefined;
@@ -847,6 +864,7 @@ export function useVoiceCall({
         return !!lv.delegationId || mustHold(state, chatKey) || !chat || awaitingTurn(chat);
       },
       repeat: (id, busy) => {
+        lv.standby?.reset();
         const message = busy ? "A task was still in progress. Please ask again." : "Please repeat the full request.";
         if (current() && !session.speak(id, message)) lost();
       },
@@ -902,6 +920,7 @@ export function useVoiceCall({
         onTranscript: (frag) => {
           if (!current()) return;
           if (frag.text) {
+            lv.standby?.reset();
             setLiveWarning(false);
             setCaption((prev) => `${prev}${frag.text}`.slice(-180));
           }
@@ -909,10 +928,12 @@ export function useVoiceCall({
         },
         onSpeakingChange: (isSpeaking) => {
           // Remote audio may already be playing when the data channel opens.
+          lv.standby?.reset();
           speaking = isSpeaking;
           refreshStatus();
         },
         onDelegation: (id, context) => {
+          lv.standby?.reset();
           if (current()) utterances.delegationCreated(id, context);
         },
         onError: (message, fatal) => {
@@ -939,6 +960,20 @@ export function useVoiceCall({
 
     // Stream tool progress, but send only the settled reply to the speech channel.
     lv.pollTimer = window.setInterval(() => {
+      if (lv.standby && ready && current()) {
+        const state = getStore().getState();
+        const chat = state.chats[chatKey];
+        const quiet = !blocked.current && !speaking && !lv.delegationId && !utterances.pending &&
+          chat?.loaded && !mustHold(state, chatKey) && !chat.bgWaiting && !chat.lastTurn?.goalPending &&
+          !hasLiveChildren(chat) && !awaitingTurn(chat) && !chat.items.some(row =>
+            (row.kind === "approval" || row.kind === "clarify") && askOpen(chat.items, row)) &&
+          session.isQuietForStandby();
+        if (lv.standby.poll(performance.now(), !!quiet)) {
+          teardown();
+          setStandby("ended");
+          return;
+        }
+      }
       const id = lv.delegationId;
       if (!current() || !id || !lv.request) return;
       const snap = chatSnapshot(chatKey);
@@ -1013,6 +1048,7 @@ export function useVoiceCall({
   };
 
   const launchMode = async (mode: VoiceChatMode, liveInfo: VoiceLiveStatus) => {
+    if (blocked.current || document.visibilityState === "hidden") return;
     allowVoice("call", bot.name);
     setCard(null);
     if (mode !== liveInfo.mode && liveInfo.supported) {
@@ -1037,7 +1073,7 @@ export function useVoiceCall({
       setFail({ head: off, hint: off === "voice.noApi" && osOf() === "linux" ? "voice.noApiLinux" : undefined });
       return;
     }
-    if (offline) return;
+    if (blocked.current) return;
     setFail(null);
     const my = ++gen.current;
     const stale = () => gen.current !== my || chatKeyRef.current !== chatKey || botRef.current?.name !== bot.name;
@@ -1052,12 +1088,25 @@ export function useVoiceCall({
       return;
     }
     const preferred: VoiceChatMode = info.mode === "gpt-live" ? "gpt-live" : "chained";
-    const needsCard = forceCard || !voiceAllowed("call", bot.name) || (preferred === "gpt-live" && (!info.supported || !info.available));
+    const needsCard = forceCard || standby === "ended" || !voiceAllowed("call", bot.name) || (preferred === "gpt-live" && (!info.supported || !info.available));
     if (needsCard) {
       setCard({ status: info, selected: preferred, checking: false });
       return;
     }
     await launchMode(preferred, info);
+  };
+
+  const toggleStandby = () => {
+    const lv = liveRef.current;
+    if (!lv) return;
+    if (lv.standby) {
+      lv.standby = undefined;
+      lv.session.disableIdleProbe();
+      setStandby("off");
+    } else if (lv.session.enableIdleProbe()) {
+      lv.standby = new LiveStandby();
+      setStandby("on");
+    } else setStandby("unavailable");
   };
 
   const toggleMute = () => {
@@ -1068,6 +1117,7 @@ export function useVoiceCall({
       for (const tr of chainedRef.current.stream.getAudioTracks()) tr.enabled = !next;
     }
     if (liveRef.current) {
+      liveRef.current.standby?.reset();
       liveRef.current.session.setMuted(next);
     }
   };
@@ -1093,7 +1143,7 @@ export function useVoiceCall({
         aria-label={label}
         title={label}
         aria-pressed={active}
-        aria-disabled={off || offline ? true : undefined}
+        aria-disabled={off || offline || (!active && dictating) ? true : undefined}
         onClick={() => {
           if (active) teardown();
           else if (card) closeCard();
@@ -1104,7 +1154,7 @@ export function useVoiceCall({
       >
         <WaveIcon />
       </button>
-      {!active && !off && !offline && (
+      {!active && !off && !offline && !dictating && (
         <button
           type="button"
           className="att-plus voice-call-chev"
@@ -1131,14 +1181,16 @@ export function useVoiceCall({
       checking={card.checking}
       onSelect={(mode) => setCard((prev) => (prev ? { ...prev, selected: mode } : prev))}
       onRecheck={() => {
+        const my = gen.current;
         setCard((prev) => (prev ? { ...prev, checking: true } : prev));
         void store
           .voiceLiveStatus(bot.name)
           .then((next) => {
+            if (my !== gen.current) return;
             setCachedStatus(next);
             setCard((prev) => (prev ? { ...prev, status: next, checking: false } : prev));
           })
-          .catch(() => setCard((prev) => (prev ? { ...prev, checking: false } : prev)));
+          .catch(() => { if (my === gen.current) setCard((prev) => (prev ? { ...prev, checking: false } : prev)); });
       }}
       onStart={(mode) => void launchMode(mode, card.status)}
       onCancel={closeCard}
@@ -1158,12 +1210,22 @@ export function useVoiceCall({
         {muted ? t("voice.callMuted") : t(statusText[status])}
       </span>
       {liveWarning && <span role="alert" className="voice-partial">{t("voice.errFailed")}</span>}
-      {caption && !liveWarning && (
+      {standby === "unavailable" && !liveWarning && <span role="alert" className="voice-partial">{t("voice.standbyUnavailable")}</span>}
+      {caption && !liveWarning && standby !== "unavailable" && (
         <span className="voice-partial" data-testid="voice-call-caption">
           {caption}
         </span>
       )}
       <div className="voice-call-actions">
+        {engine === "gpt-live" && status !== "connecting" && (
+          <button type="button" className={`voice-call-act${standby === "on" ? " on" : ""}`}
+            aria-label={t("voice.standby")} title={t("voice.standby")} aria-pressed={standby === "on"}
+            onClick={toggleStandby} data-testid="voice-call-standby">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <circle cx="8" cy="8" r="6" /><path d="M8 4v4l3 2" />
+            </svg>
+          </button>
+        )}
         <button
           type="button"
           className={`voice-call-act${muted ? " on" : ""}`}
@@ -1186,6 +1248,8 @@ export function useVoiceCall({
       {fail.said && <span className="voice-said">{fail.said}</span>}
       {fail.hint && <span className="voice-said">{t(fail.hint)}</span>}
     </div>
+  ) : standby === "ended" && !dictating ? (
+    <div className="voice-line" role="status" data-testid="voice-standby-ended">{t("voice.standbyEnded")}</div>
   ) : null;
 
   return { button, strip, active, cardOpen: Boolean(card), end: teardown, closeCard };

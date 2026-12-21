@@ -10231,6 +10231,8 @@ class RealtimeVoiceIsRule99(unittest.TestCase):
     without ever calling `/api/audio/voice-config` or exposing provider API keys."""
 
     RULE_99 = (
+        "GPT-Live standby is off by default and applies only to the current call.",
+        "Only an explicit new call can reopen the microphone; there is no background listener.",
         "For active dictation only, a failed STT warm-up yields a nonblocking warning code, "
         "never the error text; only an explicit missing MSVCP140 or MSVCP140_1 DLL "
         "from local STT gets Windows runtime guidance.",
