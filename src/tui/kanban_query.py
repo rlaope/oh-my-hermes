@@ -46,7 +46,7 @@ class BoardQuery:
     project_filter: str = ""
     tenant_filter: str = ""
     limit: int = DEFAULT_PAGE_SIZE
-    cursor: tuple[int, int, int, str] | None = None
+    cursor: tuple[int, int | float, int | float, str] | None = None
     generation: int = 0
 
     def normalized_lens(self) -> str:
@@ -71,7 +71,7 @@ class PageResult:
     board_total: int
     needs_you_count: int
     archive_count: int
-    next_cursor: tuple[int, int, int, str] | None = None
+    next_cursor: tuple[int, int | float, int | float, str] | None = None
     has_more: bool = False
     exact_totals: bool = True
     generation: int = 0
@@ -288,7 +288,7 @@ def query_board_sqlite(
     has_more = len(rows) > limit
     page_rows = rows[:limit]
     tickets: list[Ticket] = []
-    next_cursor: tuple[int, int, int, str] | None = None
+    next_cursor: tuple[int, int | float, int | float, str] | None = None
     for row in page_rows:
         if not task_id_re.fullmatch(row["id"]):
             continue
@@ -308,7 +308,7 @@ def query_board_sqlite(
             provider=row["provider_override"] or "",
         )
         tickets.append(ticket)
-        next_cursor = (int(row["_bucket"]), int(row["_prio"]), int(row["_created"]), row["id"])
+        next_cursor = (int(row["_bucket"]), row["_prio"], row["_created"], row["id"])
 
     return PageResult(
         board=query.board,

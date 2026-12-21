@@ -61,6 +61,26 @@ class KanbanWorkspaceTests(unittest.TestCase):
     def _client(self) -> KanbanClient:
         return KanbanClient({"HERMES_KANBAN_HOME": str(self.fixture_home)})
 
+    def test_fractional_task_times_survive_page_boundaries(self) -> None:
+        from contextlib import closing
+        import sqlite3
+        from omh.tui.kanban_actions import TASK_ID, Ticket, TicketRef
+        from omh.tui.kanban_query import query_board_sqlite
+
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE tasks (id, title, status, assignee, block_kind, claim_lock, worker_pid, "
+                       "model_override, provider_override, created_at REAL)")
+            db.executemany("INSERT INTO tasks (id, title, status, created_at) VALUES (?, 'Example', 'todo', ?)",
+                           [("t-00001", 100.9), ("t-00002", 100.5), ("t-00003", 100.5)])
+            cursor = None
+            for expected in ("t-00001", "t-00002", "t-00003"):
+                db.commit()
+                query = BoardQuery(board="default", lens="all", limit=1, cursor=cursor)
+                page = query_board_sqlite(db, query, None, TASK_ID, Ticket, TicketRef)
+                self.assertEqual([ticket.ref.id for ticket in page.tickets], [expected])
+                cursor = page.next_cursor
+            self.assertIsNone(cursor)
+
     def test_10k_search_beyond_500_archive_and_stable_paging(self) -> None:
         client = self._client()
         # First page on default 10,050 active + 750 archived tasks
