@@ -8984,6 +8984,18 @@ ROUTING_PRECISION_CASES: tuple[RoutingPrecisionCase, ...] = (
         "ultrawork",
     ),
     RoutingPrecisionCase(
+        "declined-start-loop",
+        "A request to leave the loop idle is answered directly",
+        "/ulw-loop please do not start",
+        "answer_directly", "direct_answer", "loop",
+    ),
+    RoutingPrecisionCase(
+        "declined-start-code-review",
+        "Declining a review after its bare name leaves it idle",
+        "code-review don't start",
+        "answer_directly", "direct_answer", "code-review",
+    ),
+    RoutingPrecisionCase(
         "explicit-ulw-loop-stop-is-answered",
         "/ulw-loop stop is about the loop, not a new one",
         "/ulw-loop stop",
@@ -21214,6 +21226,18 @@ ROUTING_INTERVENTION_CASES: tuple[RoutingInterventionCase, ...] = (
         "explicit-omh-code-review-request-dispatches",
         "/omh-code-review with its target reaches the review",
         "/omh-code-review this PR",
+        "dispatch", "code-review", "choose_executor", "handoff",
+    ),
+    RoutingInterventionCase(
+        "requested-start-loop",
+        "A positive request to start a loop still asks for its goal",
+        "/ulw-loop please start",
+        "dispatch", "loop", "ask_goal_boundary", "loop",
+    ),
+    RoutingInterventionCase(
+        "requested-start-code-review",
+        "A server startup constraint preserves the request to review the diff",
+        "code-review do not start the server, review the diff",
         "dispatch", "code-review", "choose_executor", "handoff",
     ),
     RoutingInterventionCase(

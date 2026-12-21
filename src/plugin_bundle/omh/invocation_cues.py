@@ -40,7 +40,7 @@ from .dag_ulw_cues import (
     reports_on_dag_ulw,
     stops_the_run,
 )
-from .name_report_cues import COINED_NAMES, asks_after_the_name
+from .name_report_cues import COINED_NAMES, asks_after_the_name, declines_start
 from . import skill_shortlist as _skill_shortlist
 
 # The skills whose job is reporting the state of work or systems, so a status request after their sigil runs them
@@ -138,6 +138,8 @@ def _names_as_it(folded: str, names: tuple[str, ...]) -> str:
 def invoked_instruction(name: str, rest: str) -> str:
     """`STOP`, `STATUS` or `META` when ``rest``, the words after an explicitly invoked skill (``name``, its canonical
     name), are about the skill or its run, else "": run the skill."""
+    if declines_start(rest):
+        return META  # "don't start" is about the invocation. STOP would cancel an existing loop.
     names, nouns = _own_run(name)
     if stops_the_run(rest, names=names, nouns=nouns):
         return "" if name in STOP_IS_THE_WORK else STOP

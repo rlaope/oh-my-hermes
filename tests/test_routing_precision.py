@@ -131,7 +131,7 @@ class RoutingPrecisionTests(unittest.TestCase):
         # A Russian code-review fragment stays below dispatch (#3604).
         # Story modifiers, a negation, a question and an editing clause stay off the close route (#1789).
         # mobile-pair adds two: a car over Bluetooth and headphones.
-        self.assertEqual(payload["summary"]["case_count"], 1655)
+        self.assertEqual(payload["summary"]["case_count"], 1657)
         self.assertEqual(payload["summary"]["passing_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_case_count"], payload["summary"]["case_count"])
         self.assertEqual(payload["summary"]["negative_passing_count"], payload["summary"]["case_count"])
@@ -215,7 +215,7 @@ class RoutingPrecisionTests(unittest.TestCase):
         # 377 -> 379: the cross-platform calendar question and Sentry concept question are answered directly.
         # 379 -> 380: viewing a Figma frame in presentation mode is answered directly.
         # The new workflow names add six controls and examples that cannot start tasks.
-        self.assertEqual(payload["summary"]["direct_answer_count"], 386)
+        self.assertEqual(payload["summary"]["direct_answer_count"], 388)
         # show-reel's README-link control is answered as a file lookup (+1).
         # "Use OMH to fix the failing test in billing.py" names a file: a file lookup (+1).
         # Copying the skills OMH selected and summarizing the files it picked
@@ -334,7 +334,7 @@ class RoutingPrecisionTests(unittest.TestCase):
         # A Russian review with a bug check dispatches (#3604).
         # Whole story-close requests reach the checklist (#1789).
         # mobile-pair adds two pairing requests (one Korean).
-        self.assertEqual(payload["summary"]["intervention_case_count"], 1520)
+        self.assertEqual(payload["summary"]["intervention_case_count"], 1522)
         self.assertEqual(
             payload["summary"]["intervention_passing_count"], payload["summary"]["intervention_case_count"]
         )
