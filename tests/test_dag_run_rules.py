@@ -1959,3 +1959,140 @@ class RecordReplaceOnWindowsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DepthSpikeTests(unittest.TestCase):
+    """Depth spike: checks required, inconclusive, fail-closed, typed reasons, ESCALATE read.
+
+    Each test reaches its own assertion on the baseline too: what the baseline lacks is reached through the public
+    tool or a stand-in that answers as the baseline behaves, so a red run fails for the stated reason."""
+
+    NODES = [node("api", scope=("a.py",)), node("check", depends_on=("api",), role="verify")]
+
+    def _run(self, criteria: list) -> dict:
+        return dag_run.new_record(PARENT, "feat", "", "", [
+            node("api", scope=("a.py",)), node("check", depends_on=("api",), role="verify"),
+        ], time.time(), criteria=criteria)
+
+    def test_a_criterion_without_check_is_a_teaching_deviation_by_default(self) -> None:
+        record = self._run([{"id": "c1", "text": "the api answers"}])
+        self.assertEqual(record["criteria"], [{"id": "c1", "text": "the api answers"}])
+        found = [item for item in record["lint"] if item.startswith("deviation:check_missing:c1:")]
+        self.assertEqual(len(found), 1)
+        for part in ("has no check", "settles inconclusive", "until a check is added", "Fix:", '"check":',
+                     '"waived":'):
+            self.assertIn(part, found[0])
+        self.assertNotIn("never verified", found[0])
+        self.assertNotIn("strict_checks", record)
+
+    def test_a_blank_waiver_is_invalid_input_without_claiming_strict_mode(self) -> None:
+        with self.assertRaises(dag_run.DagRefusal) as caught:
+            self._run([{"id": "c1", "text": "the api answers", "waived": " "}])
+        self.assertEqual(caught.exception.reason, "invalid_criteria")
+        # The diagnosis names the blank waiver; a tree that refuses any `waived` key says nothing of it.
+        self.assertIn("c1: waived is one short line", caught.exception.say)
+        self.assertNotIn("strict_checks", caught.exception.say)
+
+    def test_strict_checks_refuses_a_criterion_without_check_unless_waived_with_a_reason(self) -> None:
+        unchecked = [{"id": "c1", "text": "the api answers"}]
+        with homes() as home:
+            refused = call(action="define", run="feat", nodes=self.NODES, criteria=unchecked, strict_checks=True)
+            self.assertEqual((refused["status"], refused.get("reason")), ("refused", "check_required"), refused)
+            self.assertIn("Fix:", refused.get("say", "") + json.dumps(refused))
+            bad = call(action="define", run="other", nodes=self.NODES, strict_checks="yes")
+            self.assertEqual(bad.get("reason"), "invalid_strict_checks", bad)
+            waived = [{"id": "c1", "text": "the api answers", "waived": "manual browser check only"}]
+            self.assertEqual(call(action="define", run="feat", nodes=self.NODES, criteria=waived,
+                                  strict_checks=True)["status"], "ok")
+            self.assertIs(record_of(home).get("strict_checks"), True)
+
+    def test_strict_mode_is_part_of_run_identity_on_reuse(self) -> None:
+        waived = [{"id": "c1", "text": "the api answers", "check": "python -m unittest tests.test_api"}]
+        answers = []  # both directions, compared once: one red record, not one per direction
+        for first, second in ((False, True), (True, False)):
+            with homes():
+                defined = call(action="define", run="feat", nodes=self.NODES, criteria=waived, strict_checks=first)
+                again = call(action="define", run="feat", nodes=self.NODES, criteria=waived, strict_checks=second)
+                answers.append((first, second, defined["status"], again["status"], again.get("reason"),
+                                bool(again.get("reused"))))
+        self.assertEqual(answers, [(False, True, "ok", "refused", "run_exists", False),
+                                   (True, False, "ok", "refused", "run_exists", False)])
+        plain = self._run(waived)
+        self.assertEqual(plain["digest"], dag_run.definition_digest(plain["nodes"], plain["criteria"]))
+
+    def test_unobserved_criteria_make_the_verdict_inconclusive_never_verified(self) -> None:
+        record = self._run([{"id": "c1", "text": "the api answers"}])
+        settled(record, "api", "accepted")
+        settled(record, "check", "accepted", unread="docker terminal not up")
+        state, verdict, reasons = finished(record)
+        self.assertEqual(verdict, "inconclusive")
+        self.assertIn("criteria_unobserved:c1", reasons)
+
+    def _settle_checked(self, observe) -> Exception:
+        record = self._run([{"id": "c1", "text": "tests pass", "check": "python -m unittest"}])
+        settled(record, "api", "accepted")
+        now = time.time()
+        target = next(item for item in record["nodes"] if item["id"] == "check")
+        dag_run.hand_out(target, dag_run.derive(record, [], now)[target["id"]]["state"], now, token=True)
+        token = dag_run.attempt_token(target)
+        try:
+            dag_run.settle(record, dag_run.derive(record, [], now), "check", "accepted", "", False,
+                           read_handoff=lambda: (True, ""), now=now,
+                           read_criteria=lambda: (True, "", [f"CRITERION c1 #{token}: met - ran it, 3 passed"]),
+                           verify_observed_criteria=observe)
+        except (dag_run.DagRefusal, RuntimeError) as caught:
+            return caught
+        self.fail("settle accepted a check the runner did not prove")
+
+    def test_a_check_runner_error_fails_closed(self) -> None:
+        def broken(record, node):
+            raise RuntimeError("judge crashed")
+        refusal = self._settle_checked(broken)
+        self.assertEqual(getattr(refusal, "reason", repr(refusal)), "check_error")
+
+    def test_a_failure_reason_outside_the_enum_is_typed(self) -> None:
+        refusal = self._settle_checked(lambda record, node: ("it looked off to me", ["c1"], {}))
+        self.assertEqual(refusal.reason, "criteria_evidence_invalid")
+        self.assertIn(refusal.reason, getattr(dag_run, "FAILURE_REASONS", ()))
+
+    def test_an_escalate_line_in_the_handoff_settles_the_node_escalated(self) -> None:
+        escalation = getattr(dag_run, "handoff_escalation", lambda head: None)  # the baseline reads no ESCALATE
+        signal = getattr(dag_run, "handoff_signal", lambda head: "")
+        head = b"# Report\n- ESCALATE: Postgres or SQLite for the queue?\n```\nESCALATE: quoted\n```\n"
+        self.assertEqual(escalation(head), "Postgres or SQLite for the queue?")
+        self.assertIsNone(escalation(b"```\nESCALATE: quoted\n```\n"))
+        record = dag_run.new_record(PARENT, "feat", "", "", [node("api", scope=("a.py",))], time.time())
+        now = time.time()
+        target = record["nodes"][0]
+        dag_run.hand_out(target, dag_run.derive(record, [], now)["api"]["state"], now)
+        happened = dag_run.settle(record, dag_run.derive(record, [], now), "api", "accepted", "", False,
+                                  read_handoff=lambda: (True, signal(head)), now=now)
+        self.assertEqual(happened, "escalated")
+        self.assertEqual(target["attempts"][-1]["reason"], "Postgres or SQLite for the queue?")
+        self.assertEqual(target["category"], "unspecified-low")
+
+    def test_a_closed_example_fence_never_escalates_and_an_empty_marker_is_skipped(self) -> None:
+        escalation = getattr(dag_run, "handoff_escalation", lambda head: None)
+        signal = getattr(dag_run, "handoff_signal", lambda head: "")
+        examples = (b"````markdown\n```\nESCALATE: sample?\n```\n````\n",
+                    b"- ```text\n  ESCALATE: sample?\n  ```\n",
+                    b"~~~~text\n~~~\nESCALATE: sample?\n~~~~\n",
+                    # review3: a literal bullet inside the fence, a fence in a nested list item, a tilde in the info
+                    b"```text\n- ```\nESCALATE: literal?\n```\n",
+                    b"- 1. ```text\n     ESCALATE: nested?\n     ```\n",
+                    b"~~~path~v2\nESCALATE: example?\n~~~\n")
+        for example in examples:
+            with self.subTest(example=example):
+                self.assertIsNone(escalation(example))
+                self.assertEqual(signal(example), "")
+                record = dag_run.new_record(PARENT, "feat", "", "", [node("api", scope=("a.py",))], time.time())
+                now = time.time()
+                target = record["nodes"][0]
+                dag_run.hand_out(target, dag_run.derive(record, [], now)["api"]["state"], now)
+                happened = dag_run.settle(record, dag_run.derive(record, [], now), "api", "accepted", "", False,
+                                          read_handoff=lambda: (True, signal(example)), now=now)
+                self.assertEqual(happened, "accepted")
+                self.assertEqual(target["category"], "quick")
+        # Each block closes: a real line after it still escalates, and an empty marker is skipped. One comparison.
+        self.assertEqual([escalation(example + b"ESCALATE: real?\n") for example in examples]
+                         + [escalation(b"ESCALATE:\nESCALATE: real?\n")], ["real?"] * (len(examples) + 1))

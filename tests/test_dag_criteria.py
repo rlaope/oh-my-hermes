@@ -558,7 +558,7 @@ class VerdictAndExtendTests(unittest.TestCase):
         self.assertEqual(unchanged, before)
         self.assertEqual(extended["status"], "ok", extended)
         self.assertEqual([item["id"] for item in extended["criteria"]["items"]], ["api", "docs", "csv"])
-        self.assertEqual(unverified["verdict"], "unverified")
+        self.assertEqual(unverified["verdict"], "inconclusive")
         self.assertIn("criteria_unobserved:csv", unverified["verdict_reasons"])
         self.assertIn("not checked yet: csv", unverified["say"])
         self.assertIn("2/3 criteria met", unverified["status_line"])
@@ -578,7 +578,7 @@ class VerdictAndExtendTests(unittest.TestCase):
         check = next(item for item in record["nodes"] if item["id"] == "check")
         self.assertNotIn("criteria", check["attempts"][-1])
         self.assertEqual(dag_run.goal_verdict(record, derived),
-                         ("unverified", ["handoff_not_checked:check", "criteria_unobserved:api,docs"]))
+                         ("inconclusive", ["handoff_not_checked:check", "criteria_unobserved:api,docs"]))
 
     def test_a_criterion_left_unmet_by_the_newest_accepted_check_is_named(self) -> None:
         record = dag_run.new_record(PARENT, "feat", "", "", NODES, 1.0, criteria=CRITERIA)
@@ -703,7 +703,7 @@ class BackendTests(unittest.TestCase):
                 settled = self._settle_with(answer_for)
                 # Unread: accepted stands with its handoff not checked, records nothing, and verifies nothing.
                 self.assertEqual(settled["status"], "ok", settled)
-                self.assertEqual(settled["verdict"], "unverified", settled)
+                self.assertEqual(settled["verdict"], "inconclusive", settled)
                 self.assertIn("handoff_not_checked:check", settled["verdict_reasons"])
                 row = next(item for item in settled["nodes"] if item["id"] == "check")
                 self.assertIs(row.get("handoff_checked"), False, row)
@@ -938,7 +938,7 @@ class ViewAgreementTests(unittest.TestCase):
         derived = dag_run.derive(record, [], 100.0)
         result = json.loads(dag_tool._result("status", record, derived, None, now=100.0))
         self.assertEqual(dag_run.goal_verdict(record, derived),
-                         ("unverified", ["handoff_not_checked:check", "criteria_unobserved:api,docs"]))
+                         ("inconclusive", ["handoff_not_checked:check", "criteria_unobserved:api,docs"]))
         self.assertIn("0/2 criteria met", result["status_line"])
         self.assertIn("Goal criteria: 0/2 criteria met; not checked yet: api, docs.", result["say"])
         self.assertEqual([item["status"] for item in result["criteria"]["items"]], ["unchecked", "unchecked"])
@@ -1077,6 +1077,7 @@ def _settled_digest(home, settled: dict) -> str:
     return _sha(json.dumps({"record": _scrub(record), "result": _scrub(settled)}, sort_keys=True))
 
 
+# Re-pinned for the depth spike: a criterion without `check` now adds a `deviation:check_missing` lint.
 # Captured from origin/main b201a490a (the same scenarios, before the probe read whole answers). Re-pinned after the
 # `no_review_focus` lint and the shared-machine line (g62-dag) to f5887e06... / 48acf375..., and after lifecycle
 # `stage` on attempts and node rows (#3309); dropping `stage` alone reproduces the previous pins
@@ -1084,7 +1085,24 @@ def _settled_digest(home, settled: dict) -> str:
 # 48acf3751b456d69f27a299415f02279057d66ef7db1bb9b63c2ecae343f83f6.
 # Re-pinned for the remote_backend observation in settle replies and records (#3754).
 MAIN_NO_CRITERIA_FILE_SHA = "a03f2255da3675df115925f47f3e21717cd6e3487a9b92e546751bf47f8618db"
-MAIN_CRITERIA_SHELL_SHA = "cb2261a847dcceff999ecd6189b22b362736ab06005e671d34a406ce758989dc"
+MAIN_CRITERIA_SHELL_SHA = "c00c48c138f01872cc3be2519cfc52afdc95586a8b072e25037b996f4cf150cd"
+
+
+class FencedEscalateTests(unittest.TestCase):
+    def test_an_escalate_line_inside_a_closed_fence_leaves_the_node_accepted(self) -> None:
+        """review3: a literal bullet inside a fence, a fence in a nested list item, a tilde in a tilde fence's info.
+        Mutation: strip list marks off fence content, or one container only, or refuse `~` in tilde info."""
+        for example in ("```text\n- ```\nESCALATE: literal?\n```\n",
+                        "- 1. ```text\n     ESCALATE: nested?\n     ```\n",
+                        "~~~path~v2\nESCALATE: example?\n~~~\n"):
+            with self.subTest(example=example), homes() as home:
+                slots_table(home)
+                call(action="define", run="feat", nodes=NODES)
+                handoff(home, "feat", "build", example)
+                settled = call(action="settle", run="feat", node="build", outcome="accepted")
+                build = next(item for item in record_of(home)["nodes"] if item["id"] == "build")
+                self.assertEqual((settled["status"], build["attempts"][0]["outcome"], build["category"],
+                                  len(build["attempts"])), ("ok", "accepted", "quick", 1), settled)
 
 
 class ExistenceProbeTests(unittest.TestCase):

@@ -49,7 +49,7 @@ END = "end"  # the title an end moment opens with
 END_STATES = ("done", "stopped", "cancelled")
 SAVED_PREFIX = "Saved DAG snapshot"
 # The goal verdicts an end title adds (`dag_run.VERDICTS`, held equal by tests/test_dag_transcript.py).
-VERDICTS = ("verified", "unverified", "verify_failed")
+VERDICTS = ("verified", "unverified", "inconclusive", "verify_failed")
 INDENT = "  "
 
 
@@ -149,7 +149,7 @@ def settled_run(payload: Mapping[str, Any], previous: str) -> str:
     result = _tool_result(payload)
     if (result is None or result.get("schema_version") != "omh_dag_result/v1" or result.get("status") != "ok"
             or result.get("state") not in ("running", "needs_repair", "stopped", "done")
-            or (result.get("state") == "done" and result.get("verdict") != "unverified")
+            or (result.get("state") == "done" and result.get("verdict") not in ("unverified", "inconclusive"))
             or any(result.get(k) for k in ("next_refused", "calls", "exports", "held_for_slots", "stuck"))
             # An extension can queue a second check behind the one already issued to this parent.
             # A queue alone is not a hand-out. dag_followup rechecks the current assignment on disk.

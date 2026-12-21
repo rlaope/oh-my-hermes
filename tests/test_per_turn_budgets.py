@@ -800,6 +800,8 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(legacy["description"].count(parked_note), 1)
         legacy["description"] = legacy["description"].replace(parked_note, "", 1)
         properties = legacy["parameters"]["properties"]
+        # `strict_checks` (+116) is funded by its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry (depth spike); strip it here.
+        self.assertEqual(properties.pop("strict_checks")["type"], "boolean")
         self.assertEqual(properties.pop("handle")["maxLength"], 120)
         self.assertEqual(properties.pop("wake_at")["type"], ["string", "number"])
         self.assertEqual(properties["outcome"]["enum"].count("parked"), 1)
@@ -1055,10 +1057,11 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         self.assertEqual(without_owner(live), 132)
         self.assertEqual(without_export_owner(live), 3)
         self.assertEqual(without_role(live), 85)
+        live["parameters"]["properties"].pop("strict_checks")  # funded separately (+116, depth spike)
         delta = len(json.dumps(live, sort_keys=True, ensure_ascii=False)) - len(encoded)
         self.assertEqual(
             per_turn_context.plugin_tool_schema_chars_by_tool()["omh_dag"] - len(encoded) - delta,
-            75 + 20 + 85 + 70 + 62 + 3 + 37 + 145 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39 + 218,
+            75 + 20 + 85 + 70 + 62 + 3 + 37 + 145 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39 + 218 + 116,
         )
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, 429)  # Measured feature cap, not general headroom.

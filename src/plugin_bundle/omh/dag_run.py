@@ -149,7 +149,7 @@ MAX_CRITERIA: Final = 12
 MAX_CRITERION_CHARS: Final = MAX_GOAL_CHARS
 MAX_CRITERION_CHECK_CHARS: Final = 240
 CRITERION_FIELDS: Final = frozenset({"id", "text"})
-CRITERION_OPTIONAL_FIELDS: Final = frozenset({"check"})
+CRITERION_OPTIONAL_FIELDS: Final = frozenset({"check", "waived"})
 _CRITERION_CHECK_SHELL_META: Final = re.compile(r"[\n\r;&|`$<>(){}]")
 # What a verify node's handoff says per criterion (`criterion_statuses`); a view adds `unchecked` (no read yet).
 CRITERION_STATUSES: Final = ("met", "unmet", "unobserved")
@@ -177,6 +177,15 @@ MAX_PARKS: Final = 3
 LONG_WAIT_MINUTES: Final = 10
 # The handoff line a child that hands a wait back starts with; the parent settles that node `parked`.
 PARKED_PREFIX: Final = "PARKED:"
+# A handoff line starting with this hands a judgement back: the node settles escalated with the question as reason.
+ESCALATE_PREFIX: Final = "ESCALATE:"
+HANDOFF_ESCALATE: Final = "handoff_escalate"
+# The fixed set of reasons a checked criterion can fail on; anything else a runner says is `criteria_evidence_invalid`.
+FAILURE_REASONS: Final = frozenset({"criteria_unmet", "criteria_unobserved", "criteria_evidence_missing",
+                                    "criteria_evidence_invalid", "check_error",
+                                    # the runner's own reasons (kanban_dag_evidence) pass through unchanged
+                                    "criteria_evidence_failed", "criteria_evidence_skipped",
+                                    "criteria_evidence_stale"})
 MAX_HANDLE_CHARS: Final = 120
 MAX_PARK_SECONDS: Final = 24 * 3600
 MAX_RECORD_BYTES: Final = 262_144
@@ -303,7 +312,7 @@ _TYPED_HANDOFF_PATH: Final = re.compile(
 ROLES: Final = ("build", "baseline", "verify", "review")
 DEFAULT_ROLE: Final = "build"
 # A run's goal verdict (`goal_verdict`), apart from its state: a ``done`` run may be ``unverified``.
-VERDICTS: Final = ("verified", "unverified", "verify_failed")
+VERDICTS: Final = ("verified", "unverified", "inconclusive", "verify_failed")
 # What a goal verdict is (`goal_verdict`), carried wherever the verdict leaves the tool's own payload.
 VERDICT_CLAIM_BOUNDARY: Final = (
     "A goal verdict derived from the dag run record: the outcomes the parent settled, Hermes' child status and the "
@@ -912,7 +921,22 @@ def _review_focus(value: object, node_id: str) -> str:
     return text
 
 
-def _validated_criteria(raw: object, taken: Sequence[str] = ()) -> list[dict[str, str]]:
+def check_teaching(criterion_id: str) -> str:
+    """What a criterion with neither `check` nor `waived` breaks, why it matters, and how to fix it."""
+    return (f"Criterion {criterion_id} has no check: no command runs to prove it. It counts as met only on the "
+            "child's own CRITERION line; when no such line is read, the run settles inconclusive on it until a check "
+            "is added. Fix: give one plain command that passes only when it holds, e.g. "
+            f'{{"id": "{criterion_id}", "text": "...", "check": "python -m unittest tests.test_api"}}, or say why no '
+            f'command can, e.g. {{"id": "{criterion_id}", "text": "...", "waived": "manual browser check only"}}.')
+
+
+def _check_lint(record: Mapping[str, Any]) -> list[str]:
+    """A declared deviation per criterion with neither `check` nor `waived` (refused instead under strict_checks)."""
+    return [f"deviation:check_missing:{item['id']}: {check_teaching(item['id'])}"
+            for item in run_criteria(record) if not item.get("check") and not item.get("waived")]
+
+
+def _validated_criteria(raw: object, taken: Sequence[str] = (), *, strict: bool = False) -> list[dict[str, str]]:
     """The goal criteria as given at define (``taken`` empty) or extend (``taken``: the ids the run already has).
 
     Each is ``{id, text}``: an id as a node's, and one plain line. New ids
@@ -959,6 +983,18 @@ def _validated_criteria(raw: object, taken: Sequence[str] = ()) -> list[dict[str
                 raw_check, MAX_CRITERION_CHECK_CHARS, "invalid_criteria",
                 f"Criterion {criterion_id}: check is one plain command or check identity without shell "
                 f"metacharacters, at most {MAX_CRITERION_CHECK_CHARS} characters.", preserve_spaces=True)
+        elif item.get("waived") is None and not strict:
+            pass  # taught by `_check_lint` and recorded as a declared deviation, not refused
+        elif item.get("waived") is None:
+            raise DagRefusal("check_required", check_teaching(criterion_id) + " (strict_checks is on.)")
+        else:
+            waived = item.get("waived")
+            if not isinstance(waived, str) or not waived.strip():
+                raise DagRefusal("invalid_criteria",
+                                 f"Criterion {criterion_id}: waived is one short line saying why no command can "
+                                 "check it; leave it out to keep the criterion unchecked.")
+            cleaned["waived"] = _plain(waived, MAX_REASON_CHARS, "invalid_criteria",
+                                       f"Criterion {criterion_id}: waived is one short line.")
         criteria.append(cleaned)
     return criteria
 
@@ -1404,7 +1440,7 @@ def fast_say(reasons: Sequence[str]) -> str:
 
 def run_lint(record: Mapping[str, Any], *, defining: bool = True) -> list[str]:
     """The run's lint as its record keeps it: `lint`, less what a fast run does not need (`FAST_QUIET_LINT`)."""
-    findings = [*lint(record["nodes"], defining=defining), *_handoff_lint(record)]
+    findings = [*lint(record["nodes"], defining=defining), *_handoff_lint(record), *_check_lint(record)]
     if record.get("fast"):
         findings = [finding for finding in findings if finding not in FAST_QUIET_LINT]
     return findings
@@ -1572,7 +1608,8 @@ def _validated_max_repair_cycles(value: object) -> int | None:
 
 
 def definition_digest(nodes: Sequence[Mapping[str, Any]], criteria: Sequence[Mapping[str, str]] = (),
-                      *, fast: bool = False, max_repair_cycles: int | None = None) -> str:
+                      *, fast: bool = False, max_repair_cycles: int | None = None,
+                      strict_checks: bool = False) -> str:
     # A build role is left out, so a run stored before nodes carried a role, defined again unchanged, is the same run.
     shape: object = [{key: node[key] for key in sorted(NODE_FIELDS)
                       if key in node and (key != "role" or node[key] != DEFAULT_ROLE)}
@@ -1587,13 +1624,16 @@ def definition_digest(nodes: Sequence[Mapping[str, Any]], criteria: Sequence[Map
     if max_repair_cycles is not None and max_repair_cycles != MAX_REPAIR_CYCLES:
         # An opt-in extended repair budget changes the run's contract; default runs keep the digest they always had.
         shape = {"max_repair_cycles": max_repair_cycles, "nodes": shape}
+    if strict_checks:
+        # A strict run refuses unchecked criteria, so reuse must not cross modes; default runs keep their digest.
+        shape = {"strict_checks": True, "nodes": shape}
     return hashlib.sha256(json.dumps(shape, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
 def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes: object, now: float, *,
                oneshot_limit: int | None = None, oneshot_spent: int = 0,
                named_roles: bool = True, criteria: object = None, fast: object = False,
-               max_repair_cycles: object = None,
+               max_repair_cycles: object = None, strict_checks: object = False,
                owners: Collection[str] = EXTERNAL_OWNERS) -> dict[str, Any]:
     """A validated run record. ``oneshot_limit`` and ``oneshot_spent``: the one-shot child budget and the children
     this process already started against it; a graph over what is left is refused. ``named_roles=False`` leaves
@@ -1608,6 +1648,8 @@ def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes:
         raise DagRefusal("empty_graph", "A run needs at least one node.")
     if fast is not None and not isinstance(fast, bool):
         raise DagRefusal("invalid_fast", "fast is true or false.")
+    if strict_checks is not None and not isinstance(strict_checks, bool):
+        raise DagRefusal("invalid_strict_checks", "strict_checks is true or false.")
     repair_cap = _validated_max_repair_cycles(max_repair_cycles)
     if len(raw_nodes) > MAX_NODES:
         raise DagRefusal("too_many_nodes", f"A run holds at most {MAX_NODES} nodes; split the goal into phases.")
@@ -1623,7 +1665,8 @@ def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes:
     title = _plain(name, MAX_NAME_CHARS, "invalid_name", "The run needs a short name.") if name else run
     stated = _plain(goal, MAX_GOAL_CHARS, "invalid_goal", GOAL_REFUSED) if goal else ""
     # An empty list is no criteria: the run is as one defined without them.
-    checks = _validated_criteria(criteria) if criteria is not None and criteria != [] else []
+    checks = (_validated_criteria(criteria, strict=strict_checks is True)
+              if criteria is not None and criteria != [] else [])
     # Decided here, once, and stored: a run already recorded never recomputes it.
     ineligible = fast_ineligible(nodes)
     adopt_fast = fast is True and not ineligible
@@ -1639,7 +1682,8 @@ def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes:
         "run": run,
         "name": title,
         "goal": stated,
-        "digest": definition_digest(nodes, checks, fast=adopt_fast, max_repair_cycles=repair_cap),
+        "digest": definition_digest(nodes, checks, fast=adopt_fast, max_repair_cycles=repair_cap,
+                                    strict_checks=strict_checks is True),
         "defined_at": now,
         "updated_at": now,
         "cancelled_at": None,
@@ -1652,11 +1696,13 @@ def new_record(session_id: str, run: str, name: object, goal: object, raw_nodes:
         record["fast"] = True
     if repair_cap is not None:
         record["max_repair_cycles"] = repair_cap
+    if strict_checks is True:
+        record["strict_checks"] = True
+    if checks:
+        record["criteria"] = checks
     record["lint"] = run_lint(record)
     if fast is True and ineligible:
         record["lint"].append(f"fast_ineligible:{','.join(ineligible)}")
-    if checks:
-        record["criteria"] = checks
     return record
 
 
@@ -1970,7 +2016,12 @@ def goal_verdict(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, A
         reasons.append("workspace_changes_unverified")
         if verdict == "verified":
             verdict = "unverified"
-    return ("unverified", [*reasons, *missing]) if missing else (verdict, reasons)
+    if not missing:
+        return verdict, reasons
+    # Nothing observed is no pass and no fail: inconclusive, which nothing reads as verified.
+    unseen = any(item.startswith("criteria_unobserved:") for item in missing)
+    unmet = any(item.startswith("criteria_unmet:") for item in missing)
+    return ("inconclusive" if unseen and not unmet else "unverified"), [*reasons, *missing]
 
 
 def _checks_verdict(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> tuple[str, list[str]]:
@@ -3125,28 +3176,130 @@ def wake(record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], node_
 
 
 def hands_a_wait_back(head: bytes) -> bool:
-    """Whether a handoff's head has a line starting with `PARKED_PREFIX`: its child left the work waiting.
+    """Whether a handoff's head has a line starting with `PARKED_PREFIX` outside a closed code fence."""
+    return _handed_back_line(head, PARKED_PREFIX) is not None
+
+
+def handoff_escalation(head: bytes) -> str | None:
+    """The question of a handoff line starting with `ESCALATE_PREFIX` outside a closed code fence, else None."""
+    line = _handed_back_line(head, ESCALATE_PREFIX, skip_empty=True)
+    if line is None:
+        return None
+    question = line.split(ESCALATE_PREFIX, 1)[1].strip(" \t\r*_`")
+    return question or None
+
+
+def handoff_signal(head: bytes) -> str:
+    """What a read handoff hands back to `settle` beside ``found``: a wait, an escalation, or nothing."""
+    if hands_a_wait_back(head):
+        return HANDOFF_PARKED
+    question = handoff_escalation(head)
+    return f"{HANDOFF_ESCALATE}:{question}" if question else ""
+
+
+_LIST_ITEM_MARK: Final = re.compile(r"(?:[-*+]|\d{1,9}[.)])(?= |$)")
+
+
+def _open_containers(line: str) -> tuple[list[object], str]:
+    """The block quote marks and list items a line opens, outermost first, and the text inside them.
+
+    A quote is ``">"``; a list item is the column its content starts at, relative to the container before it
+    (CommonMark: the mark, then one to four spaces; more than four, or none after the mark, counts as one).
+    """
+    chain: list[object] = []
+    rest = line.expandtabs(4)
+    while True:
+        spaces = len(rest) - len(rest.lstrip(" "))
+        body = rest[spaces:]
+        if spaces > 3:
+            return chain, rest
+        if body.startswith(">"):
+            chain.append(">")
+            rest = body[2:] if body.startswith("> ") else body[1:]
+            continue
+        mark = _LIST_ITEM_MARK.match(body)
+        if not mark:
+            return chain, rest
+        after = body[mark.end():]
+        gap = len(after) - len(after.lstrip(" "))
+        gap = 1 if not after.strip() or gap > 4 else gap
+        chain.append(spaces + mark.end() + gap)
+        rest = after[gap:]
+
+
+def _continued(line: str, chain: list[object]) -> tuple[int, str]:
+    """How many of the open containers ``chain`` holds ``line`` stays in, outermost first, and the text inside them.
+
+    A quote needs its ``>``; a list item needs its content column, which a blank line keeps. Nothing else is
+    stripped, so inside a fence a ``-`` or ``1.`` is content, not a new list item.
+    """
+    rest = line.expandtabs(4)
+    for kept, container in enumerate(chain):
+        spaces = len(rest) - len(rest.lstrip(" "))
+        if container == ">":
+            if spaces > 3 or rest[spaces:spaces + 1] != ">":
+                return kept, rest
+            rest = rest[spaces + 1:]
+            rest = rest[1:] if rest.startswith(" ") else rest
+        elif not rest.strip():
+            rest = ""
+        elif spaces < int(container):  # type: ignore[call-overload]
+            return kept, rest
+        else:
+            rest = rest[int(container):]  # type: ignore[call-overload]
+    return len(chain), rest
+
+
+def _fence_run(text: str) -> str:
+    """The fence mark (three or more backticks or tildes) ``text`` starts with after at most three spaces, else ""."""
+    bare = text[len(text) - len(text.lstrip(" ")):] if len(text) - len(text.lstrip(" ")) <= 3 else ""
+    if bare[:1] not in ("`", "~"):
+        return ""
+    run = len(bare) - len(bare.lstrip(bare[0]))
+    return bare[:run] if run >= 3 else ""
+
+
+def _handed_back_line(head: bytes, prefix: str, *, skip_empty: bool = False) -> str | None:
+    """Whether a handoff's head has a line starting with ``prefix``: its child handed the work back.
 
     List, quote, emphasis and heading marks before it do not hide it (``- PARKED:``, ``**PARKED:**``); a sentence
     that only mentions the word is no hand-back, and neither is a line inside a fenced code block (a node that
-    documents this protocol quotes one). Only a block that opens and closes hides a line: a one-line
-    ```` ```cmd``` ```` is inline code, and a fence nothing closes hides nothing, so neither lets unfinished work
-    through as accepted.
+    documents this protocol quotes one). Fences follow CommonMark: an opener is three or more backticks or tildes
+    (a backtick fence's info holds no backtick, so ```` ```cmd``` ```` is inline code); it may sit in block quotes
+    and nested list items, and its lines are read inside those same containers only, so a ``- ```` quoted in the
+    block is content, not a new opener. It closes on a bare run of its own mark at least as long as the opener, in
+    the same containers. Only a block that closes hides a line: a fence nothing closes (or whose list item or quote
+    ends first) hides nothing, so unfinished work is never accepted. ``skip_empty``: a prefix with nothing after it
+    is no hand-back, and the scan goes on.
     """
-    fence = ""       # the mark of the block the line is in
-    inside = False   # a line of that block starts with the prefix
+    fence = ""                      # the opening mark of the block the scan is in
+    chain: list[object] = []        # the containers open on the last line (a fence's: those it opened in)
+    inside: str | None = None       # a line of that block starts with the prefix
     for line in head.decode("utf-8", errors="replace").split("\n"):
-        bare = line.lstrip(" \t>")
-        mark = bare[:3] if bare[:3] in ("```", "~~~") else ""
-        if mark and not fence and mark[0] not in bare.lstrip(mark[0]):
-            fence, inside = mark, False
-        elif mark and mark == fence and not bare.strip(mark[0] + " \t\r"):
-            fence = ""
-        elif line.lstrip(" \t-*>#`_").startswith(PARKED_PREFIX):
-            if not fence:
-                return True
-            inside = True
-    return bool(fence) and inside
+        line = line.rstrip("\r")
+        kept, rest = _continued(line, chain)
+        if fence and kept == len(chain):
+            run = _fence_run(rest)
+            if run and run[0] == fence[0] and len(run) >= len(fence) and not rest.strip(" ")[len(run):]:
+                fence, inside = "", None
+                continue
+            text = line.lstrip(" \t-*>#`_")
+            if text.startswith(prefix) and not (skip_empty and not text[len(prefix):].strip(" \t*_`")):
+                inside = inside or text
+            continue
+        if fence and inside:  # a list item or quote ended before a closer: the block never closed
+            return inside
+        fence = ""
+        opened, rest = _open_containers(rest)
+        chain = chain[:kept] + opened
+        run = _fence_run(rest)
+        if run and not (run[0] == "`" and "`" in rest.lstrip(" ")[len(run):]):
+            fence, inside = run, None
+            continue
+        text = line.lstrip(" \t-*>#`_")
+        if text.startswith(prefix) and not (skip_empty and not text[len(prefix):].strip(" \t*_`")):
+            return text
+    return inside if fence else None
 
 
 def _park_deadline(value: object, now: float) -> float:
@@ -3290,6 +3443,12 @@ def settle(
         else:
             found, unread = read_handoff()
         handed_back = unread == HANDOFF_PARKED
+        if unread.startswith(HANDOFF_ESCALATE + ":"):
+            question, unread = unread.split(":", 1)[1], ""
+            if outcome == "accepted":
+                result = _escalate(nodes[node_id], question, now)
+                dag_workspace.finish(record, nodes[node_id], "escalated", child_tools(child), read_workspace)
+                return result
         if handed_back:
             unread = ""  # the file was read: only ``accepted`` minds the line
         if outcome == "accepted" and not found and not unread:
@@ -3344,7 +3503,13 @@ def settle(
                              f"Checks {', '.join(checked)} are unobserved on a remote backend. Settle blocked.")
         if verify_observed_criteria is None:
             raise DagRefusal("criteria_evidence_missing", f"No runner evidence for {', '.join(checked)}.")
-        ev_reason, ev_ids, observed_summary = verify_observed_criteria(record, nodes[node_id])
+        try:
+            ev_reason, ev_ids, observed_summary = verify_observed_criteria(record, nodes[node_id])
+        except Exception as error:  # a runner or judge that errs proves nothing: fail closed
+            raise DagRefusal("check_error", f"Node {node_id} cannot be accepted: the check runner failed "
+                             f"({type(error).__name__}). Run the check again, or settle failed/blocked.") from None
+        if ev_reason and ev_reason not in FAILURE_REASONS:
+            ev_reason = "criteria_evidence_invalid"
         if not ev_reason:
             ev_ids = [cid for cid in checked if observed_summary.get(cid, {}).get("status") != "passed"]
             if ev_ids:
@@ -3952,7 +4117,8 @@ def extend(
             )
         node.update(origin=f"{origin_tag}:{len(rounds) + 1}", found_by=origin)
     _require_oneshot_room(record, added, oneshot_remaining, "extend round")
-    more = (_validated_criteria(criteria, [item["id"] for item in run_criteria(record)])
+    more = (_validated_criteria(criteria, [item["id"] for item in run_criteria(record)],
+                                strict=record.get("strict_checks") is True)
             if criteria is not None and criteria != [] else [])
     record["nodes"].extend(added)
     record.setdefault(rounds_key, []).append([str(node["id"]) for node in added])
