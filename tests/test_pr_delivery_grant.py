@@ -30,6 +30,7 @@ from unittest import mock
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
+from _module_patch import patch_modules
 
 load_local_package()
 
@@ -374,14 +375,14 @@ class AttendedSessionTests(_Home):
             with self.subTest(command=command):
                 self.assertIsNone(self.terminal(command))
 
-    @mock.patch.dict("sys.modules", {"gateway.session_context": None})
     def test_single_query_attendance_agrees_after_the_gateway_context_ends(self):
+        self.enterContext(patch_modules({"gateway.session_context": None}))
         session_attendance.note_session_platform("interactive", "cli")
         session_attendance.note_session_platform("single", "oneshot")
         context = SimpleNamespace(get_session_env=lambda name, default: (
             "oneshot" if name == session_attendance.SESSION_SOURCE_ENV else default
         ))
-        with mock.patch.dict("sys.modules", {"gateway.session_context": context}):
+        with patch_modules({"gateway.session_context": context}):
             session_attendance.note_session_platform("gateway", "cli")
 
         # The later tool hook has neither the gateway context nor a process marker.
@@ -398,7 +399,7 @@ class AttendedSessionTests(_Home):
 
     def test_an_empty_gateway_context_does_not_hide_the_process_marker(self):
         context = SimpleNamespace(get_session_env=lambda name, default: default)
-        with mock.patch.dict("sys.modules", {"gateway.session_context": context}), mock.patch.dict(
+        with patch_modules({"gateway.session_context": context}), mock.patch.dict(
             os.environ, {session_attendance.SINGLE_QUERY_SESSION_ENV: "1"}
         ):
             self.assertTrue(gate.nobody_can_answer("standalone"))
