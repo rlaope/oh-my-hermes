@@ -219,3 +219,69 @@ to 1,003,837 bytes. The process peak RSS stayed at 112.84 MB. A separate
 short probe reproduced the growth and clearing of the existing bounded
 clean-string cache. That cache explains part of the change. A peak RSS
 counter cannot show when resident memory falls.
+
+## Larger owner sessions and reviewed saves
+
+**Revisions.** The baseline is `4f569b5dc`, which already includes the
+focused lookup and capture changes. The candidate is `4594735af`. This
+comparison isolates the additional work on large reads and reviewed
+saves. It measures OMH code. Model execution and messaging are outside
+the measured intervals.
+
+### Repeated reads at 100,000 records
+
+One baseline process, then one candidate process on the same shared
+arm64 Mac, APFS, CPython 3.14.7 and SQLite 3.53.1. Both used the same
+100,000 synthetic service records and 100,000 reviews. Every fifth
+record belongs to another project. The runner verified file contents
+and names before and after each process, starting with fresh sidecars,
+profiles and provider state. It timed the calls and fixed clock from
+`memory_runtime.py` without the final allocation trace. To repeat in
+each checkout, use the candidate's probe script with that checkout
+on PYTHONPATH. The standalone command recreates the corpus each time.
+
+```sh
+PYTHONHASHSEED=0 PYTHONPATH=. /usr/bin/time -l .venv/bin/python -P \
+  tools/benchmarks/memory_runtime.py prefetch --records 100000 --repeats 1 --no-trace
+```
+
+Each cell shows baseline → candidate in milliseconds. The first pass
+starts after provider initialization. Warm means one more pass over
+the same five queries, in the same session. The provider can withhold
+items already delivered. All ten returned texts matched by SHA-256,
+including empty responses. A new session recovered `record_099999`
+on each arm and its complete response also matched.
+
+| Query | First wall ms | Warm wall ms | Warm CPU ms |
+| --- | ---: | ---: | ---: |
+| specific | 35,264.30 → 5,988.99 | 8,880.05 → 4,415.10 | 7,429.58 → 3,797.60 |
+| miss | 11,564.33 → 4,802.48 | 7,867.39 → 6,300.05 | 7,646.87 → 5,614.06 |
+| multilingual | 10,932.24 → 6,297.20 | 13,633.36 → 6,019.83 | 9,089.28 → 5,227.95 |
+| broad | 10,588.84 → 5,617.80 | 10,263.25 → 6,427.22 | 8,097.59 → 5,725.76 |
+| tag | 7,611.54 → 5,332.14 | 11,503.89 → 5,021.35 | 7,751.15 → 3,970.98 |
+| Median | 10,932.24 → 5,617.80 | 10,263.25 → 6,019.83 | 7,751.15 → 5,227.95 |
+
+Peak process RSS including initialization and the fresh session was
+1,422.02 → 1,044.02 decimal MB. The provider still checks file identities,
+restores pages and ranks the eligible corpus. Timings vary with load,
+and neither a latency guarantee nor sublinear scaling follows from this
+pair. Oversized, unreadable or changing inputs can require a full read.
+
+### Saves through the Hermes memory manager
+
+Hermes Agent `a6a705983d`, local provider only. Four disposable CLI
+profiles per arm in baseline/candidate/candidate/baseline then reverse
+order. Each profile made 30 calls to `omh_remember` with action `save`
+and the summary "The archive for flight QZ{2246+i} is in blue cabinet
+{318+i}." for integer i from 0 through 29. The clock covers the memory
+manager tool call. Every save had to return `remembered` and `replay_ready`.
+A fresh session verified all 30 stored summaries and asked about every
+flight. All 120 target texts per arm were present.
+
+| Calls per arm | Median wall ms | Median CPU ms |
+| --- | ---: | ---: |
+| First save, 4 | 24.89 → 26.75 | 24.15 → 24.19 |
+| Following saves, 116 | 7.83 → 6.38 | 7.35 → 6.06 |
+
+The save workload starts empty. It does not measure saving into the
+100,000-record read fixture. Both arms use the same OMH review path.
