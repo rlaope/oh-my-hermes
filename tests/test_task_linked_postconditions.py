@@ -308,7 +308,7 @@ class DispatcherTests(unittest.TestCase):
 
     def test_a_change_no_test_imports_is_decided_by_the_declared_checks(self) -> None:
         _paths, core, _checks = self._dispatch(
-            edits={"pkg/lonely.py": "x = 2\n", "README.md": "changed\n"},
+            edits={"pkg/lonely.py": "x = 2\n", "pkg/README.md": "changed\n"},
             verification_commands=[_PASSING_COMMAND],
             task_linked_test_runner=_RUNNER,
         )
@@ -326,6 +326,8 @@ class DispatcherTests(unittest.TestCase):
         )
 
         self.assertEqual(core["task_linked_postcondition"]["status"], "not_resolved")
+        self.assertTrue(core["scope_failed"])
+        self.assertFalse(core["result_schema_valid"])
         self.assertEqual(checks, [])
         self.assertEqual(core["verification_status"], "failed")
         self.assertEqual(core["unit_state"], "failed")

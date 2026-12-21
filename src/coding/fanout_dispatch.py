@@ -2401,6 +2401,16 @@ def _task_linked_postcondition(
     return resolve_task_linked_postcondition(graph, changed, test_runner)
 
 
+def _unresolved_task_verification(task_linked: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "task_linked_postcondition": task_linked,
+        "verification_status": "failed",
+        "verification_checks": [],
+        "verification_failures": [f"task-linked postcondition not resolved: {task_linked['reason']}"],
+        "verification_claim_boundary": UNIT_VERIFICATION_CLAIM_BOUNDARY,
+    }
+
+
 def _run_unit_verification(
     paths: OmhPaths,
     unit: Mapping[str, Any],
@@ -6524,7 +6534,14 @@ def _dispatch_unit(
     # reported what it did. Runs before the ladder is built, so the journal
     # event it may append is visible to `_unit_verification_is_observed`.
     verification: dict[str, Any] = {}
-    if run_verification and exit_code == 0 and unit_result.get("result_schema_valid") and not input_required:
+    test_runner = str(unit.get("task_linked_test_runner") or "")
+    if run_verification and exit_code == 0 and test_runner and unit_result.get("scope_failed"):
+        # Intake already rejected the diff. Keep the declared check's failure
+        # visible without building a graph or executing anything in that tree.
+        verification = _unresolved_task_verification(unresolved_task_linked_postcondition(
+            test_runner, "the committed diff did not pass the file scope check"
+        ))
+    elif run_verification and exit_code == 0 and unit_result.get("result_schema_valid") and not input_required:
         verification_task = f"{unit_id}:verification"
         producer_revision = str(unit_result["producer_head_sha"])
         if health_events is not None:
@@ -6565,7 +6582,6 @@ def _dispatch_unit(
         # no observation is appended.
         verification_unit: Mapping[str, Any] = unit
         task_linked: dict[str, Any] | None = None
-        test_runner = str(unit.get("task_linked_test_runner") or "")
         if test_runner:
             task_linked = _task_linked_postcondition(
                 unit_git_runner, worktree, base_sha=base_sha, head_sha=producer_revision, test_runner=test_runner
@@ -6576,12 +6592,7 @@ def _dispatch_unit(
                     "verification_commands": [*declared_verification_commands(unit), task_linked["command"]],
                 }
         if task_linked is not None and task_linked["status"] == "not_resolved":
-            verification = {
-                "verification_status": "failed",
-                "verification_checks": [],
-                "verification_failures": [f"task-linked postcondition not resolved: {task_linked['reason']}"],
-                "verification_claim_boundary": UNIT_VERIFICATION_CLAIM_BOUNDARY,
-            }
+            verification = _unresolved_task_verification(task_linked)
         else:
             verification = _run_unit_verification(
                 paths,
@@ -6600,8 +6611,8 @@ def _dispatch_unit(
                 on_failure=verification_failed, known_secrets=known_secrets,
                 on_check_failure=check_failed if repair_enabled else None,
             )
-        if task_linked is not None:
-            verification["task_linked_postcondition"] = task_linked
+            if task_linked is not None:
+                verification["task_linked_postcondition"] = task_linked
         if observed_check_failures:
             verification["verification_observed_failures"] = observed_check_failures
         if health_events is not None:
