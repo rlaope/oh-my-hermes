@@ -2527,6 +2527,7 @@ export const ja: Record<Key, string> = {
   "thread.stopRemove": "止めて外す",
   "thread.cancel": "キャンセル",
   "thread.removeFailed": "スレッドを外せませんでした: {error}",
+  "thread.starting": "スレッドを開始しています…",
   "thread.newFailed": "スレッドを始められませんでした: {error}",
   "thread.splitFailed": "スレッド「{title}」を開けませんでした: {error}",
   "thread.splitSendFailed": "スレッド「{title}」は開きましたが、作業を送れませんでした: {error}",

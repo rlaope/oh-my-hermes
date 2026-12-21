@@ -1987,6 +1987,7 @@ export type Action =
   | { type: "threads.failed"; bot: string; failed: boolean }
   /** One thread joined (made here, or the bot opened one) or changed (named, active). */
   | { type: "thread.upsert"; bot: string; row: ThreadRow }
+  | { type: "thread.swap"; bot: string; from: string; row: ThreadRow }
   /** A thread was archived: its row, its chat and the asks in it go. */
   | { type: "thread.gone"; bot: string; thread: string }
   /** Show a thread of `bot` in the main column (null: the bot's main chat). */
@@ -2811,7 +2812,9 @@ function reduceAction(state: AppState, a: Action): AppState {
           ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined, split: r.split || old.split }
           : r;
       });
-      return { ...state, chats, threads: { ...state.threads, [a.bot]: rows } };
+      // a row still being created is not in the bridge's list yet: it stays on top until its reply swaps it
+      const pending = (state.threads[a.bot] ?? []).filter((r) => r.pending);
+      return { ...state, chats, threads: { ...state.threads, [a.bot]: [...pending, ...rows] } };
     }
     case "threads.cached": {
       const add = Object.entries(a.threads).filter(([b]) => !state.threads[b]);
@@ -2827,6 +2830,15 @@ function reduceAction(state: AppState, a: Action): AppState {
       const i = list.findIndex((r) => r.thread === a.row.thread);
       const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? { ...r, ...a.row, title: a.row.title || r.title } : r));
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
+    }
+    case "thread.swap": {
+      // the real row takes the pending row's place; the person still on the pending chat moves with it
+      const list = (state.threads[a.bot] ?? []).filter((r) => r.thread !== a.row.thread);
+      const i = list.findIndex((r) => r.thread === a.from);
+      const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? a.row : r));
+      const { [threadKey(a.bot, a.from)]: _pending, ...chats } = state.chats;
+      const on = state.selectedBot === a.bot && state.ui.thread === a.from;
+      return { ...state, chats, threads: { ...state.threads, [a.bot]: rows }, ui: on ? { ...state.ui, thread: a.row.thread } : state.ui };
     }
     case "thread.splitWait":
       return touchChat(state, a.bot, (c) => (c.turn || c.pendingTurn ? c : { ...c, pendingTurn: a.id }));
@@ -4235,7 +4247,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     state = next;
     // the rows a reload draws first: each bot's list saved when it changes (the store batches the write)
     if (threadCache && was.threads !== next.threads && a.type !== "threads.cached")
-      for (const [b, rows] of Object.entries(next.threads)) if (was.threads[b] !== rows) threadCache.save(b, rows);
+      for (const [b, rows] of Object.entries(next.threads)) if (was.threads[b] !== rows) threadCache.save(b, rows.filter((r) => !r.pending));
     snapshot = null;
     for (const l of [...listeners]) l();
     if (was.bots !== next.bots) for (const l of [...botListeners]) l();
@@ -5230,19 +5242,38 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   let threadSeq = 0;
   // One thread.create, its row and chat opened; null (and a line where the person acted) when it is refused. A
   // `title` (a task's) names the thread until Hermes gives it one.
-  const createThread = async (bot: string, title?: string): Promise<string | null> => {
+  // `pending`: the row and its chat show at the press, marked starting (send held), while thread.create is out (a bot
+  // whose gateway is not running yet takes ~10 s to answer); the reply swaps the real row into its place.
+  const createThread = async (bot: string, title?: string, pending = false): Promise<string | null> => {
     const intent = ++navigation;
+    const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
+    const temp = `pending-${key}`;
+    const from = { bot: state.selectedBot, view: state.ui.view, thread: state.ui.thread };
+    if (pending) {
+      const at = now() / 1000;
+      const row: ThreadRow = { thread: temp, title: title ?? "", cwd: "", started_at: at, running: false, needs: false, message_count: 0, pending: true, last: at };
+      dispatch({ type: "thread.upsert", bot, row });
+      dispatch({ type: "chat.opened", bot: threadRoute(bot, temp), res: { session_id: temp, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: now() });
+      dispatch({ type: "ui.thread", bot, thread: temp });
+    }
     try {
-      const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
       const r = await threadReq("thread.create", title === undefined ? { bot, key } : { bot, key, title });
       const { model, provider, reasoning, reasoning_wire, reasoning_levels, ...row } = r;
-      dispatch({ type: "thread.upsert", bot, row: { ...row, ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 } });
+      const real = { ...row, ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 };
+      if (pending) dispatch({ type: "thread.swap", bot, from: temp, row: real });
+      else dispatch({ type: "thread.upsert", bot, row: real });
       const ck = threadRoute(bot, row.thread);
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
       if (intent === navigation) dispatch({ type: "ui.thread", bot, thread: row.thread });
       return row.thread;
     } catch (e) {
       fail(e);
+      if (pending) {
+        // back where the press came from (the chat the note lands in), then the pending row goes
+        if (state.selectedBot === bot && state.ui.thread === temp)
+          dispatch({ type: "ui.thread", bot, thread: from.bot === bot && from.view === "chat" ? from.thread : null });
+        dispatch({ type: "thread.gone", bot, thread: temp });
+      }
       threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation);
       return null;
     }
@@ -6116,7 +6147,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // one press = one thread: a second press while the create is out reuses it (a fresh key would make a second thread)
       const out = newThreads.get(bot);
       if (out) return out;
-      const made = createThread(bot).finally(() => newThreads.delete(bot));
+      const made = createThread(bot, undefined, true).finally(() => newThreads.delete(bot));
       newThreads.set(bot, made);
       return made;
     },

@@ -20,6 +20,8 @@ export interface ThreadRow {
   preview?: string;
   /** The bot opened it from an ```omher-thread``` block in its main chat (its first row is the bot's task). */
   split?: boolean;
+  /** Drawn at the press while thread.create is out (its id is `pending-<key>`); the reply swaps in the real row. */
+  pending?: boolean;
   /** seconds since epoch of the last thing that happened in it (set by the app as events arrive) */
   last?: number;
 }

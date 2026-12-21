@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **A new omher thread shows at the press.** The thread row and its chat open
+  at once, marked starting (send held), while `thread.create` runs; a bot whose
+  gateway is not running yet took ~10 s before anything appeared. The reply swaps
+  the real thread into the same place; a refused create removes the row and
+  keeps the failure line.
+
 ## 6.0.0 - 2026-12-20
 
 - **Keep working toward one goal with Persistent.** Start with

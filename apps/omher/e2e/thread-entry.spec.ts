@@ -48,6 +48,8 @@ async function created(page: Page) {
   await expect.poll(async () => (await calls("thread.create")).length).toBeGreaterThan(0);
   const chat = page.getByTestId("thread-chat");
   await expect(chat).toBeVisible();
+  // the pending row shows first (starting); the created thread is the real id its reply swaps in
+  await expect(chat).not.toHaveAttribute("data-thread", /^pending-/);
   return (await chat.getAttribute("data-thread"))!;
 }
 
@@ -325,4 +327,39 @@ test("a refused thread.create says so and ./thread <task> keeps the typed task",
   await page.getByTestId("bot-new-kami").click();
   await expect.poll(async () => (await calls("thread.create")).length).toBe(2);
   await expect(page.getByText("Too many threads are open (48)")).toHaveCount(2);
+});
+
+test("a slow thread.create: the row and its chat show at the press, starting, then the real thread takes their place", async ({ page }) => {
+  await setup(page);
+  await mock("mock.threadCreate", { delay_ms: 1500 }); // a bot whose gateway is not running yet answers late
+  await page.getByTestId("bot-row-kami").hover();
+  const pressed = Date.now();
+  await page.getByTestId("bot-new-kami").click();
+  const rows = page.getByTestId("threads-kami").locator("[data-thread]");
+  await expect(rows).toHaveCount(1, { timeout: 800 });
+  const chat = page.getByTestId("thread-chat");
+  await expect(chat).toHaveAttribute("data-thread", /^pending-/, { timeout: 800 });
+  console.log(`time-to-row ${Date.now() - pressed} ms (create answers at 1500 ms)`);
+  const box = chat.getByTestId("composer");
+  await expect(box).toBeDisabled();
+  await expect(box).toHaveAttribute("placeholder", "Starting the thread…");
+  // the reply: the same single row, now the real thread, its chat open and taking messages
+  await expect(chat).not.toHaveAttribute("data-thread", /^pending-/, { timeout: 4000 });
+  const id = (await chat.getAttribute("data-thread"))!;
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toHaveAttribute("data-thread", id);
+  await expect(box).toBeEnabled();
+  expect(await calls("thread.create")).toHaveLength(1);
+});
+
+test("a slow thread.create that is refused: the pending row goes and the failure line shows", async ({ page }) => {
+  await setup(page);
+  await mock("mock.threadCreate", { delay_ms: 800, line: "Too many threads are open (48)" });
+  await page.getByTestId("bot-row-kami").hover();
+  await page.getByTestId("bot-new-kami").click();
+  const rows = page.getByTestId("threads-kami").locator("[data-thread]");
+  await expect(rows).toHaveCount(1, { timeout: 500 });
+  await expect(page.getByText("Too many threads are open (48)")).toBeVisible({ timeout: 4000 });
+  await expect(page.getByTestId("threads-kami").locator("[data-thread]")).toHaveCount(0);
+  await expect(page.getByTestId("thread-chat")).toHaveCount(0);
 });
