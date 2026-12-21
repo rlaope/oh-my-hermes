@@ -21,6 +21,8 @@ OMH만 설치하려면 macOS와 Linux에서는 `curl -fsSL https://omher.app/ins
 - [Hermes Agent용 OMH 플러그인: 설치와 호환성 | Oh My Hermes](https://omher.app/ko/docs/plugin/): OMH의 Hermes 확장을 설치하고 진단하는 방법을 안내합니다. 활성화 설정, memory provider 선택, 선언된 호환성, 실제 로드 관측, 기능 실행을 구분하고 도구 누락과 부분 업데이트를 확인하세요.
 - [OMH TUI: Hermes 세션, 그래프 제어와 복구 | Oh My Hermes](https://omher.app/ko/docs/tui/): OMH 터미널 화면을 열고 Hermes profile과 세션을 재개하며 그래프 실행을 확인하는 방법입니다. Esc는 부모 turn만 중단한다는 점과 실행별 일시정지, gateway 복구의 한계를 설명합니다.
 - [DAG 그래프 엔지니어링 | Oh My Hermes](https://omher.app/ko/docs/dag-ulw/): OMH의 DAG로 목표를 의존성, 독립된 쓰기 범위, 검증을 갖춘 작업 그래프로 구성하는 방법을 설명합니다. 그래프 준비와 Hermes의 위임 실행을 구분하고 복구·확장 규칙과 사용하지 않아도 되는 경우를 확인하세요.
+- [기술 블로그 | Oh My Hermes](https://omher.app/ko/blog/): Oh My Hermes를 만들며 마주친 기술적인 문제를 다룹니다. 이상한 동작을 처음 발견한 순간부터, 원인을 좁히고 수정 결과를 검증하기까지의 기록입니다.
+- [한 줄 저장에 파일 1만 개를 열던 이유 | Oh My Hermes](https://omher.app/ko/blog/first-memory-save/): Oh My Hermes를 다시 켜고 한 문장을 저장하자 기존 JSON 파일 1만 개를 다시 열었습니다. SQLite에서 어떤 단계가 빠졌는지, 시간을 어디서부터 재야 하는지 추적했습니다.
 
 ## 영문 참고 자료
 

@@ -1,0 +1,38 @@
+<main class="blog-index" id="content" tabindex="-1">
+    <nav class="journal-crumb" aria-label="현재 위치"><a href="/">홈</a><span aria-hidden="true"> / </span><span aria-current="page">블로그</span></nav>
+    <div class="journal-title">
+      <h1>블로그</h1>
+      <p>Oh My Hermes를 만들며 마주친 문제와 그 원인을 좁혀 간 과정, 그리고 직접 확인한 결과를 기록합니다.</p>
+    </div>
+    <article class="story-head story-head--link">
+      <div class="story-intro">
+        <div class="byline"><span>엔지니어링</span><time datetime="2026-12-22">2026년 12월 22일</time></div>
+        <h2>한 줄 저장에 파일 1만 개를 열던 이유</h2>
+        <p>한 문장을 저장하려고 기존 JSON 파일을 전부 다시 열었습니다. SQLite에 사본까지 있는데, 왜 재시작만 하면 같은 일을 반복했을까요?</p>
+        <a class="journal-link" href="/blog/first-memory-save/">글 읽기 <span aria-hidden="true">→</span></a>
+      </div>
+      <figure class="pixel-chart">
+        <figcaption>재시작 후 첫 저장에서 다시 연 파일</figcaption>
+        <div class="pixel-chart__pair">
+          <div class="pixel-set pixel-set--earlier">
+            <span>첫 수정</span>
+            <strong>10,000</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="earlier-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+          <div class="pixel-set pixel-set--verified">
+            <span>검증 태그 적용 후</span>
+            <strong>18</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="verified-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#verified-dots)"/>
+              <rect class="pixel-set__hits" width="54" height="3" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+        </div>
+        <p>점 하나가 기존 파일 하나입니다. 밝은 점이 본문을 다시 연 파일입니다.</p>
+      </figure>
+    </article>
+  </main>

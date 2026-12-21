@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-Hans" data-static-locale="zh" data-locale-page="/blog/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Oh My Hermes">
+
+
+
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+
+
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/blog/blog.css">
+
+  <title>技术博客 | Oh My Hermes</title><link rel="canonical" href="https://omher.app/zh/blog/"><meta property="og:title" content="技术博客 | Oh My Hermes"><meta name="twitter:title" content="技术博客 | Oh My Hermes"><meta name="description" content="我们如何开发 Oh My Hermes？从发现第一个异常，到定位原因、验证修复效果，我们把遇到的技术问题、排查思路和实测数据写在这里。"><meta property="og:description" content="我们如何开发 Oh My Hermes？从发现第一个异常，到定位原因、验证修复效果，我们把遇到的技术问题、排查思路和实测数据写在这里。"><meta name="twitter:description" content="我们如何开发 Oh My Hermes？从发现第一个异常，到定位原因、验证修复效果，我们把遇到的技术问题、排查思路和实测数据写在这里。"><meta property="og:image:alt" content="Hermes Agent 插件 Oh My Hermes"><meta name="twitter:image:alt" content="Hermes Agent 插件 Oh My Hermes"><meta property="og:url" content="https://omher.app/zh/blog/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/blog/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/blog/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/blog/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/blog/"><link rel="alternate" hreflang="x-default" href="https://omher.app/blog/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"Blog","url":"https://omher.app/zh/blog/","inLanguage":"zh-Hans","name":"博客","description":"我们如何开发 Oh My Hermes？从发现第一个异常，到定位原因、验证修复效果，我们把遇到的技术问题、排查思路和实测数据写在这里。","publisher":{"@type":"Organization","name":"Oh My Hermes","url":"https://omher.app/"}}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"博客","item":"https://omher.app/zh/blog/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="journal">
+    <a class="skip-link" href="/zh/blog/#content">跳至正文</a>
+    <header class="topbar topbar--solid" aria-label="主菜单">
+      <a class="brand brand--link" href="/zh/"><img src="/assets/omh-logo-pinklight-64.png" width="30" height="30" alt="">Oh My Hermes</a>
+      <nav class="nav" aria-label="主导航">
+        <a href="/zh/blog/" aria-current="page">博客</a>
+        <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/zh/guide/">入门指南</a>
+        <a href="/zh/features/">功能</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="在 GitHub 上查看 OMH" title="GitHub 仓库">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="选择语言"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">中文</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/blog/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/blog/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/blog/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/blog/" aria-current="page">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="blog-index" id="content" tabindex="-1">
+    <nav class="journal-crumb" aria-label="面包屑导航"><a href="/zh/">首页</a><span aria-hidden="true"> / </span><span aria-current="page">博客</span></nav>
+    <div class="journal-title">
+      <h1>博客</h1>
+      <p>从发现问题的第一个迹象，到用测试验证修复效果，看看我们是怎样开发 Oh My Hermes 的。</p>
+    </div>
+    <article class="story-head story-head--link">
+      <div class="story-intro">
+        <div class="byline"><span>工程实践</span><time datetime="2026-12-22">2026年12月22日</time></div>
+        <h2>为什么保存一行字要打开一万个文件？</h2>
+        <p>重启后，Oh My Hermes 为了保存一句话，打开了一万个已有文件。我们顺着 SQLite 的读取路径找到了漏掉的那一步。</p>
+        <a class="journal-link" href="/zh/blog/first-memory-save/">阅读全文 <span aria-hidden="true">→</span></a>
+      </div>
+      <figure class="pixel-chart">
+        <figcaption>重启后首次保存时重新打开的文件</figcaption>
+        <div class="pixel-chart__pair">
+          <div class="pixel-set pixel-set--earlier">
+            <span>首次修复</span>
+            <strong>10,000</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="earlier-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+          <div class="pixel-set pixel-set--verified">
+            <span>加入校验后</span>
+            <strong>18</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="verified-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#verified-dots)"/>
+              <rect class="pixel-set__hits" width="54" height="3" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+        </div>
+        <p>每个点代表一个已有文件，亮点表示重新打开过的文件。</p>
+      </figure>
+    </article>
+  </main>
+
+    <footer class="footer">
+      <a href="/zh/">Oh My Hermes</a>
+      <a href="/zh/blog/">博客</a>
+      <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
+      <a href="https://github.com/rlaope/oh-my-hermes">GitHub</a>
+    </footer>
+  </body>
+</html>

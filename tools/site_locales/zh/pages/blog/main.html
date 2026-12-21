@@ -1,0 +1,38 @@
+<main class="blog-index" id="content" tabindex="-1">
+    <nav class="journal-crumb" aria-label="面包屑导航"><a href="/">首页</a><span aria-hidden="true"> / </span><span aria-current="page">博客</span></nav>
+    <div class="journal-title">
+      <h1>博客</h1>
+      <p>从发现问题的第一个迹象，到用测试验证修复效果，看看我们是怎样开发 Oh My Hermes 的。</p>
+    </div>
+    <article class="story-head story-head--link">
+      <div class="story-intro">
+        <div class="byline"><span>工程实践</span><time datetime="2026-12-22">2026年12月22日</time></div>
+        <h2>为什么保存一行字要打开一万个文件？</h2>
+        <p>重启后，Oh My Hermes 为了保存一句话，打开了一万个已有文件。我们顺着 SQLite 的读取路径找到了漏掉的那一步。</p>
+        <a class="journal-link" href="/blog/first-memory-save/">阅读全文 <span aria-hidden="true">→</span></a>
+      </div>
+      <figure class="pixel-chart">
+        <figcaption>重启后首次保存时重新打开的文件</figcaption>
+        <div class="pixel-chart__pair">
+          <div class="pixel-set pixel-set--earlier">
+            <span>首次修复</span>
+            <strong>10,000</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="earlier-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+          <div class="pixel-set pixel-set--verified">
+            <span>加入校验后</span>
+            <strong>18</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="verified-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#verified-dots)"/>
+              <rect class="pixel-set__hits" width="54" height="3" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+        </div>
+        <p>每个点代表一个已有文件，亮点表示重新打开过的文件。</p>
+      </figure>
+    </article>
+  </main>

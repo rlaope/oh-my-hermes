@@ -1,0 +1,38 @@
+<main class="blog-index" id="content" tabindex="-1">
+    <nav class="journal-crumb" aria-label="パンくずリスト"><a href="/">ホーム</a><span aria-hidden="true"> / </span><span aria-current="page">ブログ</span></nav>
+    <div class="journal-title">
+      <h1>ブログ</h1>
+      <p>不具合の兆しに気づいてから、修正の効果をテストで確かめるまで。Oh My Hermes の開発の裏側をお届けします。</p>
+    </div>
+    <article class="story-head story-head--link">
+      <div class="story-intro">
+        <div class="byline"><span>技術ブログ</span><time datetime="2026-12-22">2026年12月22日</time></div>
+        <h2>なぜ1行の保存に1万個のファイルを開いたのか</h2>
+        <p>再起動後の Oh My Hermes は、1文を保存するために既存のファイルを1万個も開きました。SQLite からの読み込みを追うと、抜け落ちていた処理が見つかりました。</p>
+        <a class="journal-link" href="/blog/first-memory-save/">記事を読む <span aria-hidden="true">→</span></a>
+      </div>
+      <figure class="pixel-chart">
+        <figcaption>再起動後の初回保存で再び開いたファイル</figcaption>
+        <div class="pixel-chart__pair">
+          <div class="pixel-set pixel-set--earlier">
+            <span>最初の修正</span>
+            <strong>10,000</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="earlier-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+          <div class="pixel-set pixel-set--verified">
+            <span>検証を追加</span>
+            <strong>18</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="verified-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#verified-dots)"/>
+              <rect class="pixel-set__hits" width="54" height="3" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+        </div>
+        <p>点1つが既存のファイル1個です。明るい点が再び開いたファイルです。</p>
+      </figure>
+    </article>
+  </main>

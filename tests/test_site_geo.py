@@ -163,6 +163,28 @@ class SiteGeoTests(unittest.TestCase):
                     with self.subTest(page=rel, href=href):
                         self.assertTrue(local.exists(), href)
 
+    def test_blog_entities_match_each_published_locale(self) -> None:
+        for locale in ("en", "ko", "ja", "zh"):
+            home = ORIGIN + ("/" if locale == "en" else f"/{locale}/")
+            for suffix, kind, title in (
+                ("blog/", "Blog", "name"),
+                ("blog/first-memory-save/", "BlogPosting", "headline"),
+            ):
+                url = home + suffix
+                with self.subTest(url=url):
+                    page = self.mod.parse(self.mod.local(SITE, url))
+                    entities = [json.loads(block) for block in page.jsonld]
+                    matches = [node for node in entities if node.get("@type") == kind]
+                    self.assertEqual(len(matches), 1)
+                    entity = matches[0]
+                    self.assertEqual(entity["url"], url)
+                    self.assertEqual(entity["inLanguage"], self.mod.LOCALES[locale][0])
+                    self.assertEqual(entity["description"], page.meta["description"])
+                    self.assertIn(entity[title], page.text())
+                    if kind == "BlogPosting":
+                        self.assertEqual(entity["isPartOf"], home + "blog/")
+                        self.assertEqual(entity["mainEntityOfPage"], url)
+
     def test_build_writes_llms_lastmod_and_breadcrumbs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             site = Path(tmp) / "_site"
@@ -176,6 +198,14 @@ class SiteGeoTests(unittest.TestCase):
             self.assertIn("`irm https://omher.app/install.ps1 | iex`, then `omh setup`", llms)
             self.assertIn("curl -fsSL https://omher.app/install | sh", llms)
             self.assertIn("curl -fsSL https://omher.app/omher | sh", llms)
+            blog = llms.split("\n## Blog\n", 1)[1].split("\n## ", 1)[0]
+            for suffix in ("blog/", "blog/first-memory-save/"):
+                self.assertIn(f"]({ORIGIN}/{suffix})", blog)
+            for locale, label in (("ko", "한국어"), ("ja", "日本語"), ("zh", "简体中文")):
+                section = llms.split(f"\n## {label} (12 pages)\n", 1)[1].split("\n## ", 1)[0]
+                article = f"]({ORIGIN}/{locale}/blog/first-memory-save/)"
+                self.assertIn(article, section)
+                self.assertNotIn(article, blog)
             for url in urls:
                 with self.subTest(llms=url):
                     self.assertIn(f"]({url})", llms)
@@ -206,6 +236,8 @@ class SiteGeoTests(unittest.TestCase):
                     items = lists[0]["itemListElement"]
                     self.assertEqual(items[0]["item"], home)
                     self.assertEqual(items[-1]["item"], url)
+                    if url.endswith("/blog/first-memory-save/"):
+                        self.assertEqual([i["item"] for i in items], [home, home + "blog/", url])
                     self.assertEqual([i["position"] for i in items], list(range(1, len(items) + 1)))
             # Running the build twice must not stack a second block or lastmod.
             self.mod.build(site)

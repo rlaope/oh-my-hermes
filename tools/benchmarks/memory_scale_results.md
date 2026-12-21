@@ -460,3 +460,37 @@ Both measured revisions in both starting states returned five successful
 approvals and payload digests matched, all five facts appeared in the
 first targeted prefetch, and shutdown produced 80,000 active graph edges.
 No LLM or remote chat service participated.
+
+## What the first save reopened
+
+During development, one indexed run of `e6990671c` on the 100,000-record
+fixture above took 35.939 s to initialize the session and then 25.814 s
+to perform the first save. A previous process used `load_cached_json_dir`
+for reviews and records. The first interval includes the whole owner setup.
+Neither interval isolates opening a SQLite connection. This diagnostic run
+is separate from the before/after comparison.
+
+To identify the extra reads, use a smaller fixture with 5,000 synthetic
+records (every fifth one out of scope) and 5,000 corresponding reviews.
+Use the same Mac, host and interpreter as the first-save experiment. Run
+each revision once per starting state. Recreate the same names and bodies
+in fresh directories, so identities and exact clock alignment may differ.
+For restart, use the prior-owner preparation and two hash seeds described
+above. During initialization and the first save of the QZ2246 fact,
+independently collect Python audit `open` events for read-only opens of
+pre-existing record and review basenames. Count each distinct name at
+most once per stage. This excludes metadata checks, SQLite operations and
+new files. See [per-section counts and input digests](memory_file_opens.json).
+
+| Revision | Prior index | Files opened at startup | Files opened on first save |
+| --- | --- | ---: | ---: |
+| `5568f40d5` | No | 10,000 | 10,000 |
+| `5568f40d5` | Yes | 12 | 10,000 |
+| `e6990671c` | No | 10,000 | 7 |
+| `e6990671c` | Yes | 16 | 10,000 |
+| `90ba2ba5f` | No | 10,000 | 6 |
+| `90ba2ba5f` | Yes | 18 | 18 |
+
+All six saves returned `remembered` and `replay_ready` and the new pairs
+were verified. The last run re-opened ten records and eight reviews with
+microsecond-aligned change times. This count depends on the filesystem.

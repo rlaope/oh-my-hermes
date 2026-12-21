@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ko" data-static-locale="ko" data-locale-page="/blog/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Oh My Hermes">
+
+
+
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+
+
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/blog/blog.css">
+
+  <title>기술 블로그 | Oh My Hermes</title><link rel="canonical" href="https://omher.app/ko/blog/"><meta property="og:title" content="기술 블로그 | Oh My Hermes"><meta name="twitter:title" content="기술 블로그 | Oh My Hermes"><meta name="description" content="Oh My Hermes를 만들며 마주친 기술적인 문제를 다룹니다. 이상한 동작을 처음 발견한 순간부터, 원인을 좁히고 수정 결과를 검증하기까지의 기록입니다."><meta property="og:description" content="Oh My Hermes를 만들며 마주친 기술적인 문제를 다룹니다. 이상한 동작을 처음 발견한 순간부터, 원인을 좁히고 수정 결과를 검증하기까지의 기록입니다."><meta name="twitter:description" content="Oh My Hermes를 만들며 마주친 기술적인 문제를 다룹니다. 이상한 동작을 처음 발견한 순간부터, 원인을 좁히고 수정 결과를 검증하기까지의 기록입니다."><meta property="og:image:alt" content="Hermes Agent용 플러그인 Oh My Hermes"><meta name="twitter:image:alt" content="Hermes Agent용 플러그인 Oh My Hermes"><meta property="og:url" content="https://omher.app/ko/blog/"><meta property="og:locale" content="ko_KR"><link rel="alternate" hreflang="en" href="https://omher.app/blog/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/blog/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/blog/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/blog/"><link rel="alternate" hreflang="x-default" href="https://omher.app/blog/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"Blog","url":"https://omher.app/ko/blog/","inLanguage":"ko","name":"블로그","description":"Oh My Hermes를 만들며 마주친 기술적인 문제를 다룹니다. 이상한 동작을 처음 발견한 순간부터, 원인을 좁히고 수정 결과를 검증하기까지의 기록입니다.","publisher":{"@type":"Organization","name":"Oh My Hermes","url":"https://omher.app/"}}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"홈","item":"https://omher.app/ko/"},{"@type":"ListItem","position":2,"name":"블로그","item":"https://omher.app/ko/blog/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="journal">
+    <a class="skip-link" href="/ko/blog/#content">본문으로 건너뛰기</a>
+    <header class="topbar topbar--solid" aria-label="기본 메뉴">
+      <a class="brand brand--link" href="/ko/"><img src="/assets/omh-logo-pinklight-64.png" width="30" height="30" alt="">Oh My Hermes</a>
+      <nav class="nav" aria-label="주요 탐색">
+        <a href="/ko/blog/" aria-current="page">블로그</a>
+        <a href="/docs/" lang="en" hreflang="en">문서<span class="locale-fallback"> (영문 문서)</span></a>
+        <a href="/ko/guide/">시작 가이드</a>
+        <a href="/ko/features/">기능</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="GitHub에서 OMH 열기" title="GitHub 저장소">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="언어 선택"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">한국어</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/blog/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/blog/" aria-current="page">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/blog/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/blog/">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="blog-index" id="content" tabindex="-1">
+    <nav class="journal-crumb" aria-label="현재 위치"><a href="/ko/">홈</a><span aria-hidden="true"> / </span><span aria-current="page">블로그</span></nav>
+    <div class="journal-title">
+      <h1>블로그</h1>
+      <p>Oh My Hermes를 만들며 마주친 문제와 그 원인을 좁혀 간 과정, 그리고 직접 확인한 결과를 기록합니다.</p>
+    </div>
+    <article class="story-head story-head--link">
+      <div class="story-intro">
+        <div class="byline"><span>엔지니어링</span><time datetime="2026-12-22">2026년 12월 22일</time></div>
+        <h2>한 줄 저장에 파일 1만 개를 열던 이유</h2>
+        <p>한 문장을 저장하려고 기존 JSON 파일을 전부 다시 열었습니다. SQLite에 사본까지 있는데, 왜 재시작만 하면 같은 일을 반복했을까요?</p>
+        <a class="journal-link" href="/ko/blog/first-memory-save/">글 읽기 <span aria-hidden="true">→</span></a>
+      </div>
+      <figure class="pixel-chart">
+        <figcaption>재시작 후 첫 저장에서 다시 연 파일</figcaption>
+        <div class="pixel-chart__pair">
+          <div class="pixel-set pixel-set--earlier">
+            <span>첫 수정</span>
+            <strong>10,000</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="earlier-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+          <div class="pixel-set pixel-set--verified">
+            <span>검증 태그 적용 후</span>
+            <strong>18</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="verified-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#verified-dots)"/>
+              <rect class="pixel-set__hits" width="54" height="3" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+        </div>
+        <p>점 하나가 기존 파일 하나입니다. 밝은 점이 본문을 다시 연 파일입니다.</p>
+      </figure>
+    </article>
+  </main>
+
+    <footer class="footer">
+      <a href="/ko/">Oh My Hermes</a>
+      <a href="/ko/blog/">블로그</a>
+      <a href="/docs/" lang="en" hreflang="en">문서<span class="locale-fallback"> (영문 문서)</span></a>
+      <a href="https://github.com/rlaope/oh-my-hermes">GitHub</a>
+    </footer>
+  </body>
+</html>

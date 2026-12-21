@@ -388,7 +388,7 @@ footer{position:relative;padding:110px var(--edge) 40px;overflow:hidden;border-t
   .demo .gwrap{display:none}
 }
 @media (max-width:760px){
-  .nav > a:not(.pill):not(.nav__icon){display:none}
+  .nav > a:not(.pill):not(.nav__icon):not(.nav__blog){display:none}
   .hero{padding-top:100px;align-items:flex-start;padding-bottom:320px}
   .hero::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:linear-gradient(180deg,var(--bg) 0%,rgba(12,10,18,.86) 64%,rgba(12,10,18,0) 84%)}
   .lockup{flex-direction:column;align-items:flex-start;gap:16px}
@@ -476,7 +476,12 @@ details.agent .copy--agent{margin-top:12px;padding:8px 14px;border:1px solid var
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
 
 .nav > a.dlpill svg{width:15px;height:15px}
-@media (max-width:720px){.nav > a.dlpill span{display:none}.nav > a.dlpill{padding:0 10px}}
+@media (max-width:940px){
+  .nav > a:not(.pill):not(.nav__icon){padding-inline:6px}
+  .nav > a.dlpill span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .nav > a.dlpill{padding:0 10px}
+}
+@media (max-width:560px){.brand{font-size:0;gap:0}}
 @media (max-width:480px){.nav .nav__icon{display:none}.top__in{padding:0 16px}}
 @property --reveal{syntax:"<number>";inherits:true;initial-value:1}
 @property --lit{syntax:"<number>";inherits:true;initial-value:0}
@@ -639,6 +644,7 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
       <span class="slider" aria-hidden="true"></span>
       <a href="/docs/" data-i18n="nav.docs" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
       <a class="nav__guide" href="/zh/guide/" data-i18n="nav.guide">入门指南</a>
+      <a class="nav__blog" href="/zh/blog/">博客</a>
       <nav class="locale-picker" data-locale-picker aria-label="选择语言"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">中文</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/" aria-current="page">中文</a></li></ul></nav>
       <a class="pill" href="https://discord.gg/SuwJxE84j" aria-label="Discord：Oh-My-Hermes 社区"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
       <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="在 GitHub 上为 oh-my-hermes 加星标"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><b data-stars="6773">6.8k</b></a>
@@ -731,7 +737,7 @@ body.rail-off .rail{opacity:0;pointer-events:none;visibility:hidden}
       <div class="kami" data-kami><img src="/assets/omh-logo-pinklight.png" alt="Oh My Hermes 标志：Kami"></div>
       <div>
         <canvas id="wordmark" role="img" aria-label="Oh My Hermes 标志"><img src="/assets/oh-my-hermes-wordmark.png" alt="Oh My Hermes 标志" width="2412" height="288"></canvas>
-        <div class="lockup__sub caps"><span data-i18n="hero.badge">为 Hermes Agent 打造 · v5.0.8</span></div>
+        <div class="lockup__sub caps"><span data-i18n="hero.badge">为 Hermes Agent 打造 · v6.0.1</span></div>
       </div>
     </div>
     <h1 id="h1" data-tw="[[&quot;一个目标，&quot;,&quot;&quot;],[&quot;多个智能体&quot;,&quot;spec&quot;],[&quot;携手完成。&quot;,&quot;&quot;]]" data-locale-fixed="">一个目标，<span class="spec">多个智能体</span>携手完成。</h1>
@@ -1099,7 +1105,7 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 <footer>
   <div class="bigword" aria-hidden="true"><img src="/assets/oh-my-hermes-wordmark.png" alt=""></div>
   <div class="fcols" data-locale-fixed="">
-    <div><span class="caps">资源</span><a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a><a href="/zh/features/">功能</a><a href="/docs/hermes-agent-architecture/" title="See where Hermes ends and OMH begins." data-i18n="footer.architecture" lang="en" hreflang="en">架构<span class="locale-fallback"> (英文参考文档)</span></a><a href="/docs/model-routing/" lang="en" hreflang="en">模型路由<span class="locale-fallback"> (英文参考文档)</span></a><a href="/zh/faq/">常见问题</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/WORKFLOWS.md">工作流参考</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md">安装指南</a></div>
+    <div><span class="caps">资源</span><a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a><a href="/zh/blog/">博客</a><a href="/zh/features/">功能</a><a href="/docs/hermes-agent-architecture/" title="See where Hermes ends and OMH begins." data-i18n="footer.architecture" lang="en" hreflang="en">架构<span class="locale-fallback"> (英文参考文档)</span></a><a href="/docs/model-routing/" lang="en" hreflang="en">模型路由<span class="locale-fallback"> (英文参考文档)</span></a><a href="/zh/faq/">常见问题</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/WORKFLOWS.md">工作流参考</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md">安装指南</a></div>
     <div><span class="caps">项目</span><a href="https://github.com/rlaope/oh-my-hermes/releases">发布版本</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/CHANGELOG.md">更新日志</a><a href="https://github.com/rlaope/oh-my-hermes/issues">议题</a><a href="https://github.com/rlaope/oh-my-hermes/blob/main/CONTRIBUTING.md">参与贡献</a></div>
   </div>
   <p class="fdef" data-i18n="footer.definition">Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件：按工作类型配置模型链、并行子智能体、专业技能与经过验证的结果。omher 是其桌面应用。</p>
