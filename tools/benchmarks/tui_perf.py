@@ -390,9 +390,9 @@ def case_plugin(size: dict) -> list[dict]:
     rows.append(row("plugin", "omh_recommend", p50_ms=p50(rec), max_ms=max(rec), result_bytes_p50=p50(rec_sizes)))
     for turns in (0, *size["turns"]):
         history = [{"content": "ok", "api_content": "ok\ncontext"} for _ in range(turns)]
-        miss = sample(lambda: llm_hooks._replayed_workflow_line(history), size["samples"])
+        miss = sample(lambda: llm_hooks._replayed_context(history).workflow, size["samples"])
         recent = history + [{"content": "ok", "api_content": "ok\n" + llm_hooks.ACTIVE_WORKFLOW_HEAD + " plan"}]
-        hit = sample(lambda: llm_hooks._replayed_workflow_line(recent), size["samples"])
+        hit = sample(lambda: llm_hooks._replayed_context(recent).workflow, size["samples"])
         rows.append(row("plugin", f"workflow replay, {turns} older turns", miss_p50_ms=p50(miss), recent_p50_ms=p50(hit)))
     return rows
 

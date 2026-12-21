@@ -255,6 +255,28 @@ class CriteriaStatusParity(unittest.TestCase):
         record = self.records[name]
         return dag_run.criteria_view(record, dag_run.derive(record, [], 100.0))
 
+    def test_repaired_verify_waits_for_its_own_result(self) -> None:
+        for result in ("accepted", "failed", "blocked"):
+            with self.subTest(result=result):
+                record = _new("rerun", [BUILD, CHECK], None)
+                _settle(record, "build", "accepted", 10.0)
+                _settle(record, "check", "failed", 20.0)
+                dag_run.repair(record, dag_run.derive(record, [], 25.0), "check", [node("fix")], 25.0)
+                _settle(record, "fix", "accepted", 30.0)
+                for state in ("running", "done" if result == "accepted" else "needs_repair"):
+                    derived = dag_run.derive(record, [], 50.0)
+                    self.assertEqual(dag_run.run_state(record, derived), state)
+                    run = self.bridge.dag_to_run(record, "kami")
+                    expected = "failed" if state == "needs_repair" else state
+                    self.assertEqual(run["state"], expected)
+                    counts = self.bridge.run_summary(run)["counts"]
+                    self.assertNotIn("repaired", counts)
+                    self.assertEqual(counts["failed"], int(expected == "failed"))
+                    if state == "running":
+                        self.assertEqual(run["nodes"][1]["state"], "waiting")
+                        self.assertNotIn("ended", run)
+                        _settle(record, "check", result, 40.0)
+
     def test_omh_says_the_words_this_file_states(self) -> None:
         self.assertEqual(set(self.records), set(WORDS))
         for name, words in WORDS.items():

@@ -167,6 +167,7 @@ from ..runtime.artifacts import read_state_result, update_state
 from ..setup_profiles import (
     PROJECT_MEMORY_MODES,
     build_setup_profile,
+    resolve_setup_memory_mode,
     write_setup_profile,
 )
 from ..snippet import WORKSPACE_SNIPPET
@@ -1790,6 +1791,11 @@ def _command_package_self_update_plan(args: argparse.Namespace) -> dict[str, obj
     if update_arguments is not None and (
         launcher is not None or homebrew_commands is not None
     ):
+        if getattr(args, "recover_known_good", False):
+            raise OmhError(
+                "--recover-known-good requires an installer-managed OMH command. "
+                f"Use {package_manager} directly to restore an earlier version."
+            )
         if _explicit_release_metadata_supplied(args) or args.channel == "stable":
             raise OmhError(
                 "package-manager installs accept the default published update only; "
@@ -3078,7 +3084,14 @@ def _apply_result(
     is a store OMH cannot tell, and no theme is saved (`store_unknown`).
     """
     paths = _paths(args)
-    memory_mode = str(getattr(args, "memory_mode", "") or "") or "auto-safe"
+    # A synced bot may register skills from the primary while using its
+    # own profile for both its theme and its memory policy.
+    profile_paths = paths
+    requested = getattr(args, "memory_mode", None)
+    if isinstance(theme_home, Path) and theme_home != paths.omh_home:
+        profile_paths = OmhPaths(omh_home=theme_home, hermes_home=paths.hermes_home)
+        requested = None
+    memory_mode = resolve_setup_memory_mode(profile_paths, requested) or "auto-safe"
     # One mutation, run against the text `update_config` just read and run
     # again on a retry, so a route write landing mid-pass makes this pass
     # re-derive its seven changes from the other writer's file instead of
@@ -3874,7 +3887,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
     progress.step(step_index, total_steps, tr(language, "step_preferences"))
     steps["profile"] = _setup_profile_result(args, paths)
-    profile_executor = steps["profile"].get("default_executor", "choose") if isinstance(steps["profile"], dict) else "choose"
+    profile = steps["profile"] if isinstance(steps["profile"], dict) else {}
+    profile_executor = profile.get("default_executor", "choose")
     progress.done(tr(language, "done_default_executor", executor=_executor_summary(language, str(profile_executor))))
     step_index += 1
 
@@ -3895,7 +3909,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
             "setup_profiles": list(args.profile),
             "default_executor": str(getattr(args, "default_executor", "") or ""),
             "operating_model": str(getattr(args, "operating_model", "") or ""),
-            "memory_mode": str(getattr(args, "memory_mode", "") or "auto-safe"),
+            "memory_mode": profile.get("memory_mode", "auto-safe"),
         },
     )
     target_topology = steps["targets"].get("topology", {}) if isinstance(steps["targets"], dict) else {}
@@ -7551,6 +7565,7 @@ def _setup_profile_result(args: argparse.Namespace, paths) -> dict[str, object]:
     operating_model = str(getattr(args, "operating_model", "") or "") or None
     memory_mode = str(getattr(args, "memory_mode", "") or "") or None
     if args.dry_run:
+        memory_mode = resolve_setup_memory_mode(paths, memory_mode)
         profile = build_setup_profile(args.profile, default_executor=default_executor, operating_model=operating_model, memory_mode=memory_mode)
         return {**profile, "dry_run": True, "written": False, "path": str(paths.setup_profile_path)}
     profile = write_setup_profile(paths, args.profile, default_executor=default_executor, operating_model=operating_model, memory_mode=memory_mode)

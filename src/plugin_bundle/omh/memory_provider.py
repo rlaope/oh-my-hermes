@@ -71,6 +71,7 @@ if RecallStatus is None:
 from . import compaction_work_state as _compaction_work_state
 from .hermes_memory import (
     entry_digest,
+    ExpiryReadWindow,
     HermesMemoryFile,
     count_record_expiry,
     demotion_origin_ref,
@@ -170,11 +171,14 @@ from .memory_session_lens import (
 )
 from . import live_session
 from .memory_records import (
+    RecordReadWindow,
+    RecordStoreSnapshot,
     PREFETCH_EXECUTOR_TARGET,
     origin_record_ids,
     prefetch_required_scope_kinds,
     prefetch_scope_allowlist,
     prepare_prefetch_records,
+    read_record_pins,
     read_record_store_snapshot,
     read_served_counts,
     record_served,
@@ -186,6 +190,7 @@ from .memory_open_reminders import (
     render_open_reminder,
     select_open_reminder,
 )
+from .memory_sqlite_index import directory_fingerprint
 from .memory_state_files import state_file_lock, write_text_atomic, write_text_locked
 from .memory_thread_parent import auto_thread_parent_channel
 from .tools.memory_tool import REMEMBER_TOOL_SCHEMA, REMEMBER_TOOL_NAME, omh_remember_handler
@@ -373,6 +378,10 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # pack the LAST prefetch actually handed back. A receipt is prepared
         # with the pack and becomes `returned_to_host` only when prefetch runs;
         # it never claims the host delivered it or a model used it.
+        self._read_window = RecordReadWindow()
+        self._expiry_window = ExpiryReadWindow(
+            lambda path: directory_fingerprint(path, max_files=131072), decoded=self._read_window,
+        )
         self._prepared_receipt: dict[str, Any] | None = None
         self._served_receipt: dict[str, Any] | None = None
         # The one `omh reminder:` line the rendered pack asks about an open
@@ -1338,11 +1347,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         what the returned text carries.
         """
         self._observe_lens()
-        # None is a bound absence, not permission to inspect the process cwd.
-        self._project_resolution = (
-            resolve_project_identity(self._project_cwd) if self._project_cwd is not None
-            else ProjectIdentityResolution(diagnostics=("outside_repository",))
-        )
+        self._project_resolution = self._resolve_session_project()
         moment = now or datetime.now(timezone.utc)
         # Per-turn recall needs both the project memory policy (`memory_mode`
         # off, or a disabled retain_knowledge family, turns it off) and this
@@ -1360,7 +1365,11 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # One selection contract for the live turn and the coding handoff:
         # explicit user-global/project/thread allowlist, the Hermes perspective
         # lens, and the selector's own lifecycle, ranking and budget ladder.
-        snapshot = read_record_store_snapshot(self._record_homes())
+        if console and not self._shared_surface and not self._guest:
+            snapshot = read_record_store_snapshot(self._record_homes(), _window=self._read_window)
+        else:
+            self._read_window.clear()
+            snapshot = read_record_store_snapshot(self._record_homes())
         # A live turn shows in full only what it asked for. A query that
         # matches nothing, or has no terms at all, withholds the records it
         # would otherwise have shown and names none of them, so with nothing
@@ -1384,6 +1393,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
             required_scope_kinds=prefetch_required_scope_kinds(self._project_resolution.identity),
             session_served=dict(self._recalled),
             index_fallback=True,
+            _live_receipt=True,
             full_text_ids=origin_record_ids(snapshot.records, self._conversation_session_ids()) | snapshot.pins,
             index_unqueried=unqueried,
         )
@@ -1424,13 +1434,22 @@ class OmhMemoryProvider(_MemoryProviderBase):
             brief = None
         if brief is not None and _brief_key(brief) == self._served_brief_at:
             brief = None
-        # Promote/stale rows hold ids only; their preview is the live summary.
-        summaries = {str(record.get("record_id", "")): str(record.get("summary", "") or "") for record in snapshot.records}
+        # A pending brief belongs to the profile, which may have raised it
+        # in another project. Resolve only ids this session can still recall.
+        summaries = {}
+        if brief and brief.get("recall_candidates"):
+            requested = {row["record_id"] for row in brief["recall_candidates"]}
+            admits = self._recall_lens()
+            summaries = {
+                str(record["record_id"]): str(record.get("summary", "") or "")
+                for record in snapshot.records
+                if str(record.get("record_id", "")) in requested and admits(record)
+            }
         # A status, not a memory either: counts only, and never the recall count.
         # Withheld for a turn that is not the owner's DM: it stays pending,
         # never spent where it cannot be shown.
         digest_withheld = self._digest_withheld()
-        digest = "" if digest_withheld else self._session_digest_section()
+        digest = "" if digest_withheld else self._session_digest_section(snapshot)
         # The episodes approved today and yesterday ride with the digest: the
         # first pack of a session, on an attended console only, never a shared
         # surface or a background or Kanban run.
@@ -1520,6 +1539,8 @@ class OmhMemoryProvider(_MemoryProviderBase):
 
     def _forget_recalled(self) -> None:
         """The conversation no longer holds what was served: the next turns may serve it again."""
+        self._read_window.clear()
+        self._expiry_window.checked = None
         self._recalled, self._recalled_blocks, self._pack_blocks_digest = {}, "", ""
 
     def _recall_policy(self) -> tuple[dict[str, object], bool]:
@@ -1573,7 +1594,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._digest_window = self._guard_digest(window, None)
         self._digest_pending = self._digest_window is not None
 
-    def _session_digest_section(self) -> str:
+    def _session_digest_section(self, snapshot: RecordStoreSnapshot) -> str:
         """The digest for this render while it is pending; "" otherwise or when nothing changed.
 
         Counted per render, so a shared surface is judged by the lens this
@@ -1596,6 +1617,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
                 until=until,
                 journal_limit=JOURNAL_LIMIT,
                 in_lens=self._recall_lens() if self._shared_surface else None,
+                _snapshot_rows=snapshot.digest_records,
             )
             return render_session_digest(counts, since=start, shared=self._shared_surface, journal_at_cap=journal_at_cap)
 
@@ -1624,6 +1646,12 @@ class OmhMemoryProvider(_MemoryProviderBase):
         shown |= {record_id for record_id, token in self._recalled.items() if not token.startswith("listed:")}
         episodes = select_recent_episodes(records, now=now, tz=profile_timezone(self._profile_home), live_ids=live, shown_ids=shown)
         return render_recent_work(episodes)
+
+    def _resolve_session_project(self) -> ProjectIdentityResolution:
+        # None is a bound absence, not permission to inspect the process cwd.
+        if self._project_cwd is None:
+            return ProjectIdentityResolution(diagnostics=("outside_repository",))
+        return resolve_project_identity(self._project_cwd)
 
     def _recall_lens(self):
         """The gate prefetch and `omh_memory` recall apply, in their order: principal, scope, perspective.
@@ -1772,8 +1800,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
     ) -> tuple[dict[str, object], dict[str, object], dict[str, int], tuple[HermesMemoryFile, ...]]:
         """The eviction plan, reason kwargs, and expiry counts for one evaluation.
 
-        The expiry scan is one glob plus a JSON parse per approved record and
-        runs at most once per evaluation. The retirement standing-check passes
+        An unchanged store whose earliest possible deadline lies beyond the
+        look-ahead needs only a metadata check. Otherwise expiry runs
+        once per evaluation. The retirement standing-check passes
         ``count_expiry=False``: expiry is a standing condition only retirement
         itself can clear, so counting it there would both waste the scan and
         block `_retire_stale_brief` forever.
@@ -1786,11 +1815,13 @@ class OmhMemoryProvider(_MemoryProviderBase):
             if reading is not None
             else {}
         )
-        record_expiry = (
-            count_record_expiry(self._omh_home, now=moment)
-            if count_expiry and not self._shared_surface
-            else {"expired": 0, "expiring_soon": 0}
-        )
+        record_expiry = {"expired": 0, "expiring_soon": 0}
+        if count_expiry and not self._shared_surface:
+            with self._render_lock:
+                record_expiry = count_record_expiry(
+                    self._omh_home, now=moment,
+                    _window=self._expiry_window if self._attended and not self._guest else None,
+                )
         return (
             plan,
             {
@@ -1975,8 +2006,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         """
         try:
             homes = self._record_homes()
-            snapshot = read_record_store_snapshot(homes)
-            held = set(snapshot.pins) | {
+            held = read_record_pins(homes) | {
                 str(block.source_record_identity.get("id", ""))
                 for block in blocks
                 if block.tier == SYSTEM_TIER and isinstance(block.source_record_identity, dict)
@@ -1984,14 +2014,22 @@ class OmhMemoryProvider(_MemoryProviderBase):
             served: dict[str, dict[str, object]] = {}
             records: list[dict[str, Any]] = []
             seen: set[str] = set()
+            # A due turn evaluates before render_pack refreshes the project.
+            self._project_resolution = self._resolve_session_project()
+            admits = self._recall_lens()
             for home in homes:
                 for record_id, entry in read_served_counts(home).items():
                     served.setdefault(record_id, entry)
-                for record in read_approved_records(home):
+                with self._render_lock:
+                    approved = read_approved_records(home, _window=self._read_window if not self._guest else None)
+                for record in approved:
                     record_id = str(record.get("record_id", "") or "")
                     if record_id and record_id not in seen:
                         seen.add(record_id)
-                        records.append(record)
+                        # Scope before ranking: foreign rows cannot displace
+                        # an eligible record from either bounded list.
+                        if admits(record):
+                            records.append(record)
             return recall_candidate_rows(records, served, held=held, now=now)
         except (OSError, ValueError, TypeError) as error:
             self._write_failure_count += 1

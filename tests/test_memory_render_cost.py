@@ -302,7 +302,7 @@ class StoreListingTests(unittest.TestCase):
             with patch.object(hermes_memory, "_json_candidates", wraps=hermes_memory._json_candidates) as listings:
                 counts = hermes_memory.count_record_expiry(root / ".omh", now=now)
             self.assertEqual(counts, {"expired": 1, "expiring_soon": 1})
-            self.assertEqual([call.args[0].name for call in listings.call_args_list], ["reviews", "records"])
+            self.assertEqual([call.args[0].name for call in listings.call_args_list], ["records", "reviews"])
 
 
 if __name__ == "__main__":

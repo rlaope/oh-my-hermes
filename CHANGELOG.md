@@ -4,6 +4,50 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 6.0.1 - 2026-12-21
+
+- **Follow parallel work from chat.** In Slack, Discord and Telegram, progress
+  updates distinguish independent Agents, steps in a DAG and a Persistent
+  goal. A worker that runs past the end of a DAG keeps its own status.
+  In Slack, send a request directly to the bot in an authorized conversation.
+- **Keep large memory collections responsive.** OMH skips unrelated records
+  when a turn starts and checks whether a memory is still approved when it
+  is used. An explicit choice to turn memory off survives a plugin refresh.
+- **Get clearer test results from DAG runs.** A quiet pytest run can now
+  supply a verdict. A run that only skipped tests cannot count as a pass.
+  Kanban also checks the task and exit code before reusing a test result.
+- **Read long Kanban boards in the terminal.** Paging keeps fractional
+  timestamps so tasks created within the same second stay in order.
+
+- **omher 1.3.7.** Bots show what they are doing on their faces, poses change smoothly, the Needs you line and the Plans graph close without a cut, follow-ups queue with Ctrl+Enter, and Multi-Bot Rooms gain Kanban, sidebar and task links.
+  - Built-in bot faces show the current work pose on avatars (#3894).
+  - Work poses cross-fade, settle at the end of a turn, and the live face stays after you answer mid-turn (#3913).
+  - Answering the last ask folds the Needs you line away, and the Plans graph fades out with its panel (#4012).
+  - Shift+Enter adds a new line for npm-installed agents running under `node.exe` in Windows terminals (#4011).
+  - Ctrl+Enter queues a follow-up, and queued bubbles get their own controls (#3893).
+  - GPT-Live waits for complete requests and confirmed readiness before handing off or speaking (#3924, #3935), and dictation warns when its model fails to warm up (#3936).
+  - Online Tailscale peers are suggested as SSH host candidates (#3874), and bots can run commands on Remote machines through Hermes named machines (#3748).
+  - Rooms: Kanban cards stack member avatars, show a LiveRing while working and open the linked Hermes task, search finds rooms by member, the sidebar row shows the last activity time, and a room opened from a card returns to Kanban (#3763, #3764, #3791, #3765, #3768, #3704).
+  - Plan cards and the Plans tab show recorded goal criterion status (#3759, #3804).
+  - Bot Chat: reply to a thread from its link, threads explain where their reasoning effort comes from, the selected chat restores its model and reasoning defaults, and the last message you were reading returns across restarts (#3753, #3762, #3761, #3708).
+  - The Diff tab gains a whole-branch scope against the pinned base commit, and per-file totals count lines starting with `--` or `++` (#3752, #3901).
+  - Bot work logs and inline approvals are simpler, per-command durations and Resume placement survive reopening, and selection, focus and pending work are kept (#3668, #3677, #3686, #3690, #3691, #3692).
+  - Sound volume slider, hover cards off, and a steady reading position on resize (#3746); local OMH and Hermes releases are discoverable from the app (#3688).
+  - Fixes: missing bridge dependencies are named at startup (#3705), unsupported gateway requests are declined with JSON-RPC -32601 (#3740, #3741), updates cancelled before handle registration stop (#3770), the Rooms copy checkmark waits for the clipboard write (#3735), and PR dashboard tabs and automation schedule hints are more accessible (#3737, #3734).
+- **A new omher thread shows at the press.** The thread row and its chat open
+  at once, marked starting (send held), while `thread.create` runs; a bot whose
+  gateway is not running yet took ~10 s before anything appeared. The reply swaps
+  the real thread into the same place; a refused create removes the row and
+  keeps the failure line.
+- **Shift+Enter adds a new line in npm-installed agents on Windows.** In an
+  omher terminal on Windows, Claude Code (and any agent) installed with npm
+  runs as `node.exe` under its `.cmd` shim. omher looked only at process image
+  names there, so it did not recognize the agent and Shift+Enter sent the
+  prompt. omher now reads the command line of a `node.exe` or `python.exe`
+  process and recognizes the agent from the script it runs, so Shift+Enter
+  inserts a new line just as it does with the native `claude.exe`.
+- **omher: the Needs you line and the Plans panel no longer cut in one frame.** Answering the last ask folds the line away over 200ms so the bot rows below glide up instead of jumping a row; closing the panel keeps its graph in place and fades it while the column narrows, instead of an empty grey panel shrinking after the content vanished. Reduced motion keeps the instant change.
+
 ## 6.0.0 - 2026-12-20
 
 - **Keep working toward one goal with Persistent.** Start with

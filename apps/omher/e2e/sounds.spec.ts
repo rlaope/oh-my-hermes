@@ -97,6 +97,65 @@ test("Settings › General: Sounds is on, Play previews the chime, Off disables 
   expect(await audio(page)).toEqual({ made: 0, started: 0 });
 });
 
+for (const theme of ["dark", "light"] as const) {
+  test(`Sounds in ${theme}: the volume and value clear every hint line as the slider moves`, async ({ page }) => {
+    await fakeAudio(page, "on");
+    await page.addInitScript((mode) => {
+      localStorage.setItem("omher.lang", "en");
+      localStorage.setItem("omher.theme", mode);
+    }, theme);
+    await open(page);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await page.getByTestId("nav-settings").click();
+    await page.getByTestId("settings-nav-general").click();
+    const slider = page.getByTestId("sounds-volume");
+    const play = page.getByTestId("sounds-play");
+    const seg = page.getByTestId("sounds-seg");
+    const on = seg.getByRole("radio", { name: "On" });
+    const off = seg.getByRole("radio", { name: "Off" });
+
+    for (const width of [900, 1280]) {
+      await page.setViewportSize({ width, height: 600 });
+      await slider.press("End");
+      await slider.evaluate(async (input) => {
+        await document.fonts.ready;
+        input.closest(".st-row")!.scrollIntoView({ block: "center", behavior: "instant" });
+      });
+      let switchTop: number | undefined;
+      for (const value of [100, 95]) {
+        if (value === 95) await slider.press("ArrowLeft");
+        await expect(page.getByTestId("sounds-volume-n")).toHaveText(`${value}%`);
+        for (const control of [slider, play, on, off]) await expect(control).toBeInViewport({ ratio: 0.99 });
+        const layout = await slider.evaluate((input) => {
+          const row = input.closest(".st-row")!;
+          const hint = document.createRange();
+          hint.selectNodeContents(row.querySelector(".st-k span")!);
+          const lines = Array.from(hint.getClientRects()).filter((box) => box.width > 0);
+          const percent = document.createRange();
+          percent.selectNodeContents(row.querySelector(".st-range-n")!);
+          const overlaps = (box: DOMRect) => lines.some((line) =>
+            line.left < box.right && line.right > box.left && line.top < box.bottom && line.bottom > box.top);
+          return {
+            lines: lines.length,
+            sliderHit: overlaps(input.getBoundingClientRect()),
+            valueHit: overlaps(percent.getBoundingClientRect()),
+            switchTop: row.querySelector('[role="radiogroup"]')!.getBoundingClientRect().top - row.getBoundingClientRect().top,
+          };
+        });
+        expect(layout.lines).toBeGreaterThan(0);
+        expect(layout, JSON.stringify({ width, value, layout })).toMatchObject({ sliderHit: false, valueHit: false });
+        switchTop ??= layout.switchTop;
+        expect(layout.switchTop).toBeCloseTo(switchTop, 1);
+      }
+      await play.click();
+      await off.click();
+      await expect(slider).toBeDisabled();
+      await on.click();
+      await expect(slider).toBeEnabled();
+    }
+  });
+}
+
 test("Settings › General: the volume slider starts at 100%, plays the preview once on release, scaled, and stays", async ({ page }) => {
   await fakeAudio(page);
   await open(page);

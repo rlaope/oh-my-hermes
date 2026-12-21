@@ -23,7 +23,7 @@ import { RemoteConnect } from "./RemoteConnect";
 
 /** `bridge_status`. Local mode may name `missing: "hermes"`; remote-only mode (rule 47) names the server's `host` and
  *  never `missing` (connecting and reconnecting both read `starting`, with the last failure line in `error`). */
-export type BridgeState = { state: "ready" | "starting" | "failed"; error?: string; missing?: "hermes"; mode?: "local" | "remote"; host?: string };
+export type BridgeState = { state: "ready" | "starting" | "failed"; error?: string; missing?: "hermes"; mode?: "local" | "remote"; host?: string; port?: number };
 export type InstallEvent = { kind: "line"; text: string } | { kind: "exit"; code: number | null };
 
 /** `remote_status`, `remote_use` and `remote_leave`: the mode file and its link. */
@@ -196,7 +196,7 @@ export function gateMode(prev: GateMode, state: BridgeState["state"] | undefined
 
 /** One `bridge_status` answer against the last: the same answer keeps the same object (a steady poll re-renders nothing). */
 export const sameStatus = (a: BridgeState | null, b: BridgeState) =>
-  !!a && a.state === b.state && a.error === b.error && a.missing === b.missing && a.mode === b.mode && a.host === b.host;
+  !!a && a.state === b.state && a.error === b.error && a.missing === b.missing && a.mode === b.mode && a.host === b.host && a.port === b.port;
 
 /** How often the gate asks the shell: often while the bridge is not up, then every couple of seconds so a bridge that
  *  dies later (and a shell that gives up on starting it again) is seen without a restart. */
@@ -268,7 +268,7 @@ export function BridgeGate({ children }: { children: ReactNode }) {
       .then((r) => {
         if (!alive || !r || r.mode !== "remote") return;
         setLabel(r.label);
-        noteServerMode({ mode: "remote", host: r.host, label: r.label });
+        noteServerMode({ mode: "remote", host: r.host, port: r.port, label: r.label });
       })
       .catch(() => undefined);
     return () => {

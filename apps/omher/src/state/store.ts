@@ -16,7 +16,7 @@ import { headline, liveStepLabel } from "../chat/activity/groups";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume";
 import { getDraft, roomDraftKey, setDraft, takeRoomDraft } from "../app/drafts";
-import { remoteOnly } from "../app/remote";
+import { modeIsKnown, modeKnown, remoteOnly, serverMode } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
 import { createViewUpdates } from "./viewUpdates";
@@ -819,6 +819,8 @@ export interface Ui {
   session: string | null;
   /** The thread under `selectedBot` the main column shows (`view` "chat"); null = the bot's main chat. */
   thread: string | null;
+  /** In the Kanban layout the board can cover the selected chat until an explicit open. */
+  kanbanBoard: boolean;
   /** Hosted Multi-Bot Room selected when `view` is "rooms". */
   roomId: string | null;
   /** Only the current room opened directly from a board card gets a Kanban return bar. */
@@ -1213,6 +1215,7 @@ export function initialState(): AppState {
       thread: null,
       roomId: null,
       roomFromKanban: false,
+      kanbanBoard: false,
       roomsCreating: false,
       automation: null,
       automationsBot: null,
@@ -1447,6 +1450,7 @@ function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppStat
 
 /** The selected bot's chat the person has open: its open thread's (`fold:<bot>:<thread>`), else its main chat. */
 function openChatKey(state: AppState): string | null {
+  if (state.ui.kanbanBoard) return null;
   const bot = state.selectedBot;
   return bot && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
 }
@@ -1889,7 +1893,8 @@ export type Action =
   | { type: "hello"; hello: HelloResult }
   | { type: "error"; message: string | null }
   | { type: "bots"; bots: Bot[] }
-  | { type: "select"; bot: string; keepView?: boolean }
+  | { type: "select"; bot: string; keepView?: boolean; restoring?: boolean }
+  | { type: "ui.kanbanBoard"; show: boolean }
   | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean }
   | { type: "chat.persistent"; bot: string; session: string; present: boolean }
   | { type: "persistent.submit"; bot: string; session: string; id: number; phase: "begin" | "settle"; key?: string }
@@ -1987,6 +1992,7 @@ export type Action =
   | { type: "threads.failed"; bot: string; failed: boolean }
   /** One thread joined (made here, or the bot opened one) or changed (named, active). */
   | { type: "thread.upsert"; bot: string; row: ThreadRow }
+  | { type: "thread.swap"; bot: string; from: string; row: ThreadRow }
   /** A thread was archived: its row, its chat and the asks in it go. */
   | { type: "thread.gone"; bot: string; thread: string }
   /** Show a thread of `bot` in the main column (null: the bot's main chat). */
@@ -2780,8 +2786,15 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, lastError: a.message };
     case "bots":
       return { ...state, bots: a.bots, botsRead: true };
-    case "select":
-      return { ...state, selectedBot: a.bot, unread: { ...state.unread, [a.bot]: 0 }, ui: { ...state.ui, view: a.keepView ? state.ui.view : "chat", thread: null } };
+    case "ui.kanbanBoard":
+      return state.ui.kanbanBoard === a.show ? state : { ...state, ui: { ...state.ui, kanbanBoard: a.show } };
+    case "select": {
+      const kanbanBoard = state.ui.kanbanBoard && !!(a.keepView || a.restoring);
+      return {
+        ...state, selectedBot: a.bot, unread: kanbanBoard ? state.unread : { ...state.unread, [a.bot]: 0 },
+        ui: { ...state.ui, view: a.keepView ? state.ui.view : "chat", thread: null, kanbanBoard },
+      };
+    }
     case "her.session":
       return state.herSession[a.bot] === a.session ? state : { ...state, herSession: { ...state.herSession, [a.bot]: a.session } };
     case "ui.thread":
@@ -2790,7 +2803,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         selectedBot: a.bot,
         // the chat opened is read: the thread's own key (`fold:<bot>:<thread>`, in the Dock count), or the main chat
         unread: { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
-        ui: { ...state.ui, view: "chat", thread: a.thread },
+        ui: { ...state.ui, view: "chat", thread: a.thread, kanbanBoard: false },
       };
     case "threads": {
       const had = new Map((state.threads[a.bot] ?? []).map((r) => [r.thread, r]));
@@ -2811,7 +2824,9 @@ function reduceAction(state: AppState, a: Action): AppState {
           ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined, split: r.split || old.split }
           : r;
       });
-      return { ...state, chats, threads: { ...state.threads, [a.bot]: rows } };
+      // a row still being created is not in the bridge's list yet: it stays on top until its reply swaps it
+      const pending = (state.threads[a.bot] ?? []).filter((r) => r.pending);
+      return { ...state, chats, threads: { ...state.threads, [a.bot]: [...pending, ...rows] } };
     }
     case "threads.cached": {
       const add = Object.entries(a.threads).filter(([b]) => !state.threads[b]);
@@ -2827,6 +2842,15 @@ function reduceAction(state: AppState, a: Action): AppState {
       const i = list.findIndex((r) => r.thread === a.row.thread);
       const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? { ...r, ...a.row, title: a.row.title || r.title } : r));
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
+    }
+    case "thread.swap": {
+      // the real row takes the pending row's place; the person still on the pending chat moves with it
+      const list = (state.threads[a.bot] ?? []).filter((r) => r.thread !== a.row.thread);
+      const i = list.findIndex((r) => r.thread === a.from);
+      const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? a.row : r));
+      const { [threadKey(a.bot, a.from)]: _pending, ...chats } = state.chats;
+      const on = state.selectedBot === a.bot && state.ui.thread === a.from;
+      return { ...state, chats, threads: { ...state.threads, [a.bot]: rows }, ui: on ? { ...state.ui, thread: a.row.thread } : state.ui };
     }
     case "thread.splitWait":
       return touchChat(state, a.bot, (c) => (c.turn || c.pendingTurn ? c : { ...c, pendingTurn: a.id }));
@@ -3429,7 +3453,14 @@ export function heldDrafts(state: AppState, drafts: Record<string, string>): Rec
 }
 
 /** Same-window reload survival for text-only held queue items (survives Ctrl+R / F5, clears on full app close). */
-export const HELD_QUEUE_KEY = "omher.heldQueue";
+// Older unscoped queues have no provable destination. Their text remains in the resume draft.
+export const HELD_QUEUE_KEY = "omher.heldQueue.local";
+function heldQueueKey(): string | null {
+  if (!modeIsKnown()) return null;
+  const { mode, host, port } = serverMode();
+  if (mode === "local") return HELD_QUEUE_KEY;
+  return host ? `omher.heldQueue.remote:${host}:${port ?? ""}` : null;
+}
 const HELD_QUEUE_MAX_CHATS = 40;
 const HELD_QUEUE_MAX_ITEMS = 20;
 const HELD_QUEUE_MAX_TEXT = 20_000;
@@ -3452,7 +3483,9 @@ const SAVED_FILE_KINDS = new Set<string>(["image", "video", "file"]);
 export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
   if (typeof sessionStorage === "undefined") return {};
   try {
-    const raw = sessionStorage.getItem(HELD_QUEUE_KEY);
+    const storageKey = heldQueueKey();
+    if (!storageKey) return {};
+    const raw = sessionStorage.getItem(storageKey);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -3510,8 +3543,10 @@ export function readSavedHeldQueues(): Record<string, SavedHeldItem[]> {
 export function saveHeldQueues(next: Record<string, SavedHeldItem[]>): void {
   if (typeof sessionStorage === "undefined") return;
   try {
-    if (Object.keys(next).length) sessionStorage.setItem(HELD_QUEUE_KEY, JSON.stringify(next));
-    else sessionStorage.removeItem(HELD_QUEUE_KEY);
+    const storageKey = heldQueueKey();
+    if (!storageKey) return;
+    if (Object.keys(next).length) sessionStorage.setItem(storageKey, JSON.stringify(next));
+    else sessionStorage.removeItem(storageKey);
   } catch {
     /* storage full or unavailable */
   }
@@ -3741,6 +3776,7 @@ const RUN_NOW = /^\/(usage|status|model)(?=\s|$)(.*)$/is;
 export interface Actions {
   init(): Promise<void>;
   selectBot(bot: string): Promise<void>;
+  setKanbanBoard(show: boolean): void;
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. */
   send(text: string, opts?: VoiceSendOptions & { queue?: boolean }): Promise<void>;
@@ -4213,9 +4249,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[] }>();
   const flushing = new Set<string>();
   const heldQueueStore = opts.heldQueue;
-  const initialSavedHeld = heldQueueStore ? heldQueueStore.read() : {};
-  const pendingRestoredQueues = new Map<string, SavedHeldItem[]>(Object.entries(initialSavedHeld));
-  let lastSavedHeldJson = pendingRestoredQueues.size ? JSON.stringify(initialSavedHeld) : "";
+  // bootResume constructs the store before BridgeGate learns the endpoint. Bind once, when init runs.
+  let queueEndpoint: string | null = null;
+  const pendingRestoredQueues = new Map<string, SavedHeldItem[]>();
+  let lastSavedHeldJson = "";
   let restoringQueue = false;
   const threadCache = opts.threadCache;
   // Creating a thread requests navigation now, before the bridge answers. Explicit
@@ -4235,7 +4272,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     state = next;
     // the rows a reload draws first: each bot's list saved when it changes (the store batches the write)
     if (threadCache && was.threads !== next.threads && a.type !== "threads.cached")
-      for (const [b, rows] of Object.entries(next.threads)) if (was.threads[b] !== rows) threadCache.save(b, rows);
+      for (const [b, rows] of Object.entries(next.threads)) if (was.threads[b] !== rows) threadCache.save(b, rows.filter((r) => !r.pending));
     snapshot = null;
     for (const l of [...listeners]) l();
     if (was.bots !== next.bots) for (const l of [...botListeners]) l();
@@ -4268,7 +4305,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  Hermes). A file-bearing item keeps only its files' names: their bytes cannot cross a reload, so it comes back as
    *  a row that says so (its words go back to the box through heldDrafts), never silently without its files. */
   const persistHeldQueues = () => {
-    if (!heldQueueStore) return;
+    if (!heldQueueStore || !queueEndpoint || queueEndpoint !== heldQueueKey()) return;
     const out: Record<string, SavedHeldItem[]> = {};
     for (const [key, items] of pendingRestoredQueues) {
       if (items.length && !threadGone(key)) out[key] = items;
@@ -4281,7 +4318,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (!p) continue;
         const rowIdx = c.items.findIndex((i) => i.kind === "user" && i.id === id);
         const row = rowIdx >= 0 ? (c.items[rowIdx] as MessageItem) : undefined;
-        if (!row || !row.held || row.autoSteer || row.steerUnknown || row.steerPending) continue;
+        if (!row || !row.held || c.steering === id || row.autoSteer || row.steerUnknown || row.steerPending) continue;
         let afterId: string | undefined;
         for (let j = rowIdx - 1; j >= 0; j -= 1) {
           const prev = c.items[j];
@@ -4372,6 +4409,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
   /** Every chat whose held head can go out now sends it (exactly once: it leaves the queue before the request). */
   const flushQueues = () => {
+    if (heldQueueStore && queueEndpoint !== heldQueueKey()) return;
     for (const bot of Object.keys(state.chats)) {
       if (!state.chats[bot].queue?.length || threadGone(bot)) continue;
       const id = queueReady(state, bot);
@@ -4898,10 +4936,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     setRoster([...(roster ?? []), ...seed.filter((n) => !roster?.includes(n))]);
   };
 
-  const selectBot = async (bot: string, keepView = false) => {
+  const selectBot = async (bot: string, keepView = false, restoring = false) => {
     // the open chat always has its row: a bot opened from Needs you, an @mention or Settings joins the list
     if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
-    dispatch({ type: "select", bot, keepView });
+    dispatch({ type: "select", bot, keepView, restoring });
     markWatchSeen(bot);
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
     if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
@@ -5230,19 +5268,38 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   let threadSeq = 0;
   // One thread.create, its row and chat opened; null (and a line where the person acted) when it is refused. A
   // `title` (a task's) names the thread until Hermes gives it one.
-  const createThread = async (bot: string, title?: string): Promise<string | null> => {
+  // `pending`: the row and its chat show at the press, marked starting (send held), while thread.create is out (a bot
+  // whose gateway is not running yet takes ~10 s to answer); the reply swaps the real row into its place.
+  const createThread = async (bot: string, title?: string, pending = false): Promise<string | null> => {
     const intent = ++navigation;
+    const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
+    const temp = `pending-${key}`;
+    const from = { bot: state.selectedBot, view: state.ui.view, thread: state.ui.thread };
+    if (pending) {
+      const at = now() / 1000;
+      const row: ThreadRow = { thread: temp, title: title ?? "", cwd: "", started_at: at, running: false, needs: false, message_count: 0, pending: true, last: at };
+      dispatch({ type: "thread.upsert", bot, row });
+      dispatch({ type: "chat.opened", bot: threadRoute(bot, temp), res: { session_id: temp, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: now() });
+      dispatch({ type: "ui.thread", bot, thread: temp });
+    }
     try {
-      const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
       const r = await threadReq("thread.create", title === undefined ? { bot, key } : { bot, key, title });
       const { model, provider, reasoning, reasoning_wire, reasoning_levels, ...row } = r;
-      dispatch({ type: "thread.upsert", bot, row: { ...row, ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 } });
+      const real = { ...row, ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 };
+      if (pending) dispatch({ type: "thread.swap", bot, from: temp, row: real });
+      else dispatch({ type: "thread.upsert", bot, row: real });
       const ck = threadRoute(bot, row.thread);
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
       if (intent === navigation) dispatch({ type: "ui.thread", bot, thread: row.thread });
       return row.thread;
     } catch (e) {
       fail(e);
+      if (pending) {
+        // back where the press came from (the chat the note lands in), then the pending row goes
+        if (state.selectedBot === bot && state.ui.thread === temp)
+          dispatch({ type: "ui.thread", bot, thread: from.bot === bot && from.view === "chat" ? from.thread : null });
+        dispatch({ type: "thread.gone", bot, thread: temp });
+      }
       threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation);
       return null;
     }
@@ -5261,10 +5318,54 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     else void selectBot(bot).then(note, note); // the chat's own read must not wipe the line
   };
 
+  // Capture the intended bot before any asynchronous work. Only a composer send consumes its reply chip.
+  const sendMain = async (bot: string | null, text: string, opts?: Parameters<Actions["send"]>[1], fromComposer = false) => {
+    const t = text.trim();
+    if (!bot || !t) return;
+    const { queue: forceQueue, ...voiceFields } = opts ?? {};
+    const voice = Object.keys(voiceFields).length ? (voiceFields as VoiceSendOptions) : undefined;
+    const id = `local-${++localSeq}`;
+    const chip = fromComposer ? state.replyTo[bot] : null;
+    const reply = chip ? { source: chip.source, label: chip.place } : undefined;
+    const wire = toWire(t, skillNames.get(bot) ?? []);
+    // /usage, /status and /model during a turn: at once, nothing queued (runNow) unless explicitly queued
+    if (!forceQueue && !chip && !voice && runNow(bot, bot, t)) return;
+    // a turn runs: omher holds it (steer queue) and sends it when the turn ends
+    if (!voice && holdIfBusy(bot, id, { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) }, { type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) }, !!forceQueue)) {
+      if (chip) dispatch({ type: "reply.set", bot, chip: null });
+      return;
+    }
+    held.set(id, { bot, text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) });
+    dispatch({ type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) });
+    if (chip) dispatch({ type: "reply.set", bot, chip: null });
+    try {
+      const pick = modelWrites.get(bot)?.tail;
+      if (pick) await pick;
+      const r = await bridge.request("chat.send", {
+        bot,
+        text: wire,
+        ...(chip ? { reply_to: chip.session_id } : {}),
+        ...(state.ui.threadModeOff.includes(bot) ? { auto_thread: false } : {}),
+        ...(voice ?? {}),
+      });
+      dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
+      if (r?.reset || r?.rewound) held.delete(id);
+    } catch (e) {
+      dispatch({ type: "send.failed", bot, id, error: errText(e) });
+    }
+  };
+
   const actions: Actions = {
     async init() {
       if (started) return;
       started = true;
+      if (heldQueueStore) {
+        if (!modeIsKnown()) await modeKnown();
+        queueEndpoint = heldQueueKey();
+        const saved = queueEndpoint ? heldQueueStore.read() : {};
+        for (const [key, items] of Object.entries(saved)) pendingRestoredQueues.set(key, items);
+        if (pendingRestoredQueues.size) lastSavedHeldJson = JSON.stringify(saved);
+      }
       let opened = false;
       // a sleep of the machine: the wall clock jumped ahead of the monotonic one between two checks
       if (typeof performance !== "undefined") {
@@ -5488,9 +5589,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         void actions.loadCloud({ quiet: true });
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
-        const loading = first ? selectBot(first) : Promise.resolve();
+        const loading = first ? selectBot(first, false, true) : Promise.resolve();
         // Restore a cached selection now. Its first listing opens it if it is still selected.
-        const thread = back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
+        const thread = !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
         const has = () => !!thread && !!first && (state.threads[first] ?? []).some((r) => r.thread === thread);
         const cachedSelection = has();
         if (thread && first && cachedSelection) dispatch({ type: "ui.thread", bot: first, thread });
@@ -5532,6 +5633,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       opts.onSettled?.();
     },
     selectBot,
+    setKanbanBoard: (show) => dispatch({ type: "ui.kanbanBoard", show }),
     async persistent(params) {
       const { bot, session, action, text } = params;
       const chat = state.chats[bot];
@@ -5557,42 +5659,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
       return result;
     },
-    async send(text, opts) {
-      const bot = state.selectedBot;
-      const t = text.trim();
-      if (!bot || !t) return;
-      const { queue: forceQueue, ...voiceFields } = opts ?? {};
-      const voice = Object.keys(voiceFields).length ? (voiceFields as VoiceSendOptions) : undefined;
-      const id = `local-${++localSeq}`;
-      const chip = state.replyTo[bot] ?? null;
-      const reply = chip ? { source: chip.source, label: chip.place } : undefined;
-      const wire = toWire(t, skillNames.get(bot) ?? []);
-      // /usage, /status and /model during a turn: at once, nothing queued (runNow) unless explicitly queued
-      if (!forceQueue && !chip && !voice && runNow(bot, bot, t)) return;
-      // a turn runs: omher holds it (steer queue) and sends it when the turn ends
-      if (!voice && holdIfBusy(bot, id, { text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) }, { type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) }, !!forceQueue)) {
-        if (chip) dispatch({ type: "reply.set", bot, chip: null });
-        return;
-      }
-      held.set(id, { bot, text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) });
-      dispatch({ type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) });
-      if (chip) dispatch({ type: "reply.set", bot, chip: null });
-      try {
-        const pick = modelWrites.get(bot)?.tail;
-        if (pick) await pick;
-        const r = await bridge.request("chat.send", {
-          bot,
-          text: wire,
-          ...(chip ? { reply_to: chip.session_id } : {}),
-          ...(state.ui.threadModeOff.includes(bot) ? { auto_thread: false } : {}),
-          ...(voice ?? {}),
-        });
-        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id, admissionKey: r?.admission_key });
-        if (r?.reset || r?.rewound) held.delete(id);
-      } catch (e) {
-        dispatch({ type: "send.failed", bot, id, error: errText(e) });
-      }
-    },
+    send: (text, opts) => sendMain(state.selectedBot, text, opts, true),
     setReplyTo(chip, bot) {
       const b = botArg(bot);
       if (b) dispatch({ type: "reply.set", bot: b, chip });
@@ -5672,10 +5739,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     queueEdit(id, which) {
       const bot = botArg(which);
       const p = bot ? heldRow(bot, id) : null;
-      if (!bot || !p || state.chats[bot]?.steering === id) return;
+      if (!bot || !p || p.reply_to || p.files?.length || state.chats[bot]?.steering === id) return;
+      const typed = getDraft(bot);
       held.delete(id);
       dispatch({ type: "queue.drop", bot, id });
-      dispatch({ type: "ui.draft", bot, text: p.text });
+      dispatch({ type: "ui.draft", bot, text: typed ? `${p.text}\n${typed}` : p.text });
       persistHeldQueues();
     },
     async interrupt() {
@@ -5782,7 +5850,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async sendTo(bot, text) {
       if (!text.trim()) return;
       if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
-      await actions.send(text);
+      await sendMain(bot, text);
     },
     async automationDo(bot, job, action) {
       await bridge.request(`automations.${action}` as "automations.pause", { bot, job });
@@ -5911,19 +5979,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     openRun: (run) => dispatch({ type: "ui.run", run }),
     setPanelMax: (open, tab) => dispatch({ type: "ui.panelMax", open, tab }),
     async draftTo(bot, text) {
-      if (state.selectedBot !== bot || state.ui.view !== "chat" || state.ui.thread) await selectBot(bot);
-      // the person's unsent text stays, first, with the request after it (the caret lands after the request); a
-      // request already in the box is not added again
+      // selectBot switches to the main chat synchronously. Fill it before waiting for its history.
+      const opening = state.selectedBot !== bot || state.ui.view !== "chat" || state.ui.thread || state.ui.kanbanBoard ? selectBot(bot) : undefined;
       const raw = getDraft(bot);
       const typed = raw.trim();
       const next = !typed ? text : typed.includes(text.trim()) ? raw : `${typed}\n${text}`;
       dispatch({ type: "ui.draft", bot, text: next });
+      await opening;
     },
     prefill(text) {
-      const bot = state.selectedBot;
-      if (!bot) return;
-      if (state.ui.view !== "chat") dispatch({ type: "ui.closeSettings" });
-      dispatch({ type: "ui.draft", bot, text });
+      if (state.selectedBot) void actions.draftTo(state.selectedBot, text);
     },
     setTheme(theme) {
       try {
@@ -5971,7 +6036,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // a SESSIONS chat's ask opens that session; a bot's opens the bot's chat
       const route = isSessionChat(bot) ? chatRoute(bot) : undefined;
       if (route) route.open();
-      else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
+      else if (state.selectedBot !== bot || state.ui.view !== "chat" || state.ui.thread || state.ui.kanbanBoard) await selectBot(bot);
     },
     openSession: (id) => dispatch({ type: "ui.session", id }),
     // a folder of this computer is never sent to a bot on the server (rule 47), however the chat was asked for
@@ -6116,7 +6181,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // one press = one thread: a second press while the create is out reuses it (a fresh key would make a second thread)
       const out = newThreads.get(bot);
       if (out) return out;
-      const made = createThread(bot).finally(() => newThreads.delete(bot));
+      const made = createThread(bot, undefined, true).finally(() => newThreads.delete(bot));
       newThreads.set(bot, made);
       return made;
     },

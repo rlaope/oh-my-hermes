@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -87,6 +88,31 @@ class HermesChild(unittest.TestCase):
         # the answer is the child's last words, the last item
         self.assertTrue(s["answer"].startswith("The collector is built"))
         self.assertEqual(s["items"][-1]["type"], "assistant")
+
+    def test_long_sessions_keep_the_first_prompt_and_last_answer_with_their_tail(self):
+        sid = "20261115_210457_2b5242"
+        for n in (400, 4001):
+            with self.subTest(steps=n):
+                with closing(sqlite3.connect(self.prof / "state.db")) as con:
+                    con.execute("DELETE FROM messages WHERE session_id = ?", (sid,))
+                    rows = [("user", "start"), *(("assistant", f"step {i}") for i in range(n)),
+                            ("assistant", "last answer"), ("user", "trailing steer")]
+                    con.executemany("INSERT INTO messages(session_id, role, content) VALUES (?, ?, ?)",
+                                    ((sid, role, text) for role, text in rows))
+                    con.commit()
+                result = self.ns.hermes_read(self.prof, sid)
+                self.assertEqual(len(result["items"]), ob.NS_ITEMS)
+                self.assertEqual(result["prompt"], "start")
+                self.assertEqual(result["answer"], "last answer")
+                self.assertEqual([item["text"] for item in result["items"][-2:]], ["last answer", "trailing steer"])
+
+    def test_trailing_steps_cannot_hide_a_session_answer(self):
+        items = [{"type": "user", "text": "start"}, {"type": "assistant", "text": "answer"}]
+        items.extend({"type": "step", "tool": str(i)} for i in range(ob.NS_ITEMS + 1))
+        result = ob._ns_finish("codex", items)
+        self.assertEqual(result["answer"], "answer")
+        self.assertEqual(result["items"][1]["text"], "answer")
+        self.assertEqual(result["items"][-1]["tool"], str(ob.NS_ITEMS))
 
     def test_secret_masked_and_clipped(self):
         sid = self.ns.hermes_find(self.prof, goal_mark="[dag:omher-channel-watch/collector]")

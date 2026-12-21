@@ -18,6 +18,8 @@ import {
   type BridgeLike,
   type Chat,
 } from "./store";
+import { noteServerMode } from "../app/remote";
+import { setDraft } from "../app/drafts";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 
@@ -644,6 +646,28 @@ describe("steer queue: review fixes", () => {
     expect(heldDrafts(store.getState(), {})).toEqual({ kami: "first held\nsecond held\nmaybe steered" });
   });
 
+  it("keeps unsent text on Edit and leaves messages with destinations or files queued", async () => {
+    const { a, store, chat } = await busy();
+    try {
+      await a.send("first", { queue: true });
+      a.setReplyTo({ session_id: "elsewhere", source: "slack", place: "team", kind: "channel" });
+      await a.send("targeted", { queue: true });
+      await a.sendWithFiles("photo", [{ name: "file.png", size: 10, kind: "image", attach: "image", url: "blob:f", read: async () => "AA==" }]);
+      const [first, targeted, photo] = heldIds(chat());
+      expect(heldIds(chat())).toHaveLength(3);
+      setDraft("kami", "still typing");
+      a.queueEdit(first);
+      expect(store.getState().ui.draft).toMatchObject({ bot: "kami", text: "first\nstill typing" });
+      a.queueEdit(targeted);
+      a.queueEdit(photo);
+      expect(heldIds(chat())).toEqual([targeted, photo]);
+      expect(store.getState().ui.draft?.text).toBe("first\nstill typing");
+    } finally {
+      setDraft("kami", "");
+      store.dispose();
+    }
+  });
+
   it("explicit queue option holds plain text without steering, preserves FIFO, and supports drop/edit/send-now", async () => {
     const { f, a, chat, store } = await busy();
     f.setSteer("queued");
@@ -719,6 +743,7 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
   afterEach(() => {
     cleanup?.();
     cleanup = null;
+    noteServerMode({ mode: "local" });
   });
 
   const busyPersisted = async () => {
@@ -730,6 +755,43 @@ describe("reload persistence via sessionStorage[HELD_QUEUE_KEY]", () => {
     f.emit({ event: "turn.start", bot: "kami" });
     return { f, store, a: store.actions, chat: () => store.getState().chats.kami };
   };
+
+  it("never replays a queued message on a different server, port, or local bridge", async () => {
+    cleanup = stubSessionStorage().restore;
+    const origin = { mode: "remote", host: "worker", port: 2222 };
+    noteServerMode(origin);
+    const { a, store } = await busyPersisted();
+    await a.send("only for worker", { queue: true });
+    store.dispose();
+    for (const destination of [{ mode: "local" }, { ...origin, host: "other" }, { ...origin, port: 2223 }, origin]) {
+      // Boot constructs the store before the gate knows which server this window will use.
+      noteServerMode(origin);
+      const f = fake();
+      const next = createStore(f.bridge, { now: () => T0 + 5000, heldQueue: sessionHeldQueueStorage });
+      noteServerMode(destination);
+      await next.actions.init();
+      await tick();
+      expect(f.sends()).toEqual(destination === origin ? ["only for worker"] : []);
+      next.dispose();
+    }
+  });
+
+  it("excludes an unanswered Send now from reload while preserving the next waiting row", async () => {
+    cleanup = stubSessionStorage().restore;
+    const { a, store, chat, f } = await busyPersisted();
+    await a.send("being steered", { queue: true });
+    await a.send("still waiting", { queue: true });
+    const request = f.bridge.request;
+    let finish!: () => void;
+    f.bridge.request = ((op, p) => op === "chat.steer"
+      ? new Promise<unknown>(resolve => { finish = () => resolve({ status: "queued" }); }) : request(op, p)) as BridgeLike["request"];
+    const steering = a.queueSteer(heldIds(chat())[0]);
+    const saved = readSavedHeldQueues();
+    finish();
+    await steering;
+    store.dispose();
+    expect(saved.kami.map(row => row.text)).toEqual(["still waiting"]);
+  });
 
   it("persists a returned steer immediately even when a reread replaced the local id", async () => {
     const ss = stubSessionStorage();

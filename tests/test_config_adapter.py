@@ -84,6 +84,38 @@ class ConfigAdapterTests(unittest.TestCase):
         self.assertIn("  - /keep\n", change.text)
         self.assertNotIn("/tmp/omh/skills", change.text)
 
+    def test_commented_block_external_dirs_follow_the_existing_item_indent(self) -> None:
+        for indent in ("  ", "    "):
+            with self.subTest(indent=indent):
+                original = (
+                    "skills:\n  external_dirs:\n\n  # shared team skills\n"
+                    f"{indent}- /team\n# second\n{indent}- /more\n"
+                    "# preferences\n  ledger: false\n"
+                )
+                change = ensure_external_dir(original, "/managed")
+                self.assertIn(f"{indent}- /more\n{indent}- /managed\n# preferences", change.text)
+                self.assertEqual(external_dirs(change.text), ["/team", "/more", "/managed"])
+                self.assertEqual(remove_external_dir(change.text, "/managed").text, original)
+
+    def test_unrecognized_item_indent_is_refused_before_inserting(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unsupported skills.external_dirs"):
+            ensure_external_dir("skills:\n  external_dirs:\n  # note\n      - /team\n", "/managed")
+
+    def test_quoted_inline_directories_keep_their_values_on_add_and_remove(self) -> None:
+        items = '"/srv/Research, Drafts", \'/O\'\'Brien: #1\', \'null\''
+        original = f"skills:\n  external_dirs: [{items}] # shared\n"
+        existing = ["/srv/Research, Drafts", "/O'Brien: #1", "null"]
+        self.assertEqual(external_dirs(original), existing)
+        change = ensure_external_dir(original, "/srv/managed #1")
+        self.assertEqual(external_dirs(change.text), [*existing, "/srv/managed #1"])
+        self.assertIn("  external_dirs: # shared\n", change.text)
+        self.assertIn("    - '/srv/managed #1'\n", change.text)
+        self.assertIn("    - 'null'\n", change.text)
+        self.assertFalse(ensure_external_dir(change.text, "/srv/managed #1").changed)
+        self.assertEqual(external_dirs(remove_external_dir(change.text, "/srv/managed #1").text), existing)
+        removed = remove_external_dir(original, "/srv/Research, Drafts")
+        self.assertEqual(external_dirs(removed.text), existing[1:])
+
     def test_ensure_external_dir_expands_inline_list(self) -> None:
         original = "skills:\n  external_dirs: [/keep]\n"
         change = ensure_external_dir(original, "/tmp/omh/skills")

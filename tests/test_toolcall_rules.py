@@ -368,6 +368,13 @@ class AskEffectTest(unittest.TestCase):
             result = self._call()
         self.assertEqual(result["action"], "block")
 
+    def test_recorded_single_query_gets_a_block_without_an_approval_card(self):
+        _write_rules(self.home, [ASK_RULE])
+        session_attendance.note_session_platform("session-a", "oneshot")
+        result = self._call()
+        self.assertEqual(result["action"], "block")
+        self.assertNotIn("rule_key", result)
+
     def test_delegated_child_gets_a_block(self):
         _write_rules(self.home, [ASK_RULE])
         nudge_budget.note_delegated_session("child-1")

@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from hashlib import sha1, sha256
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import random
 import re
 import shlex
@@ -2401,6 +2401,16 @@ def _task_linked_postcondition(
     return resolve_task_linked_postcondition(graph, changed, test_runner)
 
 
+def _unresolved_task_verification(task_linked: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "task_linked_postcondition": task_linked,
+        "verification_status": "failed",
+        "verification_checks": [],
+        "verification_failures": [f"task-linked postcondition not resolved: {task_linked['reason']}"],
+        "verification_claim_boundary": UNIT_VERIFICATION_CLAIM_BOUNDARY,
+    }
+
+
 def _run_unit_verification(
     paths: OmhPaths,
     unit: Mapping[str, Any],
@@ -2745,6 +2755,9 @@ def dispatch_fanout(
                                          if resume_decisions[uid]['action'] not in RESUME_HOLD_ACTIONS]
         resume_plan['held_units'] = [uid for uid in order if resume_decisions[uid]['action'] in RESUME_HOLD_ACTIONS]
 
+    # The stored summary carries the terminal verdict, including checks run
+    # after worker_result. A later worktree refusal cannot erase a failure.
+    prior_failures = _prior_failed_runs(paths, fanout_id)
     if selected_capability_invalid:
         invalid_reason = (
             "selected batch refused because capability evidence is invalid for "
@@ -2756,7 +2769,7 @@ def dispatch_fanout(
             if held is not None:
                 results[unit_id] = held
                 continue
-            if _already_completed(paths, unit):
+            if _already_completed(paths, unit, prior_failures):
                 results[unit_id] = _skipped(
                     unit,
                     "already_completed",
@@ -2813,7 +2826,7 @@ def dispatch_fanout(
         held = _resume_hold(paths, unit, resume_decisions.get(unit_id))
         if held is not None:
             results[unit_id] = held
-        elif _already_completed(paths, unit):
+        elif _already_completed(paths, unit, prior_failures):
             # Completed units satisfy dependencies whether or not they are in
             # the current selection, so partial re-dispatch of downstream
             # units works after an earlier run (or manual recovery) finished
@@ -6479,6 +6492,7 @@ def _dispatch_unit(
         runner=unit_git_runner,
         confinement=confinement,
         sidecar_path=sidecar_path,
+        file_scope=unit["boundary"]["file_scope"],
         run_ref=run_ref,
         unit_id=unit_id,
         fanout_id=fanout_id,
@@ -6520,7 +6534,14 @@ def _dispatch_unit(
     # reported what it did. Runs before the ladder is built, so the journal
     # event it may append is visible to `_unit_verification_is_observed`.
     verification: dict[str, Any] = {}
-    if run_verification and exit_code == 0 and unit_result.get("result_schema_valid") and not input_required:
+    test_runner = str(unit.get("task_linked_test_runner") or "")
+    if run_verification and exit_code == 0 and test_runner and unit_result.get("scope_failed"):
+        # Intake already rejected the diff. Keep the declared check's failure
+        # visible without building a graph or executing anything in that tree.
+        verification = _unresolved_task_verification(unresolved_task_linked_postcondition(
+            test_runner, "the committed diff did not pass the file scope check"
+        ))
+    elif run_verification and exit_code == 0 and unit_result.get("result_schema_valid") and not input_required:
         verification_task = f"{unit_id}:verification"
         producer_revision = str(unit_result["producer_head_sha"])
         if health_events is not None:
@@ -6561,7 +6582,6 @@ def _dispatch_unit(
         # no observation is appended.
         verification_unit: Mapping[str, Any] = unit
         task_linked: dict[str, Any] | None = None
-        test_runner = str(unit.get("task_linked_test_runner") or "")
         if test_runner:
             task_linked = _task_linked_postcondition(
                 unit_git_runner, worktree, base_sha=base_sha, head_sha=producer_revision, test_runner=test_runner
@@ -6572,12 +6592,7 @@ def _dispatch_unit(
                     "verification_commands": [*declared_verification_commands(unit), task_linked["command"]],
                 }
         if task_linked is not None and task_linked["status"] == "not_resolved":
-            verification = {
-                "verification_status": "failed",
-                "verification_checks": [],
-                "verification_failures": [f"task-linked postcondition not resolved: {task_linked['reason']}"],
-                "verification_claim_boundary": UNIT_VERIFICATION_CLAIM_BOUNDARY,
-            }
+            verification = _unresolved_task_verification(task_linked)
         else:
             verification = _run_unit_verification(
                 paths,
@@ -6596,8 +6611,8 @@ def _dispatch_unit(
                 on_failure=verification_failed, known_secrets=known_secrets,
                 on_check_failure=check_failed if repair_enabled else None,
             )
-        if task_linked is not None:
-            verification["task_linked_postcondition"] = task_linked
+            if task_linked is not None:
+                verification["task_linked_postcondition"] = task_linked
         if observed_check_failures:
             verification["verification_observed_failures"] = observed_check_failures
         if health_events is not None:
@@ -6689,6 +6704,8 @@ def _dispatch_unit(
         unit_state, unit_state_reason = UNIT_STATE_AWAITING_INPUT, "parent_decision_required"
     elif result_schema_valid and verification_observed:
         unit_state, unit_state_reason = UNIT_STATE_VERIFIED, ""
+    elif unit_result.get("scope_failed"):
+        unit_state, unit_state_reason = UNIT_STATE_FAILED, "out_of_scope_files"
     elif not result_record_present:
         unit_state, unit_state_reason = UNIT_STATE_FAILED, "result_missing"
     elif not result_schema_valid:
@@ -6705,7 +6722,7 @@ def _dispatch_unit(
         "reasoning_effort": routed_effort,
         "status": (
             "input_required" if input_required
-            else "failed" if (exit_code != 0 or external_no_commit)
+            else "failed" if (exit_code != 0 or external_no_commit or unit_result.get("scope_failed"))
             else "completed"
         ),
         **((
@@ -6738,7 +6755,7 @@ def _dispatch_unit(
         "verification_environment_policy": verification_environment.receipt,
         "shared_artifacts": shared_artifacts,
         **_dispatch_status_ladder(
-            process_succeeded=exit_code == 0 and not input_required and not external_no_commit,
+            process_succeeded=exit_code == 0 and not input_required and not external_no_commit and not unit_result.get("scope_failed"),
             result_schema_valid=result_schema_valid,
             unit_verification_observed=verification_observed,
         ),
@@ -6750,6 +6767,8 @@ def _dispatch_unit(
         "finished_at": finished_at,
         "duration_seconds": duration_seconds,
     }
+    if unit_result.get("scope_failed"):
+        result["failure_kind"] = FAILURE_KIND_WORKSPACE_BLOCKED
     if capacity_trip is not None:
         result['status'] = 'executor_capacity_rejected'
         result['capacity'] = capacity_fields(admission_binding, capacity_trip,
@@ -6883,10 +6902,39 @@ _MAX_UNIT_RESULT_FINDINGS = 20
 _MAX_UNIT_RESULT_TEXT = 300
 
 
+class _ScopeError(ValueError):
+    """The committed range could not be shown to stay within the unit's frozen scope."""
+
+
+def _check_committed_scope(
+    runner: Callable[..., Any], worktree: Path, base: str, head: str,
+    file_scope: Sequence[str], known_secrets: tuple[str, ...],
+) -> None:
+    """Compare Git's actual changed paths, including deletions and both sides of renames."""
+    scope = tuple(PurePosixPath(entry) for entry in file_scope if entry.strip())
+    if base == head or PurePosixPath(".") in scope:
+        return
+    changes = _git_bytes(runner, worktree, [
+        "git", "diff", "--no-ext-diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", base, head, "--",
+    ])
+    if changes is None or (changes and not changes.endswith(b"\0")):
+        raise _ScopeError("cannot read committed paths to check boundary.file_scope")
+    for raw in changes.split(b"\0"):
+        if not raw:
+            continue
+        path = PurePosixPath(os.fsdecode(raw))
+        if not any(path.is_relative_to(entry) for entry in scope):
+            name = raw.decode("utf-8", "replace")
+            if any(secret and secret in name for secret in known_secrets):
+                name = "[redacted]"
+            raise _ScopeError(f"committed path outside boundary.file_scope: {name!r}")
+
+
 def _intake_unit_result(
     paths: OmhPaths,
     *,
     runner: Callable[..., Any],
+    file_scope: Sequence[str],
     confinement: FanoutFilesystemConfinement | None = None,
     sidecar_path: Path | None,
     run_ref: str,
@@ -6912,6 +6960,7 @@ def _intake_unit_result(
             fallback = _intake_stdout_unit_result(
                 paths,
                 stdout_text=stdout_text,
+                file_scope=file_scope,
                 run_ref=run_ref,
                 unit_id=unit_id,
                 fanout_id=fanout_id,
@@ -6955,11 +7004,14 @@ def _intake_unit_result(
             raise ValueError(f"dispatcher could not observe a clean committed producer HEAD{suffix}")
         if validated["head_sha"] != producer_head_sha:
             raise ValueError("head_sha does not match dispatcher-observed producer HEAD")
+        if validated["process_status"] != "input_required":
+            _check_committed_scope(runner, worktree, base_sha, producer_head_sha, file_scope, known_secrets)
         bounded = _bounded_unit_result(validated, known_secrets=known_secrets)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError, RecursionError) as exc:
         return _unit_result_failure(
             paths,
             event="unit_result_invalid",
+            scope_failed=isinstance(exc, _ScopeError),
             reason=str(exc),
             sidecar_path=sidecar_path,
             run_ref=run_ref,
@@ -7022,6 +7074,7 @@ def _intake_stdout_unit_result(
     paths: OmhPaths,
     *,
     runner: Callable[..., Any],
+    file_scope: Sequence[str],
     confinement: FanoutFilesystemConfinement | None = None,
     stdout_text: str,
     run_ref: str,
@@ -7060,11 +7113,14 @@ def _intake_stdout_unit_result(
             raise ValueError(f"dispatcher could not observe a clean committed producer HEAD{suffix}")
         if validated["head_sha"] != producer_head_sha:
             raise ValueError("head_sha does not match dispatcher-observed producer HEAD")
+        if validated["process_status"] != "input_required":
+            _check_committed_scope(runner, worktree, base_sha, producer_head_sha, file_scope, known_secrets)
         bounded = _bounded_unit_result(validated, known_secrets=known_secrets)
     except (ValueError, TypeError, RecursionError) as exc:
         return _unit_result_failure(
             paths,
             event="unit_result_invalid",
+            scope_failed=isinstance(exc, _ScopeError),
             reason=f"stdout fenced json block (sidecar missing): {exc}",
             sidecar_path=None,
             run_ref=run_ref,
@@ -7165,6 +7221,7 @@ def _unit_result_failure(
     paths: OmhPaths,
     *,
     event: str,
+    scope_failed: bool = False,
     reason: str,
     sidecar_path: Path | None,
     run_ref: str,
@@ -7196,6 +7253,8 @@ def _unit_result_failure(
     }
     if event == "unit_result_invalid":
         result["unit_result_error"] = bounded_reason
+    if scope_failed:
+        result["scope_failed"] = True
     return result
 
 
@@ -7599,26 +7658,44 @@ def _ensure_unit_run(paths: OmhPaths, unit: Mapping[str, Any], owner: str) -> No
     )
 
 
-def _already_completed(paths: OmhPaths, unit: Mapping[str, Any]) -> bool:
+def _prior_failed_runs(paths: OmhPaths, fanout_id: str) -> set[str]:
+    from .fanout_artifacts import fanout_dispatch_summary_path
+
+    if not fanout_id:
+        return set()
+    summary, _error = read_json_object_result(fanout_dispatch_summary_path(paths, fanout_id))
+    return {
+        str(row.get("run_ref", ""))
+        for row in (summary or {}).get("units", []) if isinstance(row, dict)
+        if row.get("unit_state") == UNIT_STATE_FAILED or row.get("status") in {"failed", "worktree_failed"}
+    }
+
+
+def _already_completed(paths: OmhPaths, unit: Mapping[str, Any], prior_failures: set[str]) -> bool:
     run_ref = str(unit.get("run_ref", ""))
+    if run_ref in prior_failures:
+        # A blocked repair loop already spent its budget. Keep its existing
+        # hold and nonzero exit instead of starting a new attempt.
+        if not declared_max_repair_attempts(unit) or _journaled_unit_repair(paths, unit)["state"] != REPAIR_STATE_BLOCKED:
+            return False
     try:
-        shown = show_run(paths, run_ref)
+        shown = show_run(paths, run_ref, history_limit=None)
     except (OSError, ValueError, KeyError):
         return False
     if not isinstance(shown, dict):
         return False
-    for event in shown.get("journal_events", []) or []:
-        if (
-            isinstance(event, dict)
-            and str(event.get("event", "")) in {"worker_result", "executor_result_observed"}
-            and str(event.get("status", "")) == "observed"
-        ):
-            return True
+    for event in reversed(shown.get("journal_events", []) or []):
+        if not isinstance(event, dict):
+            continue
+        if event.get("event") in {"worker_result", "executor_result_observed"}:
+            return event.get("status") == "observed"
+        if event.get("event") in {"worker_dispatch", "executor_dispatch_observed"}:
+            return False
     return False
 
 
 def _dependency_satisfied(result: dict[str, Any] | None) -> bool:
-    if result is None:
+    if result is None or _dependency_failed(result):
         return False
     # dry_run_planned satisfies dependencies so a --dry-run renders the full
     # plan; live dispatch only advances on an observed exit-0 result.
@@ -7631,6 +7708,8 @@ def _dependency_satisfied(result: dict[str, Any] | None) -> bool:
 def _dependency_failed(result: dict[str, Any] | None) -> bool:
     if result is None:
         return False
+    if result.get("verification_status") == "failed" or (result.get("repair") or {}).get("status") == REPAIR_STATE_BLOCKED:
+        return True
     return result.get("status") in {
         "capability_snapshot_invalid",
         OWNER_PROFILE_RENAMED,

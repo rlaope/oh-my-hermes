@@ -33,6 +33,7 @@ from . import skill_shortlist as _skill_shortlist
 from .boundary_phrase import contains_boundary_phrase
 from .executor_cues import NAMED_CODING_AGENT_PHRASES
 from .name_report_cues import COINED_NAMES, asks_after_the_name, asks_for_something, reports_on_the_name
+from .text_fold import _cue_text, _compact_cue_text as _compact, message_cache
 
 DAG_ULW: Final = "dag-ulw"
 
@@ -365,6 +366,7 @@ _RUN_STATUS: Final = _lazy_compile(
 )
 
 
+@message_cache(maxsize=0)
 def _folded(text: str) -> str:
     return unicodedata.normalize("NFKC", text).casefold().strip()
 
@@ -423,6 +425,8 @@ def dag_ulw_control(text: str) -> str:
     by more work (`_STOP_THEN_WORK`), else "". After the sigil the same words read the same ("/dag-ulw cancel order"
     asks, as "dag ulw cancel order" does)."""
     folded = _folded(text)
+    if "dag" not in folded:
+        return ""
     if _SIGIL_LEAD.match(folded):
         folded = folded.lstrip("$./")
         name = _BARE_LEAD.match(folded)
@@ -601,7 +605,7 @@ def invokes_dag_ulw(text: str) -> bool:
     Hermes sends every `/dag-ulw` turn this way, so it is the form that runs.
     """
     folded = _folded(text)
-    if not folded or _NEGATED.search(folded) or dag_ulw_control(folded):
+    if "dag" not in folded or _NEGATED.search(folded) or dag_ulw_control(folded):
         return False
     if _SIGIL_LEAD.match(folded):
         return not (
@@ -718,16 +722,6 @@ _REQUEST_AS_QUESTION: Final = _lazy_compile(
 )
 
 
-def _cue_text(text: str) -> str:
-    """Lower-cased and accent-folded, the way the router's `contains_cue_phrase` reads a message."""
-    folded = unicodedata.normalize("NFKD", text.strip().lower())
-    return "".join(character for character in folded if not unicodedata.combining(character))
-
-
-def _compact(text: str) -> str:
-    return "".join(character for character in text if character.isalnum())
-
-
 def _contains(text: str, cues: tuple[str, ...]) -> bool:
     """`contains_cue_phrase`'s match: the cue in the text, or with every space and mark taken out of both."""
     compact = _compact(text)
@@ -736,8 +730,10 @@ def _contains(text: str, cues: tuple[str, ...]) -> bool:
 
 def names_ultrawork(text: str) -> bool:
     """Whether a word of ``text`` carries ultrawork's name or alias (`ulw`, `ulw-work`, `ultrawork로`)."""
-    words = re.findall(r"[^\W_]+", _folded(text))
-    return any(stem in word for word in words for stem in _ULTRAWORK_STEMS)
+    # Every stem is entirely alphanumeric, so no occurrence can cross
+    # a word boundary. The old split also accepted embedded stems.
+    folded = _folded(text)
+    return any(stem in folded for stem in _ULTRAWORK_STEMS)
 
 
 def _asks_for_a_split(text: str) -> bool:
@@ -841,8 +837,9 @@ _G: Final = unicodedata.normalize("NFKC", "ㄱ")
 # The owner writes some English change verbs inside a Korean request ("rebase까지 ㄱㄱ", "upgrade해줘", "close하고"): one is
 # a change where a Korean request ending, 까지 or 하고 follows it.
 _KOREAN_ENDING_AFTER_EN: Final = rf"(?=\s*(?:까지|하고|해|부탁|진행|{_G}|고고|$))"
+_EN_STEMS_IN_KOREAN: Final = ("rebase", "merge", "bump", "fix", "upgrade", "update", "close")
 _EN_VERB_IN_KOREAN: Final = (
-    rf"(?<![a-z])(?:rebase|merge|bump|fix|upgrade|update|close){_KOREAN_ENDING_AFTER_EN}"
+    rf"(?<![a-z])(?:{'|'.join(_EN_STEMS_IN_KOREAN)}){_KOREAN_ENDING_AFTER_EN}"
 )
 # A push is one command over everything ("모든 브랜치 push 해줘", as "모든 브랜치 푸시해줘"); said last, after a change, it is
 # that change's final step ("리뷰 코멘트 반영하고 force push ㄱㄱ").
@@ -850,17 +847,21 @@ _PUSH_IN_KOREAN: Final = _lazy_compile(rf"(?<![a-z])(?:force\s*)?push{_KOREAN_EN
 # The change verbs the router dispatches a graph on: a closed allow list. Reading, explaining, summarising,
 # measuring, comparing, surveying, sharing, notifying, checking, reviewing and auditing are not on it, and neither is
 # one command over everything (run, restart, push, deploy, format, delete, merge into one).
-_KOREAN_CHANGE_VERB: Final = (
-    r"(?:고쳐|고치|수정|업데이트|업그레이드|올려|올리|교체|추가|옮겨|옮기|바꿔|바꾸|리베이스|반영|닫|적용|붙여|붙이|통일|만들"
-    rf"|마이그레이션|변경|리팩터링|리팩토링|머지|이전|해결|넣|최신화|{_EN_VERB_IN_KOREAN})"
+_KOREAN_CHANGE_STEMS: Final = (
+    "고쳐", "고치", "수정", "업데이트", "업그레이드", "올려", "올리", "교체", "추가", "옮겨", "옮기", "바꿔", "바꾸",
+    "리베이스", "반영", "닫", "적용", "붙여", "붙이", "통일", "만들", "마이그레이션", "변경", "리팩터링", "리팩토링",
+    "머지", "이전", "해결", "넣", "최신화",
 )
+_KOREAN_CHANGE_VERB: Final = rf"(?:{'|'.join(_KOREAN_CHANGE_STEMS)}|{_EN_VERB_IN_KOREAN})"
 _EN_CHANGE_VERB: Final = (
     r"(?:fix|update|upgrade|migrate|refactor|port|convert|add|rename|rebase|close|merge|bump|address|resolve|implement"
     r"|build|replace|move|apply|patch|rewrite|reimplement)"
 )
 # The verbs a request may be offered dag-ulw on, without starting it: the change verbs, and reviewing or triaging
 # each unit ("review all open PRs", "PR들 전부 리뷰해줘").
-_KOREAN_OFFER_VERB: Final = rf"(?:{_KOREAN_CHANGE_VERB}|리뷰|검토|트리아지|라벨)"
+_KOREAN_REVIEW_STEMS: Final = ("리뷰", "검토", "트리아지", "라벨")
+_KOREAN_OFFER_VERB: Final = rf"(?:{_KOREAN_CHANGE_VERB}|{'|'.join(_KOREAN_REVIEW_STEMS)})"
+_KOREAN_OFFER_STEMS: Final = _KOREAN_CHANGE_STEMS + _EN_STEMS_IN_KOREAN + _KOREAN_REVIEW_STEMS
 _EN_OFFER_VERB: Final = rf"(?:{_EN_CHANGE_VERB}|review|triage|label)"
 _EN_BREADTH: Final = (
     rf"(?:\b(?:all|every|each)\s+(?:of\s+)?(?:the\s+|my\s+|our\s+)?(?:\S+\s+){{0,2}}?{_EN_UNITS}\b"
@@ -1641,6 +1642,7 @@ def _remarks_keep_the_request(trailing: list[str]) -> bool:
     return True
 
 
+@message_cache(maxsize=0)
 def _closed(folded: str) -> tuple[str, str]:
     """``folded`` read two ways: the request, with a confirmation tag that ends it and a report on the result after a
     change read off (`_FINAL_CONFIRMATION_TAG`, `_EN_REPORT_TAIL`); and the whole text for the hard excludes, with only
@@ -2016,6 +2018,7 @@ def _hard_excluded(folded: str, links: tuple[str, ...], request: str | None = No
     )
 
 
+@message_cache(maxsize=0)
 def _work_over_many_targets(text: str, links: tuple[str, ...]) -> bool:
     """Whether ``text`` asks, in request form, for an offer-list verb on a breadth object that names independent units
     (`_KOREAN_OFFER`, `_EN_OFFER`), or for two named parts in parallel, and nothing excludes it."""
@@ -2028,8 +2031,11 @@ def _work_over_many_targets(text: str, links: tuple[str, ...]) -> bool:
         # Every clause after the first is a change or a review too, not a report ("… and send me a list").
         offered = all(re.fullmatch(_EN_OFFER_VERB, verb) for verb in _EN_LATER_CLAUSE_VERB.findall(folded))
     else:
-        # Every Korean breadth object contains Hangul.
-        offered = not folded.isascii() and any(
+        # Every Korean breadth object contains Hangul. Every offer also
+        # needs a verb stem, even when only one clause makes the request.
+        if folded.isascii() or not any(stem in folded for stem in _KOREAN_OFFER_STEMS):
+            return False
+        offered = any(
             _KOREAN_OFFER.search(clause) and _asks_for(clause, _KOREAN_OFFER_VERB)
             for clause in _korean_clauses(folded)
         )
@@ -2180,7 +2186,7 @@ def dispatches_dag_ulw(text: str, links: tuple[str, ...] = ()) -> bool:
     if _splits_named_work(text, folded, links):
         return True
     folded = _closed(folded)[0]
-    if not _work_over_many_targets(text, links) or _asks_to_be_told(text):
+    if not _work_over_many_targets(text, tuple(links)) or _asks_to_be_told(text):
         return False
     if _one_fault(folded):
         return False  # one fault to fix, however wide ("모든 테스트가 깨졌어, 고쳐줘", "모든 테스트가 안 돌아가 고쳐줘")
@@ -2225,7 +2231,7 @@ def work_over_many_targets(text: str, links: tuple[str, ...] = ()) -> bool:
     """Whether ``text`` asks for work over many targets without the evidence `dispatches_dag_ulw` needs ("review all
     open PRs", "PR들 전부 확인해서 정리해줘"): nothing hard-excluded, no question, and not one fault with one fix. The
     router may ask once with dag-ulw as the candidate, and the route hint offers it; neither starts a run."""
-    if not _work_over_many_targets(text, links) or _asks_to_be_told(text):
+    if not _work_over_many_targets(text, tuple(links)) or _asks_to_be_told(text):
         return False
     return not _one_fault(_folded(text))
 

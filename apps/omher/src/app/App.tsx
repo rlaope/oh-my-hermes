@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore, type CSSProperties } from "react";
+import { useLinger } from "./useLinger";
 import "../theme/tokens.css";
 import "../theme/base.css";
 import "../theme/hermes.css";
@@ -54,7 +55,6 @@ const PreviewPane = lazy(() => import("../preview/PreviewPane").then((m) => ({ d
 export function App() {
   const s = useStore();
   const layout = useLayoutConfig();
-  const [kanbanFocusChat, setKanbanFocusChat] = useState(false);
   const remote = useServerMode().mode === "remote";
   const uiZoom = useUiZoom();
   const effectiveZoom = layout.config.zoom ?? uiZoom;
@@ -70,8 +70,8 @@ export function App() {
   const termSettings = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
   const previewOpen = !!preview && termSettings.preview;
   const focusTerminals = layout.config.view === "focus-terminals";
-  useEffect(() => {
-    setKanbanFocusChat(false);
+  useLayoutEffect(() => {
+    getStore().actions.setKanbanBoard(layout.config.view === "kanban");
     if (layout.config.view === "focus-terminals") {
       const st = getStore();
       if (st.getState().ui.panelMax) st.actions.setPanelMax(false);
@@ -126,15 +126,17 @@ export function App() {
   const panelOpen = !focusTerminals && s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || (onSession && !remote));
   // maximised in place: the panel takes the chat column's room; the chat stays mounted (draft, scroll, stream)
   const panelMax = panelOpen && !onSession && s.ui.panelMax;
+  // the session panel stays mounted while the panel narrows shut, so its content leaves with it (useLinger)
+  const panelShown = useLinger(panelOpen, 320);
   const Details = slots.detailsPanel;
   const close = () => s.togglePanel(false);
   const exitFocusTerminals = () => void layout.writeLayout({ ...layout.config, view: "default" });
   const showSidebarAgain = () =>
     void layout.writeLayout({ ...layout.config, sidebar: { ...layout.config.sidebar, hidden: false } });
-  const showKanban = layout.config.view === "kanban" && s.ui.view === "chat" && !kanbanFocusChat;
+  const showKanban = layout.config.view === "kanban" && s.ui.view === "chat" && s.ui.kanbanBoard;
   // Rooms is a separate page over the board or a focused chat. Only a board card owns the room's return bar.
   const showKanbanReturn = layout.config.view === "kanban" &&
-    ((s.ui.view === "chat" && kanbanFocusChat) || (s.ui.view === "rooms" && s.ui.roomFromKanban));
+    ((s.ui.view === "chat" && !s.ui.kanbanBoard) || (s.ui.view === "rooms" && s.ui.roomFromKanban));
   const showFocusBar = focusTerminals && !layout.config.topBar.enabled;
   const showSidebarEscape = layout.config.sidebar.hidden && !layout.config.topBar.enabled;
   const winStyle: CSSProperties | undefined = layout.config.accent
@@ -174,7 +176,7 @@ export function App() {
           <OpsTopBar
             config={layout.config}
             onReset={() => void layout.resetLayout()}
-            onJumpChat={() => setKanbanFocusChat(true)}
+            onJumpChat={() => s.setKanbanBoard(false)}
             onExitFocus={exitFocusTerminals}
           />
         )}
@@ -201,7 +203,7 @@ export function App() {
                 <button
                   type="button"
                   className="kb-return-btn"
-                  onClick={s.ui.view === "rooms" ? s.closeSettings : () => setKanbanFocusChat(false)}
+                  onClick={s.ui.view === "rooms" ? s.closeSettings : () => s.setKanbanBoard(true)}
                   data-testid="kanban-return-btn"
                 >
                   {t("layout.kanbanBack")}
@@ -230,7 +232,6 @@ export function App() {
                 onOpenCard={(botName, threadId) => {
                   if (threadId) void s.openThread(botName, threadId);
                   else void s.selectBot(botName);
-                  setKanbanFocusChat(true);
                 }}
                 onOpenRoom={(roomId) => s.openRooms(roomId, { fromKanban: true })}
                 onSwitchDefault={() => void layout.writeLayout({ ...layout.config, view: "default" })}
@@ -280,7 +281,7 @@ export function App() {
         <PanelResizer open={panelOpen} tab={onSession ? "runs" : s.ui.panelTab} max={panelMax} />
         {onSession ? (
           // mounted only while open: a closed panel reads nothing, and reopening it reads the session's run afresh
-          panelOpen && (
+          panelShown && (
             <Suspense fallback={null}>
               <SessionPanel onClose={close} />
             </Suspense>

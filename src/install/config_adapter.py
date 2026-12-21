@@ -32,6 +32,8 @@ class _InlineExternalDirs:
     matched: bool
     supported: bool
     values: list[str]
+    tokens: tuple[str, ...] = ()
+    comment: str = ""
 
 
 _BARE_YAML_NULLS = {"null", "Null", "NULL", "~"}
@@ -283,13 +285,26 @@ def _quoted_inline_items(value: str) -> bool:
     return "'" in value or '"' in value
 
 
-def _format_external_dirs(values: list[str]) -> list[str]:
-    return ["  external_dirs:", *[f"    - {value}" for value in values]]
+def _external_dir_token(target: str) -> str:
+    """Write one path as a single YAML string, without allowing line folding."""
+    if not target.isprintable():
+        raise ValueError("external directory paths must be printable on one line")
+    if (target != target.strip() or target.startswith(tuple("-?:,[]{}#&*!|>'\"%@`"))
+            or target.endswith(":") or ": " in target or " #" in target or "," in target
+            or target.lower() in {"null", "true", "false", "yes", "no", "on", "off", "~"}
+            or target[:1].isdigit()):
+        return "'" + target.replace("'", "''") + "'"
+    return target
+
+
+def _format_external_dirs(tokens: Iterable[str], comment: str) -> list[str]:
+    return ["  external_dirs:" + comment, *[f"    - {token}" for token in tokens]]
 
 
 def _external_dir_item_value(line: str) -> str | None:
     if line.startswith("    - ") or line.startswith("  - "):
-        return line.strip()[2:].strip().strip("'\"")
+        value = _yaml_code(line.strip()[2:]).strip()
+        return _scalar_value(value) if value.startswith(("'", '"')) else value
     return None
 
 
@@ -311,13 +326,29 @@ def _classify_inline_external_dirs(line: str) -> _InlineExternalDirs:
     value = match.group("value").strip()
     if value.startswith("#"):
         return _InlineExternalDirs(False, False, [])
-    value = _split_trailing_comment(value)[0]
-    if value in _BARE_YAML_NULLS:
+    code = _yaml_code(value).rstrip()
+    comment = value[len(code):]
+    if code in _BARE_YAML_NULLS and not comment:
         return _InlineExternalDirs(True, True, [])
-    parsed = _parse_inline_list(value)
-    if parsed is None:
-        return _InlineExternalDirs(True, False, [])
-    return _InlineExternalDirs(True, True, parsed)
+    unsupported = _InlineExternalDirs(True, False, [])
+    if not (code.startswith("[") and code.endswith("]")):
+        return unsupported
+    # Keep the actual YAML tokens to preserve quoting, including strings
+    # such as 'null'. Decoded paths are for matching registrations only.
+    inner = code[1:-1].strip()
+    parts = _split_flow_items(inner) if inner else []
+    if parts is None:
+        return unsupported
+    tokens = tuple(part.strip() for part in parts)
+    values: list[str] = []
+    for token in tokens:
+        if not token or token.startswith(("[", "{")):
+            return unsupported
+        item = yaml_scalar(token) if token.startswith(("'", '"')) else token
+        if not item:
+            return unsupported
+        values.append(item)
+    return _InlineExternalDirs(True, True, values, tokens, comment)
 
 
 def _external_dirs_block_line(line: str) -> bool:
@@ -2529,6 +2560,7 @@ def ensure_external_dir(
         return ConfigChange(False, "external dir already present", config_text)
     _validate_external_dirs_document(config_text)
 
+    token = _external_dir_token(target)
     lines = config_text.splitlines()
     empty_root = _empty_mapping_root_index(lines)
     if empty_root is not None:
@@ -2537,12 +2569,12 @@ def ensure_external_dir(
         lines[empty_root] = lines[empty_root][2:]
         return ensure_external_dir("\n".join(lines) + "\n", skill_dir, hermes_home=hermes_home)
     if not lines:
-        text = f"skills:\n  external_dirs:\n    - {target}\n"
+        text = f"skills:\n  external_dirs:\n    - {token}\n"
         return ConfigChange(True, "created skills.external_dirs", text)
 
     skills_index = next((idx for idx, line in enumerate(lines) if _skills_block_line(line)), None)
     if skills_index is None:
-        text = config_text.rstrip() + f"\n\nskills:\n  external_dirs:\n    - {target}\n"
+        text = config_text.rstrip() + f"\n\nskills:\n  external_dirs:\n    - {token}\n"
         return ConfigChange(True, "appended skills.external_dirs", text)
 
     external_index = None
@@ -2560,8 +2592,7 @@ def ensure_external_dir(
                 values = inline.values
                 if target in values:
                     return ConfigChange(False, "external dir already present", config_text)
-                replacement = _format_external_dirs([*values, target])
-                replacement[0] += _split_trailing_comment(line.partition(":")[2].strip())[1]
+                replacement = _format_external_dirs((*inline.tokens, token), inline.comment)
                 lines[idx:idx + 1] = replacement
                 return ConfigChange(True, "expanded inline external_dirs", "\n".join(lines) + "\n")
             if _external_dirs_block_line(line):
@@ -2569,18 +2600,23 @@ def ensure_external_dir(
                 break
 
     if external_index is None:
-        lines[skills_index + 1:skills_index + 1] = ["  external_dirs:", f"    - {target}"]
+        lines[skills_index + 1:skills_index + 1] = ["  external_dirs:", f"    - {token}"]
         return ConfigChange(True, "inserted skills.external_dirs", "\n".join(lines) + "\n")
 
     insert_at = external_index + 1
     item_prefix = "    - "
-    while insert_at < len(lines):
-        prefix = _external_dir_item_prefix(lines[insert_at])
+    for index in range(insert_at, len(lines)):
+        line = lines[index]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        prefix = _external_dir_item_prefix(line)
         if prefix is None:
+            if line.lstrip().startswith("- "):
+                raise ValueError(_UNSUPPORTED_EXTERNAL_DIRS_SHAPE)
             break
         item_prefix = prefix
-        insert_at += 1
-    lines.insert(insert_at, f"{item_prefix}{target}")
+        insert_at = index + 1
+    lines.insert(insert_at, f"{item_prefix}{token}")
     return ConfigChange(True, "added external dir", "\n".join(lines) + "\n")
 
 
@@ -2652,12 +2688,10 @@ def _remove_external_dir_items(config_text: str, should_remove: Callable[[str], 
             if inline.matched:
                 if not inline.supported:
                     raise ValueError(_UNSUPPORTED_EXTERNAL_DIRS_SHAPE)
-                values = [value for value in inline.values if not should_remove(value)]
-                if len(values) != len(inline.values):
+                tokens = [token for token, value in zip(inline.tokens, inline.values) if not should_remove(value)]
+                if len(tokens) != len(inline.values):
                     changed = True
-                    replacement = _format_external_dirs(values)
-                    replacement[0] += _split_trailing_comment(line.partition(":")[2].strip())[1]
-                    output.extend(replacement)
+                    output.extend(_format_external_dirs(tokens, inline.comment))
                     in_external = False
                     continue
             in_external = _external_dirs_block_line(line)
@@ -2759,11 +2793,10 @@ def update_config(
     which the restore record saw a value it had not written and dropped the
     person's baseline as a foreign edit (#1742).
 
-    `mutate` receives the text just read and returns the text to write. It
-    runs again on every retry, and that is what makes retrying safe: the
-    second attempt derives its change from the OTHER writer's file, so
-    neither update is lost. Keep it pure with respect to the config; it may
-    be called more than once.
+    `mutate` receives the text with universal newlines, as in `read_config`,
+    and returns the text to write. Each retry derives its change from
+    the other writer's file so neither update is lost. Keep the mutation
+    pure with respect to the config. It may be called more than once.
 
     Two mechanisms, and they are not redundant:
 
@@ -2830,7 +2863,9 @@ def update_config(
         if error:
             raise ConfigUnwritable(error)
         try:
-            change = mutate(text)
+            # Route snapshots retain line endings for the atomic compare.
+            # CLI editors expect LF throughout, including the YAML envelope.
+            change = mutate(text.replace("\r\n", "\n").replace("\r", "\n"))
         except TimeoutError as exc:
             raise ConfigMutationFailed(f"the config mutation timed out: {exc}") from exc
         if not change.changed or dry_run:

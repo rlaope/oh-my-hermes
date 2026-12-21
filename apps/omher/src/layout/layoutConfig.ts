@@ -355,6 +355,7 @@ export function ensureLayoutStarted(loaders?: {
 
 /** Validate and save a new layout config (atomic write in Tauri; in-memory update in plain browser). */
 export async function writeLayout(next: LayoutConfig): Promise<LayoutState> {
+  if (state.error) return state; // A fallback is for display only. Reset is the explicit way to discard the file.
   const checked = normalizeLayoutConfig(next);
   if (checked.error) {
     throw new Error(checked.error);

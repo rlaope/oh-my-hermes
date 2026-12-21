@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import fnmatch
 import posixpath
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
 UNKNOWN_DEPENDENCY = "unknown_dependency"
 SELF_DEPENDENCY = "self_dependency"
@@ -182,7 +182,8 @@ def _meets(first: tuple[tuple[str, ...], str, str], second: tuple[tuple[str, ...
 
 
 def shared_scope_pairs(
-    scopes: Sequence[tuple[str, Iterable[str]]], parents: Mapping[str, Iterable[str]], *, as_paths: bool = False
+    scopes: Sequence[tuple[str, Iterable[str]]], parents: Mapping[str, Iterable[str]], *, as_paths: bool = False,
+    path_key: Callable[[str], str] | None = None,
 ) -> list[tuple[str, str, list[str], bool]]:
     """Every pair of nodes whose scopes name a same entry: (first, second, the shared entries, joined by an edge).
 
@@ -190,12 +191,18 @@ def shared_scope_pairs(
     meet as `_meets` says (``src`` and ``src/x.py`` meet, ``src/a`` and
     ``src/ab`` do not, ``*.md`` meets ``docs/a.md`` and not ``src/x.py``), and
     the shared entries are every entry of either node that meets one of the
-    other's, as written. Joined means one of the two lists the other as a
+    other's, as written. An optional path_key maps workspace aliases for
+    comparison only. Joined means one of the two lists the other as a
     parent directly; an order through a third node does not count.
     """
     edges = {(node, parent) for node, listed in parents.items() for parent in listed}
-    indexed = [(node, {entry: _scope_path(entry) if as_paths else ((entry,), "", "") for entry in scope})
-               for node, scope in scopes]
+
+    def key(entry: str) -> tuple[tuple[str, ...], str, str]:
+        if not as_paths:
+            return (entry,), "", ""
+        return _scope_path(path_key(entry) if path_key else entry)
+
+    indexed = [(node, {entry: key(entry) for entry in scope}) for node, scope in scopes]
     pairs: list[tuple[str, str, list[str], bool]] = []
     for position, (first, first_scope) in enumerate(indexed):
         for second, second_scope in indexed[position + 1:]:

@@ -186,6 +186,28 @@ class RememberStoreTests(unittest.TestCase):
         self.assertEqual(self.record(saved["record_id"])["tags"], ["toolchain", "배포", "テスト"])
         self.assertTrue((self.home / "memory" / "records" / f"{saved['record_id']}.json").is_file())
 
+    def test_profile_off_refuses_replacing_a_project_record_without_writing_history(self) -> None:
+        project = self.root / "project"
+        identity = seed_project_identity(project)
+        local = project / ".omh"
+        saved = memory_tool.capture_project_memory_candidate(
+            local, "Builds use the pinned compiler.", scope_ref=identity, retention_class="durable",
+        )
+        record_id = saved["record"]["record_id"]
+        (self.home / "setup-profile.json").write_text(
+            json.dumps({"memory_policy": {"mode": "off", "mode_source": "explicit"}}), encoding="utf-8",
+        )
+        with chdir(project):
+            live = provider(self.root, cwd=project, platform="desktop")
+            self.assertIn(local, live._record_homes())
+            before_profile = self.store_bytes()
+            before = {path: path.read_bytes() for path in local.rglob("*") if path.is_file()}
+            for replaces in (record_id, "mem_0000000000000000"):
+                refused = self.call({"summary": "Builds now use a locked toolchain.", "replaces": replaces}, live)
+                self.assertEqual((refused["status"], refused.get("reason")), ("refused", "project_memory_disabled"), refused)
+            self.assertEqual({path: path.read_bytes() for path in local.rglob("*") if path.is_file()}, before)
+            self.assertEqual(self.store_bytes(), before_profile)
+
     def test_background_replaces_is_refused_without_changing_store_bytes(self) -> None:
         first = self.call({"summary": "Builds use the pinned compiler."})
         background = OmhMemoryProvider(self.home)

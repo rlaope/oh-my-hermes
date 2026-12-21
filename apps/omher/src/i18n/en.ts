@@ -2531,6 +2531,7 @@ export const en = {
   "thread.stopRemove": "Stop and remove",
   "thread.cancel": "Cancel",
   "thread.removeFailed": "Could not remove the thread: {error}",
+  "thread.starting": "Starting the thread…",
   "thread.newFailed": "Could not start a thread: {error}",
   "thread.splitFailed": "The thread “{title}” did not open: {error}",
   "thread.splitSendFailed": "The thread “{title}” opened, but its task was not sent: {error}",

@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
 export interface ServerMode {
   mode: "local" | "remote";
   host?: string;
+  port?: number;
   label?: string;
 }
 
@@ -25,10 +26,10 @@ export const modeKnown = (): Promise<void> => known;
 export const modeIsKnown = (): boolean => isKnown;
 
 /** The gate's latest `bridge_status`: the mode it names (a status without one is local, as before rule 47). */
-export function noteServerMode(s: { mode?: string; host?: string; label?: string } | null | undefined): void {
-  const next: ServerMode = s?.mode === "remote" ? { mode: "remote", host: s.host, label: s.label } : { mode: "local" };
+export function noteServerMode(s: { mode?: string; host?: string; port?: number; label?: string } | null | undefined): void {
+  const next: ServerMode = s?.mode === "remote" ? { mode: "remote", host: s.host, port: s.port, label: s.label } : { mode: "local" };
   markKnown();
-  if (next.mode === current.mode && next.host === current.host && next.label === current.label) return;
+  if (next.mode === current.mode && next.host === current.host && next.port === current.port && next.label === current.label) return;
   current = next;
   for (const f of subs) f();
 }

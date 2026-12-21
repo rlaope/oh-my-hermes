@@ -681,6 +681,8 @@ def run_verification_command(tokens: list[str], *, workdir: Path, timeout: float
 def _run_command(command_text: str, tokens: list[str], *, workdir: Path, timeout: int) -> dict[str, object]:
     try:
         run = run_verification_command(tokens, workdir=workdir, timeout=timeout)
+    except OSError:
+        return _rejected_result(command_text, "could not launch command")
     except UnicodeDecodeError:
         return _rejected_result(command_text, "could not decode command output")
     if run["outcome"] == "not_found":

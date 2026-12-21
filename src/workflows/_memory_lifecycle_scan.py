@@ -74,7 +74,7 @@ def read_json(root: Path, relative: str) -> tuple[dict[str, object] | None, str 
         return None, "unsupported_target"
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return None, "corrupt_json"
     return (value, None) if isinstance(value, dict) else (None, "unsupported_target")
 
@@ -166,7 +166,7 @@ def journal_findings(root: Path, record_id: str, revision: int) -> tuple[list[Sc
             continue
         try:
             lines = [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):
             errors.append("corrupt_json")
             continue
         if any(not isinstance(line, dict) for line in lines):

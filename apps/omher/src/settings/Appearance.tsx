@@ -57,7 +57,9 @@ export function Appearance() {
 
   const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+  const layoutLocked = layoutBusy || !!layout.error;
   const saveLayout = async (next: typeof layout.config) => {
+    if (layoutLocked) return;
     setLayoutBusy(true);
     setLayoutActionError(null);
     try {
@@ -257,6 +259,7 @@ export function Appearance() {
               value={layout.config.view}
               options={opts(LAYOUT_VIEWS)}
               onChange={(v) => void saveLayout({ ...layout.config, view: v as LayoutView })}
+              disabled={layoutLocked}
               testId="layout-view-seg"
             />
           </div>
@@ -276,6 +279,7 @@ export function Appearance() {
                   topBar: { ...layout.config.topBar, enabled: on },
                 })
               }
+              disabled={layoutLocked}
               testId="layout-ops-bar"
             />
           </div>
@@ -295,6 +299,7 @@ export function Appearance() {
                   sidebar: { ...layout.config.sidebar, compact: on },
                 })
               }
+              disabled={layoutLocked}
               testId="layout-sidebar-compact"
             />
           </div>

@@ -34,10 +34,13 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 from .iso_datetime import strict_fromisoformat
+
+if TYPE_CHECKING:
+    from .memory_records import RecordReadWindow
 
 # Hermes' own entry separator: ENTRY_DELIMITER in its memory store
 # (``tools/memory_tool_store.py``), which splits on the FULL "\n§\n" so a bare
@@ -329,15 +332,22 @@ def read_reviewed_records(omh_home: str | Path, *, unreadable: list[str] | None 
     return _reviewed_records(home, _read_reviews(home / "reviews", unreadable=unreadable), unreadable=unreadable)
 
 
-def read_approved_records(omh_home: str | Path) -> list[dict[str, Any]]:
+def read_approved_records(
+    omh_home: str | Path, *, _window: RecordReadWindow | None = None,
+) -> list[dict[str, Any]]:
     """Replay-eligible v2 records at wall clock, for the bridge, demotion and expiry views."""
     evaluate_memory_replay = _memory_governance.evaluate_memory_replay
 
     home = Path(omh_home).expanduser() / "memory"
-    reviews = _read_reviews(home / "reviews")
+    rows = _window.reviewed_rows(home) if _window is not None else None
+    if rows is None:
+        reviews = _read_reviews(home / "reviews")
+        records = _reviewed_records(home, reviews)
+    else:
+        records, reviews = rows
     return [
         record
-        for record in _reviewed_records(home, reviews)
+        for record in records
         if evaluate_memory_replay(record, review_resolver=reviews or None).get("eligible")
     ]
 
@@ -347,28 +357,11 @@ def _reviewed_records(
     reviews: dict[str, dict[str, object]],
     *,
     unreadable: list[str] | None = None,
-    legacy_approved: list[dict[str, Any]] | None = None,
     missing_reviews: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
-    try:
-        candidates = _json_candidates(home / "records")
-    except OSError:
-        if unreadable is not None:
-            unreadable.append(RECORDS_DIRECTORY_LABEL)
-        return records
-    for path in candidates:
-        try:
-            if path.is_symlink() or not path.is_file():
-                continue
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError):
-            if unreadable is not None:
-                unreadable.append(path.name)
-            continue
-        if legacy_approved is not None and _legacy_approved(data):
-            legacy_approved.append(data)
-        if not isinstance(data, dict) or data.get("schema_version") not in (
+    for data in _record_objects(home, unreadable=unreadable):
+        if data.get("schema_version") not in (
             PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
             PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
         ):
@@ -380,6 +373,27 @@ def _reviewed_records(
         elif missing_reviews is not None and data.get("subject"):
             missing_reviews.append(data)
     return records
+
+
+def _record_objects(home: Path, *, unreadable: list[str] | None) -> Iterator[dict[str, Any]]:
+    """Read each canonical object once, before review or deadline decisions."""
+    try:
+        candidates = _json_candidates(home / "records")
+    except OSError:
+        if unreadable is not None:
+            unreadable.append(RECORDS_DIRECTORY_LABEL)
+        return
+    for path in candidates:
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            if unreadable is not None:
+                unreadable.append(path.name)
+            continue
+        if isinstance(data, dict):
+            yield data
 
 
 def _json_candidates(directory: Path) -> list[Path]:
@@ -481,11 +495,21 @@ def classify_record_expiry(
     return classify_record_expiry_v1_compat(record, now=now, window_days=window_days)
 
 
+@dataclass(repr=False)
+class ExpiryReadWindow:
+    """Only prove the absence of due records, never cache an approval or count."""
+
+    fingerprint: Callable[[Path], bytes | None]
+    checked: tuple[bytes, datetime | None] | None = None
+    decoded: RecordReadWindow | None = None
+
+
 def count_record_expiry(
     omh_home: str | Path,
     *,
     now: datetime,
     window_days: int = RECORD_EXPIRY_WINDOW_DAYS,
+    _window: ExpiryReadWindow | None = None,
 ) -> dict[str, int]:
     """How many approved records are past or approaching their deadline.
 
@@ -494,26 +518,67 @@ def count_record_expiry(
     retirement report is where an unreadable deadline is surfaced, per file,
     with its reason.
     """
-    evaluate_memory_replay = _memory_governance.evaluate_memory_replay
-
     counts = {"expired": 0, "expiring_soon": 0}
-    # Legacy expiry totals are metadata-only reminder evidence; they never make
-    # a v1 summary eligible for bridge, provider, or tool replay. One pass over
-    # the records directory finds both: this runs on every attended turn.
     home = Path(omh_home).expanduser() / "memory"
-    reviews = _read_reviews(home / "reviews")
-    legacy: list[dict[str, Any]] = []
-    approved = [
-        record
-        for record in _reviewed_records(home, reviews, legacy_approved=legacy)
-        if evaluate_memory_replay(record, review_resolver=reviews or None).get("eligible")
-    ]
-    for record in (*approved, *legacy):
+    directory = home / "records"
+    stamp = _window.fingerprint(directory) if _window is not None else None
+    if stamp is not None and _window is not None and (checked := _window.checked) is not None:
+        previous, earliest = checked
+        if previous == stamp and (
+            earliest is None or earliest - now.astimezone(timezone.utc) > timedelta(days=max(window_days, 0))
+        ):
+            return counts
+
+    # Include unreviewed deadlines in the lower bound. A review restored
+    # without touching its record must be eligible to affect this turn.
+    earliest = None
+    due: list[tuple[dict[str, Any], str, str]] = []
+    unreadable: list[str] = []
+    decoded = _window.decoded if stamp is not None and _window is not None else None
+    records = decoded.complete_records(home, stamp) if stamp is not None and decoded is not None else None
+    for record in records if records is not None else _record_objects(home, unreadable=unreadable):
+        legacy = _legacy_approved(record)
+        if not legacy and record.get("schema_version") not in (
+            PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
+            PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
+        ):
+            continue
+        try:
+            deadline, _ = _memory_governance.resolve_record_expiry_deadline(record)
+        except OverflowError:
+            # The local year can fit even if the UTC instant does not.
+            # Such a deadline is not actionable in this metadata report.
+            continue
+        if deadline is None:
+            continue
+        if earliest is None or deadline < earliest:
+            earliest = deadline
         state = classify_record_expiry(record, now=now, window_days=window_days)
-        if state == "expired":
-            counts["expired"] += 1
-        elif state == "expiring":
-            counts["expiring_soon"] += 1
+        if state not in ("expired", "expiring"):
+            continue
+        key = "expired" if state == "expired" else "expiring_soon"
+        if legacy:
+            # Metadata only. A legacy summary is never replayed here.
+            counts[key] += 1
+        else:
+            admission = record.get("admission")
+            review_id = admission.get("review_id") if isinstance(admission, dict) else None
+            if isinstance(review_id, str):
+                due.append((record, review_id, key))
+    if _window is not None and stamp is not None and not unreadable:
+        if _window.fingerprint(directory) == stamp:
+            _window.checked = (stamp, earliest)
+        elif records is not None:
+            # The directory changed while we examined decoded rows. Retry
+            # once from canonical files without consulting either window.
+            return count_record_expiry(omh_home, now=now, window_days=window_days)
+    if due:
+        reviews = decoded.current_reviews(home) if decoded is not None else None
+        if reviews is None:
+            reviews = _read_reviews(home / "reviews")
+        for record, review_id, key in due:
+            if review_id in reviews and _memory_governance.evaluate_memory_replay(record, review_resolver=reviews).get("eligible"):
+                counts[key] += 1
     return counts
 
 

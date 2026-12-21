@@ -78,6 +78,7 @@ from __future__ import annotations
 
 from .. import runtime_paths
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -96,6 +97,7 @@ from ..hermes_memory import (
     read_approved_records,
     read_hermes_memory,
 )
+from .._memory_capture_scan import matching_reviews, unique_hint_records
 from ..memory_admission import (
     DEMOTION_SUMMARY_MAX_CHARS,
     MODEL_CAPTURE_SOURCE,
@@ -153,6 +155,7 @@ from ..memory_recall_support import (
 )
 from ..memory_records import (
     DEFAULT_RECORD_LIMIT,
+    RecordStoreSnapshot,
     PREFETCH_EXECUTOR_TARGET,
     SNAPSHOT_RULE,
     prefetch_required_scope_kinds,
@@ -713,8 +716,15 @@ def _consolidation(kwargs: dict) -> tuple[dict[str, object], str]:
     """
     omh_home = _home("OMH_HOME", "~/.omh")
     try:
-        hermes_home = _session_lens(kwargs).settings_home()
+        lens = _session_lens(kwargs)
+        hermes_home = lens.settings_home()
         payload = dict(read_latest_consolidation(omh_home, hermes_home) or {})
+        # Another project may have raised this profile's pending brief.
+        # Its candidate ids are subject to the same lens as a record read.
+        if rows := payload.get("recall_candidates"):
+            payload["recall_candidates"] = [] if _surface_read_refusal(lens) else [
+                row for row in rows if isinstance(_locate_in_session("read", row["record_id"], lens), tuple)
+            ]
         payload["state"] = read_dreaming_state(omh_home, hermes_home)
         payload["evaluated"] = False
         return payload, "bundle_memory"
@@ -837,7 +847,7 @@ def _capture(args: dict, kwargs: dict) -> dict[str, object]:
             room=room,
             # Hints name only records this session's own lens admits, the
             # gates `recall` applies; with no published lens that is none.
-            hint_admits=lambda record: _in_session_scope(record, lens),
+            hint_admits=_session_scope_filter(lens),
         )
     except Exception as exc:
         # In-process now, so a store fault would otherwise raise into Hermes'
@@ -1026,14 +1036,47 @@ def _attach_verbatim_drawer(
     return drawer
 
 
-def _recallable_ids(lens: "_SessionLens") -> set[str]:
+def _hint_snapshot(lens: "_SessionLens", involved: set[str]) -> RecordStoreSnapshot | None:
+    """A unique, subjectless row has no competitors in an unqueried, unlimited pack.
+
+    Only those packs are used for capture hints. Ranking, usage and pins can
+    affect the order but cannot displace any such row. Let the full reader
+    handle merged stores, missing reviews, collisions or lifecycle dependencies.
+    """
+    home = lens.lens_home
+    if home not in lens.homes or any(
+        other != home and memory_dir(other).exists() for other in lens.homes
+    ):
+        return None
+    rows = unique_hint_records(home, involved)
+    if not rows:
+        return None
+    ids = set()
+    for row in rows:
+        admission = row.get("admission")
+        review_id = admission.get("review_id") if isinstance(admission, dict) else None
+        if row.get("schema_version") != PROJECT_MEMORY_RECORD_SCHEMA_VERSION or not isinstance(review_id, str) or not review_id:
+            return None
+        ids.add(review_id)
+    reviews = matching_reviews(home, ids)
+    if ids != reviews.keys() or any(not isinstance(review.get("review_id"), str) for review in reviews.values()):
+        return None
+    return RecordStoreSnapshot(
+        records=tuple(rows), reviews=reviews, operation_states={}, usage={}, pins=frozenset(),
+        home_digests=(), write_cache=False,
+    )
+
+
+def _recallable_ids(lens: "_SessionLens", involved: set[str] | None = None) -> set[str]:
     """Record ids an unqueried prefetch under this lens would serve, budget aside.
 
     The selector itself decides -- scope, principal, perspective, eligibility,
     attention tier, subject collapse -- so a hint's "recalls" or "does not
     recall" is computed by the same code a turn runs, never assumed.
     """
-    snapshot = read_record_store_snapshot(lens.homes, write_cache=False)
+    snapshot = _hint_snapshot(lens, involved) if involved else None
+    if snapshot is None:
+        snapshot = read_record_store_snapshot(lens.homes, write_cache=False)
     selection = select_prefetch_records(
         snapshot,
         "",
@@ -1081,17 +1124,17 @@ def _capture_hints(payload: dict, candidate: dict, new_id: str, lens: "_SessionL
     similar = str(payload.get("similar_record_id", "") or "")
     if not held_by and not similar:
         return {}, ""
+    involved = {record_id for record_id in (new_id, held_by, similar) if record_id}
     per_turn = True
     try:
         # Under `recall_mode` on_demand/off or `memory_mode` off no turn is
         # served records unasked, so nothing "recalls" in the hint's sense.
         per_turn = lens is None or _per_turn_recall(lens)
-        recallable: set[str] | None = (_recallable_ids(lens) if per_turn else set()) if lens is not None else None
+        recallable: set[str] | None = (_recallable_ids(lens, involved) if per_turn else set()) if lens is not None else None
     except (OSError, ValueError, RecursionError):
         recallable = None
-    involved = sorted({record_id for record_id in (new_id, held_by, similar) if record_id})
     fields: dict[str, object] = {
-        "recalls_now": [record_id for record_id in involved if recallable is not None and record_id in recallable],
+        "recalls_now": sorted(involved & recallable) if recallable is not None else [],
     }
     if held_by:
         fields["subject_held_by"] = held_by
@@ -1547,6 +1590,13 @@ def _lifecycle(action: str, args: dict, kwargs: dict) -> dict[str, object]:
                 reason="writes_disabled" if lens.bound else "session_lens_unavailable",
                 next_action="Nothing changed; this session may not write OMH memory.",
             )
+        # A project record can live outside the profile that disabled
+        # memory. Check the session policy before touching either store.
+        if not read_project_memory_policy(lens.lens_home).get("capture_enabled", True):
+            return _lifecycle_result(
+                action, "refused", record_id=record_id, reason="project_memory_disabled",
+                next_action="Memory is off for this profile. Nothing changed.",
+            )
         located = _locate_in_session(action, record_id, lens)
         if isinstance(located, dict):
             return located
@@ -1882,20 +1932,28 @@ def _locate_in_session(action: str, record_id: str, lens: _SessionLens) -> tuple
 
 
 def _in_session_scope(record: dict, lens: _SessionLens) -> bool:
+    return _session_scope_filter(lens)(record)
+
+
+def _session_scope_filter(lens: _SessionLens) -> Callable[[dict], bool]:
     """The selector's lens gates, in its order: principal, scope, perspective.
 
     Lifecycle state (expired, stale, superseded) is not a lens gate: each
     action refuses what it cannot act on, as the operator verb does.
     """
     scopes, status = resolve_scope_allowlist(lens.scopes, required_scope_kinds=lens.required_scope_kinds)
-    if status != "resolved":
-        return False
     channels = tuple(scope for scope in scopes if scope["kind"] == "channel")
-    if not principal_recall_decision(record, lens.principal_context, shared_surface=lens.shared_surface, channel_scopes=channels)["allowed"]:
-        return False
-    if record.get("scope") not in scopes:
-        return False
-    return _record_perspective_matches(record, observer=None, observed=lens.executor_target)
+
+    def admits(record: dict) -> bool:
+        if status != "resolved":
+            return False
+        if not principal_recall_decision(record, lens.principal_context, shared_surface=lens.shared_surface, channel_scopes=channels)["allowed"]:
+            return False
+        if record.get("scope") not in scopes:
+            return False
+        return _record_perspective_matches(record, observer=None, observed=lens.executor_target)
+
+    return admits
 
 
 def _confirm(home: Path, located: dict, lens: _SessionLens) -> dict[str, object]:
@@ -2108,7 +2166,7 @@ def _correct(
             derived_from=[record_id],
             correction_of=record_id,
             correction_revision=record.get("revision"),
-            hint_admits=lambda held: _in_session_scope(held, lens),
+            hint_admits=_session_scope_filter(lens),
             principal_context=lens.principal_context if scope.get("kind") == "user" else None,
             subject=subject or record_subject(record),
             wing=wing or record_wing(record),

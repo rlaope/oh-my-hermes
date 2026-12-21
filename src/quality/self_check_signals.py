@@ -240,11 +240,12 @@ def _hooks(home: Path) -> list[bool]:
         raise FileNotFoundError("journal unavailable")
     with path.open("rb") as stream:
         offset = max(0, stream.seek(0, 2) - _JOURNAL_BYTES)
-        stream.seek(offset)
+        stream.seek(max(0, offset - 1))
+        partial = offset > 0 and stream.read(1) not in (b"\r", b"\n")
         lines = stream.read(_JOURNAL_BYTES).splitlines()
     results = []
     gap = False
-    if offset:
+    if partial:
         lines = lines[1:]
     for line in lines[-100:]:
         if not line.strip():

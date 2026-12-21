@@ -346,6 +346,56 @@ plugins:
         lsp_tools: true
 ```
 
+### Use a model on another Tailscale machine
+
+In the active Hermes profile's `config.yaml`, add a named option under
+`delegation.backends.model_map.options`. Keep any existing options and
+default. For example, a profile that uses a GPU host and a laptop can use
+this configuration. Replace both model names and the example hostname
+with the values served by your machines.
+
+```yaml
+delegation:
+  backend: model_map
+  backends:
+    model_map:
+      default: laptop
+      options:
+        - name: gpu
+          base_url: https://gpu.tail1234.ts.net/v1
+          model: qwen3:8b
+        - name: laptop
+          base_url: http://127.0.0.1:11434/v1
+          model: gemma-local
+```
+
+Mark a DAG node `local: true` to restrict it to local options. A matching
+category chain takes priority, followed by other eligible options in profile
+order. When Hermes reports a provider failure, the next local option can
+take over within the retry budget. The node waits if no local option is
+available, or fails when it runs out of attempts. It never falls back to a
+cloud option. The active session's local defaults are the lean toolset and one
+concurrent slot unless overridden.
+
+A Tailscale address classifies a route as local. It does not establish who
+runs the server or whether the model is loaded. Choose a trusted machine,
+prefer HTTPS and restrict access to the inference port. An unauthenticated
+HTTP endpoint can accept requests from anyone allowed to reach that port.
+Keep credentials out of the URL. Default `omh local-setup` discovery checks
+only loopback services. Selecting a DAG option sends no health check.
+
+To check the named option once, run `omh local-setup --check-tailnet-option gpu`.
+Add `--json` for machine-readable status. This command makes one anonymous
+GET to the profile's base URL followed by `/models`. Use a root or `/v1` URL
+with a Tailscale IP or MagicDNS hostname. No prompts or authorization headers
+are sent. The check does not change a route or save a model list.
+
+Exit 0 means the server listed the configured model. It does not prove that
+inference works. Exit 1 means a missing model or an unreachable or invalid
+reply. Exit 2 means an invalid option or configuration. For an authenticated
+server, an anonymous request may be refused. The socket timeout defaults
+to 0.8 seconds and can be raised to two seconds with `--timeout 2`.
+
 ## Spec-based routing recipes
 
 Pick the row that matches your machine's memory (unified memory on Apple

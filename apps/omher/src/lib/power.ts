@@ -5,6 +5,7 @@
 //   or a bot turn runs, the page says busy; the shell holds an idle-sleep assertion until a minute after it says idle.
 //   Only edges go to the shell (busy at once, idle after a quiet spell), never one call per output.
 import { t } from "../i18n";
+import type { AppState } from "../state/store";
 
 const CLOSE_KEY = "omher.window.close";
 const AWAKE_KEY = "omher.awake";
@@ -87,6 +88,12 @@ export function createEdges(send: (busy: boolean) => void, quietMs = QUIET_MS) {
   };
 }
 
+/** Hermes reports bot.status only for main turns. Thread and folder turns use their own chat key. */
+export function botWorking(state: Pick<AppState, "bots" | "chats">): boolean {
+  return state.bots.some((bot) => bot.running) ||
+    Object.entries(state.chats).some(([key, chat]) => key.startsWith("fold:") && !!chat.turn);
+}
+
 /** Whether anything works now: a TERMINALS agent (its own or one started in a Shell) that works (`busy`: it reports
  *  progress, or its output means work, termActivity.ts `flowingShown`; the echo of typing, an idle animation or a status
  *  line's clock does not), or a bot turn runs. */
@@ -141,7 +148,7 @@ export async function startPower(): Promise<void> {
     const terms = ss.list
       .filter((r) => isTerminalRec(ss.agents, r))
       .map((r) => ({ agent: !!r.fgAgent || !isShell(r.agent), running: r.status === "running", busy: flowingShown(termActs.get(r.id), now) }));
-    const botTurn = getStore().getState().bots.some((b) => b.running);
+    const botTurn = botWorking(getStore().getState());
     edges?.update(working(terms, botTurn), now);
   }, poll);
 

@@ -144,14 +144,21 @@ check-then-use window remains under the per-user temp root.
   an explicit installer-managed `omh update` targeting the latest stable release
   (including a switch from main or a dry run), to pick the release wheel.
   It never moves on a failed read. `--set-channel` alone makes no request.
-- **`omh local-setup`'s runtime probe**, a scoped loopback-only network
-  integration: only when the person runs `omh local-setup`, it GETs (and for
+- **`omh local-setup`'s runtime probe**. Default discovery stays on loopback.
+  When the person runs `omh local-setup`, it GETs (and for
   Ollama POSTs `/api/show`) the well-known ports of Ollama, llama.cpp, LM Studio
   and vLLM/MLX on `127.0.0.1`, `localhost` or `::1`. Plain HTTP only, any other
   host or scheme refused before connecting, redirects refused, proxies off, a
   short timeout and a 256 KB reply cap; nothing leaves the machine. A failed or
   non-HTTP answer is that engine's `unreachable` row. `--dry-run` (the default)
-  writes nothing. `src/commands/local_runtime_probe.py` is another client in
+  writes nothing. Separately, `omh local-setup --check-tailnet-option NAME`
+  replaces discovery with one anonymous GET to the named model_map option's
+  model list. The active profile must name a Tailscale IP or MagicDNS host
+  over HTTP or HTTPS with a root or `/v1` path. No credentials, queries,
+  fragments, redirects, proxy, prompt, fallback request or write. The reply
+  limit is 256 KB and the socket timeout is at most two seconds. Only a match
+  for the configured model is reported. No remote probe runs during delegation.
+  `src/commands/local_runtime_probe.py` is another client in
   `NETWORK_CLIENT_BRIDGES`; only `src/commands/local_setup.py` may import it.
 - **Show-reel provider scripts**: `src/skills/show_reel_toolkit/scripts/eleven.py`
   and `narrate.py` (ElevenLabs TTS/STT/SFX/music by spawning `curl`, key from
@@ -461,9 +468,10 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   `NETWORK_CLIENT_BRIDGES`. Only `src/tui/app.py` and `src/commands/setup.py`
   may import it; the latter reads `latest` once in an explicit installer-managed
   `omh update` targeting the latest stable release, never to save the preference.
-- `omh local-setup`'s runtime probe: plain HTTP to local runtime ports on
-  127.0.0.1, localhost or ::1 only, when the person runs the command; redirects
-  refused, proxies off, 256 KB reply cap. `src/commands/local_runtime_probe.py`
+- `omh local-setup` discovers on 127.0.0.1, localhost or ::1 only.
+  The explicit `--check-tailnet-option NAME` mode instead reads one
+  profile-declared Tailscale model list over HTTP(S). Both refuse redirects
+  and proxies and cap replies at 256 KB. `src/commands/local_runtime_probe.py`
   is a client in `NETWORK_CLIENT_BRIDGES`, imported only by
   `src/commands/local_setup.py`.
 - Local proofreader (scoped exception, automatic checks opt-in): inline marks in

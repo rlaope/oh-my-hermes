@@ -58,8 +58,9 @@ _BUILD_LOG_MARKER_RE: Final = re.compile(
     r"^added \d+ packages|^Resolved \d+ packages|^Prepared \d+ packages|^#\d+\s+\[)",
     re.MULTILINE,
 )
+_BUILD_FAILURE_RE: Final = re.compile(r"(?:^error(?:\[[^\]]+\])?:|^\s*ERR!|\bERROR\b|\bFAILED\b)", re.IGNORECASE)
 _BUILD_SIGNAL_RE: Final = re.compile(
-    r"(?:^error(?:\[[^\]]+\])?:|^\s*ERR!|\bERROR\b|\bFAILED\b|\bwarning(?:\[[^\]]+\])?:|"
+    r"(?:\bwarning(?:\[[^\]]+\])?:|"
     r"Finished\s+`|built in \d|Successfully built|Successfully installed|Audited \d+ packages)",
     re.IGNORECASE,
 )
@@ -416,11 +417,22 @@ def _compact_build_output(lines: list[str], budget: int) -> tuple[str, int]:
     tail_lines = lines[max(0, total - 15) :]
     tail_text, tail_count = _tail_within_budget(tail_lines, min(budget // 3, 700))
     tail_start = max(0, total - tail_count)
-    signals = [lines[i] for i in range(tail_start) if _BUILD_SIGNAL_RE.search(lines[i])]
-    if not signals:
-        signals = lines[: min(10, tail_start)]
     sep = "\n... [build progress elided] ...\n"
     head_budget = max(budget - len(tail_text) - len(sep), 300)
+    # Keep the original order when it fits. Under pressure, move errors and
+    # their compiler locations together ahead of warnings and progress.
+    selected: list[tuple[bool, str]] = []
+    for i in range(tail_start):
+        line = lines[i]
+        if _BUILD_FAILURE_RE.search(line):
+            selected.append((True, line))
+            if i + 1 < tail_start and lines[i + 1].lstrip().startswith("-->"):
+                selected.append((True, lines[i + 1]))
+        elif _BUILD_SIGNAL_RE.search(line):
+            selected.append((False, line))
+    if sum(len(line) + 1 for _, line in selected) - 1 > head_budget:
+        selected.sort(key=lambda item: not item[0])
+    signals = [line for _, line in selected] or lines[: min(10, tail_start)]
     head_text, head_count = _clip_lines_with_count(signals, head_budget)
     if head_text and tail_text:
         return f"{head_text}{sep}{tail_text}", head_count + tail_count

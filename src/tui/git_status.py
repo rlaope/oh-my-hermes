@@ -26,7 +26,7 @@ INTERVAL_SECONDS = 15.0
 MIN_GAP_SECONDS = 2.0  # the least time between two reads, however often a refresh asks
 SHORT_SHA = 7  # a detached HEAD is named by this much of its commit
 # `core.fsmonitor=false`: a repository's configured fsmonitor hook never runs for a read the person did not ask for.
-ARGV = ("git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v2", "--branch")
+ARGV = ("git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all")
 
 
 @dataclass(frozen=True)
@@ -40,7 +40,8 @@ def parse_status(text: str) -> GitState | None:
     """`git status --porcelain=v2 --branch` read as a `GitState`; None when it names no head."""
     head = oid = ""
     changed = untracked = 0
-    for line in text.splitlines():
+    # With core.quotePath=false Unicode separators are legal path content.
+    for line in text.split("\n"):
         if line.startswith("# branch.head "):
             head = line.removeprefix("# branch.head ").strip()
         elif line.startswith("# branch.oid "):

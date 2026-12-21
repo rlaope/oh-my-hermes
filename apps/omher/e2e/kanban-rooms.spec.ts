@@ -30,7 +30,11 @@ async function openKanban(page: Page) {
   await page.getByTestId("nav-settings").click();
   await expect(page.getByTestId("appearance")).toBeVisible();
   await page.getByTestId("layout-view-seg").getByRole("radio", { name: /kanban/i }).click();
+  // A sidebar selection opens the chat even in the Kanban layout. Use its return bar to reach the board.
   await page.getByTestId("bot-kami").click();
+  await expect(page.getByTestId("kanban-return-bar")).toBeVisible();
+  await expect(page.getByTestId("kanban-view")).toHaveCount(0);
+  await page.getByTestId("kanban-return-btn").click();
   await expect(page.getByTestId("kanban-view")).toBeVisible();
 }
 

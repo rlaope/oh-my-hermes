@@ -472,6 +472,13 @@ class CompactorSyntaxAndAutoLspTests(unittest.TestCase):
         self.assertIsNotNone(compacted_json)
         self.assertIn("[OMH json compacted:", compacted_json or "")
 
+    def test_deep_json_reports_parser_limit_after_edit(self) -> None:
+        path = self.workspace / "nested.json"
+        path.write_text("[" * 50000 + "0" + "]" * 50000, encoding="utf-8")
+        diagnostic = syntax_check.check_file_syntax(path)
+        self.assertIn("parser limit", diagnostic or "")
+        self.assertIn("nested.json", diagnostic or "")
+
     def test_immediate_post_edit_syntax_check_enforces_confinement_jsonc_and_local_scope(self) -> None:
         (self.home / "config.yaml").write_text("model:\n  provider: ollama\n  default: qwen4:35b-a3b\n", encoding="utf-8")
         cloud_home = self.root / "cloud_home"

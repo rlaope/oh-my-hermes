@@ -110,6 +110,8 @@ def parse_deliverable(text: object) -> Deliverable | None:
     """Keep only an unambiguous destination and the explicit inventory requirement."""
     if not isinstance(text, str) or len(text) > _MAX_BYTES:
         return None
+    if not re.search(r"\.json", text, re.I):
+        return None
     text = "\n".join(instruction_lines(text))
     paths = {m["path"] for pattern in (_EN, _KO) for m in pattern.finditer(text)}
     if len(paths) != 1:

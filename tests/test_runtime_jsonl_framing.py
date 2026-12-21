@@ -35,6 +35,14 @@ class RuntimeJsonlFramingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.home = Path(self.enterContext(TemporaryDirectory()))
 
+    def test_invalid_utf8_is_local_to_one_journal_row(self) -> None:
+        path = self.home / "events.jsonl"
+        rows = [{"run_id": "café", "index": i} for i in range(2)]
+        first, last = (json.dumps(row, ensure_ascii=False).encode() for row in rows)
+        path.write_bytes(first + b'\r{"broken":"\xff"}\r\n' + last)
+        self.assertEqual(runtime_reader._read_jsonl(path), rows)
+        self.assertEqual(runtime_reader._read_jsonl_for_runs(path, {"café"}), rows)
+
     def test_runtime_readers_recover_after_bad_rows(self) -> None:
         path = self.home / "runtime" / "plugin_host_observations.jsonl"
         path.parent.mkdir()

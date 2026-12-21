@@ -468,6 +468,16 @@ class PluginDataLayoutTests(HermesAchievementsTestCase):
             document,
         )
 
+    def test_recent_unlocks_compare_epoch_and_iso_instants(self) -> None:
+        self._write_plugin_file("state.json", {"unlocks": {
+            "old": {"unlocked_at": 999999999},
+            "new": {"unlocked_at": 1760000000},
+            "middle": {"unlocked_at": "2024-01-01T01:00:00+01:00"},
+        }}, directory=self.data_dir)
+        recent = observe_achievements(self.paths)["recent_unlocks"]
+        self.assertEqual([badge["badge_id"] for badge in recent], ["new", "middle", "old"])
+        self.assertEqual(recent[0]["unlocked_at"], "1760000000")
+
     def test_epoch_timestamps_render_as_utc_and_stay_raw_in_json(self) -> None:
         self._write_plugin_data_artifacts()
 

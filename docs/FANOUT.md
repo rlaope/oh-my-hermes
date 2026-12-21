@@ -1351,6 +1351,7 @@ the unit fails and says so; OMH does not retry in a looser permission mode.
   allocation rather than allowing `/dev/ttys*` across the operator's other
   terminal sessions (upstream:
   [google-antigravity/antigravity-cli#2679](https://github.com/google-antigravity/antigravity-cli/issues/2679)).
+  The macOS fence also excludes `/dev/ttys*` from broad file reads.
   On macOS, pick another executor for fenced writing units until `agy` can run
   commands without a PTY.
 - `agy` is a reserved id. Rename any custom `[executors.agy]` table to an unused

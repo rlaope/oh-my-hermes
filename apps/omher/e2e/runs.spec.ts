@@ -499,7 +499,8 @@ test("a run that has not started: 'Starts in 0:..' with Start now / Edit as text
   const composer = page.getByTestId("composer");
   await expect(composer).toHaveValue("Start run `codex-coexist-next` now");
   await plan.getByTestId("run-plan-edit").click();
-  await expect(composer).toHaveValue("Edit the plan of run `codex-coexist-next`: ");
+  // A second prefill keeps everything already in the box. Neither request is sent.
+  await expect(composer).toHaveValue("Start run `codex-coexist-next` now\nEdit the plan of run `codex-coexist-next`: ");
   // every part waits; none is handed out
   await expect(panel(page).locator('[data-testid="run-node"][data-tone="waiting"]')).toHaveCount(6);
   const calls = (await mock("mock.calls")).calls.map((c: any) => c.op);

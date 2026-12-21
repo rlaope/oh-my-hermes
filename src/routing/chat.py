@@ -2291,6 +2291,28 @@ def _with_canonical_display_names(routing_message: str) -> str:
     return canonical
 
 
+def _repeat_mask(message: str, executable: str) -> Callable[[str], str]:
+    """Reuse offsets when masking leaves a single verbatim request with whitespace around it.
+
+    The digest protects the projection. Keep only positions and the mask's
+    boundary whitespace, never the prompt. Re-lex more complex projections.
+    """
+    body = executable.strip()
+    start = message.find(body)
+    pad = len(executable) - len(body)
+    if start < 0 or pad > 256:
+        return executable_routing_text
+    end = start + len(body)
+    left = len(executable) - len(executable.lstrip())
+    before, after = executable[:left], executable[left + len(body):]
+    size = len(message)
+
+    def project(text: str) -> str:
+        return before + text[start:end] + after if len(text) == size else executable_routing_text(text)
+
+    return project
+
+
 def _repeat_route(message: str, route: dict[str, object]) -> Callable[[str], dict[str, object]] | None:
     """Keep only a bounded route template, without the raw or executable message.
 
@@ -2326,8 +2348,10 @@ def _repeat_route(message: str, route: dict[str, object]) -> Callable[[str], dic
     ):
         return None
 
+    project = _repeat_mask(message, executable) if any(item[2] for item in fields) else None
+
     def render(text: str) -> dict[str, object]:
-        masked = executable_routing_text(text) if any(item[2] for item in fields) else ""
+        masked = project(text) if project is not None else ""
         result = _clone_jsonish(metadata)
         for index, key, use_masked in fields:
             target = result if index is None else result["recommendations"][index]

@@ -51,7 +51,7 @@ all accepted the original counts as satisfied and the nodes after it read
 the group's handoff files, except a verification node (or a role-less writer
 guessed as one, ``role_guess``): it runs again, and only its own accepted
 re-run satisfies it. Nodes of an earlier group that never got accepted are
-superseded. ``extend`` adds a round of nodes to a run whose every node passed
+superseded once their children stop. ``extend`` adds a round of nodes to a run whose every node passed
 when the goal check finds work missing, at most `MAX_EXTEND_ROUNDS` per run.
 After exhaustion, the parent can explicitly add one independent round
 while the exhausted root stays terminal. Node origins are ``define``,
@@ -1085,6 +1085,7 @@ def require_named_roles(raw_nodes: Sequence[Mapping[str, Any]]) -> None:
 def _require_graph(
     nodes: Sequence[Mapping[str, Any]], *, editable: Iterable[str] | None = None, involving: Iterable[str] = (),
     before: Mapping[str, Iterable[str]] | None = None, protected: Collection[str] = (),
+    workspace_root: str | None = None,
 ) -> None:
     """The hard rejects over a whole graph: references, cycles, and write scopes shared without an edge.
 
@@ -1121,10 +1122,26 @@ def _require_graph(
     new = set(involving)
     scopes = {str(node["id"]): node["write_scope"] for node in nodes}
     ordered = {node: [*listed, *(before or {}).get(node, ())] for node, listed in parents.items()}
+    # Compare local absolute paths in the same workspace as the write guard.
+    # Keep the declared spellings in the digest, handoffs and refusal.
+    base = dag_workspace._comparable(workspace_root) if workspace_root else ""
+
+    def path_key(entry: str) -> str:
+        if not base:
+            return entry
+        expanded = os.path.expanduser(entry)
+        if os.path.isabs(expanded):
+            path = dag_workspace._comparable(expanded)
+            if dag_workspace._inside(path, base):
+                relative = os.path.relpath(path, base)
+                return relative + ("/" if entry.endswith(("/", "\\")) else "")
+        return entry
+
     overlaps = [
         f"{first} writes {', '.join(entry for entry in shared if entry in scopes[first])} and "
         f"{second} writes {', '.join(entry for entry in shared if entry in scopes[second])}"
-        for first, second, shared, joined in dag_core.shared_scope_pairs(list(scopes.items()), ordered, as_paths=True)
+        for first, second, shared, joined in dag_core.shared_scope_pairs(
+            list(scopes.items()), ordered, as_paths=True, path_key=path_key)
         if first in checked and second in checked and (not new or first in new or second in new)
         and (not joined or first in protected or second in protected)
     ]
@@ -1141,6 +1158,17 @@ def _require_graph(
             f"{f' and {len(overlaps) - OVERLAPS_NAMED} more pairs' if len(overlaps) > OVERLAPS_NAMED else ''}. "
             "Make one of each pair depend on the other, or split the scope.",
         )
+
+
+def _scope_root(record: Mapping[str, Any]) -> str | None:
+    return None if record.get("backend") else record.get("workspace_root") or os.getcwd()
+
+
+def require_workspace_scopes(record: Mapping[str, Any]) -> None:
+    """Check absolute aliases once the local workspace is known, before any hand-out."""
+    if not record.get("backend") and any(os.path.isabs(os.path.expanduser(entry))
+            for node in record["nodes"] for entry in node["write_scope"]):
+        _require_graph(record["nodes"], workspace_root=_scope_root(record))
 
 
 def markerless_nodes(nodes: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -1757,7 +1785,16 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
         if root not in base or not root_groups:
             continue
         latest = root_groups[-1]
-        if base[root]["state"] in ("failed", "blocked") and latest and all(
+        # Replacing a group does not stop its children. Keep them visible to
+        # cancel and hold dependents until no older child can still write.
+        draining = False
+        for older in root_groups[:-1]:
+            for member in older:
+                if member in base and base[member]["state"] == "running":
+                    draining = True
+                elif member in base and base[member]["state"] != "accepted":
+                    base[member]["state"] = "superseded"
+        if not draining and base[root]["state"] in ("failed", "blocked") and latest and all(
             base.get(member, {}).get("state") == "accepted" for member in latest
         ):
             # A role-less writer guessed as verify ("Re-verify the fix") re-runs too, though it covers nothing, but only
@@ -1768,10 +1805,6 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
             elif _group_answers_last_failure(nodes[root], [nodes[member] for member in latest if member in nodes],
                                              len(root_groups)):
                 base[root].update(state="pending", child=None)
-        for older in root_groups[:-1]:
-            for member in older:
-                if member in base and base[member]["state"] != "accepted":
-                    base[member]["state"] = "superseded"
     cancelled = record.get("cancelled_at") is not None
     satisfied = {node_id for node_id, info in base.items() if info["state"] in SATISFIED}
     dead = {node_id for node_id, info in base.items() if info["state"] in ("failed", "blocked")}
@@ -3737,7 +3770,7 @@ def repair(
     continued = {key for round_ids in record.get("continuations", []) for key in round_ids}
     protected = {key for key, item in nodes.items() if _root(item) not in continued} if root in continued else set()
     _require_graph(list(record["nodes"]) + added, editable=group | runnable | protected,
-                   involving=group, before=below, protected=protected)
+                   involving=group, before=below, protected=protected, workspace_root=_scope_root(record))
     _require_oneshot_room(record, added, oneshot_remaining, "repair")
     next_cycle = len(groups) + 1
     new_fp = _group_strategy_fingerprint(added)
@@ -3901,7 +3934,7 @@ def extend(
     # Validate all references before looking up dependency states. A stopped run also
     # protects the scopes of superseded repairs and the work they already attempted.
     _require_graph(list(record["nodes"]) + added, editable=None if stopped else live | group,
-                   involving=group, protected=nodes.keys() if stopped else ())
+                   involving=group, protected=nodes.keys() if stopped else (), workspace_root=_scope_root(record))
     attempted = {_node_approach_signature(node) for node in record["nodes"]} if stopped else set()
     origin_tag = "extend:stopped" if stopped else "extend"
     for node in added:

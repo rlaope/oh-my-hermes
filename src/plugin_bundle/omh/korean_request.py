@@ -53,6 +53,8 @@ from dataclasses import dataclass
 import re
 import unicodedata
 
+from .text_fold import message_cache
+
 # 주다 as the request auxiliary ("do it for me"), in the forms that ask for it.
 REQUEST_AUXILIARIES = (
     "줘",
@@ -255,6 +257,7 @@ def _joined_clauses(words: list[str], end: int) -> tuple[tuple[tuple[str, int], 
     return tuple(joined), tuple(before)
 
 
+@message_cache(maxsize=0)
 def korean_request(text: str, *, require_ending: bool = True) -> KoreanRequest | None:
     """The request clause's verb when a request ending closes it, else None.
 

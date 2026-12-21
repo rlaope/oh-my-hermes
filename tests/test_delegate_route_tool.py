@@ -268,6 +268,43 @@ class DelegationRouteWriterTest(unittest.TestCase):
             "  provider: keep-provider\n",
         )
 
+    def test_empty_flow_section_stays_byte_identical_until_a_key_is_written(self):
+        for header in (b"delegation: {}", b"delegation:   {  }   # keep {}"):
+            with self.subTest(header=header):
+                self.config.write_bytes(header)
+                cleared = write_delegation_route(self.home, clear=True)
+                self.assertEqual(cleared["status"], "cleared", cleared)
+                self.assertEqual(self.config.read_bytes(), header)
+                routed = write_delegation_route(self.home, model="child")
+                self.assertEqual(routed["status"], "routed", routed)
+                self.assertEqual(routed["previous"], {})
+                self.assertEqual(
+                    self.config.read_bytes(),
+                    b"delegation:" + header.split(b"}", 1)[1] + b"\n  model: 'child'",
+                )
+
+    def test_unsupported_inline_sections_still_refuse_without_writing(self):
+        for content in (
+            "delegation: {provider: configured}\n",
+            "delegation: { } trailing\n",
+            "delegation: {}#missing-separator\n",
+            "delegation: {}\n  # keep\n\n  model: hidden\n",
+            "delegation: {}\ndelegation:\n  model: old\n",
+            "delegation:\n  model: old\ndelegation: {}\n",
+            "delegation: []\n",
+            "delegation: null\n",
+            "delegation: ~\n",
+            "delegation: '{}'\n",
+            "delegation: &pin {}\n",
+        ):
+            with self.subTest(content=content):
+                before = content.encode()
+                self.config.write_bytes(before)
+                result = write_delegation_route(self.home, model="child")
+                self.assertEqual(result["status"], "error", result)
+                self.assertIn("unsupported delegation mapping", result["error"])
+                self.assertEqual(self.config.read_bytes(), before)
+
     def test_flow_mapping_and_symlink_swap_are_refused(self):
         self.config.write_text(
             "delegation: {model: old-model}\n",
@@ -373,6 +410,26 @@ class DelegateRouteToolTest(unittest.TestCase):
             }),
             encoding="utf-8",
         )
+
+    def test_set_and_clear_expand_one_empty_mapping_and_preserve_surrounding_bytes(self):
+        self._record_providers("opencodex")
+        before = b"\xef\xbb\xbf# profile\n"
+        after = b"  # keep {}\r\n  # child settings\r\nskills:\r\n  enabled: true"
+        self.config.write_bytes(before + b"delegation: {}" + after)
+        result = self._call(
+            action="set", category="unspecified-high", model="anthropic/claude-opus-5-5",
+            provider="opencodex", reasoning_effort="high",
+        )
+        self.assertEqual(result["status"], "routed", result)
+        self.assertEqual(
+            self.config.read_bytes(),
+            before + b"delegation:  # keep {}\r\n"
+            b"  model: 'anthropic/claude-opus-5-5'\r\n  reasoning_effort: 'high'\r\n"
+            b"  provider: 'opencodex'\r\n  # child settings\r\nskills:\r\n  enabled: true",
+        )
+        self.assertEqual(self._call(action="clear")["status"], "cleared")
+        self.assertEqual(self.config.read_bytes(), before + b"delegation:" + after)
+
     def test_a_routed_alias_dispatches_the_providers_own_model_name(self):
         self._record_providers("gateway")
         self._write_provider_routes(

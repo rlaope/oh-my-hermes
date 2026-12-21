@@ -75,7 +75,7 @@ def _read_bounded_event_records(path: Path) -> tuple[list[dict[str, object]], st
             return [], "health_event_journal_limit"
         try:
             record = json.loads(line)
-        except (json.JSONDecodeError, RecursionError, UnicodeError):
+        except (ValueError, RecursionError):
             return [], "health_event_journal_invalid"
         if not isinstance(record, dict) or not all(
             isinstance(key, str) for key in record

@@ -45,6 +45,52 @@ runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
   paths. Core OMH imports zero network clients; hybrid vector RRF runs only
   when a caller explicitly injects a local `embed_fn` or precomputed
   `semantic_scores`.
+- **Repeated reads and saves**. An owner provider can reuse decoded records
+  and reviews within one session on supported POSIX filesystems. It compares
+  both directories before and after loading, then checks every JSON file's
+  name, device, inode, size, ctime and mtime on reuse. Coarse change times
+  require a content check. Removing a review invalidates the old snapshot.
+  Unreadable input, an unsafe link, an unsupported scan or overflow prevents
+  reuse. Up to 16,384 rows per section can stay decoded. For larger
+  stores, up to 131,072 files per directory, the provider keeps compressed
+  pages in session memory and restores fresh objects on demand. The combined
+  window holds at most 24 MiB of serialized or compressed data across homes.
+  Packed pages have a second ceiling of 320 MiB before compression. Inputs
+  above either budget still take the full read path. Session changes and
+  shutdown discard the window. Shared surfaces and guest sessions bypass it.
+  A pending owner digest can count this turn's complete v2 directory at a
+  matching fingerprint. Incomplete, legacy or mixed schemas use the full
+  digest scan.
+  Replay checks can be reused only for the same fresh record and review
+  objects or the same exact contents, with no pending operation, source or
+  time dependency. In packed mode, replay and lexical entries retain bytes
+  keyed by digests of their inputs, up to 64 MiB and 32 MiB respectively,
+  with at most 131,072 keys each. These limits exclude Python overhead and
+  temporary objects needed to rank a full store. Scope,
+  principal, perspective, pins, usage and the delivery budget are checked on
+  every turn. Equal term counts and length bands can reuse a score within
+  one selection. Queries and scores are discarded after that selection.
+  Capture retains hashed filters, packed file identities and a coarse
+  approval ordering key for up to 131,072 files per section. After finding
+  a visible similarity candidate, the skip-on-duplicate path can rule out
+  weaker hints using an upper bound on term overlap. Exact duplicates,
+  subject holders and unresolved ties still require reading the files.
+  An ordinary auto-safe capture publishes one inventory under the index
+  lock after approval. An interrupted approval that raises publishes the
+  pending inventory without new partial record or review paths. Review
+  requirements and correction handling are unchanged. Process termination
+  during a write can still interrupt publication.
+- **Expiry reminders**. An attended session can retain a records-directory
+  fingerprint and the earliest possible deadline across current and legacy
+  records, including those with missing reviews. With an unchanged fingerprint and no deadline in
+  the look-ahead window, there is nothing to count. Once a deadline
+  approaches, the provider checks the records and applicable reviews again.
+  Expiry can reuse the provider's decoded rows only if the file count
+  proves complete coverage at the current fingerprint. A missing review,
+  a legacy file or an incomplete read forces the regular record scan.
+  The deadline shortcut is disabled above 131,072 files or when a reliable
+  scan is unavailable. Periodic advice reads pins directly and checks
+  each home's reviewed rows against its own fresh directory fingerprints.
 - **Closet / Drawer, `wing`/`room`, and wiki export**: Credential-like text is
   rejected before any drawer write (`contains_credential_like_material`), and
   `read_drawer` refuses symlinks/junctions and never exposes a drawer unless
@@ -53,7 +99,11 @@ runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
   `room=<record_type>` during `omh memory export-wiki`.
 - **Bitemporal graph, reflect, and benchmark**: `graph.sqlite` binds every
   entity and edge to `<kind>:<ref>` `scope_key`, never crosses scope
-  boundaries, and opens read-only paths with `connect_readonly(...,
+  boundaries, and rebuilds cleared scopes in timestamp order. The rebuild
+  tracks open edge IDs per scope, source and relation for the duration of
+  that transaction. A change of destination closes every open copy. Late
+  individual writes still check both adjacent intervals. The graph reader
+  opens read-only paths with `connect_readonly(...,
   immutable=True)` when `no_disk_writes=True` (refusing warm `-wal`/`-journal`
   sidecars so zero `-shm` files are created). `omh memory reflect` is dry-run
   by default and defaults to `("user-global:default",)` when no repo/scope is
@@ -1266,6 +1316,10 @@ carries a `ranking` block with its per-signal ranks and an integer
 `rrf_score_micro`, so the order is always explainable from the pack itself.
 The usage signal ranks on saturating buckets (0, 1-2, 3-9, 10+ deliveries) so
 delivery counts cannot compound into a permanent head start.
+When `last_recalled_at` parses, its signal drops one bucket after 30 days
+without delivery and carries no boost at 180 days. An absent or malformed
+date leaves the original bucket intact. This changes ranking only. It
+preserves the raw count, the approval and the record.
 
 Relevance is computed against the eligible candidates of that one selection,
 so the average summary length comes from the store being recalled from and
@@ -1410,6 +1464,14 @@ hyphenated or underscored compounds are never stemmed. It is a stemmer, not a
 dictionary: state, stats, station and statement all read as "stat", likely as
 like, evening as even, news as new.
 
+A complete lexical miss can still match one live summary in the other
+language for a short English or Korean technical phrase. For example,
+`database backups` can match `데이터베이스 백업은`. This uses a fixed vocabulary
+of two to four consecutive terms with a technical anchor. It declines
+unknown qualifiers, recognized negation and multiple matching summaries.
+An existing literal or store-common match takes precedence. Alias lookup
+leaves capture, duplicate detection and the stored index unchanged.
+
 So a match made only by stemming is weaker evidence. It counts as overlap
 only when some live candidate in the same selection also shares an unstemmed
 query token in its summary or tags. When none does, the query met the store
@@ -1463,6 +1525,24 @@ This is not idf. No term gains weight for being rare; a majority term only
 loses the power to match by itself. Like `no_query_overlap`,
 `common_terms_only` is a relevance cut and not an eligibility one, so the
 `omh reminder:` line still asks about an open record held back that way.
+
+A repeated opening phrase can also produce `common_terms_only` in a
+mixed store. For example, “Which gate does shuttle Orion leave from?”
+can match several “Shuttle … leaves from gate …” records. When three or
+more distinct names appear in the same position in one scope, the selector
+can withhold peers that share only a strict subset of the requested terms.
+It looks for a direct English or Korean question or named comparison.
+A capitalized name absent between two matching words can also withhold
+the family when every member lacks precisely that term. This is a lexical
+heuristic. It can leave extra records for unfamiliar phrasing.
+
+The check uses live matches only, examines the first four possible name
+positions and skips families with fewer than three alternatives. It runs
+only when the store-wide common-term rule found no common term and at most
+256 live matches need consideration. Tags that hit the query, additional
+unmatched topics and broad requests keep the ordinary ranking. Pins,
+semantic matches, graph matches and the subject correction rules still
+apply.
 
 A record can declare a `subject` (see The model-driven loop). Two records in
 one scope that declare the same subject are two values of one thing. The
@@ -1689,6 +1769,16 @@ Ambiguous engineering adjectives (`current`, `latest`, `now`, `newest`)
 deliberately do not fire as bare tokens. Relevance stays the primary sort
 key in both cases, so neither signal can change which keyword matches win —
 only how peers of equal relevance order.
+
+An explicit approval date also narrows the search. Use
+`deploy approved yesterday`, `deploy approved last month` or `지난달 승인한 배포` to select by
+the UTC day or calendar month of `approved_at`. Today and this month work
+too. The selector resolves corrections first, so a date cannot bring back
+an older value of a subject. Eligible pins keep their normal priority.
+Records with missing or out-of-window approvals are excluded as
+`outside_approval_period`. A miss does not fill the pack with unrelated
+active records. A date on its own, recognized negations, mixed periods and
+an explicit `default` intent leave the ordinary selection rules in place.
 
 **Listing the store** — `omh memory list --json [--include records,candidates,archive] [--query TEXT] [--limit N]`
 prints every reviewed record, pending candidate and archived record with its pin mark as `omh_memory_list/v1`
@@ -2972,6 +3062,25 @@ Per-case `parity` lists both arms, their budgets, projections, and divergences.
 adapter drift from retained ranking failures. These are local provider-class
 executions on fixtures, not native Hermes sessions, host delivery, or model-use
 observations.
+
+Maintainers can measure the provider separately in a disposable profile.
+`PYTHONPATH=. uv run python tools/benchmarks/memory_focus.py --repeats 3`
+counts full target summaries, unrelated records and returned characters
+for fresh English and Korean lookups, lists and misses. It measures the
+provider's prefetch block before Hermes wraps it for a model request.
+It does not estimate token billing or answer accuracy.
+`uv run python tools/benchmarks/memory_runtime.py prefetch --records 10000 --repeats 3`
+reports first-pass and warm samples, including separate Python allocation
+peaks. Add `--no-trace` to omit the separate allocation pass for large
+stores. This leaves the first and warm calls and fresh-session check intact
+and reports a null allocation measurement.
+`uv run python tools/benchmarks/memory_soak.py --records 1000 --duration-seconds 86400 --interval-seconds 60`
+pairs an idle interval with short, long, foreign-scope and fresh-session
+lookups. Check the final `end` event, its `passed` field and the process exit
+code. The soak traces Python allocations throughout. Its active timings
+include fresh session setup and teardown. Neither probe measures model
+latency or messenger delivery. The [scale measurements](../tools/benchmarks/memory_scale_results.md)
+compare prefetch, attended turns, capture and routing on fixed workloads.
 
 Each fixture declares its own records, pins, delivery counters, query, scope
 and perspective lens, record and character budgets, and the expected

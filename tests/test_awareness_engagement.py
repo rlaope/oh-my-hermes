@@ -112,6 +112,16 @@ class BundleReachesEveryRouterSpellingTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(awareness_route_hint(message).get("hints"), [])
 
+    def test_hyphenated_words_do_not_invoke_workflow_prefixes(self) -> None:
+        for message in (
+            "team-meeting moved to 3pm", "Team-Meeting absagen", "loop-station for sale",
+            "Loop-Station kaufen", "rust-free paint for the gate", "plan-b is off",
+        ):
+            with self.subTest(message=message):
+                hints = awareness_route_hint(message).get("hints", [])
+                self.assertNotIn("direct_workflow_invocation", [hint["id"] for hint in hints])
+        self.assertEqual(_hinted_workflow("code-review the diff"), "code-review")
+
     def test_an_alias_is_no_more_an_invocation_than_the_name_it_stands_for(self) -> None:
         """A fused particle empties both forms out, so the router's vagueness gate wins.
 

@@ -2028,6 +2028,27 @@ class GoalCommand(BridgeCase):
             self.assertFalse(r["ok"], r)
             self.assertEqual(env.clients["kami"].find("prompt.submit"), [])
 
+    async def test_stop_does_not_follow_a_new_turn_while_reading_the_goal(self):
+        async with Env(answers={"session.control.read": goal_control("active")}) as env:
+            s = await self.open(env)
+            await s.req("chat.open", bot="kami")
+            c = env.clients["kami"]
+            c.push("message.start", {}, execution_generation=4)
+            await s.until(lambda ev: "turn.start" in s.kinds())
+            rpc = c.rpc
+
+            async def switch_turn(method, **params):
+                if method == "session.control.read":
+                    c.push("message.complete", {"text": "done", "status": "complete"}, execution_generation=4)
+                    c.push("message.start", {}, execution_generation=5)
+                    await s.until(lambda ev: s.kinds().count("turn.start") == 2)
+                return await rpc(method, **params)
+
+            with mock.patch.object(c, "rpc", switch_turn):
+                self.assertTrue((await s.req("chat.interrupt", bot="kami"))["ok"])
+            self.assertEqual(c.find("session.interrupt"), [])
+            self.assertEqual(c.find("session.control"), [])
+
     async def test_stop_pauses_an_active_goal_before_the_interrupt(self):
         async with Env(answers={"session.control.read": goal_control("active"), "session.control": GOAL_PAUSED}) as env:
             s = await self.open(env)

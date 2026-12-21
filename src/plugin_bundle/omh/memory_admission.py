@@ -25,6 +25,7 @@ vocabulary and wording here are OMH's own.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -34,6 +35,7 @@ import re
 from typing import Any, Callable
 import unicodedata
 
+from ._memory_capture_scan import matching_candidates, matching_records, matching_reviews
 from .hermes_memory import classify_record_expiry as _classify_record_expiry
 from .hermes_memory import read_approved_records as _read_approved_records
 from .memory_governance import (
@@ -91,22 +93,22 @@ from .memory_store_io import (
     StoreLock,
     assert_under_memory_root,
     atomic_write_json,
-    iter_project_memory_candidates,
+    guard_store_write,
     read_project_memory_candidates,
     memory_capture_lock_path,
     memory_dir,
     memory_index_path,
+    memory_index_payload_unlocked,
     memory_record_path,
+    memory_review_path,
     memory_records_dir,
     memory_store_lock,
-    project_memory_review_resolver,
     read_json_object,
     read_json_object_result,
     read_project_memory_candidate,
     read_project_memory_records,
     recall_operation_states,
     utc_now,
-    write_memory_index,
     write_memory_index_unlocked,
     write_project_memory_candidate_unlocked,
     write_project_memory_record,
@@ -461,15 +463,17 @@ def capture_project_memory_candidate(
         # A review card still flags unverified copies. Demotion must keep
         # the Hermes original when its only match is not replayable.
         verify_match = on_duplicate == "skip" and source != "hermes_demotion"
+        # The skip path scopes matches before choosing the best wording.
+        # The reviewer path also needs out-of-scope duplicate warnings.
+        confined_only = on_duplicate == "skip"
         records = _capture_records(
-            omh_home, verify_summary=str(candidate.get("summary", "")) if verify_match else "", lock=lock
+            omh_home, candidate=candidate, verify_summary=str(candidate.get("summary", "")) if verify_match else "",
+            confined_only=confined_only, hint_admits=hint_admits, lock=lock,
         )
-        confined = _records_in_confinement(omh_home, candidate, records=records)
-        # A skipped capture or correction returns the held id directly, so
-        # its match must pass the same session lens as a suggested id.
-        if hint_admits is not None:
+        confined = records if confined_only else _records_in_confinement(omh_home, candidate, records=records)
+        if not confined_only and hint_admits is not None:
             confined = [record for record in confined if hint_admits(record)]
-        duplicate_of = _duplicate_in(confined if on_duplicate == "skip" else records, candidate)
+        duplicate_of = _duplicate_in(records, candidate)
         if duplicate_of and on_duplicate == "skip":
             return {
                 "schema_version": PROJECT_MEMORY_CAPTURE_SCHEMA_VERSION,
@@ -516,35 +520,65 @@ def capture_project_memory_candidate(
                     "(--stale-after YYYY-MM-DD / --stale-after-days N) and approve as-is."
                 ),
             }
-        write_project_memory_candidate_unlocked(omh_home, candidate)
-        write_memory_index(omh_home, lock=lock, clock=clock)
-        auto_approved = False
-        record: dict[str, object] = {}
-        supersession = None
-        # force_review keeps derived aggregates (e.g. rollup episodes) on the
-        # review path even under auto-safe: derived content is a curation act,
-        # not a captured observation.
-        if bool(policy.get("auto_approve_safe")) and candidate.get("safety", {}).get("status") == "safe" and not duplicate_of and not force_review and not relative_phrase:
-            # Auto-safe binds to the candidate it just wrote: the revision comes
-            # from that object, so this path proves the same payload it approved
-            # rather than skipping the guard it asks reviewers to carry.
-            approved = approve_project_memory_candidate(
-                omh_home,
-                str(candidate["candidate_id"]),
-                approved_by="auto-safe",
-                expected_revision=project_memory_review_revision(candidate),
-                clock=clock,
-                lock=lock,
+        # Hold the same non-reentrant index lock through publication and
+        # retirement. Both nested operations accept a lock factory, so
+        # share only this exact lock, never silently skip a different one.
+        index_path = memory_index_path(omh_home)
+        if lock is not memory_store_lock:
+            # The CLI provides a general file lock rather than a store guard.
+            guard_store_write(index_path)
+        with lock(index_path) as mechanism:
+            def held_index(path: Path):
+                if path != index_path:
+                    raise ValueError("capture only holds the memory index lock")
+                return nullcontext(mechanism)
+
+            write_project_memory_candidate_unlocked(omh_home, candidate)
+            # Ordinary saves only add files. Enumerate after approval, or
+            # on failure exclude just the two new names an interrupted
+            # approval could have added. Corrections can also remove a file,
+            # so keep the pre-approval inventory for them.
+            pending_at = clock()
+            pending_index = (
+                memory_index_payload_unlocked(omh_home, updated_at=pending_at)
+                if correction_of or (memory_dir(omh_home) / "scopes").is_symlink() else None
             )
-            record = approved.get("record", {}) if isinstance(approved.get("record"), dict) else {}
-            candidate = approved.get("candidate", candidate) if isinstance(approved.get("candidate"), dict) else candidate
-            supersession = approved.get("supersession")
-            auto_approved = True
-        # Retire the earlier held copies only once this capture has finished: an
-        # auto-safe approval that raises leaves them held, so an error result that
-        # says nothing is confirmed saved is true of them as well. The index lists
-        # candidate files, not statuses, so it needs no rewrite here.
-        retired_held = _retire_held_recaptures(omh_home, candidate, lock=lock, clock=clock)
+            added: set[str] = set()
+            auto_approved = False
+            record: dict[str, object] = {}
+            supersession = None
+            try:
+                if (
+                    bool(policy.get("auto_approve_safe"))
+                    and candidate.get("safety", {}).get("status") == "safe"
+                    and not duplicate_of
+                    and not force_review
+                    and not relative_phrase
+                ):
+                    approved = approve_project_memory_candidate(
+                        omh_home,
+                        str(candidate["candidate_id"]),
+                        approved_by="auto-safe",
+                        expected_revision=project_memory_review_revision(candidate),
+                        clock=clock,
+                        lock=held_index,
+                        _added_files=added if pending_index is None else None,
+                    )
+                    auto_approved = True
+                    record = approved.get("record", {}) if isinstance(approved.get("record"), dict) else {}
+                    candidate = approved.get("candidate", candidate) if isinstance(approved.get("candidate"), dict) else candidate
+                    supersession = approved.get("supersession")
+            finally:
+                if not auto_approved:
+                    if pending_index is None:
+                        pending_index = memory_index_payload_unlocked(omh_home, updated_at=pending_at)
+                        if added:
+                            for key in ("record_files", "review_files"):
+                                pending_index[key] = [name for name in pending_index[key] if name not in added]
+                    atomic_write_json(index_path, pending_index)
+            # An approval that raises leaves earlier held copies untouched.
+            # Retiring one changes its status but not its indexed file name.
+            retired_held = _retire_held_recaptures(omh_home, candidate, lock=held_index, clock=clock)
     review_reason = "" if auto_approved else _capture_review_reason(
         candidate, policy, duplicate_of=duplicate_of, relative_phrase=relative_phrase, force_review=force_review
     )
@@ -627,11 +661,13 @@ def _capture_receipt_state(omh_home: Path, record: dict[str, object]) -> str:
     record_files = index.get("record_files", []) if isinstance(index, dict) and error is None else []
     if record_path.relative_to(memory_dir(omh_home)).as_posix() not in record_files:
         return "approved_record_persisted"
+    admission = stored.get("admission")
+    review_id = admission.get("review_id") if isinstance(admission, dict) else None
     evaluation = _shared_evaluate_memory_artifact(
         stored,
         operation_states=recall_operation_states(omh_home, [stored]),
         now=datetime.now(timezone.utc),
-        review_resolver=project_memory_review_resolver(omh_home),
+        review_resolver=matching_reviews(omh_home, {review_id}) if isinstance(review_id, str) else {},
     )
     return "replay_ready" if evaluation.get("eligible") is True else "indexes_refreshed"
 
@@ -761,6 +797,7 @@ def approve_project_memory_candidate(
     unresolved: bool = False,
     clock: Clock = utc_now,
     lock: StoreLock = memory_store_lock,
+    _added_files: set[str] | None = None,
 ) -> dict[str, object]:
     omh_home = Path(omh_home)
     reviewer_safety = classify_memory_admission(
@@ -827,6 +864,13 @@ def approve_project_memory_candidate(
             open_max_days=_cadence_value(policy, "open_max_days"),
         )
         review = _project_memory_review_record(record, review_id=review_id, reviewer=approved_by, decision=admission_state)
+        if _added_files is not None:
+            # Protect an existing entry even on a generated id collision.
+            for path in (memory_record_path(omh_home, str(record["record_id"])), memory_review_path(omh_home, review_id)):
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    _added_files.add(path.relative_to(memory_dir(omh_home)).as_posix())
         write_project_memory_record(omh_home, record)
         candidate = {
             **candidate,
@@ -927,7 +971,9 @@ def _find_duplicate_record(omh_home: Path, summary: str, *, now: datetime | None
 
 
 def _capture_records(
-    omh_home: Path, *, verify_summary: str = "", now: datetime | None = None, lock: StoreLock = memory_store_lock
+    omh_home: Path, *, candidate: dict[str, Any] | None = None, verify_summary: str = "",
+    confined_only: bool = False, hint_admits: Callable[[dict[str, Any]], bool] | None = None,
+    now: datetime | None = None, lock: StoreLock = memory_store_lock,
 ) -> list[dict[str, Any]]:
     """A failed approval can leave a record without the review that makes it usable.
 
@@ -940,8 +986,23 @@ def _capture_records(
     key = normalized_summary_key(verify_summary)
     reviews = None
     records = []
-    for record in read_project_memory_records(omh_home):
-        if _classify_record_expiry(record, now=now) == "expired":
+    admits = None
+    if confined_only and candidate is not None:
+        confinement = _record_confinement(candidate)
+
+        def admits(row: dict[str, Any]) -> bool:
+            return (
+                _classify_record_expiry(row, now=now) != "expired"
+                and _record_confinement(row) == confinement
+                and (hint_admits is None or hint_admits(row))
+            )
+
+    rows = (
+        matching_records(omh_home, candidate, SIMILAR_WORDING_JACCARD_PCT, admits=admits)
+        if candidate is not None else read_project_memory_records(omh_home)
+    )
+    for record in rows:
+        if admits is None and _classify_record_expiry(record, now=now) == "expired":
             continue
         if _matchable_summary_key(key) and normalized_summary_key(str(record.get("summary", ""))) == key:
             admission = record.get("admission")
@@ -949,8 +1010,14 @@ def _capture_records(
             if not isinstance(review_id, str) or not review_id:
                 continue
             if reviews is None:
+                ids = {
+                    row["admission"]["review_id"] for row in rows
+                    if isinstance(row.get("admission"), dict)
+                    and isinstance(row["admission"].get("review_id"), str)
+                    and normalized_summary_key(str(row.get("summary", ""))) == key
+                }
                 with lock(memory_index_path(omh_home)):
-                    reviews = project_memory_review_resolver(omh_home)
+                    reviews = matching_reviews(omh_home, ids)
             try:
                 evaluation = _shared_evaluate_memory_artifact(record, now=now, review_resolver=reviews)
             except (TypeError, ValueError, OverflowError):
@@ -1000,16 +1067,13 @@ def _records_in_confinement(
     """
     if records is None:
         records = _capture_records(omh_home, now=now)
-    scope = candidate.get("scope") if isinstance(candidate.get("scope"), dict) else {}
-    principal = _subject_principal(candidate)
-    audience = _audience_key(candidate)
-    confined: list[dict[str, Any]] = []
-    for record in records:
-        record_scope = record.get("scope") if isinstance(record.get("scope"), dict) else {}
-        if record_scope != scope or _subject_principal(record) != principal or _audience_key(record) != audience:
-            continue
-        confined.append(record)
-    return confined
+    confinement = _record_confinement(candidate)
+    return [record for record in records if _record_confinement(record) == confinement]
+
+
+def _record_confinement(record: dict[str, Any]) -> tuple[object, ...]:
+    scope = record.get("scope") if isinstance(record.get("scope"), dict) else {}
+    return scope, _subject_principal(record), _audience_key(record)
 
 
 _HELD_CANDIDATE_STATUSES = ("pending_review", "blocked_review_required")
@@ -1043,7 +1107,7 @@ def _retire_held_recaptures(
     with lock(memory_index_path(omh_home)):
         held = [
             earlier
-            for earlier in iter_project_memory_candidates(omh_home)
+            for earlier in matching_candidates(omh_home, key)
             if str(earlier.get("candidate_id", "")) != successor_id
             and str(earlier.get("status", "")) in _HELD_CANDIDATE_STATUSES
             and not str(earlier.get("lifecycle", "") or "")

@@ -389,6 +389,21 @@ class RepairStopsBlockedTests(unittest.TestCase):
 
 
 class RepairResumeTests(InterruptFlagIsolatedTestCase):
+    def test_failed_checks_are_not_a_completed_prerequisite_on_redispatch(self) -> None:
+        units = [
+            {"unit_id": "core", "owner": "codex", "file_scope": ["pkg/"], "verification_commands": [_CHECK]},
+            {"unit_id": "next", "owner": "codex", "file_scope": ["next/"], "depends_on": ["core"]},
+        ]
+        harness = _Harness(self, plan=["broken"], units=units)
+        first = harness.dispatch(only_units=["core"])
+        self.assertEqual(_unit(first)["unit_state_reason"], "verification_failed")
+        for _ in range(2):
+            again = harness.dispatch()
+            self.assertNotEqual(_unit(again)["status"], "already_completed")
+            self.assertEqual(_unit(again, "next")["status"], "blocked_by_dependency")
+            self.assertNotEqual(_fanout_dispatch_exit_code(again), 0)
+        self.assertEqual(len(harness.prompts), 1)
+
     def test_a_later_dispatch_continues_the_count_and_never_resets_it(self) -> None:
         def interrupt_during_first_repair(spawn: int) -> None:
             if spawn == 2:

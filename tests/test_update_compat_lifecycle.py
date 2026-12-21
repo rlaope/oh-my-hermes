@@ -1,6 +1,7 @@
 """Behavior regressions for audited config, recovery, and profile boundaries."""
 from __future__ import annotations
 
+from itertools import product
 from pathlib import Path
 from argparse import Namespace
 import json
@@ -50,14 +51,20 @@ class ConfigCompatibilityTests(unittest.TestCase):
             ("", "... # end\n# after document\n"),
             ("%YAML 1.1\n%TAG !e! tag:example.com,2026:\n--- # start\n", "... # end\n"),
         )
-        for prefix, suffix in envelopes:
+        for (prefix, suffix), newline in product(envelopes, ("\n", "\r\n")):
             for skills in ("", "skills: # preferences\n  external_dirs: [/existing] # dirs\n"):
-                with self.subTest(prefix=prefix, suffix=suffix, skills=skills), TemporaryDirectory() as temporary:
+                with self.subTest(prefix=prefix, suffix=suffix, skills=skills, newline=newline), TemporaryDirectory() as temporary:
                     config = Path(temporary) / "config.yaml"
-                    original = prefix + skills + "model: x\n" + suffix
-                    config.write_text(original, encoding="utf-8")
+                    original = (prefix + skills + "model: x\n" + suffix).replace("\n", newline).encode("utf-8")
+                    config.write_bytes(original)
+                    untouched = update_config(config, lambda text: remove_external_dir(text, "/managed"))
+                    self.assertFalse(untouched.written)
+                    self.assertEqual(config.read_bytes(), original)
+
                     change = update_config(config, lambda text: ensure_external_dir(text, "/managed"))
                     self.assertTrue(change.written)
+                    self.assertEqual(config.read_bytes(), change.text.encode("utf-8"))
+                    self.assertNotIn("\r", change.text)
                     expected = (["/existing"] if skills else []) + ["/managed"]
                     self.assertEqual(external_dirs(change.text), expected)
                     self.assertEqual(change.text.count("    - /managed\n"), 1)
@@ -69,6 +76,8 @@ class ConfigCompatibilityTests(unittest.TestCase):
                     self.assertFalse(ensure_external_dir(change.text, "/managed").changed)
                     removed = update_config(config, lambda text: remove_external_dir(text, "/managed"))
                     self.assertTrue(removed.written)
+                    self.assertEqual(config.read_bytes(), removed.text.encode("utf-8"))
+                    self.assertNotIn("\r", removed.text)
                     self.assertEqual(external_dirs(removed.text), expected[:-1])
                     self.assertTrue(removed.text.startswith(prefix))
                     self.assertTrue(removed.text.endswith(suffix))

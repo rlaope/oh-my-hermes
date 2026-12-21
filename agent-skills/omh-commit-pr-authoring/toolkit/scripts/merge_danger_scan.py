@@ -59,8 +59,9 @@ def parse_unified_diff(diff_text: str) -> list[FileDiffStats]:
         in_hunk = old_left > 0 or new_left > 0
         if line.startswith("diff --git "):
             old_left = new_left = 0
-            parts = line.split()
-            path = parts[3][2:] if len(parts) >= 4 and parts[3].startswith("b/") else parts[-1]
+            # Git leaves ordinary spaces unquoted in diff headers.
+            _, separator, destination = line.partition(" b/")
+            path = destination if separator else line.split()[-1]
             current = FileDiffStats(path=path)
             files.append(current)
             continue
@@ -72,7 +73,16 @@ def parse_unified_diff(diff_text: str) -> list[FileDiffStats]:
             continue
         if current is None:
             continue
-        if not in_hunk and (line.startswith("+++ ") or line.startswith("--- ")):
+        if not in_hunk and current.hunks == 0:
+            # A literal " b/" can also occur inside either name. The separate
+            # headers disambiguate the paths, with only the old name on deletion.
+            if line.startswith(("--- a/", "+++ b/")):
+                current.path = line[6:].partition("\t")[0]
+                continue
+            if line.startswith(("rename to ", "copy to ")):
+                current.path = line.split(" ", 2)[2]
+                continue
+        if not in_hunk and line.startswith(("+++ ", "--- ")):
             continue
         if not in_hunk and line.startswith("@@ "):
             current.hunks += 1

@@ -294,6 +294,8 @@ SITES: dict[tuple[str, str], tuple[str, list[Case]]] = {
     ("src/system/local_store.py", "parse_utc_stamp"): (
         "omh.system.local_store", [lambda m: m.parse_utc_stamp]),
     ("src/tui/panels.py", "_epoch"): ("omh.tui.panels", [lambda m: m._epoch]),
+    ("src/workflows/hermes_achievements.py", "_unlock_time"): (
+        "omh.workflows.hermes_achievements", [lambda m: m._unlock_time]),
     ("src/workflows/_memory_lifecycle_scan.py", "parse_time"): (
         "omh.workflows._memory_lifecycle_scan", [lambda m: m.parse_time]),
     ("src/workflows/_memory_migration_reactivation_data.py", "_time"): (

@@ -947,6 +947,17 @@ class VerificationReceiptProjection(unittest.TestCase):
         self.assertEqual(row["verification_status"], "unverified")
         self.assertEqual(row["verified_commit_sha"], "")
 
+    def test_deep_lifecycle_files_are_treated_as_unavailable(self) -> None:
+        from omh.plugin_bundle.omh import kanban_receipt_store as store
+
+        root = self.home / "runtime" / store.KANBAN_LIFECYCLE_STORE_DIR / store.lifecycle_board_ref("dev")
+        for directory in ("bindings", "receipts"):
+            path = root / directory / "t_1a2b3c4d.json"
+            path.parent.mkdir(parents=True)
+            path.write_text("[" * 50000 + "0" + "]" * 50000, encoding="utf-8")
+        self.assertIsNone(store.load_lifecycle_receipt(self.home, board="dev", task_id="t_1a2b3c4d"))
+        self.assertEqual(store.load_lifecycle_recorded_head_sha(self.home, board="dev", task_id="t_1a2b3c4d"), "")
+
     def test_contradictory_ok_true_receipt_projects_unverified(self) -> None:
         for fixture in (
             self._receipt(ok=True, status="failed", exit_code=1),

@@ -412,6 +412,29 @@ class DoctorProviderCheckTests(unittest.TestCase):
 
 
 class ModelChainsShowTests(unittest.TestCase):
+    def test_hybrid_saver_preserves_explicit_local_routes_without_linking_a_gateway(self) -> None:
+        from omh.plugin_bundle.omh.tools.delegate_route_tool import omh_delegate_route_handler
+
+        for provider in ("lab", "custom:lab"):
+            with self.subTest(provider=provider), TemporaryDirectory() as tmp:
+                paths = _paths(Path(tmp))
+                _write_config(paths, "model:\n  provider: openai-codex\nproviders:\n  lab:\n    base_url: http://127.0.0.1:8080/v1\n")
+                _write_routes(paths, {"qwen3:8b": (provider, "qwen3:8b")})
+                code, _, stderr = run_cli([
+                    "--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home),
+                    "model-chains", "preset", "hybrid-saver", "--local-model", "qwen3:8b", "--cloud-model", "gpt-6.2-sol",
+                ])
+                self.assertEqual(code, 0, stderr)
+                state = _state(paths.omh_home, paths.hermes_home)
+                self.assertEqual(state["unserved_routes"], [])
+                route = json.loads(omh_delegate_route_handler({
+                    "hermes_home": str(paths.hermes_home), "omh_home": str(paths.omh_home),
+                    "action": "set", "category": "quick",
+                }))
+                self.assertEqual((route["applied"]["model"], route["applied"]["provider"]), ("qwen3:8b", provider))
+                _write_record(paths, {"openai-codex": "openai-codex"}, excluded=["lab"])
+                self.assertTrue(_state(paths.omh_home, paths.hermes_home)["unserved_routes"])
+
     def test_state_carries_the_routes_status_and_the_unknown_provider_routes(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = _paths(Path(tmp))

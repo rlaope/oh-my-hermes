@@ -60,7 +60,7 @@ def parse_json_stdout(raw: str) -> Any:
     try:
         return json.loads(text)
     except json.JSONDecodeError:
-        lines = text.splitlines()
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
         for idx, line in enumerate(lines):
             stripped = line.lstrip()
             if stripped.startswith(("{", "[")):

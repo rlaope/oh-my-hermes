@@ -41,7 +41,7 @@ def _run(repo: Path, argv: list[str]) -> subprocess.CompletedProcess:
 # Every git argv is a literal with its subcommand spelled out, repository-configured
 # fsmonitor hooks disabled, and no remote named: local and read-only.
 def git_status(repo: Path) -> subprocess.CompletedProcess:
-    return _run(repo, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain"])
+    return _run(repo, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"])
 
 
 def git_head(repo: Path) -> subprocess.CompletedProcess:
@@ -64,7 +64,12 @@ def github_slug(repo: Path) -> str | None:
     done = git_origin_url(repo)
     if done.returncode != 0:
         return None
-    match = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$", done.stdout.strip())
+    match = re.fullmatch(
+        r"(?:(?:https?|ssh|git)://(?:[^/@\s]+@)?github\.com(?::\d+)?/|(?:[^/@:\s]+@)?github\.com:)"
+        r"([^/\s]+)/([^/\s]+?)(?:\.git)?/?",
+        done.stdout.strip(),
+        re.IGNORECASE,
+    )
     if not match:
         return None
     return f"{match.group(1)}/{match.group(2)}"

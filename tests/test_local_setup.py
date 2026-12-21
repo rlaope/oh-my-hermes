@@ -294,6 +294,93 @@ class CommandTests(unittest.TestCase):
         (hermes_home / "config.yaml").write_text("display:\n  skin: kami\n", encoding="utf-8")
         return omh_home, hermes_home
 
+    def test_only_explicit_profile_option_requests_a_tailnet_model_list(self) -> None:
+        from omh.commands import local_runtime_probe as bridge
+
+        with TemporaryDirectory() as tmp:
+            omh, hermes = self._homes(tmp)
+            config = hermes / "config.yaml"
+            config.write_text(self._tailnet_config("https://gpu.tail1234.ts.net/v1/"), encoding="utf-8")
+            before = _tree(Path(tmp))
+            local = FakeHttp({})
+            with mock.patch.object(bridge, "build_opener") as create:
+                response = create.return_value.open.return_value.__enter__.return_value
+                response.read.return_value = json.dumps(_openai("qwen3:8b", "unrelated-model")).encode()
+                response.status = 200
+                code, _, _ = _run(["local-setup", "--json"], local, omh, hermes)
+                self.assertEqual(code, 0)
+                create.assert_not_called()
+                local.calls.clear()
+                args = ["local-setup", "--check-tailnet-option", "gpu", "--json"]
+                code, out, err = _run(args, local, omh, hermes)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(json.loads(out)["status"], "model_listed")
+                self.assertNotIn("unrelated-model", out + err)
+                self.assertNotIn("tail1234", out + err)
+                request = create.return_value.open.call_args.args[0]
+                self.assertEqual(request.full_url, "https://gpu.tail1234.ts.net/v1/models")
+                self.assertEqual((request.get_method(), request.data), ("GET", None))
+                self.assertFalse(request.has_header("Authorization"))
+                self.assertLessEqual(create.return_value.open.call_args.kwargs["timeout"], 2.0)
+                response.read.assert_called_once_with(bridge.MAX_RESPONSE_BYTES + 1)
+                create.return_value.open.assert_called_once()
+                self.assertEqual(local.calls, [])
+            self.assertEqual(_tree(Path(tmp)), before)
+
+    @staticmethod
+    def _tailnet_config(url: str) -> str:
+        return ("delegation:\n  backend: model_map\n  backends:\n    model_map:\n      options:\n"
+                "        - name: gpu\n          model: qwen3:8b\n          base_url: '" + url + "'\n")
+
+    def test_tailnet_check_refuses_undeclared_or_out_of_scope_targets_before_io(self) -> None:
+        from omh.commands import local_runtime_probe as bridge
+
+        with TemporaryDirectory() as tmp, mock.patch.object(bridge, "build_opener") as create:
+            omh, hermes = self._homes(tmp)
+            config = hermes / "config.yaml"
+            for url in ("https://example.com/v1", "http://localhost:8000/v1", "http://192.168.0.4:8000",
+                        "http://name:private-value@100.64.0.1", "http://gpu.ts.net.invalid",
+                        "http://100.64.0.1/v1?private-value", "http://100.64.0.1/v1#x", "http://100.64.0.1:99999",
+                        "http://100.64.0.1/private-value", "file:///v1", "http://[bad/v1", "http://100.64.0.1:0"):
+                with self.subTest(url=url):
+                    config.write_text(self._tailnet_config(url), encoding="utf-8")
+                    code, out, err = _run(["local-setup", "--check-tailnet-option", "gpu", "--json"],
+                                          FakeHttp({}), omh, hermes)
+                    self.assertEqual(code, 2)
+                    self.assertEqual(json.loads(out)["status"], "invalid_option")
+                    self.assertNotIn("private-value", out + err)
+            config.write_text(self._tailnet_config("https://gpu.tail.ts.net/v1"), encoding="utf-8")
+            for name in ("absent", "https://gpu.tail.ts.net/v1", ""):
+                code, _, _ = _run(["local-setup", "--check-tailnet-option", name], FakeHttp({}), omh, hermes)
+                self.assertEqual(code, 2)
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                _parse(["local-setup", "--check-tailnet-option", "gpu", "--apply"], omh, hermes)
+            create.assert_not_called()
+
+    def test_tailnet_check_is_bounded_and_never_reports_a_missing_model_as_ready(self) -> None:
+        from omh.commands import local_runtime_probe as bridge
+
+        with TemporaryDirectory() as tmp, mock.patch.object(bridge, "build_opener") as create:
+            omh, hermes = self._homes(tmp)
+            for url in ("http://100.83.1.2:8000/v1", "http://[fd7a:115c:a1e0::1]:8000/v1"):
+                (hermes / "config.yaml").write_text(self._tailnet_config(url), encoding="utf-8")
+                args = ["local-setup", "--check-tailnet-option", "gpu", "--json"]
+                response = create.return_value.open.return_value.__enter__.return_value
+                for status, body, expected in (
+                    (200, b'{"data":[{"id":"other"}]}', "model_not_listed"),
+                    (200, b"[]", "invalid_response"),
+                    (302, b'{"data":[{"id":"qwen3:8b"}]}', "unreachable"),
+                    (200, b" " * (bridge.MAX_RESPONSE_BYTES + 1), "unreachable"),
+                    (200, TimeoutError("private-value"), "unreachable"),
+                ):
+                    response.status = status
+                    response.read.side_effect = [body]
+                    code, out, err = _run(args, FakeHttp({}), omh, hermes)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(json.loads(out)["status"], expected)
+                    self.assertIn("HTTP", json.loads(out)["warning"])
+                    self.assertNotIn("private-value", out + err)
+
     def test_default_and_dry_run_json_write_nothing(self) -> None:
         with TemporaryDirectory() as tmp:
             omh_home, hermes_home = self._homes(tmp)

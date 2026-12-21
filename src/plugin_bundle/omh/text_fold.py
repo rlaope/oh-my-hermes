@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import lru_cache, wraps
+from itertools import filterfalse
 from threading import local
 from typing import Any
 import hashlib
@@ -146,17 +147,23 @@ def message_cache(
     return decorate
 
 
+@message_cache(maxsize=0)
+def _drop_combining(decomposed: str) -> str:
+    """Several folds reach the same decomposed text. Share only that exact step."""
+    return "".join(filterfalse(unicodedata.combining, decomposed))
+
+
 @message_cache(maxsize=8192)
 def fold_for_match(value: str) -> str:
     """NFKC, case-folded, with combining marks dropped: the fold every routing matcher compares in."""
     if type(value) is str and value.isascii():
-        return value.casefold()
+        folded = value.casefold()
+        return value if value == folded else folded
     normalized = unicodedata.normalize("NFKC", value).casefold()
     if type(normalized) is str and normalized.isascii():
         return normalized
     decomposed = unicodedata.normalize("NFKD", normalized)
-    combining = unicodedata.combining
-    return "".join([char for char in decomposed if not combining(char)])
+    return _drop_combining(decomposed)
 
 
 def normalized_phrase(value: str) -> str:
@@ -169,13 +176,20 @@ def routing_terms(value: str) -> set[str]:
 
 @message_cache(maxsize=8192)
 def _routing_terms_cached(value: str) -> frozenset[str]:
-    folded = fold_for_match(value)
+    return _terms_for_fold(fold_for_match(value))
+
+
+@message_cache(maxsize=0)
+def _terms_for_fold(folded: str) -> frozenset[str]:
+    # Different reader inputs (original, case-folded, localized) often
+    # reduce to the same text. Keep this second key only during a turn.
     terms: set[str] = set()
     for raw_token in TOKEN_RE.findall(folded):
         token = raw_token.strip("-")
-        if token:
+        if token and token not in terms:
             terms.add(token)
-            terms.update(part for part in token.split("-") if part)
+            if "-" in token:
+                terms.update(part for part in token.split("-") if part)
     return frozenset(terms)
 
 
@@ -186,12 +200,10 @@ def routing_tokens(value: str, *, stopwords: set[str] | frozenset[str] | None = 
 
 @message_cache(maxsize=8192)
 def _routing_tokens_cached(value: str, stopwords: frozenset[str]) -> frozenset[str]:
-    tokens: set[str] = set()
-    for raw_token in routing_terms(value):
-        for token in (raw_token, *raw_token.split("-")):
-            if len(token) >= 3 and token not in stopwords:
-                tokens.add(token)
-    return frozenset(tokens)
+    # Terms already include the parts of every hyphenated token.
+    terms = _routing_terms_cached(value)
+    omit = {term for term in terms if len(term) < 3 or term in stopwords}
+    return terms - omit if omit else terms
 
 
 def contains_cue_phrase(message: str, phrases: tuple[str, ...]) -> bool:
@@ -208,13 +220,15 @@ def contains_cue_phrase(message: str, phrases: tuple[str, ...]) -> bool:
 def _cue_text(message: str) -> str:
     lowered = message.strip().lower()
     if lowered.isascii():
-        return lowered
-    folded = "".join(
-        character for character in unicodedata.normalize("NFKD", lowered) if not unicodedata.combining(character)
-    )
-    return folded
+        return message if lowered == message else lowered
+    return _drop_combining(unicodedata.normalize("NFKD", lowered))
+
+
+_ASCII_SEPARATORS = {i: None for i in range(128) if not chr(i).isalnum()}
 
 
 @message_cache(maxsize=4096)
 def _compact_cue_text(text: str) -> str:
-    return "".join(character for character in text if character.isalnum())
+    if text.isascii():
+        return text.translate(_ASCII_SEPARATORS)
+    return re.sub(r"[\W_]+", "", text)

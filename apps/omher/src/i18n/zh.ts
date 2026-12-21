@@ -2527,6 +2527,7 @@ export const zh: Record<Key, string> = {
   "thread.stopRemove": "停止并移除",
   "thread.cancel": "取消",
   "thread.removeFailed": "无法移除线程:{error}",
+  "thread.starting": "正在开启线程…",
   "thread.newFailed": "无法开始线程:{error}",
   "thread.splitFailed": "线程“{title}”没有打开:{error}",
   "thread.splitSendFailed": "线程“{title}”已打开,但任务没有发送:{error}",

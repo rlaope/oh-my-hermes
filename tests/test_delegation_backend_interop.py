@@ -352,6 +352,20 @@ delegation:
         self.assertEqual((result["status"], result["reason"]), ("not_applied", "no_matching_option"))
         self.assertEqual(result["available_options"], ["sol-daybreak"])
 
+    def test_category_does_not_override_an_explicit_model_or_provider(self):
+        original = MODEL_MAP_CONFIG.replace("        - name: everyday", (
+            "        - name: direct\n          provider: openai-codex\n"
+            "          model: gpt-6.2-sol\n        - name: everyday"
+        ))
+        self.config.write_text(original, encoding="utf-8")
+        for model, provider in (("no-such-model", ""), ("gpt-6.2-sol", "missing")):
+            result = self._call(action="set", category="deep", model=model, provider=provider)
+            self.assertEqual((result["status"], result.get("reason")), ("not_applied", "no_matching_option"), result)
+            self.assertNotIn("option", result)
+        result = self._call(action="set", category="deep", model="gpt-6.2-sol", provider="openai-codex", reasoning_effort="high")
+        self.assertEqual((result["status"], result["option"]), ("option_selected", "direct"))
+        self.assertEqual(self.config.read_text(encoding="utf-8"), original)
+
     def test_explicit_model_matches_its_option(self):
         self.config.write_text(MODEL_MAP_CONFIG, encoding="utf-8")
         result = self._call(action="set", category="deep", model="kimi-k3.1-pro", reasoning_effort="high")

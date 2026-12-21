@@ -37,6 +37,25 @@ class WorkflowCommands(unittest.TestCase):
                 self.assertEqual(off["capability_family_off"]["workflow"], key)
                 self.assertEqual(route["selected_skill"], route_chat_message("/" + installed + " Implement the API and tests")["selected_skill"])
 
+    def test_declining_a_start_neither_suggests_the_workflow_nor_cancels_it(self):
+        standalone = _load_standalone_bundle_awareness()
+        for command, skill, task in (("/ulw-loop", "loop", "fix the tests"), ("code-review", "code-review", "the diff")):
+            for rest in ("don't start", "please do not start", "Don’t start yet!", "bitte nicht starten",
+                         "시작하지 마세요", "stop", "please stop"):
+                text = f"{command} {rest}"
+                with self.subTest(text=text):
+                    self.assertEqual(awareness_route_hint(text)["hints"], [])
+                    self.assertEqual(standalone.awareness_route_hint(text)["hints"], [])
+                    self.assertNotEqual(route_chat_message(text, source="discord")["action"], "dispatch")
+                    if command == "/ulw-loop" and rest not in ("stop", "please stop"):
+                        self.assertEqual(persistent_input.parse(text), ("help", ""))
+            for rest in ("please start", task, "do not start the server, review the diff"):
+                text = f"{command} {rest}"
+                with self.subTest(text=text):
+                    self.assertEqual(awareness_route_hint(text)["primary_workflow"], command.lstrip("/"))
+                    self.assertEqual(standalone.awareness_route_hint(text)["primary_workflow"], command.lstrip("/"))
+                    self.assertEqual(route_chat_message(text, source="discord")["selected_skill"], skill)
+
     def test_only_the_command_marker_changes_and_the_owner_stays_turn_scoped(self):
         self.assertEqual(expand_workflow_command("  /DAG\tFix A\nVerify B  "), "  /dag-ulw\tFix A\nVerify B  ")
         self.assertEqual(expand_workflow_command("Agents:  로그인 버그 고쳐줘"), "/ulw-work  로그인 버그 고쳐줘")

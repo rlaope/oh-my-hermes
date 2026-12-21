@@ -293,11 +293,15 @@ class ServingRuleTests(unittest.TestCase):
 class ChainSurfaceConsistencyTests(unittest.TestCase):
     """Every chain reader sees the same head: show, the route tool, the HUD projection."""
 
-    def _home(self, tmp: str) -> Path:
+    def _home(self, tmp: str, *additional_providers: str) -> Path:
         home = Path(tmp) / ".omh"
         _write(
             provider_entitlements_path(home),
-            {"schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, "providers": {"openai-codex": "openai-codex"}, "subscription_clis": []},
+            {
+                "schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION,
+                "providers": {name: name for name in ("openai-codex", *additional_providers)},
+                "subscription_clis": [],
+            },
         )
         return home
 
@@ -338,28 +342,51 @@ class ChainSurfaceConsistencyTests(unittest.TestCase):
             self.assertIn(f"Provider entitlements: {provider_entitlements_path(home)} [applied]", out.getvalue())
 
     def test_route_tool_and_show_agree_on_the_head_and_the_fallback_walk(self) -> None:
+        from omh.commands.model_chains import _state
         from omh.plugin_bundle.omh.tools.delegate_route_tool import omh_delegate_route_handler
 
-        with TemporaryDirectory() as tmp:
-            home = self._home(tmp)
-            hermes_home = Path(tmp) / ".hermes"
-            hermes_home.mkdir()
-            (hermes_home / "config.yaml").write_text("model:\n  provider: openai-codex\n", encoding="utf-8")
-            common = {"omh_home": str(home), "hermes_home": str(hermes_home)}
-            # `fallback` advances only the route the host's session wrote (#2175).
-            host = {"session_id": "host-session"}
-            routed = json.loads(
-                omh_delegate_route_handler({"action": "set", "category": "architect", **common}, **host)
-            )
-            self.assertEqual(routed["status"], "routed", routed)
-            self.assertEqual(routed["applied"]["alias"], "gpt-6.3-astra")
-            for expected in ("claude-opus-5-5", "gemini-4-carbon", "claude-fable-5-2", "kimi-k3.1-pro"):
-                fallback = json.loads(
-                    omh_delegate_route_handler({"action": "fallback", "category": "architect", **common}, **host)
+        # The displayed chain retains unavailable entries. Only served entries
+        # can be dispatched when the inherited provider is a known miss (#4006).
+        for additional in ((), ("anthropic", "google", "kimi-coding")):
+            with self.subTest(additional=additional), TemporaryDirectory() as tmp:
+                home = self._home(tmp, *additional)
+                hermes_home = Path(tmp) / ".hermes"
+                hermes_home.mkdir()
+                (hermes_home / "config.yaml").write_text("model:\n  provider: openai-codex\n", encoding="utf-8")
+                common = {"omh_home": str(home), "hermes_home": str(hermes_home)}
+
+                def route(action: str) -> dict:
+                    # Only the host session that wrote the route can advance it (#2175).
+                    return json.loads(omh_delegate_route_handler(
+                        {"action": action, "category": "architect", **common}, session_id="host-session",
+                    ))
+
+                rows = _state(home, hermes_home)["categories"]
+                chain = next(row["chain"] for row in rows if row["category"] == "architect")
+                served = [entry["model"] for entry in chain if entry["served"]]
+                unserved = [entry["model"] for entry in chain if not entry["served"]]
+                gpt, opus = "gpt-6.3-astra", "claude-opus-5-5"
+                tail = ["gemini-4-carbon", "claude-fable-5-2", "kimi-k3.1-pro"]
+                self.assertEqual(served, [opus, gpt, *tail] if additional else [gpt])
+                self.assertEqual(unserved, [] if additional else [opus, *tail])
+                routed = route("set")
+                self.assertEqual(routed["status"], "routed", routed)
+                self.assertEqual(routed["applied"]["alias"], served[0])
+                for expected in served[1:]:
+                    fallback = route("fallback")
+                    self.assertEqual(fallback["status"], "fell_back", fallback)
+                    self.assertEqual(fallback["applied"]["alias"], expected)
+                exhausted = route("fallback")
+                self.assertEqual(exhausted["status"], "exhausted_to_inherit", exhausted)
+                self.assertEqual(
+                    exhausted.get("skipped_unserved", []),
+                    [{"alias": alias, "provider": "openai-codex"} for alias in unserved],
                 )
-                self.assertEqual(fallback["applied"]["alias"], expected)
-            status = json.loads(omh_delegate_route_handler({"action": "status", **common}))
-            self.assertEqual(status["categories"]["architect"][0]["alias"], "gpt-6.3-astra")
+                status = json.loads(omh_delegate_route_handler({"action": "status", **common}))
+                self.assertEqual(
+                    [entry["alias"] for entry in status["categories"]["architect"]],
+                    [entry["model"] for entry in chain],
+                )
 
 
 class ConfigReaderTests(unittest.TestCase):

@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping
 from functools import lru_cache
 from itertools import chain
 import hashlib
+import marshal
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,7 @@ from operator import itemgetter
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ._memory_bilingual import unique_bilingual_topic
 from .hermes_memory import classify_record_expiry as _classify_record_expiry
 from .memory_governance import (
     MEMORY_SCOPE_SCHEMA_VERSION as _V2_MEMORY_SCOPE_SCHEMA_VERSION,
@@ -35,17 +37,17 @@ _ADMISSION_VERACITY_DEFAULT_PCT = 90
 
 _TEMPORAL_QUERY_CUES = frozenset({"yesterday", "today", "recent", "recently", "ago"})
 
-_TEMPORAL_QUERY_PHRASES = ("most recent", "right now", "as of now", "last week", "last month", "up to date")
+_TEMPORAL_QUERY_PHRASES = ("most recent", "right now", "as of now", "last week", "last month", "this month", "up to date")
 
 # Korean / Japanese / Chinese unambiguous temporal query cues. Korean single-word
 # cues anchor at the start of a Hangul run so attached particles/endings match
 # ("최근에", "지난주에", "변경된") without mid-word collisions; Japanese and
 # Chinese cues match directly because those scripts do not separate words with spaces.
 _KOREAN_TEMPORAL_QUERY_CUES = (
-    "어제", "오늘", "최근", "지난주", "이번주", "방금", "아까",
+    "어제", "오늘", "최근", "지난주", "이번주", "지난달", "이번달", "방금", "아까",
     "최신", "마지막", "변경된",
 )
-_KOREAN_TEMPORAL_QUERY_PHRASES = ("며칠 전", "얼마 전", "지난 주", "이번 주")
+_KOREAN_TEMPORAL_QUERY_PHRASES = ("며칠 전", "얼마 전", "지난 주", "이번 주", "지난 달", "이번 달")
 _KOREAN_TEMPORAL_CUE_RE = re.compile(
     r"(?:^|[^가-힣])(?:"
     + "|".join(_KOREAN_TEMPORAL_QUERY_CUES)
@@ -270,26 +272,45 @@ def _attach_recall_ranking(
     # temporal query the score is banded against the best score of the same
     # coverage; higher is better for the ranker, so the band is negated.
     best_by_coverage: dict[int, int] = {}
-    for item in items:
-        best_by_coverage[_coverage(item)] = max(best_by_coverage.get(_coverage(item), 0), _score(item))
+    if temporal:
+        for item in items:
+            key = _coverage(item)
+            best_by_coverage[key] = max(best_by_coverage.get(key, 0), _score(item))
 
     def _relevance_key(item: dict[str, object]) -> tuple[int, int]:
-        best = best_by_coverage[_coverage(item)]
-        if temporal and best > 0:
-            return (_coverage(item), -(((best - _score(item)) * _TEMPORAL_RELEVANCE_BANDS) // best))
-        return (_coverage(item), _score(item))
+        key, score = _coverage(item), _score(item)
+        best = best_by_coverage.get(key, 0)
+        if best > 0:
+            return key, -(((best - score) * _TEMPORAL_RELEVANCE_BANDS) // best)
+        return key, score
+
+    # Many rows in a bulk import share a timestamp. Keep this local to
+    # the call, including the unknown timestamp sentinel.
+    @lru_cache(maxsize=128)
+    def approval(stamp: str) -> tuple[bool, datetime | None]:
+        return _approval_order({"approved_at": stamp})
 
     relevance = _competition_ranks(items, _relevance_key)
-    # Parse once per item for both competition ranking and the age tier.
-    approvals = {str(item.get("record_id", "")): _approval_order(item) for item in items}
+    approvals = {str(item.get("record_id", "")): approval(str(item.get("approved_at") or "")) for item in items}
     recency = _competition_ranks(items, lambda item: approvals[str(item.get("record_id", ""))])
-    usage_ranks = _competition_ranks(items, lambda item: _usage_bucket(_times_recalled(item)))
+
+    def usage_signal(item: dict[str, object]) -> int:
+        bucket = _usage_bucket(_times_recalled(item))
+        if not bucket:
+            return 0
+        # A once-popular fact should not keep a permanent advantage.
+        # Keep the raw count for provenance and never infer missing dates.
+        last = usage[str(item.get("record_id", ""))].get("last_recalled_at")
+        age = _age_tier_at(_parse_utc_naive_as_utc(last) if isinstance(last, str) else None, now=now)
+        return 0 if age == 2 else max(0, bucket - age)
+
+    usage_ranks = _competition_ranks(items, usage_signal) if usage else {}
     for item in items:
         record_id = str(item.get("record_id", ""))
         fused = (
             _RECALL_RRF_WEIGHTS["relevance"] / (_RECALL_RRF_K + relevance[record_id])
             + recency_weight / (_RECALL_RRF_K + recency[record_id])
-            + _RECALL_RRF_WEIGHTS["usage"] / (_RECALL_RRF_K + usage_ranks[record_id])
+            + _RECALL_RRF_WEIGHTS["usage"] / (_RECALL_RRF_K + usage_ranks.get(record_id, 1))
         )
         tier = _age_tier_at(approvals[record_id][1], now=now)
         veracity_pct = _ADMISSION_VERACITY_WEIGHT_PCT.get(str(item.get("admission_mode", "")), _ADMISSION_VERACITY_DEFAULT_PCT)
@@ -310,7 +331,7 @@ def _attach_recall_ranking(
             "decayed_score_micro": round(fused * _AGE_TIER_WEIGHTS[tier] * (veracity_pct / 100) * 1_000_000),
             "relevance_rank": relevance[record_id],
             "recency_rank": recency[record_id],
-            "usage_rank": usage_ranks[record_id],
+            "usage_rank": usage_ranks.get(record_id, 1),
             "times_recalled": _times_recalled(item),
             "age_tier": tier,
             "attention_rank": attention_rank,
@@ -332,6 +353,46 @@ def _usage_bucket(times_recalled: int) -> int:
     if times_recalled >= 1:
         return 1
     return 0
+
+# A date in a question usually refers to an event, not the approval
+# timestamp. Filter on that timestamp only when explicitly requested.
+_PERIOD = re.compile(
+    r"\b(?:today|yesterday|(?:this|last)\s+month)\b|(?<![가-힣])(?:어제|오늘|(?:지난|이번)\s*달)(?:에)?(?=\s|$)"
+)
+_APPROVED = re.compile(
+    r"\bapproved\s+(?:today|yesterday|(?:this|last)\s+month)\b"
+    r"|(?<![가-힣])(?:어제|오늘|(?:지난|이번)\s*달)(?:에)?\s+승인(?:한|된)(?=\s|$)"
+)
+_NON_LITERAL = re.compile(
+    r"""[`'"“”‘’/]|\b(?:not|never|except|excluding|before|after|since|or|until|older|newer|earlier|later|through|if|unless|whether)\b"""
+    r"|말고|제외|이전|이후|아닌|부터|까지|또는|빼고|아니|않은|말구|만약|라면|다면"
+)
+
+
+def approval_period(query: str, now: datetime) -> tuple[str, int, str] | None:
+    """An unambiguous UTC day or month, and the remaining lexical query."""
+    original = unicodedata.normalize("NFC", query)
+    text = original.lower()
+    cue = _APPROVED.search(text)
+    if not cue or len(text) != len(original) or _NON_LITERAL.search(text):
+        return None
+    periods = _PERIOD.findall(text)
+    if len(periods) != 1:
+        return None
+    period = "".join(periods[0].split()).removesuffix("에")
+    today = now.astimezone(timezone.utc) if now.tzinfo else now
+    terms = original[:cue.start()] + " " + original[cue.end():]
+    if period in {"yesterday", "today", "어제", "오늘"}:
+        return ("day", today.toordinal() - int(period in {"yesterday", "어제"}), terms)
+    return ("month", today.year * 12 + today.month - int(period in {"lastmonth", "지난달"}), terms)
+
+
+def in_approval_period(record: Mapping[str, object], period: tuple[str, int, str]) -> bool:
+    stamp = _approval_order(record)[1]
+    if stamp is None:
+        return False
+    return (stamp.toordinal() if period[0] == "day" else stamp.year * 12 + stamp.month) == period[1]
+
 
 def _recall_query_intent(query: str) -> str:
     """Return "temporal" for an unambiguous time cue, else "default".
@@ -971,8 +1032,64 @@ class _QueryDocument(NamedTuple):
     fields: dict[str, Counter[str]] | None
 
 
+class LiveTerms:
+    """Bounded lexical projection tied to a provider's decoded rows.
+
+    No queries, weights, eligibility or search results persist. An uncovered
+    document falls through to the ordinary tokenizer, including phrases
+    whose acronym expansion depends on the spelling of the current query.
+    """
+
+    def __init__(self, *, packed: bool = False) -> None:
+        self._packed: dict[bytes, bytes] | None = {} if packed else None
+        self._rows: dict[int, tuple[dict[str, Any], tuple[str, ...], tuple[str, ...], str]] = {}
+        self._words: dict[str, str] = {}
+        self._remaining = 32 * 1024 * 1024 if packed else 262144
+
+    def lookup(self, record: dict[str, Any], text: str) -> tuple[tuple[str, ...], tuple[str, ...], str] | None:
+        if self._packed is not None:
+            # Restoring a page creates new objects. Bind only the two
+            # lexical inputs and retain no reference to a restored row.
+            if len(text) > 2048:
+                return None
+            try:
+                key = hashlib.sha256(marshal.dumps((text, record.get("tags")), 2)).digest()
+            except (ValueError, OverflowError, RecursionError):
+                return None
+            data = self._packed.get(key)
+            if data is not None:
+                return marshal.loads(data)
+            if self._remaining <= 0 or len(self._packed) >= 131_072:
+                return None
+            words = tuple(_memory_token_list(text))
+            stems = tuple(map(_stem_memory_token, words))
+            tags = " ".join(_normalize_tags(record.get("tags", [])))
+            data = marshal.dumps((words, stems, tags), 4)
+            if len(key) + len(data) <= self._remaining:
+                self._packed[key] = data
+                self._remaining -= len(key) + len(data)
+            return words, stems, tags
+        cached = self._rows.get(id(record))
+        if cached is not None and cached[0] is record:
+            return cached[1], cached[2], cached[3]
+        if self._remaining <= 0 or len(text) > 2048:
+            return None
+        tokens = _memory_token_list(text)
+        tags = " ".join(_normalize_tags(record.get("tags", [])))
+        cost = 1 + len(tokens) + (len(text) + len(tags)) // 16
+        if cost > self._remaining:
+            self._remaining = 0
+            return None
+        self._remaining -= cost
+        words = tuple(self._words.setdefault(token, token) for token in tokens)
+        stems = tuple(self._words.setdefault(word, word) for word in map(_stem_memory_token, words))
+        self._rows[id(record)] = (record, words, stems, tags)
+        return words, stems, tags
+
+
 def _query_documents(
     records: list[dict[str, Any]], query_tokens: set[str], terms: set[str],
+    *, index: LiveTerms | None = None,
 ) -> list[_QueryDocument]:
     """Retain only matching frequencies, but count every token for length.
 
@@ -989,23 +1106,41 @@ def _query_documents(
         tokens = _memory_token_list(text)
         return project(tokens), not query_tokens.isdisjoint(tokens)
 
+    # Many summaries differ only in words this query never asks for. Share
+    # those identical projections for this call, never the record or query
+    # between calls. None of the counters are mutated after construction.
+    @lru_cache(maxsize=256)
+    def projection(
+        hits: tuple[str, ...], tag_text: str, record_type: str,
+    ) -> dict[str, Counter[str]]:
+        return {"summary": Counter(hits), "tags": short_field(tag_text)[0],
+                "record_type": short_field(record_type)[0]}
+
     acronyms = {token for token in query_tokens if 2 <= len(token) <= 4 and token.isascii() and token.isalpha()}
     documents = []
     for record in records:
         text = str(record.get("summary", ""))
-        summary = _memory_token_list(text)
+        indexed = index.lookup(record, text) if index is not None else None
+        if indexed is not None:
+            summary, stems, tag_text = indexed
+        else:
+            summary = _memory_token_list(text)
+            stems = tuple(map(stem, summary))
+            tag_text = " ".join(_normalize_tags(record.get("tags", [])))
         length = len(summary)
         if acronyms and "/" in text:
-            summary.extend(_named_acronyms(text, acronyms))
-        hits = project(summary)
-        tags, tag_match = short_field(" ".join(_normalize_tags(record.get("tags", []))))
-        if not hits and not tags:
+            extra = list(_named_acronyms(text, acronyms))
+            if extra:
+                stems = (*stems, *map(stem, extra))
+                summary = (*summary, *extra)
+        tags, tag_match = short_field(tag_text)
+        if not tags and terms.isdisjoint(stems):
             documents.append(_QueryDocument(length, False, None))
             continue
-        type_hits, _ = short_field(str(record.get("record_type", "")))
+        hits = tuple(term for term in stems if term in terms)
         documents.append(_QueryDocument(
             length, tag_match or not query_tokens.isdisjoint(summary),
-            {"summary": hits, "tags": tags, "record_type": type_hits},
+            projection(hits, tag_text if tags else "", str(record.get("record_type", ""))),
         ))
     return documents
 
@@ -1059,7 +1194,8 @@ class MemoryRelevance(NamedTuple):
     the content and listed terms, with no idf, in integer thousandths.
     ``unstemmed`` says whether the record shares an unstemmed content token in
     its summary or tags, store-common ones included. ``common_only`` marks a
-    record whose only matches are store-common terms (`_store_common_terms`):
+    record matching only shared words (`_store_common_terms` or a repeated
+    phrase in `_parallel_summary_noise`):
     it scores 0 at coverage 0 like a record that matched nothing, and the
     selector names it apart.
     """
@@ -1123,16 +1259,30 @@ def _store_common_terms(
     scored as before: a store whose records all say "release" still answers
     "release" with them.
     """
-    if len(query_terms) < 2 or len(records) < _RECALL_COMMON_TERM_MIN_CANDIDATES:
+    if (len(query_terms) < 2 or len(records) < _RECALL_COMMON_TERM_MIN_CANDIDATES
+            or not any(document.fields for document in documents)):
         return frozenset()
-    held_by_record: dict[str | int, set[str]] = {}
+    # Keep one reference per distinct summary. Equal hit patterns share
+    # the same immutable set. Only duplicate summaries with different tags
+    # need a union. Nonmatches still count in the denominator.
+    held_by_record: dict[str | int, frozenset[str]] = {}
+    empty: frozenset[str] = frozenset()
+    held_by_projection: dict[int, frozenset[str]] = {}
     for index, (record, document) in enumerate(zip(records, documents)):
         if live is not None and not live[index]:
             continue
-        held = held_by_record.setdefault(normalized_summary_key(str(record.get("summary", ""))) or index, set())
+        key = normalized_summary_key(str(record.get("summary", ""))) or index
         fields = document.fields
+        held = empty
         if fields:
-            held.update(term for term in query_terms if fields["summary"][term] or fields["tags"][term])
+            held = held_by_projection.get(id(fields))
+            if held is None:
+                held = frozenset(term for term in query_terms if fields["summary"][term] or fields["tags"][term])
+                if len(held_by_projection) < 512:
+                    held_by_projection[id(fields)] = held
+        previous = held_by_record.setdefault(key, held)
+        if previous is not held:
+            held_by_record[key] = previous | held
     count = len(held_by_record)
     if count < _RECALL_COMMON_TERM_MIN_CANDIDATES:
         return frozenset()
@@ -1144,7 +1294,141 @@ def _store_common_terms(
     return frozenset() if len(common) == len(query_terms) else common
 
 
-def _memory_relevance(records: list[dict[str, Any]], query: str, live: list[bool] | None = None) -> MemoryRelevance:
+# A small family can repeat a label without making it store-common.
+# Focus only on a literal name in a repeated opening phrase. Bound the
+# extra work even when an entire large store matches a broad question.
+_FAMILY_MIN_NAMES = 3
+_FAMILY_MATCH_LIMIT = 256
+_FAMILY_WORD = re.compile(r"[\w/-]+")
+_SINGLE_LOOKUP = re.compile(
+    r"^(?:which|what|where|when|who|how)\b(?:\s+[\w/-]+){0,3}\s+(?:does|is|was|did|has)\b",
+    re.IGNORECASE,
+)
+_KOREAN_LOOKUP = re.compile(r"(?:어디|무엇|언제|얼마|몇|뭐|알려|[가-힣](?:은|는|이|가)\s*\?\s*$)")
+_FAMILY_BROAD = frozenset({
+    "all", "any", "each", "every", "everything", "others", "other", "except",
+    "excluding", "besides", "including", "include", "remaining", "rest", "same",
+    "not", "neither", "without", "across", "alternatives", "다", "전체", "모두",
+    "모든", "전부", "다른", "나머지", "제외", "빼고", "말고", "포함", "외에", "같은",
+})
+
+
+def _parallel_summary_noise(
+    records: list[dict[str, Any]], documents: list[_QueryDocument], query: str,
+    query_tokens: set[str], query_terms: set[str], live: list[bool] | None, coverage: list[int],
+) -> set[int]:
+    """Find peers that only match the shared part of a named lookup.
+
+    In "room Maple location", both "room Cedar location ..." and "room
+    Birch location ..." are weak matches. Require three different names in
+    the same place, the same surrounding words, a literal name and a
+    matching query anchor and strictly less evidence. A tag, another named match or
+    even one independently matched topic keeps a peer in contention.
+    """
+    if len(query_terms) < 2 or not query_tokens.isdisjoint(_FAMILY_BROAD):
+        return set()
+    # A mention in an instruction, example or list is not a request to
+    # discard the other answers. Require an affirmative lookup form.
+    question = unicodedata.normalize("NFC", query).strip()
+    english = _SINGLE_LOOKUP.match(question)
+    korean = _KOREAN_LOOKUP.search(question)
+    multiple = question.lower().startswith(("compare ", "which ", "what "))
+    if not (english or korean or multiple):
+        return set()
+    rows = []
+    for i, points in enumerate(coverage):
+        if points and (live is None or live[i]):
+            rows.append(i)
+            if len(rows) > _FAMILY_MATCH_LIMIT:
+                return set()
+    if len(rows) < _FAMILY_MIN_NAMES:
+        return set()
+    raw = _FAMILY_WORD.findall(question)
+    literal = [word.lower() for word in raw]
+    if not _FAMILY_BROAD.isdisjoint(literal):
+        return set()
+    literal_names = set(literal) & query_tokens
+    # With no matching name, require a capitalized identifier *between*
+    # two matching words, in order, before suppressing a whole family.
+    # Merely asking about one attribute must never create a negative hit.
+    missing_slots = {
+        (_stem_memory_token(literal[j - 1]), _stem_memory_token(literal[j + 1])): _stem_memory_token(literal[j])
+        for j in range(1, len(raw) - 1)
+        if english and raw[j][0].isupper() and literal[j] in literal_names
+        and literal[j] not in _QUERY_DROPPED_WORDS
+        and literal[j - 1] in literal_names and literal[j + 1] in literal_names
+    }
+    if not missing_slots and len({coverage[i] for i in rows}) == 1:
+        return set()
+    families: dict[tuple[str, ...], list[tuple[int, str, set[str], bool]]] = {}
+    for i in rows:
+        fields = documents[i].fields
+        if not fields or not query_terms.isdisjoint(fields["tags"]):
+            continue
+        hits = query_terms.intersection(fields["summary"])
+        original = _FAMILY_WORD.findall(unicodedata.normalize("NFC", str(records[i].get("summary", ""))))[:6]
+        words = [word.lower() for word in original]
+        scope = records[i].get("scope")
+        if not isinstance(scope, Mapping):
+            scope = {}
+        for j, name in enumerate(words[:4]):
+            if len(name) < 2 or name.isdecimal() or j + 2 >= len(words):
+                continue
+            if not korean and not (original[j][0].isupper() or any(c.isdigit() for c in name)):
+                continue
+            before, after = words[j - 1] if j else "", words[j + 1]
+            if _stem_memory_token(before) not in query_terms and _stem_memory_token(after) not in query_terms:
+                continue
+            named = name in literal_names
+            frame = (str(scope.get("kind")), str(scope.get("ref")), *words[:j], "", *words[j+1:j+3])
+            families.setdefault(frame, []).append((i, name, hits, named))
+    noise: set[int] = set()
+    protected: set[int] = set()
+    for frame, members in families.items():
+        if len({name for _, name, _, _ in members}) < _FAMILY_MIN_NAMES:
+            continue
+        names = {name for _, name, _, named in members if named}
+        if not (english or korean) and len(names) < 2:
+            continue
+        targets = [hits for _, _, hits, named in members if named]
+        # All requested topics must be accounted for by the named
+        # records. In particular, a comparison mentioning a neighbour
+        # cannot be answered using the named subject alone.
+        if targets:
+            unmatched = query_terms.difference(*targets)
+            if english:
+                unmatched.discard(_stem_memory_token("use"))
+                if question.lower().startswith("how often "):
+                    unmatched.discard("often")
+            if len(names) >= 2:
+                unmatched.difference_update({_stem_memory_token("compare"), "각각"})
+            if unmatched:
+                continue
+        if not targets:
+            pos = frame.index("", 2)
+            if pos <= 2:
+                continue
+            slot = (_stem_memory_token(frame[pos - 1]), _stem_memory_token(frame[pos + 1]))
+            missing = missing_slots.get(slot)
+            if not missing or any(name in query_tokens for _, name, _, _ in members):
+                continue
+            # Do not lose a separately matching attribute or a second
+            # subject when the question also names an unknown one.
+            if all(query_terms - hits == {missing} for _, _, hits, _ in members):
+                noise.update(i for i, _, _, _ in members)
+            continue
+        for i, name, hits, named in members:
+            if named or name in query_tokens:
+                protected.add(i)
+            elif any(hits < target for target in targets):
+                noise.add(i)
+    return noise - protected
+
+
+def _memory_relevance(
+    records: list[dict[str, Any]], query: str, live: list[bool] | None = None,
+    *, index_terms: LiveTerms | None = None,
+) -> MemoryRelevance:
     """Relevance of each record to the query against this candidate set:
     query-term coverage first, then term frequency and length.
 
@@ -1219,7 +1503,7 @@ def _memory_relevance(records: list[dict[str, Any]], query: str, live: list[bool
         return MemoryRelevance([1] * len(records), [True] * len(records), [0] * len(records), [False] * len(records))
     listed_terms = sorted({_stem_memory_token(token) for token in listed_tokens} - set(query_terms))
     all_terms = [*query_terms, *listed_terms]
-    documents = _query_documents(records, set(query_tokens), set(all_terms))
+    documents = _query_documents(records, set(query_tokens), set(all_terms), index=index_terms)
     common = _store_common_terms(records, documents, query_terms, live)
     count = len(documents)
     total_length = sum(document.length for document in documents)
@@ -1227,26 +1511,45 @@ def _memory_relevance(records: list[dict[str, Any]], query: str, live: list[bool
     unstemmed: list[bool] = []
     coverage: list[int] = []
     common_only: list[bool] = []
+    # The projection and the length multiple fully determine the score.
+    # Documents keep projections alive throughout this selection.
+    by_projection: dict[tuple[int, int], tuple[int, int, bool, bool]] = {}
     for length, exact_hit, document in documents:
-        held = [term for term in query_terms if document["summary"][term] or document["tags"][term]] if document else []
-        if not document or not held:
+        if not document:
             scores.append(0)
             unstemmed.append(False)
             coverage.append(0)
             common_only.append(False)
             continue
-        unstemmed.append(exact_hit)
-        matched = [term for term in held if term not in common or document["tags"][term]]
-        common_only.append(not matched)
-        if not matched:
-            scores.append(0)
-            coverage.append(0)
-            continue
-        coverage.append(2 * len(matched) + sum(1 for term in matched if document["tags"][term]))
         multiple = max(1, (length * count) // total_length) if total_length else 1
-        norm = 1 - _RECALL_BM25_B + _RECALL_BM25_B * multiple
-        contributions = _term_contributions(document, all_terms, norm=norm)
-        scores.append(max(1, (sum(contributions) + 500) // (1_000_000 // _RECALL_SCORE_SCALE)))
+        key = id(document), multiple
+        result = by_projection.get(key)
+        if result is None:
+            held = [term for term in query_terms if document["summary"][term] or document["tags"][term]]
+            matched = [term for term in held if term not in common or document["tags"][term]]
+            score = 0
+            if matched:
+                norm = 1 - _RECALL_BM25_B + _RECALL_BM25_B * multiple
+                contributions = _term_contributions(document, all_terms, norm=norm)
+                score = max(1, (sum(contributions) + 500) // (1_000_000 // _RECALL_SCORE_SCALE))
+            points = 2 * len(matched) + sum(1 for term in matched if document["tags"][term])
+            result = score, points, bool(held), bool(held and not matched)
+            if len(by_projection) < 512:
+                by_projection[key] = result
+        score, points, has_content, only_common = result
+        scores.append(score)
+        unstemmed.append(exact_hit and has_content)
+        coverage.append(points)
+        common_only.append(only_common)
+    if not common and len(query_terms) >= 2 and any(scores):
+        for i in _parallel_summary_noise(records, documents, query, set(query_tokens), set(query_terms), live, coverage):
+            scores[i], coverage[i], common_only[i] = 0, 0, True
+    if not any(scores) and not any(common_only):
+        # One unique whole-phrase alias counts as one exact summary topic.
+        # Never mix aliases with literal matches or alter capture/index terms.
+        index = unique_bilingual_topic(query, records, live)
+        if index is not None:
+            scores[index], coverage[index], unstemmed[index] = _RECALL_SCORE_SCALE, 2, True
     return MemoryRelevance(scores, unstemmed, coverage, common_only)
 
 def _memory_relevance_scores(records: list[dict[str, Any]], query: str) -> list[int]:

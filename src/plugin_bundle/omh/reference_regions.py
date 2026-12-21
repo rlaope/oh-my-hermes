@@ -147,13 +147,14 @@ def reference_regions(message: str) -> ReferenceRegions:
     made or reached (a pasted log, fenced or block-quoted) is one blank, a line
     break when it spans lines (`_squeezed_masked_runs`).
     """
-    candidates = sorted(
-        (
-            *((*match.span(1), "quote") for match in _BLOCK_QUOTE_LINE.finditer(message)),
-            *((*match.span(), "relay") for match in _RELAY_HEADER_LINE.finditer(message)),
-            *((*_url_span(message, *match.span()), "link") for match in _URL.finditer(message)),
-        )
-    )
+    candidates: list[tuple[int, int, str]] = []
+    if ">" in message:
+        candidates.extend((*match.span(1), "quote") for match in _BLOCK_QUOTE_LINE.finditer(message))
+    if "[" in message or ":" in message:
+        candidates.extend((*match.span(), "relay") for match in _RELAY_HEADER_LINE.finditer(message))
+    if "://" in message:
+        candidates.extend((*_url_span(message, *match.span()), "link") for match in _URL.finditer(message))
+    candidates.sort()
     taken: list[tuple[int, int, str]] = []
     covered = 0
 
@@ -241,6 +242,8 @@ def reference_regions(message: str) -> ReferenceRegions:
         spans.append((start, len(message)))
     else:
         take_through(len(message))
+    if not spans and not taken:
+        return ReferenceRegions(message, ())
     projected = list(message)
     regions = (*spans, *((s, e) for s, e, _ in taken))
     for region_start, region_end in regions:

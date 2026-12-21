@@ -209,6 +209,14 @@ _KO_CASUAL_REQUEST: Final = frozenset(
      "정리해", "재시도해", "재실행해", "시작해", "마무리해", "고쳐봐", "찾아", "찾아봐", "알려", "보여", "살려", "되돌려", "복구해"}
 )
 _KO_STOP: Final = re.compile(r"취소|중지|중단|정지|종료|멈춰|멈추|그만|꺼")
+# Match the whole instruction. A task can itself have a constraint such as
+# "do not start the server, review the diff".
+_DECLINED_START: Final = re.compile(
+    r"(?:(?:please,?\s+)?(?:do\s+not|don['’]t|never)\s+(?:start|begin|run|proceed|launch|execute)"
+    r"(?:\s+(?:it|this))?(?:\s+(?:yet|now|please))?"
+    r"|(?:bitte\s+)?nicht\s+starten"
+    r"|(?:지금은?\s*)?시작하지\s*(?:마|마세요|마요|말아\s*줘))"
+)
 # A stop word and nothing else after the name ("ultrawork stop", "loop 멈춰", "ultraqa 그만해", "team cancel it"): about
 # the run in progress, which another run of the skill would not stop.
 _STOP_ALONE: Final = re.compile(
@@ -446,6 +454,11 @@ def asks_after_the_name(rest: str, *, about_anything: bool = False, run_state: b
     )
 
 
+def declines_start(rest: str) -> bool:
+    """A request to leave the named workflow idle gives no instruction to cancel a run."""
+    return _DECLINED_START.fullmatch(_folded(rest).strip(" ,:.!?~。")) is not None
+
+
 def stops_the_name(rest: str) -> bool:
     """Whether ``rest``, the words after a skill's bare name, are a stop word and nothing else (`_STOP_ALONE`), or a
     Korean stop word after adverbs ("계속 멈춰", "자꾸 꺼져"): a stop, or a complaint about stopping, a run either way
@@ -473,7 +486,7 @@ def about_the_skill(name: str, rest: str) -> bool:
         r"\b(?:should|shall|best\s+way|how\s+(?:do|can|could|would)\s+(?:we|i))\b|어떻게\s*(?:\S+\s+)?(?:나눠|나누|해야|하면|할까|진행)",
         _folded(rest),
     )
-    if stops_the_name(rest) or asks_after_the_name(
+    if declines_start(rest) or stops_the_name(rest) or asks_after_the_name(
         rest,
         about_anything=run_only or (written in COINED_NAMES and not deliberates),
         run_state=key not in QUESTION_IS_THE_WORK,

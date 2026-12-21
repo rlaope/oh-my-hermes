@@ -98,6 +98,17 @@ def _review_artifact(paths: OmhPaths, artifact: dict, *, review_id: str, identif
 
 
 class MemoryMigrationTests(unittest.TestCase):
+    def test_invalid_utf8_journal_is_reported_without_mutation(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _paths(tmp)
+            paths.memory_dir.mkdir(parents=True, exist_ok=True)
+            journal = paths.memory_dir / "write_journal.jsonl"
+            journal.write_bytes(b"private\xff\n")
+            inventory = build_memory_migration_inventory(paths)
+            self.assertIn("corrupt", inventory["counts"]["classification"])
+            self.assertNotIn("private", json.dumps(inventory))
+            self.assertEqual(journal.read_bytes(), b"private\xff\n")
+
     def test_inventory_covers_surfaces_without_content_or_mutation(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = _paths(tmp)

@@ -463,8 +463,8 @@ fn argv_bytes(pid: u32, out: &mut Vec<u8>) -> bool {
 }
 
 /// Windows has no foreground process group: `outermost_agent` over the session program's process tree. An npm CLI
-/// runs as `node.exe`, whose command line is not read here, so on Windows only native CLIs (`claude.exe`, `codex.exe`,
-/// …) are found.
+/// runs as `node.exe` (npm's `claude.cmd` shim runs `node …\\@anthropic-ai\\claude-code\\cli.js`): an interpreter's
+/// command line is read too, and the script it names is the agent ([`process_agent`]).
 #[cfg(windows)]
 impl Probe {
     pub fn agent(&mut self, root: u32) -> Option<&'static str> {
@@ -529,6 +529,58 @@ fn has_child(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<(Strin
     })
 }
 
+/// The agent process `pid` (image `path`) is on Windows: its image, else, for an interpreter (`node.exe`,
+/// `python.exe`), the script its command line (`command_line`, read only then) names.
+#[cfg(any(windows, test))]
+fn process_agent(pid: u32, path: &str, command_line: impl Fn(u32) -> Option<String>) -> Option<&'static str> {
+    if let Some(a) = agent_for_exe(path) {
+        return Some(a);
+    }
+    if !is_interpreter(stem(file_name(path))) {
+        return None;
+    }
+    let argv = split_command_line(&command_line(pid)?);
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    agent_for_process(path, &argv, |_| None)
+}
+
+/// A Windows command line split into its arguments: whitespace separates, double quotes group, `\\"` is a quote
+/// (enough of the C runtime's rules to find a script path).
+#[cfg(any(windows, test))]
+fn split_command_line(line: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let (mut quoted, mut any) = (false, false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'"') => {
+                chars.next();
+                cur.push('"');
+                any = true;
+            }
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    args.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        args.push(cur);
+    }
+    args
+}
+
 /// The agent a terminal runs, from its process tree: `root` (the session's program, itself included) and every
 /// process under it, by `all` ((pid, parent) pairs) and `image` (a process's image path and creation time). A known
 /// CLI owns everything under it, so `omh.exe` that runs `hermes.exe` is omh, as the unix foreground process group
@@ -537,7 +589,12 @@ fn has_child(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<(Strin
 /// reuses pids and a parent pid is never updated, so a process created before its parent is no child of it (its own
 /// parent ended and the pid went to this one): it and what is under it are left out.
 #[cfg(any(windows, test))]
-fn outermost_agent(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<(String, u64)>) -> Option<&'static str> {
+fn outermost_agent(
+    root: u32,
+    all: &[(u32, u32)],
+    image: impl Fn(u32) -> Option<(String, u64)>,
+    command_line: impl Fn(u32) -> Option<String>,
+) -> Option<&'static str> {
     // (pid, the creation time of its nearest ancestor in the tree whose image was read)
     let mut tree: Vec<(u32, Option<u64>)> = vec![(root, None)];
     let mut found = None;
@@ -552,7 +609,7 @@ fn outermost_agent(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<
                 continue;
             }
         }
-        if let Some((created, a)) = img.and_then(|(path, created)| agent_for_exe(&path).map(|a| (created, a))) {
+        if let Some((created, a)) = img.and_then(|(path, created)| process_agent(p, &path, &command_line).map(|a| (created, a))) {
             // what this CLI runs is its own: not looked at
             if found.is_none_or(|(t, _)| created > t) {
                 found = Some((created, a));
@@ -605,6 +662,11 @@ mod win {
         fn CloseHandle(h: Handle) -> i32;
     }
 
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    extern "system" {
+        fn NtQueryInformationProcess(process: Handle, class: u32, info: *mut c_void, len: u32, got: *mut u32) -> i32;
+    }
+
     /// (pid, parent) of every process now.
     pub(super) fn processes() -> Vec<(u32, u32)> {
         let mut all = Vec::new();
@@ -642,10 +704,41 @@ mod win {
         }
     }
 
+    /// The command line of `pid` (`ProcessCommandLineInformation`, Windows 8.1 and later), or `None`.
+    pub(super) fn command_line(pid: u32) -> Option<String> {
+        #[repr(C)]
+        struct UnicodeString {
+            len: u16,
+            max: u16,
+            buf: *const u16,
+        }
+        const COMMAND_LINE_INFORMATION: u32 = 60;
+        unsafe {
+            let h = OpenProcess(QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            // room for the longest command line (32767 UTF-16 units) after its UNICODE_STRING header
+            let mut buf = vec![0u64; 8200];
+            let mut got = 0u32;
+            let status = NtQueryInformationProcess(h, COMMAND_LINE_INFORMATION, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut got);
+            CloseHandle(h);
+            if status != 0 {
+                return None;
+            }
+            let us = &*(buf.as_ptr() as *const UnicodeString);
+            if us.buf.is_null() {
+                return None;
+            }
+            let _ = us.max;
+            Some(String::from_utf16_lossy(std::slice::from_raw_parts(us.buf, us.len as usize / 2)))
+        }
+    }
+
     /// The agent under `root` and whether `root` has a child, from one look at the process table.
     pub(super) fn look(root: u32) -> (Option<&'static str>, bool) {
         let all = processes();
-        (super::outermost_agent(root, &all, image), super::has_child(root, &all, image))
+        (super::outermost_agent(root, &all, image, command_line), super::has_child(root, &all, image))
     }
 
     /// The image paths of `root`'s process tree, from one look at the process table (`super::front_tree`).
@@ -1562,8 +1655,43 @@ mod tests {
 
     /// The Windows probe's choice over a fake process tree: (pid, parent, image, creation time).
     fn pick(root: u32, procs: &[(u32, u32, &str, u64)]) -> Option<&'static str> {
+        pick_with(root, procs, &[])
+    }
+
+    /// [`pick`] with the command lines `lines` ((pid, command line)) the probe may read.
+    fn pick_with(root: u32, procs: &[(u32, u32, &str, u64)], lines: &[(u32, &str)]) -> Option<&'static str> {
         let all: Vec<(u32, u32)> = procs.iter().map(|(p, parent, _, _)| (*p, *parent)).collect();
-        outermost_agent(root, &all, |pid| procs.iter().find(|(p, ..)| *p == pid).filter(|(_, _, exe, _)| !exe.is_empty()).map(|(_, _, exe, t)| (exe.to_string(), *t)))
+        outermost_agent(
+            root,
+            &all,
+            |pid| procs.iter().find(|(p, ..)| *p == pid).filter(|(_, _, exe, _)| !exe.is_empty()).map(|(_, _, exe, t)| (exe.to_string(), *t)),
+            |pid| lines.iter().find(|(p, _)| *p == pid).map(|(_, l)| l.to_string()),
+        )
+    }
+
+    /// The Windows report: Claude Code installed with npm runs as `node.exe` under its `claude.cmd` shim, so the
+    /// image alone named no agent and Shift+Enter sent the prompt. The node's command line names the package script.
+    #[test]
+    fn windows_an_npm_cli_under_node_is_found_by_its_script() {
+        let cli = "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js";
+        let tree = [(2, 1, CMD, 2), (3, 2, CMD, 3), (4, 3, NODE, 4)];
+        let line = format!("\"{NODE}\"  \"{cli}\" --resume");
+        assert_eq!(pick_with(2, &tree, &[(4, &line)]), Some("claude"));
+        // no command line read (a pid that ended, access refused): none, as before
+        assert_eq!(pick_with(2, &tree, &[]), None);
+        // node running something else is no agent, and command text is no script
+        assert_eq!(pick_with(2, &tree, &[(4, "node C:\\work\\server.js")]), None);
+        assert_eq!(pick_with(2, &tree, &[(4, "node -e x")]), None);
+        // a non-interpreter's command line is never taken
+        assert_eq!(pick_with(2, &[(2, 1, CMD, 2)], &[(2, &line)]), None);
+    }
+
+    #[test]
+    fn windows_command_lines_split_like_the_c_runtime() {
+        let got = split_command_line("\"C:\\Program Files\\nodejs\\node.exe\"  a.js \"b c\" d\\\"e");
+        assert_eq!(got, ["C:\\Program Files\\nodejs\\node.exe", "a.js", "b c", "d\"e"]);
+        assert_eq!(split_command_line("  "), Vec::<String>::new());
+        assert_eq!(split_command_line("x \"\""), ["x", ""]);
     }
 
     const CMD: &str = "C:\\Windows\\System32\\cmd.exe";
@@ -1599,10 +1727,15 @@ mod tests {
         // what omh runs is not looked at: images read are cmd's and omh's only
         let reads = std::cell::Cell::new(0);
         let all: Vec<(u32, u32)> = tree.iter().map(|(p, parent, _, _)| (*p, *parent)).collect();
-        let got = outermost_agent(2, &all, |pid| {
-            reads.set(reads.get() + 1);
-            tree.iter().find(|(p, ..)| *p == pid).map(|(_, _, exe, t)| (exe.to_string(), *t))
-        });
+        let got = outermost_agent(
+            2,
+            &all,
+            |pid| {
+                reads.set(reads.get() + 1);
+                tree.iter().find(|(p, ..)| *p == pid).map(|(_, _, exe, t)| (exe.to_string(), *t))
+            },
+            |_| None,
+        );
         assert_eq!((got, reads.get()), (Some("omh"), 2));
     }
 

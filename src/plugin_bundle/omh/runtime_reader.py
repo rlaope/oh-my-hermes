@@ -532,7 +532,7 @@ def _read_hud_coding_projection(path: Path, *, root: Path | None = None) -> dict
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     try:
-        lines = path.read_text(encoding="utf-8").split("\n")
+        lines = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
     except OSError:
         return []
     records: list[dict[str, Any]] = []
@@ -540,7 +540,7 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
         if not line.strip():
             continue
         try:
-            data = json.loads(line)
+            data = json.loads(line.decode("utf-8"))
         except (ValueError, RecursionError):
             continue
         if isinstance(data, dict):

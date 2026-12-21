@@ -30,6 +30,7 @@ from unittest import mock
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
+from _module_patch import patch_modules
 
 load_local_package()
 
@@ -373,6 +374,36 @@ class AttendedSessionTests(_Home):
         for command in ("git push --force origin HEAD:main", "gh pr merge 42", "git push", "eval git push"):
             with self.subTest(command=command):
                 self.assertIsNone(self.terminal(command))
+
+    def test_single_query_attendance_agrees_after_the_gateway_context_ends(self):
+        self.enterContext(patch_modules({"gateway.session_context": None}))
+        session_attendance.note_session_platform("interactive", "cli")
+        session_attendance.note_session_platform("single", "oneshot")
+        context = SimpleNamespace(get_session_env=lambda name, default: (
+            "oneshot" if name == session_attendance.SESSION_SOURCE_ENV else default
+        ))
+        with patch_modules({"gateway.session_context": context}):
+            session_attendance.note_session_platform("gateway", "cli")
+
+        # The later tool hook has neither the gateway context nor a process marker.
+        for session, single in (("single", True), ("gateway", True), ("interactive", False)):
+            with self.subTest(session=session):
+                self.assertEqual(session_attendance.is_single_query_session(session), single)
+                self.assertEqual(
+                    (gate.nobody_can_answer(session), session_attendance.escalation_can_reach_a_person(session)),
+                    (single, not single),
+                )
+        with mock.patch.dict(os.environ, {session_attendance.SINGLE_QUERY_SESSION_ENV: "1"}):
+            self.assertTrue(gate.nobody_can_answer("standalone"))
+            self.assertFalse(session_attendance.escalation_can_reach_a_person("standalone"))
+
+    def test_an_empty_gateway_context_does_not_hide_the_process_marker(self):
+        context = SimpleNamespace(get_session_env=lambda name, default: default)
+        with patch_modules({"gateway.session_context": context}), mock.patch.dict(
+            os.environ, {session_attendance.SINGLE_QUERY_SESSION_ENV: "1"}
+        ):
+            self.assertTrue(gate.nobody_can_answer("standalone"))
+            self.assertFalse(session_attendance.escalation_can_reach_a_person("standalone"))
 
     def test_a_cron_turn_is_held_as_unattended(self):
         # Hermes builds every cron agent with platform="cron", and pre_llm_call
@@ -875,6 +906,43 @@ class UnattendedMatrixTests(_Home):
     def _record_opened(self, url: str, session: str = "an-earlier-run") -> None:
         self.assertTrue(pr_delivery.append_opened_pr(self.home, self.hermes, url=url, head_branch="bot/fix-ci",
                                                      session_id=session))
+
+
+class GrantReadQueryTests(unittest.TestCase):
+    """These are inputs to the text predicate only. No command or grant store is needed."""
+
+    def test_read_queries_do_not_name_the_grant_store(self):
+        for command in (
+            "sqlite3 db 'select * from runtime'",
+            "sqlite3 db 'SELECT count(*) FROM runtime'",
+            "echo runtime *",
+            'python - <<EOF\nprint("select * from runtime")\nEOF',
+            """ssh host 'sudo python3 - <<EOF\nc.execute("select * from runtime where key like ?")\nEOF'""",
+            "rg x --glob '!**/runtime/**' .",
+            "rg x .omh/routing; rg -l y --glob '!**/runtime/**' --glob '!**/sessions/**'",
+            "rg -g '!**/runtime/**' x .",
+            "rg --glob='!**/runtime/**' x .",
+            'gh search issues -R acme/widgets "pr_delivery"',
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(gate.grant_change_directive(tool_name="terminal", tool_input={"command": command}))
+
+    def test_a_query_does_not_exempt_other_tokens_or_actions(self):
+        for command in (
+            "sqlite3 db 'select * from runtime'; cd runtime; rm -rf *",
+            "rg x --glob '!**/runtime/**' . > ~/.omh/runtime/*",
+            "rg x --glob '!**/runtime/pr_delivery/**' .",
+            "rg x --glob '!**/runtime/**' .; cd runtime; rm -rf *",
+            "rg x --glob '!**/runtime/**' . && omh capability-policy pr-delivery on",
+            "rg x --glob '!**/runtime/**' .; cat ~/.omh/runtime/*y/grant.json",
+            "echo runtime * > ~/.omh/runtime/*",
+            "echo runtime pr_*",
+            "cd runtime; echo *",
+        ):
+            with self.subTest(command=command):
+                directive = gate.grant_change_directive(tool_name="terminal", tool_input={"command": command})
+                self.assertIsNotNone(directive)
+                self.assertEqual(directive["action"], "block")
 
 
 class ReviewProbeTableTests(unittest.TestCase):
