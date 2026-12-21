@@ -3397,6 +3397,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertTrue(updated["command_package"]["updated"])
         self.assertEqual(updated["command_package"]["source"], "npm")
 
+    def _assert_recovery_refused(self, root: Path) -> None:
+        base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+        with patch.object(setup_commands, "_run_command_package_self_update", return_value=0) as run:
+            status, stdout, stderr = run_cli(base + ["update", "--recover-known-good"])
+        run.assert_not_called()
+        self.assertNotEqual(status, 0)
+        self.assertIn("installer-managed", stdout + stderr)
+
     def test_package_manager_update_plans_native_self_update(self) -> None:
         args = Namespace(
             command_package_updated=False,
@@ -3478,6 +3486,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                                 args
                             )
                         )
+                        self._assert_recovery_refused(root)
 
                     self.assertTrue(plan["should_update"])
                     self.assertEqual(plan["method"], "package_manager")
@@ -3845,6 +3854,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 plan = setup_commands._command_package_self_update_plan(
                     args
                 )
+                self._assert_recovery_refused(root)
 
         self.assertEqual(package_manager, "homebrew")
         self.assertEqual(instruction, "brew upgrade rlaope/tap/omh")

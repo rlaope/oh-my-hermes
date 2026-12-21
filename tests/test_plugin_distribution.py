@@ -2763,6 +2763,17 @@ class UpdateCarriesRegistrationTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             self.assertIn("provider: omh", self._config(root).read_text(encoding="utf-8"))
 
+    def test_update_and_setup_keep_an_explicit_memory_opt_out_until_changed(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for command in (["setup", "--memory-mode", "off"], ["update"], ["setup"]):
+                status, _, stderr = run_cli(self._base(root) + command)
+                self.assertEqual(status, 0, stderr)
+                self.assertNotIn("provider: omh", self._config(root).read_text(encoding="utf-8"), command)
+            status, _, stderr = run_cli(self._base(root) + ["setup", "--memory-mode", "auto-safe"])
+            self.assertEqual(status, 0, stderr)
+            self.assertIn("provider: omh", self._config(root).read_text(encoding="utf-8"))
+
     def test_update_registers_a_machine_setup_never_touched(self) -> None:
         # Update bootstraps the full TUI surface on a never-set-up machine
         # (owner decision, 2026-08-20): registration included, because plugin
@@ -3583,6 +3594,19 @@ class HermesProfileSyncTests(unittest.TestCase):
             encoding="utf-8",
         )
         return profile, store
+
+    def test_update_reads_memory_mode_from_the_profiles_own_store(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile, store = self._profile_naming_its_own_store(root, "work")
+            store.mkdir()
+            (store / "setup-profile.json").write_text(
+                json.dumps({"memory_policy": {"mode": "off", "mode_source": "explicit"}}), encoding="utf-8",
+            )
+            status, _, stderr = run_cli(self._base(root) + ["update"])
+            self.assertEqual(status, 0, stderr)
+            self.assertNotIn("provider: omh", (profile / "config.yaml").read_text(encoding="utf-8"))
+            self.assertIn("provider: omh", (root / ".hermes" / "config.yaml").read_text(encoding="utf-8"))
 
     def test_unmanaged_update_keeps_a_profile_registered_at_its_own_store(self) -> None:
         with TemporaryDirectory() as tmp:

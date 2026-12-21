@@ -77,6 +77,53 @@ class UninstallHomeOwnershipTests(unittest.TestCase):
         self.assertTrue(sentinel.is_file(), "--force deleted HOME")
         self._assert_kept(result, self.home)
 
+    def test_uninstall_preserves_personal_files_inside_shared_directories(self) -> None:
+        target = self.root / "Notes"
+        personal = [target / name for name in ("documents/taxes.txt", "plans/q3.md", "skills/my-skill/SKILL.md")]
+        for path in personal:
+            path.parent.mkdir(parents=True)
+            path.write_text("my file", encoding="utf-8")
+        self._setup(target)
+        rendered = next(path for path in (target / "skills").rglob("SKILL.md") if path not in personal)
+        note = rendered.parent / "notes.txt"
+        note.write_text("my file", encoding="utf-8")
+        personal.append(note)
+        edited = next(path for path in (target / "skills").rglob("SKILL.md") if path not in [*personal, rendered])
+        edited.write_text("my file", encoding="utf-8")
+        personal.append(edited)
+
+        args = ["--hermes-home", str(self.hermes), "--omh-home", str(target), "uninstall", "--keep-command", "--json"]
+        status, stdout, stderr = run_cli([*args, "--dry-run"])
+        self.assertEqual(status, 0, stderr)
+        planned = json.loads(stdout)
+        self.assertTrue(rendered.is_file())
+        status, stdout, stderr = run_cli(args)
+        self.assertEqual(status, 0, stderr)
+        actual = json.loads(stdout)
+        self.assertEqual(planned["kept_paths"], actual["kept_paths"])
+        reasons = {item["path"]: item["reason"] for item in actual["kept_paths"]}
+        for path in personal:
+            self.assertEqual(path.read_text(encoding="utf-8"), "my file")
+            self.assertEqual(reasons.get(str(path)), "not created by OMH")
+            self.assertNotIn(str(path.parent), planned["would_remove"])
+        self.assertIn(str(target), reasons)
+        self.assertFalse(rendered.exists())
+        self.assertIn(str(rendered), planned["would_remove"])
+        self.assertIn(str(rendered), actual["removed_paths"])
+
+    @requires_symlinks
+    def test_nested_directory_links_are_kept_without_descending(self) -> None:
+        self._setup(self.omh)
+        other = self.root / "other"
+        other.mkdir()
+        (other / "note").write_text("personal", encoding="utf-8")
+        link = self.omh / "skills" / "mine"
+        link.symlink_to(other, target_is_directory=True)
+        actual = self._uninstall(self.omh, force=True)
+        self._assert_kept(actual, link)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual((other / "note").read_text(encoding="utf-8"), "personal")
+
     def test_genuinely_setup_home_is_removed(self) -> None:
         self._setup(self.omh)
         result = self._uninstall(self.omh)
