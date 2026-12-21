@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: workflow-surface-gated
     related_skills: [omh-materials-package, omh-report-package]
+    fallback_for_tools: [skill_view]
 ---
 
 # Deliverable Package

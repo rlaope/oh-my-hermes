@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: workflow-surface-gated
     related_skills: [omh-memory-new, omh-instinct-ledger, omh-agent-debug]
+    fallback_for_tools: [skill_view]
 ---
 
 # Workflow Learning

@@ -708,11 +708,26 @@ def _related_skills_line(definition: SkillDefinition | None, target: str) -> str
     return f"    related_skills: [{', '.join(related)}]\n"
 
 
+# The only OMH skills the Hermes skill index lists: the router (front door to
+# the catalog, whose `references/catalog-index.md` names every skill) and the
+# doctor (help). Every other skill stays installed and loads by name.
+INDEXED_SKILLS = ("oh-my-hermes", "doctor")
+
+
 def _requires_tools_line(definition: SkillDefinition | None, target: str) -> str:
-    """Hermes `requires_tools`: hides the index line when a listed tool is absent. Hermes-only."""
-    if definition is None or target != "hermes" or not definition.host_requires_tools:
+    """Hermes `requires_tools`: hides the index line when a listed tool is absent. Hermes-only.
+
+    A skill outside `INDEXED_SKILLS` also carries `fallback_for_tools: [skill_view]`.
+    Hermes renders the index only for a session that has `skill_view`, and that gate
+    hides a row whose listed tool is present, so the row never renders; `skill_view`
+    ignores the gate and loads the skill by name as before.
+    """
+    if definition is None or target != "hermes":
         return ""
-    return f"    requires_tools: [{', '.join(definition.host_requires_tools)}]\n"
+    line = "" if definition.name in INDEXED_SKILLS else "    fallback_for_tools: [skill_view]\n"
+    if definition.host_requires_tools:
+        line += f"    requires_tools: [{', '.join(definition.host_requires_tools)}]\n"
+    return line
 
 
 def _spells_scanner_excluded_term(trigger: str) -> bool:

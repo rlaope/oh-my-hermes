@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: scenario-gated
     related_skills: [dogfood, omh-visual-qa, omh-verification-gate]
+    fallback_for_tools: [skill_view]
 ---
 
 # Ultraqa

@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: finding-evidence-gated
     related_skills: [omh-code-review, omh-ai-slop-cleaner, omh-refactor-plan, omh-production-audit]
+    fallback_for_tools: [skill_view]
 ---
 
 # Tech Debt Audit

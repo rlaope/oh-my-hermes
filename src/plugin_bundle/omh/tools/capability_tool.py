@@ -2,32 +2,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Protocol, TypedDict
 
 from ..awareness import awareness_lane_examples, awareness_primer_payload
-from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, observe_plugin_tool_call
 from ..metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
-from .capability_impact import standalone_capability_impact_report
 
-
-class _SummaryBuilder(Protocol):
-    def __call__(self) -> dict[str, object]: ...
-
-
-class _SectionBuilder(Protocol):
-    def __call__(self, section: str | None = None) -> dict[str, object]: ...
-
-
-class _Inspector(Protocol):
-    def __call__(self, identifier: str, section: str | None = None) -> dict[str, object]: ...
-
-
-class _PackageRegistry(TypedDict):
-    capability_impact_report: _SummaryBuilder | None
-    capability_summary: _SummaryBuilder
-    filtered_capability_snapshot: _SectionBuilder
-    inspect_capability: _Inspector
-    list_capabilities: _SectionBuilder
 
 STANDALONE_CAPABILITY_SECTIONS = (
     "omh_awareness",
@@ -115,101 +93,6 @@ def standalone_skill_capability_items() -> list[dict[str, object]]:
 def standalone_playbook_capability_items() -> list[dict[str, object]]:
     """Return degraded plugin fallback playbook capabilities for release/package smoke checks."""
     return _standalone_playbook_capabilities()
-
-
-OMH_CAPABILITIES_SCHEMA = {
-    "name": "omh_capabilities",
-    "description": (
-        "Read OMH agent, skill, hook, keyword, orchestration, tool, and evidence capability manifests. "
-        "Capability presence is metadata only, not observed execution evidence."
-    ),
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "action": {
-                "type": "string",
-                "enum": ["summary", "export", "list", "inspect", "impact"],
-                "description": (
-                    "Capability action; defaults to summary, or to export when section is given. "
-                    "export returns the full manifest and is large, so pass section with it."
-                ),
-            },
-            "section": {
-                "type": "string",
-                "description": "Section filter for export, list and inspect; summary and impact ignore it.",
-            },
-            "id": {
-                "type": "string",
-                "description": "Capability id for action=inspect.",
-            },
-            "observation": OBSERVATION_SCHEMA,
-        },
-    },
-}
-
-
-def omh_capabilities_handler(args: dict[str, object], **kwargs: object) -> str:
-    observation = observe_plugin_tool_call("omh_capabilities", args, kwargs)
-    section = str(args.get("section", "") or "") or None
-    # A section only narrows export, list and inspect, so a call that names a
-    # section and no action keeps the export it always meant.
-    default_action = "export" if section else "summary"
-    action = str(args.get("action", default_action) or default_action)
-    try:
-        payload = _handle_capability_action(action, section, str(args.get("id", "") or ""))
-    except ValueError as exc:
-        payload = {"error": str(exc)}
-    return json.dumps(attach_public_observation(payload, observation), ensure_ascii=False, sort_keys=True)
-
-
-def _handle_capability_action(action: str, section: str | None, capability_id: str) -> dict[str, object]:
-    registry = _load_package_registry()
-    if registry is not None:
-        if action == "summary":
-            return registry["capability_summary"]()
-        if action == "export":
-            return registry["filtered_capability_snapshot"](section)
-        if action == "list":
-            return registry["list_capabilities"](section)
-        if action == "inspect":
-            return registry["inspect_capability"](capability_id, section=section)
-        if action == "impact":
-            impact_report = registry["capability_impact_report"]
-            return impact_report() if impact_report is not None else standalone_capability_impact_report()
-        return {"error": f"unknown action: {action}"}
-    if action == "summary":
-        return _standalone_capability_summary()
-    if action == "export":
-        return _standalone_capability_snapshot(section)
-    if action == "list":
-        return _standalone_capability_list(section)
-    if action == "inspect":
-        return _standalone_capability_inspect(capability_id, section)
-    if action == "impact":
-        return standalone_capability_impact_report()
-    return {"error": f"unknown action: {action}"}
-
-
-def _load_package_registry() -> _PackageRegistry | None:
-    try:
-        from omh.capabilities.registry import capability_summary, filtered_capability_snapshot, inspect_capability, list_capabilities
-    except ModuleNotFoundError as exc:
-        if exc.name in {"omh", "omh.capabilities", "omh.capabilities.registry"}:
-            return None
-        raise
-    try:
-        from omh.quality.capability_impact import build_capability_impact_report
-    except ModuleNotFoundError as exc:
-        if exc.name not in {"omh.quality", "omh.quality.capability_impact"}:
-            raise
-        build_capability_impact_report = None
-    return {
-        "capability_impact_report": build_capability_impact_report,
-        "capability_summary": capability_summary,
-        "filtered_capability_snapshot": filtered_capability_snapshot,
-        "inspect_capability": inspect_capability,
-        "list_capabilities": list_capabilities,
-    }
 
 
 def _standalone_capability_summary() -> dict[str, object]:

@@ -11,6 +11,7 @@ metadata:
     role: memory-keeper
     quality_tier: knowledge-gated
     related_skills: [llm-wiki]
+    fallback_for_tools: [skill_view]
 ---
 
 # Wiki

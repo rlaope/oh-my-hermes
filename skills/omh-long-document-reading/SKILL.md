@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: long-document-gated
     related_skills: [omh-paper-learning, omh-materials-package, omh-media-input, omh-source-finder, document-to-action-items]
+    fallback_for_tools: [skill_view]
 ---
 
 # Long Document Reading

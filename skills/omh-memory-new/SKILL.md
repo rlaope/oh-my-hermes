@@ -10,6 +10,7 @@ metadata:
     phase: candidate-capture
     role: memory-keeper
     quality_tier: workflow-surface-gated
+    fallback_for_tools: [skill_view]
 ---
 
 # Memory New

@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: routing-gated
     related_skills: [omh-routing]
+    fallback_for_tools: [skill_view]
 ---
 
 # Meta Router

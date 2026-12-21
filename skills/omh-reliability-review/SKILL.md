@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: reliability-gated
     related_skills: [omh-live-incident-response, omh-production-audit]
+    fallback_for_tools: [skill_view]
 ---
 
 # Reliability Review

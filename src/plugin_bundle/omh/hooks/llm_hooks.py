@@ -1516,7 +1516,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
                 f"- {run_id}: workflow={workflow}, phase={phase}, observation={observation}, "
                 f"execution_observed={execution}, review_observed={review}, ci_observed={ci}, merge_observed={merge}."
             )
-        lines.append("Use omh_hud for the compact status line, omh_role for role context, or omh_status for full metadata-only status.")
+        lines.append("Use omh_role for role context or omh_status for full metadata-only status.")
         context_parts.append("\n".join(lines))
     if show_running_work:
         board_text = render_running_work_block_text(board)

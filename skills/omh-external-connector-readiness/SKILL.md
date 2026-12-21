@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: workflow-surface-gated
     related_skills: [omh-executor-runtime-readiness, omh-toolbelt-readiness, omh-live-info, omh-apps]
+    fallback_for_tools: [skill_view]
 ---
 
 # External Connector Readiness

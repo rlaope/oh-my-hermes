@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: finding-evidence-gated
     related_skills: [omh-verification-gate, sdlc-review, requesting-code-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Code Review

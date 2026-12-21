@@ -11,6 +11,7 @@ metadata:
     role: handoff-guide
     quality_tier: handoff-gated
     related_skills: [omh-plan, ulw-plan, omh-decision-prototype, ulw-loop]
+    fallback_for_tools: [skill_view]
 ---
 
 # Agents

@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: workspace-audit-gated
     related_skills: [omh-doctor, omh-source-finder, ulw-research, omh-harness-session-inventory]
+    fallback_for_tools: [skill_view]
 ---
 
 # Workspace Audit

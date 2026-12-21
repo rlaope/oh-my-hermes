@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: workflow-surface-gated
     related_skills: [omh-web-research, omh-finance-analysis, omh-apps]
+    fallback_for_tools: [skill_view]
 ---
 
 # Live Info Operator

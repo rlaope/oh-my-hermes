@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: evidence-gated
     related_skills: [omh-capability-toggle, omh-skill-scout, omh-skill-health, hermes-agent-skill-authoring]
+    fallback_for_tools: [skill_view]
 ---
 
 # Skill

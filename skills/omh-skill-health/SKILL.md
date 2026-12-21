@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: workflow-surface-gated
     related_skills: [omh-doctor, omh-workflow-learning, omh-skill-scout]
+    fallback_for_tools: [skill_view]
 ---
 
 # Skill Health

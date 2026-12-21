@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: delivery-gated
     related_skills: [omh-agent-evaluation, omh-agent-debug, omh-context-budget-review, omh-security-safety-review, omh-model-finetuning]
+    fallback_for_tools: [skill_view]
 ---
 
 # Llm App Dev

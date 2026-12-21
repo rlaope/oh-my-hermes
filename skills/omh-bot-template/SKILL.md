@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: evidence-gated
     related_skills: [omh-automation-blueprint, omh-github-event-ops]
+    fallback_for_tools: [skill_view]
 ---
 
 # Bot Template

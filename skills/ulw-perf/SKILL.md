@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: measurement-gated
     related_skills: [omh-code-review, omh-agent-evaluation]
+    fallback_for_tools: [skill_view]
 ---
 
 # Ultraperf

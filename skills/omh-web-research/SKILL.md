@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: source-gated
     related_skills: [ulw-research, omh-source-finder, omh-research-brief, omh-market-research, omh-research-department, omh-websearch-setup, omh-codebase-onboarding, grounded-citations, arxiv, blocked-page-recovery]
+    fallback_for_tools: [skill_view]
 ---
 
 # Web Research

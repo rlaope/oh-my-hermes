@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: evidence-gated
     related_skills: [omh-source-finder, omh-paper-learning, omh-repro-audit]
+    fallback_for_tools: [skill_view]
 ---
 
 # Systematic Review

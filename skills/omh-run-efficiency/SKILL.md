@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: workflow-surface-gated
     related_skills: [omh-ops-observability-card]
+    fallback_for_tools: [skill_view]
 ---
 
 # Run Efficiency

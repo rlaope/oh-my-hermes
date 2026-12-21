@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: review-gated
     related_skills: [omh-content-operator, omh-visual-qa, omh-files, omh-apps, omh-legal-compliance-review]
+    fallback_for_tools: [skill_view]
 ---
 
 # Localization Review

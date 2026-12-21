@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: workflow-surface-gated
     related_skills: [humanizer]
+    fallback_for_tools: [skill_view]
 ---
 
 # Content Operator

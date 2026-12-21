@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: observed-command-gated
     related_skills: [omh-model-optimization, omh-model-setup, omh-executor-runtime-readiness, ulw-perf, omh-model-compression, omh-heretic]
+    fallback_for_tools: [skill_view]
 ---
 
 # Inference Serving

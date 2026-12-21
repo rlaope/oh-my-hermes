@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: evidence-gated
     related_skills: [omh-agent-board]
+    fallback_for_tools: [skill_view]
 ---
 
 # Running Work Board

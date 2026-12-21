@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: paper-learning-gated
     related_skills: [omh-materials-package, omh-research-department, ulw-research, omh-image-cards]
+    fallback_for_tools: [skill_view]
 ---
 
 # Paper Learning

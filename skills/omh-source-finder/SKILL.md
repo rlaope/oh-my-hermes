@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: source-acquisition-gated
     related_skills: [ulw-research, omh-research-brief, omh-web-research, omh-paper-learning, omh-research-department, omh-materials-package, omh-deliverable-package, omh-image-cards]
+    fallback_for_tools: [skill_view]
 ---
 
 # Source Finder

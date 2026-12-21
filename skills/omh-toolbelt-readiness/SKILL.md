@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: workflow-surface-gated
     related_skills: [omh-external-connector-readiness, omh-executor-runtime-readiness]
+    fallback_for_tools: [skill_view]
 ---
 
 # Toolbelt Readiness

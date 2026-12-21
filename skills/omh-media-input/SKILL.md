@@ -11,6 +11,7 @@ metadata:
     role: guide
     quality_tier: workflow-surface-gated
     related_skills: [omh-voice-input]
+    fallback_for_tools: [skill_view]
 ---
 
 # Media Input Operator

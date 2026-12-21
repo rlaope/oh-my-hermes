@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: accessibility-audit-gated
     related_skills: [omh-frontend, omh-visual-qa, omh-design-quality-gate]
+    fallback_for_tools: [skill_view]
 ---
 
 # Accessibility Audit

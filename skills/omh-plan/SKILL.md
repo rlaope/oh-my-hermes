@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: acceptance-gated
     related_skills: [ulw-plan, ulw-interview, omh-refactor-plan]
+    fallback_for_tools: [skill_view]
 ---
 
 # Plan

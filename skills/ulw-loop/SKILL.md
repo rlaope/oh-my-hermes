@@ -11,6 +11,7 @@ metadata:
     role: planner
     quality_tier: loop-gated
     related_skills: [ulw-work, omh-automation-blueprint]
+    fallback_for_tools: [skill_view]
 ---
 
 # Persistent

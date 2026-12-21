@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: observed-residual-scan
     related_skills: [omh-legal-compliance-review, omh-security-safety-review, omh-data-analysis, omh-github-issue-intake, omh-model-finetuning, omh-support-operations]
+    fallback_for_tools: [skill_view]
 ---
 
 # Data Share Review

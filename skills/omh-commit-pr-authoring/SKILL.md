@@ -11,6 +11,7 @@ metadata:
     role: reviewer
     quality_tier: evidence-ledger-gated
     related_skills: [omh-code-review, omh-github-event-ops, omh-github-issue-intake, omh-content-operator]
+    fallback_for_tools: [skill_view]
 ---
 
 # Commit Pr Authoring

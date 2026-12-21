@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: source-gated
     related_skills: [omh-product-discovery-validation, omh-research-department, omh-feedback-triage, omh-data-analysis, omh-paper-learning, omh-research-brief]
+    fallback_for_tools: [skill_view]
 ---
 
 # Market Research

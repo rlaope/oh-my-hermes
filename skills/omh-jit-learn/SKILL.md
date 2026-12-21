@@ -11,6 +11,7 @@ metadata:
     role: researcher
     quality_tier: source-gated
     related_skills: [omh-workflow-learning, omh-curriculum-design, omh-paper-learning, omh-source-finder, ulw-research]
+    fallback_for_tools: [skill_view]
 ---
 
 # Jit Learn

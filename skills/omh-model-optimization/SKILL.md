@@ -11,6 +11,7 @@ metadata:
     role: tracker
     quality_tier: evidence-gated
     related_skills: [omh-model-setup, ulw-perf, omh-model-compression, omh-heretic, omh-inference-serving, omh-model-finetuning]
+    fallback_for_tools: [skill_view]
 ---
 
 # Model Optimization

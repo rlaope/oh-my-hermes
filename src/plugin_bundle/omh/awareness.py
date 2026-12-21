@@ -7281,12 +7281,9 @@ def awareness_primer_payload() -> dict[str, object]:
             "local artifacts and evidence records",
         ],
         "tool_hints": [
-            "Use omh_context when Hermes needs the compact OMH mental model, generic-tool checkpoint, and message-specific route hint in one payload.",
-            "Use omh_capabilities action=summary when the user asks what OMH can do or which workflows are available.",
-            "Use omh_recommend when the user gives a natural-language request and Hermes needs the nearest OMH workflow without shell approval.",
-            "Use omh_capabilities for detailed workflow catalog and capability manifest lookup.",
-            "Use omh_probe when the user asks whether OMH is installed, what is missing, or what the next setup/runtime evidence step should be.",
-            "Use omh_status or omh_hud for metadata-only runtime state.",
+            "Load the omh-routing skill (its references/catalog-index.md lists every workflow) when the user asks what OMH can do or which workflow fits.",
+            "Load the omh-doctor skill when the user asks whether OMH is installed or what is missing.",
+            "Use omh_status for metadata-only runtime state.",
             (
                 f"Keep one plan checklist, never two: omh_todo for {OMH_TODO_HELD_PLANS}, "
                 f"else {NATIVE_TODO_TOOL} when "
@@ -7416,7 +7413,7 @@ def awareness_primer_context() -> str:
             # `tool_hints` alone, a "remember this" turn called Hermes' native
             # `memory` tool directly and omh_memory zero times.
             (
-                "Expand on need: omh_context, omh_capabilities, omh_status/omh_hud. "
+                "Expand on need: the omh-routing skill, omh_status. "
                 "Durable facts: omh_remember or omh_memory(capture), not Hermes."
             ),
         ]
@@ -7487,7 +7484,7 @@ def awareness_shared_context_markdown() -> str:
 def awareness_workflow_context_markdown(skill_name: str) -> str:
     payload = awareness_primer_payload()
     lane = _lane_for_skill(skill_name, payload["lanes"])
-    lane_line = "Use `omh_recommend` or the `oh-my-hermes` router for workflow choice, and `omh_capabilities` for manifest detail."
+    lane_line = "Use the `omh-routing` skill for workflow choice; its `references/catalog-index.md` lists every workflow."
     if lane:
         lane_line = f"Current lane: **{lane['label']}** - {lane['use_for']}."
     return "\n".join(

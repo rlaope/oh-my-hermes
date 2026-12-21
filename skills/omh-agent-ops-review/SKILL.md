@@ -10,6 +10,7 @@ metadata:
     phase: manager-review
     role: tracker
     quality_tier: workflow-surface-gated
+    fallback_for_tools: [skill_view]
 ---
 
 # Agent Ops Review

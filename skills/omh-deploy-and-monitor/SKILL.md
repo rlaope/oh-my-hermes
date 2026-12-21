@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: release-gated
     related_skills: [omh-live-incident-response, omh-release-cut, omh-iac-change]
+    fallback_for_tools: [skill_view]
 ---
 
 # Deploy And Monitor

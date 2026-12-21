@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: incident-command-gated
     related_skills: [omh-reliability-review, omh-support-operations, omh-deploy-and-monitor, omh-apps, omh-production-audit]
+    fallback_for_tools: [skill_view]
 ---
 
 # Live Incident Response

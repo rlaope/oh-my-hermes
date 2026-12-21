@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: design-orchestration-gated
     related_skills: [omh-design-quality-gate, omh-frontend, omh-accessibility-audit, omh-visual-qa]
+    fallback_for_tools: [skill_view]
 ---
 
 # Design Orchestration

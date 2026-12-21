@@ -11,6 +11,7 @@ metadata:
     role: operator
     quality_tier: design-pro-gated
     related_skills: [omh-image-cards, omh-decision-prototype, omh-materials-package, omh-deliverable-package]
+    fallback_for_tools: [skill_view]
 ---
 
 # Design Quality Gate

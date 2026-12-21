@@ -11,6 +11,7 @@ metadata:
     role: handoff-guide
     quality_tier: handoff-gated
     related_skills: [omh-executor-runtime-readiness, ulw-work, claude-code, codex, opencode]
+    fallback_for_tools: [skill_view]
 ---
 
 # Maestro
