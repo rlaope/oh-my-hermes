@@ -727,11 +727,19 @@ def _upsert_entity_row(
     else:
         first_seen = min(str(row[0]), seen_at)
         last_seen = max(str(row[1]), seen_at)
+        if (first_seen, last_seen) == (row[0], row[1]):
+            return ent_id
         conn.execute(
             "UPDATE entities SET first_seen = ?, last_seen = ? WHERE entity_id = ?",
             (first_seen, last_seen, ent_id),
         )
     return ent_id
+
+
+# Only a rebuild starts with empty target scopes and processes
+# nondecreasing timestamps. Each relation then has one current destination,
+# possibly supported by many independent records.
+_OpenEdges = dict[tuple[str, str, str], tuple[str, list[str]]]
 
 
 def _upsert_bitemporal_edge(
@@ -746,6 +754,7 @@ def _upsert_bitemporal_edge(
     recorded_at: str,
     src_type: str = "entity",
     dst_type: str = "entity",
+    rebuilding: _OpenEdges | None = None,
 ) -> str | None:
     if contains_credential_like_material(f"{src_name} {dst_name}"):
         return None
@@ -770,6 +779,55 @@ def _upsert_bitemporal_edge(
     if existing_same is not None:
         return new_edge_id
 
+    if rebuilding is None:
+        new_valid_to, new_superseded_by = _fit_edge_interval(
+            conn, scope_key, src_id, rel, dst_id, valid_from, new_edge_id,
+        )
+    else:
+        # No successor can exist in an ordered rebuild. Repeated evidence
+        # extends the open group without reading it. A destination change
+        # closes each prior edge exactly once, including equal-time ties.
+        key = (scope_key, src_id, rel)
+        current = rebuilding.get(key)
+        if current is None or current[0] != dst_id:
+            if current is not None:
+                conn.executemany(
+                    "UPDATE edges SET valid_to = ?, superseded_by = ? WHERE edge_id = ?",
+                    ((valid_from, new_edge_id, prior) for prior in current[1]),
+                )
+            current = rebuilding[key] = (dst_id, [])
+        current[1].append(new_edge_id)
+        new_valid_to = new_superseded_by = None
+
+    conn.execute(
+        """
+        INSERT INTO edges(
+            edge_id, src_entity, relation, dst_entity, record_id,
+            scope_key, valid_from, valid_to, recorded_at, superseded_by
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            new_edge_id,
+            src_id,
+            rel,
+            dst_id,
+            record_id,
+            scope_key,
+            valid_from,
+            new_valid_to,
+            recorded_at,
+            new_superseded_by,
+        ),
+    )
+    return new_edge_id
+
+
+def _fit_edge_interval(
+    conn: sqlite3.Connection, scope_key: str, src_id: str, rel: str,
+    dst_id: str, valid_from: str, new_edge_id: str,
+) -> tuple[str | None, str | None]:
+    """Incremental writes may arrive out of order and must inspect both sides."""
     # 1. Shorten any conflicting predecessor edge whose validity interval covers `valid_from`
     #    (both open-ended active edges and previously closed [T1, T3) intervals when inserting T2).
     covering_rows = conn.execute(
@@ -812,29 +870,7 @@ def _upsert_bitemporal_edge(
 
     new_valid_to = str(successor[1]) if successor is not None else None
     new_superseded_by = str(successor[0]) if successor is not None else None
-
-    conn.execute(
-        """
-        INSERT INTO edges(
-            edge_id, src_entity, relation, dst_entity, record_id,
-            scope_key, valid_from, valid_to, recorded_at, superseded_by
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            new_edge_id,
-            src_id,
-            rel,
-            dst_id,
-            record_id,
-            scope_key,
-            valid_from,
-            new_valid_to,
-            recorded_at,
-            new_superseded_by,
-        ),
-    )
-    return new_edge_id
+    return new_valid_to, new_superseded_by
 
 
 def upsert_entity_edge(
@@ -1052,6 +1088,7 @@ def sync_records_to_graph(
                 conn.execute(f"DELETE FROM edges WHERE scope_key IN ({placeholders});", normalized_scopes)
                 conn.execute(f"DELETE FROM entities WHERE scope_key IN ({placeholders});", normalized_scopes)
 
+        rebuilding: _OpenEdges | None = {} if rebuild else None
         for valid_from, record_id, scope_key, record in prepared:
             extra = record_triples.get(record_id) if record_triples else None
             entities, triples = _record_entities_and_triples(record, extra_triples=extra)
@@ -1076,6 +1113,7 @@ def sync_records_to_graph(
                     recorded_at=rec_at,
                     src_type=entity_types.get(src_name, "entity"),
                     dst_type=entity_types.get(dst_name, "entity"),
+                    rebuilding=rebuilding,
                 )
         conn.commit()
         if normalized_scopes is not None:

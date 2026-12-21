@@ -99,7 +99,11 @@ runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
   `room=<record_type>` during `omh memory export-wiki`.
 - **Bitemporal graph, reflect, and benchmark**: `graph.sqlite` binds every
   entity and edge to `<kind>:<ref>` `scope_key`, never crosses scope
-  boundaries, and opens read-only paths with `connect_readonly(...,
+  boundaries, and rebuilds cleared scopes in timestamp order. The rebuild
+  tracks open edge IDs per scope, source and relation for the duration of
+  that transaction. A change of destination closes every open copy. Late
+  individual writes still check both adjacent intervals. The graph reader
+  opens read-only paths with `connect_readonly(...,
   immutable=True)` when `no_disk_writes=True` (refusing warm `-wal`/`-journal`
   sidecars so zero `-shm` files are created). `omh memory reflect` is dry-run
   by default and defaults to `("user-global:default",)` when no repo/scope is

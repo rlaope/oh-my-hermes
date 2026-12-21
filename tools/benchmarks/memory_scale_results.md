@@ -285,3 +285,30 @@ flight. All 120 target texts per arm were present.
 
 The save workload starts empty. It does not measure saving into the
 100,000-record read fixture. Both arms use the same OMH review path.
+
+### Reversing the read order
+
+A second pair ran the candidate first and baseline second, with the same
+revision pair, clock, five queries and verified input files. The warm
+medians were 9,131.17 → 5,290.89 ms wall and 8,011.72 → 4,840.88 ms CPU,
+shown in baseline → candidate order. Peak RSS was 1,420.28 → 974.18 MB.
+All ten responses and the fresh-session response matched again.
+Pooling the ten warm samples per arm across both runs gives 9,139.66 →
+5,330.53 ms wall and 7,973.94 → 4,998.51 ms CPU.
+
+### Rebuilding repeated graph edges
+
+An extra shutdown check on the populated profile exposed repeated
+interval queries for identical relations. The ordered rebuild in this
+change was timed separately against `4f569b5dc` with 5,000 distinct
+record IDs. Use the first admitted service fixture above, vary the
+component and cluster number in the summary, keep one scope and one
+approval time, and run `sync_records_to_graph` with `rebuild=True` and
+`recorded_at="2031-06-15T12:00:00Z"` in an empty directory.
+
+In one process per revision, baseline then candidate, the complete
+5,000-edge rebuild took 10.22 → 2.76 seconds wall and 10.07 → 2.69
+seconds CPU. Both returned 5,000 active edges. All columns of both
+tables, sorted by primary key, had the same SHA-256 digest. This times
+graph synchronization alone. The regression test compares whole rows
+against incremental insertion and exercises historical backfills.
