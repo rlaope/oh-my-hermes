@@ -393,7 +393,7 @@ def _diff_removed_and_added(diff_text: str) -> tuple[list[str], list[str]]:
     """`(-, +)` line bodies from unified-diff text, headers and hunks skipped."""
     removed: list[str] = []
     added: list[str] = []
-    for raw_line in diff_text.splitlines():
+    for raw_line in diff_text.replace("\r\n", "\n").split("\n"):
         if raw_line.startswith(("---", "+++", "@@")):
             continue
         if raw_line.startswith("-"):

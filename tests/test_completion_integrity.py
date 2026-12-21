@@ -305,6 +305,12 @@ class CompletionIntegrityGuardDeletionTests(unittest.TestCase):
         "+    pass\n"
     )
 
+    def test_unicode_text_in_one_added_line_is_not_a_removed_guard(self) -> None:
+        verdict = classify_completion_integrity(
+            changed_files=[{"path": "src/example.py", "diff": "@@\n+ # example\u2028-    raise PermissionError()\n"}],
+        )
+        self.assertFalse(verdict["refused"], verdict)
+
     def test_a_deleted_refusal_line_with_no_new_negative_case_is_refused(self) -> None:
         verdict = classify_completion_integrity(
             changed_files=[{"path": "src/security/gate.py", "diff": self._GUARD_DIFF}],
