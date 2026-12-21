@@ -47,6 +47,24 @@ describe("summary", () => {
 });
 
 describe("fromDag on real (redacted) runs", () => {
+  it("waits for a repaired verifier and keeps a second failure open", () => {
+    const attempts = [{ outcome: "failed", settled_at: 1 }];
+    const record: DagRecord = {
+      run: "r", session_id: "s", repairs: { check: [["fix"]] },
+      nodes: [{ id: "check", role: "verify", attempts }, { id: "fix", attempts: [{ outcome: "accepted", handed_out_at: 2 }] }],
+    };
+    const waiting = fromDag(record, "kami");
+    expect(waiting.state).toBe("running");
+    expect(waiting.nodes[0].state).toBe("waiting");
+    expect(countsOf(waiting)).toEqual({ nodes: 2, done: 1, failed: 0, running: 0 });
+    attempts.push({ outcome: "blocked", settled_at: 3 });
+    const failed = fromDag(record, "kami");
+    expect(failed.state).toBe("failed");
+    expect(countsOf(failed)).toEqual({ nodes: 2, done: 1, failed: 1, running: 0 });
+    attempts[1].outcome = "accepted";
+    expect(fromDag(record, "kami").state).toBe("done");
+  });
+
   it("fan-out with a failed attempt and a repair: failed node stays failed, the run is done", () => {
     const run = fromDag(rec("codex-coexist.json"), "kami");
     expect(run.id).toBe("dag:20261102_235818_fcfb1bdd/codex-coexist");

@@ -4767,6 +4767,19 @@ def dag_criterion_reads(record: dict, ids: list[str]) -> dict[str, tuple[str, st
     return found
 
 
+def _dag_recheck_due(root: dict, group: list[dict], cycles: int) -> bool:
+    """Mirror dag_run._group_answers_last_failure, including records from before the answers stamp."""
+    failed = [a for a in root["attempts"] if a["outcome"] in ("failed", "blocked")]
+    stamp = group[0].get("answers")
+    if type(stamp) is int and all(m.get("answers") == stamp for m in group):
+        return len(failed) == stamp
+    first_attempts = [(m.get("attempts") or [None])[0] for m in group]
+    starts = [_num(a.get("handed_out_at")) if isinstance(a, dict) else None for a in first_attempts]
+    if None not in starts and all("ended" in a for a in failed):
+        return max(a["ended"] for a in failed) <= min(starts)
+    return len(failed) <= cycles
+
+
 def dag_to_run(record: dict, bot: str, handoffs=()) -> dict:
     """One `omh_dag/v1` record as an AgentRun (src/lib/runs.ts has the same mapping as `fromDag`, but for what only
     this side reads from the verify attempts: each criterion's status, the count and an attempt's own read)."""
@@ -4838,11 +4851,27 @@ def dag_to_run(record: dict, bot: str, handoffs=()) -> dict:
     superseded = {m for g in groups.values() if isinstance(g, list) for older in g[:-1] if isinstance(older, list)
                   for m in older if by_id.get(m, {}).get("state") != "done"}
 
+    # Fixes answer one failure. Only the verifier itself can pass a check.
+    source = {n["id"]: n for n in raw}
+    for target, cycles in groups.items():
+        root = by_id.get(target)
+        if not root or root["state"] not in ("failed", "blocked") or not isinstance(cycles, list) or not cycles:
+            continue
+        latest = cycles[-1]
+        if not isinstance(latest, list) or not latest or not all(by_id.get(m, {}).get("state") == "done" for m in latest):
+            continue
+        members = [source[m] for m in latest]
+        if _dag_verifies(source[target]) or any(m.get("reruns_root") for m in members):
+            root["requiresRecheck"] = True
+            if _dag_recheck_due(root, members, len(cycles)):
+                root["state"] = "cancelled" if cancelled else "waiting"
+                root.pop("ended", None)
+
     def satisfied(node) -> bool:
         if node["state"] == "done":
             return True
         latest = (groups.get(node["id"]) or [[]])[-1]
-        return node["state"] in ("failed", "blocked") and bool(latest) and all(
+        return not node.get("requiresRecheck") and node["state"] in ("failed", "blocked") and bool(latest) and all(
             by_id.get(m, {}).get("state") == "done" for m in latest)
 
     live = [node for node in nodes if node["id"] not in superseded]
@@ -4886,7 +4915,8 @@ def repaired_ids(nodes: list[dict]) -> set[str]:
     for n in nodes:
         if n.get("repairOf"):
             fixes.setdefault(n["repairOf"], []).append(n)
-    return {n["id"] for n in nodes if n["state"] in ("failed", "blocked") and fixes.get(n["id"])
+    return {n["id"] for n in nodes if n["state"] in ("failed", "blocked") and not n.get("requiresRecheck")
+            and fixes.get(n["id"])
             and all(m["state"] == "done" for m in fixes[n["id"]])}
 
 
