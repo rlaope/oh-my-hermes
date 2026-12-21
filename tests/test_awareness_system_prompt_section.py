@@ -463,7 +463,7 @@ class DoctorDeliveryTests(SectionTestCase):
             is_first_turn=True,
         )
         context = str((payload or {}).get("context", ""))
-        self.assertIn("[OMH Route Hint]", context)
+        self.assertNotIn("[OMH Route Hint]", context)  # F7: computed, not injected
         self.assertNotIn(awareness_primer_context(), context)
         self.assertEqual(read_awareness_delivery(str(self.omh_home))["delivery_count"], 1)
         # A turn that leaves the primer to the section with nothing else to

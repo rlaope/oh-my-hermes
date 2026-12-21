@@ -4,7 +4,6 @@ from __future__ import annotations
 import unittest
 
 from _local_package import load_local_package
-from _module_patch import patch_modules
 
 load_local_package()
 
@@ -46,61 +45,6 @@ class SearchGuidanceTests(unittest.TestCase):
                     self.assertIn('references/search-examples.md', method)
                     self.assertNotIn('/Users/', method)
                     self.assertNotIn('search_spec/v1', body)
-
-    def test_shipped_examples_execute_real_registered_handler_and_native_producers(self):
-        import json
-        import re
-        from omh.plugin_bundle.omh import register
-        from omh.skills.skill_record import project, skill_record
-        from omh.workflows.search_amplification import build_search_plan, assess_search_coverage
-        from omh.workflows.search_evidence import merge_search_candidates
-
-        class Host:
-            def __init__(self):
-                self.tools = {}
-
-            def register_tool(self, name, toolset, schema, handler, **kwargs):
-                self.tools[name] = handler
-
-            def register_hook(self, *args, **kwargs):
-                pass
-
-        host = Host()
-        register(host)
-        for target in ('hermes', 'agent-skills'):
-            files = project(skill_record('web-research'), target)
-            self.assertIn('omh-web-research/references/search-fields.md', files, 'nested payload definitions must ship')
-            fields = files['omh-web-research/references/search-fields.md']
-            schema = json.loads(re.findall(r'```json\n(.*?)\n```', fields, re.S)[0])
-            self.assertIn('spec', schema['$defs'])
-            self.assertIn('merge_context', schema['$defs'])
-            self.assertIn('assessment_input', schema['$defs'])
-            self.assertIn('read', schema['$defs'])
-            self.assertIn('previous_state', schema['$defs']['assessment_input']['properties'])
-            text = files['omh-web-research/references/search-examples.md']
-            scenarios = json.loads(re.findall(r'```json\n(.*?)\n```', text, re.S)[0])
-            self.assertTrue(scenarios['synthetic_only'])
-            for scenario in scenarios['scenarios']:
-                context = {'session_id': self.id() + target + scenario['name'], 'user_task': scenario['host_request']}
-                for args in scenario['calls']:
-                    payload = args['payload']
-                    if args['action'] == 'plan':
-                        expected = build_search_plan(**payload)
-                    elif args['action'] == 'merge':
-                        expected = merge_search_candidates(**payload)
-                    else:
-                        expected = assess_search_coverage(**payload)
-                    actual = json.loads(host.tools['omh_search'](args, **context))
-                    self.assertFalse(actual['degraded'], actual)
-                    self.assertEqual(actual['result'], expected)
-                    if args['action'] == 'assess' and scenario['name'] == 'bounded_retry':
-                        first = payload['observations']['previous_state'] is None
-                        self.assertEqual(actual['result']['follow_up'], 'search_once' if first else 'partial_answer')
-                        self.assertEqual(actual['result']['follow_up_query_ids'], ['q1'] if first else [])
-                self.assertEqual(actual['result']['follow_up'], scenario['expected_follow_up'])
-            self.assertIn('search_once', text)
-            self.assertIn('full_text', text)
-            self.assertNotIn('/Users/', fields + text)
 
     def test_user_document_states_support_privacy_and_unmeasured_targets(self):
         from pathlib import Path
@@ -146,23 +90,6 @@ class SearchGuidanceTests(unittest.TestCase):
                         self.assertIn(ref.removeprefix('#/$defs/'), schema['$defs'])
                     examples = (base / 'references/search-examples.md').read_text(encoding='utf-8')
                     self.assertTrue(json.loads(re.findall(r'```json\n(.*?)\n```', examples, re.S)[0])['synthetic_only'])
-
-    def test_helper_failures_match_the_documented_fallback(self):
-        import json
-        from omh.plugin_bundle.omh.tools.search_tool import omh_search_handler
-        from omh.skills.search_payloads import example_scenarios
-        from omh.skills.search_guidance import METHOD
-
-        args = example_scenarios()['scenarios'][0]['calls'][0]
-        unavailable = json.loads(omh_search_handler(args))
-        self.assertEqual(unavailable['error'], 'host_context_unavailable')
-        with patch_modules({'omh.workflows.search_amplification': None}):
-            unavailable = json.loads(omh_search_handler(args, session_id=self.id(), user_task='Synthetic backend unavailable'))
-        self.assertEqual(unavailable['error'], 'backend_unavailable')
-        self.assertNotIn('result', unavailable)
-        for reason in ('plugin is disabled', 'tool is absent/disabled', 'backend is unavailable',
-                       'host context is unavailable', 'capacity is exhausted'):
-            self.assertIn(reason, ' '.join(METHOD.split()))
 
     def test_specialist_procedure_generated_parity(self):
         from pathlib import Path

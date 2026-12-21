@@ -1,5 +1,4 @@
 """Search registration parity, conservative families and schema-size boundaries."""
-import json
 import unittest
 
 from _local_package import load_local_package
@@ -10,7 +9,7 @@ from omh.plugin_bundle.omh import register  # noqa: E402
 from omh.plugin_bundle.omh.metadata import PROVIDED_TOOLS, TOOL_FILE_STEMS  # noqa: E402
 from omh.plugin_bundle.omh.tools import BUILTIN_TOOL_NAMES, builtin_tool_schemas  # noqa: E402
 from omh.capabilities.families import capability_family_projection  # noqa: E402
-from test_search_tool import SearchContext  # noqa: E402
+from _plugin_context import SearchContext  # noqa: E402
 
 
 class PluginToolSurfaceTests(unittest.TestCase):
@@ -30,13 +29,14 @@ class PluginToolSurfaceTests(unittest.TestCase):
         for schema in builtin_tool_schemas():
             self.assertEqual(schema, ctx.tools[schema["name"]][0])
 
-    def test_search_schema_is_compact_not_a_copy_of_all_nested_definitions(self):
-        schema = next(schema for schema in builtin_tool_schemas() if schema["name"] == "omh_search")
-        encoded = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
-        self.assertLess(len(encoded), 2500)
-        self.assertNotIn("$defs", encoded)
-        self.assertEqual(schema["parameters"]["required"], ["action", "payload"])
-        self.assertFalse(schema["parameters"]["additionalProperties"])
+    def test_the_unused_tools_are_not_registered(self):
+        ctx = SearchContext()
+        register(ctx)
+        self.assertEqual(len(ctx.tools), 18)
+        for name in ("omh_search", "omh_interact", "omh_document_plan", "omh_source_trust", "omh_hud",
+                     "omh_resume", "omh_team", "omh_recommend", "omh_capabilities", "omh_context",
+                     "omh_probe", "omh_route_answer"):
+            self.assertNotIn(name, ctx.tools)
 
     def test_learn_and_gather_family_names_optional_helper_without_retrieval_claim(self):
         family = next(row for row in capability_family_projection()["families"] if row["id"] == "learn_and_gather")

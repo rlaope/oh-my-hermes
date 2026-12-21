@@ -416,13 +416,9 @@ class RuntimeBindingReviewTests(unittest.TestCase):
 
     def test_native_model_home_overrides_are_rejected_before_observation(self):
         tools = {'delegate_route': ('omh_delegate_route', {'action': 'status'}),
-                 'probe': ('omh_probe', {}), 'status': ('omh_status', {}), 'hud': ('omh_hud', {}),
-                 'todo': ('omh_todo', {'action': 'show'}), 'chat': ('omh_interact', {'message': 'hello'}),
-                 'run_summary': ('omh_run_summary', {}),
-                 'document_plan': ('omh_document_plan', {'action': 'show', 'plan_id': '0123456789ab'}),
-                 'route_answer': ('omh_route_answer', {'question_digest': '0' * 64,
-                                                       'answered_by': 'main_model',
-                                                       'route_choice': 'none'})}
+                 'status': ('omh_status', {}),
+                 'todo': ('omh_todo', {'action': 'show'}),
+                 'run_summary': ('omh_run_summary', {})}
         with patch_modules(native_modules(self.home, self.store)):
             for file, (name, args) in tools.items():
                 module = importlib.import_module('omh.plugin_bundle.omh.tools.' + file + '_tool')
@@ -510,7 +506,7 @@ class RuntimeBindingReviewTests(unittest.TestCase):
         self.assertFalse(self.store.exists())
 
     def test_native_home_schema_descriptions_state_the_refusal(self):
-        for name in ('chat', 'delegate_route', 'hud', 'probe', 'run_summary', 'status', 'todo'):
+        for name in ('delegate_route', 'run_summary', 'status', 'todo'):
             module = importlib.import_module('omh.plugin_bundle.omh.tools.' + name + '_tool')
             for symbol, schema in vars(module).items():
                 if not symbol.startswith('OMH_') or not symbol.endswith('_SCHEMA'):

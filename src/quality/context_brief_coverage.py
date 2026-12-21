@@ -251,8 +251,8 @@ def _evaluate_context_brief_case(case: ContextBriefCoverageCase, *, source: str)
             issues.append(
                 f"expected catalog next action {case.expected_next_action}, observed {observed['catalog_next_action']}"
             )
-        if observed["catalog_recommended_tool"] != "omh_capabilities":
-            issues.append(f"expected omh_capabilities, observed {observed['catalog_recommended_tool']}")
+        if observed["catalog_recommended_tool"] != "skill_view":
+            issues.append(f"expected skill_view, observed {observed['catalog_recommended_tool']}")
     else:
         if observed["route_hint_status"] != "hinted":
             issues.append(f"expected hinted route, observed {observed['route_hint_status']}")

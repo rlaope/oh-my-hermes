@@ -31,7 +31,7 @@ class ContextBriefCoverageTests(unittest.TestCase):
         catalog = cases["catalog-picker-without-shell-approval"]
         self.assertTrue(catalog["observed"]["catalog_question"])
         self.assertEqual(catalog["observed"]["catalog_next_action"], "show_workflow_picker")
-        self.assertEqual(catalog["observed"]["catalog_recommended_tool"], "omh_capabilities")
+        self.assertEqual(catalog["observed"]["catalog_recommended_tool"], "skill_view")
 
         coding_status = cases["coding-progress-status"]
         self.assertEqual(coding_status["observed"]["primary_workflow"], "ulw-work")

@@ -37,7 +37,6 @@ from omh.maintenance import advisory
 from omh.maintenance.advisory import check_workflow_engine_reach
 from omh.maintenance.doctor import doctor_ok, run_doctor, run_doctor_advisories
 from omh.paths import OmhPaths, resolve_paths
-from omh.plugin_bundle.omh.tools import probe_tool
 from omh.skills.catalog import omh_skill_install_path, ulw_inventory_payload
 from omh.system import paths as system_paths
 
@@ -49,11 +48,6 @@ _LINKS = unittest.skipIf(os.name == "nt", "the managed layout under test is buil
 
 def _engine_entry(paths: OmhPaths):
     return {entry.check_id: entry for entry in run_doctor_advisories(paths).entries}["workflow_engine_reach"]
-
-
-def _probe_rows(home: Path, hermes: Path) -> dict[str, dict[str, str]]:
-    rows = probe_tool._standalone_capabilities(home, hermes, {}, {}, plugin_observation=None)
-    return {row["name"]: row for row in rows}
 
 
 class _ManagedHome:
@@ -142,74 +136,6 @@ class WorkflowEngineReachMeasuresThePackInUseTests(unittest.TestCase):
 
 
 @_LINKS
-class StandaloneProbeReadsThePackInUseTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
-        self.home = _ManagedHome(self.root)
-        self.enterContext(mock.patch.dict(os.environ, self.home.env()))
-
-    def _rows(self) -> dict[str, dict[str, str]]:
-        return _probe_rows(self.home.omh_home, self.home.hermes)
-
-    def test_every_accepted_spelling_of_the_managed_pack_reads_registered(self) -> None:
-        self.home.freeze_pre_pointer_copy()
-        spellings = {
-            "pointer": self.home.pointer,
-            "pointer with trailing slash": f"{self.home.pointer}/",
-            "generation": self.home.pack,
-            "another generation": self.home.managed_root / "generations" / "g1" / "skills",
-            "pre-pointer": self.home.omh_home / "skills",
-        }
-        for label, entry in spellings.items():
-            with self.subTest(spelling=label):
-                self.home.register(entry)
-                row = self._rows()["external_skill_dirs"]
-                self.assertEqual(row["status"], "available", row["message"])
-
-    def test_a_config_naming_no_managed_pack_still_reads_missing(self) -> None:
-        self.home.register(self.root / "someone-elses" / "skills")
-        row = self._rows()["external_skill_dirs"]
-        self.assertEqual(row["status"], "missing")
-
-    def test_an_inline_list_naming_the_pointer_reads_registered(self) -> None:
-        (self.home.hermes / "config.yaml").write_text(
-            f"skills:\n  external_dirs: [/elsewhere/team-skills, '{self.home.pointer}']  # managed\n", encoding="utf-8"
-        )
-        self.assertEqual(self._rows()["external_skill_dirs"]["status"], "available")
-
-    def test_managed_skills_reflects_the_pack_in_use_in_both_shapes(self) -> None:
-        self.home.register(self.home.pointer)
-        row = self._rows()["managed_skills"]
-        self.assertEqual(row["status"], "available", row)
-        self.assertTrue(row["evidence"].startswith(str(self.home.pack)), row["evidence"])
-
-        self.home.freeze_pre_pointer_copy()
-        row = self._rows()["managed_skills"]
-        self.assertEqual(row["status"], "available")
-        self.assertTrue(row["evidence"].startswith(str(self.home.pack)), row["evidence"])
-
-    def test_a_home_with_no_install_still_reads_missing(self) -> None:
-        bare = self.root / "bare-omh"
-        row = _probe_rows(bare, self.home.hermes)["managed_skills"]
-        self.assertEqual(row["status"], "missing")
-
-    def test_the_bundle_root_matches_the_package_reading(self) -> None:
-        cases = {
-            "explicit venv": {"OMH_VENV_DIR": str(self.root / "venvs" / "omh" / "venv")},
-            "xdg": {"OMH_VENV_DIR": "", "XDG_DATA_HOME": str(self.root / "xdg")},
-            "home": {"OMH_VENV_DIR": "", "XDG_DATA_HOME": "", "HOME": str(self.root), "USERPROFILE": str(self.root)},
-        }
-        for label, env in cases.items():
-            with self.subTest(case=label), mock.patch.dict(os.environ, env):
-                for key, value in env.items():
-                    if not value:
-                        os.environ.pop(key, None)
-                expected = system_paths.managed_command_root()
-                actual = probe_tool._managed_command_root()
-                self.assertIsNotNone(actual)
-                self.assertEqual(actual.resolve(), expected.resolve())
-
-
 @_LINKS
 class DoctorReadsThroughTheBootstrapLegacyLinkTests(unittest.TestCase):
     """#2378: a migrated host's doctor ran into the support reader's link refusal."""

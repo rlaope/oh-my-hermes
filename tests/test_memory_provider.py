@@ -1867,30 +1867,6 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
         payload = build_chat_interaction_payload("hello", source="slack")
         self.assertNotIn("memory_consolidation_notice", payload)
 
-    def test_the_real_plugin_tool_carries_it_on_both_paths(self) -> None:
-        from omh.plugin_bundle.omh.tools.chat_tool import omh_interact_handler
-
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            self._due_paths(root)
-            with patch.dict(os.environ, {"OMH_HOME": str(root / ".omh"), "HERMES_HOME": str(root / ".hermes")}):
-                for record_session in (True, False):
-                    with self.subTest(record_session=record_session):
-                        out = json.loads(
-                            omh_interact_handler(
-                                {
-                                    "message": "PR 하나 올리고 싶은데 도와줘",
-                                    "source": "slack",
-                                    "record_session": record_session,
-                                    "omh_home": str(root / ".omh"),
-                                    "hermes_home": str(root / ".hermes"),
-                                }
-                            )
-                        )
-                        self.assertIn("memory_consolidation_notice", out)
-                        self.assertIn(self.NOTICE_KO, str(out["chat_response"]["body"]))
-
-
 class RetirementSignalTests(unittest.TestCase):
     """Only a consolidation-shaped write may retire a brief.
 

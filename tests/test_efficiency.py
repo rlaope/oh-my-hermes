@@ -468,9 +468,10 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertNotIn("consider OMH before generic tools", primer_context)
         self.assertIn("Use message-specific route hints", primer_context)
         self.assertIn("not observed execution", primer_context)
-        self.assertIn("omh_context", primer_context)
-        self.assertIn("omh_capabilities", primer_context)
-        self.assertIn("omh_status/omh_hud", primer_context)
+        self.assertIn("the omh-routing skill", primer_context)
+        self.assertIn("omh_status", primer_context)
+        for gone in ("omh_context", "omh_capabilities", "omh_hud"):
+            self.assertNotIn(gone, primer_context)
         self.assertNotIn("Common cues:", primer_context)
         self.assertNotIn("Pattern cards:", primer_context)
         self.assertNotIn("Tools:", primer_context)
@@ -817,7 +818,7 @@ class EfficiencyContractTests(unittest.TestCase):
             payload["omh_context_brief"]["route_hint"]["primary_next_action"],
             "show_coding_handoff_status",
         )
-        self.assertIn("next_action=show_coding_handoff_status", payload["context"])
+        self.assertNotIn("next_action=show_coding_handoff_status", payload["context"])  # F7: not injected
         self.assertEqual(cache_info.misses, 1)
         self.assertEqual(cache_info.hits, 0)
 

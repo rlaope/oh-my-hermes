@@ -12,23 +12,14 @@ def hook_manifest() -> dict[str, object]:
                 "name": name,
                 "supported_by_plugin_bundle": True,
                 "supported_by_wrapper_contract": name
-                in {
-                    "omh_status",
-                    "omh_hud",
-                    "omh_capabilities",
-                    "omh_context",
-                    "omh_probe",
-                    "omh_recommend",
-                    "omh_interact",
-                },
+                in {"omh_status"},
                 # A host without the plugin can still reach these through the
                 # command line. `omh_loop` belongs here because `omh loop`
                 # covers every action the tool exposes and more, so a host that
                 # cannot load the tool loses no Loop capability -- only the
                 # shell-free path to it.
                 "supported_by_cli_backend": name
-                in {"omh_capabilities", "omh_context", "omh_probe", "omh_recommend", "omh_interact",
-                    "omh_loop"},
+                in {"omh_loop"},
                 "cli_backend_surface": _cli_backend_surface(name),
                 "observed_in_this_environment": False,
             }
@@ -82,16 +73,6 @@ def _wrapper_event(name: str, payload_fields: tuple[str, ...]) -> dict[str, obje
 
 
 def _cli_backend_surface(name: str) -> str:
-    if name == "omh_interact":
-        return "omh chat interact"
-    if name == "omh_capabilities":
-        return "omh capabilities"
-    if name == "omh_context":
-        return "omh context brief"
-    if name == "omh_probe":
-        return "omh probe"
-    if name == "omh_recommend":
-        return "omh recommend"
     if name == "omh_loop":
         return "omh loop"
     if name == "omh_todo":

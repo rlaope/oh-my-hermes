@@ -149,13 +149,6 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "reader error can only remove the tool, never enable a send.",
     ),
     ClassifiedSite(
-        "src/plugin_bundle/omh/tools/team_tool.py",
-        "_host_floor",
-        INTENTIONAL,
-        "Hermes' own command floor raising is not a yes: the team command is refused with the named "
-        "reason host_command_floor_unavailable, so a check is never run past a floor that failed.",
-    ),
-    ClassifiedSite(
         "src/plugin_bundle/omh/tools/jev_ask_tool.py",
         "jev_ask_available",
         INTENTIONAL,
@@ -441,21 +434,6 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "`delivery_record_failures` and the refusal is returned unchanged; only the record row is lost.",
     ),
     ClassifiedSite(
-        "src/plugin_bundle/omh/tools/chat_tool.py",
-        "omh_interact_handler",
-        INTENTIONAL,
-        "Already carries the #637 split: ImportError/ModuleNotFoundError takes "
-        "`_fallback_interaction`, any other exception takes `_backend_error_interaction` with the "
-        "error type.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/tools/context_tool.py",
-        "_context_brief",
-        INTENTIONAL,
-        "Fixed by #637: returns `_package_context_error(...)` under the distinct "
-        "`package_context_error` source instead of `standalone_plugin_bundle_fallback`.",
-    ),
-    ClassifiedSite(
         "src/plugin_bundle/omh/tools/memory_tool.py",
         "_memory_bridge",
         INTENTIONAL,
@@ -495,21 +473,6 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "Returns the distinct `bundle_memory_error` source plus a sanitized error type. Reporting "
         "`due: false` instead would say consolidation is not needed when the truth is that OMH "
         "could not work out whether it was.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/tools/recommend_tool.py",
-        "_recommendations",
-        INTENTIONAL,
-        "Fixed by #637: returns the distinct `package_recommend_error` source plus a sanitized "
-        "error type instead of `standalone_plugin_bundle_fallback`.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/tools/recommend_tool.py",
-        "_route_summary",
-        INTENTIONAL,
-        "The `route` key is additive beside a ranking that already computed: a chat import or "
-        "decision failure returns `route: None` -- the same value the standalone fallback "
-        "reports -- and never empties `recommendations` or relabels the source.",
     ),
     ClassifiedSite(
         "src/workflows/memory_store.py",
@@ -871,16 +834,6 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "handoff_checked false and that reason on the attempt, its row and its say, and every view "
         "shows `handoff not checked`. At the first hand-out it keeps this host's handoff path for the "
         "run, as before the backend was read.",
-    ),
-    ClassifiedSite(
-        "src/plugin_bundle/omh/tools/search_tool.py",
-        "omh_search_handler",
-        INTENTIONAL,
-        "Unexpected failures from the delegated search backend become the distinct "
-        "`package_backend_error` result, separate from successful `result` output and the "
-        "`backend_unavailable` optional-dependency path. The handler exposes only that fixed "
-        "classification, never the exception message or raw backend body, so failure is surfaced "
-        "without leaking search content.",
     ),
     ClassifiedSite(
         "src/plugin_bundle/omh/desktop_events.py",
@@ -1289,8 +1242,10 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # 136 -> 137 / 123 -> 124: run_workspace_probe returns a read failure to its original caller (#3721).
 # 137 -> 138 / 124 -> 125: slow-stage diagnostics cannot change pre-tool decisions (#3721).
 # 138 -> 139 / 125 -> 126: dag_run.settle fails closed on a check runner error (`check_error`, depth spike).
-EXPECTED_HANDLER_COUNT = 139
-EXPECTED_ANCHOR_COUNT = 126
+# 139 -> 133 / 126 -> 120: F7 deleted chat_tool, context_tool, recommend_tool (2), search_tool and
+# team_tool, whose six classified handlers went with them.
+EXPECTED_HANDLER_COUNT = 133
+EXPECTED_ANCHOR_COUNT = 120
 
 
 class DerivedSite(NamedTuple):

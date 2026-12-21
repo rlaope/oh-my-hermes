@@ -21,7 +21,6 @@ from omh.plugin_bundle.omh import (
     pr_delivery,
     runtime_reader,
 )
-from omh.plugin_bundle.omh.tools import probe_tool
 from omh.workflows import _memory_lifecycle_scan, _memory_migration_scan, research_receipt_check
 
 LABEL = "a\u0085b\u2028c\u2029d"
@@ -51,7 +50,6 @@ class RuntimeJsonlFramingTests(unittest.TestCase):
         for reader in (runtime_reader._read_jsonl, runtime_reader._read_hud_jsonl):
             with self.subTest(reader=reader.__name__):
                 self.assertEqual(reader(path), [json.loads(line)])
-        self.assertEqual(probe_tool._latest_plugin_observation(self.home), json.loads(line))
 
     def test_memory_journal(self) -> None:
         path = self.home / "write_journal.jsonl"

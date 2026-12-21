@@ -35,22 +35,6 @@ class ResearchLaneSkillTextTests(unittest.TestCase):
         limits = self.refs[("long-document-reading", "references/hermes-pdf-limits.md")]
         self.assertIn("`pdfplumber`; `--meta` also `pypdf`", limits)
 
-    def test_the_ledger_text_names_only_fields_the_plan_tool_has(self) -> None:
-        from pathlib import Path
-
-        from omh.plugin_bundle.omh.tools.document_plan_tool import OMH_DOCUMENT_PLAN_SCHEMA
-
-        properties = OMH_DOCUMENT_PLAN_SCHEMA["parameters"]["properties"]
-        self.assertEqual(properties["action"]["enum"], ["plan", "show", "mark"])
-        body = self.bodies["long-document-reading"]
-        for field in ("source", "pages", "outline", "plan_id", "budget_chars", "chunk", "state"):
-            with self.subTest(field=field):
-                self.assertIn(field, properties)
-                self.assertIn(field, body)
-        self.assertEqual(properties["outline"]["items"]["required"], ["title", "page"])
-        planner = Path(__import__("omh.plugin_bundle.omh.document_chunk_plan", fromlist=["x"]).__file__).read_text()
-        self.assertIn("read_window", planner)
-
     def test_data_analysis_computes_with_code_and_guards_statistics(self) -> None:
         body = self.bodies["data-analysis"] + "\n" + self.refs.get(("data-analysis", "references/full-contract.md"), "")
         self.assertIn("loaded with code", body)

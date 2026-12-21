@@ -51,28 +51,11 @@ class HookManifestTests(unittest.TestCase):
         hooks = {item["name"]: item for item in manifest["plugin_hooks"]}
         events = {item["name"]: item for item in manifest["wrapper_events"]}
 
-        self.assertIn("omh_capabilities", tools)
-        self.assertTrue(tools["omh_capabilities"]["supported_by_plugin_bundle"])
-        self.assertTrue(tools["omh_capabilities"]["supported_by_cli_backend"])
-        self.assertFalse(tools["omh_capabilities"]["observed_in_this_environment"])
-        self.assertIn("omh_context", tools)
-        self.assertTrue(tools["omh_context"]["supported_by_plugin_bundle"])
-        self.assertTrue(tools["omh_context"]["supported_by_cli_backend"])
-        self.assertTrue(tools["omh_context"]["supported_by_wrapper_contract"])
-        self.assertEqual(tools["omh_context"]["cli_backend_surface"], "omh context brief")
-        self.assertIn("omh_recommend", tools)
-        self.assertTrue(tools["omh_recommend"]["supported_by_plugin_bundle"])
-        self.assertTrue(tools["omh_recommend"]["supported_by_cli_backend"])
-        self.assertTrue(tools["omh_recommend"]["supported_by_wrapper_contract"])
-        self.assertIn("omh_interact", tools)
-        self.assertTrue(tools["omh_interact"]["supported_by_plugin_bundle"])
-        self.assertTrue(tools["omh_interact"]["supported_by_cli_backend"])
-        self.assertTrue(tools["omh_interact"]["supported_by_wrapper_contract"])
-        self.assertEqual(tools["omh_interact"]["cli_backend_surface"], "omh chat interact")
-        self.assertIn("omh_probe", tools)
-        self.assertTrue(tools["omh_probe"]["supported_by_plugin_bundle"])
-        self.assertTrue(tools["omh_probe"]["supported_by_cli_backend"])
-        self.assertTrue(tools["omh_probe"]["supported_by_wrapper_contract"])
+        # F7: omh_capabilities, omh_context, omh_recommend, omh_interact and omh_probe are not plugin tools.
+        for gone in ("omh_capabilities", "omh_context", "omh_recommend", "omh_interact", "omh_probe"):
+            self.assertNotIn(gone, tools)
+        self.assertTrue(tools["omh_status"]["supported_by_wrapper_contract"])
+        self.assertTrue(tools["omh_loop"]["supported_by_cli_backend"])
         self.assertIn("pre_llm_call", hooks)
         self.assertIn("omh_awareness_primer", hooks["pre_llm_call"]["payload_fields"])
         self.assertIn("omh_context_brief", hooks["pre_llm_call"]["payload_fields"])
@@ -194,7 +177,7 @@ class HookManifestTests(unittest.TestCase):
 
             self.assertIsNotNone(result)
             self.assertIn("[OMH Awareness]", result["context"])
-            self.assertIn("selected=img-summary", result["context"])
+            self.assertNotIn("selected=", result["context"])
             self.assertNotIn("Native bridge status context", result["context"])
             hud_read.assert_not_called()
 
@@ -221,89 +204,9 @@ class HookManifestTests(unittest.TestCase):
 
             matcher.assert_not_called()
             self.assertTrue(all(result is not None for result in results))
-            self.assertTrue(all("[OMH Route Hint]" in result["context"] for result in results if result))
-
-    def test_repeated_route_guidance_is_suppressed_within_one_session(self) -> None:
-        with TemporaryDirectory() as omh_home:
-            first = pre_llm_call(
-                user_message="review this PR",
-                is_first_turn=True,
-                session_id="session-a",
-                task_id="task-a",
-                turn_id="turn-1",
-                omh_home=omh_home,
-            )
-            with open(
-                os.path.join(omh_home, "runtime", "awareness_delivery.json"), "rb"
-            ) as handle:
-                before_suppression = handle.read()
-            second = pre_llm_call(
-                user_message="review this PR",
-                is_first_turn=False,
-                session_id="session-a",
-                task_id="task-a",
-                turn_id="turn-2",
-                omh_home=omh_home,
-            )
-            with open(
-                os.path.join(omh_home, "runtime", "awareness_delivery.json"), "rb"
-            ) as handle:
-                after_suppression = handle.read()
-            different_route = pre_llm_call(
-                user_message="make an image explaining the cron feature",
-                is_first_turn=False,
-                session_id="session-a",
-                task_id="task-a",
-                turn_id="turn-3",
-                omh_home=omh_home,
-            )
-            other_session = pre_llm_call(
-                user_message="review this PR",
-                is_first_turn=True,
-                session_id="session-b",
-                task_id="task-b",
-                turn_id="turn-1",
-                omh_home=omh_home,
-            )
-
-            self.assertIsNotNone(first)
-            self.assertIsNone(second)
-            self.assertEqual(after_suppression, before_suppression)
-            self.assertIsNotNone(different_route)
-            self.assertIsNotNone(other_session)
-            delivery = read_awareness_delivery(omh_home)
-            self.assertEqual(delivery["delivery_count"], 3)
-            self.assertEqual(delivery["suppressed_count"], 0)
-            self.assertGreater(delivery["accumulated_context_chars"], 0)
-            written = os.path.join(omh_home, "runtime", "awareness_delivery.json")
-            with open(written, encoding="utf-8") as handle:
-                serialized = handle.read()
-            for raw_identifier in ("session-a", "session-b", "task-a", "task-b", "turn-1"):
-                self.assertNotIn(raw_identifier, serialized)
-
-    def test_prior_api_content_primer_is_not_replayed_for_a_new_route(self) -> None:
-        with TemporaryDirectory() as omh_home:
-            primer = awareness_primer_context()
-            result = pre_llm_call(
-                user_message="review this PR",
-                conversation_history=[
-                    {
-                        "role": "user",
-                        "content": "make an image explaining the cron feature",
-                        "api_content": "make an image explaining the cron feature\n\n" + primer,
-                    }
-                ],
-                is_first_turn=False,
-                session_id="session-a",
-                task_id="task-a",
-                turn_id="turn-2",
-                omh_home=omh_home,
-            )
-
-            self.assertIsNotNone(result)
-            assert result is not None
-            self.assertNotIn("[OMH Awareness]", result["context"])
-            self.assertIn("[OMH Route Hint]", result["context"])
+            # F7: the first turn still computes the hint (the brief carries it) without injecting it.
+            self.assertTrue(all(result["omh_context_brief"]["route_hint"]["status"] == "hinted" for result in results if result))
+            self.assertTrue(all("[OMH Route Hint]" not in result["context"] for result in results if result))
 
     def test_prior_api_content_primer_suppresses_primer_only_match(self) -> None:
         with TemporaryDirectory() as omh_home:
@@ -637,8 +540,7 @@ class HookManifestTests(unittest.TestCase):
         self.assertEqual(payload["primary_workflow"], "workflow-learning")
         self.assertEqual(payload["primary_next_action"], "record_missed_route")
         self.assertEqual(payload["hints"][0]["next_action"], "record_missed_route")
-        self.assertIn("selected=workflow-learning", context)
-        self.assertIn("next_action=record_missed_route", context)
+        self.assertNotIn("selected=", context)  # F7: the hint is computed, not injected
         self.assertNotIn(message, serialized)
         self.assertNotIn(message, context)
         self.assertNotIn("secret-token-123", serialized)
@@ -1119,10 +1021,7 @@ class HookManifestTests(unittest.TestCase):
         self.assertIn("Codex", payload["mentioned_runtime_terms"])
         self.assertIn("ulw-process", payload["not_executed"])
         self.assertIn("Codex", payload["not_executed"])
-        self.assertIn("selected=workflow-learning", context)
-        self.assertIn("mentioned_workflows=ulw-process", context)
-        self.assertIn("not_executed=ulw-process, Codex", context)
-        self.assertNotIn("selected=ultraprocess", context)
+        self.assertNotIn("selected=", context)  # F7: the hint is computed, not injected
         self.assertNotIn(message, context)
 
     def test_awareness_route_hint_treats_pasted_omh_status_as_diagnostic(self) -> None:
@@ -1141,9 +1040,7 @@ class HookManifestTests(unittest.TestCase):
         self.assertIn("ulw-process", payload["not_executed"])
         self.assertIn("Codex", payload["not_executed"])
         self.assertEqual(payload["hints"][0]["workflow"], "workflow-learning")
-        self.assertIn("selected=workflow-learning", context)
-        self.assertIn("not_executed=ulw-process, Codex", context)
-        self.assertNotIn("selected=ultraprocess", context)
+        self.assertNotIn("selected=", context)  # F7: the hint is computed, not injected
         self.assertNotIn(message, context)
 
     def test_pre_llm_call_includes_bounded_route_hint_without_raw_message(self) -> None:
@@ -1154,13 +1051,8 @@ class HookManifestTests(unittest.TestCase):
         context_brief = result["omh_context_brief"] if result else {}
 
         self.assertIn("[OMH Awareness]", context)
-        self.assertIn("[OMH Route Hint]", context)
-        self.assertIn("selected=img-summary", context)
-        self.assertIn("selected=automation-blueprint", context)
-        self.assertIn("first_response_shape=Separate copy/layout/package prep", context)
-        self.assertIn("fallback_action=choose_image_generator_or_prompt_only_when_missing", context)
-        self.assertIn("fallback_action=confirm_schedule_delivery_and_tools", context)
-        self.assertIn("not_evidence_yet=file export, image generation", context)
+        self.assertNotIn("[OMH Route Hint]", context)
+        self.assertNotIn("selected=", context)  # F7: the hint fields ride in the brief below
         self.assertEqual(context_brief["schema_version"], "omh_context_brief/v1")
         self.assertEqual(context_brief["source"], "pre_llm_call")
         self.assertEqual(
@@ -1205,8 +1097,9 @@ class HookManifestTests(unittest.TestCase):
         self.assertEqual(catalog_question["schema_version"], "omh_catalog_question_hint/v1")
         self.assertEqual(catalog_question["status"], "matched")
         self.assertEqual(catalog_question["next_action"], "show_workflow_picker")
-        self.assertEqual(catalog_question["recommended_tool"], "omh_capabilities")
-        self.assertEqual(catalog_question["recommended_tool_args"], {"action": "summary"})
+        self.assertEqual(catalog_question["recommended_tool"], "skill_view")
+        self.assertEqual(catalog_question["recommended_tool_args"],
+                         {"name": "omh-routing", "file_path": "references/catalog-index.md"})
         self.assertIn("omh_skill_picker/v1", catalog_question["wrapper_contracts"])
         self.assertIn("omh_capability_summary/v1", catalog_question["wrapper_contracts"])
         self.assertNotIn(message, str(context_brief))

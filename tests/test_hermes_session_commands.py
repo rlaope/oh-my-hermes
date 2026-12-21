@@ -40,7 +40,6 @@ from omh.plugin_bundle.omh.hermes_session_commands import (
     typed_loop_sets_goal,
 )
 from omh.plugin_bundle.omh.skill_shortlist import skill_candidates_for_turn
-from omh.plugin_bundle.omh.tools import chat_tool, recommend_tool
 from omh.routing.chat import (
     HOST_COMMAND_TURN_REASON,
     LOOP_CONSTRUCT_REASON,
@@ -962,18 +961,11 @@ class HostTurnRouterTest(unittest.TestCase):
                 with self.subTest(turn=name, prefix=prefix_name):
                     self.assertEqual(awareness_route_hint(turn)["hints"], [])
                     self.assertEqual(build_context_brief(turn)["route_hint"]["hints"], [])
-                    self.assertEqual(
-                        [row["skill"] for row in recommend_tool._fallback_recommendations(turn, 3)],
-                        [row["skill"] for row in recommend_tool._FALLBACK_RECOMMENDATIONS],
-                    )
-                    fallback = chat_tool._fallback_interaction({}, turn, error="package_backend_unavailable")
-                    self.assertEqual(fallback["route_hint"]["primary_workflow"], "")
         # Their bodies alone are still hinted, so the frame is what withholds it.
         for name in ("plan", "blueprint", "goal continuation", "heartbeat", "loop wakeup"):
             body = HOST_TURNS[name][1]
             with self.subTest(body=name):
                 self.assertNotEqual(build_context_brief(body)["route_hint"]["hints"], [])
-                self.assertNotEqual(chat_tool._fallback_interaction({}, body, error="x")["route_hint"]["primary_workflow"], "")
 
 
 # Requests whose route or hint the gateway's material changed on `42ad99ec7`,
@@ -1241,15 +1233,6 @@ class GatewayMaterialIsNotTheRequestTest(unittest.TestCase):
 
         self.assertTrue(hangul("generic"))
         self.assertFalse(hangul("discord"))
-
-    def test_the_recommend_tool_ranks_the_bare_request(self):
-        def ranked(message: str) -> tuple[object, object]:
-            payload = json.loads(recommend_tool.omh_recommend_handler({"message": message}))
-            return [row["skill"] for row in payload["recommendations"]], payload["route"]
-
-        for message in _GATEWAY_MOVED_REQUESTS[:3]:
-            with self.subTest(message=message):
-                self.assertEqual(ranked(_NOTE + _REPLY + message), ranked(message))
 
     def test_the_turn_still_names_its_own_hash(self):
         # The wrapper identifies the turn it was handed: the hash and length

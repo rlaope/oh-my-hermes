@@ -1144,7 +1144,7 @@ class HudCliTests(unittest.TestCase):
             payload = json.loads(stdout)
             self.assertEqual(payload["plugin"]["status"], "stale")
             self.assertTrue(payload["plugin"]["stale"])
-            self.assertFalse(payload["plugin"]["capabilities"]["tools"]["omh_hud"])
+            self.assertFalse(payload["plugin"]["capabilities"]["tools"]["omh_role"])
             self.assertTrue(payload["plugin"]["capabilities"]["tools"]["omh_status"])
             self.assertIn("plugin:update-needed", payload["display"]["line"])
 
@@ -1189,28 +1189,9 @@ class HudCliTests(unittest.TestCase):
             self.assertEqual(status, 0)
             payload = json.loads(stdout)
             self.assertEqual(payload["plugin"]["status"], "stale")
-            self.assertFalse(payload["plugin"]["capabilities"]["tools"]["omh_capabilities"])
+            self.assertFalse(payload["plugin"]["capabilities"]["tools"]["omh_loop"])
             self.assertTrue(payload["plugin"]["capabilities"]["tools"]["omh_status"])
             self.assertIn("plugin:update-needed", payload["display"]["line"])
-
-    def test_hud_plugin_tool_tolerates_untrusted_limit_argument(self) -> None:
-        from omh.plugin_bundle.omh.tools.hud_tool import omh_hud_handler
-
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            payload = json.loads(
-                omh_hud_handler(
-                    {
-                        "omh_home": str(root / ".omh"),
-                        "hermes_home": str(root / ".hermes"),
-                        "limit": "not-a-number",
-                    }
-                )
-            )
-
-            self.assertEqual(payload["schema_version"], "omh_hud/v1")
-            self.assertEqual(payload["runtime"]["recent_run_count"], 0)
-
 
 class TodoHudTests(unittest.TestCase):
     def _write_todo(self, omh_home: Path, record: dict) -> Path:
@@ -2365,24 +2346,6 @@ class TodoSessionIsolationTests(_TodoSessionFixture, unittest.TestCase):
         self.assertEqual((unpaired["status"], unpaired["title"]), ("established", "Operator"))
         self._declare(self.TUI_A, "Alpha")
         self.assertNotEqual(self._as_widget("9b0c1d2e")["title"], "Alpha")
-
-    def test_the_hud_tool_reads_the_todo_for_its_dispatching_session(self) -> None:
-        import os
-
-        from omh.plugin_bundle.omh.tools.hud_tool import omh_hud_handler
-
-        self._build_state_db([(self.TUI_A, self._epoch(-60), self._epoch(-5))])
-        self._declare(self.TUI_A, "Tui plan")
-        self._declare(self.SLACK, "Slack plan")
-        with patch.dict(
-            os.environ,
-            {"OMH_HOME": str(self.omh_home), "HERMES_HOME": str(self.hermes_home)},
-        ):
-            slack_view = json.loads(omh_hud_handler({}, session_id=self.SLACK))
-            tui_view = json.loads(omh_hud_handler({}, session_id=self.TUI_A))
-
-        self.assertEqual(slack_view["todo"]["title"], "Slack plan")
-        self.assertEqual(tui_view["todo"]["title"], "Tui plan")
 
     def test_the_plugin_tool_reads_and_clears_its_own_session_only(self) -> None:
         import os

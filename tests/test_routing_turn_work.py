@@ -30,8 +30,8 @@ class RoutingTurnWorkTests(unittest.TestCase):
                     user_message="Refactor the frontend components and write the tests; review the diff before merging.",
                     conversation_history=history,
                 )
-            self.assertIn("[OMH Route Hint]", response["context"])
-            self.assertIn("Boundary: OMH route hints", response["context"])
+            self.assertNotIn("[OMH Route Hint]", response["context"])
+            self.assertNotIn("Boundary: OMH route hints", response["context"])
             self.assertEqual(read.call_count, 1)
 
     def test_replay_uses_newest_workflow_even_when_the_primer_and_boundary_are_older(self) -> None:

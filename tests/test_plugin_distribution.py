@@ -928,64 +928,6 @@ print(json.dumps(observed, ensure_ascii=False))
             ["choose_permission_profile", "reframe_north_star", "route_direct_task"],
         )
 
-    def test_probe_tool_falls_back_when_its_import_fails_but_not_when_it_runs(self) -> None:
-        from omh.plugin_bundle.omh.tools import probe_tool
-
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
-            args = {"omh_home": str(omh_home), "hermes_home": str(hermes_home)}
-            package_missing = ModuleNotFoundError("No module named 'omh'", name="omh")
-            backend_broken = ModuleNotFoundError("No module named 'omh.probe'", name="omh.probe")
-
-            # Absent, or present but skewed: the import fails either way, and
-            # the fallback answers while its package_backend row says why
-            # (#2166). Only the import is guarded.
-            for failure in (package_missing, backend_broken, RuntimeError("probe import boom")):
-                with self.subTest(failure=type(failure).__name__):
-                    with mock.patch.object(probe_tool, "_import_package_probe", side_effect=failure):
-                        fallback_payload = json.loads(probe_tool.omh_probe_handler(args))
-                    self.assertEqual(fallback_payload["source"], "standalone_plugin_bundle_fallback")
-                    self.assertTrue(fallback_payload["degraded"])
-                    self.assertIn(
-                        "package_backend", [row["name"] for row in fallback_payload["capabilities"]]
-                    )
-
-            # A failure while the imported probe runs is that probe's own
-            # fault, and the fallback must not hide it.
-            with mock.patch.object(probe_tool, "_package_probe", side_effect=backend_broken):
-                with self.assertRaises(ModuleNotFoundError):
-                    probe_tool.omh_probe_handler(args)
-
-    def test_context_tool_distinguishes_missing_package_from_package_call_failure(self) -> None:
-        from omh.plugin_bundle.omh.tools import context_tool
-
-        args = {"message": "plan a risky refactor with secret-token-123", "limit": 2}
-
-        # Case (a): the package genuinely cannot be imported. This is the true
-        # standalone fallback and must keep working.
-        with patch_modules({"omh.context": None}):
-            fallback_payload = json.loads(context_tool.omh_context_handler(dict(args)))
-        self.assertEqual(fallback_payload["source_backend"], "standalone_plugin_bundle_fallback")
-        self.assertEqual(fallback_payload["schema_version"], "omh_context_brief/v1")
-        self.assertFalse(fallback_payload["message"]["raw_prompt_echoed"])
-
-        # Case (b): the package imports fine but the delegated call raises. This must
-        # not be mislabeled as the same normal standalone fallback.
-        with mock.patch("omh.context.build_context_brief", side_effect=RuntimeError("package-context-boom")):
-            error_payload = json.loads(context_tool.omh_context_handler(dict(args)))
-        self.assertEqual(error_payload["source_backend"], "package_context_error")
-        self.assertNotEqual(error_payload["source_backend"], "standalone_plugin_bundle_fallback")
-        self.assertEqual(error_payload["status"], "error")
-        self.assertEqual(error_payload["error"], "package_backend_error")
-        self.assertEqual(error_payload["error_type"], "RuntimeError")
-        self.assertTrue(error_payload["degraded"])
-        self.assertFalse(error_payload["message"]["raw_prompt_echoed"])
-        serialized = json.dumps(error_payload, sort_keys=True)
-        self.assertNotIn("package-context-boom", serialized)
-        self.assertNotIn("secret-token-123", serialized)
-
     def test_memory_tool_needs_no_package_and_still_answers(self) -> None:
         from omh.plugin_bundle.omh.tools import memory_tool
 
@@ -1025,34 +967,6 @@ print(json.dumps(observed, ensure_ascii=False))
         self.assertNotIn("bundle-memory-boom", json.dumps(error_payload, sort_keys=True))
         for absent in ("files", "already_in_hermes", "promotable", "approved_records"):
             self.assertNotIn(absent, error_payload)
-
-    def test_recommend_tool_distinguishes_missing_package_from_package_call_failure(self) -> None:
-        from omh.plugin_bundle.omh.tools import recommend_tool
-
-        args = {"message": "plan a risky refactor with secret-token-123", "limit": 2}
-
-        # Case (a): the package genuinely cannot be imported. This is the true
-        # standalone fallback and must keep working.
-        with patch_modules({"omh.routing.recommend": None}):
-            fallback_payload = json.loads(recommend_tool.omh_recommend_handler(dict(args)))
-        self.assertEqual(fallback_payload["source"], "standalone_plugin_bundle_fallback")
-        self.assertIn(fallback_payload["status"], {"recommended", "no_match"})
-        self.assertNotIn("error", fallback_payload)
-
-        # Case (b): the package imports fine but the delegated call raises. This must
-        # not be mislabeled as the same normal standalone fallback.
-        with mock.patch("omh.routing.recommend.recommend_skills", side_effect=RuntimeError("package-recommend-boom")):
-            error_payload = json.loads(recommend_tool.omh_recommend_handler(dict(args)))
-        self.assertEqual(error_payload["source"], "package_recommend_error")
-        self.assertNotEqual(error_payload["source"], "standalone_plugin_bundle_fallback")
-        self.assertEqual(error_payload["status"], "error")
-        self.assertEqual(error_payload["error"], "package_backend_error")
-        self.assertEqual(error_payload["error_type"], "RuntimeError")
-        self.assertTrue(error_payload["degraded"])
-        self.assertEqual(error_payload["recommendations"], [])
-        serialized = json.dumps(error_payload, sort_keys=True)
-        self.assertNotIn("package-recommend-boom", serialized)
-        self.assertNotIn("secret-token-123", serialized)
 
     def test_pre_llm_call_distinguishes_an_idle_host_from_a_failed_status_read(self) -> None:
         # This is the bundle surface that ships to third-party hosts, so the
@@ -1151,29 +1065,17 @@ print(json.dumps(observed, ensure_ascii=False))
                     "lsp_references",
                     "lsp_rename",
                     "omh_agent_board",
-                    "omh_capabilities",
-                    "omh_context",
                     "omh_dag",
                     "omh_decision_gate",
                     "omh_delegate_route",
-                    "omh_document_plan",
                     "omh_gather_evidence",
-                    "omh_hud",
-                    "omh_interact",
                     "omh_jev_ask",
                     "omh_loop",
                     "omh_memory",
                     "omh_omher_terminal",
-                    "omh_probe",
-                    "omh_recommend",
-                    "omh_resume",
                     "omh_role",
-                    "omh_route_answer",
                     "omh_run_summary",
-                    "omh_search",
-                    "omh_source_trust",
                     "omh_status",
-                    "omh_team",
                     "omh_todo",
                     "omh_ui",
                 ],
@@ -1275,26 +1177,18 @@ print(json.dumps(observed, ensure_ascii=False))
             plugin_dir = hermes_home / "plugins" / "omh"
             init_py = plugin_dir / "__init__.py"
             text = init_py.read_text(encoding="utf-8")
-            stale_text = text.replace(
+            removed = (
                 '    _ = ctx.register_tool(\n'
-                '        "omh_probe",\n'
+                '        "omh_role",\n'
                 "        _TOOLSET,\n"
-                "        OMH_PROBE_SCHEMA,\n"
-                "        omh_probe_handler,\n"
-                '        check_fn=make_local_tool_check("omh_probe"),\n'
-                '        description=OMH_PROBE_SCHEMA["description"],\n'
-                "    )\n",
-                "",
-            ).replace(
-                '    _ = ctx.register_tool(\n'
-                '        "omh_recommend",\n'
-                "        _TOOLSET,\n"
-                "        OMH_RECOMMEND_SCHEMA,\n"
-                "        omh_recommend_handler,\n"
-                '        description=OMH_RECOMMEND_SCHEMA["description"],\n'
-                "    )\n",
-                "",
+                "        OMH_ROLE_SCHEMA,\n"
+                "        omh_role_handler,\n"
+                '        check_fn=make_local_tool_check("omh_role"),\n'
+                '        description=OMH_ROLE_SCHEMA["description"],\n'
+                "    )\n"
             )
+            self.assertIn(removed, text)
+            stale_text = text.replace(removed, "")
             init_py.write_text(stale_text, encoding="utf-8", newline="")
             manifest_path = plugin_dir / ".omh-plugin-manifest.json"
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -1308,7 +1202,7 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertFalse(inspection["plugin_manifest_current"])
             self.assertTrue(inspection["plugin_bundle_stale"])
             self.assertFalse(inspection["plugin_register_smoke"])
-            self.assertEqual(inspection["missing_registered_tools"], ["omh_probe", "omh_recommend"])
+            self.assertEqual(inspection["missing_registered_tools"], ["omh_role"])
             self.assertIn("stale relative to the installed OMH package", "; ".join(inspection["errors"]))
 
             status, stdout, stderr = run_cli(base + ["doctor"])
@@ -1320,7 +1214,7 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertFalse(checks["plugin_register_smoke"]["ok"])
             self.assertIn("omh setup", checks["plugin_register_smoke"]["next_action"])
             self.assertNotIn("--force", checks["plugin_register_smoke"]["next_action"])
-            self.assertIn("omh_probe", checks["plugin_register_smoke"]["message"])
+            self.assertIn("omh_role", checks["plugin_register_smoke"]["message"])
 
             self.assertEqual(run_cli(base + ["setup"])[0], 0)
             self.assertEqual(run_cli(base + ["doctor"])[0], 0)
@@ -1388,40 +1282,15 @@ print(json.dumps(observed, ensure_ascii=False))
 
             ctx = FakeHermesContext()
             module.register(ctx)
-            self.assertIn("omh_capabilities", ctx.tools)
-            self.assertIn("omh_context", ctx.tools)
             self.assertIn("omh_gather_evidence", ctx.tools)
-            self.assertIn("omh_hud", ctx.tools)
-            self.assertIn("omh_probe", ctx.tools)
             self.assertIn("omh_role", ctx.tools)
+            for gone in ("omh_capabilities", "omh_context", "omh_hud", "omh_probe"):
+                self.assertNotIn(gone, ctx.tools)
             self.assertIn("omh_status", ctx.tools)
             self.assertIn("on_session_end", ctx.hooks)
             self.assertIn("pre_llm_call", ctx.hooks)
             self.assertIn("pre_tool_call", ctx.hooks)
 
-            hud_handler = ctx.tools["omh_hud"]["args"][2]
-            hud_payload = json.loads(hud_handler({"omh_home": str(omh_home), "hermes_home": str(hermes_home), "limit": 1}))
-            self.assertEqual(hud_payload["schema_version"], "omh_hud/v1")
-            self.assertIn("[omh]", hud_payload["display"]["line"])
-            self.assertEqual(hud_payload["runtime"]["evidence_state"], "prepared_not_observed")
-            self.assertEqual(hud_payload["tokens"]["status"], "unobserved")
-
-            probe_handler = ctx.tools["omh_probe"]["args"][2]
-            probe_payload = json.loads(
-                probe_handler(
-                    {
-                        "omh_home": str(omh_home),
-                        "hermes_home": str(hermes_home),
-                        "include_roadmap": True,
-                    }
-                )
-            )
-            self.assertEqual(probe_payload["source"], "package_probe_backend")
-            self.assertFalse(probe_payload["degraded"])
-            self.assertEqual(probe_payload["plugin_tool"], "omh_probe")
-            self.assertIn("capability_gap_roadmap", probe_payload)
-            self.assertEqual(probe_payload["capability_gap_roadmap"]["schema_version"], "omh_capability_gap_roadmap/v1")
-            self.assertIn("plugin_runtime_observed", {item["name"] for item in probe_payload["capabilities"]})
 
             status, stdout, stderr = run_cli(
                 [
@@ -1478,40 +1347,6 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertTrue(payload["runs"][0]["lifecycle"]["execution_observed"])
             self.assertGreaterEqual(payload["runs"][0]["journal_event_count"], 2)
             self.assertIn("not execution evidence", payload["evidence_boundary"]["prepared_handoff"])
-
-            recommend_handler = ctx.tools["omh_recommend"]["args"][2]
-            recommendation = json.loads(
-                recommend_handler({"message": "make an image card for this PR with secret-token-123", "limit": 2})
-            )
-            self.assertEqual(recommendation["schema_version"], "omh_recommend_result/v1")
-            self.assertEqual(recommendation["status"], "recommended")
-            self.assertEqual(recommendation["source"], "package_recommend")
-            self.assertEqual(recommendation["message"]["raw_prompt_echoed"], False)
-            self.assertFalse(recommendation["message"]["raw_prompt_stored"])
-            self.assertTrue(recommendation["recommendations"])
-            self.assertEqual(recommendation["recommendations"][0]["skill"], "img-summary")
-            self.assertNotIn("secret-token-123", json.dumps(recommendation, sort_keys=True))
-            self.assertIn("<current user request>", recommendation["recommendations"][0]["suggested_prompt"])
-
-            context_handler = ctx.tools["omh_context"]["args"][2]
-            context_brief = json.loads(
-                context_handler(
-                    {
-                        "message": "make an image card for this PR with secret-token-123",
-                        "source": "discord",
-                        "limit": 2,
-                        "include_prompt_context": True,
-                    }
-                )
-            )
-            self.assertEqual(context_brief["schema_version"], "omh_context_brief/v1")
-            self.assertEqual(context_brief["plugin_tool"], "omh_context")
-            self.assertEqual(context_brief["source_backend"], "package_context")
-            self.assertEqual(context_brief["route_hint"]["primary_workflow"], "img-summary")
-            self.assertIn("generic tool can render", context_brief["normal_response_contract"]["when_generic_tool_is_available"])
-            self.assertIn("selected=img-summary", context_brief["prompt_context"])
-            self.assertFalse(context_brief["message"]["raw_prompt_echoed"])
-            self.assertNotIn("secret-token-123", json.dumps(context_brief, sort_keys=True))
 
             # The probe is bounded to the host working directory; bind it to this fixture.
             installed_runtime_paths = __import__(f"{module.__name__}.runtime_paths", fromlist=["runtime_cwd"])
@@ -1704,9 +1539,8 @@ print(json.dumps(observed, ensure_ascii=False))
             self.assertNotIn("consider OMH before generic tools", context)
             self.assertIn("Use message-specific route hints", context)
             self.assertIn("not observed execution", context)
-            self.assertIn("omh_capabilities", context)
-            self.assertIn("omh_context", context)
-            self.assertIn("omh_status/omh_hud", context)
+            self.assertIn("the omh-routing skill, omh_status", context)
+            self.assertNotIn("omh_capabilities", context)
             self.assertNotIn("Native bridge status context", context)
             self.assertNotIn("Pattern cards:", context)
             self.assertNotIn("Common cues:", context)
@@ -1808,64 +1642,64 @@ class PluginToolSchemaValidationTests(unittest.TestCase):
         self.assertEqual(validate_tool_definitions(ctx.tool_definitions), [])
 
     def test_tool_missing_parameters_entirely_fails_and_names_the_tool(self) -> None:
-        from omh.plugin_bundle.omh.tools import capability_tool
+        from omh.plugin_bundle.omh.tools import status_tool
 
-        broken = dict(capability_tool.OMH_CAPABILITIES_SCHEMA)
+        broken = dict(status_tool.OMH_STATUS_SCHEMA)
         del broken["parameters"]
-        with mock.patch.object(capability_tool, "OMH_CAPABILITIES_SCHEMA", broken):
+        with mock.patch.object(status_tool, "OMH_STATUS_SCHEMA", broken):
             ctx = self._register_real_bundle()
-        self.assertIn("omh_capabilities", ctx.tools)
+        self.assertIn("omh_status", ctx.tools)
         self.assertEqual(
             validate_tool_definitions(ctx.tool_definitions),
-            [{"tool": "omh_capabilities", "rule": "tool_parameters_missing"}],
+            [{"tool": "omh_status", "rule": "tool_parameters_missing"}],
         )
 
     def test_tool_parameters_null_fails_with_stable_rule_id(self) -> None:
-        from omh.plugin_bundle.omh.tools import capability_tool
+        from omh.plugin_bundle.omh.tools import status_tool
 
-        broken = dict(capability_tool.OMH_CAPABILITIES_SCHEMA)
+        broken = dict(status_tool.OMH_STATUS_SCHEMA)
         broken["parameters"] = None
-        with mock.patch.object(capability_tool, "OMH_CAPABILITIES_SCHEMA", broken):
+        with mock.patch.object(status_tool, "OMH_STATUS_SCHEMA", broken):
             ctx = self._register_real_bundle()
         self.assertEqual(
             validate_tool_definitions(ctx.tool_definitions),
-            [{"tool": "omh_capabilities", "rule": "tool_parameters_not_a_mapping"}],
+            [{"tool": "omh_status", "rule": "tool_parameters_not_a_mapping"}],
         )
 
     def test_tool_parameters_list_fails_with_stable_rule_id(self) -> None:
-        from omh.plugin_bundle.omh.tools import capability_tool
+        from omh.plugin_bundle.omh.tools import status_tool
 
-        broken = dict(capability_tool.OMH_CAPABILITIES_SCHEMA)
+        broken = dict(status_tool.OMH_STATUS_SCHEMA)
         broken["parameters"] = ["not", "a", "mapping"]
-        with mock.patch.object(capability_tool, "OMH_CAPABILITIES_SCHEMA", broken):
+        with mock.patch.object(status_tool, "OMH_STATUS_SCHEMA", broken):
             ctx = self._register_real_bundle()
         self.assertEqual(
             validate_tool_definitions(ctx.tool_definitions),
-            [{"tool": "omh_capabilities", "rule": "tool_parameters_not_a_mapping"}],
+            [{"tool": "omh_status", "rule": "tool_parameters_not_a_mapping"}],
         )
 
     def test_tool_parameters_non_object_schema_fails_with_stable_rule_id(self) -> None:
-        from omh.plugin_bundle.omh.tools import capability_tool
+        from omh.plugin_bundle.omh.tools import status_tool
 
-        broken = dict(capability_tool.OMH_CAPABILITIES_SCHEMA)
+        broken = dict(status_tool.OMH_STATUS_SCHEMA)
         broken["parameters"] = {"type": "string"}
-        with mock.patch.object(capability_tool, "OMH_CAPABILITIES_SCHEMA", broken):
+        with mock.patch.object(status_tool, "OMH_STATUS_SCHEMA", broken):
             ctx = self._register_real_bundle()
         self.assertEqual(
             validate_tool_definitions(ctx.tool_definitions),
-            [{"tool": "omh_capabilities", "rule": "tool_parameters_type_not_object"}],
+            [{"tool": "omh_status", "rule": "tool_parameters_type_not_object"}],
         )
 
     def test_tool_schema_name_mismatch_fails_before_installation_is_reported_ready(self) -> None:
-        from omh.plugin_bundle.omh.tools import capability_tool
+        from omh.plugin_bundle.omh.tools import status_tool
 
-        broken = dict(capability_tool.OMH_CAPABILITIES_SCHEMA)
+        broken = dict(status_tool.OMH_STATUS_SCHEMA)
         broken["name"] = "omh_wrong_name"
-        with mock.patch.object(capability_tool, "OMH_CAPABILITIES_SCHEMA", broken):
+        with mock.patch.object(status_tool, "OMH_STATUS_SCHEMA", broken):
             ctx = self._register_real_bundle()
         self.assertEqual(
             validate_tool_definitions(ctx.tool_definitions),
-            [{"tool": "omh_capabilities", "rule": "tool_schema_name_mismatch"}],
+            [{"tool": "omh_status", "rule": "tool_schema_name_mismatch"}],
         )
 
     def test_setup_and_doctor_surface_tool_schema_failure_and_withhold_distribution_ready(self) -> None:
@@ -1874,7 +1708,7 @@ class PluginToolSchemaValidationTests(unittest.TestCase):
             omh_home = root / ".omh"
             hermes_home = root / ".hermes"
             base = ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home)]
-            schema_failure = [{"tool": "omh_capabilities", "rule": "tool_parameters_missing"}]
+            schema_failure = [{"tool": "omh_status", "rule": "tool_parameters_missing"}]
 
             with mock.patch("omh.install.plugin_pack.validate_tool_definitions", return_value=schema_failure):
                 status, stdout, stderr = run_cli(base + ["setup", "--with-plugin"])
@@ -1889,7 +1723,7 @@ class PluginToolSchemaValidationTests(unittest.TestCase):
                 self.assertFalse(inspection["plugin_distribution_ready"])
                 self.assertEqual(inspection["tool_schema_failures"], schema_failure)
                 joined_errors = "; ".join(inspection["errors"])
-                self.assertIn("omh_capabilities", joined_errors)
+                self.assertIn("omh_status", joined_errors)
                 self.assertIn("tool_parameters_missing", joined_errors)
 
                 doctor_status, doctor_stdout, doctor_stderr = run_cli(base + ["doctor"])
@@ -1897,7 +1731,7 @@ class PluginToolSchemaValidationTests(unittest.TestCase):
                 self.assertEqual(doctor_status, 1)
                 checks = {check["name"]: check for check in json.loads(doctor_stdout)["checks"]}
                 self.assertFalse(checks["plugin_register_smoke"]["ok"])
-                self.assertIn("omh_capabilities", checks["plugin_register_smoke"]["message"])
+                self.assertIn("omh_status", checks["plugin_register_smoke"]["message"])
                 self.assertIn("tool_parameters_missing", checks["plugin_register_smoke"]["message"])
 
     def test_smoke_result_stays_evidence_bounded(self) -> None:

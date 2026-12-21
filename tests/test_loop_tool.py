@@ -1242,7 +1242,6 @@ class StandaloneBundleTests(unittest.TestCase):
 
 _NO_PACKAGE_CALLS = """
 from hermes_plugin_omh.tools.loop_tool import omh_loop_handler
-from hermes_plugin_omh.tools.probe_tool import omh_probe_handler
 
 start = {
     "action": "start",
@@ -1255,7 +1254,6 @@ print(json.dumps({
     "omh_spec": omh_spec,
     "status": json.loads(omh_loop_handler({"action": "status"}, session_id="s")),
     "start": json.loads(omh_loop_handler(start, session_id="s")),
-    "probe": json.loads(omh_probe_handler({})),
 }))
 """
 
@@ -1303,15 +1301,6 @@ class PackageBackendClassificationTests(_LoopHome):
                 # The remedy a package-manager-owned environment forbids.
                 for forbidden in ("pip", "uv ", "manage yourself"):
                     self.assertNotIn(forbidden, detail)
-        probe = observed["probe"]
-        self.assertEqual(probe["source"], "standalone_plugin_bundle_fallback")
-        self.assertIn("plugin_runtime_active", probe)
-        row = next(item for item in probe["capabilities"] if item["name"] == "package_backend")
-        self.assertEqual(row["status"], "absent")
-        self.assertEqual(row["evidence"], "omh")
-        self.assertIn("The OMH plugin is registered", row["message"])
-        probe_row = next(item for item in probe["capabilities"] if item["name"] == "package_probe")
-        self.assertEqual(probe_row["status"], "absent")
 
     def test_a_present_package_missing_the_loop_module_reads_incompatible(self) -> None:
         with patch_modules({"omh.workflows.loop_operations": None}):
@@ -1401,56 +1390,9 @@ class PackageBackendClassificationTests(_LoopHome):
         self.assertEqual(loop_bridge.loop_backend_status()["status"], "available")
         self.assertEqual(tool(action="status")["status"], "ok")
 
-    def test_the_probe_fallback_says_why_its_own_import_failed(self) -> None:
-        # The Loop backend imports here while `omh.probe` does not, so the
-        # package_backend row alone would read `available` for a fallback.
-        from omh.plugin_bundle.omh.tools import probe_tool
-
-        def rows(payload: dict) -> dict:
-            return {item["name"]: item for item in payload["capabilities"]}
-
-        failure = AttributeError("omh.probe module-scope failure")
-        with mock.patch.object(probe_tool, "_import_package_probe", side_effect=failure):
-            fallback = json.loads(probe_tool.omh_probe_handler({}))
-        self.assertEqual(fallback["source"], "standalone_plugin_bundle_fallback")
-        probe_row = rows(fallback)["package_probe"]
-        self.assertEqual(probe_row["status"], "broken")
-        self.assertEqual(probe_row["evidence"], "omh.probe")
-        self.assertIn("the package probe", probe_row["message"])
-        self.assertIn("failed with AttributeError", probe_row["message"])
-        self.assertNotIn("module-scope failure", json.dumps(fallback))
-        self.assertEqual(rows(fallback)["package_backend"]["status"], "available")
-        # A probe that imports needs no such row.
-        self.assertNotIn("package_probe", rows(json.loads(probe_tool.omh_probe_handler({}))))
-
-    def test_the_probe_reports_the_backend_apart_from_registration(self) -> None:
-        from omh.plugin_bundle.omh.tools.probe_tool import omh_probe_handler
-
-        def row(payload: dict) -> dict:
-            return next(item for item in payload["capabilities"] if item["name"] == "package_backend")
-
-        available = json.loads(omh_probe_handler({}))
-        self.assertEqual(
-            row(available),
-            {
-                "name": "package_backend",
-                "status": "available",
-                "evidence": "omh.workflows.loop_operations",
-                "message": "The Python interpreter running this plugin imports the oh-my-hermes backend for native Loop.",
-            },
-        )
-        with patch_modules({"omh.workflows.loop_operations": None}):
-            incompatible = json.loads(omh_probe_handler({}))
-        self.assertEqual(row(incompatible)["status"], "incompatible")
-        self.assertEqual(row(incompatible)["evidence"], "omh.workflows.loop_operations")
-        # The package probe still answered; only the backend row moved.
-        self.assertEqual(incompatible["source"], available["source"])
-
-
 _SKEWED_HOST_CALLS = """
 from hermes_plugin_omh.tools.decision_gate_tool import omh_decision_gate_handler
 from hermes_plugin_omh.tools.loop_tool import omh_loop_handler
-from hermes_plugin_omh.tools.probe_tool import omh_probe_handler
 
 finder = "@FINDER@"
 if finder:
@@ -1474,7 +1416,6 @@ print(json.dumps({
     "loop": loop,
     "version_imported": version_imported,
     "gate": json.loads(omh_decision_gate_handler(gate_args)),
-    "probe": json.loads(omh_probe_handler({})),
 }))
 """
 
@@ -1590,17 +1531,12 @@ class SkewedPackageHostTests(unittest.TestCase):
                 gate = observed["gate"]
                 self.assertEqual(gate["status"], "unavailable")
                 self.assertIn(gate["package_backend"]["status"], {"incompatible", "broken"})
-                probe = observed["probe"]
-                self.assertEqual(probe["source"], "standalone_plugin_bundle_fallback")
-                row = next(item for item in probe["capabilities"] if item["name"] == "package_backend")
-                self.assertEqual(row["status"], status)
                 self.assertEqual(list((root / ".omh").rglob("cycle.json")), [])
 
 
 _RAISING_OMH_HOOK_CALLS = """
 from hermes_plugin_omh.tools.decision_gate_tool import omh_decision_gate_handler
 from hermes_plugin_omh.tools.loop_tool import omh_loop_handler
-from hermes_plugin_omh.tools.probe_tool import omh_probe_handler
 
 
 class _Raiser:
@@ -1621,7 +1557,6 @@ gate_args = {
 print(json.dumps({
     "loop": json.loads(omh_loop_handler({"action": "status"}, session_id="s")),
     "gate": json.loads(omh_decision_gate_handler(gate_args)),
-    "probe": json.loads(omh_probe_handler({})),
 }))
 """
 
@@ -1643,10 +1578,6 @@ class RaisingImportHookTests(unittest.TestCase):
         self.assertNotIn("finder broke", json.dumps(observed))
         self.assertEqual(observed["gate"]["status"], "unavailable")
         self.assertEqual(observed["gate"]["package_backend"]["status"], "broken")
-        rows = {item["name"]: item for item in observed["probe"]["capabilities"]}
-        self.assertEqual(observed["probe"]["source"], "standalone_plugin_bundle_fallback")
-        self.assertEqual(rows["package_backend"]["status"], "broken")
-        self.assertEqual(rows["package_probe"]["status"], "broken")
 
 
 _HERMES_PM_ACTIVATION_CALLS = """
@@ -1665,10 +1596,8 @@ importlib.invalidate_caches()
 for name in [name for name in sys.modules if name == "omh" or name.startswith("omh.")]:
     del sys.modules[name]
 
-from hermes_plugin_omh.tools.chat_tool import omh_interact_handler
 from hermes_plugin_omh.tools.decision_gate_tool import omh_decision_gate_handler
 from hermes_plugin_omh.tools.loop_tool import omh_loop_handler
-from hermes_plugin_omh.tools.probe_tool import omh_probe_handler
 
 gate_args = {
     "gate_id": "gate-1", "expected_resume_digest": "a" * 64, "choice": "approve",
@@ -1678,13 +1607,11 @@ gate_args = {
     "event_id": "event-1", "wrapper_session_ref": "ws-1", "wrapper_expected_revision": 1,
 }
 print(json.dumps({
-    "interact": json.loads(omh_interact_handler({"message": "fix the login bug"})),
     "own_site": own_site,
     "importable_alone": before,
     "omh_spec": importlib.util.find_spec("omh") is not None,
     "loop": json.loads(omh_loop_handler({"action": "status"}, session_id="s")),
     "gate": json.loads(omh_decision_gate_handler(gate_args)),
-    "probe": json.loads(omh_probe_handler({})),
 }))
 """
 
@@ -1752,21 +1679,6 @@ class InterpreterSiteOffPathTests(unittest.TestCase):
         self.assertEqual(gate["reason_code"], "package_backend_absent")
         self.assertEqual(gate["package_backend"].get("off_path_install"), backend.get("off_path_install"))
         self.assertIn("own site directory, which is not on its import path", gate["detail"])
-        rows = {item["name"]: item for item in observed["probe"]["capabilities"]}
-        self.assertEqual(observed["probe"]["source"], "standalone_plugin_bundle_fallback")
-        for name in ("package_backend", "package_probe"):
-            with self.subTest(row=name):
-                self.assertEqual(rows[name]["status"], "absent")
-                self.assertIn(own_site, rows[name]["message"])
-        # The reporter's first symptom: chat recording said only
-        # `package_backend_unavailable`, with no reason given.
-        interact = observed["interact"]
-        self.assertEqual(interact["wrapper_session"]["reason"], "package_backend_unavailable")
-        self.assertFalse(interact["wrapper_session"]["recorded"])
-        self.assertEqual(interact.get("package_backend", {}).get("status"), "absent")
-        self.assertEqual(interact["package_backend"].get("off_path_install"), backend["off_path_install"])
-        self.assertIn("chat/session recording has no backend here", interact["package_backend_detail"])
-        self.assertIn("own site directory, which is not on its import path", interact["package_backend_detail"])
 
     def test_the_same_host_with_nothing_installed_keeps_the_plain_absent(self) -> None:
         # Negative control: the same interpreter and path surgery, no install.
@@ -1778,8 +1690,6 @@ class InterpreterSiteOffPathTests(unittest.TestCase):
         self.assertEqual(backend.get("off_path_install", ""), "")
         self.assertIn("Run `omh update` (or `omh setup`)", observed["loop"]["error_detail"])
         self.assertNotIn("own site directory", observed["loop"]["error_detail"])
-        self.assertEqual(observed["interact"].get("package_backend", {}).get("off_path_install"), "")
-        self.assertNotIn("own site directory", observed["interact"].get("package_backend_detail", ""))
 
     def test_a_host_without_site_never_reports_an_off_path_install(self) -> None:
         # `-S`: no site directory was ever on the path, so none was taken off.
@@ -1821,7 +1731,6 @@ class BackendModuleScopeTests(unittest.TestCase):
             "loop_bridge.py",
             "package_backend.py",
             "tools/decision_gate_tool.py",
-            "tools/probe_tool.py",
         ):
             tree = ast.parse((_BUNDLE / relative).read_text(encoding="utf-8"))
             for node in module_scope(tree.body):

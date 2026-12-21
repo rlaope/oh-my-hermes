@@ -54,7 +54,6 @@ from omh.plugin_bundle.omh.memory_session_lens import (  # noqa: E402
     session_lens_path,
     tighter_surface_class,
 )
-from omh.plugin_bundle.omh.tools.chat_tool import omh_interact_handler  # noqa: E402
 from omh.plugin_bundle.omh.tools.memory_tool import omh_memory_handler  # noqa: E402
 from omh.workflows.memory import memory_recall_pack_for_handoff, scope_allowlist_errors, validate_project_memory_recall_pack  # noqa: E402
 from omh.wrapper_sessions import (  # noqa: E402
@@ -947,26 +946,6 @@ class HandoffTests(_Messenger):
             self.assertIsNone(memory_recall_pack_for_handoff(self.paths, "release checklist", hermes_session_id="quiet-group"))
             self.assertEqual(self.carried(), set(), "in process, an unnamed session is shared")
             self.assertEqual(self.carried("team"), {self.team_record})
-
-    def test_the_chat_tool_hands_each_chat_its_own_lens(self) -> None:
-        # `omh_interact` runs inside the gateway: the tool's own `session_id`
-        # names the chat, whatever the process environment says.
-        self.owner_dm()
-        message = "risky refactor of the release checklist in src/release.py"
-        with patch.dict(os.environ, {"HERMES_SESSION_ID": "owner-dm"}):
-            for session_id, expected, absent in (
-                ("team", self.team_record, (self.owner_record, self.alice_record)),
-                ("alice", self.alice_record, (self.owner_record, self.team_record)),
-            ):
-                for record_session in (False, True):
-                    with self.subTest(session_id=session_id, record_session=record_session):
-                        out = omh_interact_handler(
-                            {"message": f"{message} for {session_id}", "source": "slack", "mode": "delegate", "record_session": record_session, "executor_target": "claude-code"},
-                            session_id=session_id,
-                        )
-                        self.assertIn(expected, out)
-                        for record_id in absent:
-                            self.assertNotIn(record_id, out)
 
     def test_coding_delegate_reads_the_session_hermes_started_it_for(self) -> None:
         # A command Hermes starts gets its own session's `HERMES_SESSION_ID`

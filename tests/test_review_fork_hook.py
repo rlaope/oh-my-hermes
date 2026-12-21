@@ -117,13 +117,6 @@ class ForkTurnStateTest(unittest.TestCase):
         self.assertIsNone(self.fork(RANKED_REQUEST))
         self.assertEqual(read_awareness_delivery(str(self.omh))["delivery_count"], 0)
 
-    def test_route_guidance_is_left_for_the_persons_turn(self) -> None:
-        _ = self.fork(ROUTED_REQUEST)
-        self.assertIn(ROUTE_HINT, _context(self.turn(ROUTED_REQUEST)))
-        # An ordinary turn spends it: the same route does not go out twice.
-        self.assertNotIn(ROUTE_HINT, _context(self.turn(ROUTED_REQUEST, turn_id="t2")))
-        self.assertEqual(read_awareness_delivery(str(self.omh))["route_hint_count"], 1)
-
     def test_the_candidate_line_is_left_for_the_persons_turn(self) -> None:
         _ = self.fork(RANKED_REQUEST)
         self.assertIn(CANDIDATE_LINE, _context(self.turn(RANKED_REQUEST)))

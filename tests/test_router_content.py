@@ -466,13 +466,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("name collides", router.content)
 
     def test_context_surfaces_stay_within_compact_budgets(self) -> None:
-        from omh.plugin_bundle.omh.tools.capability_tool import OMH_CAPABILITIES_SCHEMA
-        from omh.plugin_bundle.omh.tools.chat_tool import OMH_INTERACT_SCHEMA
-        from omh.plugin_bundle.omh.tools.context_tool import OMH_CONTEXT_SCHEMA
         from omh.plugin_bundle.omh.tools.evidence_tool import OMH_EVIDENCE_SCHEMA
-        from omh.plugin_bundle.omh.tools.hud_tool import OMH_HUD_SCHEMA
-        from omh.plugin_bundle.omh.tools.probe_tool import OMH_PROBE_SCHEMA
-        from omh.plugin_bundle.omh.tools.recommend_tool import OMH_RECOMMEND_SCHEMA
         from omh.plugin_bundle.omh.tools.role_tool import OMH_ROLE_SCHEMA
         from omh.plugin_bundle.omh.tools.status_tool import OMH_STATUS_SCHEMA
         from omh.wrapper.contract import build_chat_interaction_payload
@@ -561,13 +555,7 @@ class RouterContentTests(unittest.TestCase):
             self.assertLess(len(template.content.encode("utf-8")), limit, template.relative_path)
 
         schemas = (
-            OMH_CAPABILITIES_SCHEMA,
-            OMH_CONTEXT_SCHEMA,
             OMH_EVIDENCE_SCHEMA,
-            OMH_HUD_SCHEMA,
-            OMH_INTERACT_SCHEMA,
-            OMH_PROBE_SCHEMA,
-            OMH_RECOMMEND_SCHEMA,
             OMH_ROLE_SCHEMA,
             OMH_STATUS_SCHEMA,
         )
@@ -3655,7 +3643,7 @@ class RouterContentTests(unittest.TestCase):
         # #954 stage 5: the retired reference contract no longer belongs to a
         # primer lane roster; its rendered reference falls back to the router
         # guidance line.
-        self.assertIn("Use `omh_recommend` or the `omh-routing` router", skills["ultragoal"].content)
+        self.assertIn("Use the `omh-routing` skill for workflow choice", skills["ultragoal"].content)
         self.assertIn("hand back to `omh-routing`", skills["ultragoal"].content)
         self.assertIn("Prepared OMH routing", skills["ultragoal"].content)
         self.assertIn("OMH Context Rail", common_rail)

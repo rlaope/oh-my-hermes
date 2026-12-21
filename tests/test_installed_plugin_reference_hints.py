@@ -42,14 +42,14 @@ class Context:
 context = Context()
 module.register(context)
 from _reference_plugin.awareness import awareness_route_hint
+from _reference_plugin.context_brief import build_context_brief
 results = []
 for message in json.load(sys.stdin):
-    brief = json.loads(context.tools['omh_context']({'message': message}))
+    brief = build_context_brief(message, source='hermes-agent')
     results.append({
         'awareness': awareness_route_hint(message),
         'tool_hint': brief['route_hint'],
         'message': brief['message'],
-        'backend': brief['source_backend'],
     })
 assert not any(name == 'omh' or name.startswith('omh.') for name in sys.modules)
 print(json.dumps(results))
@@ -96,7 +96,6 @@ class InstalledPluginReferenceHintTests(unittest.TestCase):
             self.assertEqual(len(rows), len(cases))
             for (message, expected), row in zip(cases, rows, strict=True):
                 with self.subTest(message=message):
-                    self.assertEqual(row['backend'], 'standalone_plugin_bundle_fallback')
                     self.assertEqual(row['message']['length'], len(message))
                     self.assertEqual(row['message']['sha256'], hashlib.sha256(message.encode()).hexdigest())
                 for surface in ('awareness', 'tool_hint'):
