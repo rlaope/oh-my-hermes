@@ -36,6 +36,13 @@ WRAP_BELOW = 60
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "6.0.1": (
+        "Follow Agents, DAG and Persistent in Slack, Discord and Telegram",
+        "Large memory collections skip unrelated records at the start of a turn",
+        "Your memory opt-out survives a plugin refresh",
+        "DAG recognizes quiet pytest results and rejects skipped-only runs",
+        "Kanban keeps tasks created in the same second in order across pages",
+    ),
     "6.0.0": (
         "Keep one goal across retries with /persistent start <goal>",
         "Use /persistent background <goal> with a running Hermes gateway",

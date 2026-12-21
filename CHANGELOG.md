@@ -4,6 +4,21 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 6.0.1 - 2026-12-21
+
+- **Follow parallel work from chat.** In Slack, Discord and Telegram, progress
+  updates distinguish independent Agents, steps in a DAG and a Persistent
+  goal. A worker that runs past the end of a DAG keeps its own status.
+  In Slack, send a request directly to the bot in an authorized conversation.
+- **Keep large memory collections responsive.** OMH skips unrelated records
+  when a turn starts and checks whether a memory is still approved when it
+  is used. An explicit choice to turn memory off survives a plugin refresh.
+- **Get clearer test results from DAG runs.** A quiet pytest run can now
+  supply a verdict. A run that only skipped tests cannot count as a pass.
+  Kanban also checks the task and exit code before reusing a test result.
+- **Read long Kanban boards in the terminal.** Paging keeps fractional
+  timestamps so tasks created within the same second stay in order.
+
 - **omher 1.3.7.** Bots show what they are doing on their faces, poses change smoothly, the Needs you line and the Plans graph close without a cut, follow-ups queue with Ctrl+Enter, and Multi-Bot Rooms gain Kanban, sidebar and task links.
   - Built-in bot faces show the current work pose on avatars (#3894).
   - Work poses cross-fade, settle at the end of a turn, and the live face stays after you answer mid-turn (#3913).
