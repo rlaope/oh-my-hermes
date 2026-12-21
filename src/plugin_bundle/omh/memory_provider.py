@@ -246,6 +246,9 @@ HERMES_PREFETCH_SPILL_MAX_CHARS = 10_000
 # of margin absorb a smaller default in a later Hermes before the pin test
 # catches it, and keep the pack clear of the cap rather than at it.
 PACK_BUDGET_CHARS = 9_000
+# At this many records, defer the empty-query pack Hermes normally
+# replaces at turn start. Small stores keep priming the capture cache.
+_DEFER_INITIAL_RENDER_RECORDS = 4096
 # The reference index lists labels whose values stay behind `omh_memory read`;
 # past this it keeps a prefix and one `<omitted count=...>` line.
 REFERENCE_INDEX_PACK_MAX_CHARS = 600
@@ -358,11 +361,14 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # worker after a turn, for that turn's message; the next
         # `on_turn_start` replaces it, and what it leaves behind is the record
         # safety verdicts it cached (`_governance_safety`), which the next
-        # render reuses. `prefetch` re-renders only when its query, principal
-        # or session differs from the pack's. `_query` is what the pack was
+        # render reuses. `prefetch` renders a deferred first pack, or when its
+        # query, principal or session changes. `_query` is what the pack was
         # ranked for; `_pack_count` is how many memories it carries in full
         # that this conversation did not already hold (`_recalled`).
         self._pack = ""
+        # A deferred or invalidated pack must be rendered successfully before
+        # it can be served. A failed refresh must never expose the old pack.
+        self._render_pending = False
         self._query = ""
         self._query_sanitized = sanitize_memory_query("")
         self._pack_count = 0
@@ -562,12 +568,43 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._publish_lens(reset=True, initializing=True)
         self._claim_legacy_dreaming_state()
         self._start_session_digest(initializing=True)
-        self._pack = self.render_pack()
+        large_home = self._large_record_home() if self._attended else None
+        self._render_pending = large_home is not None
+        if self._render_pending:
+            # Bind the session now, even for hosts that save or shut down
+            # before their first turn. Only pack preparation is deferred.
+            self._observe_lens()
+            self._project_resolution = self._resolve_session_project()
+            if (
+                large_home == self._omh_home and not self._guest and not self._shared_surface
+                and per_turn_recall_enabled(self._recall_policy()[0], self._profile_home)
+            ):
+                self._read_window.prime_capture(self._omh_home / "memory", self._expiry_window)
+        else:
+            self._pack = self.render_pack()
         # A session that died rather than ended -- a killed process, a closed
         # laptop, a lost gateway -- never reaches on_session_end, so nothing
         # would ever act on the turns it accumulated. The counters survived on
         # disk; this is where they are honoured.
         self._evaluate_if_due("session_start_recovery")
+
+    def _large_record_home(self) -> Path | None:
+        """Size hint only. Check the personal store first since it can prime capture."""
+        for home in reversed(self._record_homes()):
+            directory = home / "memory" / "records"
+            try:
+                if directory.is_symlink() or directory.parent.is_symlink():
+                    continue
+                with os.scandir(directory) as entries:
+                    count = 0
+                    for entry in entries:
+                        if entry.name.endswith(".json") and entry.is_file(follow_symlinks=False):
+                            count += 1
+                            if count >= _DEFER_INITIAL_RENDER_RECORDS:
+                                return home
+            except OSError:
+                continue
+        return None
 
     def get_tool_schemas(self) -> list[dict[str, Any]]:
         """Keep save/recall visible: Hermes tool_search never defers provider tools."""
@@ -612,12 +649,6 @@ class OmhMemoryProvider(_MemoryProviderBase):
                 # conversation, and a real `/new` still reaches
                 # `on_session_switch(reset=True)` from Hermes' worker.
                 self._rebind_session(str(session_id), reset=True)
-                if self._pack_held:
-                    # `on_turn_start` rendered this turn while the old
-                    # conversation's records were still held, and the rebind
-                    # just forgot them: Hermes often reports `/new` only after
-                    # that render. The new conversation holds none of them.
-                    self._pack = self.render_pack()
             if principal_context is not None and self._conversation is None:
                 # A verified messenger conversation binds its own principal.
                 supplied = parse_principal_context(
@@ -634,14 +665,17 @@ class OmhMemoryProvider(_MemoryProviderBase):
                     # arrived second.
                     self._principal_context = supplied
                     self._publish_lens(reset=False)
-                    self._pack = self.render_pack()
+                    self._render_pending = True
             sanitized = sanitize_memory_query(str(query)) if query else None
             if sanitized is not None and sanitized.clean != self._query:
                 # A host that hands prefetch a query it never gave on_turn_start
                 # still gets a pack ranked for what the user just said.
                 self._query_sanitized = sanitized
                 self._query = sanitized.clean
+                self._render_pending = True
+            if self._render_pending:
                 self._pack = self.render_pack()
+                self._render_pending = False
             self._served_pack, self._served_count = self._pack, self._pack_count
             self._served_has_memory = self._pack_has_memory
             if self._pack_digest_evaluated:
@@ -978,7 +1012,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
                 )
             self._query_sanitized = sanitize_memory_query(str(query or ""))
             self._query = self._query_sanitized.clean
+            self._render_pending = True
             self._pack = self.render_pack(now=now)
+            self._render_pending = False
 
     def recall_status(self) -> RecallStatus | None:
         """What the last prefetch put into the turn, for Hermes' recall line.
@@ -1041,6 +1077,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
                 lambda: withdraw_session_lens(self._omh_home, session_id, instance=self._instance, unowned=self._console_provider),
             )
         self._published_lens = None
+        self._render_pending = False
         self._pack, self._pack_count, self._pack_has_memory = "", 0, False
         self._served_pack, self._served_count, self._served_has_memory = "", 0, False
         self._prepared_receipt, self._served_receipt = None, None
@@ -1085,6 +1122,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
             # Blank first, render last: if the render raises (the host
             # suppresses it), prefetch finds nothing to serve rather than the
             # previous turn's pack under this turn's query and receipt.
+            self._render_pending = False
             self._served_pack, self._served_count, self._served_has_memory = "", 0, False
             self._served_receipt = None
             self._served_reminder = None
@@ -1165,6 +1203,11 @@ class OmhMemoryProvider(_MemoryProviderBase):
     def _rebind_session(self, new_id: str, *, reset: bool) -> None:
         """Withdraw the old lens and publish one under ``new_id``; carry its lists unless ``reset``."""
         old_id = self._session_id
+        # A queued pack can name the old thread's records even when the
+        # query is unchanged. A held pack omitted records the new context
+        # no longer has. Both must be ranked under the new session lens.
+        if self._pack or self._query or self._prepared_listed or self._pack_held:
+            self._render_pending = True
         self._forget_recalled()
         carried = None if reset or not old_id else read_session_lens(self._omh_home, old_id)
         if old_id:

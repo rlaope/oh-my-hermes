@@ -40,6 +40,7 @@ import zlib
 
 from .awareness_delivery import _awareness_delivery_lock
 from .hermes_memory import (
+    ExpiryReadWindow,
     PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
     PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
     RECORDS_DIRECTORY_LABEL,
@@ -50,7 +51,7 @@ from .hermes_memory import (
 )
 from .memory_recall_selector import LiveReplayMemo, MemoryRecallSelection, select_memory_recall
 from .memory_recall_support import PROJECT_MEMORY_RECALL_PACK_SCHEMA_VERSION, point_in_time_cue, query_names_record_topic
-from .memory_sqlite_index import DEFAULT_SEMANTIC_THRESHOLD, directory_fingerprint, load_cached_json_dir
+from .memory_sqlite_index import DEFAULT_SEMANTIC_THRESHOLD, directory_fingerprint, load_cached_json_dir, restore_owner_filters
 from .memory_store_io import atomic_write_json, guard_store_write
 from .memory_subject_reviews import subject_review_guards
 
@@ -360,6 +361,18 @@ class RecordReadWindow:
     def clear(self) -> None:
         self._homes.clear()
         self.memo = LiveReplayMemo()
+
+    def prime_capture(self, directory: Path, expiry: ExpiryReadWindow) -> None:
+        """Prepare a large owner's first write without selecting a queryless pack."""
+        restored, stamp = restore_owner_filters(directory)
+        if restored:
+            if stamp is not None:
+                expiry.checked = (stamp, None)
+            return
+        # A new or unverified store needs a canonical load. Keep its bounded
+        # snapshot available to expiry and the first real query.
+        if (directory / "records").is_dir():
+            self.read(directory, [])
 
     def complete_records(self, directory: Path, stamp: bytes) -> list[dict[str, Any]] | None:
         """Expiry also counts legacy records and considers unreviewed deadlines.
