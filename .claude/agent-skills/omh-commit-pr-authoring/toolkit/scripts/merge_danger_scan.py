@@ -73,7 +73,16 @@ def parse_unified_diff(diff_text: str) -> list[FileDiffStats]:
             continue
         if current is None:
             continue
-        if not in_hunk and (line.startswith("+++ ") or line.startswith("--- ")):
+        if not in_hunk and current.hunks == 0:
+            # A literal " b/" can also occur inside either name. The separate
+            # headers disambiguate the paths, with only the old name on deletion.
+            if line.startswith(("--- a/", "+++ b/")):
+                current.path = line[6:].partition("\t")[0]
+                continue
+            if line.startswith(("rename to ", "copy to ")):
+                current.path = line.split(" ", 2)[2]
+                continue
+        if not in_hunk and line.startswith(("+++ ", "--- ")):
             continue
         if not in_hunk and line.startswith("@@ "):
             current.hunks += 1

@@ -179,6 +179,12 @@ class OfflineSkillToolkitsTests(unittest.TestCase):
         self.assertEqual(first.path, "new file.py")
         self.assertEqual(second.path, "gone file.py")
         self.assertEqual((first.additions, second.deletions), (1, 1))
+        # Both names contain the literal separator used by the combined header.
+        ambiguous = ("diff --git a/old b/file.py b/new b/file.py\n"
+                     "--- a/old b/file.py\t\n+++ b/new b/file.py\t\n@@ -1 +1 @@\n-old\n+new\n")
+        self.assertEqual(module.parse_unified_diff(ambiguous)[0].path, "new b/file.py")
+        deleted = ambiguous.replace("+++ b/new b/file.py\t", "+++ /dev/null")
+        self.assertEqual(module.parse_unified_diff(deleted)[0].path, "old b/file.py")
 
     def test_merge_danger_scan_counts_hunk_lines_that_look_like_file_headers(self) -> None:
         spec = importlib.util.spec_from_file_location("merge_danger_scan_under_test", MERGE_DANGER_SCAN)
