@@ -953,6 +953,18 @@ fn answer_text(v: &Value) -> String {
     }
 }
 
+/// Codex asks for a single selection or literal text. Only a structured array
+/// represents separate entries. Never infer them from the text of an answer.
+fn codex_answer_items(v: &Value) -> Vec<String> {
+    match v {
+        Value::String(t) if t.is_empty() => vec![],
+        Value::String(t) => vec![t.clone()],
+        Value::Array(a) => a.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        Value::Null => vec![],
+        other => vec![other.to_string()],
+    }
+}
+
 /// Questions for a clarify card: one question (`question` + `choices`), or several as an interview.
 fn clarify_event(request_id: &str, qs: &[(String, String, Vec<String>, bool)]) -> Event {
     // (qid, question, choices, multi)
@@ -985,10 +997,10 @@ fn clarify_event(request_id: &str, qs: &[(String, String, Vec<String>, bool)]) -
 
 /// One answer per question id from a clarify input: a string answers the first (only) question; an object
 /// maps question ids to answers (null = skipped).
-fn answers_by_qid(answer: &Value, qids: &[String]) -> Vec<(String, Option<String>)> {
+fn answers_by_qid<T>(answer: &Value, qids: &[String], convert: fn(&Value) -> T) -> Vec<(String, Option<T>)> {
     match answer {
-        Value::Object(m) => qids.iter().map(|q| (q.clone(), m.get(q).filter(|v| !v.is_null()).map(answer_text))).collect(),
-        other => qids.first().map(|q| vec![(q.clone(), Some(answer_text(other)))]).unwrap_or_default(),
+        Value::Object(m) => qids.iter().map(|q| (q.clone(), m.get(q).filter(|v| !v.is_null()).map(convert))).collect(),
+        other => qids.first().map(|q| vec![(q.clone(), Some(convert(other)))]).unwrap_or_default(),
     }
 }
 
@@ -1732,7 +1744,7 @@ impl Adapter for Claude {
                 self.ask_subs.remove(&request_id);
                 let qids: Vec<String> = ids.iter().map(|(q, _)| q.clone()).collect();
                 let mut answers = Map::new();
-                for (qid, a) in answers_by_qid(&answer, &qids) {
+                for (qid, a) in answers_by_qid(&answer, &qids, answer_text) {
                     if let (Some(text), Some((_, q))) = (a.filter(|t| !t.trim().is_empty()), ids.iter().find(|(id, _)| *id == qid)) {
                         answers.insert(q.clone(), Value::String(text));
                     }
@@ -2534,14 +2546,14 @@ impl Adapter for Codex {
             Input::Clarify { request_id, answer } => match self.pending.remove(&request_id) {
                 Some(CodexAsk::Input(rpc_id, qids)) => {
                     let mut answers = Map::new();
-                    for (qid, a) in answers_by_qid(&answer, &qids) {
-                        let list: Vec<String> = a.map(|t| t.split(", ").map(String::from).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+                    for (qid, a) in answers_by_qid(&answer, &qids, codex_answer_items) {
+                        let list = a.unwrap_or_default();
                         answers.insert(qid, json!({"answers": list}));
                     }
                     st.out(json!({"id": rpc_id, "result": {"answers": answers}}));
                 }
                 Some(CodexAsk::Message) => {
-                    let text = answers_by_qid(&answer, &["q1".to_string()]).into_iter().filter_map(|(_, a)| a).collect::<Vec<_>>().join("\n");
+                    let text = answers_by_qid(&answer, &["q1".to_string()], answer_text).into_iter().filter_map(|(_, a)| a).collect::<Vec<_>>().join("\n");
                     let thread = self.thread.clone().unwrap_or_default();
                     match self.turn_id.clone() {
                         // the turn is still waiting for the answer: steer it
@@ -4128,6 +4140,24 @@ mod tests {
         assert_eq!(text_of(&st.events, "message"), ["All 12 tests pass."]);
         assert_eq!(st.events.iter().find(|e| s(e, "event") == "tool.end").unwrap()["ok"], true);
         assert_eq!(st.events.last().unwrap(), &json!({"event": "turn.end", "outcome": "done"}));
+    }
+
+    #[test]
+    fn codex_preserves_commas_inside_answers_and_array_items() {
+        let mut x = Codex::new("/w", None);
+        for (answer, expected) in [
+            (json!("Yes, but later"), json!(["Yes, but later"])),
+            (json!(["A, B", "C"]), json!(["A, B", "C"])),
+            (json!(r#"["A, B","C"]"#), json!([r#"["A, B","C"]"#])),
+            (json!({"q1": "Yes, but later"}), json!(["Yes, but later"])),
+            (json!({"q1": null}), json!([])),
+        ] {
+            let st = x.on_line(r#"{"id":5,"method":"item/tool/requestUserInput","params":{"questions":[{"id":"q1","question":"When?"}]}}"#);
+            let request_id = s(&st.events[0], "request_id");
+            let reply = x.on_input(Input::Clarify { request_id, answer }).unwrap();
+            let response: Value = serde_json::from_str(&reply.write[0]).unwrap();
+            assert_eq!(response["result"]["answers"]["q1"]["answers"], expected);
+        }
     }
 
     #[test]
