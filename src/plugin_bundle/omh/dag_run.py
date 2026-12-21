@@ -51,7 +51,7 @@ all accepted the original counts as satisfied and the nodes after it read
 the group's handoff files, except a verification node (or a role-less writer
 guessed as one, ``role_guess``): it runs again, and only its own accepted
 re-run satisfies it. Nodes of an earlier group that never got accepted are
-superseded. ``extend`` adds a round of nodes to a run whose every node passed
+superseded once their children stop. ``extend`` adds a round of nodes to a run whose every node passed
 when the goal check finds work missing, at most `MAX_EXTEND_ROUNDS` per run.
 After exhaustion, the parent can explicitly add one independent round
 while the exhausted root stays terminal. Node origins are ``define``,
@@ -1785,7 +1785,16 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
         if root not in base or not root_groups:
             continue
         latest = root_groups[-1]
-        if base[root]["state"] in ("failed", "blocked") and latest and all(
+        # Replacing a group does not stop its children. Keep them visible to
+        # cancel and hold dependents until no older child can still write.
+        draining = False
+        for older in root_groups[:-1]:
+            for member in older:
+                if member in base and base[member]["state"] == "running":
+                    draining = True
+                elif member in base and base[member]["state"] != "accepted":
+                    base[member]["state"] = "superseded"
+        if not draining and base[root]["state"] in ("failed", "blocked") and latest and all(
             base.get(member, {}).get("state") == "accepted" for member in latest
         ):
             # A role-less writer guessed as verify ("Re-verify the fix") re-runs too, though it covers nothing, but only
@@ -1796,10 +1805,6 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
             elif _group_answers_last_failure(nodes[root], [nodes[member] for member in latest if member in nodes],
                                              len(root_groups)):
                 base[root].update(state="pending", child=None)
-        for older in root_groups[:-1]:
-            for member in older:
-                if member in base and base[member]["state"] != "accepted":
-                    base[member]["state"] = "superseded"
     cancelled = record.get("cancelled_at") is not None
     satisfied = {node_id for node_id, info in base.items() if info["state"] in SATISFIED}
     dead = {node_id for node_id, info in base.items() if info["state"] in ("failed", "blocked")}

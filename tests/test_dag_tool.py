@@ -1509,6 +1509,34 @@ class RepairTests(unittest.TestCase):
         superseded = {row["id"]: row["state"] for row in second["nodes"]}
         self.assertEqual(superseded["v2"], "superseded")
 
+    def test_new_repair_waits_for_a_running_sibling_and_cancel_still_names_it(self) -> None:
+        for cancel in (True, False):
+            with self.subTest(cancel=cancel), homes() as home:
+                slots_table(home)
+                call(action="define", run="feat", nodes=[
+                    node("api", scope=("api.py",)), node("check", role="verify", depends_on=("api",))])
+                call(action="settle", run="feat", node="api", outcome="failed")
+                call(action="repair", run="feat", node="api", nodes=[
+                    node("fix", scope=("api.py",)), node("slow", scope=("other.py",))])
+                child_started(home, "feat", "slow")
+                call(action="settle", run="feat", node="fix", outcome="failed")
+                second = call(action="repair", run="feat", node="fix", nodes=[node("retry", scope=("api.py",))])
+                states = {row["id"]: row["state"] for row in second["nodes"]}
+                self.assertEqual(states["fix"], "superseded")
+                self.assertEqual(states["slow"], "running")
+                handoff(home, "feat", "retry")
+                held = call(action="settle", run="feat", node="retry", outcome="accepted")
+                self.assertEqual(held["state"], "running")
+                self.assertFalse(held.get("calls"), held)
+                if cancel:
+                    result = call(action="cancel", run="feat")
+                    self.assertEqual([row["subagent_id"] for row in result["still_running"]], ["sa-slow"])
+                else:
+                    stop(home, "child-slow", now=time.time())
+                    ready = call(action="ready", run="feat")
+                    self.assertEqual([item["nodes"] for item in ready["calls"]], [["check"]], ready)
+                    self.assertEqual({row["id"]: row["state"] for row in ready["nodes"]}["slow"], "superseded")
+
     def test_a_repair_writing_a_runnable_nodes_file_under_another_spelling_is_refused(self) -> None:
         with homes() as home:
             slots_table(home)
