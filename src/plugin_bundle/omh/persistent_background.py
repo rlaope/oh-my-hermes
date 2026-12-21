@@ -53,6 +53,24 @@ def limits(hermes_home: str | Path) -> dict:
     return limits
 
 
+def outcome_limits(hermes_home: str | Path, budget_usd: float | None) -> dict:
+    """An approved Outcome money budget is enforced by persistent_outcome.budget_hold, so it may cap a card.
+
+    None = no money budget was set: the card is bounded by attempts and wall time. A profile spend cap is an
+    explicit money budget that Kanban cannot record, so it still holds the card."""
+    if budget_usd is None:
+        caps = limits(hermes_home)
+        return dict(caps, spend=None)
+    if not isinstance(budget_usd, (int, float)) or budget_usd <= 0:
+        raise ValueError("An approved positive Outcome budget is required.")
+    try:
+        limits(hermes_home)
+    except ValueError as error:
+        if "spend limit" not in str(error):
+            raise
+    return dict(persistent._limits(Path(hermes_home)), spend=float(budget_usd))
+
+
 def prepare(hermes_home: str | Path, profile: str, session: str, objective: str, *,
             board: str = "default") -> tuple[tuple[str, ...], str]:
     """Return argv after 'kanban' and the private stdin body. Repeating a request reuses the native card."""
