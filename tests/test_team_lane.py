@@ -1652,6 +1652,15 @@ class HelperWorkReadsRealWorktrees(TeamHarness):
         (worktree / "app.txt").write_text(text, encoding="utf-8")
         _git(worktree, "commit", "-q", "-am", text.strip())
 
+    @unittest.skipUnless(os.name == "posix", "requires a Unicode worktree path")
+    def test_helper_path_with_unicode_separator_still_reports_edits(self) -> None:
+        worktree = self.isolate(SUBAGENT_A)
+        moved = worktree.with_name("helper\u2028checkout")
+        _git(self.workdir, "worktree", "move", str(worktree), str(moved))
+        self.assertEqual(self.probe(self.workdir, BRANCH_A), "merged")
+        (moved / "app.txt").write_text("pending\n", encoding="utf-8")
+        self.assertEqual(self.probe(self.workdir, BRANCH_A), "uncommitted_changes")
+
     def test_each_state_as_the_work_moves_into_this_workspace(self) -> None:
         self.assertEqual(self.probe(self.workdir, BRANCH_A), "absent")
         worktree = self.isolate(SUBAGENT_A)

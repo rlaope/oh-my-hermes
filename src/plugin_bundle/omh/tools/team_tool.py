@@ -249,7 +249,7 @@ def _helper_work(workdir: Path, branch: str) -> str:
                                   "--format=%(refname)%00%(objectname)", ref])
     if code != 0:
         return "unreadable"
-    row = next((fields for fields in (line.split("\0") for line in listed.splitlines()) if fields[0] == ref), None)
+    row = next((fields for fields in (line.split("\0") for line in listed.split("\n")) if fields[0] == ref), None)
     if row is not None and len(row) != 2:
         return "unreadable"
     code, worktrees = _git(workdir, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "worktree", "list",
@@ -289,7 +289,7 @@ def _helper_worktree(porcelain: str, ref: str, name: str) -> tuple[str, str] | N
     still checked out somewhere, so a helper that left the branch is still found.
     """
     for block in porcelain.split("\n\n"):
-        fields = dict(line.split(" ", 1) for line in block.splitlines() if " " in line)
+        fields = dict(line.split(" ", 1) for line in block.split("\n") if " " in line)
         path = fields.get("worktree", "")
         named = Path(path).name == name and Path(path).parent.name == ".worktrees"
         if path and (named or fields.get("branch") == ref):
