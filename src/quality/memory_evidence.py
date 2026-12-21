@@ -643,7 +643,7 @@ def _journal(path: Path, errors: list[str]) -> tuple[list[dict[str, Any]], int, 
         return [], 0, False
     entries: list[dict[str, Any]] = []
     bad = 0
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if not line.strip():
             continue
         entry = _json_value(line)
