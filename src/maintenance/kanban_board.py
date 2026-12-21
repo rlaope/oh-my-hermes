@@ -40,7 +40,7 @@ from ..evidence.labels import (
     CONFIDENCE_VERIFIED,
 )
 from ..plugin_bundle.omh import kanban_board_reader as reader
-from ..plugin_bundle.omh.kanban_readback import _CONFIDENCE_BY_RUN_OUTCOME
+from ..plugin_bundle.omh.kanban_readback import _CONFIDENCE_BY_RUN_OUTCOME, receipt_verifies
 from .hermes_gateway_formats import bounded_reason, strip_controls
 
 KANBAN_BOARD_SCHEMA: Final = "omh_kanban_board/v1"
@@ -53,6 +53,8 @@ STATES: Final = ("ok", "no_board", "needs_hermes", "unreadable", "refused")
 STATUSES: Final = ("triage", "todo", "scheduled", "ready", "running", "blocked", "review", "done", "archived")
 _TITLE_CHARS: Final = 160
 _REASON_CHARS: Final = 300
+# Hermes' typed block kinds that wait on a person (`VALID_BLOCK_KINDS`; the TUI's `HUMAN_BLOCKS` minus untyped).
+_HUMAN_BLOCK_KINDS: Final = frozenset({"needs_input", "capability"})
 _NAME_CHARS: Final = 64
 _PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]{0,8})")
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -111,7 +113,7 @@ def _evidence(task: dict[str, Any], contract: dict[str, Any] | None) -> str:
         receipt = task.get("acceptance_event") or {}
         if contract and contract["ci"] == "success" and receipt.get("ok") is True:
             return CONFIDENCE_VERIFIED
-        if _word(task.get("verification_status")) == "verified":
+        if _verified_receipt(task):
             return CONFIDENCE_VERIFIED
         return CONFIDENCE_REPORTED_DONE
     outcome = _word(task.get("run_outcome"))
@@ -120,6 +122,47 @@ def _evidence(task: dict[str, Any], contract: dict[str, Any] | None) -> str:
     if _word(task.get("run_status")) == "running" or task.get("run_ended_at") is None:
         return CONFIDENCE_RUNNING
     return CONFIDENCE_NOT_RUN
+
+
+def _verified_receipt(task: dict[str, Any]) -> dict[str, Any] | None:
+    """The receipt the reader loaded for this task's run, when readback's own verdict on it is `verified`.
+
+    The board judges nothing itself: card metadata, the reader's `verification_status` and a worker's claim
+    never make a card `verified`.
+    """
+    receipt = task.get("verification_event")
+    verified = receipt_verifies(
+        receipt, task, run_id=task.get("verification_run_id"), head_sha=str(task.get("verification_head_sha") or "")
+    )
+    return receipt if verified else None
+
+
+def _summary(task: dict[str, Any], evidence: str) -> str:
+    """The done summary; its first line is `verified <sha12> n/n checks` only from readback's verdict."""
+    receipt = _verified_receipt(task)
+    if evidence == CONFIDENCE_VERIFIED and receipt:
+        n = len(receipt["checks"])
+        return f"verified {receipt['commit_sha'][:12]} {n}/{n} checks"
+    return evidence
+
+
+def _outer_messages(task: dict[str, Any], block: dict[str, Any]) -> list[dict[str, str]]:
+    """A blocked card's question for the user, as exactly one user message; anything else stays internal.
+
+    An explicit `question`/`ask` field on the block event is addressed to the user. Otherwise the reason reaches
+    the user only when the producer typed the block as needing a human: Hermes `block_task` writes
+    `{reason, kind, ...}` and its `needs_input` / `capability` kinds go "to blocked for a human"
+    (`hermes kanban block --kind` help). Untyped (`initial_status`, goal-loop), `transient` and `dependency` reasons
+    are status, and the failure breaker's `last_failure_error` is never read here.
+    """
+    if not block:
+        return []
+    event = task.get("blocked_event") or {}
+    asked = next((event[k] for k in ("question", "ask") if isinstance(event.get(k), str) and event[k].strip()), "")
+    reason = event.get("reason")
+    if not asked and _word(event.get("kind")) in _HUMAN_BLOCK_KINDS and isinstance(reason, str) and reason.strip():
+        asked = reason
+    return [{"role": "user", "text": bounded_reason(asked, _REASON_CHARS)}] if asked else []
 
 
 def _block(task: dict[str, Any]) -> dict[str, Any]:
@@ -189,7 +232,10 @@ def board_task(task: dict[str, Any]) -> dict[str, Any] | None:
         "contract": contract,
         "worker": _worker(task),
     }
-    row.update(_block(task))
+    block = _block(task)
+    row.update(block)
+    row["summary"] = _summary(task, row["evidence"])
+    row["outer_messages"] = _outer_messages(task, block)
     return row
 
 

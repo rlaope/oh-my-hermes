@@ -110,7 +110,7 @@ def completion_directive(
                         "message": (
                             f"OMH blocked {tool_name}. Run {record['run']} still needs an accepted attempt "
                             f"for verification node {node['id']}. Check omh_dag action=status run={record['run']} "
-                            "and settle the verifier before retrying. If it cannot run, report the hold with kanban_block."
+                            "and settle the verifier before retrying. If it cannot run, report the hold with kanban_block kind=needs_input."
                         ),
                     }
                 if node_state == "accepted" and has_observed:
@@ -130,7 +130,7 @@ def completion_directive(
                                 f"OMH blocked {tool_name}. Run {record['run']} verification node {node['id']} "
                                 f"lacks valid observed runner evidence for criteria {', '.join(ev_ids)} ({ev_reason}) "
                                 "on the current workspace tree. Re-run the declared checks through a trusted runner "
-                                "for the current attempt and settle again, or report the hold with kanban_block."
+                                "for the current attempt and settle again, or report the hold with kanban_block kind=needs_input."
                             ),
                         }
     return None
