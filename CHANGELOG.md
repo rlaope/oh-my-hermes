@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Shift+Enter adds a new line in npm-installed agents on Windows.** In an
+  omher terminal on Windows, Claude Code (and any agent) installed with npm
+  runs as `node.exe` under its `.cmd` shim. omher looked only at process image
+  names there, so it did not recognize the agent and Shift+Enter sent the
+  prompt. omher now reads the command line of a `node.exe` or `python.exe`
+  process and recognizes the agent from the script it runs, so Shift+Enter
+  inserts a new line just as it does with the native `claude.exe`.
+
 ## 6.0.0 - 2026-12-20
 
 - **Keep working toward one goal with Persistent.** Start with
