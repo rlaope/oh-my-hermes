@@ -29,7 +29,7 @@ from typing import Any, Callable
 from ..install.config_adapter import ConfigChange, ConfigWriteRefused, set_plugin_setting, update_config
 from ..plugin_bundle.omh.local_model_profiles import engine_launch_recipes, local_model_profile
 from .common import _paths
-from .local_runtime_probe import probe_loopback_json
+from .local_runtime_probe import probe_loopback_json, probe_tailnet_models, tailnet_models_url
 from .model_chains import _effort_for_preset_model, _write_document, build_local_preset_overrides
 
 LOCAL_SETUP_SCHEMA_VERSION = "local_setup_plan/v1"
@@ -375,8 +375,52 @@ def _print_summary(plan: dict[str, Any], engines: list[dict[str, Any]], applied:
     print(f"Hermes config.yaml plugin settings: {hermes['status']}" + (f" ({hermes['path']})" if hermes.get("path") else ""))
 
 
+def _check_tailnet_option(args: argparse.Namespace) -> int:
+    """Check only the named option in the selected profile, without applying a plan."""
+    from ..plugin_bundle.omh.delegation_backend_mode import is_local_option, read_backend_mode
+
+    def refuse(reason: str) -> int:
+        if args.json:
+            print(json.dumps({"mode": "check_tailnet_option", "status": "invalid_option", "reason": reason}, sort_keys=True))
+        else:
+            print(f"omh: {reason}", file=sys.stderr)
+        return 2
+
+    if args.model is not None or args.preset != "auto" or not 0 < args.timeout <= 2:
+        return refuse("use a timeout of up to two seconds and omit model and preset overrides.")
+    mode = read_backend_mode(_paths(args).hermes_home)
+    option = next((row for row in mode["options"] if row["name"] == args.check_tailnet_option), None)
+    if mode["status"] != "read" or not option or not option["model"] or not is_local_option(option):
+        return refuse("choose a configured Tailscale model_map option with a model and base_url.")
+    base_url = option["base_url"]
+    try:
+        url = tailnet_models_url(base_url)
+    except ValueError:
+        return refuse("expected a Tailscale HTTP(S) root or /v1 URL without credentials, query or fragment.")
+    warning = "The endpoint uses HTTP. Restrict access to the inference port." if url.startswith("http:") else ""
+    body, error = _safe_call(probe_tailnet_models, base_url, args.timeout)
+    models = body.get("data") if isinstance(body, dict) else None
+    if error:
+        status = "unreachable"
+    elif not isinstance(models, list) or any(
+        not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in models
+    ):
+        status = "invalid_response"
+    else:
+        status = "model_listed" if any(item["id"] == option["model"] for item in models) else "model_not_listed"
+    if args.json:
+        print(json.dumps({"mode": "check_tailnet_option", "status": status, "warning": warning}, sort_keys=True))
+    else:
+        if warning:
+            print(warning, file=sys.stderr)
+        print(f"Tailscale model check: {status.replace('_', ' ')}. No inference or settings change.")
+    return 0 if status == "model_listed" else 1
+
+
 def cmd_local_setup(args: argparse.Namespace) -> int:
     """Discover local runtimes, print the plan (dry run) or apply it."""
+    if getattr(args, "check_tailnet_option", None) is not None:
+        return _check_tailnet_option(args)
     models, engines = probe_local_runtimes(timeout_s=float(getattr(args, "timeout", 0.8) or 0.8))
     try:
         plan = build_local_setup_plan(models, preset=str(args.preset or "auto"), selected_model=args.model or None)
@@ -409,9 +453,12 @@ def cmd_local_setup(args: argparse.Namespace) -> int:
 def _add_local_setup_commands(sub) -> None:
     parser = sub.add_parser(
         "local-setup",
+        allow_abbrev=False,
         help="Discover local LLM runtimes (Ollama, llama.cpp, LM Studio, vLLM/MLX) and set up a local preset.",
     )
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-tailnet-option", metavar="NAME",
+                      help="Check one Tailscale model_map option in this profile. Only GET its model list, without applying a preset.")
     mode.add_argument("--dry-run", action="store_true", help="Print the plan without writing anything (default).")
     mode.add_argument("--apply", action="store_true", help="Write the model-chains preset and OMH plugin settings.")
     parser.add_argument("--preset", choices=PRESET_CHOICES, default="auto", help="auto (default), local-only, or hybrid-saver.")

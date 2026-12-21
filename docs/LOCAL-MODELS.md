@@ -384,6 +384,18 @@ HTTP endpoint can accept requests from anyone allowed to reach that port.
 Keep credentials out of the URL. Default `omh local-setup` discovery checks
 only loopback services. Selecting a DAG option sends no health check.
 
+To check the named option once, run `omh local-setup --check-tailnet-option gpu`.
+Add `--json` for machine-readable status. This command makes one anonymous
+GET to the profile's base URL followed by `/models`. Use a root or `/v1` URL
+with a Tailscale IP or MagicDNS hostname. No prompts or authorization headers
+are sent. The check does not change a route or save a model list.
+
+Exit 0 means the server listed the configured model. It does not prove that
+inference works. Exit 1 means a missing model or an unreachable or invalid
+reply. Exit 2 means an invalid option or configuration. For an authenticated
+server, an anonymous request may be refused. The socket timeout defaults
+to 0.8 seconds and can be raised to two seconds with `--timeout 2`.
+
 ## Spec-based routing recipes
 
 Pick the row that matches your machine's memory (unified memory on Apple
