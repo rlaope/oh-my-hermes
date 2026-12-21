@@ -13,7 +13,8 @@ This module owns that write. It is deliberately narrow:
 * Only the three routable keys under the top-level `delegation:` section are
   ever touched — `model`, `reasoning_effort`, `provider`. Every other byte of
   the config, including the rest of the delegation section, passes through
-  unchanged.
+  unchanged. An empty `delegation: {}` becomes a block header when a key
+  is inserted.
 * Values must be plain identifier tokens; anything else is refused rather
   than quoted, so a crafted "model name" can never smuggle YAML structure.
 * The write is atomic (temp file + rename in the config's directory) and a
@@ -74,7 +75,7 @@ CHAIN_FOREIGN = "foreign"
 CHAIN_UNSUPPORTED = "unsupported"
 
 _VALUE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._/-]|:(?=[A-Za-z0-9])){0,127}$")
-_SECTION_RE = re.compile(r"^delegation:\s*(#.*)?$")
+_SECTION_RE = re.compile(r"^delegation:(?P<empty> +\{[ \t]*\}(?=[ \t]|$))?\s*(#.*)?$")
 _MODEL_SECTION_RE = re.compile(r"^model:\s*(#.*)?$")
 _MODEL_PROVIDER_RE = re.compile(r"^\s+provider\s*:")
 def _managed_key_re(key: str, indent: int) -> re.Pattern[str]:
@@ -441,10 +442,9 @@ _ROUTE_WRITE_ATTEMPTS = 5
 def _apply_route_delta(text: str, desired: Mapping[str, str], chain: str | None = None) -> str:
     """Return text with only the routable delegation keys set to desired.
 
-    Pure transformation: every other line passes through unchanged (line
-    endings come out as LF, as this writer has always written them). Returns
-    text itself when there is nothing to add or remove, so the caller can skip
-    a byte-identical write.
+    Unmanaged lines retain their original line endings. Inserted keys use
+    the section header's ending, or the file's first ending when appending
+    at EOF. A byte-identical result lets the caller skip the write.
 
     `chain` is the fallback chain: None leaves its lines as they are, `""`
     removes a chain in this writer's shape, and a canonical chain text
@@ -453,7 +453,10 @@ def _apply_route_delta(text: str, desired: Mapping[str, str], chain: str | None 
     it is never touched here either.
     """
     bom = BOM if text.startswith(BOM) else ""
-    lines = text[len(bom):].splitlines()
+    body = text[len(bom):]
+    lines = body.splitlines()
+    original = body.splitlines(keepends=True)
+    newline = (original[0][len(lines[0]):] if lines else "") or "\n"
     child_indents = _delegation_child_indents(lines)
     skip: range = range(0)
     if chain is not None:
@@ -463,23 +466,26 @@ def _apply_route_delta(text: str, desired: Mapping[str, str], chain: str | None 
     output: list[str] = []
     inserted = False
     in_section = False
-    section_seen = False
     child_indent = 2
     for index, line in enumerate(lines):
         if index in skip:
             continue
-        if _SECTION_RE.match(line):
+        section = _SECTION_RE.match(line)
+        if section:
             in_section = True
-            section_seen = True
-            output.append(line)
             child_indent = child_indents.get(index, 2)
             prefix = " " * child_indent
+            children = []
             for key in ROUTABLE_KEYS:
                 value = desired.get(key, "")
                 if value:
-                    output.append(f"{prefix}{key}: '{value}'")
+                    children.append(f"{prefix}{key}: '{value}'")
             if chain and not inserted:
-                output.extend(_chain_block_lines(prefix, chain))
+                children.extend(_chain_block_lines(prefix, chain))
+            ending = original[index][len(line):]
+            if children and section["empty"]:
+                line = line[:section.start("empty")] + line[section.end("empty"):]
+            output.append((ending or newline).join([line, *children]) + ending)
             inserted = True
             continue
         if in_section and _top_level_key(line) is not None:
@@ -489,25 +495,28 @@ def _apply_route_delta(text: str, desired: Mapping[str, str], chain: str | None 
             for key in ROUTABLE_KEYS
         ):
             continue
-        output.append(line)
+        output.append(original[index])
     wanted = {key: value for key, value in desired.items() if value}
     if (wanted or chain) and not inserted:
-        if output and output[-1].strip():
-            output.append("")
-        output.append("delegation:")
+        block = ["delegation:"]
         for key in ROUTABLE_KEYS:
             value = wanted.get(key, "")
             if value:
-                output.append(f"  {key}: '{value}'")
+                block.append(f"  {key}: '{value}'")
         if chain:
-            output.extend(_chain_block_lines("  ", chain))
-        section_seen = True
-    if not section_seen and not wanted:
-        return text
-    new_text = bom + "\n".join(output)
-    if text.endswith("\n") or not text:
-        new_text += "\n"
-    return new_text
+            block.extend(_chain_block_lines("  ", chain))
+        if lines and not body.endswith(("\n", "\r")):
+            output.append(newline)
+        if lines and lines[-1].strip():
+            output.append(newline)
+        output.append(newline.join(block))
+        if not text or body.endswith(("\n", "\r")):
+            output.append(newline)
+    result = bom + "".join(output)
+    if text and not text.endswith(("\n", "\r")) and result.endswith(("\n", "\r")):
+        # Removing the last managed key must not introduce a final newline.
+        return result.removesuffix("\n").removesuffix("\r")
+    return result
 
 
 def _unsupported_mapping_error() -> dict[str, str]:
@@ -691,7 +700,7 @@ def write_delegation_route(
                 prefix=".omh-delegation-route-", dir=str(config_path.parent)
             )
             try:
-                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
                     handle.write(new_text)
                 if mode is not None:
                     os.chmod(temp_name, mode)
@@ -872,7 +881,7 @@ def _read_config_snapshot(
         return "", None, f"config unreadable: {type(exc).__name__}"
     try:
         stat = os.fstat(descriptor)
-        with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+        with os.fdopen(descriptor, "r", encoding="utf-8", newline="") as handle:
             text = handle.read()
     except (OSError, UnicodeDecodeError) as exc:
         try:
@@ -891,8 +900,16 @@ def _has_unsupported_delegation(lines: list[str]) -> bool:
     for index, line in enumerate(lines):
         top_level_key = _top_level_key(line)
         if top_level_key == "delegation":
-            if not _SECTION_RE.match(line):
+            section = _SECTION_RE.match(line)
+            if not section:
                 return True
+            if section["empty"]:
+                # A flow value is complete on its own line. Never promote
+                # indented content or choose between duplicate sections.
+                if _continuation_follows(lines, index, 0):
+                    return True
+                if sum(_top_level_key(other) == "delegation" for other in lines) != 1:
+                    return True
             in_section = True
             child_indent = child_indents.get(index, 2)
             continue
