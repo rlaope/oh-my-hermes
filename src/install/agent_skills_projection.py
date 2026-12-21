@@ -161,14 +161,19 @@ def agent_skills_targets(scope: str, *, host: str | None = None) -> tuple[Path, 
     try:
         result = subprocess.run(
             ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "rev-parse", "--show-toplevel"],
-            capture_output=True, text=True, check=False, timeout=10,
+            capture_output=True, check=False, timeout=10,
             env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Agent Skills git-root probe timed out; no files were written") from exc
     if result.returncode:
         raise ValueError("Agent Skills repo scope requires a git repository; no files were written")
-    root = Path(result.stdout.strip()).resolve()
+    top = os.fsdecode(result.stdout.removesuffix(b"\n"))
+    if not top or not Path(top).is_absolute():
+        raise ValueError("Agent Skills git-root probe returned no absolute path; no files were written")
+    root = Path(top).resolve()
+    if not Path.cwd().resolve().is_relative_to(root):
+        raise ValueError("Agent Skills git root does not contain the current directory; no files were written")
     return root / ".agents/skills", root / ".claude/skills"
 
 
