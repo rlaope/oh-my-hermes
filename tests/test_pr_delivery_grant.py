@@ -877,6 +877,43 @@ class UnattendedMatrixTests(_Home):
                                                      session_id=session))
 
 
+class GrantReadQueryTests(unittest.TestCase):
+    """These are inputs to the text predicate only. No command or grant store is needed."""
+
+    def test_read_queries_do_not_name_the_grant_store(self):
+        for command in (
+            "sqlite3 db 'select * from runtime'",
+            "sqlite3 db 'SELECT count(*) FROM runtime'",
+            "echo runtime *",
+            'python - <<EOF\nprint("select * from runtime")\nEOF',
+            """ssh host 'sudo python3 - <<EOF\nc.execute("select * from runtime where key like ?")\nEOF'""",
+            "rg x --glob '!**/runtime/**' .",
+            "rg x .omh/routing; rg -l y --glob '!**/runtime/**' --glob '!**/sessions/**'",
+            "rg -g '!**/runtime/**' x .",
+            "rg --glob='!**/runtime/**' x .",
+            'gh search issues -R acme/widgets "pr_delivery"',
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(gate.grant_change_directive(tool_name="terminal", tool_input={"command": command}))
+
+    def test_a_query_does_not_exempt_other_tokens_or_actions(self):
+        for command in (
+            "sqlite3 db 'select * from runtime'; cd runtime; rm -rf *",
+            "rg x --glob '!**/runtime/**' . > ~/.omh/runtime/*",
+            "rg x --glob '!**/runtime/pr_delivery/**' .",
+            "rg x --glob '!**/runtime/**' .; cd runtime; rm -rf *",
+            "rg x --glob '!**/runtime/**' . && omh capability-policy pr-delivery on",
+            "rg x --glob '!**/runtime/**' .; cat ~/.omh/runtime/*y/grant.json",
+            "echo runtime * > ~/.omh/runtime/*",
+            "echo runtime pr_*",
+            "cd runtime; echo *",
+        ):
+            with self.subTest(command=command):
+                directive = gate.grant_change_directive(tool_name="terminal", tool_input={"command": command})
+                self.assertIsNotNone(directive)
+                self.assertEqual(directive["action"], "block")
+
+
 class ReviewProbeTableTests(unittest.TestCase):
     """Every input of the review of record for #3154, with the verdict the gate gives it.
 

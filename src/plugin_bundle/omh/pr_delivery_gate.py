@@ -1367,6 +1367,41 @@ def _may_name_store(token: str) -> bool:
     )
 
 
+# Only simple directory exclusions, never a path operand, a grant name, or
+# a store-shaped glob such as pr_*. A ripgrep mask is not a shell expansion.
+_RG_TREE_EXCLUSION: Final = re.compile(r"(?:--i?glob=|-g)?!\*\*/[\w.-]+(?:/[\w.-]+)*/\*\*")
+_PLAIN_ECHO: Final = re.compile(r"echo(?:[ \t]+(?:[a-z0-9]+|\*))+[ \t]*")
+
+
+def _tokens_name_store(tokens: list[str], near_store: bool, *, nested: bool) -> bool:
+    """Discount data stars only at their argument positions, never a whole command."""
+    # A quoted query reaches the recursive pass as its own text, including
+    # inside a Python string in a here-document or a remote shell command.
+    projection = -1
+    if nested:
+        head = [word.lower() for word in tokens[:6]]
+        if head[:3] == ["select", "*", "from"]:
+            projection = 1
+        elif head == ["select", "count", "(", "*", ")", "from"]:
+            projection = 3
+    start = 0
+    for index, token in enumerate(tokens):
+        if _OPERATOR_RUN.fullmatch(token):
+            start = index + 1
+            continue
+        if index == projection or not _may_name_store(token):
+            continue
+        if (
+            tokens[start] == "rg" and index > start
+            and (tokens[index - 1] in {"-g", "--glob", "--iglob"} or token.startswith("-"))
+            and _STORE_DIR not in token.lower() and _RG_TREE_EXCLUSION.fullmatch(token)
+        ):
+            continue
+        if _names_store(token, near_store):
+            return True
+    return False
+
+
 def _names_grant_change(command: str, depth: int = 0) -> bool:
     """Whether a command line would change the grant or touch its store."""
     command = _join_continuations(command)
@@ -1380,16 +1415,16 @@ def _names_grant_change(command: str, depth: int = 0) -> bool:
         lowered = command.lower()
         return _GRANT_COMMAND in lowered or "pr_delivery" in lowered
     # `cd ~/.omh/runtime && rm -rf *`, `cd ~/.omh && rm -rf */*`: a bare glob there still names the store.
-    near_store = _NEAR_STORE_RE.search(folded) is not None
-    # Redirection targets included. `_may_name_store` only drops tokens whose
-    # answer is False either way; a token it keeps is judged as before.
-    if any(_names_store(token, near_store) for token in tokens if _may_name_store(token)):
+    # A standalone echo of plain words has no path, redirect or second command.
+    near_store = _NEAR_STORE_RE.search(folded) is not None and not _PLAIN_ECHO.fullmatch(folded)
+    # Include redirection targets even when a read-only query precedes them.
+    if _tokens_name_store(tokens, near_store, nested=depth > 0):
         return True
     # Windows backslash paths (`del C:\Users\u\.omh\runtime\*`) are unescaped by
     # POSIX shlex above, so also check tokens tokenized from `folded`.
     if "\\" in command:
         folded_tokens = _tokens(folded)
-        if any(_names_store(token, near_store) for token in folded_tokens if _may_name_store(token)):
+        if _tokens_name_store(folded_tokens, near_store, nested=depth > 0):
             return True
     for segment in _segments(tokens):
         lowered = [token.lower() for token in segment]
