@@ -19,7 +19,14 @@ const tools = new Map<string, Pose>([
   ["read_file", "read"], ["web_extract", "read"], ["skill_view", "read"], ["browser_snapshot", "read"],
   ["write_file", "write"], ["patch", "write"],
   ["search_files", "search"], ["web_search", "search"], ["session_search", "search"], ["browser_navigate", "search"],
+  ["browser", "search"], ["verify", "read"],
 ]);
+
+/** Map an observed tool name (for example from room member_activity) to its built-in working face pose. */
+export function poseForTool(tool?: string | null, fallback: Pose = "focus"): Pose {
+  if (!tool) return fallback;
+  return tools.get(tool.toLowerCase()) ?? fallback;
+}
 
 // Never infer work from the user's words, tool arguments or a lingering status line.
 export function scene(chat: Chat | undefined, now: number): { pose?: Pose; wake?: number } {

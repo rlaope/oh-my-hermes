@@ -359,13 +359,13 @@ def is_real_hermes_home(home: Path, environ=None, platform: str | None = None) -
 # the main chat through `_target`) are left out. An accident guard, not a security boundary.
 GUARDED_READ_OPS = frozenset({
     "hello", "bots.list", "bots.info", "bots.page", "bots.avatar", "bots.platforms", "bots.templates",
-    "bots.kanban_board", "bots.routes", "bots.restart_scope", "bots.ready", "commands.list", "skills.list",
+    "bots.kanban_board", "bots.kanban_board_named", "bots.routes", "bots.restart_scope", "bots.ready", "commands.list", "skills.list",
     "skills.detail", "links.places", "routines.list", "automations.list", "automations.proof", "runs.list",
     "runs.get", "runs.prs", "runs.cli", "runs.node_session", "tasks.linear", "thread.list", "thread.prs",
     "elsewhere.list", "inbox.list", "rooms.list", "rooms.state", "rooms.log", "panel.terminal", "panel.worktrees",
     "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get",
     "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
-    "display.thumbnail", "memory.summary", "kanban.list", "kanban.show", "voice.info", "voice.live_status",
+    "display.thumbnail", "memory.summary", "memory.list", "memory.lineage", "kanban.list", "kanban.show", "voice.info", "voice.live_status",
     "computer.status", "machines.list",
     "cloud.machines", "acp.registry", "acp.icon", "term.git_status", "term.git_stamps", "cli.title",
     "subagents.roster", "delegation.status", "apps.list",
@@ -6082,15 +6082,8 @@ def _kanban_task(t) -> dict | None:
     return row
 
 
-def kanban_board_rows(out: str | None) -> dict | None:
-    """`omh hermes kanban`'s answer, kept field by field, or None when it is not that answer (no answer, an `omh` from
-    before the board read, anything else)."""
-    if not out or len(out) > OMH_READ_OUTPUT_MAX:
-        return None
-    try:
-        data = json.loads(out)
-    except ValueError:
-        return None
+def _sanitize_kanban_board_dict(data: object) -> dict | None:
+    """Validate and clip one `omh_kanban_board/v1` dict field by field, or None when invalid."""
     if not isinstance(data, dict) or data.get("schema_version") != KANBAN_BOARD_SCHEMA \
             or data.get("state") not in KANBAN_STATES or not isinstance(data.get("tasks"), list):
         return None
@@ -6109,6 +6102,35 @@ def kanban_board_rows(out: str | None) -> dict | None:
         "selection_capped": data.get("selection_capped") is True,
         "tasks": tasks,
     }
+
+
+def kanban_board_rows(out: str | None) -> dict | None:
+    """`omh hermes kanban`'s answer, kept field by field, or None when it is not that answer (no answer, an `omh` from
+    before the board read, anything else)."""
+    if not out or len(out) > OMH_READ_OUTPUT_MAX:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    return _sanitize_kanban_board_dict(data)
+
+
+def read_named_kanban_board(home: Path, slug: str) -> dict:
+    """Read one validated Hermes Kanban board slug via OMH's read-only board payload (rule 111)."""
+    if not isinstance(slug, str) or not PROFILE_ID.fullmatch(slug):
+        raise BridgeError("bad_request", "board must match [a-z0-9][a-z0-9_-]{0,63}")
+    _ensure_omh_importable()
+    try:
+        from omh.maintenance.kanban_board import kanban_board_payload
+    except ImportError:
+        return {"omh": "missing", "board": None}
+    try:
+        raw = kanban_board_payload(home, board=slug)
+    except (OSError, ValueError):
+        return {"omh": "unavailable", "board": None}
+    board = _sanitize_kanban_board_dict(raw)
+    return {"omh": "ok", "board": board} if board is not None else {"omh": "unavailable", "board": None}
 
 
 # One more OMH_READS entry under rule 43's runner: `omh --hermes-home <root> hermes cron-proof` (`omh_cron_proof/v1`),
@@ -8912,6 +8934,222 @@ def read_memory_summary(profile_dir: Path, omh_home: Path, *, bot_name: str = "d
         "discord_connected": discord_connected,
         "discord_emoji_synced": discord_emoji_synced,
     }
+
+
+MEMORY_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+MEMORY_LIST_LIMIT_MAX = 200
+
+
+def _validate_memory_id(raw: object, label: str) -> str:
+    if not isinstance(raw, str) or not MEMORY_ID_RE.fullmatch(raw.strip()):
+        raise BridgeError("bad_request", f"{label} must match [A-Za-z0-9_.:-]{{1,128}}")
+    return raw.strip()
+
+
+def _sanitize_memory_text(raw: object, limit: int) -> str:
+    text = _platform_text(raw, limit)
+    return mask_secrets(text) if text else ""
+
+
+def _sanitize_memory_item(entry: dict, served: dict[str, dict]) -> dict | None:
+    if not isinstance(entry, dict):
+        return None
+    state = str(entry.get("state") or "")
+    item_id = str(entry.get("candidate_id") if state == "candidate" else entry.get("record_id") or "")
+    if not MEMORY_ID_RE.fullmatch(item_id):
+        return None
+    srv = served.get(item_id) if state == "record" else None
+    times = int(srv.get("times_served", 0)) if isinstance(srv, dict) else 0
+    last_served = _sanitize_memory_text(srv.get("last_served_at", ""), 40) if isinstance(srv, dict) else ""
+    tags_raw = entry.get("tags") if isinstance(entry.get("tags"), list) else []
+    tags = [_sanitize_memory_text(tg, 40) for tg in tags_raw[:8] if isinstance(tg, str) and tg.strip()]
+    scope_raw = entry.get("scope") if isinstance(entry.get("scope"), dict) else {}
+    scope_kind = _sanitize_memory_text(scope_raw.get("kind", ""), 40)
+    scope_ref = _sanitize_memory_text(scope_raw.get("ref", ""), 80)
+    return {
+        "id": item_id,
+        "state": "candidate" if state == "candidate" else "record",
+        "record_type": _sanitize_memory_text(entry.get("record_type", ""), 40) or "rule",
+        "summary": _sanitize_memory_text(entry.get("summary", ""), 260),
+        "subject": _sanitize_memory_text(entry.get("subject", ""), 80),
+        "tags": tags,
+        "scope_kind": scope_kind,
+        "scope_ref": scope_ref,
+        "pinned": bool(entry.get("pinned")),
+        "created_at": _sanitize_memory_text(entry.get("created_at", ""), 40),
+        "updated_at": _sanitize_memory_text(entry.get("updated_at", ""), 40),
+        "recall_count": times if times > 0 else 0,
+        "last_served_at": last_served,
+    }
+
+
+def read_memory_list(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
+                     query: str = "", limit: int = 100) -> dict:
+    """Read-only list of approved OMH memory records and pending candidates with recall counts (rule 111)."""
+    _ensure_omh_importable()
+    try:
+        from omh.system.paths import OmhPaths
+        from omh.workflows.memory_list import build_memory_list
+    except ImportError:
+        raise BridgeError("omh_update_required", "Memory list requires oh-my-hermes v5.0.4 or newer. Run `omh update` and restart omher.")
+    try:
+        from omh.plugin_bundle.omh.memory_records import read_served_counts
+    except ImportError:
+        read_served_counts = lambda _home: {}  # noqa: E731
+    try:
+        from omh.plugin_bundle.omh.memory_store_io import memory_dir, read_memory_record_files
+    except ImportError:
+        memory_dir = None
+        read_memory_record_files = None
+
+    clamped = max(1, min(int(limit), MEMORY_LIST_LIMIT_MAX))
+    clean_query = _platform_text(query, 120)
+    paths = OmhPaths(omh_home=omh_home, hermes_home=profile_dir)
+    raw = build_memory_list(paths, include=("records", "candidates"), query=clean_query, limit=clamped)
+    served_path = omh_home / "memory" / "served.json"
+    served = {} if served_path.is_symlink() else read_served_counts(omh_home)
+    inactive_candidates: set[str] = set()
+    if memory_dir is not None and read_memory_record_files is not None:
+        for data, _name in read_memory_record_files(omh_home, memory_dir(omh_home) / "candidates"):
+            if isinstance(data, dict) and str(data.get("status") or "") in ("rejected", "retired", "approved"):
+                cid = str(data.get("candidate_id") or "")
+                if cid:
+                    inactive_candidates.add(cid)
+    records: list[dict] = []
+    candidates: list[dict] = []
+    for entry in raw.get("items") or []:
+        item = _sanitize_memory_item(entry, served)
+        if item is None:
+            continue
+        if item["state"] == "candidate":
+            if item["id"] not in inactive_candidates:
+                candidates.append(item)
+        else:
+            records.append(item)
+    # Pinned records stay first, newest first within each group.
+    records.sort(key=lambda r: (1 if r["pinned"] else 0, r["updated_at"] or r["created_at"]), reverse=True)
+    return {
+        "bot": bot_name,
+        "records": records,
+        "candidates": candidates,
+        "counts": {
+            "approved": len(records),
+            "pending": len(candidates),
+            "pinned": sum(1 for r in records if r["pinned"]),
+        },
+        "truncated": bool(raw.get("truncated")),
+    }
+
+
+def read_memory_lineage(profile_dir: Path, omh_home: Path, *, bot_name: str = "default",
+                        record_id: str) -> dict:
+    """Read-only derived-from provenance trace for one approved OMH memory record (rule 111)."""
+    clean_id = _validate_memory_id(record_id, "record_id")
+    _ensure_omh_importable()
+    try:
+        from omh.system.paths import OmhPaths
+        from omh.workflows.memory import build_memory_lineage
+    except ImportError:
+        raise BridgeError("omh_update_required", "Memory lineage requires oh-my-hermes v5.0.4 or newer. Run `omh update` and restart omher.")
+
+    paths = OmhPaths(omh_home=omh_home, hermes_home=profile_dir)
+    raw = build_memory_lineage(paths, clean_id, depth=3)
+
+    def _node(n: object) -> dict | None:
+        if not isinstance(n, dict):
+            return None
+        nid = str(n.get("record_id") or "")
+        if not MEMORY_ID_RE.fullmatch(nid):
+            return None
+        return {
+            "record_id": nid,
+            "summary": _sanitize_memory_text(n.get("summary", ""), 260),
+            "record_type": _sanitize_memory_text(n.get("record_type", ""), 40),
+            "subject": _sanitize_memory_text(n.get("subject", ""), 80),
+            "created_at": _sanitize_memory_text(n.get("created_at", ""), 40),
+            "hop": int(n.get("hop", 0)) if isinstance(n.get("hop"), int) else 0,
+        }
+
+    ancestors = [x for n in (raw.get("ancestors") or [])[:24] if (x := _node(n))]
+    descendants = [x for n in (raw.get("descendants") or [])[:24] if (x := _node(n))]
+    unresolved_raw = raw.get("unresolved_refs") if isinstance(raw.get("unresolved_refs"), list) else []
+    unresolved = [
+        {
+            "ref": _sanitize_memory_text(u.get("ref", ""), 128),
+            "from": _sanitize_memory_text(u.get("from", ""), 128),
+        }
+        for u in unresolved_raw[:16]
+        if isinstance(u, dict) and u.get("ref")
+    ]
+    return {
+        "bot": bot_name,
+        "found": bool(raw.get("found")),
+        "record_id": clean_id,
+        "record": _node(raw.get("record")),
+        "ancestors": ancestors,
+        "descendants": descendants,
+        "unresolved_refs": unresolved,
+        "claim_boundary": _sanitize_memory_text(raw.get("claim_boundary", ""), 300),
+    }
+
+
+def run_bridge_memory_approve(profile_dir: Path, omh_home: Path, *, candidate_id: str) -> dict:
+    """Approve one pending OMH project-memory candidate on the person's explicit click (rule 111)."""
+    clean_id = _validate_memory_id(candidate_id, "candidate_id")
+    _ensure_omh_importable()
+    try:
+        from omh.system.paths import OmhPaths
+        from omh.workflows.memory import approve_project_memory_candidate
+    except ImportError:
+        raise BridgeError("omh_update_required", "Memory approval requires oh-my-hermes v5.0.4 or newer.")
+    paths = OmhPaths(omh_home=omh_home, hermes_home=profile_dir)
+    try:
+        res = approve_project_memory_candidate(paths, clean_id, approved_by="operator")
+    except FileNotFoundError:
+        raise BridgeError("not_found", f"memory candidate not found: {clean_id}")
+    except (OSError, ValueError) as e:
+        raise BridgeError("memory_review_failed", _sanitize_memory_text(str(e), 240))
+    rec = res.get("record") if isinstance(res.get("record"), dict) else {}
+    return {"ok": True, "candidate_id": clean_id, "record_id": str(rec.get("record_id") or "")}
+
+
+def run_bridge_memory_reject(profile_dir: Path, omh_home: Path, *, candidate_id: str, reason: str = "") -> dict:
+    """Reject one pending OMH project-memory candidate on the person's explicit click (rule 111)."""
+    clean_id = _validate_memory_id(candidate_id, "candidate_id")
+    clean_reason = _platform_text(reason, 200)
+    _ensure_omh_importable()
+    try:
+        from omh.system.paths import OmhPaths
+        from omh.workflows.memory import reject_project_memory_candidate
+    except ImportError:
+        raise BridgeError("omh_update_required", "Memory review requires oh-my-hermes v5.0.4 or newer.")
+    paths = OmhPaths(omh_home=omh_home, hermes_home=profile_dir)
+    try:
+        reject_project_memory_candidate(paths, clean_id, rejected_by="operator", reason=clean_reason)
+    except FileNotFoundError:
+        raise BridgeError("not_found", f"memory candidate not found: {clean_id}")
+    except (OSError, ValueError) as e:
+        raise BridgeError("memory_review_failed", _sanitize_memory_text(str(e), 240))
+    return {"ok": True, "candidate_id": clean_id}
+
+
+def run_bridge_memory_pin(profile_dir: Path, omh_home: Path, *, record_id: str, pinned: bool) -> dict:
+    """Toggle one approved OMH memory record's recall pin on the person's explicit click (rule 111)."""
+    clean_id = _validate_memory_id(record_id, "record_id")
+    if not isinstance(pinned, bool):
+        raise BridgeError("bad_request", "pinned must be a boolean")
+    _ensure_omh_importable()
+    try:
+        from omh.system.paths import OmhPaths
+        from omh.workflows.memory import set_memory_pin
+    except ImportError:
+        raise BridgeError("omh_update_required", "Memory pin requires oh-my-hermes v5.0.4 or newer.")
+    paths = OmhPaths(omh_home=omh_home, hermes_home=profile_dir)
+    try:
+        res = set_memory_pin(paths, clean_id, pinned=pinned)
+    except (OSError, ValueError) as e:
+        raise BridgeError("memory_pin_failed", _sanitize_memory_text(str(e), 240))
+    return {"ok": True, "record_id": clean_id, "pinned": bool(res.get("pinned", pinned))}
 
 
 def run_bridge_memory_reflect(profile_dir: Path, omh_home: Path) -> dict:
@@ -15598,8 +15836,12 @@ class Bridge:
             "bots.restart": self.op_bots_restart, "bots.restart_scope": self.op_bots_restart_scope,
             "peers.probe": self.op_peers_probe, "peers.attach": self.op_peers_attach, "peers.detach": self.op_peers_detach,
             "memory.summary": self.op_memory_summary, "memory.reflect": self.op_memory_reflect,
+            "memory.list": self.op_memory_list, "memory.lineage": self.op_memory_lineage,
+            "memory.approve": self.op_memory_approve, "memory.reject": self.op_memory_reject,
+            "memory.pin": self.op_memory_pin,
             "memory.export_wiki": self.op_memory_export_wiki, "memory.export_icons": self.op_memory_export_icons,
             "memory.sync_discord_emoji": self.op_memory_sync_discord_emoji,
+            "bots.kanban_board_named": self.op_bots_kanban_board_named,
         }
         self.peers: dict[str, PeerLink] = {}
         self._peers_seen: set[str] = set()  # peer ids attached before: a later attach is the same bots coming back
@@ -20226,6 +20468,13 @@ class Bridge:
         board = kanban_board_rows(await asyncio.to_thread(run_omh_read, omh, self.home, "kanban_board"))
         return {"omh": "ok", "board": board} if board is not None else {"omh": "unavailable", "board": None}
 
+    async def op_bots_kanban_board_named(self, p) -> dict:
+        """Read one validated Hermes Kanban board slug for a room-linked board view (rule 111)."""
+        slug = p.get("board")
+        if not isinstance(slug, str) or not PROFILE_ID.fullmatch(slug):
+            raise BridgeError("bad_request", "board must match [a-z0-9][a-z0-9_-]{0,63}")
+        return await asyncio.to_thread(read_named_kanban_board, self.home, slug)
+
     async def op_automations_proof(self, p) -> dict:
         """Read-only multi-profile Hermes cron proof through rule 43's runner (`cron_proof` read, rule 95).
         Takes nothing from the page. `missing` when no `omh` is on this computer, `unavailable` when it gave
@@ -23550,6 +23799,55 @@ class Bridge:
         return await asyncio.to_thread(
             read_memory_summary, profile_dir, omh_home, bot_name=name, hermes_home=self.home
         )
+
+    async def op_memory_list(self, p) -> dict:
+        name, profile_dir, omh_home = self._memory_profile(p)
+        query = p.get("query", "")
+        if not isinstance(query, str):
+            raise BridgeError("bad_request", "query must be a string")
+        raw_limit = p.get("limit", 100)
+        if isinstance(raw_limit, bool) or not isinstance(raw_limit, int):
+            raise BridgeError("bad_request", "limit must be an integer")
+        return await asyncio.to_thread(
+            read_memory_list, profile_dir, omh_home, bot_name=name, query=query, limit=raw_limit
+        )
+
+    async def op_memory_lineage(self, p) -> dict:
+        name, profile_dir, omh_home = self._memory_profile(p)
+        record_id = _validate_memory_id(p.get("record_id"), "record_id")
+        return await asyncio.to_thread(
+            read_memory_lineage, profile_dir, omh_home, bot_name=name, record_id=record_id
+        )
+
+    async def op_memory_approve(self, p) -> dict:
+        _name, profile_dir, omh_home = self._memory_profile(p)
+        candidate_id = _validate_memory_id(p.get("candidate_id"), "candidate_id")
+        async with self._memory_lock:
+            return await asyncio.to_thread(
+                run_bridge_memory_approve, profile_dir, omh_home, candidate_id=candidate_id
+            )
+
+    async def op_memory_reject(self, p) -> dict:
+        _name, profile_dir, omh_home = self._memory_profile(p)
+        candidate_id = _validate_memory_id(p.get("candidate_id"), "candidate_id")
+        reason = p.get("reason", "")
+        if not isinstance(reason, str):
+            raise BridgeError("bad_request", "reason must be a string")
+        async with self._memory_lock:
+            return await asyncio.to_thread(
+                run_bridge_memory_reject, profile_dir, omh_home, candidate_id=candidate_id, reason=reason
+            )
+
+    async def op_memory_pin(self, p) -> dict:
+        _name, profile_dir, omh_home = self._memory_profile(p)
+        record_id = _validate_memory_id(p.get("record_id"), "record_id")
+        pinned = p.get("pinned")
+        if not isinstance(pinned, bool):
+            raise BridgeError("bad_request", "pinned must be a boolean")
+        async with self._memory_lock:
+            return await asyncio.to_thread(
+                run_bridge_memory_pin, profile_dir, omh_home, record_id=record_id, pinned=pinned
+            )
 
     async def op_memory_reflect(self, p) -> dict:
         _name, profile_dir, omh_home = self._memory_profile(p)

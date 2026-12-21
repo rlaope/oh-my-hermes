@@ -101,3 +101,9 @@ export function LiveAvatar({ chat, ...props }: Props & { chat?: Chat }) {
   const motion = useMotion(pose);
   return motion.pose || motion.out.length ? <Moving {...props} motion={motion} /> : <Avatar {...props} />;
 }
+
+/** Live working-face avatar driven by an observed pose (used for Room member activity, active Board cards, and Workbenches). */
+export function PoseAvatar({ pose, ...props }: Props & { pose?: Pose }) {
+  const motion = useMotion(pose);
+  return motion.pose || motion.out.length ? <Moving {...props} motion={motion} /> : <Avatar {...props} />;
+}
