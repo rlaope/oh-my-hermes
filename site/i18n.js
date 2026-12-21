@@ -72,10 +72,10 @@ window.OMH_I18N = {
       zh: "入门指南"
     },
     "hero.badge": {
-      en: "For Hermes Agent · v6.0.0",
-      ko: "Hermes Agent 전용 · v6.0.0",
-      ja: "Hermes Agent のための · v6.0.0",
-      zh: "为 Hermes Agent 打造 · v6.0.0"
+      en: "For Hermes Agent · v6.0.1",
+      ko: "Hermes Agent 전용 · v6.0.1",
+      ja: "Hermes Agent のための · v6.0.1",
+      zh: "为 Hermes Agent 打造 · v6.0.1"
     },
     "hero.tagline": {
       en: "Type <code>/dag</code> followed by the task you want Hermes to tackle.",
