@@ -150,7 +150,7 @@ def summarize_session_rows(rows: list[tuple[object, ...]], *, has_subagents: boo
     if cost_total is not None:
         usage["estimated_cost_usd"] = cost_total
     usage.update(text)
-    if has_subagents:
+    if has_subagents or (cost_total is not None and not math.isfinite(cost_total)):
         for key in _COST_KEYS:
             usage.pop(key, None)
     return usage
