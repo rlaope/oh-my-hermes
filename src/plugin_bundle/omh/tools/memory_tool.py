@@ -1547,6 +1547,13 @@ def _lifecycle(action: str, args: dict, kwargs: dict) -> dict[str, object]:
                 reason="writes_disabled" if lens.bound else "session_lens_unavailable",
                 next_action="Nothing changed; this session may not write OMH memory.",
             )
+        # A project record can live outside the profile that disabled
+        # memory. Check the session policy before touching either store.
+        if not read_project_memory_policy(lens.lens_home).get("capture_enabled", True):
+            return _lifecycle_result(
+                action, "refused", record_id=record_id, reason="project_memory_disabled",
+                next_action="Memory is off for this profile. Nothing changed.",
+            )
         located = _locate_in_session(action, record_id, lens)
         if isinstance(located, dict):
             return located

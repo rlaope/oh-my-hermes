@@ -559,6 +559,18 @@ class RetireTests(_Home):
 
 
 class ConfinementTests(_Home):
+    def test_turning_memory_off_blocks_all_record_mutations_in_a_live_session(self) -> None:
+        record_id = self.seed("Builds use the pinned compiler.")
+        self.paths.setup_profile_path.write_text(
+            json.dumps({"memory_policy": {"mode": "off", "mode_source": "explicit"}}), encoding="utf-8",
+        )
+        before = self.store_bytes()
+        for action, args in (("confirm", {}), ("correct", {"summary": "Use the new toolchain."}), ("retire", {"reason": "user_asked"})):
+            with self.subTest(action=action):
+                result = self.call(action, record_id=record_id, **args)
+                self.assertEqual((result["status"], result.get("reason")), ("refused", "project_memory_disabled"), result)
+                self.assertEqual(self.store_bytes(), before)
+
     def test_out_of_scope_and_unknown_records_are_refused_and_nothing_is_written(self) -> None:
         self.capture("The local deploy uses the release branch.")
         foreign = self.seed("The other project deploys from main.", scope_ref=OTHER_PROJECT)
