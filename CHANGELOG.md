@@ -11,6 +11,7 @@ All notable changes will be documented here.
   prompt. omher now reads the command line of a `node.exe` or `python.exe`
   process and recognizes the agent from the script it runs, so Shift+Enter
   inserts a new line just as it does with the native `claude.exe`.
+- **omher: the Needs you line and the Plans panel no longer cut in one frame.** Answering the last ask folds the line away over 200ms so the bot rows below glide up instead of jumping a row; closing the panel keeps its graph in place and fades it while the column narrows, instead of an empty grey panel shrinking after the content vanished. Reduced motion keeps the instant change.
 
 ## 6.0.0 - 2026-12-20
 

@@ -316,3 +316,17 @@
   font-size: 12px;
   color: var(--quiet);
 }
+
+/* Closing the panel: its content stays (useLinger) and fades over the same time the column narrows, so the two move
+   together instead of the content going in one frame and an empty panel shrinking after it. */
+.details > .details-in {
+  transition: opacity var(--dur-panel) var(--ease-snappy);
+}
+.window:not(.panel-open) .details > .details-in {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .details > .details-in {
+    transition: none;
+  }
+}
