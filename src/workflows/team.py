@@ -62,7 +62,7 @@ Check outcomes
 --------------
 ``passed`` accepts the unit. ``failed`` (the command ran and exited non-zero)
 spends an attempt. ``inconclusive`` (timeout, command not found, killed by a
-signal, missing workspace, a workspace outside git, the working tree changed
+signal, unreadable output, missing workspace, a workspace outside git, the working tree changed
 while the check ran, or a helper branch git could not read) spends nothing,
 and three of them on one attempt block the unit with that reason so the team
 still reaches a stop. ``refused`` (the command policy or Hermes' own floor
@@ -1288,7 +1288,10 @@ def _run_check(ctx: TeamContext, command: str, workdir: Path, *, helper_unreadab
         return {"outcome": "inconclusive", "reason": "workspace_fingerprint_unavailable", "observed_at": _iso(started)}
     if helper_unreadable:
         return {"outcome": "inconclusive", "reason": "helper_branch_unreadable", "observed_at": _iso(started)}
-    run = ctx.runner(tokens, workdir, TEAM_CHECK_TIMEOUT_SECONDS)
+    try:
+        run = ctx.runner(tokens, workdir, TEAM_CHECK_TIMEOUT_SECONDS)
+    except UnicodeDecodeError:
+        return {"outcome": "inconclusive", "reason": "check_output_unreadable", "observed_at": _iso(ctx.now())}
     after = ctx.fingerprint(workdir)
     observed_at = _iso(ctx.now())
     if after[0] in _FINGERPRINT_UNAVAILABLE | _FINGERPRINT_UNTRACKED:
@@ -1365,6 +1368,7 @@ _REASON_SAY: Final[dict[str, str]] = {
     "workspace_not_tracked": "the workspace is not a git checkout, so OMH cannot tell whether files changed",
     "workspace_fingerprint_unavailable": "the workspace could not be read before and after",
     "workspace_changed_during_check": "files changed while it ran",
+    "check_output_unreadable": "the check output could not be decoded",
     "check_timeout": f"it ran past {TEAM_CHECK_TIMEOUT_SECONDS // 60} minutes",
     "check_killed": "it was stopped by a signal before it finished",
     "command_not_found": "the command was not found",

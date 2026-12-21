@@ -309,6 +309,19 @@ class T6InconclusiveSpendsNothing(TeamHarness):
         self.dispatch_all(self.start([unit("a", CHECK_A)]))
         return self.reconcile()
 
+    def test_undecodable_check_releases_lease_without_spending_an_attempt(self) -> None:
+        self.dispatch_all(self.start([unit("a", CHECK_A)]))
+        original = self.runner
+        self.runner = mock.Mock(side_effect=UnicodeDecodeError("utf-8", b"private\xff", 7, 8, "invalid byte"))
+        result = self.reconcile()
+        view = result["units"][0]
+        self.assertEqual((view["state"], view["attempts_used"]), ("awaiting_check", 1))
+        attempt = self.record()["units"][0]["attempts"][0]
+        self.assertEqual(attempt["inconclusive"][0]["reason"], "check_output_unreadable")
+        self.assertNotIn("private", json.dumps(self.record()))
+        self.runner = original
+        self.assertEqual(self.states(self.reconcile()), {"a": "accepted"})
+
     def test_timeout_and_not_found_spend_no_attempt(self) -> None:
         for run, reason in ((team.CheckRun("timeout", None, ""), "check_timeout"),
                             (team.CheckRun("not_found", None, ""), "command_not_found")):
