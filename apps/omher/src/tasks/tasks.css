@@ -80,8 +80,15 @@
 }
 
 /* ---- page ---- */
+.pg.tk {
+  container: tkpage / inline-size;
+}
 .tk-head {
   gap: 14px;
+}
+.tk-head .head-title {
+  flex: none;
+  white-space: nowrap;
 }
 .tk-src {
   display: flex;
@@ -231,8 +238,9 @@
   background: var(--raise2);
   color: var(--ink);
 }
-/* in the header's right side beside ×: shrinks before anything in the header wraps */
-.tk-search {
+/* Reserve the placeholder plus the search icon and insets. The shared
+   .head-right child rule otherwise lets the label shrink all the way to 0. */
+.tk-head .tk-search {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -242,15 +250,11 @@
   background: var(--search-bg);
   color: var(--quiet);
   flex: 0 1 180px;
-  min-width: 110px;
+  min-width: 144px;
 }
 .tk-head .head-right {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 0 176px;
   justify-content: flex-end;
-}
-.tk-search input {
-  min-width: 0;
 }
 .tk-search svg {
   width: 14px;
@@ -664,6 +668,24 @@
 /* ---- Tasks › 나 (Me) ---- */
 .tk-scope {
   margin-left: 12px;
+}
+/* The sidebar can resize independently of the window. Keep the source
+   names and the close button, giving up decorative marks and spacing first. */
+@container tkpage (max-width: 760px) {
+  .head.tk-head {
+    gap: 6px;
+    padding-inline: 10px;
+  }
+  .tk-head .tk-scope {
+    margin-left: 0;
+  }
+  .tk-head .tk-scope button,
+  .tk-head .tk-src-b {
+    padding-inline: 5px;
+  }
+  .tk-src-b .tk-mark {
+    display: none;
+  }
 }
 .tk-dot {
   display: inline-block;
