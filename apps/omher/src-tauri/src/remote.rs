@@ -453,7 +453,7 @@ pub fn bridge_status(remote: &Remote, bridge: &Arc<Bridge>) -> BridgeStatus {
     } else {
         Some(st.reason)
     };
-    BridgeStatus::remote(state, error, host)
+    BridgeStatus::remote(state, error, host, st.port)
 }
 
 /// `bridge_url`: the local bridge's URL, or the remote link's, each waiting at most `wait`.
@@ -764,7 +764,7 @@ mod tests {
         assert_eq!(serde_json::to_value(r.status()).unwrap(), serde_json::json!({"mode": "local"}));
         r.start(mode(), None);
         r.url(Duration::from_secs(5)).unwrap();
-        assert_eq!(serde_json::to_value(bridge_status(&r, &bridge)).unwrap(), serde_json::json!({"state": "ready", "mode": "remote", "host": "demo@host.example"}));
+        assert_eq!(serde_json::to_value(bridge_status(&r, &bridge)).unwrap(), serde_json::json!({"state": "ready", "mode": "remote", "host": "demo@host.example", "port": 2222}));
         assert_eq!(
             serde_json::to_value(r.status()).unwrap(),
             serde_json::json!({"mode": "remote", "host": "demo@host.example", "port": 2222, "label": "VPS", "state": "connected"})
@@ -782,7 +782,7 @@ mod tests {
         assert_eq!(st.kind, Some(FailKind::NoHermes));
         assert_eq!(
             serde_json::to_value(bridge_status(&r, &bridge)).unwrap(),
-            serde_json::json!({"state": "failed", "error": "NoHermes", "mode": "remote", "host": "demo@host.example"})
+            serde_json::json!({"state": "failed", "error": "NoHermes", "mode": "remote", "host": "demo@host.example", "port": 2222})
         );
         r.stop();
     }
