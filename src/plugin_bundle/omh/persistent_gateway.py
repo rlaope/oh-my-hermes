@@ -19,7 +19,7 @@ import threading
 import time
 from typing import Any
 
-from . import messenger_gate, persistent_chat, persistent_input, runtime_paths, slack_workflow_event
+from . import messenger_gate, persistent_chat, persistent_input, persistent_outcome, runtime_paths, slack_workflow_event
 
 WORKFLOW_PLATFORMS = frozenset({"discord", "slack", "telegram"})
 _PREFIX = "[OMH Persistent] "
@@ -97,6 +97,10 @@ def _redeem(token: str, source: object, session_key: str, platform: str) -> str:
         goal, other = _control(ticket.store, session_key)
         if other or (goal and goal["status"] not in ("done", "cleared")):
             return _NOTICES["busy"]
+    if action in persistent_outcome.ACTIONS:
+        if persistent_input.policy(home) == "off":
+            return _NOTICES["disabled"]
+        return persistent_outcome.handle(home, action, ticket.objective)
     return persistent_chat.execute(home, source, ticket.scope, action, ticket.objective)
 
 
@@ -297,7 +301,7 @@ def _route(event: object, gateway: object, store: object) -> dict[str, str] | No
         return {"action": "skip", "reason": "muted_workflow"}
     if action == "disabled":
         return rewrite("/persistent disabled")
-    if action in ("start", "background") and (not objective or len(objective) > 3900
+    if action in ("start", "background", "outcome") and (not objective or len(objective) > 3900
             or len(text.splitlines()) != 1 or any(ord(c) < 32 for c in objective)):
         return rewrite("/persistent input")
     key = gateway._session_key_for_source(source)

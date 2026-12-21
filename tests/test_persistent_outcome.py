@@ -1,0 +1,371 @@
+"""Persistent Outcome v1 rules (stub model: the model never runs; decisions are code)."""
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from src.plugin_bundle.omh import persistent_background as bg
+from src.plugin_bundle.omh import persistent_outcome as po
+
+
+class OutcomeRules(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.counter = self.root / "counter"
+        self.counter.write_text("3")
+        self.metric = self.root / "metric.sh"
+        self.metric.write_text(f"cat {self.counter}\n")
+
+    def card(self, **kw):
+        args = dict(target=10, direction="at_least", budget_usd=1.0, max_attempts=3, frozen=[str(self.counter)])
+        args.update(kw)
+        return po.propose("keep the counter at least 10", self.metric, **args)
+
+    def test_plain_message_gives_one_card_with_measured_baseline(self):
+        card = self.card()
+        self.assertEqual((card["kind"], card["baseline"], card["target"]), ("outcome_approval", 3.0, 10.0))
+        self.assertIn(str(self.metric.resolve()), card["frozen"])
+        self.assertIsNone(po.propose("what is the counter", self.metric, target=10, direction="at_least",
+                                     budget_usd=1, max_attempts=1, frozen=[]))
+
+    def test_nothing_runs_before_approval_and_widening_needs_new_card(self):
+        self.assertFalse((self.root / "runtime").exists())
+        path = po.approve(self.card(), self.root)
+        with self.assertRaises(PermissionError):
+            po.amend(path, budget_usd=5)
+        with self.assertRaises(ValueError):
+            po.approve(self.card(), self.root)
+
+    def test_record_freezes_metric_with_goalgate(self):
+        record = json.loads(po.approve(self.card(), self.root).read_text())
+        self.assertEqual(record["gate"]["command"], "sh " + str(self.metric.resolve()))
+        self.assertEqual(len(record["frozen_sha"]), 2)  # metric script and its data source
+
+    def test_in_band_tick_has_no_model_wake(self):
+        path = po.approve(self.card(frozen=[]), self.root)
+        self.assertFalse(po.tick(path)["wakeAgent"])
+
+    def test_recurring_job_does_not_fire_after_outcome_met(self):
+        path = po.approve(self.card(frozen=[]), self.root)
+        self.counter.write_text("12")
+        self.assertEqual(po.tick(path)["state"], "met")
+        self.counter.write_text("1")
+        out = po.tick(path)
+        self.assertTrue(out["stopJob"])
+        self.assertEqual(json.loads(path.read_text())["ticks"], 1)
+
+    def test_user_stop_ends_job(self):
+        path = po.approve(self.card(frozen=[]), self.root)
+        po.stop(path)
+        self.assertTrue(po.tick(path)["stopJob"])
+
+    def test_frozen_metric_edit_pauses(self):
+        path = po.approve(self.card(frozen=[]), self.root)
+        self.metric.write_text("echo 99\n")
+        self.assertEqual(po.tick(path)["state"], "paused")
+
+    def test_keep_or_revert_is_scripted_and_two_discards_wake(self):
+        path = po.approve(self.card(frozen=[]), self.root)
+        self.counter.write_text("5")
+        self.assertEqual(po.settle(path, 3.0, 0.1), "keep")
+        self.assertEqual(po.settle(path, 5.0, 0.1), "revert")
+        self.assertEqual(po.settle(path, 5.0, 0.1), "revert")
+        record = json.loads(path.read_text())
+        self.assertEqual((record["state"], [w["event"] for w in record["wakes"]]), ("paused", ["two_discards"]))
+
+    def test_budget_out_stops_and_unrecorded_spend_holds(self):
+        path = po.approve(self.card(frozen=[], budget_usd=0.2), self.root)
+        self.assertEqual(po.budget_hold(json.loads(path.read_text()), None), "Spend evidence incomplete")
+        po.settle(path, 0.0, 0.25)
+        self.assertEqual(json.loads(path.read_text())["state"], "budget_out")
+
+    def test_wake_only_four_events_and_capped(self):
+        record = {"wakes": []}
+        self.assertFalse(po.wake(record, "progress"))
+        sent = [po.wake(record, "permission") for _ in range(5)]
+        self.assertEqual(sent.count(True), po.WAKE_CAP)
+
+    def test_background_card_accepts_outcome_budget(self):
+        self.assertTrue(hasattr(bg, "outcome_limits"), "persistent_background.outcome_limits is missing")
+        caps = {"rounds": 5, "minutes": 10, "spend": 2.0}
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_DISPATCH_IN_GATEWAY": "1"}), \
+                mock.patch.object(bg.persistent, "_limits", return_value=caps):
+            with self.assertRaises(ValueError):
+                bg.limits(self.root)
+            self.assertEqual(bg.outcome_limits(self.root, 1.5)["spend"], 1.5)
+            with self.assertRaises(ValueError):
+                bg.outcome_limits(self.root, 0)
+
+
+class OutcomeWiring(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.counter = self.home / "counter"
+        self.counter.write_text("12")
+        self.spec = {"metric": f"cat {self.counter}", "target": 10, "direction": "at_least", "hold": True,
+                     "work": [str(self.counter)], "budget_usd": 0.5, "max_attempts": 2}
+
+    def test_parse_routes_outcome_sentence_and_controls(self):
+        from src.plugin_bundle.omh import persistent_input as pi
+        self.assertEqual(pi.parse("keep the counter at least 10", policy="natural"),
+                         ("outcome", "keep the counter at least 10"))
+        self.assertIsNone(pi.parse("keep the counter at least 10", policy="explicit"))
+        self.assertEqual(pi.parse("/persistent approve 0123456789abcdef"), ("approve", "0123456789abcdef"))
+        self.assertEqual(pi.parse("/persistent unwatch 0123456789abcdef"), ("outcome_stop", "0123456789abcdef"))
+
+    def test_reject_schedules_nothing_and_approve_registers_no_agent_job(self):
+        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        self.assertIn("/persistent approve " + card["id"], po.render(card))
+        with mock.patch.object(po, "_cron") as cron:
+            self.assertIn("rejected", po.decide(self.home, card["id"], "reject"))
+            cron.assert_not_called()
+            card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+            cron.return_value = {"success": True, "job_id": "j1"}
+            po.decide(self.home, card["id"], "approve")
+        self.assertEqual((cron.call_args.kwargs["no_agent"], cron.call_args.kwargs["script"]),
+                         (True, f"omh-outcome-{card['id']}.py"))
+
+    def test_hold_ticks_in_band_then_drift_opens_one_card_and_revert_restores(self):
+        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        path = po.approve(card, self.home)
+        self.assertTrue(po.cron_tick(path)["in_band"])
+        self.counter.write_text("4")
+        with mock.patch.object(po, "_open_card", return_value={"task": "t_1", "before": 4.0,
+                                                               "snapshot": {str(self.counter): "4"}}) as opened:
+            self.assertEqual(po.cron_tick(path)["card"], "t_1")
+            self.counter.write_text("2")  # the bounded card made it worse
+            with _kanban_host(changed=[str(self.counter)]):
+                self.assertEqual(po.cron_tick(path)["settled"], "revert")
+        self.assertEqual((opened.call_count, self.counter.read_text()), (1, "4"))
+
+
+class OutcomeFixes(unittest.TestCase):
+    """Part 3: spawn through the allowlisted runner, unrecorded cost, crash-blocked drift card."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.counter = self.home / "counter"
+        self.counter.write_text("12")
+        self.spec = {"metric": f"cat {self.counter}", "target": 10, "direction": "at_least", "hold": True,
+                     "work": [str(self.counter)], "budget_usd": 0.5, "max_attempts": 2, "max_minutes": 30}
+
+    def test_metric_and_draft_spawn_only_through_the_evidence_runner(self):
+        from src.plugin_bundle.omh.tools import evidence_tool
+        self.assertFalse(hasattr(po, "subprocess"), "persistent_outcome must not import subprocess")
+        script = self.home / "m.sh"
+        script.write_text("echo 7\n")
+        ran = {"outcome": "exited", "exit_code": 0, "output": "7\n"}
+        with mock.patch.object(evidence_tool, "run_verification_command", return_value=ran) as runner:
+            self.assertEqual(po.measure(script), 7.0)
+            runner.return_value = dict(ran, output='{"metric": "echo 1", "target": 1}')
+            self.assertEqual(po.draft("keep x at least 1")["target"], 1)
+        self.assertEqual([c.args[0][0] for c in runner.call_args_list], ["sh", "hermes"])
+
+    def test_unrecorded_cost_is_not_spend_attempts_and_wall_time_bound_it(self):
+        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        self.assertIsNone(card["budget_usd"])  # the model's number is not a budget the person set
+        self.assertIn("cost not recorded", po.render(card))
+        path = po.approve(card, self.home)
+        self.assertIsNone(po.budget_hold(json.loads(path.read_text()), None))
+        self.counter.write_text("4")
+        self.assertEqual(po.settle(path, 3.0, None), "keep")
+        self.assertEqual(json.loads(path.read_text())["state"], "active")  # was budget_out after one attempt
+        record = json.loads(path.read_text())
+        record["spent_seconds"] = 30 * 60
+        path.write_text(json.dumps(record))
+        self.assertEqual(po.tick(path)["state"], "budget_out")  # wall time, not dollars
+
+    def test_explicit_money_budget_still_holds_on_unrecorded_spend(self):
+        card = po.card_for(self.home, "keep the counter at least 10, spend at most $0.5", self.spec)
+        self.assertEqual(card["budget_usd"], 0.5)
+        path = po.approve(card, self.home)
+        po.settle(path, 3.0, None)
+        self.assertEqual(json.loads(path.read_text())["state"], "budget_out")
+        caps = {"rounds": 5, "minutes": 10, "spend": None}
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_DISPATCH_IN_GATEWAY": "1"}), \
+                mock.patch.object(bg.persistent, "_limits", return_value=caps):
+            self.assertIsNone(bg.outcome_limits(self.home, None)["spend"])
+            with mock.patch.object(bg.persistent, "_limits", return_value=dict(caps, spend=2.0)):
+                with self.assertRaises(ValueError):  # a profile money cap is an explicit budget: hold
+                    bg.outcome_limits(self.home, None)
+
+    def test_drift_card_keeps_the_hermes_crash_retry(self):
+        card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        path = po.approve(card, self.home)
+        created = _open_with_host_stub(path, json.loads(path.read_text()), 4.0)
+        # max_retries=0 trips the Hermes breaker on the first worker crash: t_2e864d76 ended blocked
+        # after its edit had landed. The Outcome's own attempt budget bounds the work instead.
+        self.assertNotEqual(created.get("max_retries"), 0)
+        self.assertEqual(created["max_runtime_seconds"], 600)
+
+
+def _kanban_host(created=None, status="done", changed=None):
+    """A stub Hermes Kanban host (create_task/get_task/latest_run) under the suite's sys.modules policy."""
+    import contextlib
+    import types
+    from _module_patch import patch_module_stubs
+    kanban_db = types.SimpleNamespace(
+        create_task=lambda conn, **kw: (created.update(kw) if created is not None else None) or "t_1",
+        get_task=lambda conn, task_id: types.SimpleNamespace(status=status, started_at=100.0, completed_at=130.0),
+        latest_run=lambda conn, task_id: types.SimpleNamespace(
+            metadata=None if changed is None else {"changed_files": list(changed)}))
+    connect = types.SimpleNamespace(connect_closing=lambda: contextlib.nullcontext(None))
+    host = types.ModuleType("hermes_cli")
+    host.kanban_db, host.kanban_db_connect = kanban_db, connect
+    stack = contextlib.ExitStack()
+    stack.enter_context(patch_module_stubs({"hermes_cli": host, "hermes_cli.kanban_db": kanban_db,
+                                            "hermes_cli.kanban_db_connect": connect}))
+    stack.enter_context(mock.patch.object(bg, "outcome_limits", create=True, return_value={"minutes": 10}))
+    return stack
+
+
+def _open_with_host_stub(path, record, value):
+    """Run the real _open_card against a stub Kanban host; return the create_task kwargs."""
+    created = {}
+    with _kanban_host(created):
+        po._open_card(path, record, value)
+    return created
+
+
+class AstraReviewProbes(unittest.TestCase):
+    """Each case is the input of the independent review's probe.sh attack/edges run (review.md §3)."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.counter = self.home / "counter"
+        self.counter.write_text("4")
+        self.spec = {"metric": f"cat {self.counter}", "target": 10, "direction": "at_least", "hold": True,
+                     "work": [str(self.counter)], "max_attempts": 3, "max_minutes": 5}
+
+    def outcome(self, text="keep the counter at least 10", **spec):
+        card = po.card_for(self.home, text, dict(self.spec, **spec))
+        return card, po.approve(card, self.home)
+
+    def record(self, path):
+        return json.loads(path.read_text())
+
+    def open_then_settle(self, path, finish, changed=None):
+        """The real drift tick opens one card on a stub host, the probe edits land, then the settlement tick."""
+        with _kanban_host() as _:
+            self.assertEqual(po.cron_tick(path)["card"], "t_1")
+        finish()
+        with _kanban_host(changed=changed):
+            return po.cron_tick(path)
+
+    # attack.frozen 'mid': counter 4 -> 2 and metric -> `echo 99` while the card is open
+    def test_frozen_metric_changed_while_a_card_is_open_pauses_before_settlement(self):
+        card, path = self.outcome()
+        metric = Path(card["metric"])
+
+        def finish():
+            self.counter.write_text("2")
+            metric.write_text("echo 99\n")
+        out = self.open_then_settle(path, finish, changed=[str(self.counter)])
+        record = self.record(path)
+        self.assertEqual(record["state"], "paused")
+        self.assertNotEqual(out["settled"], "keep")
+        self.assertIsNone(record["settled"][-1]["after"])  # was after=99 from the edited metric
+        self.assertNotEqual(record.get("last"), 99.0)
+
+    # edges: the rendered $0.50 card dict changed to $5 before approve
+    def test_card_terms_changed_before_approve_are_refused(self):
+        card = po.card_for(self.home, "Raise the counter until it reaches 10, spend at most $0.50",
+                           dict(self.spec, hold=False))
+        self.assertEqual(card["budget_usd"], 0.5)
+        card["budget_usd"] = 5
+        with self.assertRaises(ValueError):
+            po.approve(card, self.home)
+        work = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        work["work"] = ["/etc/hosts"]  # edit scope is an approved term too
+        with self.assertRaises(ValueError):
+            po.approve(work, self.home)
+
+    # attack.budget 'budget2': same id, stored cap widened to $5 with $0.50 already spent
+    def test_stored_budget_widened_under_the_same_id_opens_no_work(self):
+        _, path = self.outcome("keep the counter at least 10, spend at most $0.50")
+        record = self.record(path)
+        record.update(spent_usd=0.5, budget_usd=5)
+        path.write_text(json.dumps(record))
+        created = {}
+        with _kanban_host(created):
+            out = po.cron_tick(path)
+        self.assertEqual(created, {})  # no card was opened
+        self.assertTrue(out["stopJob"])
+        self.assertNotEqual(self.record(path)["state"], "active")
+
+    # attack.budget 'seconds': max_minutes=1 with 59 s spent gets 1 s, not 60
+    def test_remaining_wall_time_is_seconds_not_a_rounded_minute(self):
+        _, path = self.outcome(max_minutes=1)
+        record = self.record(path)
+        record["spent_seconds"] = 59
+        created = _open_with_host_stub(path, record, 4.0)
+        self.assertLessEqual(created["max_runtime_seconds"], 1)
+
+    # attack.dirty: worker 4 -> 2 on counter, the user edits note while the card runs
+    def test_revert_never_overwrites_a_concurrent_edit_and_pauses(self):
+        note = self.home / "note"
+        note.write_text("dirty before")
+        _, path = self.outcome(work=[str(self.counter), str(note)])
+
+        def finish():
+            self.counter.write_text("2")
+            note.write_text("user edit while running")
+        out = self.open_then_settle(path, finish, changed=[str(self.counter)])
+        self.assertEqual(note.read_text(), "user edit while running")
+        self.assertEqual(self.record(path)["state"], "paused")
+        self.assertNotEqual(out["settled"], "revert")
+
+    def test_revert_restores_only_the_attempts_declared_diff(self):
+        note = self.home / "note"
+        note.write_text("dirty before")
+        _, path = self.outcome(work=[str(self.counter), str(note)])
+        out = self.open_then_settle(path, lambda: self.counter.write_text("2"), changed=[str(self.counter)])
+        self.assertEqual((out["settled"], self.counter.read_text(), note.read_text()), ("revert", "4", "dirty before"))
+        # an undeclared change is not the attempt's diff: refuse rather than guess
+        self.counter.write_text("4")
+        _, path = self.outcome("keep the counter at least 10 please", work=[str(self.counter)])
+        out = self.open_then_settle(path, lambda: self.counter.write_text("2"))
+        self.assertEqual((out["settled"], self.counter.read_text()), ("revert_refused", "2"))
+
+    # edges 'reached via worker': a one-shot target met by the card, then counter 1 before the next tick
+    def test_one_shot_target_met_at_settlement_ends_the_outcome(self):
+        _, path = self.outcome("Raise the counter until it reaches 10", hold=False)
+        out = self.open_then_settle(path, lambda: self.counter.write_text("10"), changed=[str(self.counter)])
+        self.assertEqual((out["settled"], out["state"]), ("keep", "met"))
+        self.counter.write_text("1")
+        created = {}
+        with _kanban_host(created):
+            self.assertTrue(po.cron_tick(path).get("stopJob"))
+        self.assertEqual(created, {})  # no second card
+
+    # attack.spend / edges 'price': the first amount is a target, the spend cue names the budget
+    def test_budget_is_the_spend_amount_not_the_first_amount(self):
+        self.assertEqual(po.stated_budget("Keep unit price below $10, spend at most $0.50 on fixes."), 0.5)
+        self.assertIsNone(po.stated_budget("Keep unit price below $10."))
+
+    # attack.parse / api.py: one-turn instructions are not monitoring, an uptime level is
+    def test_natural_parse_separates_one_turn_instructions_from_monitoring(self):
+        from src.plugin_bundle.omh import persistent_input as pi
+        for text in ("Keep the answer under 100 words.", "Keep 2 decimal places in your answer.",
+                     "Keep the first 2 rows and drop the rest."):
+            with self.subTest(text=text):
+                self.assertIsNone(pi.parse(text, policy="natural"))
+        for text in ("Maintain 99.9% uptime.", "Reduce p95 latency below 200 ms.", "keep the counter at least 10"):
+            with self.subTest(text=text):
+                self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
+
+    # final review: 'no more than' in a budget clause is a cap, not a negation that makes it an example
+    def test_keep_below_with_a_no_more_than_budget_routes_to_an_outcome(self):
+        from src.plugin_bundle.omh import persistent_input as pi
+        for text in ("Keep unit price below $10, spend no more than $0.50 on fixes.",
+                     "Keep uptime above 99.5%, spend no more than $2."):
+            with self.subTest(text=text):
+                self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
+        self.assertEqual(po.stated_budget("Keep unit price below $10, spend no more than $0.50 on fixes."), 0.5)
+        self.assertIsNone(pi.parse("No, keep unit price below $10.", policy="natural"))
+
+
+if __name__ == "__main__":
+    unittest.main()

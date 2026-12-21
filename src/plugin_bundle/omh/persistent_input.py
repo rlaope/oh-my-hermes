@@ -11,6 +11,19 @@ from .invocation_cues import invoked_instruction
 from .workflow_commands import declines_workflow
 from .name_report_cues import asks_after_the_name
 
+# An Outcome is a level to watch over time ("keep the counter at least 10", "maintain 99.9% uptime").
+_OUTCOME = re.compile(r"(?i)\b(?:until|keep|maintain|every|hold|stay(?:s)?|reduce|raise|increase|lower|"
+                      r"at (?:least|most))\b|까지|유지")
+# A shape for the reply being written now is a one-turn instruction, not something to monitor.
+_ONE_TURN = re.compile(r"(?i)\b(?:answers?|repl(?:y|ies)|responses?|summary|words?|sentences?|paragraphs?|"
+                       r"characters?|bullets?|tokens?|decimals?|rows?|columns?|the rest|this (?:message|turn))\b")
+
+
+def states_outcome(text: str) -> bool:
+    """A cheap classifier: a level to keep checking after this turn. The model drafts the rest."""
+    return (isinstance(text, str) and bool(text.strip()) and bool(_OUTCOME.search(text))
+            and not _ONE_TURN.search(text))
+
 HELP = ("Persistent mode: /persistent start [objective], /persistent status, /persistent pause, "
         "/persistent resume, /persistent stop. Without an objective, start arms your next message. "
         "/persistent background <objective> queues a separate Hermes Kanban task.")
@@ -99,13 +112,19 @@ def parse(text: str, *, policy: str = "explicit") -> tuple[str, str] | None:
             return "task", args[0]
         if action == "background" and args:
             return "background", args[0]
+        if action in ("approve", "reject", "unwatch") and args and re.fullmatch(r"[0-9a-f]{16}", args[0]):
+            return {"unwatch": "outcome_stop"}.get(action, action), args[0]
+        if action == "outcome" and args:
+            return "outcome", args[0]
         return (action, "") if action in _COMMANDS and not args else ("invalid", "")
     if policy != "natural" or raw.startswith(("/", "!", "@", "#", "-", ">", "'", "[")):
         return None
     if len(raw) > 4000:
         return None
     folded = unicodedata.normalize("NFKC", raw).casefold().replace("’", "'")
-    if _EXAMPLE.search(folded.replace("do not stop until", "don't stop until")) or re.search(
+    # "no more than $0.50" is a bound (a budget or a level), not the negation _EXAMPLE screens for.
+    bounded = re.sub(r"\bno (?:more|less|fewer|higher|lower) than\b", "at most", folded)
+    if _EXAMPLE.search(bounded.replace("do not stop until", "don't stop until")) or re.search(
         r"(?<!\w)'|'(?!\w)", folded
     ):
         return None
@@ -129,6 +148,9 @@ def parse(text: str, *, policy: str = "explicit") -> tuple[str, str] | None:
         r"(?:모든 )?(?:버그|오류)(?:를)? (?:전부|모두|다) 찾아서 고치고 검증까지 해(?:줘| 줘|주세요| 주세요)?[.!]*", folded
     ):
         return "start", raw
+    # A checkable outcome ("keep the counter at least 10") gets one approval card, never a running loop.
+    if re.search(r"\d", raw) and states_outcome(raw):
+        return "outcome", raw
     return None
 
 
