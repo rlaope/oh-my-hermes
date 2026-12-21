@@ -90,6 +90,8 @@ _FRENCH_NEEDS_REVIEW_PATTERNS = (
 
 def _folded_text(content: str) -> str:
     """Lowercase, accent-free, straight-apostrophe form for locale cues."""
+    if type(content) is str and content.isascii():
+        return content.lower()
     decomposed = unicodedata.normalize("NFKD", content.replace("\u2019", "'"))
     return "".join(char for char in decomposed if not unicodedata.combining(char)).lower()
 
@@ -291,6 +293,7 @@ _UPPER_SNAKE_IDENTIFIER_PATTERN = re.compile(r"[A-Z][A-Z0-9]{1,15}(?:_[A-Z][A-Z0
 _SEPARATOR_SPLIT_OPAQUE_PATTERN = re.compile(
     r"(?<![A-Za-z0-9])(?:[A-Za-z0-9]{4,20}[./\\ _-]){1,}[A-Za-z0-9]{4,20}(?![A-Za-z0-9])"
 )
+_MIN_SPLIT_ALNUM = 32
 # Machine-generated names whose separators are not split points. A window
 # that overlaps one is not read as a split value; windows beside it still are.
 _GENERATED_NAME_PATTERNS = (
@@ -595,9 +598,14 @@ def _generated_name_coverage(content: str) -> list[int] | None:
 
 def _has_separator_split_opaque_value(content: str) -> bool:
     """Catch one opaque value split into path or package fragments."""
-    generated = _generated_name_coverage(content)
+    # Any qualifying window also has at least one separator.
+    if type(content) is str and len(content) <= _MIN_SPLIT_ALNUM:
+        return False
+    generated = None
     for match in _SEPARATOR_SPLIT_OPAQUE_PATTERN.finditer(content):
         matched = match.group(0)
+        if len(matched) <= _MIN_SPLIT_ALNUM:
+            continue
         fragment_matches = list(re.finditer(r"[A-Za-z0-9]+", matched))
         fragments = [fragment.group(0) for fragment in fragment_matches]
         if _looks_like_structured_identifier("".join(fragments)) or (
@@ -619,7 +627,7 @@ def _has_separator_split_opaque_value(content: str) -> bool:
                 ) or (
                     len(window) >= 2 and min(lengths) >= 12
                 )
-                if len(combined) < 32 or not chunked:
+                if len(combined) < _MIN_SPLIT_ALNUM or not chunked:
                     continue
                 if _HEX_DIGEST_PATTERN.fullmatch(combined) or _looks_like_structured_identifier(combined):
                     continue
@@ -631,6 +639,9 @@ def _has_separator_split_opaque_value(content: str) -> bool:
                 )
                 if any(_looks_like_structured_identifier(fragment) for fragment in window) or semantic_snake_overlap:
                     continue
+                if generated is None:
+                    # An empty list remembers that the scan found no names.
+                    generated = _generated_name_coverage(content) or []
                 if generated and generated[match.start() + window_end] > generated[match.start() + window_start]:
                     continue
                 mixed = _has_opaque_character_mix(combined)
