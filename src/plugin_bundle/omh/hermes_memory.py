@@ -36,8 +36,11 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 from .iso_datetime import strict_fromisoformat
+
+if TYPE_CHECKING:
+    from .memory_records import RecordReadWindow
 
 # Hermes' own entry separator: ENTRY_DELIMITER in its memory store
 # (``tools/memory_tool_store.py``), which splits on the FULL "\n§\n" so a bare
@@ -329,15 +332,22 @@ def read_reviewed_records(omh_home: str | Path, *, unreadable: list[str] | None 
     return _reviewed_records(home, _read_reviews(home / "reviews", unreadable=unreadable), unreadable=unreadable)
 
 
-def read_approved_records(omh_home: str | Path) -> list[dict[str, Any]]:
+def read_approved_records(
+    omh_home: str | Path, *, _window: RecordReadWindow | None = None,
+) -> list[dict[str, Any]]:
     """Replay-eligible v2 records at wall clock, for the bridge, demotion and expiry views."""
     evaluate_memory_replay = _memory_governance.evaluate_memory_replay
 
     home = Path(omh_home).expanduser() / "memory"
-    reviews = _read_reviews(home / "reviews")
+    rows = _window.reviewed_rows(home) if _window is not None else None
+    if rows is None:
+        reviews = _read_reviews(home / "reviews")
+        records = _reviewed_records(home, reviews)
+    else:
+        records, reviews = rows
     return [
         record
-        for record in _reviewed_records(home, reviews)
+        for record in records
         if evaluate_memory_replay(record, review_resolver=reviews or None).get("eligible")
     ]
 
@@ -491,6 +501,7 @@ class ExpiryReadWindow:
 
     fingerprint: Callable[[Path], bytes | None]
     checked: tuple[bytes, datetime | None] | None = None
+    decoded: RecordReadWindow | None = None
 
 
 def count_record_expiry(
@@ -523,7 +534,9 @@ def count_record_expiry(
     earliest = None
     due: list[tuple[dict[str, Any], str, str]] = []
     unreadable: list[str] = []
-    for record in _record_objects(home, unreadable=unreadable):
+    decoded = _window.decoded if stamp is not None and _window is not None else None
+    records = decoded.complete_records(home, stamp) if stamp is not None and decoded is not None else None
+    for record in records if records is not None else _record_objects(home, unreadable=unreadable):
         legacy = _legacy_approved(record)
         if not legacy and record.get("schema_version") not in (
             PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
@@ -552,10 +565,17 @@ def count_record_expiry(
             review_id = admission.get("review_id") if isinstance(admission, dict) else None
             if isinstance(review_id, str):
                 due.append((record, review_id, key))
-    if _window is not None and stamp is not None and not unreadable and _window.fingerprint(directory) == stamp:
-        _window.checked = (stamp, earliest)
+    if _window is not None and stamp is not None and not unreadable:
+        if _window.fingerprint(directory) == stamp:
+            _window.checked = (stamp, earliest)
+        elif records is not None:
+            # The directory changed while we examined decoded rows. Retry
+            # once from canonical files without consulting either window.
+            return count_record_expiry(omh_home, now=now, window_days=window_days)
     if due:
-        reviews = _read_reviews(home / "reviews")
+        reviews = decoded.current_reviews(home) if decoded is not None else None
+        if reviews is None:
+            reviews = _read_reviews(home / "reviews")
         for record, review_id, key in due:
             if review_id in reviews and _memory_governance.evaluate_memory_replay(record, review_resolver=reviews).get("eligible"):
                 counts[key] += 1

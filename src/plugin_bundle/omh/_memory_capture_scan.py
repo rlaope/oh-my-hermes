@@ -13,20 +13,23 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
+import re
 import stat
 import struct
 from typing import Any, Generic, TypeVar
 
 from . import memory_store_io as store
 from .memory_recall_support import (
+    _approval_order,
     _redact_admitted_text,
+    _string_list,
     memory_summary_terms,
     normalized_summary_key,
     record_subject,
 )
 
-# Only salted process-local hashes and file metadata survive a call. Bound
-# the number of files per section. A term mask always fits in 256 bits.
+# Keep only process-local hashes, file metadata and a coarse tie-break
+# order. No summaries, terms or eligibility decisions survive a call.
 _MAX_FILES = 131_072
 # Preserve every component rather than reducing file identity to a hash.
 # A single 48-byte key avoids retaining a tuple and six Python integers.
@@ -103,6 +106,7 @@ class _RecordKeys:
     displayed: int
     term_count: int
     term_mask: int
+    order: int
 
 
 _records = _Memo[_RecordKeys]()
@@ -115,6 +119,25 @@ def _mask(terms: frozenset[str]) -> int:
     for term in terms:
         bits |= 1 << (hash(term) & 255)
     return bits
+
+
+_MINTED_ID = re.compile(r"mem_([0-9a-f]{2})[0-9a-f]{14}")
+
+
+def _order_bucket(record: _Row) -> int:
+    """A strict difference proves newest_record's order, a tie proves nothing.
+
+    Use only the UTC second and the first byte of a minted id (smaller
+    wins). Read noncanonical ids and subsecond or missing dates in full.
+    """
+    match = _MINTED_ID.fullmatch(str(record.get("record_id", "")))
+    if not match:
+        return 0
+    _, stamp = _approval_order(record)
+    if stamp is None or stamp.microsecond:
+        return 0
+    second = ((stamp.toordinal() * 24 + stamp.hour) * 60 + stamp.minute) * 60 + stamp.second
+    return second * 256 + 255 - int(match[1], 16)
 
 
 def _record_keys(record: _Row) -> _RecordKeys:
@@ -131,16 +154,21 @@ def _record_keys(record: _Row) -> _RecordKeys:
         displayed,
         len(terms) if terms is not None else -1,
         _mask(terms) if terms is not None else 0,
+        _order_bucket(record),
     )
 
 
-def matching_records(home: Path, candidate: _Row, threshold: int) -> list[_Row]:
+def matching_records(
+    home: Path, candidate: _Row, threshold: int, *, admits: Callable[[_Row], bool] | None = None,
+) -> list[_Row]:
     """Keep a superset of all duplicates, subject holders and similarity hints."""
     summary = str(candidate.get("summary", ""))
-    key = hash(normalized_summary_key(summary))
+    normalized = normalized_summary_key(summary)
+    key = hash(normalized)
     subject = record_subject(candidate)
     terms = memory_summary_terms(summary)
     mask = _mask(terms)
+    best_shared, best_union, best_order = threshold, 100, 0
 
     def possible(other: _RecordKeys) -> bool:
         if key == other.summary or (subject and hash(subject) == other.subject) or other.term_count < 0:
@@ -148,9 +176,38 @@ def matching_records(home: Path, candidate: _Row, threshold: int) -> list[_Row]:
         # An absent bit proves at least one query term is absent. A hash
         # collision can only increase this upper bound on the intersection.
         shared = min(other.term_count, len(terms) - (mask & ~other.term_mask).bit_count())
-        return shared * 100 >= (len(terms) + other.term_count - shared) * threshold
+        union = len(terms) + other.term_count - shared
+        delta = shared * best_union - union * best_shared
+        return delta > 0 or (delta == 0 and (not other.order or other.order >= best_order))
 
-    return store._classify_record_files(_matching_files(home, "records", _records, _record_keys, possible))[0]
+    files = _matching_files(home, "records", _records, _record_keys, possible)
+    if admits is None:
+        return store._classify_record_files(files)[0]
+
+    # Only the confined skip-on-duplicate path can tighten the bound. A
+    # reviewer must still see copies from outside the candidate's scope.
+    skip = {"", *_string_list(candidate.get("derived_from", []))}
+    rows = []
+    for row, name in files:
+        if not store._classify_record_files(((row, name),))[0] or not admits(row):
+            continue
+        rows.append(row)
+        if not terms or str(row.get("record_id", "")) in skip:
+            continue
+        text = str(row.get("summary", ""))
+        # An exact copy still needs its review checked by admission. An
+        # orphan, or a fully redacted row, cannot establish a lower bound.
+        if normalized_summary_key(text) in {"", "[redacted]", normalized}:
+            continue
+        other = memory_summary_terms(text)
+        shared = len(terms & other)
+        union = len(terms) + len(other) - shared
+        delta = shared * best_union - union * best_shared
+        if delta >= 0:
+            order = _order_bucket(row)
+            if delta > 0 or order > best_order:
+                best_shared, best_union, best_order = shared, union, order
+    return rows
 
 
 def matching_candidates(home: Path, key: str) -> Iterator[_Row]:

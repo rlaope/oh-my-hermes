@@ -36,6 +36,7 @@ import marshal
 from pathlib import Path
 import re
 from typing import Any
+import zlib
 
 from .awareness_delivery import _awareness_delivery_lock
 from .hermes_memory import (
@@ -134,6 +135,25 @@ class RecordStoreSnapshot:
     # A prior review can withhold obsolete facts, never supply a record.
     subject_guards: tuple[dict[str, Any], ...] = ()
     _replay_memo: LiveReplayMemo | None = field(default=None, repr=False, compare=False)
+    _digest_sources: dict[Path, tuple[bytes, list[dict[str, Any]]]] = field(
+        default_factory=dict, repr=False, compare=False,
+    )
+
+    def digest_records(self, home: Path) -> list[dict[str, Any]] | None:
+        """An owner digest counts every file, even outside the recall lens.
+
+        Reuse only the unmerged rows from this render. A partial directory,
+        legacy records or v3's extra validation require the ordinary scanner.
+        """
+        source = self._digest_sources.get(home)
+        if source is None:
+            return None
+        stamp, rows = source
+        if any(row.get("schema_version") != PROJECT_MEMORY_RECORD_SCHEMA_VERSION for row in rows):
+            return None
+        if directory_fingerprint(home / "memory" / "records", max_files=_MAX_WINDOW_ROWS) != stamp:
+            return None
+        return rows
 
 
 def _read_reviews(
@@ -249,7 +269,10 @@ def read_project_memory_records(
 # their own snapshot. Decoded JSON and timeless replay checks are tied to
 # the same window. Scopes, pins, operations and time-sensitive decisions
 # are re-evaluated even when both directories are unchanged.
-_MAX_WINDOW_ROWS = 16384
+_DECODED_WINDOW_ROWS = 16_384
+_MAX_WINDOW_ROWS = 131_072
+_MAX_PACKED_INPUT_BYTES = 320 * 1024 * 1024
+_PACKED_PAGE_ROWS = 256
 _MAX_WINDOW_BYTES = 24 * 1024 * 1024
 
 
@@ -260,10 +283,69 @@ class _DecodedHome:
     records: list[dict[str, Any]]
     missing: list[dict[str, Any]]
     size: int
+    covers_all_records: bool
 
 
-def _home_stamp(directory: Path) -> tuple[bytes, bytes] | None:
-    records = directory_fingerprint(directory / "records", max_files=_MAX_WINDOW_ROWS)
+def _unpack_pages(pages: tuple[bytes, ...]) -> list[dict[str, Any]]:
+    # Only private bytes created by _pack_home in this process. Never
+    # unmarshal bytes from the filesystem, a caller or the SQLite sidecar.
+    rows = []
+    for page in pages:
+        rows.extend(marshal.loads(zlib.decompress(page)))
+    return rows
+
+
+@dataclass(frozen=True, repr=False)
+class _PackedHome:
+    """Bounded immutable pages instead of retaining a large decoded tree."""
+
+    stamp: tuple[bytes, bytes]
+    review_pages: tuple[bytes, ...]
+    record_pages: tuple[bytes, ...]
+    missing_pages: tuple[bytes, ...]
+    size: int
+    input_size: int
+    covers_all_records: bool
+
+    @property
+    def reviews(self) -> dict[str, dict[str, object]]:
+        return {row["review_id"]: row for row in _unpack_pages(self.review_pages)}
+
+    @property
+    def records(self) -> list[dict[str, Any]]:
+        return _unpack_pages(self.record_pages)
+
+    @property
+    def missing(self) -> list[dict[str, Any]]:
+        return _unpack_pages(self.missing_pages)
+
+
+def _pack_home(
+    home: _DecodedHome, *, remaining: int, input_remaining: int,
+) -> _PackedHome | None:
+    # Page boundaries bound temporary buffers and let expiry read just
+    # the section it needs. Format 4 shares repeated metadata strings
+    # within a page. Neither format nor byte stream leaves this process.
+    sections = []
+    size = input_size = 0
+    for rows in (list(home.reviews.values()), home.records, home.missing):
+        pages = []
+        for offset in range(0, len(rows), _PACKED_PAGE_ROWS):
+            raw = marshal.dumps(rows[offset:offset + _PACKED_PAGE_ROWS], 4)
+            input_size += len(raw)
+            if input_size > input_remaining:
+                return None
+            page = zlib.compress(raw, level=1)
+            size += len(page)
+            if size > remaining:
+                return None
+            pages.append(page)
+        sections.append(tuple(pages))
+    return _PackedHome(home.stamp, *sections, size, input_size, home.covers_all_records)
+
+
+def _home_stamp(directory: Path, *, file_count: list[int] | None = None) -> tuple[bytes, bytes] | None:
+    records = directory_fingerprint(directory / "records", max_files=_MAX_WINDOW_ROWS, file_count=file_count)
     reviews = directory_fingerprint(directory / "reviews", max_files=_MAX_WINDOW_ROWS) if records is not None else None
     return (records, reviews) if records is not None and reviews is not None else None
 
@@ -272,12 +354,36 @@ def _home_stamp(directory: Path) -> tuple[bytes, bytes] | None:
 class RecordReadWindow:
     """One local owner session, with a bounded serialized input footprint."""
 
-    _homes: dict[Path, _DecodedHome] = field(default_factory=dict)
+    _homes: dict[Path, _DecodedHome | _PackedHome] = field(default_factory=dict)
     memo: LiveReplayMemo = field(default_factory=LiveReplayMemo)
 
     def clear(self) -> None:
         self._homes.clear()
         self.memo = LiveReplayMemo()
+
+    def complete_records(self, directory: Path, stamp: bytes) -> list[dict[str, Any]] | None:
+        """Expiry also counts legacy records and considers unreviewed deadlines.
+
+        One decoded record can come from at most one file. Reuse these rows
+        only if they cover the entire directory at the caller's fresh stamp.
+        """
+        home = self._homes.get(directory)
+        if home is None or not home.covers_all_records or home.stamp[0] != stamp:
+            return None
+        return home.records
+
+    def current_reviews(self, directory: Path) -> dict[str, dict[str, object]] | None:
+        home = self._homes.get(directory)
+        if home is None or directory_fingerprint(directory / "reviews", max_files=_MAX_WINDOW_ROWS) != home.stamp[1]:
+            return None
+        return home.reviews
+
+    def reviewed_rows(self, directory: Path) -> tuple[list[dict[str, Any]], dict[str, dict[str, object]]] | None:
+        """Return this home's own reviewed rows only while both inputs still match."""
+        home = self._homes.get(directory)
+        if home is None or _home_stamp(directory) != home.stamp:
+            return None
+        return home.records, home.reviews
 
     def read(
         self, directory: Path, unreadable: list[str],
@@ -298,17 +404,32 @@ class RecordReadWindow:
             and max(len(records) + len(missing), len(reviews)) <= _MAX_WINDOW_ROWS
         ):
             remaining = _MAX_WINDOW_BYTES - sum(home.size for home in self._homes.values())
-            size = 0
-            for rows in (records, missing, reviews.values()):
-                for row in rows:
-                    try:
-                        size += len(marshal.dumps(row, 2))
-                    except (ValueError, OverflowError, RecursionError):
-                        return reviews, records, missing
-                    if size > remaining:
-                        return reviews, records, missing
-            if before == _home_stamp(directory):
-                self._homes[directory] = _DecodedHome(before, reviews, records, missing, size)
+            file_count: list[int] = []
+            if before != _home_stamp(directory, file_count=file_count):
+                return reviews, records, missing
+            complete = file_count == [len(records)]
+            try:
+                if max(len(records) + len(missing), len(reviews)) > _DECODED_WINDOW_ROWS:
+                    available = _MAX_PACKED_INPUT_BYTES - sum(
+                        home.input_size for home in self._homes.values() if isinstance(home, _PackedHome)
+                    )
+                    packed = _pack_home(
+                        _DecodedHome(before, reviews, records, missing, 0, complete),
+                        remaining=remaining, input_remaining=available,
+                    )
+                    if packed is not None:
+                        self._homes[directory] = packed
+                else:
+                    size = 0
+                    for rows in (records, missing, reviews.values()):
+                        for row in rows:
+                            size += len(marshal.dumps(row, 2))
+                            if size > remaining:
+                                return reviews, records, missing
+                    self._homes[directory] = _DecodedHome(before, reviews, records, missing, size, complete)
+            except (ValueError, OverflowError, RecursionError, zlib.error):
+                # Retention is optional. The normal snapshot is still complete.
+                return reviews, records, missing
         return reviews, records, missing
 
 
@@ -332,7 +453,6 @@ def read_record_store_snapshot(
     seen: set[str] = set()
     reviews: dict[str, dict[str, object]] = {}
     usage: dict[str, dict[str, object]] = {}
-    pins: set[str] = set()
     memory_dirs: list[Path] = []
     record_memory_dirs: list[tuple[str, Path]] = []
     guards: list[dict[str, Any]] = []
@@ -340,13 +460,17 @@ def read_record_store_snapshot(
         expected = {Path(home).expanduser() / "memory" for home in homes}
         if not _window._homes.keys() <= expected:
             _window.clear()
+    digest_sources = {}
     memoizable = _window is not None and write_cache
     for home in homes:
         memory_dir = Path(home).expanduser() / "memory"
         memory_dirs.append(memory_dir)
         if _window is not None and write_cache:
             home_reviews, local_records, missing = _window.read(memory_dir, unreadable)
-            if memory_dir not in _window._homes and (home_reviews or local_records or missing):
+            retained = _window._homes.get(memory_dir)
+            if retained is not None and retained.covers_all_records:
+                digest_sources[memory_dir.parent] = (retained.stamp[0], local_records)
+            if retained is None and (home_reviews or local_records or missing):
                 memoizable = False
         else:
             home_reviews = _read_reviews(memory_dir / "reviews", unreadable=unreadable, write_cache=write_cache)
@@ -367,13 +491,16 @@ def read_record_store_snapshot(
             reviews.setdefault(review_id, review)
         for record_id, entry in _read_usage(memory_dir / "usage.json").items():
             usage.setdefault(record_id, entry)
-        pins.update(_read_pins(memory_dir / "pins.json"))
+    if _window is not None and memoizable:
+        packed = any(isinstance(home, _PackedHome) for home in _window._homes.values())
+        if packed != _window.memo.packed:
+            _window.memo = LiveReplayMemo(packed=packed)
     return RecordStoreSnapshot(
         records=tuple(records),
         reviews=reviews,
         operation_states=_operation_states(homes, records),
         usage=usage,
-        pins=frozenset(pins),
+        pins=frozenset(read_record_pins(homes)),
         home_digests=tuple(_sha256(str(Path(home).expanduser().resolve())) for home in homes),
         unreadable=tuple(unreadable),
         store_read_error=any(name in (RECORDS_DIRECTORY_LABEL, REVIEWS_DIRECTORY_LABEL) for name in unreadable),
@@ -384,6 +511,7 @@ def read_record_store_snapshot(
         # An unrelated same-ID record in another home cannot clear a guard.
         subject_guards=tuple(guards),
         _replay_memo=_window.memo if _window is not None and memoizable else None,
+        _digest_sources=digest_sources,
     )
 
 
@@ -932,6 +1060,11 @@ def _query_key_seen(value: object, query_keys: list[str]) -> dict[str, str]:
     if not isinstance(value, dict):
         return {}
     return {key: str(value[key])[:40] for key in query_keys if isinstance(value.get(key), str) and value.get(key)}
+
+
+def read_record_pins(homes: Sequence[Path]) -> set[str]:
+    """Read the same union as a full snapshot without opening unrelated stores."""
+    return {record_id for home in homes for record_id in _read_pins(Path(home).expanduser() / "memory" / "pins.json")}
 
 
 def _read_pins(path: Path) -> set[str]:

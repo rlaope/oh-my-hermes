@@ -78,6 +78,7 @@ from __future__ import annotations
 
 from .. import runtime_paths
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -846,7 +847,7 @@ def _capture(args: dict, kwargs: dict) -> dict[str, object]:
             room=room,
             # Hints name only records this session's own lens admits, the
             # gates `recall` applies; with no published lens that is none.
-            hint_admits=lambda record: _in_session_scope(record, lens),
+            hint_admits=_session_scope_filter(lens),
         )
     except Exception as exc:
         # In-process now, so a store fault would otherwise raise into Hermes'
@@ -1931,20 +1932,28 @@ def _locate_in_session(action: str, record_id: str, lens: _SessionLens) -> tuple
 
 
 def _in_session_scope(record: dict, lens: _SessionLens) -> bool:
+    return _session_scope_filter(lens)(record)
+
+
+def _session_scope_filter(lens: _SessionLens) -> Callable[[dict], bool]:
     """The selector's lens gates, in its order: principal, scope, perspective.
 
     Lifecycle state (expired, stale, superseded) is not a lens gate: each
     action refuses what it cannot act on, as the operator verb does.
     """
     scopes, status = resolve_scope_allowlist(lens.scopes, required_scope_kinds=lens.required_scope_kinds)
-    if status != "resolved":
-        return False
     channels = tuple(scope for scope in scopes if scope["kind"] == "channel")
-    if not principal_recall_decision(record, lens.principal_context, shared_surface=lens.shared_surface, channel_scopes=channels)["allowed"]:
-        return False
-    if record.get("scope") not in scopes:
-        return False
-    return _record_perspective_matches(record, observer=None, observed=lens.executor_target)
+
+    def admits(record: dict) -> bool:
+        if status != "resolved":
+            return False
+        if not principal_recall_decision(record, lens.principal_context, shared_surface=lens.shared_surface, channel_scopes=channels)["allowed"]:
+            return False
+        if record.get("scope") not in scopes:
+            return False
+        return _record_perspective_matches(record, observer=None, observed=lens.executor_target)
+
+    return admits
 
 
 def _confirm(home: Path, located: dict, lens: _SessionLens) -> dict[str, object]:
@@ -2157,7 +2166,7 @@ def _correct(
             derived_from=[record_id],
             correction_of=record_id,
             correction_revision=record.get("revision"),
-            hint_admits=lambda held: _in_session_scope(held, lens),
+            hint_admits=_session_scope_filter(lens),
             principal_context=lens.principal_context if scope.get("kind") == "user" else None,
             subject=subject or record_subject(record),
             wing=wing or record_wing(record),

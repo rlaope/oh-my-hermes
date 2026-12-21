@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import marshal
 import math
 import os
 from collections import Counter
@@ -43,6 +44,8 @@ from .memory_recall_support import (
     _AGE_TIER_BOUNDS_DAYS,
     _AGE_TIER_WEIGHTS,
     _EXPIRES_SOON_DAYS,
+    _FAMILY_MATCH_LIMIT,
+    _FAMILY_MIN_NAMES,
     _INSPECTABLE_STALE_REASONS,
     _MEMORY_ATTENTION_RANK,
     _MEMORY_CADENCE_DEFAULTS,
@@ -226,6 +229,11 @@ def effective_recall_configuration() -> dict[str, object]:
             "query_closed_lists": "function_words_fillers_ko_runs_prefixes_ja_zh_cuts/v3",
             "listed_terms": "order_within_one_coverage_only/v1",
             "listed_word_kept_when": "no_content_term_past_two_latin_chars_or_all_caps_or_capitalized_mid_sentence/v2",
+            "parallel_summaries": {
+                "rule": "literal_named_phrase_strict_subset/v1",
+                "min_names": _FAMILY_MIN_NAMES,
+                "match_limit": _FAMILY_MATCH_LIMIT,
+            },
             "store_common_terms": {
                 "rule": "never_match_alone_unless_tagged_all_common_kept/v1",
                 "population": "live_distinct_candidates/v1",
@@ -573,11 +581,42 @@ class LiveReplayMemo:
     The reader discards these references on any replacement of either
     directory. A lens is always applied before lookup. A fresh decision
     with no clock, local source or pending operation to consult is valid
-    for exactly these two objects. Render timestamps still belong to now.
+    for exactly these two objects or the same packed record and review
+    contents. Render timestamps still belong to now.
     """
 
     entries: dict[str, tuple[dict, dict, dict, dict]] = field(default_factory=dict)
-    terms: LiveTerms = field(default_factory=LiveTerms)
+    terms: LiveTerms = field(init=False)
+    packed: bool = False
+    packed_entries: dict[bytes, bytes] = field(default_factory=dict)
+    remaining: int = 64 * 1024 * 1024
+
+    def __post_init__(self) -> None:
+        self.terms = LiveTerms(packed=self.packed)
+
+    @staticmethod
+    def _pair_key(record: dict, review: dict) -> bytes | None:
+        # Version 2 encodes the complete JSON trees independently of string
+        # interning or object sharing. A different home can own the same ID.
+        try:
+            return hashlib.sha256(marshal.dumps((record, review), 2)).digest()
+        except (ValueError, OverflowError, RecursionError):
+            return None
+
+    def lookup(self, record: dict, review: dict | None) -> tuple[dict, dict] | None:
+        if review is None:
+            return None
+        if self.packed:
+            if not self.packed_entries:
+                return None
+            key = self._pair_key(record, review)
+            data = self.packed_entries.get(key) if key is not None else None
+            # Only our own in-process serialization, never external bytes.
+            return marshal.loads(data) if data is not None else None
+        entry = self.entries.get(record["record_id"])
+        if entry is not None and entry[0] is record and entry[1] is review:
+            return entry[2], entry[3]
+        return None
 
     def remember(self, record: dict, review: dict, evaluation: dict, freshness: dict) -> None:
         if not evaluation.get("eligible") or freshness.get("state") != "fresh" or freshness.get("reason"):
@@ -589,6 +628,22 @@ class LiveReplayMemo:
             value = record.get(key)
             if value and (not isinstance(value, dict) or value.get(name)):
                 return
+        if self.packed:
+            # Never retain hydrated rows via memo entries. Bound both keys
+            # and values independently of the size of the source window.
+            if self.remaining <= 0 or len(self.packed_entries) >= 131_072:
+                return
+            key = self._pair_key(record, review)
+            if key is None or key in self.packed_entries:
+                return
+            try:
+                data = marshal.dumps((evaluation, freshness), 4)
+            except (ValueError, OverflowError, RecursionError):
+                return
+            if len(key) + len(data) <= self.remaining:
+                self.remaining -= len(key) + len(data)
+                self.packed_entries[key] = data
+            return
         self.entries[record["record_id"]] = (record, review, evaluation, freshness)
 
 
@@ -813,10 +868,10 @@ def select_memory_recall(
             review_id = admission.get("review_id") if isinstance(admission, dict) else None
             if isinstance(review_id, str):
                 review = review_resolver.get(review_id)
-                memoized = _replay_memo.entries.get(record["record_id"])
-        if memoized is not None and memoized[0] is record and memoized[1] is review:
-            evaluation = {**memoized[2], "evaluated_at": evaluated_at}
-            staleness = memoized[3]
+                memoized = _replay_memo.lookup(record, review)
+        if memoized is not None:
+            evaluation = {**memoized[0], "evaluated_at": evaluated_at}
+            staleness = memoized[1]
         else:
             evaluation = _evaluate_memory_artifact(
                 record,

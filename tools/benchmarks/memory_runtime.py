@@ -6,7 +6,8 @@
 Each run uses an empty temporary profile. Report the first pass separately,
 then measure warm calls without allocation tracing. Inspect output hashes
 before comparing timings. The final traced pass measures Python allocations
-during a call, not process RSS or memory owned by SQLite.
+during a call, not process RSS or memory owned by SQLite. For large
+corpora use --no-trace to omit that pass and measure process RSS externally.
 """
 from __future__ import annotations
 
@@ -41,14 +42,16 @@ def _sample(call: Callable[[], str]) -> dict[str, object]:
     }
 
 
-def _measure(calls: dict[str, Callable[[], str]], repeats: int) -> dict[str, object]:
+def _measure(
+    calls: dict[str, Callable[[], str]], repeats: int, *, trace: bool = True,
+) -> dict[str, object]:
     first = {name: _sample(call) for name, call in calls.items()}
     samples = {name: [] for name in calls}
     for _ in range(repeats):
         for name, call in calls.items():
             samples[name].append(_sample(call))
     peaks = {}
-    for name, call in calls.items():
+    for name, call in calls.items() if trace else ():
         gc.collect()
         tracemalloc.start()
         try:
@@ -63,11 +66,11 @@ def _measure(calls: dict[str, Callable[[], str]], repeats: int) -> dict[str, obj
             key: statistics.median(row[key] for group in samples.values() for row in group)
             for key in ("wall_ms", "cpu_ms")
         },
-        "python_peak_bytes": peaks,
+        "python_peak_bytes": peaks if trace else None,
     }
 
 
-def _probe(root: Path, mode: str, count: int, repeats: int) -> dict[str, object]:
+def _probe(root: Path, mode: str, count: int, repeats: int, *, trace: bool = True) -> dict[str, object]:
     from omh.paths import OmhPaths
     from omh.plugin_bundle.omh.memory_provider import OmhMemoryProvider
     from omh.workflows.memory import build_project_memory_status
@@ -94,7 +97,7 @@ def _probe(root: Path, mode: str, count: int, repeats: int) -> dict[str, object]
                 raise ValueError("status omitted seeded records")
             return json.dumps(counts, sort_keys=True)
 
-        return _measure({"status": status}, repeats)
+        return _measure({"status": status}, repeats, trace=trace)
 
     provider = OmhMemoryProvider(home, hermes_home=hermes)
     provider.initialize("probe", hermes_home=str(hermes), agent_context="primary", cwd=str(root), platform="cli")
@@ -109,7 +112,7 @@ def _probe(root: Path, mode: str, count: int, repeats: int) -> dict[str, object]
         provider.queue_prefetch(query, now=BENCHMARK_CLOCK)
         return provider.prefetch(query)
 
-    result = _measure({name: partial(prefetch, query) for name, query in queries.items()}, repeats)
+    result = _measure({name: partial(prefetch, query) for name, query in queries.items()}, repeats, trace=trace)
     # A disabled or misconfigured provider would be fast for the wrong reason.
     fresh = OmhMemoryProvider(home, hermes_home=hermes)
     fresh.initialize("verify", hermes_home=str(hermes), agent_context="primary", cwd=str(root), platform="cli")
@@ -124,13 +127,14 @@ def main() -> None:
     parser.add_argument("mode", choices=("status", "prefetch"))
     parser.add_argument("--records", type=int, default=100)
     parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--no-trace", action="store_true", help="Skip the separate Python allocation pass.")
     args = parser.parse_args()
     if args.records < 2 or args.repeats < 1:
         parser.error("use at least two records and one repetition")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         with patch.dict(os.environ, HOME=str(root), OMH_HOME=str(root / ".omh"), HERMES_HOME=str(root / ".hermes")):
-            measured = _probe(root, args.mode, args.records, args.repeats)
+            measured = _probe(root, args.mode, args.records, args.repeats, trace=not args.no_trace)
     print(json.dumps({
         "mode": args.mode, "records": args.records, "repeats": args.repeats,
         "python": platform.python_version(), "platform": platform.platform(),
