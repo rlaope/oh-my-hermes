@@ -26,7 +26,7 @@ INTERVAL_SECONDS = 15.0
 MIN_GAP_SECONDS = 2.0  # the least time between two reads, however often a refresh asks
 SHORT_SHA = 7  # a detached HEAD is named by this much of its commit
 # `core.fsmonitor=false`: a repository's configured fsmonitor hook never runs for a read the person did not ask for.
-ARGV = ("git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v2", "--branch")
+ARGV = ("git", "-c", "core.fsmonitor=false", "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=all")
 
 
 @dataclass(frozen=True)
