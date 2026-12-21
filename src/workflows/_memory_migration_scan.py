@@ -90,13 +90,13 @@ def _append_journal(rows: list[dict[str, object]], path: Path, bucket: str) -> N
         return
     try:
         lines = io.StringIO(path.read_text(encoding="utf-8")) if path.is_file() else []
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         rows.append(_row(bucket, "journal", None, problem="corrupt_journal"))
         return
     for line in lines:
         try:
             doc = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             doc = None
         rows.append(_row(bucket, "journal", doc, problem="corrupt_journal" if not isinstance(doc, dict) else ""))
 
@@ -113,7 +113,7 @@ def _document(path: Path, problem: str) -> dict[str, object] | None:
         return None
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return None
     return value if isinstance(value, dict) else None
 
