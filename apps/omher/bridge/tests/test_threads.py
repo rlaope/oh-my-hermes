@@ -5,9 +5,12 @@ withdraw asks + archive in Hermes. The fake stands in for Hermes' canonical gate
 from __future__ import annotations
 
 import asyncio
+import errno
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -209,6 +212,28 @@ class Threads(BridgeCase):
         s = await super().open(env)
         ok(await s.req("chat.open", bot="kami"))
         return s
+
+    async def test_thread_and_folder_history_survive_a_read_error(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            home = env.bridge.omher_home
+            old = ok(await s.req("thread.create", bot="kami", key="old"))["thread"]
+            folder = ok(await s.req("folder.open", bot="kami", cwd=str(env.home)))
+            real_open = os.open
+
+            def fail_read(path, *args, **kwargs):
+                if path in (home / ob.THREADS_FILE, home / ob.FOLDER_CHATS_FILE):
+                    raise OSError(errno.EIO, "read failed")
+                return real_open(path, *args, **kwargs)
+
+            with mock.patch.object(os, "open", fail_read), self.assertLogs("omher.bridge", "ERROR") as logs:
+                new = ok(await s.req("thread.create", bot="kami", key="new"))["thread"]
+                other = ok(await s.req("folder.open", bot="kami", cwd=str(env.home)))
+            self.assertFalse(other["recorded"])
+            self.assertIn(new, env.bridge.conns["kami"].folders)
+            self.assertEqual(sum("NOT recorded" in line for line in logs.output), 2)
+            self.assertEqual(ob.thread_record_ids(home, "kami"), {old})
+            self.assertTrue(ob.is_folder_chat(home, "kami", str(env.home), folder["stored"]))
 
     async def test_interim_progress_is_live_and_scoped_to_its_chat(self):
         async with ThreadEnv() as env:

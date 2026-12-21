@@ -14385,39 +14385,47 @@ def _folder_chats_doc(rows: list[dict]) -> bytes | None:
     return data if len(data) <= _FOLDER_CHATS_BYTES else None
 
 
-def read_folder_chats(omher_home: Path) -> list[dict]:
-    """The folder chat records, oldest first; [] when there is no file, it is a link or not a plain file, too big or
-    not the shape this bridge writes."""
-    path = Path(omher_home) / FOLDER_CHATS_FILE
-    if Path(omher_home).is_symlink():
-        return []
-    if not hasattr(os, "O_NOFOLLOW") and path.is_symlink():
-        return []  # Windows has no O_NOFOLLOW: refuse a link to the record before opening it
+def _chat_records(home: Path, name: str, key: str, limit: int, valid, *, for_update: bool) -> list[dict]:
+    """A missing record starts empty. Only display and lookup may ignore an unreadable file or skip bad rows."""
+    path = home / name
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    except OSError:
-        return []
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        if home.is_symlink() or (not hasattr(os, "O_NOFOLLOW") and path.is_symlink()):
+            raise OSError(f"refusing link to {name}")
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        except FileNotFoundError:
             return []
-        raw = b""
-        while len(raw) <= _FOLDER_CHATS_BYTES:
-            part = os.read(fd, _FOLDER_CHATS_BYTES + 1 - len(raw))
-            if not part:
-                break
-            raw += part
-    except OSError:
-        return []
-    finally:
-        os.close(fd)
-    if len(raw) > _FOLDER_CHATS_BYTES:
-        return []
-    try:
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError(f"{name} is not a regular file")
+            raw = b""
+            while len(raw) <= limit:
+                part = os.read(fd, limit + 1 - len(raw))
+                if not part:
+                    break
+                raw += part
+        finally:
+            os.close(fd)
+        if len(raw) > limit:
+            raise OSError(f"{name} exceeds the record limit")
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+        rows = data.get(key) if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            raise OSError(f"invalid {name}")
+        checked = [row for row in rows if valid(row)]
+        if for_update and (type(data.get("version")) is not int or data["version"] != 1 or len(checked) != len(rows)):
+            raise OSError(f"unknown or invalid {name} format")
+        return checked
+    except (OSError, ValueError, RecursionError) as exc:
+        if for_update:
+            raise OSError(f"cannot read {name}: {exc}") from exc
         return []
-    rows = data.get("chats") if isinstance(data, dict) else None
-    return [r for r in rows if _folder_chat_row(r)] if isinstance(rows, list) else []
+
+
+def read_folder_chats(omher_home: Path, *, for_update: bool = False) -> list[dict]:
+    """The folder chat records, oldest first."""
+    return _chat_records(Path(omher_home), FOLDER_CHATS_FILE, "chats", _FOLDER_CHATS_BYTES, _folder_chat_row,
+                         for_update=for_update)
 
 
 @contextlib.contextmanager
@@ -14500,7 +14508,7 @@ def record_folder_chat(omher_home: Path, profile: str, cwd: str, stored: str, *,
     if home.is_symlink():
         raise OSError("omher's folder is a link")
     with _folder_chats_locked(home):
-        rows = [r for r in read_folder_chats(home) if (r["profile"], r["stored"]) != (profile, stored)]
+        rows = [r for r in read_folder_chats(home, for_update=True) if (r["profile"], r["stored"]) != (profile, stored)]
         rows.append(row)
         held = set(attached() if callable(attached) else attached)
         kept = _kept_folder_chats(rows, held, row["created_at"])
@@ -14565,39 +14573,10 @@ def _split_thread_row(r) -> bool:
     return _thread_record_row(r) and isinstance(r.get("input"), str) and bool(r["input"])
 
 
-def _read_thread_doc(omher_home: Path, name: str = SPLIT_THREADS_FILE) -> list[dict]:
-    """The thread records of record file ``name``, oldest first; [] when there is no file, it is a link or not a
-    plain file, too big or not the shape this bridge writes."""
-    path = Path(omher_home) / name
-    if Path(omher_home).is_symlink():
-        return []
-    if not hasattr(os, "O_NOFOLLOW") and path.is_symlink():
-        return []  # Windows has no O_NOFOLLOW: refuse a link to the record before opening it
-    try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-    except OSError:
-        return []
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return []
-        raw = b""
-        while len(raw) <= _SPLIT_THREADS_BYTES:
-            part = os.read(fd, _SPLIT_THREADS_BYTES + 1 - len(raw))
-            if not part:
-                break
-            raw += part
-    except OSError:
-        return []
-    finally:
-        os.close(fd)
-    if len(raw) > _SPLIT_THREADS_BYTES:
-        return []
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return []
-    rows = data.get("threads") if isinstance(data, dict) else None
-    return [r for r in rows if _thread_record_row(r)] if isinstance(rows, list) else []
+def _read_thread_doc(omher_home: Path, name: str = SPLIT_THREADS_FILE, *, for_update: bool = False) -> list[dict]:
+    """The thread records of record file ``name``, oldest first."""
+    return _chat_records(Path(omher_home), name, "threads", _SPLIT_THREADS_BYTES, _thread_record_row,
+                         for_update=for_update)
 
 
 def read_split_threads(omher_home: Path) -> list[dict]:
@@ -14620,7 +14599,7 @@ def _update_thread_records(omher_home: Path, change, name: str = SPLIT_THREADS_F
     if home.is_symlink():
         raise OSError("omher's folder is a link")
     with _folder_chats_locked(home):
-        got = change(_read_thread_doc(home, name))
+        got = change(_read_thread_doc(home, name, for_update=True))
         if got is None:
             return
         rows = got[-SPLIT_THREADS_MAX:]

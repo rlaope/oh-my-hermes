@@ -337,8 +337,9 @@ class FolderResume(BridgeCase):
             (home / ob.FOLDER_CHATS_FILE).unlink()
             (home / ob.FOLDER_CHATS_FILE).write_text("not json", encoding="utf-8")
             self.assertEqual(ob.read_folder_chats(home), [])
-            ob.record_folder_chat(home, "kami", d, "x")  # a broken file is replaced whole, never appended to
-            self.assertTrue(ob.is_folder_chat(home, "kami", d, "x"))
+            with self.assertRaises(OSError):
+                ob.record_folder_chat(home, "kami", d, "x")
+            self.assertEqual((home / ob.FOLDER_CHATS_FILE).read_text(encoding="utf-8"), "not json")
 
     def test_the_reader_opens_state_db_read_only(self):
         with tempfile.TemporaryDirectory() as d:
@@ -377,8 +378,8 @@ sys.path.insert(0, sys.argv[1])
 import omher_bridge as ob
 home, cwd, label = Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 read = ob.read_folder_chats
-def held(path):
-    rows = read(path)
+def held(path, **kwargs):
+    rows = read(path, **kwargs)
     time.sleep(0.4)
     return rows
 ob.read_folder_chats = held
@@ -608,8 +609,8 @@ class AnotherBotsWriteKeepsAResumedRecord(BridgeCase):
                 entered, go = threading.Event(), threading.Event()
                 real, armed = ob.read_folder_chats, [True]
 
-                def held_read(home):
-                    rows = real(home)
+                def held_read(home, **kwargs):
+                    rows = real(home, **kwargs)
                     if armed:
                         armed.clear()
                         entered.set()
