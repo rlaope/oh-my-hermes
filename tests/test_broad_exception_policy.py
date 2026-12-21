@@ -583,7 +583,8 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "src/commands/local_setup.py",
         "_safe_call",
         INTENTIONAL,
-        "`omh local-setup` probes four loopback runtime ports through the loopback bridge. A non-HTTP "
+        "`omh local-setup` probes loopback runtimes or explicitly checks one profile Tailscale option. "
+        "The latter discards exception details and reports only unreachable. A non-HTTP "
         "listener on one of them (an SSH banner on :8080) raises an http.client error this module may "
         "not import, alongside OSError and ValueError. The handler turns any failure into that engine's "
         "`unreachable` row naming the exception class, so the other engines' models and the JSON plan "

@@ -26,8 +26,9 @@ the chain back, permanently.
 The evidence to recognise that lives in the same OMH home. Every route OMH
 writes appends to `route-provenance.json`, so before capturing a baseline
 this compares the current three keys with the newest record there that left a
-route in the file. On an exact match of all three the value is OMH's own
-leftover, the baseline is recorded as "keys absent", and `baseline_origin`
+route in that profile's file. A restored pin matching the last route is
+marked closed for this check. On an exact match of all three keys of an open
+write the value is OMH's own leftover, the baseline is recorded as "keys absent", and `baseline_origin`
 says `omh_leftover` so a reader is never told a guess was an observation. The
 same check runs on a re-capture, which closes the hole a failed record write
 would otherwise reopen: the route lands, nothing is recorded, and the next
@@ -167,7 +168,8 @@ routing at once would otherwise both read "no baseline recorded" and the
 second would record the first's route as the person's. The lock is
 `awareness_delivery`'s, the plugin's single file-locking implementation
 (`approval_bypass` already shares it), with a POSIX and a Windows backend. It
-is held on the record file in the OMH home rather than on `config.yaml`,
+is held on the primary record path in the OMH home, including for a second
+profile whose baseline occupies a separate file beside the primary record,
 because the mutual exclusion needed is between OMH writers and because OMH
 creates no lock file inside the Hermes home. (It does write there: the route
 writer creates and chmods a temp file next to `config.yaml` for its atomic
@@ -208,6 +210,7 @@ stated at its real strength here, in the changelog, and in the docs.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -230,7 +233,11 @@ from .delegation_routing import (
     route_like,
     write_delegation_route,
 )
-from .hermes_delegation import append_delegation_route_provenance, load_delegation_route_provenance
+from .hermes_delegation import (
+    append_delegation_route_provenance,
+    load_delegation_route_provenance,
+    mark_delegation_route_restored,
+)
 from .kanban_board_reader import conversation_session_ids
 from .sqlite_readonly import connect_readonly
 from .live_session import (
@@ -307,6 +314,23 @@ RESTORE_CLAIM_BOUNDARY = (
 def delegation_route_restore_path(omh_home: str | Path | None = None) -> Path:
     root = Path(omh_home).expanduser() if omh_home else runtime_paths.default_omh_home()
     return root / "routing" / DELEGATION_ROUTE_RESTORE_FILE
+
+
+def route_config_id(config_path: str) -> str:
+    """Bind route metadata to a config without recording a path in provenance."""
+    return hashlib.sha256(os.fsencode(config_path)).hexdigest()
+
+
+def _profile_slot(path: Path, config_path: str) -> Path:
+    """A second active profile keeps its own v2 file under the same lock."""
+    return path.with_name(f"route-restore-{route_config_id(config_path)}.json")
+
+
+def _active_slot(path: Path, config_path: str) -> Path:
+    # A sidecar stays authoritative until its owner restores it, even if
+    # the first profile has since vacated the original slot.
+    slot = _profile_slot(path, config_path)
+    return slot if slot.exists() else path
 
 
 def route_write_lock(omh_home: str | Path | None = None, *, timeout_seconds: float = 5.0):
@@ -423,7 +447,9 @@ def _valid_restore_record(raw: object) -> dict[str, Any] | None:
     }
 
 
-def load_route_restore_record(omh_home: str | Path | None = None) -> dict[str, Any]:
+def load_route_restore_record(
+    omh_home: str | Path | None = None, *, config_path: str = "",
+) -> dict[str, Any]:
     """The current baseline record, or `{}` when there is none to trust.
 
     A missing, unreadable, or malformed file all read as "no record". That is
@@ -431,6 +457,8 @@ def load_route_restore_record(omh_home: str | Path | None = None) -> dict[str, A
     is restored and `config.yaml` is left exactly as it is.
     """
     path = delegation_route_restore_path(omh_home)
+    if config_path:
+        path = _active_slot(path, config_path)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
@@ -807,6 +835,7 @@ def newest_written_provenance(
     omh_home: str | Path | None = None,
     *,
     session_ids: Collection[str] | None = None,
+    config_path: str = "",
 ) -> dict[str, Any]:
     """The newest provenance record that left a route in the file, or `{}`.
 
@@ -822,7 +851,10 @@ def newest_written_provenance(
     and gets only a record one of them wrote. A record that names no session
     is nobody's there, and an empty set matches nothing.
     """
+    config_id = route_config_id(config_path) if config_path else ""
     for record in reversed(load_delegation_route_provenance(omh_home)):
+        if config_id and record.get("config_id") not in (None, config_id):
+            continue
         if record.get("origin") not in _ROUTE_LEAVING_ORIGINS:
             continue
         if session_ids is not None and record.get("session_id") not in session_ids:
@@ -848,17 +880,16 @@ LEFTOVER_MISMATCH = "person"
 LEFTOVER_UNANSWERED = "person_provenance_unavailable"
 
 
-def leftover_verdict(previous: Mapping[str, str], omh_home: str | Path | None) -> str:
+def leftover_verdict(previous: Mapping[str, str], omh_home: str | Path | None, *, config_path: str = "") -> str:
     """Whether the keys in the file are a route OMH wrote and never recorded.
 
     An exact match on all three keys, never a partial one: a person who
     changed one of the three has made the value theirs, and a subset match
     would quietly discard it.
 
-    The flip side, and the reason this is worth stating where a user reads
-    it: a person who pins by hand exactly the triple OMH last wrote is
-    indistinguishable from OMH's own leftover, and their pin is treated as
-    one. Nothing on disk separates those two cases.
+    An open write cannot distinguish a matching manual edit from an OMH
+    leftover. A restored matching pin, by contrast, has an explicit marker
+    that excludes it from this check without erasing fallback history.
 
     `LEFTOVER_UNANSWERED` is the third answer and exists so the degradation
     is visible. Provenance can be missing, corrupt, or have lost its newest
@@ -868,7 +899,9 @@ def leftover_verdict(previous: Mapping[str, str], omh_home: str | Path | None) -
     """
     if not previous:
         return LEFTOVER_MISMATCH
-    record = newest_written_provenance(omh_home)
+    record = newest_written_provenance(omh_home, config_path=config_path)
+    if record.get("baseline_restored"):
+        return LEFTOVER_MISMATCH
     if not record:
         return LEFTOVER_UNANSWERED
     # The three scalars decide; whose chain the file holds is
@@ -889,6 +922,7 @@ def omh_wrote_current_keys(
     omh_home: str | Path | None,
     *,
     record: Mapping[str, Any] | None = None,
+    config_path: str = "",
 ) -> bool:
     """Can OMH prove it wrote the three keys the file holds right now?
 
@@ -906,10 +940,12 @@ def omh_wrote_current_keys(
     if not current:
         return False
     if record is None:
-        record = load_route_restore_record(omh_home)
+        record = load_route_restore_record(omh_home, config_path=config_path)
+    if config_path and record.get("config_path") != config_path:
+        record = {}
     if record and _scalars(current) == _scalars(record["written"]):
         return True
-    return leftover_verdict(current, omh_home) == LEFTOVER_MATCH
+    return leftover_verdict(current, omh_home, config_path=config_path) == LEFTOVER_MATCH
 
 
 def write_route_with_baseline(
@@ -1023,12 +1059,15 @@ def _write_route_locked(
     fallback_providers: str = "",
 ) -> dict[str, Any]:
     """The route write and its baseline bookkeeping; the caller holds the lock."""
-    record_path = delegation_route_restore_path(omh_home)
-    record = load_route_restore_record(omh_home)
+    primary = delegation_route_restore_path(omh_home)
+    record_path = _active_slot(primary, config_path)
+    record = load_route_restore_record(omh_home, config_path=config_path)
     if record and record["config_path"] != config_path:
-        # The record describes another profile's config. Treat this
-        # one as unrecorded rather than acting on a statement that
-        # was never about it.
+        # The primary file already belongs to a different config. Keep
+        # its record intact and never adopt its baseline.
+        if record_path != primary:
+            return {"status": "error", "error": "profile restore record belongs to another config"}
+        record_path = _profile_slot(primary, config_path)
         record = {}
     result = write_delegation_route(
         hermes_home,
@@ -1038,7 +1077,7 @@ def _write_route_locked(
         expected_previous=expected_previous,
         guard_route_endpoint=True,
         fallback_providers=fallback_providers,
-        replaceable_fallback=omh_written_chains(record, omh_home),
+        replaceable_fallback=omh_written_chains(record, omh_home, config_path=config_path),
     )
     result["lock_enforced"] = enforced
     if result.get("status") != "routed":
@@ -1062,7 +1101,7 @@ def _write_route_locked(
         # captured, unless provenance says OMH wrote that value
         # itself and only failed to record it.
         stem = "baseline_recaptured" if record else "baseline_captured"
-        verdict = leftover_verdict(previous, omh_home)
+        verdict = leftover_verdict(previous, omh_home, config_path=config_path)
         if verdict == LEFTOVER_MATCH:
             baseline, origin = {}, BASELINE_ORIGIN_OMH_LEFTOVER
             note = f"{stem}_over_omh_leftover"
@@ -1099,7 +1138,9 @@ def _write_route_locked(
     return result
 
 
-def omh_written_chains(record: Mapping[str, Any], omh_home: str | Path | None) -> set[str]:
+def omh_written_chains(
+    record: Mapping[str, Any], omh_home: str | Path | None, *, config_path: str = "",
+) -> set[str]:
     """The chains a route write may replace: the ones OMH can show it wrote.
 
     The record's last write first, then the newest provenance record that
@@ -1108,7 +1149,8 @@ def omh_written_chains(record: Mapping[str, Any], omh_home: str | Path | None) -
     caveat applies: a person who types exactly the chain OMH last wrote is
     indistinguishable from it.
     """
-    chains = {provenance_route_keys(newest_written_provenance(omh_home)).get(FALLBACK_CHAIN_KEY, "")}
+    latest = newest_written_provenance(omh_home, config_path=config_path)
+    chains = {provenance_route_keys(latest).get(FALLBACK_CHAIN_KEY, "")}
     if record:
         chains.add(str(record["written"].get(FALLBACK_CHAIN_KEY, "")))
     return chains - {""}
@@ -1210,7 +1252,8 @@ def restore_delegation_baseline(
             for stamp in load_conversation_writes(omh_home).values()
         )
     )
-    if not unrecorded_clear and not record_path.exists() and not must_release:
+    config_path = str(delegation_config_path(hermes_home))
+    if not unrecorded_clear and not _active_slot(record_path, config_path).exists() and not must_release:
         # The common case by far: every turn of every session reaches here,
         # and almost none of them has a route to take back. A few `stat`s
         # and at most one small JSON read, no lock, no sqlite. The race it
@@ -1219,7 +1262,6 @@ def restore_delegation_baseline(
         # restore that the next turn end or the next session start makes
         # good -- never a wrong write.
         return {"status": "no_baseline_recorded", "trigger": trigger, "fast_path": True}
-    config_path = str(delegation_config_path(hermes_home))
     if not unrecorded_clear:
         # A second cheap reject before the lock. In a shared OMH home the
         # non-owning profile otherwise paid the full locked path on every
@@ -1229,7 +1271,7 @@ def restore_delegation_baseline(
         # the authoritative check still runs under the lock below, so the
         # worst this can do is skip a decision that was going to be
         # `foreign_config` anyway.
-        peek = load_route_restore_record(omh_home)
+        peek = load_route_restore_record(omh_home, config_path=config_path)
         if peek and peek["config_path"] != config_path and not must_release:
             return {
                 "status": "foreign_config",
@@ -1297,6 +1339,18 @@ def restore_delegation_baseline(
         }
 
 
+def _close_restored_pin(omh_home: str | Path | None, record: Mapping[str, Any]) -> None:
+    """A pin OMH just put back cannot also be an unrecorded OMH write."""
+    baseline = record["baseline"]
+    if not baseline or baseline != _scalars(record["written"]):
+        return
+    latest = newest_written_provenance(omh_home, config_path=record["config_path"])
+    if latest and _scalars(provenance_route_keys(latest)) == baseline:
+        status = mark_delegation_route_restored(latest, omh_home)
+        if status != "recorded":
+            _LOG.warning("OMH restored the pin but could not close its route provenance (%s)", status)
+
+
 def _restore_locked(
     hermes_home: str | Path | None,
     omh_home: str | Path | None,
@@ -1313,12 +1367,13 @@ def _restore_locked(
     now: float | None,
 ) -> dict[str, Any]:
     """`restore_delegation_baseline`'s decision and write; the caller holds the lock."""
-    record = load_route_restore_record(omh_home)
+    record_path = _active_slot(record_path, config_path)
+    record = load_route_restore_record(omh_home, config_path=config_path)
     if not record:
         unprotected = (
             unrecorded_clear == "if_omh_wrote"
             and (keys := read_delegation_route(hermes_home))
-            and not omh_wrote_current_keys(keys, omh_home, record={})
+            and not omh_wrote_current_keys(keys, omh_home, record={}, config_path=config_path)
         )
         if unprotected:
             # Automatic removal of a value OMH cannot prove it wrote
@@ -1347,7 +1402,7 @@ def _restore_locked(
                 clear=True,
                 expected_previous=expected_previous,
                 fallback_providers="",
-                replaceable_fallback=omh_written_chains({}, omh_home),
+                replaceable_fallback=omh_written_chains({}, omh_home, config_path=config_path),
             )
             removed["route_restore"] = "no_baseline_recorded"
             removed["trigger"] = trigger
@@ -1427,6 +1482,7 @@ def _restore_locked(
             "trigger": trigger,
             "lock_enforced": enforced,
         }
+    _close_restored_pin(omh_home, record)
     _discard_restore_record(record_path)
     writer_routes = _release_writer(omh_home, record, unrecorded_clear)
     return {
@@ -1652,7 +1708,7 @@ def _dispatch_plan(
     `current` is read last, after the record and the entries it is compared
     with, so a decision is never made on keys older than the record.
     """
-    record = load_route_restore_record(omh_home)
+    record = load_route_restore_record(omh_home, config_path=config_path)
     if record and record["config_path"] != config_path:
         record = {}
     entries = [
@@ -1912,9 +1968,9 @@ def prepare_dispatch_route(
     must not dispatch.
     """
     record_path = delegation_route_restore_path(omh_home)
-    if not record_path.exists() and not conversation_routes_path(omh_home).exists():
-        return {"status": "no_conversation_route", "fast_path": True}
     config_path = str(delegation_config_path(hermes_home))
+    if not _active_slot(record_path, config_path).exists() and not conversation_routes_path(omh_home).exists():
+        return {"status": "no_conversation_route", "fast_path": True}
     task_id = str(task_id or "")[:_MAX_ID_CHARS]
     session_id = str(session_id or "")[:_MAX_ID_CHARS]
     home = hermes_home or runtime_paths.default_hermes_home()
@@ -1976,7 +2032,8 @@ def prepare_dispatch_route(
                 return _dispatch_refusal(
                     decided, session_id, f"write refused: {written.get('error', 'unknown')}"
                 )
-            _discard_restore_record(record_path)
+            _close_restored_pin(omh_home, decided["record"])
+            _discard_restore_record(_active_slot(record_path, config_path))
             return {"status": decided["status"], "displaced_writer": decided["live_writer"]}
     except TimeoutError:
         if peek["action"] != "none":
@@ -2032,11 +2089,12 @@ def _reapply_route(
         return _dispatch_refusal(
             decided, session_id, f"write refused: {result.get('error', 'unknown')}"
         )
-    provenance = newest_written_provenance(omh_home, session_ids=decided["owners"])
+    provenance = newest_written_provenance(omh_home, session_ids=decided["owners"], config_path=config_path)
     route_provenance = "not_found"
     if provenance and provenance_route_keys(provenance) == route:
         route_provenance = append_delegation_route_provenance(
-            {**provenance, "written_at": tick, "session_id": owner_session or provenance.get("session_id", "")},
+            {**provenance, "written_at": tick, "session_id": owner_session or provenance.get("session_id", ""),
+             "config_id": route_config_id(config_path), "baseline_restored": False},
             omh_home,
         )
     return {
@@ -2114,7 +2172,7 @@ def conversation_route_for(
             )
         return cache["conversation"]
 
-    record = load_route_restore_record(omh_home)
+    record = load_route_restore_record(omh_home, config_path=config_path)
     if record and record["config_path"] != config_path:
         record = {}
     entries = _in_force(list(load_conversation_routes(omh_home).values()), record, omh_home)

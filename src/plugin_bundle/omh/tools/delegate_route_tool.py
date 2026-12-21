@@ -13,6 +13,7 @@ from ..delegation_route_restore import (
     newest_written_provenance,
     provenance_route_keys,
     restore_delegation_baseline,
+    route_config_id,
     write_route_with_baseline,
 )
 # Every write of the three keys now goes through `delegation_route_restore`,
@@ -21,6 +22,7 @@ from ..delegation_route_restore import (
 from ..delegation_routing import (
     FALLBACK_CHAIN_KEY,
     _read_delegation_route_text,
+    delegation_config_path,
     encode_fallback_chain,
     read_child_endpoint,
     read_config_snapshot,
@@ -102,6 +104,7 @@ def _backend_route(
     identity: str = "",
     identity_digest: str = "",
     explicit_override: bool = False,
+    requested_provider: str = "",
     attempt: int = 0,
 ) -> dict[str, Any]:
     """`set`/`fallback`'s answer when `delegation.backend` is not `default`.
@@ -150,15 +153,17 @@ def _backend_route(
         # The lane's own model (the category head, or the user's explicit
         # model) leads; the rest of the chain follows as its fallbacks.
         provider, wire_model = provider_routes.get(alias, ("", ""))
-        name = option_for(options, alias, effort, wire_model=wire_model, provider=provider, prefer_fast=prefer_fast)
+        eligible = [option for option in options if option.get("provider")] if requested_provider else options
+        name = option_for(
+            eligible, alias, effort, wire_model=wire_model, provider=requested_provider or provider, prefer_fast=prefer_fast,
+        )
         matched = bool(name)
         if name:
             carried = [{"option": name, "alias": alias, "reasoning_effort": effort}] + [
                 entry for entry in carried if entry["option"] != name
             ]
     if explicit_override and not matched:
-        # An explicit model or effort outranks the identity: when no option
-        # serves it, the identity's own options must not stand in for it.
+        # A category or identity must not silently replace an explicit choice.
         carried = []
     names = [entry["option"] for entry in carried]
     if after_option:
@@ -774,12 +779,14 @@ def _fallback_position(
     starts after it.
     """
     conversation = _conversation(hermes_home, session_id)
-    newest = newest_written_provenance(omh_home, session_ids=conversation)
+    config_path = str(delegation_config_path(hermes_home))
+    newest = newest_written_provenance(omh_home, session_ids=conversation, config_path=config_path)
     recovered = provenance_route_keys(newest)
-    record = load_route_restore_record(omh_home)
+    record = load_route_restore_record(omh_home, config_path=config_path)
     if (
         route.get("model")
         and record
+        and record["config_path"] == config_path
         and record["writer_session_id"] in conversation
         and route_like(route, record["written"]) == record["written"]
     ):
@@ -1005,7 +1012,8 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
         # An explicit model outranks the identity; an explicit effort does too on
         # `set`, where it is matched against the identity head. A fallback walks
         # the identity chain and never matches its effort, so it does not gate.
-        explicit_override = bool(identity_chain and (model or (effort and action == "set")))
+        requested_provider = str(args.get("provider", "") or "").strip() if action == "set" else ""
+        explicit_override = bool(action == "set" and (model or requested_provider or (identity_chain and effort)))
         alias = model
         if identity_chain and not model and action == "set":
             alias, head_effort = identity_chain[0]
@@ -1024,6 +1032,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
             identity=requested_identity,
             identity_digest=identity_digest,
             explicit_override=explicit_override,
+            requested_provider=requested_provider,
             attempt=chain_index,
         )
         return json.dumps(attach_public_observation(result, observation), ensure_ascii=False, sort_keys=True)
@@ -1295,14 +1304,36 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
         # carry its whole task to that provider.
         configured = _configured_providers(hermes_home, omh_home)
         skipped_unconfigured: list[dict[str, str]] = []
+        skipped_unserved: list[dict[str, str]] = []
+        fallback_pinned: dict[str, str] | None = None
+        gemini_route_notice = ""
         while index + 1 < len(chain):
-            candidate_alias = chain[index + 1][0]
-            _candidate_wire, candidate_provider = resolve_provider_model(
-                candidate_alias, routes=provider_routes
+            next_model, next_effort = chain[index + 1]
+            wire_model, next_provider = resolve_provider_model(next_model, routes=provider_routes)
+            if next_provider:
+                if next_provider.casefold() in configured:
+                    break
+                skipped_unconfigured.append({"alias": next_model, "provider": next_provider})
+                index += 1
+                continue
+            # Apply the same inheritance rule as set: unknown stays usable,
+            # a single known server can be pinned, and a known miss is skipped.
+            endpoint = read_child_endpoint(hermes_home) or {}
+            on_endpoint = bool(endpoint.get("host"))
+            inherited = endpoint["provider"] if on_endpoint else read_session_provider(hermes_home)
+            entitlements, _status, rows = effective_provider_entitlements(omh_home, hermes_home)
+            serves, _candidates, pinnable, notice = _inherited_provider_view(
+                hermes_home, omh_home, next_model, wire_model, serving=inherited,
+                on_endpoint=on_endpoint, entitlements=entitlements, provider_rows=rows,
             )
-            if not candidate_provider or candidate_provider.casefold() in configured:
+            if serves is not False or (on_endpoint and inherited == "custom"):
                 break
-            skipped_unconfigured.append({"alias": candidate_alias, "provider": candidate_provider})
+            if not endpoint and len(pinnable) == 1:
+                next_provider = pinnable[0]
+                fallback_pinned = {"inherited_provider": inherited, "pinned_provider": next_provider}
+                gemini_route_notice = notice
+                break
+            skipped_unserved.append({"alias": next_model, "provider": inherited})
             index += 1
         if index + 1 >= len(chain):
             # Chain exhausted: put the person's own delegation keys back so the
@@ -1344,30 +1375,10 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
                 result["walked_in_child"] = walked_in_child
             if skipped_unconfigured:
                 result["skipped_unconfigured"] = skipped_unconfigured
+            if skipped_unserved:
+                result["skipped_unserved"] = skipped_unserved
             result["evidence_boundary"] = _EVIDENCE_BOUNDARY
             return json.dumps(attach_public_observation(with_say(result, route_say(result)), observation), ensure_ascii=False, sort_keys=True)
-        next_model, next_effort = chain[index + 1]
-        wire_model, next_provider = resolve_provider_model(
-            next_model, routes=provider_routes
-        )
-        fallback_pinned: dict[str, str] | None = None
-        gemini_route_notice = ""
-        if not next_provider and not read_child_endpoint(hermes_home):
-            # The same inheritance the set path guards: a fallback entry with
-            # no provider runs on the session's, and a session the entry
-            # cannot run on dies the same way the head did. Pin the one known
-            # server when there is exactly one; otherwise write it as before.
-            inherited = read_session_provider(hermes_home)
-            fallback_entitlements, _fs, fallback_rows = effective_provider_entitlements(omh_home, hermes_home)
-            fallback_serves, _fc, fallback_pinnable, fallback_notice = _inherited_provider_view(
-                hermes_home, omh_home, next_model, wire_model,
-                serving=inherited, on_endpoint=False, entitlements=fallback_entitlements,
-                provider_rows=fallback_rows,
-            )
-            if fallback_serves is False and len(fallback_pinnable) == 1:
-                next_provider = fallback_pinnable[0]
-                fallback_pinned = {"inherited_provider": inherited, "pinned_provider": next_provider}
-                gemini_route_notice = fallback_notice
         if "/" in wire_model and not next_provider:
             payload = {
                 "status": "error",
@@ -1407,6 +1418,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
             result["route_provenance"] = append_delegation_route_provenance(
                 {
                     "origin": "fallback",
+                    "config_id": route_config_id(str(delegation_config_path(hermes_home))),
                     "category": category,
                     "alias": next_model,
                     "wire_model": wire_model,
@@ -1432,6 +1444,8 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
             result["walked_in_child"] = walked_in_child
         if skipped_unconfigured:
             result["skipped_unconfigured"] = skipped_unconfigured
+        if skipped_unserved:
+            result["skipped_unserved"] = skipped_unserved
         result["evidence_boundary"] = _EVIDENCE_BOUNDARY
         return json.dumps(attach_public_observation(with_say(result, route_say(result)), observation), ensure_ascii=False, sort_keys=True)
 
@@ -1630,6 +1644,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
         result["route_provenance"] = append_delegation_route_provenance(
             {
                 "origin": "head" if (category or identity_routed) and not model else "explicit",
+                "config_id": route_config_id(str(delegation_config_path(hermes_home))),
                 "category": category,
                 "alias": alias,
                 "wire_model": wire_model,

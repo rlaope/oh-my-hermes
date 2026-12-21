@@ -1181,8 +1181,9 @@ NETWORK_CLIENT_BRIDGES: dict[str, str] = {
     "src/commands/local_runtime_probe.py": (
         "the `omh local-setup` local LLM runtime probe -- GETs (and Ollama's `/api/show` POST) to Ollama, "
         "llama.cpp, LM Studio, vLLM or MLX on this machine, reached only from the explicit `omh local-setup` "
-        "command; plain HTTP to a loopback host (127.0.0.1, localhost, ::1) only, any other host or scheme "
-        "refused before a connection opens; redirects refused, proxies disabled, a 256 KB reply cap and a "
+        "command. Discovery uses HTTP on loopback only. Explicit --check-tailnet-option NAME replaces "
+        "discovery with a single anonymous HTTP(S) model list GET to the named profile Tailscale option "
+        "(owner approved 2026-12-21). No redirects or proxies, a 256 KB reply cap and a "
         "short socket timeout; sends nothing about the person; documented as a scoped exception in AGENTS.md."
     ),
     "src/skills/channel_watch_toolkit/scripts/channel_watch.py": (

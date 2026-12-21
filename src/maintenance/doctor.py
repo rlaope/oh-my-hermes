@@ -1215,10 +1215,13 @@ def _delegate_route_fallback_chain_check(paths: OmhPaths) -> Check:
             next_action="merge the `delegation:` sections of config.yaml into one",
         )
     chain = read_delegation_route(paths.hermes_home, with_chain=True).get(FALLBACK_CHAIN_KEY, "")
-    record = load_route_restore_record(paths.omh_home)
-    if record and record["config_path"] != str(delegation_config_path(paths.hermes_home)):
+    config_path = str(delegation_config_path(paths.hermes_home))
+    record = load_route_restore_record(paths.omh_home, config_path=config_path)
+    if record and record["config_path"] != config_path:
         record = {}  # another profile's record says nothing about this file
-    owned = state == CHAIN_OMH_SHAPE and chain not in omh_written_chains(record, paths.omh_home)
+    owned = state == CHAIN_OMH_SHAPE and chain not in omh_written_chains(
+        record, paths.omh_home, config_path=config_path,
+    )
     if state == CHAIN_FOREIGN or owned:
         disabled = fallback_chain_is_empty_list(paths.hermes_home)
         held = (

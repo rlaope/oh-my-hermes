@@ -258,6 +258,27 @@ class LocalDagNodeTest(unittest.TestCase):
         retried = call(action="settle", run="feat", node="secret", outcome="failed", provider_error=True)
         self.assertEqual(retried["calls"][0]["tasks"][0]["option"], "studio")
 
+    def test_tailnet_profile_routes_a_local_node_and_retries_only_on_other_local_options(self):
+        url = "https://gpu.tail1234.ts.net/v1"
+        profile = LOCAL_CONFIG.replace("http://192.168.0.20:8000/v1", url).replace("name: lan", "name: gpu")
+        profile = profile.replace("qwen-local", "qwen3:8b")
+        home, call, result = self.run_dag(profile, self.nodes(), env={
+            local_runtime.LOCAL_PROFILE_ENV: "auto",
+            local_runtime.LOCAL_TOOLSET_ENV: "",
+            local_runtime.LOCAL_CONCURRENT_SLOTS_ENV: "",
+        })
+        by_node = {key: row for row in result["calls"] for key in row["nodes"]}
+        self.assertEqual(by_node["secret"]["tasks"][0]["option"], "gpu")
+        self.assertEqual(by_node["api"]["tasks"][0]["option"], "cloud")
+        posture = local_runtime.read_local_runtime_posture(home.hermes, model="qwen3:8b", base_url=url)
+        self.assertEqual((posture["toolset_mode"], posture["concurrent_slots"]), ("lean", 1))
+        retry = call(action="settle", run="feat", node="secret", outcome="failed", provider_error=True)
+        self.assertEqual(retry["calls"][0]["tasks"][0]["option"], "studio")
+        held = call(action="settle", run="feat", node="secret", outcome="failed", provider_error=True)
+        self.assertEqual(held["calls"], [])
+        self.assertEqual(held["counts"]["failed"], 1)  # The two-attempt budget is exhausted.
+        self.assertEqual((home.hermes / "config.yaml").read_text(encoding="utf-8"), profile)
+
     def test_a_local_node_whose_only_local_option_failed_is_held_not_sent_to_the_cloud(self):
         one_local = LOCAL_CONFIG.replace("        - name: studio\n          provider: lmstudio\n          model: gemma-local\n", "")
         _home, call, result = self.run_dag(one_local, self.nodes())
