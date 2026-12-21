@@ -614,6 +614,23 @@ class AgentSkillsProjectionTests(unittest.TestCase):
             # An explicit import root still means exactly what the operator named.
             self.assertEqual(discover_skill_files(source / "agent-skills"), [source / "agent-skills/omh-frontend/SKILL.md"])
 
+    def test_repo_target_preserves_trailing_space_in_checkout_name(self):
+        from contextlib import chdir
+        import os
+        import subprocess
+        from omh.install.agent_skills_projection import agent_skills_targets
+
+        if os.name != "posix":
+            self.skipTest("requires distinct trailing-space directories")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "repo").mkdir()
+            repo = root / "repo "
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "src").mkdir()
+            with chdir(repo / "src"):
+                self.assertEqual(agent_skills_targets("repo"), (repo / ".agents/skills", repo / ".claude/skills"))
+
     def test_repo_scope_ignores_ambient_git_target_and_bounds_the_probe(self):
         from contextlib import chdir
         import os

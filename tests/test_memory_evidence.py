@@ -360,6 +360,13 @@ class MemoryEvidenceJournalTests(unittest.TestCase):
             (paths.omh_home / "memory" / "write_journal.jsonl").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
             return build_memory_evidence(paths, now=NOW)
 
+    def test_unicode_separators_in_memory_text_preserve_write_counts(self) -> None:
+        row = {"observed_at": _iso(IN_WINDOW), "action": "add", "text": "a\u2028b\u0085c"}
+        payload = self._with_write_journal([json.dumps(row, ensure_ascii=False)])
+        journal = payload["omh_store"]["write_journal"]
+        self.assertEqual(journal["entries_in_window"], 1)
+        self.assertEqual(journal["unparsed_lines"], 0)
+
     def test_any_unparsed_journal_line_marks_the_store_partial(self) -> None:
         # The provider rewrites a journal whole and atomically, so even a
         # trailing torn line is damage, not an append race.

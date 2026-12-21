@@ -309,6 +309,19 @@ class T6InconclusiveSpendsNothing(TeamHarness):
         self.dispatch_all(self.start([unit("a", CHECK_A)]))
         return self.reconcile()
 
+    def test_undecodable_check_releases_lease_without_spending_an_attempt(self) -> None:
+        self.dispatch_all(self.start([unit("a", CHECK_A)]))
+        original = self.runner
+        self.runner = mock.Mock(side_effect=UnicodeDecodeError("utf-8", b"check-marker\xff", 12, 13, "invalid byte"))
+        result = self.reconcile()
+        view = result["units"][0]
+        self.assertEqual((view["state"], view["attempts_used"]), ("awaiting_check", 1))
+        attempt = self.record()["units"][0]["attempts"][0]
+        self.assertEqual(attempt["inconclusive"][0]["reason"], "check_output_unreadable")
+        self.assertNotIn("check-marker", json.dumps(self.record()))
+        self.runner = original
+        self.assertEqual(self.states(self.reconcile()), {"a": "accepted"})
+
     def test_timeout_and_not_found_spend_no_attempt(self) -> None:
         for run, reason in ((team.CheckRun("timeout", None, ""), "check_timeout"),
                             (team.CheckRun("not_found", None, ""), "command_not_found")):
@@ -1651,6 +1664,15 @@ class HelperWorkReadsRealWorktrees(TeamHarness):
     def commit_in(self, worktree: Path, text: str) -> None:
         (worktree / "app.txt").write_text(text, encoding="utf-8")
         _git(worktree, "commit", "-q", "-am", text.strip())
+
+    @unittest.skipUnless(os.name == "posix", "requires a Unicode worktree path")
+    def test_helper_path_with_unicode_separator_still_reports_edits(self) -> None:
+        worktree = self.isolate(SUBAGENT_A)
+        moved = worktree.with_name("helper\u2028checkout")
+        _git(self.workdir, "worktree", "move", str(worktree), str(moved))
+        self.assertEqual(self.probe(self.workdir, BRANCH_A), "merged")
+        (moved / "app.txt").write_text("pending\n", encoding="utf-8")
+        self.assertEqual(self.probe(self.workdir, BRANCH_A), "uncommitted_changes")
 
     def test_each_state_as_the_work_moves_into_this_workspace(self) -> None:
         self.assertEqual(self.probe(self.workdir, BRANCH_A), "absent")

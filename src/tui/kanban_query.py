@@ -46,7 +46,7 @@ class BoardQuery:
     project_filter: str = ""
     tenant_filter: str = ""
     limit: int = DEFAULT_PAGE_SIZE
-    cursor: tuple[int, int, int, str] | None = None
+    cursor: tuple[int, int | float, int | float, str] | None = None
     generation: int = 0
 
     def normalized_lens(self) -> str:
@@ -71,7 +71,7 @@ class PageResult:
     board_total: int
     needs_you_count: int
     archive_count: int
-    next_cursor: tuple[int, int, int, str] | None = None
+    next_cursor: tuple[int, int | float, int | float, str] | None = None
     has_more: bool = False
     exact_totals: bool = True
     generation: int = 0
@@ -82,13 +82,16 @@ def _read_board_meta(board_dir: Path) -> tuple[bool, bool | None, str | None]:
     if not meta_path.is_file() or meta_path.is_symlink():
         return False, None, None
     try:
-        raw = meta_path.read_text(encoding="utf-8")[:_BOARD_JSON_LIMIT]
+        with meta_path.open(encoding="utf-8") as stream:
+            raw = stream.read(_BOARD_JSON_LIMIT + 1)
+        if len(raw) > _BOARD_JSON_LIMIT:
+            return False, None, None
         data = json.loads(raw)
-    except (OSError, UnicodeError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return False, None, None
     if not isinstance(data, dict):
         return False, None, None
-    archived = bool(data.get("archived", False))
+    archived = data.get("archived") is True
     dispatch_raw = data.get("dispatch_enabled")
     dispatch_enabled = dispatch_raw if isinstance(dispatch_raw, bool) else None
     assignee_raw = data.get("default_assignee")
@@ -206,7 +209,9 @@ def query_board_sqlite(
     has_current_run_id = "current_run_id" in columns
 
     lens = query.normalized_lens()
-    clauses: list[str] = []
+    # Validate before LIMIT so a malformed row cannot consume the entire page.
+    db.create_function("omh_valid_ticket", 1, lambda value: isinstance(value, str) and bool(task_id_re.fullmatch(value)))
+    clauses: list[str] = ["omh_valid_ticket(id)"]
     params: list[object] = []
 
     lens_clause, lens_params = _lens_sql(lens, has_scheduled, has_current_run_id)
@@ -223,6 +228,8 @@ def query_board_sqlite(
         else:
             clauses.append("LOWER(COALESCE(assignee, '')) = LOWER(?)")
             params.append(owner)
+    if (query.project_filter.strip() and not has_project) or (query.tenant_filter.strip() and not has_tenant):
+        clauses.append("0")
     if query.project_filter.strip() and has_project:
         clauses.append("LOWER(COALESCE(project_id, '')) = LOWER(?)")
         params.append(query.project_filter.strip())
@@ -250,14 +257,14 @@ def query_board_sqlite(
 
     where_sql = " AND ".join(clauses)
     total_matching = db.execute(f"SELECT COUNT(*) FROM tasks WHERE {where_sql}", params).fetchone()[0]
-    board_total = db.execute("SELECT COUNT(*) FROM tasks WHERE status != 'archived'").fetchone()[0]
+    board_total = db.execute("SELECT COUNT(*) FROM tasks WHERE status != 'archived' AND omh_valid_ticket(id)").fetchone()[0]
     run_idle = " AND COALESCE(current_run_id,'') = ''" if has_current_run_id else ""
     needs_you_count = db.execute(
-        "SELECT COUNT(*) FROM tasks WHERE status = 'blocked' "
+        "SELECT COUNT(*) FROM tasks WHERE status = 'blocked' AND omh_valid_ticket(id) "
         "AND COALESCE(block_kind,'') IN ('','needs_input','capability') "
         f"AND COALESCE(claim_lock,'') = '' AND worker_pid IS NULL{run_idle}"
     ).fetchone()[0]
-    archive_count = db.execute("SELECT COUNT(*) FROM tasks WHERE status = 'archived'").fetchone()[0]
+    archive_count = db.execute("SELECT COUNT(*) FROM tasks WHERE status = 'archived' AND omh_valid_ticket(id)").fetchone()[0]
 
     bucket_expr = _sort_bucket_sql(lens)
     prio_expr = "COALESCE(priority, 0)" if has_priority else "0"
@@ -288,10 +295,8 @@ def query_board_sqlite(
     has_more = len(rows) > limit
     page_rows = rows[:limit]
     tickets: list[Ticket] = []
-    next_cursor: tuple[int, int, int, str] | None = None
+    next_cursor: tuple[int, int | float, int | float, str] | None = None
     for row in page_rows:
-        if not task_id_re.fullmatch(row["id"]):
-            continue
         ticket = ticket_cls(
             ref_cls(query.board, row["id"]),
             row["title"],
@@ -308,7 +313,7 @@ def query_board_sqlite(
             provider=row["provider_override"] or "",
         )
         tickets.append(ticket)
-        next_cursor = (int(row["_bucket"]), int(row["_prio"]), int(row["_created"]), row["id"])
+        next_cursor = (int(row["_bucket"]), row["_prio"], row["_created"], row["id"])
 
     return PageResult(
         board=query.board,
@@ -363,6 +368,9 @@ def query_tickets_memory(
             board_total += 1
         if t.needs_you:
             needs_you_count += 1
+        # In-memory tickets carry neither project_id nor tenant.
+        if query.project_filter.strip() or query.tenant_filter.strip():
+            continue
         if not matches_lens(t, lens):
             continue
         if status_f and t.status.lower() != status_f:

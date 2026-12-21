@@ -312,8 +312,9 @@ def parse_unified_diff(text: str) -> tuple[tuple[DiffLine, ...], int, int, int]:
                     header = compact_file_header(f"{pending_old} → {new_side}")
                 else:
                     header = _strip_git_prefix(new_side)
-                out.append(DiffLine(DIFF_FILE, header or current_header))
-                header_emitted = True
+                if not header_emitted:
+                    out.append(DiffLine(DIFF_FILE, header or current_header))
+                    header_emitted = True
                 pending_old = ""
                 continue
             bin_match = _BINARY_RE.match(line)

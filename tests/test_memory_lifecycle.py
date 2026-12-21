@@ -98,6 +98,22 @@ class _Executor:
 
 
 class MemoryLifecycleTests(unittest.TestCase):
+    def test_corrupt_text_is_rejected_by_both_scanners(self) -> None:
+        from unittest.mock import patch
+        from omh.workflows._memory_lifecycle_scan import journal_findings, read_json
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for payload in (b"\xff", b"{"):
+                (root / "record.json").write_bytes(payload)
+                (root / "write_journal.jsonl").write_bytes(payload)
+                self.assertEqual(read_json(root, "record.json"), (None, "corrupt_json"))
+                self.assertEqual(journal_findings(root, "example", 1), ([], ["corrupt_json"], []))
+            # Parser recursion limits vary across Python builds.
+            with patch("omh.workflows._memory_lifecycle_scan.json.loads", side_effect=RecursionError):
+                self.assertEqual(read_json(root, "record.json"), (None, "corrupt_json"))
+                self.assertEqual(journal_findings(root, "example", 1), ([], ["corrupt_json"], []))
+
     def test_volatile_ttl_and_exact_expiry_keep_review_metadata(self) -> None:
         record, _ = _record("mem-boundary", 1, "one", "volatile", admitted_at=NOW)
         before = lifecycle_replay_status(record, now=NOW + timedelta(days=7) - timedelta(microseconds=1))

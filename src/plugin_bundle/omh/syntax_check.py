@@ -216,6 +216,8 @@ def check_file_syntax(path: Path, display_name: str = "") -> str | None:
             json.loads(source)
         except json.JSONDecodeError as exc:
             return f"JSONDecodeError at {label}:{exc.lineno}:{exc.colno}: {exc.msg}"
+        except (RecursionError, ValueError):
+            return f"JSON parser limit reached in {label}"
         return None
     if suffix == ".toml":
         try:

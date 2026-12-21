@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isValidElement, type ReactElement } from "react";
 import { detectLang, DICT, LANG_KEY, LANGS, listText, readLang, setLang, t, tx, type Key } from "./index";
 
@@ -102,9 +102,21 @@ describe("i18n", () => {
     expect(readLang(fresh, ["ko-KR"])).toBe("ko");
     expect(readLang(fresh, ["fr-FR", "de"])).toBe("en");
     expect(readLang(fresh, ["fr-FR", "ko"])).toBe("ko");
-    expect(readLang(fresh, undefined)).toBe("en");
+    expect(readLang(fresh, [])).toBe("en");
     expect(detectLang(["en-GB", "zh-CN"])).toBe("en");
     expect(detectLang([])).toBe("en");
+  });
+
+  it("uses browser preferences on first run and falls back to English without a browser", () => {
+    const fresh = { getItem: () => null };
+    try {
+      vi.stubGlobal("navigator", { languages: ["fr-FR", "ko-KR"], language: "fr-FR" });
+      expect(readLang(fresh)).toBe("ko");
+      vi.stubGlobal("navigator", undefined);
+      expect(readLang(fresh)).toBe("en");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("sets <html lang> with the language (zh is zh-CN)", () => {

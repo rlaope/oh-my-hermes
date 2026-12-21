@@ -98,6 +98,17 @@ class HermesChildUsageReaderTests(unittest.TestCase):
                              cost_status=None, cost_source=None, api_calls=0))
         self.assertEqual(read_hermes_child_usage(self.home), {})
 
+    def test_overflowed_cost_keeps_token_counts_without_pricing(self) -> None:
+        self.write_rows(
+            _row(id="20260925_000000_parent", started_at=1.0, cost=1e308, input=10),
+            _row(id="20260925_000100_child0", parent="20260925_000000_parent", started_at=2.0,
+                 cost=1e308, input=20),
+        )
+        usage = read_hermes_child_usage(self.home)
+        self.assertEqual(usage["input_tokens"], 30)
+        for key in ("estimated_cost_usd", "cost_status", "cost_source"):
+            self.assertNotIn(key, usage)
+
     def test_every_row_in_the_disposable_home_is_summed_and_the_latest_route_wins(self) -> None:
         # A context-compression rotation opens a second row under the first
         # and the later API calls land there; the home belongs to this child
