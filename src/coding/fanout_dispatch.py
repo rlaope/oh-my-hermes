@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from hashlib import sha1, sha256
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import random
 import re
 import shlex
@@ -6479,6 +6479,7 @@ def _dispatch_unit(
         runner=unit_git_runner,
         confinement=confinement,
         sidecar_path=sidecar_path,
+        file_scope=unit["boundary"]["file_scope"],
         run_ref=run_ref,
         unit_id=unit_id,
         fanout_id=fanout_id,
@@ -6689,6 +6690,8 @@ def _dispatch_unit(
         unit_state, unit_state_reason = UNIT_STATE_AWAITING_INPUT, "parent_decision_required"
     elif result_schema_valid and verification_observed:
         unit_state, unit_state_reason = UNIT_STATE_VERIFIED, ""
+    elif unit_result.get("scope_failed"):
+        unit_state, unit_state_reason = UNIT_STATE_FAILED, "out_of_scope_files"
     elif not result_record_present:
         unit_state, unit_state_reason = UNIT_STATE_FAILED, "result_missing"
     elif not result_schema_valid:
@@ -6705,7 +6708,7 @@ def _dispatch_unit(
         "reasoning_effort": routed_effort,
         "status": (
             "input_required" if input_required
-            else "failed" if (exit_code != 0 or external_no_commit)
+            else "failed" if (exit_code != 0 or external_no_commit or unit_result.get("scope_failed"))
             else "completed"
         ),
         **((
@@ -6738,7 +6741,7 @@ def _dispatch_unit(
         "verification_environment_policy": verification_environment.receipt,
         "shared_artifacts": shared_artifacts,
         **_dispatch_status_ladder(
-            process_succeeded=exit_code == 0 and not input_required and not external_no_commit,
+            process_succeeded=exit_code == 0 and not input_required and not external_no_commit and not unit_result.get("scope_failed"),
             result_schema_valid=result_schema_valid,
             unit_verification_observed=verification_observed,
         ),
@@ -6750,6 +6753,8 @@ def _dispatch_unit(
         "finished_at": finished_at,
         "duration_seconds": duration_seconds,
     }
+    if unit_result.get("scope_failed"):
+        result["failure_kind"] = FAILURE_KIND_WORKSPACE_BLOCKED
     if capacity_trip is not None:
         result['status'] = 'executor_capacity_rejected'
         result['capacity'] = capacity_fields(admission_binding, capacity_trip,
@@ -6883,10 +6888,39 @@ _MAX_UNIT_RESULT_FINDINGS = 20
 _MAX_UNIT_RESULT_TEXT = 300
 
 
+class _ScopeError(ValueError):
+    """The committed range could not be shown to stay within the unit's frozen scope."""
+
+
+def _check_committed_scope(
+    runner: Callable[..., Any], worktree: Path, base: str, head: str,
+    file_scope: Sequence[str], known_secrets: tuple[str, ...],
+) -> None:
+    """Compare Git's actual changed paths, including deletions and both sides of renames."""
+    scope = tuple(PurePosixPath(entry) for entry in file_scope if entry.strip())
+    if base == head or PurePosixPath(".") in scope:
+        return
+    changes = _git_bytes(runner, worktree, [
+        "git", "diff", "--no-ext-diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", base, head, "--",
+    ])
+    if changes is None or (changes and not changes.endswith(b"\0")):
+        raise _ScopeError("cannot read committed paths to check boundary.file_scope")
+    for raw in changes.split(b"\0"):
+        if not raw:
+            continue
+        path = PurePosixPath(os.fsdecode(raw))
+        if not any(path.is_relative_to(entry) for entry in scope):
+            name = raw.decode("utf-8", "replace")
+            if any(secret and secret in name for secret in known_secrets):
+                name = "[redacted]"
+            raise _ScopeError(f"committed path outside boundary.file_scope: {name!r}")
+
+
 def _intake_unit_result(
     paths: OmhPaths,
     *,
     runner: Callable[..., Any],
+    file_scope: Sequence[str],
     confinement: FanoutFilesystemConfinement | None = None,
     sidecar_path: Path | None,
     run_ref: str,
@@ -6912,6 +6946,7 @@ def _intake_unit_result(
             fallback = _intake_stdout_unit_result(
                 paths,
                 stdout_text=stdout_text,
+                file_scope=file_scope,
                 run_ref=run_ref,
                 unit_id=unit_id,
                 fanout_id=fanout_id,
@@ -6955,11 +6990,14 @@ def _intake_unit_result(
             raise ValueError(f"dispatcher could not observe a clean committed producer HEAD{suffix}")
         if validated["head_sha"] != producer_head_sha:
             raise ValueError("head_sha does not match dispatcher-observed producer HEAD")
+        if validated["process_status"] != "input_required":
+            _check_committed_scope(runner, worktree, base_sha, producer_head_sha, file_scope, known_secrets)
         bounded = _bounded_unit_result(validated, known_secrets=known_secrets)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError, RecursionError) as exc:
         return _unit_result_failure(
             paths,
             event="unit_result_invalid",
+            scope_failed=isinstance(exc, _ScopeError),
             reason=str(exc),
             sidecar_path=sidecar_path,
             run_ref=run_ref,
@@ -7022,6 +7060,7 @@ def _intake_stdout_unit_result(
     paths: OmhPaths,
     *,
     runner: Callable[..., Any],
+    file_scope: Sequence[str],
     confinement: FanoutFilesystemConfinement | None = None,
     stdout_text: str,
     run_ref: str,
@@ -7060,11 +7099,14 @@ def _intake_stdout_unit_result(
             raise ValueError(f"dispatcher could not observe a clean committed producer HEAD{suffix}")
         if validated["head_sha"] != producer_head_sha:
             raise ValueError("head_sha does not match dispatcher-observed producer HEAD")
+        if validated["process_status"] != "input_required":
+            _check_committed_scope(runner, worktree, base_sha, producer_head_sha, file_scope, known_secrets)
         bounded = _bounded_unit_result(validated, known_secrets=known_secrets)
     except (ValueError, TypeError, RecursionError) as exc:
         return _unit_result_failure(
             paths,
             event="unit_result_invalid",
+            scope_failed=isinstance(exc, _ScopeError),
             reason=f"stdout fenced json block (sidecar missing): {exc}",
             sidecar_path=None,
             run_ref=run_ref,
@@ -7165,6 +7207,7 @@ def _unit_result_failure(
     paths: OmhPaths,
     *,
     event: str,
+    scope_failed: bool = False,
     reason: str,
     sidecar_path: Path | None,
     run_ref: str,
@@ -7196,6 +7239,8 @@ def _unit_result_failure(
     }
     if event == "unit_result_invalid":
         result["unit_result_error"] = bounded_reason
+    if scope_failed:
+        result["scope_failed"] = True
     return result
 
 

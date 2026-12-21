@@ -4048,6 +4048,45 @@ class FanoutDispatchVerificationTests(unittest.TestCase):
         )
         return {entry["unit_id"]: entry for entry in summary["units"]}["core"]
 
+    def test_commit_scope_uses_git_for_both_sources_and_both_sides_of_a_move(self) -> None:
+        for action, outside in (("inside", ""), ("add", "src/core-other/new.txt"),
+                                ("delete", "seed.txt"), ("move", "seed.txt"), ("unknown", "cannot read")):
+            with self.subTest(action=action), TemporaryDirectory() as tmp:
+                paths, repo, sha, contract, _ = self._setup(tmp, [_PASSING_COMMAND])
+
+                def runner(argv, **kwargs):
+                    if argv[0] == "git":
+                        if action == "unknown" and "--name-only" in argv and "diff" in argv:
+                            return _FakeCompleted(1)
+                        return subprocess.run(argv, **kwargs)
+                    if argv[0] != "codex":
+                        self.assertFalse(outside, "must check scope before running verification")
+                        return _FakeCompleted(0)
+                    tree = Path(kwargs["cwd"])
+                    target = tree / ("src/core-other/new.txt" if action == "add" else "src/core/new.txt")
+                    target.parent.mkdir(parents=True)
+                    if action == "move":
+                        (tree / "seed.txt").rename(target)
+                    elif action == "delete":
+                        (tree / "seed.txt").unlink()
+                    else:
+                        target.write_text("new", encoding="utf-8")
+                    _git(tree, "add", "-A")
+                    _git(tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "edit")
+                    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tree, text=True).strip()
+                    # Deliberately omit the outside path from the report.
+                    report = json.dumps(_unit_result_payload(contract, sha, head_sha=head, changed_paths=["src/core/new.txt"]))
+                    if action == "move":
+                        return _FakeCompleted(0, f"```json\n{report}\n```")
+                    _prompted_sidecar(argv).write_text(report, encoding="utf-8")
+                    return _FakeCompleted(0)
+
+                result = self._dispatch(paths, repo, sha, contract, runner, run_verification=True)
+                self.assertEqual(result["integration_ready"], not outside, result)
+                self.assertEqual(result["unit_state"], "failed" if outside else "verified")
+                if outside:
+                    self.assertIn(outside, result["unit_result_error"])
+
     def test_all_passing_commands_are_dispatcher_observed_and_flip_the_ladder(self) -> None:
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract, runner = self._setup(tmp, [_PASSING_COMMAND, _ENV_COMMAND])
