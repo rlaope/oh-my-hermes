@@ -364,9 +364,14 @@ def _rows(home: Path) -> list[dict]:
 def _backdate(home: Path, days: float) -> None:
     """Every record in the file made `days` ago (the file written as the bridge writes it)."""
     rows = _rows(home)
+    # A new fractional timestamp or CRLF can push a nearly full fixture past the reader's limit.
+    stamp = int(time.time() - days * 86400)
     for r in rows:
-        r["created_at"] = time.time() - days * 86400
-    (home / ob.FOLDER_CHATS_FILE).write_text(json.dumps({"version": 1, "chats": rows}) + "\n", encoding="utf-8")
+        r["created_at"] = stamp
+    data = ob._folder_chats_doc(rows)
+    if data is None:
+        raise AssertionError("backdated fixture exceeds the folder chat limit")
+    (home / ob.FOLDER_CHATS_FILE).write_bytes(data)
 
 
 # A second process that adds one record: it waits until every writer is ready, then reads, holds that snapshot
@@ -434,6 +439,7 @@ class FolderChatRecord(unittest.TestCase):
         self.assertEqual(ids[-100:], [f"old-{i}" for i in range(300, 400)])  # recent ones all stay
         # every record recent: nothing may go, so a write that would not fit fails and the file stays as it was
         _backdate(self.home, 0)
+        self.assertEqual([r["stored"] for r in ob.read_folder_chats(self.home)], ids)
         before = (self.home / ob.FOLDER_CHATS_FILE).read_bytes()
         with self.assertRaises(OSError):
             for i in range(400):

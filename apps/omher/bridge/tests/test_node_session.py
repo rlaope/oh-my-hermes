@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -91,13 +92,14 @@ class HermesChild(unittest.TestCase):
     def test_long_sessions_keep_the_first_prompt_and_last_answer_with_their_tail(self):
         sid = "20261115_210457_2b5242"
         for n in (400, 4001):
-            with self.subTest(steps=n), sqlite3.connect(self.prof / "state.db") as con:
-                con.execute("DELETE FROM messages WHERE session_id = ?", (sid,))
-                rows = [("user", "start"), *(("assistant", f"step {i}") for i in range(n)),
-                        ("assistant", "last answer"), ("user", "trailing steer")]
-                con.executemany("INSERT INTO messages(session_id, role, content) VALUES (?, ?, ?)",
-                                ((sid, role, text) for role, text in rows))
-                con.commit()
+            with self.subTest(steps=n):
+                with closing(sqlite3.connect(self.prof / "state.db")) as con:
+                    con.execute("DELETE FROM messages WHERE session_id = ?", (sid,))
+                    rows = [("user", "start"), *(("assistant", f"step {i}") for i in range(n)),
+                            ("assistant", "last answer"), ("user", "trailing steer")]
+                    con.executemany("INSERT INTO messages(session_id, role, content) VALUES (?, ?, ?)",
+                                    ((sid, role, text) for role, text in rows))
+                    con.commit()
                 result = self.ns.hermes_read(self.prof, sid)
                 self.assertEqual(len(result["items"]), ob.NS_ITEMS)
                 self.assertEqual(result["prompt"], "start")
