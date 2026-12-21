@@ -1,10 +1,13 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import type { Bot, OpMap } from "../lib/protocol";
 import { composing } from "../lib/ime";
 import { getStore, pickRoomHost, selectSidebarBots, useStore, type Actions, type AppState } from "../state/store";
 import { t, type Lang } from "../i18n";
 import { Avatar, GearIcon, LiveRing, PlusIcon } from "../ui";
+import { PoseAvatar } from "../ui/LiveAvatar";
+import { poseForTool } from "../state/avatarScene";
 import { PageBack } from "../app/PageBack";
+import { useLayoutConfig } from "../layout/layoutConfig";
 import { Markdown } from "../chat/parts/Markdown";
 import { filesFromTransfer, useDropZone } from "../chat/parts/Attach";
 import "../chat/parts/attach.css";
@@ -19,6 +22,25 @@ import {
   affectsRoom, createRoomRefresh, emptyRoomTimeline, isTurnOutcomeEvent, isUserEvent,
   mergeRoomTimeline, readRoomDetail, sameMembers, type RoomEvent,
 } from "./roomLog";
+import type { AgentRun } from "../lib/runs";
+import type { KanbanBoardRead } from "../lib/kanbanBoard";
+import { readBoard, readNamedBoard, useBoard } from "../items/board";
+import { poolWaitFor } from "../settings/accounts/poolWait";
+import {
+  buildRoomBoard,
+  isRiskyApproval,
+  matchesRoomOrigin,
+  readRoomBoardSlug,
+  readRoomSplitPref,
+  summarizeRoomBoard,
+  writeRoomBoardSlug,
+  writeRoomSplitPref,
+} from "./roomWorkspace/roomBoardModel";
+import { setRoomBoardSummary } from "./roomWorkspace/roomBoardStore";
+import { RoomMemoryCard } from "./roomWorkspace/RoomMemoryCard";
+import { RoomBoard } from "./roomWorkspace/RoomBoard";
+import { RoomWorkbenches } from "./roomWorkspace/RoomWorkbenches";
+import "./roomWorkspace/roomWorkspace.css";
 
 type MemberActivity = NonNullable<OpMap["rooms.state"]["result"]["member_activity"]>[number];
 type RoomMemberMeta = NonNullable<OpMap["rooms.state"]["result"]["room_members"]>[number];
@@ -203,9 +225,30 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const creating = s.ui.roomsCreating;
   const scrollKey = !creating && selectedId ? roomScrollKey(hostName, selectedId) : null;
 
+  const layout = useLayoutConfig();
   const [showAllBots, setShowAllBots] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const pendingSettingsRoomRef = useRef<string | null>(null);
+  const [splitOpen, setSplitOpen] = useState<boolean>(() => readRoomSplitPref());
+  const [chatWidth, setChatWidth] = useState<number>(() => {
+    try {
+      const raw = typeof localStorage !== "undefined" ? Number(localStorage.getItem("omher.roomChatW")) : NaN;
+      return Number.isFinite(raw) && raw >= 256 && raw <= 460 ? raw : 300;
+    } catch {
+      return 300;
+    }
+  });
+  const [resizingSplit, setResizingSplit] = useState(false);
+  const [narrowTab, setNarrowTab] = useState<"chat" | "board">("chat");
+  const [linkedBoardSlug, setLinkedBoardSlug] = useState<string | null>(() =>
+    selectedId ? readRoomBoardSlug(selectedId) : null,
+  );
+  const defaultBoardRead = useBoard();
+  const [namedBoardRead, setNamedBoardRead] = useState<KanbanBoardRead | null>(null);
+  const namedBoardSeq = useRef(0);
+  const [runsByBot, setRunsByBot] = useState<Record<string, AgentRun[]>>({});
+  const [memRefreshToken, setMemRefreshToken] = useState(0);
+  const prevMemRoomTimeline = useRef<{ roomId: string | null; len: number }>({ roomId: null, len: 0 });
 
   useEffect(() => {
     const onOpenSettings = (e: Event) => {
@@ -1156,6 +1199,246 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
   const atMaxMembers = pickedMembers.length >= 6;
   const headerOverflow = selectedRoom ? Math.max(0, selectedRoom.members.length - 4) : 0;
 
+  // ---- Room Factory Workspace state: sync per-room board slug, Kanban board, member /dag runs, and sidebar summary ----
+  const effectiveRoomMembers = useMemo<RoomMemberMeta[]>(() => {
+    if (roomMembers.length > 0) return roomMembers;
+    if (!selectedRoom) return [];
+    return selectedRoom.members.map((m) => {
+      const prof = resolveRoomBot(m, localBots);
+      return {
+        member_id: m,
+        profile: prof,
+        handle: m,
+        display_name: localBots.find((b) => b.name === prof)?.display_name ?? m,
+      };
+    });
+  }, [roomMembers, selectedRoom, localBots]);
+
+  const memberProfiles = useMemo(
+    () =>
+      [...new Set(effectiveRoomMembers.map((m) => resolveRoomBot(m.profile || m.member_id, localBots)).filter(Boolean))],
+    [effectiveRoomMembers, localBots],
+  );
+  const memberProfilesKey = memberProfiles.join("\0");
+  const localBotNameSet = useMemo(() => new Set(localBots.map((b) => b.name.toLowerCase())), [localBots]);
+
+  useEffect(() => {
+    namedBoardSeq.current += 1;
+    setLinkedBoardSlug(selectedId ? readRoomBoardSlug(selectedId) : null);
+    setNamedBoardRead(null);
+    setNarrowTab("chat");
+  }, [selectedId]);
+
+  const selectBoardSlug = useCallback(
+    (slug: string | null) => {
+      if (!selectedId) return;
+      namedBoardSeq.current += 1;
+      writeRoomBoardSlug(selectedId, slug);
+      setLinkedBoardSlug(slug);
+      if (!slug) setNamedBoardRead(null);
+    },
+    [selectedId],
+  );
+
+  const toggleSplit = useCallback(() => {
+    setSplitOpen((prev) => {
+      const next = !prev;
+      writeRoomSplitPref(next);
+      return next;
+    });
+  }, []);
+
+  const toggleMainSidebar = useCallback(() => {
+    const cur = layout.config;
+    void layout.writeLayout({
+      ...cur,
+      sidebar: { ...cur.sidebar, hidden: !cur.sidebar.hidden },
+    });
+  }, [layout]);
+
+  const startSplitResize = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = chatWidth;
+      setResizingSplit(true);
+      const onMove = (ev: PointerEvent) => {
+        const next = Math.max(256, Math.min(460, Math.round(startW + (ev.clientX - startX))));
+        setChatWidth(next);
+      };
+      const onUp = (ev: PointerEvent) => {
+        const finalW = Math.max(256, Math.min(460, Math.round(startW + (ev.clientX - startX))));
+        setChatWidth(finalW);
+        setResizingSplit(false);
+        try {
+          localStorage.setItem("omher.roomChatW", String(finalW));
+        } catch {
+          /* ignore */
+        }
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [chatWidth],
+  );
+
+  const refreshWorkspaceBoard = useCallback(() => {
+    if (linkedBoardSlug) {
+      const seq = ++namedBoardSeq.current;
+      void readNamedBoard(linkedBoardSlug).then((res) => {
+        if (seq === namedBoardSeq.current) setNamedBoardRead(res);
+      });
+    } else {
+      void readBoard(true);
+    }
+    setMemRefreshToken((n) => n + 1);
+  }, [linkedBoardSlug]);
+
+  useEffect(() => {
+    if (showCreate || !selectedRoom) return;
+    if (linkedBoardSlug) {
+      const pull = () => {
+        const seq = ++namedBoardSeq.current;
+        void readNamedBoard(linkedBoardSlug).then((res) => {
+          if (seq === namedBoardSeq.current) setNamedBoardRead(res);
+        });
+      };
+      pull();
+      const id = window.setInterval(() => {
+        if (document.visibilityState === "visible") pull();
+      }, 20_000);
+      return () => {
+        namedBoardSeq.current += 1;
+        window.clearInterval(id);
+      };
+    }
+    void readBoard(true);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") void readBoard();
+    }, 20_000);
+    return () => window.clearInterval(id);
+  }, [showCreate, selectedRoom?.room_id, linkedBoardSlug]);
+
+  useEffect(() => {
+    if (showCreate || !selectedRoom || memberProfiles.length === 0) {
+      setRunsByBot({});
+      return;
+    }
+    let alive = true;
+    const actions = getStore().actions;
+    const roomId = selectedRoom.room_id;
+    const roomName = selectedRoom.name;
+    const pullRuns = async () => {
+      const next: Record<string, AgentRun[]> = {};
+      await Promise.all(
+        memberProfiles.map(async (prof) => {
+          if (!localBotNameSet.has(prof.toLowerCase())) return;
+          try {
+            const listed = await actions.runsList(prof);
+            const dagSummaries = listed.runs
+              .filter((r) => r.kind === "dag" && matchesRoomOrigin(r.origin, roomId, roomName))
+              .slice(0, 3);
+            if (dagSummaries.length === 0) return;
+            const fullRuns = (
+              await Promise.all(
+                dagSummaries.map(async (sum) => {
+                  try {
+                    const got = await actions.runsGet(prof, sum.id);
+                    return got.run;
+                  } catch {
+                    return null;
+                  }
+                }),
+              )
+            ).filter((r): r is AgentRun => r !== null);
+            next[prof] = fullRuns;
+          } catch {
+            /* ignore single-bot run lookup errors */
+          }
+        }),
+      );
+      if (alive) setRunsByBot(next);
+    };
+    void pullRuns();
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") void pullRuns();
+    }, driverAlive ? 6_000 : 15_000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showCreate, selectedRoom?.room_id, selectedRoom?.name, memberProfilesKey, driverAlive, timelineItems.length]);
+
+  useEffect(() => {
+    const rid = !showCreate && selectedRoom ? selectedRoom.room_id : null;
+    const prev = prevMemRoomTimeline.current;
+    prevMemRoomTimeline.current = { roomId: rid, len: timelineItems.length };
+    if (rid && prev.roomId === rid && timelineItems.length > prev.len) {
+      setMemRefreshToken((n) => n + 1);
+    }
+  }, [showCreate, selectedRoom?.room_id, timelineItems.length]);
+
+  const activeBoardRead = linkedBoardSlug ? namedBoardRead : defaultBoardRead;
+  const activeBoard = activeBoardRead?.omh === "ok" ? activeBoardRead.board : null;
+  const availableBoards =
+    (defaultBoardRead?.omh === "ok" ? defaultBoardRead.board?.boards : undefined) ??
+    activeBoard?.boards ??
+    [];
+
+  const boardBuckets = useMemo(
+    () =>
+      buildRoomBoard({
+        roomId: selectedId ?? undefined,
+        roomName: selectedRoom?.name,
+        memberProfiles,
+        displayNameOf: (prof) => memberNameMap.get(prof) || localBots.find((b) => b.name.toLowerCase() === prof.toLowerCase())?.display_name || prof,
+        localBots: localBotNameSet,
+        linkedBoardSlug,
+        kanbanBoard: activeBoard,
+        pendingActions,
+        runsByBot,
+        poolWait: (bot) => poolWaitFor(bot),
+        nowSec,
+      }),
+    [selectedId, selectedRoom?.name, memberProfiles, memberNameMap, localBots, localBotNameSet, linkedBoardSlug, activeBoard, pendingActions, runsByBot, nowSec],
+  );
+
+  const boardSummary = useMemo(() => summarizeRoomBoard(boardBuckets), [boardBuckets]);
+
+  useEffect(() => {
+    if (!showCreate && selectedId) {
+      setRoomBoardSummary(selectedId, boardSummary);
+    }
+  }, [showCreate, selectedId, boardSummary]);
+
+  const memoryBot = useMemo(() => {
+    const candidate = roomContext.lead_member_id || hostName || memberProfiles[0] || "";
+    const resolved = candidate ? resolveRoomBot(candidate, localBots) : "";
+    return resolved && localBotNameSet.has(resolved.toLowerCase()) ? resolved : hostName;
+  }, [roomContext.lead_member_id, hostName, memberProfiles, localBots, localBotNameSet]);
+
+  const fillDagPrompt = useCallback(() => {
+    if (!draftKey) return;
+    const cur = getDraft(draftKey);
+    if (!cur.trim().startsWith("/dag")) {
+      setMsgDraft(cur.trim() ? `/dag ${cur.trim()}` : "/dag ");
+    }
+    setNarrowTab("chat");
+    window.requestAnimationFrame(() => composerRef.current?.focus());
+  }, [draftKey, setMsgDraft]);
+
+  const openDagRun = useCallback((bot: string, runId: string) => {
+    const actions = getStore().actions;
+    void actions.selectBot(bot).then(() => actions.openRun(runId));
+  }, []);
+
+  const focusBotFromWorkbench = useCallback((bot: string) => {
+    void getStore().actions.selectBot(bot);
+  }, []);
+
   const routingBadge =
     roomContext.routing === "auto"
       ? t("rooms.routingAuto")
@@ -1198,6 +1481,22 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
       <header className="rm-top">
         <div className="rm-top-who">
           <PageBack />
+          {!showCreate && selectedRoom && (
+            <button
+              type="button"
+              className={`pg-btn rm-icon-btn rm-side-toggle-btn${layout.config.sidebar.hidden ? " on" : ""}`}
+              aria-pressed={!layout.config.sidebar.hidden}
+              aria-label={t("rmw.toggleSidebar")}
+              title={t("rmw.toggleSidebar")}
+              onClick={toggleMainSidebar}
+              data-testid="room-sidebar-toggle"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="2" y="2.5" width="12" height="11" rx="2" />
+                <path d="M6 2.5v11" />
+              </svg>
+            </button>
+          )}
           {showCreate || !selectedRoom ? (
             <div className="rm-top-meta">
               <div className="rm-chat-title">{t("rooms.title")}</div>
@@ -1244,6 +1543,51 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                   {t("rooms.stop")}
                 </button>
               )}
+              <div className="rm-ws-tabs" role="tablist" aria-label={t("rmw.boardToggle")}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={narrowTab === "chat"}
+                  className={`rm-ws-tab${narrowTab === "chat" ? " on" : ""}`}
+                  onClick={() => setNarrowTab("chat")}
+                  data-testid="room-narrow-chat"
+                >
+                  {t("rmw.tabChat")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={narrowTab === "board"}
+                  className={`rm-ws-tab${narrowTab === "board" ? " on" : ""}`}
+                  onClick={() => {
+                    if (!splitOpen) {
+                      setSplitOpen(true);
+                      writeRoomSplitPref(true);
+                    }
+                    setNarrowTab("board");
+                  }}
+                  data-testid="room-narrow-board"
+                >
+                  {t("rmw.tabBoard")}
+                  {boardSummary.total > 0 ? ` (${boardSummary.total})` : ""}
+                </button>
+              </div>
+              <button
+                type="button"
+                className={`pg-btn rm-board-toggle-btn${splitOpen ? " on" : ""}`}
+                aria-pressed={splitOpen}
+                onClick={toggleSplit}
+                data-testid="room-board-toggle"
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="2" y="2.5" width="12" height="11" rx="2" />
+                  <path d="M10 2.5v11" />
+                </svg>
+                <span>{t("rmw.boardToggle")}</span>
+                {!splitOpen && boardSummary.total > 0 && (
+                  <span className="rm-board-count-pill">{boardSummary.total}</span>
+                )}
+              </button>
               <div className="rm-set-wrap">
                 <button
                   ref={settingsBtnRef}
@@ -1318,7 +1662,14 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
             type="button"
             className="pg-btn"
             disabled={loading}
-            onClick={() => void (showCreate || !selectedRoom ? refreshRooms() : loadRoomDetail({ showBusy: true, full: true }))}
+            onClick={() => {
+              if (showCreate || !selectedRoom) {
+                void refreshRooms();
+              } else {
+                void loadRoomDetail({ showBusy: true, full: true });
+                refreshWorkspaceBoard();
+              }
+            }}
           >
             {t("rooms.refresh")}
           </button>
@@ -1474,8 +1825,18 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
             </div>
           </div>
         ) : (
-          <div className="rm-chat" data-testid="room-detail">
-            <div ref={timelineRef} className="rm-timeline" data-testid="room-timeline" onScroll={onTimelineScroll}>
+          <div
+            className={`rm-ws${splitOpen ? ` split narrow-${narrowTab}` : " collapsed"}${resizingSplit ? " resizing" : ""}`}
+            style={{ "--rm-chat-w": `${chatWidth}px` } as CSSProperties}
+            data-testid="room-detail"
+          >
+            <div className="rm-ws-chat">
+              <RoomMemoryCard
+                bot={memoryBot}
+                roomNotes={roomContext.notes}
+                refreshToken={memRefreshToken}
+              />
+              <div ref={timelineRef} className="rm-timeline" data-testid="room-timeline" onScroll={onTimelineScroll}>
               <div className="rm-timeline-in">
                 {timelineItems.length === 0 && !optimisticText ? (
                   <div className="rm-empty-stage">
@@ -1538,9 +1899,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                           const metaParts = [roundText, elapsed].filter(Boolean);
                           return (
                             <div key={act.member_id} className="rm-live-row" data-testid={`room-act-${act.member_id}`}>
-                              <LiveRing on size={26} gap={2} seed={act.member_id}>
-                                <Avatar bot={resolveRoomBot(act.profile || act.display_name, localBots)} size={26} />
-                              </LiveRing>
+                              <PoseAvatar
+                                bot={resolveRoomBot(act.profile || act.display_name, localBots)}
+                                size={28}
+                                pose={poseForTool(act.tool)}
+                              />
                               <div className="rm-live-line">
                                 <span className="rm-live-who">{act.display_name}</span>
                                 <span className="rm-live-action">
@@ -1611,26 +1974,49 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                       </div>
                       <div className="rm-pending-acts">
                         {isApproval ? (
-                          <>
-                            <button
-                              type="button"
-                              className="pg-btn pri"
-                              disabled={actionBusy}
-                              onClick={() => void resolvePendingApproval(pa, "once")}
-                              data-testid="room-approve-once"
-                            >
-                              {t("rooms.allowOnce")}
-                            </button>
-                            <button
-                              type="button"
-                              className="pg-btn danger"
-                              disabled={actionBusy}
-                              onClick={() => void resolvePendingApproval(pa, "deny")}
-                              data-testid="room-approve-deny"
-                            >
-                              {t("rooms.deny")}
-                            </button>
-                          </>
+                          isRiskyApproval(pa) ? (
+                            <>
+                              <button
+                                type="button"
+                                className="pg-btn danger"
+                                disabled={actionBusy}
+                                onClick={() => void resolvePendingApproval(pa, "deny")}
+                                data-testid="room-approve-deny"
+                              >
+                                {t("rooms.deny")}
+                              </button>
+                              <button
+                                type="button"
+                                className="pg-btn pri"
+                                disabled={actionBusy}
+                                onClick={() => void resolvePendingApproval(pa, "once")}
+                                data-testid="room-approve-once"
+                              >
+                                {t("rooms.allowOnce")}
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="pg-btn pri"
+                                disabled={actionBusy}
+                                onClick={() => void resolvePendingApproval(pa, "once")}
+                                data-testid="room-approve-once"
+                              >
+                                {t("rooms.allowOnce")}
+                              </button>
+                              <button
+                                type="button"
+                                className="pg-btn danger"
+                                disabled={actionBusy}
+                                onClick={() => void resolvePendingApproval(pa, "deny")}
+                                data-testid="room-approve-deny"
+                              >
+                                {t("rooms.deny")}
+                              </button>
+                            </>
+                          )
                         ) : (
                           <>
                             <button
@@ -1756,6 +2142,60 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
                   </div>
                 </div>
               </div>
+            </div>
+            </div>
+            {splitOpen && (
+              <div
+                className="rm-ws-splitter"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t("rmw.resizeSplit")}
+                onPointerDown={startSplitResize}
+                onDoubleClick={() => {
+                  setChatWidth(340);
+                  try {
+                    localStorage.setItem("omher.roomChatW", "340");
+                  } catch {
+                    /* ignore */
+                  }
+                }}
+                data-testid="room-split-resizer"
+              />
+            )}
+            <div
+              className={`rm-ws-right${splitOpen ? " open" : " closed"}`}
+              data-open={splitOpen ? "true" : "false"}
+              aria-hidden={!splitOpen || undefined}
+              inert={!splitOpen}
+              data-testid="room-workspace-right"
+            >
+              <RoomBoard
+                key={selectedId ?? "room-board"}
+                roomMembers={effectiveRoomMembers}
+                localBots={localBots}
+                leadMemberId={roomContext.lead_member_id}
+                memberActivity={memberActivity}
+                buckets={boardBuckets}
+                linkedBoardSlug={linkedBoardSlug}
+                availableBoards={availableBoards}
+                activeBoard={activeBoard}
+                actionBusy={actionBusy}
+                onSelectBoardSlug={selectBoardSlug}
+                onApprovePending={resolvePendingApproval}
+                onResolvePendingTask={resolvePendingTask}
+                onOpenDagRun={openDagRun}
+                onRefreshBoard={refreshWorkspaceBoard}
+                onFillDagPrompt={fillDagPrompt}
+              />
+              <RoomWorkbenches
+                roomMembers={effectiveRoomMembers}
+                localBots={localBots}
+                memberActivity={memberActivity}
+                buckets={boardBuckets}
+                nowSec={nowSec}
+                refreshToken={memRefreshToken}
+                onFocusBot={focusBotFromWorkbench}
+              />
             </div>
           </div>
         )}

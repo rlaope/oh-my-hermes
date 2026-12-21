@@ -17,10 +17,16 @@ export type PageOp =
   | "kanban.comment"
   | "kanban.unblock"
   | "memory.summary"
+  | "memory.list"
+  | "memory.lineage"
+  | "memory.approve"
+  | "memory.reject"
+  | "memory.pin"
   | "memory.reflect"
   | "memory.export_wiki"
   | "memory.export_icons"
-  | "memory.sync_discord_emoji";
+  | "memory.sync_discord_emoji"
+  | "bots.kanban_board_named";
 
 export type OpRule =
   /** Sent on a server too: what it carries is the person's own typing, a name, or an id or path the server named. */
@@ -175,6 +181,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "bots.create": ok("a name the person typed"),
   "bots.delete": { send: "never", key: DELETE, why: "a bot is deleted on the computer it runs on (rule 76)" },
   "bots.kanban_board": ok("no fields"),
+  "bots.kanban_board_named": ok("validated Hermes board slug only"),
   "bots.routes": ok("bot name only; a read"),
   // rule 78: a route is written into the config of the computer whose gateway serves the bot, never from here
   "bots.routes_set": { send: "never", key: ROUTES, why: "runs `hermes config set gateway.profile_routes` on the computer the bot runs on" },
@@ -220,6 +227,11 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "kanban.unblock": ok("a task id the server listed"),
   // OMH memory settings: summary/reflect/discord sync take a bot name only; exports write to a folder picked on this computer
   "memory.summary": ok("bot name only"),
+  "memory.list": ok("bot name and query only"),
+  "memory.lineage": ok("bot name and record id only"),
+  "memory.approve": ok("bot name and candidate id only"),
+  "memory.reject": ok("bot name, candidate id and short reason only"),
+  "memory.pin": ok("bot name, record id and boolean only"),
   "memory.reflect": ok("bot name only"),
   "memory.export_wiki": { send: "never", key: HERE, why: "output_dir is a folder of this computer" },
   "memory.export_icons": { send: "never", key: HERE, why: "output_dir is a folder of this computer" },

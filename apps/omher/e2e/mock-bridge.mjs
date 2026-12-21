@@ -1273,6 +1273,11 @@ function kanbanCheck(p, needTask = true) {
 }
 
 let memoryState = {};
+let mockMemoryRecords = [];
+let mockMemoryCandidates = [];
+let mockMemoryLineage = {};
+let mockNamedBoards = {};
+let mockDisplays = {};
 let cloudState = null;
 let mcpLiveState = null;
 let mockRooms = new Map();
@@ -1291,6 +1296,11 @@ function memoryReset() {
     discord_connected: true,
     discord_emoji_synced: false,
   };
+  mockMemoryRecords = [];
+  mockMemoryCandidates = [];
+  mockMemoryLineage = {};
+  mockNamedBoards = {};
+  mockDisplays = {};
 }
 
 function v1AdoptionReset() {
@@ -2402,6 +2412,13 @@ const OPS = {
   // ask; a spec that wants a blocked ask sets one with mock.board
   "bots.kanban_board": () =>
     structuredClone(boardRead ?? { omh: "ok", board: { ...KANBAN_BOARD, tasks: KANBAN_BOARD.tasks.filter((t) => t.status !== "blocked") } }),
+  "bots.kanban_board_named": (p) => {
+    const slug = typeof p.board === "string" ? p.board : "";
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(slug)) throw new OpError("bad_request", "invalid board slug");
+    if (mockNamedBoards[slug]) return structuredClone(mockNamedBoards[slug]);
+    const fallback = boardRead ?? { omh: "ok", board: { ...KANBAN_BOARD, tasks: KANBAN_BOARD.tasks.filter((t) => t.status !== "blocked") } };
+    return structuredClone({ ...fallback, board: fallback.board ? { ...fallback.board, board: slug } : null });
+  },
   "bots.templates": () =>
     templatesOmh === "ok" ? { omh: "ok", templates: structuredClone(TEMPLATE_SEED) } : { omh: templatesOmh, templates: [] },
   "bots.create": (p) => {
@@ -2646,6 +2663,30 @@ const OPS = {
     });
     return { accepted: true, driver_started: false };
   },
+  "rooms.approve": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    const tid = String(p.task_id ?? "");
+    const rid = String(p.request_id ?? "");
+    r.pending_actions = (r.pending_actions ?? []).filter(
+      (a) => !(a.task_id === tid && (!rid || a.request_id === rid)),
+    );
+    return { approved: p.choice !== "deny" };
+  },
+  "rooms.retry": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    const tid = String(p.task_id ?? "");
+    r.pending_actions = (r.pending_actions ?? []).filter((a) => a.task_id !== tid);
+    return { ok: true };
+  },
+  "rooms.discard": (p) => {
+    const r = mockRooms.get(String(p.room_id ?? ""));
+    if (!r) throw new OpError("not_found", "room not found");
+    const tid = String(p.task_id ?? "");
+    r.pending_actions = (r.pending_actions ?? []).filter((a) => a.task_id !== tid);
+    return { ok: true };
+  },
   "rooms.attachUpload": (p) => {
     const r = mockRooms.get(String(p.room_id ?? ""));
     if (!r) throw new OpError("not_found", "room not found");
@@ -2878,6 +2919,88 @@ const OPS = {
     bot: typeof p.bot === "string" && p.bot ? p.bot : "default",
     ...structuredClone(memoryState),
   }),
+  "memory.list": (p) => {
+    const bot = typeof p.bot === "string" && p.bot ? p.bot : "default";
+    const recs = [...mockMemoryRecords].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+    return {
+      bot,
+      records: structuredClone(recs),
+      candidates: structuredClone(mockMemoryCandidates),
+      counts: {
+        approved: recs.length,
+        pending: mockMemoryCandidates.length,
+        pinned: recs.filter((r) => r.pinned).length,
+      },
+      truncated: false,
+    };
+  },
+  "memory.lineage": (p) => {
+    const bot = typeof p.bot === "string" && p.bot ? p.bot : "default";
+    const rid = String(p.record_id || "");
+    const rec = mockMemoryRecords.find((r) => r.id === rid);
+    const custom = mockMemoryLineage[rid];
+    return {
+      bot,
+      found: !!rec,
+      record_id: rid,
+      record: rec ? { record_id: rec.id, summary: rec.summary, record_type: rec.record_type || "rule", subject: rec.subject || "", created_at: rec.created_at || "", hop: 0 } : null,
+      ancestors: structuredClone(custom?.ancestors ?? []),
+      descendants: structuredClone(custom?.descendants ?? []),
+      unresolved_refs: [],
+      claim_boundary: "OMH-local derived-from links only; prepared context.",
+    };
+  },
+  "memory.approve": (p) => {
+    const cid = String(p.candidate_id || "");
+    const idx = mockMemoryCandidates.findIndex((c) => c.id === cid);
+    if (idx < 0) throw new OpError("not_found", `candidate not found: ${cid}`);
+    const [cand] = mockMemoryCandidates.splice(idx, 1);
+    const recId = `rec_${cid.replace(/^cand_/, "")}`;
+    mockMemoryRecords.unshift({ ...cand, id: recId, state: "record", pinned: true, recall_count: 0, last_served_at: "" });
+    memoryState.approved_count = mockMemoryRecords.length;
+    return { ok: true, candidate_id: cid, record_id: recId };
+  },
+  "memory.reject": (p) => {
+    const cid = String(p.candidate_id || "");
+    const idx = mockMemoryCandidates.findIndex((c) => c.id === cid);
+    if (idx < 0) throw new OpError("not_found", `candidate not found: ${cid}`);
+    mockMemoryCandidates.splice(idx, 1);
+    return { ok: true, candidate_id: cid };
+  },
+  "memory.pin": (p) => {
+    const rid = String(p.record_id || "");
+    const rec = mockMemoryRecords.find((r) => r.id === rid);
+    if (!rec) throw new OpError("not_found", `record not found: ${rid}`);
+    rec.pinned = Boolean(p.pinned);
+    return { ok: true, record_id: rid, pinned: rec.pinned };
+  },
+  "display.status": (p) => {
+    const b = needBot(p);
+    const d = mockDisplays[b.name];
+    return d
+      ? { supported: true, installed: true, running: !!d.running, geometry: d.geometry || "1280x800", display: d.display || ":99", blocker: "" }
+      : { supported: false, installed: false, running: false, geometry: "", display: "", blocker: "" };
+  },
+  "display.thumbnail": (p) => {
+    const b = needBot(p);
+    const d = mockDisplays[b.name];
+    return { data_url: d?.data_url || "", suppressed: !d?.data_url };
+  },
+  "mock.memorySeed": (p) => {
+    if (Array.isArray(p.records)) mockMemoryRecords = structuredClone(p.records);
+    if (Array.isArray(p.candidates)) mockMemoryCandidates = structuredClone(p.candidates);
+    if (p.lineage && typeof p.lineage === "object") mockMemoryLineage = structuredClone(p.lineage);
+    memoryState.approved_count = mockMemoryRecords.length;
+    return { approved: mockMemoryRecords.length, pending: mockMemoryCandidates.length };
+  },
+  "mock.namedBoards": (p) => {
+    if (p.boards && typeof p.boards === "object") mockNamedBoards = structuredClone(p.boards);
+    return { ok: true };
+  },
+  "mock.displaySeed": (p) => {
+    if (p.displays && typeof p.displays === "object") mockDisplays = structuredClone(p.displays);
+    return { ok: true };
+  },
   "memory.reflect": () => {
     memoryState.graph_entities = Math.max(memoryState.graph_entities, 21);
     memoryState.graph_edges = Math.max(memoryState.graph_edges, 13);

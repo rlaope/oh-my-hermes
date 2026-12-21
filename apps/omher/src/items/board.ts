@@ -5,7 +5,8 @@
 // wait on the person (Needs you), by the kind Hermes typed the block with. Reads only: nothing here writes to a board.
 import { useSyncExternalStore } from "react";
 import type { Key } from "../i18n";
-import { loadKanbanBoard, type KanbanAsk, type KanbanBoardRead, type KanbanStatus, type KanbanTask as BoardTask } from "../lib/kanbanBoard";
+import { BridgeClient } from "../lib/bridge";
+import { loadKanbanBoard, parseKanbanBoardRead, type KanbanAsk, type KanbanBoardRead, type KanbanStatus, type KanbanTask as BoardTask } from "../lib/kanbanBoard";
 import { getStore } from "../state/store";
 
 /** How long one board answer is shared before the next read asks again (ms). */
@@ -48,6 +49,26 @@ export function useBoard(): KanbanBoardRead | null {
     boardNow,
     boardNow,
   );
+}
+
+const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+let namedClient: BridgeClient | null = null;
+
+/** Read one named Hermes Kanban board slug for a room-linked board (BOUNDARY rule 111). */
+export async function readNamedBoard(slug: string): Promise<KanbanBoardRead> {
+  const clean = slug.trim();
+  if (!SLUG_RE.test(clean)) return { omh: "unavailable", board: null };
+  try {
+    if (!namedClient) namedClient = new BridgeClient();
+    await namedClient.connect();
+    const raw = await (namedClient.request.bind(namedClient) as unknown as (
+      op: string,
+      params: Record<string, unknown>,
+    ) => Promise<unknown>)("bots.kanban_board_named", { board: clean });
+    return parseKanbanBoardRead(raw);
+  } catch {
+    return { omh: "unavailable", board: null };
+  }
 }
 
 /** Tests: forget the kept answer, and ask through `fn` (the bridge again when omitted). */

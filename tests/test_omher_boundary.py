@@ -1814,7 +1814,8 @@ class DocPins(unittest.TestCase):
         # 108: foreground local Bot Chat alone may continue an opted-in Persistent Mode run.
         # 109: explicit bounded create from the local Bot Chat composer through the same Hermes Kanban runner.
         # 110: an explicit local Bot Chat task lookup through OMH's read-only summary.
-        self.assertTrue(6 <= len(rules) <= 110, len(rules))
+        # 111: Room workspace OMH memory rules (list/lineage/approve/reject/pin) and validated named Kanban board read.
+        self.assertTrue(6 <= len(rules) <= 111, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -10427,3 +10428,54 @@ class BackgroundWaitingIsRule100(unittest.TestCase):
         self.assertIn("watch_patterns", counter)
         self.assertIn("watch_hit", counter)
         self.assertIn("started_epoch", counter)
+
+
+class RoomWorkspaceMemoryAndNamedBoardIsRule111(unittest.TestCase):
+    """Rule 111: Room workspace memory list/lineage/approve/reject/pin and validated named Kanban board read."""
+
+    RULE_111 = (
+        "111. The Room workspace surfaces the selected room's OMH project-memory rules and optional named Hermes Kanban board without altering rule 77's `OMH_READS` table or rule 85's export limits.",
+        "Three read-only ops sit in `GUARDED_READ_OPS` and are never peer-forwarded:",
+        "Three explicit-click review writes stay outside `GUARDED_READ_OPS`, serialize under the bridge's memory lock, and are never peer-forwarded:",
+        "No new Hermes command, subprocess, or network request is added.",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src, cls.tree, cls.fns = _bridge_ast()
+
+    def _const(self, name: str) -> ast.expr:
+        for node in self.tree.body:
+            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+                return node.value
+        raise AssertionError(name)
+
+    def test_the_doc_states_the_rule(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_111:
+            self.assertIn(_flat(sentence), text)
+
+    def test_guarded_read_and_peer_forward_boundaries(self) -> None:
+        guarded = ast.literal_eval(self._const("GUARDED_READ_OPS").args[0])
+        for read_op in ("memory.list", "memory.lineage", "bots.kanban_board_named"):
+            self.assertIn(read_op, guarded)
+        for write_op in ("memory.approve", "memory.reject", "memory.pin"):
+            self.assertNotIn(write_op, guarded)
+        forward = {c.value for c in ast.walk(self._const("PEER_FORWARD")) if isinstance(c, ast.Constant)}
+        self.assertFalse(
+            {"memory.list", "memory.lineage", "memory.approve", "memory.reject", "memory.pin", "bots.kanban_board_named"} & forward
+        )
+
+    def test_write_ops_validate_ids_and_hold_memory_lock(self) -> None:
+        for fn_name in ("op_memory_approve", "op_memory_reject", "op_memory_pin"):
+            body = ast.unparse(self.fns[fn_name])
+            self.assertIn("_validate_memory_id", body)
+            self.assertIn("self._memory_lock", body)
+        named_body = ast.unparse(self.fns["op_bots_kanban_board_named"])
+        self.assertIn("PROFILE_ID.fullmatch", named_body)
+        self.assertIn("read_named_kanban_board", named_body)
+
+    def test_remote_ops_registers_all_six_ops(self) -> None:
+        ops = (ROOT / "apps" / "omher" / "src" / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        for op in ("memory.list", "memory.lineage", "memory.approve", "memory.reject", "memory.pin", "bots.kanban_board_named"):
+            self.assertIn(f'"{op}"', ops)

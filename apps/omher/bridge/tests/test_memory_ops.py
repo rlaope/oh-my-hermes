@@ -522,6 +522,80 @@ class MemoryBridgeOpsTest(unittest.TestCase):
         self.assertTrue(summary["discord_emoji_synced"])
         self.assertIn("console", summary["recall_glyphs"])
 
+    def test_memory_list_approve_reject_pin_and_lineage(self) -> None:
+        record_ids = _seed_memory_store(self.hermes_home, self.omh_home)
+        paths = OmhPaths(omh_home=self.omh_home, hermes_home=self.hermes_home)
+        pending1 = capture_project_memory_candidate(
+            paths,
+            "Exports handle empty rows without crashing",
+            record_type="lesson",
+            scope_kind="project",
+            scope_ref="default",
+            wing="engineering",
+            room="csv",
+            derived_from=[record_ids[0]],
+            force_review=True,
+        )
+        cand1_id = str(pending1["candidate"]["candidate_id"])
+        pending2 = capture_project_memory_candidate(
+            paths,
+            "Transient throwaway hypothesis to reject",
+            record_type="lesson",
+            scope_kind="project",
+            scope_ref="default",
+            wing="engineering",
+            room="csv",
+            force_review=True,
+        )
+        cand2_id = str(pending2["candidate"]["candidate_id"])
+        bridge = self._make_bridge()
+
+        listed = asyncio.run(bridge.op_memory_list({}))
+        self.assertEqual(listed["bot"], "default")
+        self.assertEqual(listed["counts"]["approved"], 2)
+        self.assertEqual(listed["counts"]["pending"], 2)
+        self.assertEqual({c["id"] for c in listed["candidates"]}, {cand1_id, cand2_id})
+
+        approved = asyncio.run(bridge.op_memory_approve({"candidate_id": cand1_id}))
+        self.assertTrue(approved["ok"])
+        new_rec_id = approved["record_id"]
+        self.assertTrue(new_rec_id)
+
+        rejected = asyncio.run(bridge.op_memory_reject({"candidate_id": cand2_id, "reason": "noise"}))
+        self.assertTrue(rejected["ok"])
+
+        pinned = asyncio.run(bridge.op_memory_pin({"record_id": new_rec_id, "pinned": True}))
+        self.assertTrue(pinned["ok"])
+        self.assertTrue(pinned["pinned"])
+
+        after = asyncio.run(bridge.op_memory_list({}))
+        self.assertEqual(after["counts"]["approved"], 3)
+        self.assertEqual(after["counts"]["pending"], 0)
+        self.assertEqual(after["counts"]["pinned"], 1)
+        self.assertEqual(after["records"][0]["id"], new_rec_id)
+        self.assertTrue(after["records"][0]["pinned"])
+        self.assertNotIn(cand1_id, {c["id"] for c in after["candidates"]})
+        self.assertNotIn(cand2_id, {c["id"] for c in after["candidates"]})
+
+        lineage = asyncio.run(bridge.op_memory_lineage({"record_id": new_rec_id}))
+        self.assertTrue(lineage["found"])
+        self.assertEqual(lineage["record_id"], new_rec_id)
+        self.assertIn(record_ids[0], {a["record_id"] for a in lineage["ancestors"]})
+
+        with self.assertRaises(ob.BridgeError) as bad_id:
+            asyncio.run(bridge.op_memory_lineage({"record_id": "../etc/passwd"}))
+        self.assertEqual(bad_id.exception.code, "bad_request")
+
+    def test_named_kanban_board_validates_slug_and_reads_safely(self) -> None:
+        bridge = self._make_bridge()
+        with self.assertRaises(ob.BridgeError) as bad_slug:
+            asyncio.run(bridge.op_bots_kanban_board_named({"board": "../escape"}))
+        self.assertEqual(bad_slug.exception.code, "bad_request")
+
+        res = asyncio.run(bridge.op_bots_kanban_board_named({"board": "default"}))
+        self.assertEqual(res["omh"], "ok")
+        self.assertIn(res["board"]["state"], ("no_board", "ok"))
+
 
 if __name__ == "__main__":
     unittest.main()

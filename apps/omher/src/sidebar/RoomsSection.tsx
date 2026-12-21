@@ -10,6 +10,8 @@ import { ChevronDown, ChevronRight } from "../ui/icons";
 import { quietDaysOf, quietRoomIds } from "./roomCleanup";
 import { shortTime } from "../app/time";
 import { useWakeAt } from "../elsewhere/useNow";
+import { formatBoardMeta } from "../pages/roomWorkspace/roomBoardModel";
+import { useRoomBoardSummaries } from "../pages/roomWorkspace/roomBoardStore";
 
 type Room = OpMap["rooms.list"]["result"]["rooms"][number];
 
@@ -383,6 +385,7 @@ type ListProps = RoomsProps & ReturnType<typeof roomListInputs> & Pick<Actions, 
 
 const RoomList = memo(function RoomList(s: ListProps) {
   const { needle, onCollapsedChange } = s;
+  const boardSummaries = useRoomBoardSummaries();
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const [listH, setListH] = useState<number | null>(readRoomsH);
   const [menu, setMenu] = useState<RoomMenuState | null>(null);
@@ -695,6 +698,8 @@ const RoomList = memo(function RoomList(s: ListProps) {
     const checked = selecting && selectedIds.has(r.room_id);
     const quietDays = quietDaysOf(r, now);
     const lastTime = activityTime(r);
+    const summary = boardSummaries.get(r.room_id);
+    const boardMeta = summary ? formatBoardMeta(summary) : "";
     const nameLine = (
       <span className="side-room-head">
         <span className="side-room-name">{r.name}</span>
@@ -715,7 +720,9 @@ const RoomList = memo(function RoomList(s: ListProps) {
     const subId = `side-room-sub-${r.room_id}`;
     const subLine = (
       <span id={subId} className="side-room-sub">
-        <span>{r.members.join(", ")}</span>
+        <span data-testid={`side-room-sub-${r.room_id}`}>
+          {boardMeta ? t("rmw.sidebarBoard", { text: boardMeta }) : r.members.join(", ")}
+        </span>
         {quietDays !== null && (
           <span className="side-room-quiet" data-testid={`side-room-quiet-${r.room_id}`}>
             {` · ${t("rooms.quietDays", { days: quietDays })}`}

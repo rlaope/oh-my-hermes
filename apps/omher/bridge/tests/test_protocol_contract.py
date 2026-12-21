@@ -33,10 +33,16 @@ BRIDGE_EXTRAS: dict[str, str] = {
     "kanban.unblock": "src/items/client.ts",
     "runs.node_session": "src/harness/client.ts",
     "memory.summary": "src/settings/memory/client.ts",
+    "memory.list": "src/settings/memory/client.ts",
+    "memory.lineage": "src/settings/memory/client.ts",
+    "memory.approve": "src/settings/memory/client.ts",
+    "memory.reject": "src/settings/memory/client.ts",
+    "memory.pin": "src/settings/memory/client.ts",
     "memory.reflect": "src/settings/memory/client.ts",
     "memory.export_wiki": "src/settings/memory/client.ts",
     "memory.export_icons": "src/settings/memory/client.ts",
     "memory.sync_discord_emoji": "src/settings/memory/client.ts",
+    "bots.kanban_board_named": "src/items/board.ts",
 }
 
 
