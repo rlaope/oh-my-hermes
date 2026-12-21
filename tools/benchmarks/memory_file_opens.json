@@ -1,0 +1,257 @@
+{
+  "count_unit": "Python open audit events, read-only, pre-existing record or review basename",
+  "runs": [
+    {
+      "mode": "fresh",
+      "omh": "5568f40d5540fc73bd8ab5fc45ba556b68080995",
+      "hermes": "a6a705983d77be85fa50121eb5f7768f4f6c321d",
+      "python": "3.11.16",
+      "sqlite": "3.53.1",
+      "population_per_section": 5000,
+      "seed_sha256": "6f662f803ba0993d19138432733904fd2c26f6d755493580613ff550143d0dca",
+      "coarse_clocks": {
+        "records": 3,
+        "reviews": 5
+      },
+      "open_events": {
+        "initialize": {
+          "records": {
+            "unique": 5000,
+            "total": 5015
+          },
+          "reviews": {
+            "unique": 5000,
+            "total": 5010
+          }
+        },
+        "first_save": {
+          "records": {
+            "unique": 5000,
+            "total": 5000
+          },
+          "reviews": {
+            "unique": 5000,
+            "total": 5000
+          }
+        }
+      },
+      "filter_entries_after_initialize": {
+        "records": 0,
+        "reviews": 0
+      },
+      "status": "remembered",
+      "receipt": "replay_ready",
+      "new_pair_verified": true
+    },
+    {
+      "mode": "restart",
+      "omh": "5568f40d5540fc73bd8ab5fc45ba556b68080995",
+      "hermes": "a6a705983d77be85fa50121eb5f7768f4f6c321d",
+      "python": "3.11.16",
+      "sqlite": "3.53.1",
+      "population_per_section": 5000,
+      "seed_sha256": "6f662f803ba0993d19138432733904fd2c26f6d755493580613ff550143d0dca",
+      "coarse_clocks": {
+        "records": 7,
+        "reviews": 5
+      },
+      "open_events": {
+        "initialize": {
+          "records": {
+            "unique": 7,
+            "total": 42
+          },
+          "reviews": {
+            "unique": 5,
+            "total": 15
+          }
+        },
+        "first_save": {
+          "records": {
+            "unique": 5000,
+            "total": 5000
+          },
+          "reviews": {
+            "unique": 5000,
+            "total": 5000
+          }
+        }
+      },
+      "filter_entries_after_initialize": {
+        "records": 0,
+        "reviews": 0
+      },
+      "status": "remembered",
+      "receipt": "replay_ready",
+      "new_pair_verified": true
+    },
+    {
+      "mode": "fresh",
+      "omh": "e6990671c7d5f7d6c08e4772b23737fa3658957d",
+      "hermes": "a6a705983d77be85fa50121eb5f7768f4f6c321d",
+      "python": "3.11.16",
+      "sqlite": "3.53.1",
+      "population_per_section": 5000,
+      "seed_sha256": "6f662f803ba0993d19138432733904fd2c26f6d755493580613ff550143d0dca",
+      "coarse_clocks": {
+        "records": 2,
+        "reviews": 5
+      },
+      "open_events": {
+        "initialize": {
+          "records": {
+            "unique": 5000,
+            "total": 5010
+          },
+          "reviews": {
+            "unique": 5000,
+            "total": 5010
+          }
+        },
+        "first_save": {
+          "records": {
+            "unique": 2,
+            "total": 2
+          },
+          "reviews": {
+            "unique": 5,
+            "total": 5
+          }
+        }
+      },
+      "filter_entries_after_initialize": {
+        "records": 4998,
+        "reviews": 4995
+      },
+      "status": "remembered",
+      "receipt": "replay_ready",
+      "new_pair_verified": true
+    },
+    {
+      "mode": "restart",
+      "omh": "e6990671c7d5f7d6c08e4772b23737fa3658957d",
+      "hermes": "a6a705983d77be85fa50121eb5f7768f4f6c321d",
+      "python": "3.11.16",
+      "sqlite": "3.53.1",
+      "population_per_section": 5000,
+      "seed_sha256": "6f662f803ba0993d19138432733904fd2c26f6d755493580613ff550143d0dca",
+      "coarse_clocks": {
+        "records": 8,
+        "reviews": 8
+      },
+      "open_events": {
+        "initialize": {
+          "records": {
+            "unique": 8,
+            "total": 48
+          },
+          "reviews": {
+            "unique": 8,
+            "total": 24
+          }
+        },
+        "first_save": {
+          "records": {
+            "unique": 5000,
+            "total": 5000
+          },
+          "reviews": {
+            "unique": 5000,
+            "total": 5000
+          }
+        }
+      },
+      "filter_entries_after_initialize": {
+        "records": 0,
+        "reviews": 0
+      },
+      "status": "remembered",
+      "receipt": "replay_ready",
+      "new_pair_verified": true
+    },
+    {
+      "mode": "fresh",
+      "omh": "90ba2ba5f60c0b34819e2fbc8d23205fc41a8045",
+      "hermes": "a6a705983d77be85fa50121eb5f7768f4f6c321d",
+      "python": "3.11.16",
+      "sqlite": "3.53.1",
+      "population_per_section": 5000,
+      "seed_sha256": "6f662f803ba0993d19138432733904fd2c26f6d755493580613ff550143d0dca",
+      "coarse_clocks": {
+        "records": 3,
+        "reviews": 3
+      },
+      "open_events": {
+        "initialize": {
+          "records": {
+            "unique": 5000,
+            "total": 5015
+          },
+          "reviews": {
+            "unique": 5000,
+            "total": 5006
+          }
+        },
+        "first_save": {
+          "records": {
+            "unique": 3,
+            "total": 3
+          },
+          "reviews": {
+            "unique": 3,
+            "total": 3
+          }
+        }
+      },
+      "filter_entries_after_initialize": {
+        "records": 4997,
+        "reviews": 4997
+      },
+      "status": "remembered",
+      "receipt": "replay_ready",
+      "new_pair_verified": true
+    },
+    {
+      "mode": "restart",
+      "omh": "90ba2ba5f60c0b34819e2fbc8d23205fc41a8045",
+      "hermes": "a6a705983d77be85fa50121eb5f7768f4f6c321d",
+      "python": "3.11.16",
+      "sqlite": "3.53.1",
+      "population_per_section": 5000,
+      "seed_sha256": "6f662f803ba0993d19138432733904fd2c26f6d755493580613ff550143d0dca",
+      "coarse_clocks": {
+        "records": 10,
+        "reviews": 8
+      },
+      "open_events": {
+        "initialize": {
+          "records": {
+            "unique": 10,
+            "total": 60
+          },
+          "reviews": {
+            "unique": 8,
+            "total": 24
+          }
+        },
+        "first_save": {
+          "records": {
+            "unique": 10,
+            "total": 10
+          },
+          "reviews": {
+            "unique": 8,
+            "total": 8
+          }
+        }
+      },
+      "filter_entries_after_initialize": {
+        "records": 4990,
+        "reviews": 4992
+      },
+      "status": "remembered",
+      "receipt": "replay_ready",
+      "new_pair_verified": true
+    }
+  ]
+}
