@@ -1,0 +1,154 @@
+<main class="blog-post" id="content" tabindex="-1">
+    <nav class="journal-crumb" aria-label="パンくずリスト"><a href="/">ホーム</a><span aria-hidden="true"> / </span><a href="/blog/">ブログ</a><span aria-hidden="true"> / </span><span aria-current="page">プロジェクトメモリ</span></nav>
+    <article>
+      <div class="story-head">
+      <div class="story-intro">
+        <div class="byline"><span>技術ブログ</span><time datetime="2026-12-22">2026年12月22日</time></div>
+        <h1>なぜ1行の保存に1万個のファイルを開いたのか</h1>
+        <p>メモリの読み込みを速くしたら、初回の保存がまた遅くなりました。原因を探るため、開いたファイルの数を調べました。</p>
+        <a class="journal-link" href="/blog/first-memory-save/#overview">概要 <span aria-hidden="true">↓</span></a>
+      </div>
+      <figure class="pixel-chart">
+        <figcaption>再起動後の初回保存で再び開いたファイル</figcaption>
+        <div class="pixel-chart__pair">
+          <div class="pixel-set pixel-set--earlier">
+            <span>最初の修正</span>
+            <strong>10,000</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="earlier-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+          <div class="pixel-set pixel-set--verified">
+            <span>検証を追加</span>
+            <strong>18</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="verified-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#verified-dots)"/>
+              <rect class="pixel-set__hits" width="54" height="3" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+        </div>
+        <p>点1つが既存のファイル1個です。明るい点が再び開いたファイルです。</p>
+      </figure>
+      </div>
+      <div class="story-grid">
+        <nav class="journal-toc" aria-label="この記事の目次">
+          <p>この記事の目次</p>
+          <ol>
+          <li><a href="/blog/first-memory-save/#overview">概要</a></li>
+          <li><a href="/blog/first-memory-save/#timing">2つの計測区間</a></li>
+          <li><a href="/blog/first-memory-save/#restart">抜け落ちた処理</a></li>
+          <li><a href="/blog/first-memory-save/#filter">読み込む条件</a></li>
+          <li><a href="/blog/first-memory-save/#evidence">ファイル数</a></li>
+          <li><a href="/blog/first-memory-save/#first-query">最初の質問</a></li>
+          <li><a href="/blog/first-memory-save/#sources">測定方法</a></li>
+          </ol>
+        </nav>
+        <div class="story-copy">
+        <section id="overview">
+          <h2>概要</h2>
+          <blockquote>「QZ2246便の書類は、青いキャビネットの318番にある。」</blockquote>
+          <p>保存したかったのはこの1文だけです。メモリが10万件ある状態で、保存に21.15秒かかりました。同じファイルを二度読んでいる箇所を見つけて直すと、開発版では初回の保存が2秒を切りました。</p>
+          <p>ところが、ディスクにインデックスを残したまま再起動すると、初回の保存に<strong>25.81秒</strong>かかりました。準備が済んでいるはずなのに、なぜ遅くなったのでしょうか。</p>
+          <p class="store-note">測定したのは、OMH がレビューを経て保存するプロジェクトメモリです。Hermes Agent 本体がメモリを保存する <code>MEMORY.md</code> と <code>USER.md</code> はどちらも空にしておきました。</p>
+        </section>
+        <section id="timing">
+          <h2><span aria-hidden="true">01</span>何に時間がかかっていたのか</h2>
+          <p>私たちは計測を始めるのが遅すぎました。ツールが1文を保存できるようになるまでに、まず Hermes がセッションを開きます。当時の OMH はこの時点で記録とレビューを読み込み、有効期限を調べ、まだ質問を受けていないうちに提示するメモリまで選んでいました。</p>
+          <p>そこまで済んでようやく、<code>omh_remember</code> が重複を調べ、記録と承認情報を書き込み、その内容を後から呼び出せることを確認します。</p>
+          <figure class="two-clocks">
+            <figcaption>再起動後の時間を2つに分けて測る</figcaption>
+            <div><span>セッション準備<b>35.94秒</b></span><span>初回保存<b>25.81秒</b></span></div>
+            <p>開発途中の版では、セッションの準備に35.94秒、その後の1文の保存に25.81秒かかりました。SQLite への接続時間だけを切り出して測ったわけではありません。</p>
+          </figure>
+        </section>
+        <section id="restart">
+          <h2><span aria-hidden="true">02</span>再起動で何が消えたのか</h2>
+          <p>メモリ1件につき、JSON 形式の記録とそのレビューが別々にあります。それぞれ10万件もあると、短いメモでも重複を探すのに時間がかかります。最初の修正では、各記録を読むときに要約や主題、使われている単語の特徴を短い値にまとめ、それを使ってメモリ上にフィルターを作りました。</p>
+          <p>フィルターの役割は「このファイルを候補から外しても大丈夫か」を判断することだけです。確実に外せるときは、ファイルを開いて中身を解析する手間が省けます。ディレクトリの一覧を取得し、各ファイルの識別情報と時刻を確認する処理は残しました。</p>
+          <figure class="paths">
+            <figcaption>同じ記録を読み込む2つの経路</figcaption>
+            <ol>
+              <li><strong>新規作成時</strong><span>元の JSON を読む</span><span>フィルターを作成</span><span>候補を開く</span></li>
+              <li><strong>再起動後・最初の修正</strong><span>SQLite の複製を読む</span><span>フィルターなし</span><span>原本を再度開く</span></li>
+              <li><strong>再起動後・検証を追加</strong><span>複製を検証</span><span>フィルターを再構築</span><span>候補を開く</span></li>
+            </ol>
+          </figure>
+          <p>プログラムを終了するとフィルターは消えます。再起動すると、変更のない記録は SQLite から本文を取得できるので、OMH は元の JSON を読む処理を通りません。ところが、フィルターを作るコードはその中にしかありませんでした。いざ保存しようとしたとき、候補を絞り込む手がかりが何もなかったのです。</p>
+        </section>
+        <section id="filter">
+          <h2><span aria-hidden="true">03</span>どのファイルなら読み飛ばせるのか</h2>
+          <p>別の記録にキャビネットの<strong>319番</strong>と書いてあったとします。1桁の違いが訂正を意味するかもしれません。フィルターに分かるのは、詳しく調べる必要があることまでです。どちらの記録を残すかは決められません。</p>
+          <figure class="decisions">
+            <figcaption>新しい1文と既存の3ファイル</figcaption>
+            <ul>
+              <li><div><b>変更のない出張規程</b><span>新しい記録と重ならない</span></div><strong>本文を省略</strong></li>
+              <li><div><b>QZ2246便、キャビネット319番</b><span>文面がほぼ同じ</span></div><strong>本文を読む</strong></li>
+              <li><div><b>OMH の外で編集したファイル</b><span>以前の特徴を使えない</span></div><strong>本文を読む</strong></li>
+            </ul>
+          </figure>
+          <p>そこで、大規模な個人用ストアでは、原本を読み込むたびに32バイトの検証タグを付けるようにしました。タグはファイル名、ファイルの識別情報、正確な内容をそのストアにひも付けます。検証に通った SQLite の複製からはフィルターを再構築できます。検証に失敗したり、ファイルが変わったりしたら原本に戻ります。一致する可能性がある記録のレビューと適用範囲は、従来どおり確認します。</p>
+        </section>
+        <section id="evidence">
+          <h2><span aria-hidden="true">04</span>修正は効いたのか</h2>
+          <p>時間だけを見ても、単にディスクキャッシュが効いたのかどうかは分かりません。そこで別の実験として<strong>記録5,000件とレビュー5,000件</strong>を用意し、初回の保存で読み取り用に開いた既存の JSON ファイルを、重複を除いて数えました。ディレクトリの一覧取得、メタデータの確認、新規ファイルは対象外です。</p>
+          <table class="compact-data">
+            <caption>再起動後の初回保存で再び開いたファイル</caption>
+            <thead><tr><th scope="col">開始時の状態</th><th scope="col">最初の修正</th><th scope="col">検証を追加</th></tr></thead>
+            <tbody><tr><th scope="row">インデックスあり・再起動</th><td>10,000</td><td>18</td></tr></tbody>
+          </table>
+          <p>残った18個の内訳は、記録が10個、レビューが8個です。いずれも変更時刻がマイクロ秒単位で割り切れていました。時刻だけでは区別できない編集を見落とさないよう、OMH は念のため中身を読みました。</p>
+          <p>10万件の実験に戻ると、インデックスがない状態での初回保存は21.15秒から1.14秒に短縮されました。丸める前の値で計算すると<strong>18.53倍の速さ</strong>です。ところが、すでにセッションの準備に53.40秒かかっています。セッション開始から測ると、改善幅はずっと小さくなりました。</p>
+          <table class="compact-data">
+            <caption>セッション開始から初回の保存完了まで</caption>
+            <thead><tr><th scope="col">開始時の状態</th><th scope="col">変更前</th><th scope="col">変更後</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">インデックスなし</th><td>76.36秒</td><td>54.55秒</td></tr>
+              <tr><th scope="row">インデックスあり・再起動</th><td>49.66秒</td><td>30.91秒</td></tr>
+            </tbody>
+          </table>
+          <p>検証タグの追加でインデックスは約6.4 MB大きくなりました。一方、別に保存するパスの一覧を小分けにして書き出すと、書き込み処理が一時的に確保するメモリのピークは26.43 MBから0.75 MBに下がりました。再起動したプロセス全体の常駐メモリのピークは、逆に1,366 MBから1,387 MBに増えました。</p>
+        </section>
+        <section id="first-query">
+          <h2><span aria-hidden="true">05</span>最初の質問にかかった時間は？</h2>
+          <p>最も時間がかかっていたのは、何を探すかさえ分からない段階でした。そこで次の修正では、大量のメモリを扱う対話セッションで、最初の質問が届くまでメモリを選ぶ処理を待つようにしました。さらに、フィルター自体も検証できる形で保存し、同じ所有者が次に使うときは SQLite の全行をデコードせずに開始できるようにしました。</p>
+          <p>今回は直前の修正版を比較の基準にしました。セッションを開いて5件保存し、「QZ2246便の書類はどこ？」と尋ねます。OMH が該当するメモリを返したところで計測を止めました。</p>
+          <table class="timings">
+            <caption>メモリ10万件で最初の検索結果が返るまで (秒)</caption>
+            <thead><tr><th scope="col"></th><th scope="col">セッション準備</th><th scope="col">保存5回</th><th scope="col">初回検索</th><th scope="col">合計</th></tr></thead>
+              <tbody>
+                <tr><th colspan="5" scope="rowgroup">インデックスなし</th></tr>
+                <tr><th scope="row">変更前</th><td>59.70</td><td>14.43</td><td>10.94</td><td>85.06</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:66.328%"></i><i style="width:16.031%"></i><i style="width:12.155%"></i></div></td></tr>
+                <tr><th scope="row">変更後</th><td>43.47</td><td>10.56</td><td>26.10</td><td>80.14</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:48.302%"></i><i style="width:11.738%"></i><i style="width:29.004%"></i></div></td></tr>
+              </tbody>
+              <tbody>
+                <tr><th colspan="5" scope="rowgroup">インデックスあり・再起動</th></tr>
+                <tr><th scope="row">変更前</th><td>31.27</td><td>10.32</td><td>12.02</td><td>53.61</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:34.744%"></i><i style="width:11.465%"></i><i style="width:13.357%"></i></div></td></tr>
+                <tr><th scope="row">変更後</th><td>0.95</td><td>7.92</td><td>24.19</td><td>33.05</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:1.052%"></i><i style="width:8.798%"></i><i style="width:26.878%"></i></div></td></tr>
+              </tbody>
+          </table>
+          <p>インデックスを準備した状態では、セッションの準備は<strong>31.27秒から0.95秒</strong>に短縮されました。一方、初回の検索は12.02秒から24.19秒に延びました。5回の保存と初回の検索をすべて含めた待ち時間は、<strong>53.61秒から33.05秒</strong>に縮まりました。</p>
+          <p>インデックスを新しく作る場合、セッションの準備には今も43.47秒かかります。再起動後でも初回の保存は1.12秒で、目標の50ミリ秒には届きません。全ファイルのメタデータの確認と、ファイル一覧全体の書き直しにまだ時間がかかります。</p>
+          <p>どの実行でも、検索結果にはキャビネットの318番が含まれていました。保存したばかりの情報が使えるようになったこの瞬間に、今はタイマーを止めています。</p>
+        </section>
+        <section id="sources">
+          <h2>測定方法</h2>
+          <p>arm64 の Mac で Python 3.11.16、SQLite 3.53.1、Hermes Agent <code>a6a705983d</code> を使用し、各バージョンと開始条件の組み合わせにつき一度ずつ最後まで実行しました。合成した記録10万件のうち2万件は別のプロジェクトのものです。OS のファイルキャッシュはクリアしていません。モデルの呼び出し、ネットワーク通信、テストデータの作成は計測に含めていません。</p>
+          <ul>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/blob/efdfb7332f5664cc627e663b76b1d33ab7ad1747/tools/benchmarks/memory_scale_results.md#starting-a-session-and-saving-before-the-first-question">ベンチマーク結果と対象バージョン</a></li>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/blob/efdfb7332f5664cc627e663b76b1d33ab7ad1747/tools/benchmarks/memory_scale_results.md#what-the-first-save-reopened">開いたファイル数と計測方法</a></li>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/pull/4040">初回の保存</a></li>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/pull/4042">セッションの起動</a></li>
+            <li><a href="/docs/memory/">OMH のメモリの仕組み</a></li>
+          </ul>
+          <a class="journal-link" href="/blog/"><span aria-hidden="true">←</span> ブログに戻る</a>
+        </section>
+        </div>
+      </div>
+    </article>
+  </main>

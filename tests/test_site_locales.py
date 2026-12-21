@@ -66,6 +66,50 @@ class PhaseBPatchTests(unittest.TestCase):
         linked = mod.Document(mod.normalize_links('<a href="/docs/">문서</a>', '/', 'ko', '영문'))
         self.assertEqual(len(linked.select('a .locale-fallback')), 1)
 
+    def test_blog_metadata_and_navigation_follow_the_translated_page(self):
+        mod = renderer()
+        common = {'home_label': '홈', 'docs_label': '문서', 'language_label': '언어'}
+        for path, kind, key in [('/blog/', 'Blog', 'name'), ('/blog/first-memory-save/', 'BlogPosting', 'headline')]:
+            with self.subTest(path=path):
+                url = mod.ORIGIN + path
+                canonical = mod.ORIGIN + '/ko' + path
+                entity = {'@type': kind, 'url': url, '@id': url + '#entry', key: 'Source',
+                          'description': 'English', 'inLanguage': 'en', 'mainEntityOfPage': url,
+                          'author': {'name': 'OMH', 'url': mod.ORIGIN + '/'}}
+                if kind == 'BlogPosting':
+                    entity['isPartOf'] = mod.ORIGIN + '/blog/'
+                source = (
+                    '<html><head><script type="application/ld+json">' + json.dumps(entity) + '</script></head><body>'
+                    '<a class="skip-link" href="#content">Skip to content</a><header aria-label="Primary">'
+                    '<nav aria-label="Primary navigation"><a class="nav-blog" href="/blog/">Blog</a></nav></header>'
+                    '<main id="content"><nav class="crumb"></nav><h1>번역한 제목</h1></main></body></html>'
+                )
+                entry = {'metadata': {'title': '제목', 'description': '번역한 설명', 'breadcrumb_name': '경로',
+                                      'image_alt': '그림', 'jsonld_strings': {}}, 'faq': []}
+                source = mod.translate_chrome(source, 'ko', common, {}, path=path)
+                source = mod.normalize_links(source, path, 'ko', '영문')
+                doc = mod.Document(mod.set_head(source, path, 'ko', entry, common))
+                self.assertEqual(doc.text(doc.one('.skip-link')), '본문으로 건너뛰기')
+                self.assertEqual(doc.one('header').attrs['aria-label'], '기본 메뉴')
+                self.assertEqual(doc.text(doc.one('.nav-blog')), '블로그')
+                self.assertEqual(doc.one('.nav-blog').attrs['href'], '/ko/blog/')
+                links = [n.attrs['href'] for n in doc.select('.locale-picker a')]
+                self.assertEqual(links, [prefix + path for prefix in ('', '/ko', '/ja', '/zh')])
+                page, crumbs = [json.loads(doc.contents(n)) for n in doc.select('[type="application/ld+json"]')]
+                self.assertEqual(page['@id'], canonical + '#entry')
+                self.assertEqual(page['url'], canonical)
+                self.assertEqual(page['mainEntityOfPage'], canonical)
+                self.assertEqual(page[key], '번역한 제목')
+                self.assertEqual(page['description'], '번역한 설명')
+                self.assertEqual(page['inLanguage'], 'ko')
+                self.assertEqual(page['author'], entity['author'])
+                parents = ['/ko/']
+                if kind == 'BlogPosting':
+                    parents.append('/ko/blog/')
+                    self.assertEqual(page['isPartOf'], mod.ORIGIN + '/ko/blog/')
+                self.assertEqual([n.attrs['href'] for n in doc.select('.crumb a')], parents)
+                self.assertEqual([i['item'] for i in crumbs['itemListElement']], [mod.ORIGIN + p for p in parents] + [canonical])
+
     def test_head_removal_clears_only_standalone_tag_indentation(self):
         mod = renderer()
         entry = {'metadata': {'title': '제목', 'description': '설명', 'breadcrumb_name': '홈', 'image_alt': '그림', 'jsonld_strings': {}}, 'faq': []}
@@ -438,7 +482,7 @@ class BuildFixtureTests(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(source, encoding='utf-8')
         self.english_paths = list(self.mod.PATHS) + ['/english-only/'] + [f'/extra-{i}/' for i in range(26)]
-        for path in self.english_paths[10:]:
+        for path in self.english_paths[len(self.mod.PATHS):]:
             file = self.site / path.strip('/') / 'index.html'
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text('<html lang="en"><head><title>English only</title><link rel="canonical" href="https://omher.app' + path + '"></head><body><main><h1>English only</h1></main></body></html>', encoding='utf-8')
@@ -514,11 +558,15 @@ class BuildFixtureTests(unittest.TestCase):
         self.assertEqual(set(payload('ko/index.html')), {'heading'})
         self.assertEqual(set(payload('ko/guide/index.html')), {'heading', 'guide.note'})
 
-    def test_complete_fixture_build_has_72_urls_and_is_idempotent(self):
+    def test_complete_fixture_build_is_idempotent(self):
         output = self.mod.render_all(self.root, self.site)
-        self.assertEqual(len([f for f in output if f.endswith('index.html')]), 46)
+        self.assertEqual(len([f for f in output if f.endswith('index.html')]), 54)
         self.mod.write_outputs(self.site, output)
-        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 73)
+        self.assertEqual(len(self.mod.sitemap_paths((self.site / 'sitemap.xml').read_text(encoding='utf-8'))), 81)
+        for path in ('/blog/', '/blog/first-memory-save/'):
+            for language in ('ko', 'ja', 'zh'):
+                self.assertIn(f'URL: https://omher.app/{language}{path}\n', output[language + '/llms-full.txt'])
+            self.assertNotIn(f'de{path}index.html', output)
         self.assertEqual(output, self.mod.render_all(self.root, self.site))
         import render_site_geo as geo
         geo.build(self.site, root=self.root)
@@ -724,7 +772,7 @@ class FixturePortabilityTests(unittest.TestCase):
             return original_open(path, mode, buffering, encoding, errors, newline)
 
         methods = [
-            'test_complete_fixture_build_has_72_urls_and_is_idempotent',
+            'test_complete_fixture_build_is_idempotent',
             'test_dynamic_producers_refresh_without_repinning_translation_hashes',
             'test_producer_model_html_changes_do_not_approve_new_claims',
             'test_final_verification_rejects_broken_cross_page_anchor_and_faq',
@@ -750,7 +798,7 @@ class FixturePortabilityTests(unittest.TestCase):
         self.assertEqual(config.read_bytes(), b'[core]\n\tautocrlf = true\n')
 
     def test_shallow_checkout_requires_history_for_pinned_blobs(self):
-        fixture = BuildFixtureTests('test_complete_fixture_build_has_72_urls_and_is_idempotent')
+        fixture = BuildFixtureTests('test_complete_fixture_build_is_idempotent')
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         temp = tempfile.TemporaryDirectory(prefix='locale-shallow-', dir=os.environ.get('TMPDIR'))
@@ -764,7 +812,7 @@ class FixturePortabilityTests(unittest.TestCase):
         subprocess.run(['git', '-C', str(clone), 'fetch', '--quiet', '--unshallow'], check=True, capture_output=True)
         self.assertEqual(fixture.mod.git_blob(clone, commit, 'site/guide/index.html'), (fixture.site / 'guide/index.html').read_bytes())
         output = fixture.mod.render_all(clone, clone / 'site')
-        self.assertEqual(len([name for name in output if name.endswith('index.html')]), 46)
+        self.assertEqual(len([name for name in output if name.endswith('index.html')]), 54)
 
 
 class FixtureEncodingTests(unittest.TestCase):
@@ -781,7 +829,7 @@ class FixtureEncodingTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_multilingual_fixture_survives_cp1252_default(self):
-        fixture = BuildFixtureTests('test_complete_fixture_build_has_72_urls_and_is_idempotent')
+        fixture = BuildFixtureTests('test_complete_fixture_build_is_idempotent')
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         dictionary = fixture.mod.read_dictionary((fixture.site / 'i18n.js').read_text(encoding='utf-8'))
@@ -795,7 +843,7 @@ class FixtureEncodingTests(unittest.TestCase):
         fixture.change_catalog(lambda data: data.update({'i18n_overrides': {'heading': '시험 제목'}}))
         catalog = json.loads((fixture.inputs / 'ko/catalog.json').read_text(encoding='utf-8'))
         self.assertEqual(catalog['i18n_overrides']['heading'], '시험 제목')
-        fixture.test_complete_fixture_build_has_72_urls_and_is_idempotent()
+        fixture.test_complete_fixture_build_is_idempotent()
 
     def test_reviewed_model_patches_survive_cp1252_default(self):
         for name in ['test_reviewed_fallbacks_keep_updated_model_order_values_and_effort',
@@ -847,10 +895,12 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(resolve)));
 '''
         urls = ['https://omher.app/', 'https://omher.app/ko/?lang=ja&x=1#faq', 'https://omher.app/guide/?lang=zh-Hans#install', 'https://omher.app/ja/guide/?lang=ja', 'https://omher.app/zh/docs/memory/', 'https://omher.app/?lang=invalid', 'https://omher.app/english-only/?lang=ko',
                 'https://omher.app/fr/faq/?lang=pt-BR#help', 'https://omher.app/pt-br/faq/#help',
-                'https://omher.app/guide/?lang=de', 'https://omher.app/faq/?lang=es-MX#license']
+                'https://omher.app/guide/?lang=de', 'https://omher.app/faq/?lang=es-MX#license',
+                'https://omher.app/blog/?lang=zh-Hans', 'https://omher.app/ko/blog/first-memory-save/?lang=ja&src=home#results',
+                'https://omher.app/ja/blog/first-memory-save/?lang=de']
         result = subprocess.run([node, '-e', script, str(ROOT / 'site/locale-runtime.js'), json.dumps(urls)], text=True, capture_output=True, check=True)
         values = json.loads(result.stdout)
-        self.assertEqual([v['lang'] for v in values], ['en', 'ko', 'en', 'ja', 'zh', 'en', 'en', 'fr', 'pt-br', 'en', 'en'])
+        self.assertEqual([v['lang'] for v in values], ['en', 'ko', 'en', 'ja', 'zh', 'en', 'en', 'fr', 'pt-br', 'en', 'en', 'en', 'ko', 'ja'])
         self.assertEqual(values[1]['destination'], 'https://omher.app/ja/?x=1#faq')
         self.assertEqual(values[2]['destination'], 'https://omher.app/zh/guide/#install')
         self.assertEqual(values[3]['destination'], 'https://omher.app/ja/guide/')
@@ -861,6 +911,9 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(resolve)));
         self.assertIsNone(values[8]['destination'])
         self.assertIsNone(values[9]['destination'])
         self.assertEqual(values[10]['destination'], 'https://omher.app/es/faq/#license')
+        self.assertEqual(values[11]['destination'], 'https://omher.app/zh/blog/')
+        self.assertEqual(values[12]['destination'], 'https://omher.app/ja/blog/first-memory-save/?src=home#results')
+        self.assertIsNone(values[13]['destination'])
 
     def test_picker_is_real_links_without_javascript(self):
         mod = renderer()

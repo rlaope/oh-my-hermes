@@ -26,7 +26,9 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://omher.app"
-PATHS = ("/", "/guide/", "/desktop/", "/features/", "/faq/", "/docs/memory/", "/docs/skill-router/", "/docs/plugin/", "/docs/tui/", "/docs/dag-ulw/")
+BLOG_PATHS = ("/blog/", "/blog/first-memory-save/")
+PATHS = ("/", "/guide/", "/desktop/", "/features/", "/faq/", "/docs/memory/", "/docs/skill-router/", "/docs/plugin/", "/docs/tui/", "/docs/dag-ulw/", *BLOG_PATHS)
+ENGLISH_PAGE_COUNT = 39
 VOID = set("area base br col embed hr img input link meta param source track wbr".split())
 ATTRS = {"alt", "title", "aria-label", "placeholder"}
 SM = "http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -1024,6 +1026,7 @@ def partial_main(root, locale, path, entry, source):
 
 
 # Parent-owned repeated chrome, not page translations. Page prose stays in catalogs.
+CHROME_LOCALES = ('ko', 'ja', 'zh')
 CHROME = {
     'Skip to content': ('본문으로 건너뛰기', '本文へスキップ', '跳至正文'),
     'Primary': ('기본 메뉴', 'メインメニュー', '主菜单'),
@@ -1041,6 +1044,7 @@ CHROME = {
     'Model routing': ('모델 라우팅', 'モデルルーティング', '模型路由'),
     'Maintained from the DAG skill and linked implementation contracts. Graph records are not execution evidence.': ('DAG 스킬과 연결된 구현 계약을 바탕으로 유지합니다. 그래프 기록은 실행 증거가 아닙니다.', 'DAG スキルとリンク先の実装契約に基づき保守しています。グラフ記録は実行の証拠ではありません。', '依据 DAG 技能与链接的实现契约维护。图记录不是执行证据。'),
     'Home': ('홈', 'ホーム', '首页'), 'Docs': ('문서', 'ドキュメント', '文档'),
+    'Blog': ('블로그', 'ブログ', '博客'),
     'Documentation': ('문서', 'ドキュメント', '文档'), 'Features': ('기능', '機能', '功能'),
     'Start guide': ('시작 가이드', 'スタートガイド', '入门指南'), 'Start Guide': ('시작 가이드', 'スタートガイド', '入门指南'),
     'Workflows': ('워크플로', 'ワークフロー', '工作流'),
@@ -1060,10 +1064,11 @@ FAQ_CHROME = {
 }
 
 
-def translate_chrome(source, locale, common, dictionary, chrome=None):
+def translate_chrome(source, locale, common, dictionary, chrome=None, *, path=None):
     doc, changes = Document(source), []
     main = doc.one('main')
-    mapping = dict(chrome) if chrome else {k: v[['ko', 'ja', 'zh'].index(locale)] for k, v in CHROME.items()}
+    translate_labels = path in BLOG_PATHS or 'faq-page' in main.attrs.get('class', '').split()
+    mapping = dict(chrome) if chrome else {k: v[CHROME_LOCALES.index(locale)] for k, v in CHROME.items()}
     mapping.update({'Home': common['home_label'], 'Docs': common['docs_label'], 'Documentation': common['docs_label']})
     for values in dictionary.values():
         if locale in values:
@@ -1071,7 +1076,7 @@ def translate_chrome(source, locale, common, dictionary, chrome=None):
     for node in doc.nodes:
         if main.start <= node.start < main.end:
             continue
-        if 'faq-page' in main.attrs.get('class', '').split():
+        if translate_labels:
             attrs = {k: mapping[v] for k, v in node.attrs.items() if k in ('aria-label', 'title') and v in mapping}
             if attrs:
                 changes.append((node.start, node.inner, start_tag(doc, node, attrs)))
@@ -1216,6 +1221,24 @@ def jsonld_script(data):
     return '<script type="application/ld+json">' + js_json(data) + '</script>'
 
 
+def localize_blog(data, doc, path, locale, description):
+    """Keep the page entity in sync with the visible title and canonical URL."""
+    canonical = ORIGIN + localized_path(locale, path)
+    kind = 'Blog' if path == '/blog/' else 'BlogPosting'
+    title_key = 'name' if kind == 'Blog' else 'headline'
+    for node in jsonld_nodes(data):
+        if node.get('@type') != kind or node.get('url') != ORIGIN + path:
+            continue
+        node[title_key] = doc.text(doc.one('h1'))
+        node.update(url=canonical, inLanguage=LOCALES[locale][0], description=description)
+        for key in ('@id', 'mainEntityOfPage'):
+            value = node.get(key)
+            if isinstance(value, str) and value.partition('#')[0] == ORIGIN + path:
+                node[key] = canonical + value.removeprefix(ORIGIN + path)
+        if node.get('isPartOf') == ORIGIN + '/blog/':
+            node['isPartOf'] = ORIGIN + localized_path(locale, '/blog/')
+
+
 def set_head(source, path, locale, entry, common):
     doc = Document(source)
     meta = entry['metadata']
@@ -1238,6 +1261,8 @@ def set_head(source, path, locale, entry, common):
             start, end = line_start, line_end
         changes.append((start, end, ''))
     data = localize_jsonld(blocks, meta['jsonld_strings'], locale, path)
+    if path in BLOG_PATHS:
+        localize_blog(data, doc, path, locale, meta['description'])
     if entry['faq']:
         entities = []
         for (section, _), (question, answer) in zip(faq_nodes(source, path)[1], visible_faq(doc, path), strict=True):
@@ -1248,19 +1273,24 @@ def set_head(source, path, locale, entry, common):
         data.append({'@context': 'https://schema.org', '@type': 'FAQPage', 'inLanguage': LOCALES[locale][0],
                      'url': canonical, 'mainEntity': entities})
     if path != '/':
-        crumbs = [{'name': common['home_label'], 'url': localized_path(locale, '/')}, {'name': meta['breadcrumb_name'], 'url': localized_path(locale, path)}]
+        crumbs = [{'name': common['home_label'], 'url': localized_path(locale, '/')}]
+        if path in BLOG_PATHS and path != '/blog/':
+            crumbs.append({'name': CHROME['Blog'][CHROME_LOCALES.index(locale)], 'url': localized_path(locale, '/blog/')})
+        crumbs.append({'name': meta['breadcrumb_name'], 'url': localized_path(locale, path)})
         data.append({'@context': 'https://schema.org', '@type': 'BreadcrumbList', 'itemListElement': [{'@type': 'ListItem', 'position': i + 1, 'name': c['name'], 'item': ORIGIN + c['url']} for i, c in enumerate(crumbs)]})
         # One source for visible and structured breadcrumbs. Existing ancestors
         # are not allowed to invent a /<locale>/docs/ hub.
         navs = [n for n in doc.select('nav') if 'crumb' in (n.attrs.get('class') or '') or n.attrs.get('aria-label') == 'Breadcrumb']
+        links = ['<a href="' + c['url'] + '">' + escape(c['name']) + '</a>' for c in crumbs[:-1]]
+        links.append('<span aria-current="page">' + escape(crumbs[-1]['name']) + '</span>')
+        value = '<span aria-hidden="true"> / </span>'.join(links)
         if navs:
             nav = navs[0]
-            value = '<a href="' + crumbs[0]['url'] + '">' + escape(crumbs[0]['name']) + '</a><span aria-hidden="true"> / </span><span aria-current="page">' + escape(crumbs[-1]['name']) + '</span>'
             changes.append((nav.inner, nav.end_inner, value))
         else:
             articles = doc.select('main article')
             main = articles[0] if articles else doc.one('main')
-            value = '<nav class="locale-breadcrumb" aria-label="' + escape(common['home_label'], quote=True) + '"><a href="' + crumbs[0]['url'] + '">' + escape(crumbs[0]['name']) + '</a><span aria-hidden="true"> / </span><span aria-current="page">' + escape(crumbs[-1]['name']) + '</span></nav>'
+            value = '<nav class="locale-breadcrumb" aria-label="' + escape(common['home_label'], quote=True) + '">' + value + '</nav>'
             changes.append((main.inner, main.inner, value))
     block = '<title>' + escape(meta['title']) + '</title><link rel="canonical" href="' + canonical + '">'
     for key, value in keep.items():
@@ -1306,7 +1336,7 @@ def render_sitemap(root, source, catalogs):
     tree = ET.fromstring(source)
     paths = sitemap_paths(source)
     baseline = [p for p in paths if not any(p.startswith('/' + l + '/') for l in TRANSLATIONS)]
-    require(len(baseline) == 37 and set(PATHS) <= set(baseline), 'expected existing 37 English URLs')
+    require(len(baseline) == ENGLISH_PAGE_COUNT and set(PATHS) <= set(baseline), f'expected existing {ENGLISH_PAGE_COUNT} English URLs')
     expected = set(baseline) | {localized_path(l, p) for l in TRANSLATIONS for p in paths_for(l)}
     require(set(paths) <= expected, 'unexpected sitemap locale path')
     nodes = {n.findtext('{' + SM + '}loc')[len(ORIGIN):]: n for n in tree}
@@ -1366,7 +1396,7 @@ def render_all(root=ROOT, site=None):
                 # runtime display regions, even though the schema field is optional.
                 if path == '/' and runtime_keys(source):
                     result = bake_runtime(result, entry.get('runtime_strings', {}), count, locale)
-            result = translate_chrome(result, locale, catalog['common'], strings, catalog.get('chrome'))
+            result = translate_chrome(result, locale, catalog['common'], strings, catalog.get('chrome'), path=path)
             result = normalize_links(result, path, locale, catalog['common']['english_fallback_label'])
             # Breadcrumb links are already language-specific; head is applied last.
             result = set_head(result, path, locale, entry, catalog['common'])
@@ -1463,7 +1493,7 @@ def verify_outputs(site, output):
     paths = sitemap_paths(output['sitemap.xml'])
     expected_locales = {localized_path(l, p) for l in TRANSLATIONS for p in paths_for(l)}
     actual_locales = {p for p in paths if p.split('/')[1] in TRANSLATIONS}
-    require(len(paths) == 37 + len(expected_locales) and actual_locales == expected_locales, 'unexpected locale sitemap URLs')
+    require(len(paths) == ENGLISH_PAGE_COUNT + len(expected_locales) and actual_locales == expected_locales, 'unexpected locale sitemap URLs')
     require(not any('graph-engineering' in p for p in paths), 'unsupported alias URL')
     xml = ET.fromstring(output['sitemap.xml'])
     for node in xml:

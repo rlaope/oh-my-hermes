@@ -131,7 +131,7 @@
 .pixel-set svg { width: 100%; aspect-ratio: 1; }
 .pixel-set--verified { color: var(--observed); }
 .pixel-set--verified svg { color: var(--line-strong); }
-.pixel-set__hits { color: var(--observed); }
+.pixel-set__hits { filter: drop-shadow(0 1px 1px var(--observed)); }
 .pixel-chart p, .two-clocks p {
   color: var(--muted);
   font-size: 14px;
@@ -286,17 +286,22 @@
   .decisions li { grid-template-columns: minmax(0,1fr); }
   .decisions strong { text-align: start; }
   .journal table { font-size: 14px; }
+  .timings { table-layout: fixed; }
+  .journal .timings td { padding-inline: 2px; white-space: nowrap; }
+  .journal .timings thead th::before { display: block; margin: 0 0 6px auto; }
   .journal th, .journal td { padding: 10px 4px; }
   .journal .nav .locale-picker { margin-inline-start: 4px; }
   .journal .footer { gap: 16px; }
 }
 @media (max-width: 560px) {
-  .journal .nav > a[href="/guide/"] { display: none; }
+  .journal .nav > a[href$="/guide/"] { display: none; }
+  .journal .nav > a[href$="/docs/"] .locale-fallback { font-size: .72em; }
   .journal .nav > a { padding-inline: 6px; }
   .journal .nav .nav__icon { width: 32px; }
   .journal .footer a:first-child { flex-basis: 100%; }
 }
 @media (max-width: 380px) {
+  .journal .nav > a[href$="/docs/"],
   .journal .nav .nav__icon { display: none; }
   .journal table { font-size: 13px; }
 }

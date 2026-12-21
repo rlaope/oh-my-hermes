@@ -23,6 +23,7 @@ skill never needs a site edit.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from html.parser import HTMLParser
 import json
 from pathlib import Path
@@ -67,6 +68,7 @@ SECTIONS = (
     ("Start here", ("/", "/guide/", "/faq/")),
     ("omher desktop app", ("/desktop/",)),
     ("Use cases", ("/use-cases/",)),
+    ("Blog", ("/blog/",)),
     ("Skills", ("/docs/skills/",)),
     ("Docs", ("/docs/",)),
 )
@@ -303,8 +305,11 @@ def section_for(path: str) -> str:
 def render_llms(site: Path) -> str:
     urls = sitemap_urls(site)
     grouped: dict[str, list[str]] = {}
-    sections = {key: LOCALES[key][2] + (" (FAQ)" if key in FAQ_ONLY else " (10 pages)") for key in TRANSLATIONS}
-    sections["zh"] = "简体中文 (10 pages)"
+    counts = Counter(locale_for(url_path(url)) for url in urls)
+    sections = {}
+    for key in TRANSLATIONS:
+        label = "简体中文" if key == "zh" else LOCALES[key][2]
+        sections[key] = label + (" (FAQ)" if key in FAQ_ONLY else f" ({counts[key]} pages)")
     for url in urls:
         page = parse(local(site, url))
         description = " ".join(page.meta.get("description", "").split())

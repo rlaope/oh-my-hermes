@@ -1,7 +1,7 @@
 /* Static locale URLs are canonical; no OS detection, storage redirect or fetch. */
 (function () {
   "use strict";
-  var paths = ["/", "/guide/", "/desktop/", "/features/", "/faq/", "/docs/memory/", "/docs/skill-router/", "/docs/plugin/", "/docs/tui/", "/docs/dag-ulw/"];
+  var paths = ["/", "/guide/", "/desktop/", "/features/", "/faq/", "/docs/memory/", "/docs/skill-router/", "/docs/plugin/", "/docs/tui/", "/docs/dag-ulw/", "/blog/", "/blog/first-memory-save/"];
   var core = ["en", "ko", "ja", "zh"];
   var faq = core.concat(["de", "es", "fr", "it", "pt-br", "ru"]);
   function normalize(value, page) {

@@ -1,8 +1,8 @@
 # Static locale input contract
 
 `tools/render_site_locales.py` uses only the Python standard library. All
-nine translation catalogs are required. Their 30 main partials and the existing
-dictionaries generate 36 translated pages alongside 37 English URLs. Missing input is a
+nine translation catalogs are required. Their 36 main partials and the existing
+dictionaries generate 42 translated pages alongside 39 English URLs. Missing input is a
 deployment error, not an English-body fallback.
 
 The FAQ covers all ten README languages. The `de`, `es`, `fr`, `it`, `pt-br`
@@ -13,11 +13,19 @@ their actual translations. An English destination stays at its English URL.
 The language registry lives in `tools/site_faq/languages.py`. When adding a
 language also update the explicit query resolver in `site/locale-runtime.js`.
 
-Each of `ko`, `ja`, `zh` owns one `catalog.json` and eight
-`pages/**/main.html` partials. The ten canonical English paths are `PATHS` in
+Each of `ko`, `ja`, `zh` owns one `catalog.json` and ten
+`pages/**/main.html` partials. The twelve canonical English paths are `PATHS` in
 the renderer. Home and Start Guide bake the existing data-only dictionaries,
 overrides, small patches and explicitly extracted runtime display strings.
-The other eight pages reuse the English shell and replace exactly one main.
+The other ten pages reuse the English shell and replace exactly one main.
+
+The blog index and the first memory article use authored English HTML in
+`site/blog/` and full translated main partials in these three catalogs.
+Keep the headings, diagram values, anchor targets and measurement sources
+aligned. The same build localizes Blog and BlogPosting metadata, the
+language picker, breadcrumbs and links. Review and commit the English
+source before updating the catalogs' source commit and hashes. Preserve
+that commit when merging so the Pages build can authenticate the blobs.
 
 ## Safety and maintenance boundaries
 

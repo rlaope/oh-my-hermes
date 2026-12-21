@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "089d59ee14181274c62cee5de3d2e89fd34ef154",
+  "source_commit": "d4940d260b4c8bff84a85f474d4428a34d7e65a0",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -61,8 +61,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "4220c2b0aefe3fb172883aca70dd9a900ddac7d2ff7312ecbd61b76d4d33e0de",
-        "site/i18n.js": "067adfa684b8c2b08292f595b5fc654672bf7bcd7fb7e1572a02e243efdf2ce1"
+        "site/index.html": "f6bd554b88a9e7924b3b5d0deb02a61fd3b8889da9752daa569cf95322f274fd",
+        "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01"
       },
       "metadata": {
         "title": "Oh My Hermes（OMH）｜Hermes の並列エージェントとデスクトップアプリ",
@@ -578,14 +578,14 @@
         {
           "selector": ".fcols",
           "expect": {
-            "text": "ResourcesDocsFeaturesArchitectureModel routingFAQWorkflow referenceInstallation guide ProjectReleasesChangelogIssuesContributing"
+            "text": "ResourcesDocsBlogFeaturesArchitectureModel routingFAQWorkflow referenceInstallation guide ProjectReleasesChangelogIssuesContributing"
           },
-          "inner_html": "\n    <div><span class=\"caps\">資料</span><a href=\"docs/\">ドキュメント</a><a href=\"/features/\">機能</a><a href=\"docs/hermes-agent-architecture/\" title=\"Hermes と OMH の責任範囲を確認します。\" data-i18n=\"footer.architecture\">アーキテクチャ</a><a href=\"docs/model-routing/\">モデルルーティング</a><a href=\"faq/\">よくある質問</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/WORKFLOWS.md\">ワークフローの参照資料</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md\">インストールガイド</a></div>\n    <div><span class=\"caps\">プロジェクト</span><a href=\"https://github.com/rlaope/oh-my-hermes/releases\">リリース</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CHANGELOG.md\">変更履歴</a><a href=\"https://github.com/rlaope/oh-my-hermes/issues\">Issue</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CONTRIBUTING.md\">貢献するには</a></div>\n  "
+          "inner_html": "\n    <div><span class=\"caps\">資料</span><a href=\"docs/\">ドキュメント</a><a href=\"/blog/\">ブログ</a><a href=\"/features/\">機能</a><a href=\"docs/hermes-agent-architecture/\" title=\"Hermes と OMH の責任範囲を確認します。\" data-i18n=\"footer.architecture\">アーキテクチャ</a><a href=\"docs/model-routing/\">モデルルーティング</a><a href=\"faq/\">よくある質問</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/WORKFLOWS.md\">ワークフローの参照資料</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/docs/INSTALLATION.md\">インストールガイド</a></div>\n    <div><span class=\"caps\">プロジェクト</span><a href=\"https://github.com/rlaope/oh-my-hermes/releases\">リリース</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CHANGELOG.md\">変更履歴</a><a href=\"https://github.com/rlaope/oh-my-hermes/issues\">Issue</a><a href=\"https://github.com/rlaope/oh-my-hermes/blob/main/CONTRIBUTING.md\">貢献するには</a></div>\n  "
         },
         {
           "selector": ".nav",
           "expect": {
-            "text": "Docs Start Guide EN EnglishEN 한국어KO 日本語JA 中文ZH {star_count} Download app"
+            "text": "Docs Start Guide Blog EN EnglishEN 한국어KO 日本語JA 中文ZH {star_count} Download app"
           },
           "attrs": {
             "aria-label": "メインナビゲーション"
@@ -784,7 +784,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "0cb80d871708f7df0c662955f39ff90efe20835e3f2635f252b5ea3fb96ea011",
-        "site/i18n.js": "067adfa684b8c2b08292f595b5fc654672bf7bcd7fb7e1572a02e243efdf2ce1",
+        "site/i18n.js": "2753cd9a9c20c7bda0938bc6ccb8912e56b408267df8bed13b59c5202a6e9c01",
         "site/guide/guide-i18n.js": "f0409434a94bc5dd97d2607f0715429a462141ca1ae9ca8bf10d5d4fff8e897d"
       },
       "metadata": {
@@ -1127,7 +1127,7 @@
     "/docs/memory/": {
       "mode": "partial",
       "source_files": {
-        "site/docs/memory/index.html": "2edcb7b110a57da0142c24868c94837ba907170a4c7d9fe8c884b4b49f4f9d01"
+        "site/docs/memory/index.html": "b4dacaaf13c0e5d0d35f769d9485ba9f673ef2d16ab2844d7ac05acb234074a9"
       },
       "metadata": {
         "title": "OMH 長期プロジェクトメモリ｜Hermes Agent",
@@ -1247,6 +1247,36 @@
         }
       ],
       "main_html": "pages/docs/dag-ulw/main.html"
+    },
+    "/blog/": {
+      "mode": "partial",
+      "source_files": {
+        "site/blog/index.html": "bd21ddf59afb26c980843fac03ca1f3417ab638376bd0518aa454eac983ac123"
+      },
+      "metadata": {
+        "title": "技術ブログ | Oh My Hermes",
+        "description": "Oh My Hermes の開発現場から、気になる挙動に気づいたきっかけや原因を切り分けた手順、修正の効果を確かめるために何を測ったのかを紹介します。",
+        "breadcrumb_name": "ブログ",
+        "image_alt": "Hermes Agent 用プラグインの Oh My Hermes",
+        "jsonld_strings": {}
+      },
+      "main_html": "pages/blog/main.html",
+      "faq": []
+    },
+    "/blog/first-memory-save/": {
+      "mode": "partial",
+      "source_files": {
+        "site/blog/first-memory-save/index.html": "572362857be48aa01f8aa74c119e60d12d52691c75c6c31864240ca9ac54a310"
+      },
+      "metadata": {
+        "title": "なぜ1行の保存に1万個のファイルを開いたのか | Oh My Hermes",
+        "description": "Oh My Hermes を再起動すると、たった1文の保存で1万個の JSON ファイルが再び開かれました。読み込み処理を追うと、フィルターが消えた理由と、セッション開始時に隠れていた処理時間が見えてきました。",
+        "breadcrumb_name": "プロジェクトメモリ",
+        "image_alt": "Hermes Agent 用プラグインの Oh My Hermes",
+        "jsonld_strings": {}
+      },
+      "main_html": "pages/blog/first-memory-save/main.html",
+      "faq": []
     }
   }
 }

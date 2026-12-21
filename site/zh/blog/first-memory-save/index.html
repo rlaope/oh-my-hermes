@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-Hans" data-static-locale="zh" data-locale-page="/blog/first-memory-save/">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+
+
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Oh My Hermes">
+
+
+
+    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+
+    <meta name="twitter:card" content="summary_large_image">
+
+
+    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+
+    <meta name="twitter:site" content="@rlaope">
+    <meta name="twitter:creator" content="@rlaope">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/assets/favicon-96.png">
+    <link rel="apple-touch-icon" href="/assets/omh-logo-pinklight-180.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#04070c">
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/blog/blog.css">
+
+  <title>为什么保存一行字要打开一万个文件？ | Oh My Hermes</title><link rel="canonical" href="https://omher.app/zh/blog/first-memory-save/"><meta property="og:title" content="为什么保存一行字要打开一万个文件？ | Oh My Hermes"><meta name="twitter:title" content="为什么保存一行字要打开一万个文件？ | Oh My Hermes"><meta name="description" content="重启 Oh My Hermes 后，保存一句话竟然要重新打开一万个 JSON 文件。沿着读取路径追查，我们找到了消失的过滤器，也发现了藏在会话启动阶段的耗时。"><meta property="og:description" content="重启 Oh My Hermes 后，保存一句话竟然要重新打开一万个 JSON 文件。沿着读取路径追查，我们找到了消失的过滤器，也发现了藏在会话启动阶段的耗时。"><meta name="twitter:description" content="重启 Oh My Hermes 后，保存一句话竟然要重新打开一万个 JSON 文件。沿着读取路径追查，我们找到了消失的过滤器，也发现了藏在会话启动阶段的耗时。"><meta property="og:image:alt" content="Hermes Agent 插件 Oh My Hermes"><meta name="twitter:image:alt" content="Hermes Agent 插件 Oh My Hermes"><meta property="og:url" content="https://omher.app/zh/blog/first-memory-save/"><meta property="og:locale" content="zh_CN"><link rel="alternate" hreflang="en" href="https://omher.app/blog/first-memory-save/"><link rel="alternate" hreflang="ko" href="https://omher.app/ko/blog/first-memory-save/"><link rel="alternate" hreflang="ja" href="https://omher.app/ja/blog/first-memory-save/"><link rel="alternate" hreflang="zh-Hans" href="https://omher.app/zh/blog/first-memory-save/"><link rel="alternate" hreflang="x-default" href="https://omher.app/blog/first-memory-save/"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","url":"https://omher.app/zh/blog/first-memory-save/","inLanguage":"zh-Hans","headline":"为什么保存一行字要打开一万个文件？","description":"重启 Oh My Hermes 后，保存一句话竟然要重新打开一万个 JSON 文件。沿着读取路径追查，我们找到了消失的过滤器，也发现了藏在会话启动阶段的耗时。","publisher":{"@type":"Organization","name":"Oh My Hermes","url":"https://omher.app/"},"datePublished":"2026-12-22","author":{"@type":"Organization","name":"Oh My Hermes"},"isPartOf":"https://omher.app/zh/blog/","mainEntityOfPage":"https://omher.app/zh/blog/first-memory-save/","image":"https://omher.app/assets/og/omh-share.png"}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://omher.app/zh/"},{"@type":"ListItem","position":2,"name":"博客","item":"https://omher.app/zh/blog/"},{"@type":"ListItem","position":3,"name":"项目记忆","item":"https://omher.app/zh/blog/first-memory-save/"}]}</script><link rel="stylesheet" href="/locales.css"><script src="/locale-runtime.js"></script><noscript><style>.rv,[data-tw],[data-tg-view]{opacity:1!important;visibility:visible!important;transform:none!important}.ulw-list{display:block!important}[data-beat1]{display:block!important}</style></noscript></head>
+  <body class="journal">
+    <a class="skip-link" href="/zh/blog/first-memory-save/#content">跳至正文</a>
+    <header class="topbar topbar--solid" aria-label="主菜单">
+      <a class="brand brand--link" href="/zh/"><img src="/assets/omh-logo-pinklight-64.png" width="30" height="30" alt="">Oh My Hermes</a>
+      <nav class="nav" aria-label="主导航">
+        <a href="/zh/blog/" aria-current="location">博客</a>
+        <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
+        <a href="/zh/guide/">入门指南</a>
+        <a href="/zh/features/">功能</a>
+        <a class="nav__icon" href="https://github.com/rlaope/oh-my-hermes" aria-label="在 GitHub 上查看 OMH" title="GitHub 仓库">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.22c0 4.52 2.87 8.35 6.85 9.7.5.09.68-.22.68-.49v-1.73c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.56 2.35 1.11 2.92.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.71 0 0 .84-.28 2.75 1.05A9.37 9.37 0 0 1 12 6.92c.85 0 1.7.12 2.5.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.4.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.79-4.57 5.05.36.32.68.94.68 1.9v2.8c0 .27.18.58.69.48A10.06 10.06 0 0 0 22 12.22C22 6.58 17.52 2 12 2Z"></path></svg>
+        </a>
+      <nav class="locale-picker" data-locale-picker aria-label="选择语言"><button type="button" hidden aria-expanded="false" aria-controls="locale-links">中文</button><ul id="locale-links"><li><a data-lang="en" lang="en" hreflang="en" href="/blog/first-memory-save/">English</a></li><li><a data-lang="ko" lang="ko" hreflang="ko" href="/ko/blog/first-memory-save/">한국어</a></li><li><a data-lang="ja" lang="ja" hreflang="ja" href="/ja/blog/first-memory-save/">日本語</a></li><li><a data-lang="zh" lang="zh-Hans" hreflang="zh-Hans" href="/zh/blog/first-memory-save/" aria-current="page">中文</a></li></ul></nav></nav>
+    </header>
+    <main class="blog-post" id="content" tabindex="-1">
+    <nav class="journal-crumb" aria-label="面包屑导航"><a href="/zh/">首页</a><span aria-hidden="true"> / </span><a href="/zh/blog/">博客</a><span aria-hidden="true"> / </span><span aria-current="page">项目记忆</span></nav>
+    <article>
+      <div class="story-head">
+      <div class="story-intro">
+        <div class="byline"><span>工程实践</span><time datetime="2026-12-22">2026年12月22日</time></div>
+        <h1>为什么保存一行字要打开一万个文件？</h1>
+        <p>加快记忆加载后，第一次保存反而又慢了。为了找出原因，我们数了数程序到底打开了多少个文件。</p>
+        <a class="journal-link" href="/zh/blog/first-memory-save/#overview">概览 <span aria-hidden="true">↓</span></a>
+      </div>
+      <figure class="pixel-chart">
+        <figcaption>重启后首次保存时重新打开的文件</figcaption>
+        <div class="pixel-chart__pair">
+          <div class="pixel-set pixel-set--earlier">
+            <span>首次修复</span>
+            <strong>10,000</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="earlier-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+          <div class="pixel-set pixel-set--verified">
+            <span>加入校验后</span>
+            <strong>18</strong>
+            <svg viewBox="0 0 300 300" aria-hidden="true" focusable="false">
+              <defs><pattern id="verified-dots" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.04" fill="currentColor"/></pattern></defs>
+              <rect width="300" height="300" fill="url(#verified-dots)"/>
+              <rect class="pixel-set__hits" width="54" height="3" fill="url(#earlier-dots)"/>
+            </svg>
+          </div>
+        </div>
+        <p>每个点代表一个已有文件，亮点表示重新打开过的文件。</p>
+      </figure>
+      </div>
+      <div class="story-grid">
+        <nav class="journal-toc" aria-label="本文目录">
+          <p>本文目录</p>
+          <ol>
+          <li><a href="/zh/blog/first-memory-save/#overview">概览</a></li>
+          <li><a href="/zh/blog/first-memory-save/#timing">两段计时</a></li>
+          <li><a href="/zh/blog/first-memory-save/#restart">漏掉的步骤</a></li>
+          <li><a href="/zh/blog/first-memory-save/#filter">何时读原文</a></li>
+          <li><a href="/zh/blog/first-memory-save/#evidence">文件数量</a></li>
+          <li><a href="/zh/blog/first-memory-save/#first-query">首次提问</a></li>
+          <li><a href="/zh/blog/first-memory-save/#sources">测量方法</a></li>
+          </ol>
+        </nav>
+        <div class="story-copy">
+        <section id="overview">
+          <h2>概览</h2>
+          <blockquote>“QZ2246 航班的档案放在蓝色的 318 号文件柜里。”</blockquote>
+          <p>要保存的就这一句话。记忆库中已有 10 万条记录时，保存它花了 21.15 秒。我们发现程序把同一批文件读了两遍。改掉这处重复读取后，开发版的首次保存耗时降到了两秒以内。</p>
+          <p>接着，我们保留磁盘上已经建好的索引，重启了程序。这次首次保存竟然花了 <strong>25.81 秒</strong>。明明省了建索引的工夫，怎么反倒更慢了？</p>
+          <p class="store-note">本次测量的是 OMH 中经过审核的项目记忆。Hermes Agent 自带的记忆保存在 <code>MEMORY.md</code> 和 <code>USER.md</code> 中。实验时，这两个文件都留空。</p>
+        </section>
+        <section id="timing">
+          <h2><span aria-hidden="true">01</span>时间花在哪里了？</h2>
+          <p>之前我们开始计时的时机太晚了。工具能保存这句话之前，Hermes 要先启动会话。当时的 OMH 会在这个阶段加载记忆和审核记录，检查有效期，甚至在用户开口之前就选好要展示的记忆。</p>
+          <p>等这些工作做完，<code>omh_remember</code> 才开始查重，写入记忆和审批信息，再确认刚保存的内容能被检索到。</p>
+          <figure class="two-clocks">
+            <figcaption>一次重启，分两段计时</figcaption>
+            <div><span>会话准备<b>35.94秒</b></span><span>首次保存<b>25.81秒</b></span></div>
+            <p>在开发过程中的一个版本里，会话准备花了 35.94 秒，随后保存这句话又花了 25.81 秒。我们没有单独测量连接 SQLite 的耗时。</p>
+          </figure>
+        </section>
+        <section id="restart">
+          <h2><span aria-hidden="true">02</span>重启后，什么消失了？</h2>
+          <p>每条记忆都有一份 JSON 记录和一份独立的审核记录。两类记录各有 10 万条，即使只写一句话，查重也可能耗时很久。第一次修复时，我们在读取每条记忆的同时，从摘要、主题和用词中提取简短的指纹，用它们在内存中构建了一个过滤器。</p>
+          <p>过滤器只需要判断，能否确定这个文件与本次保存无关。只有确定可以排除时，程序才会跳过打开文件和解析正文的步骤。它仍会列出目录，并检查文件标识和时间戳。</p>
+          <figure class="paths">
+            <figcaption>同一批记录，两条读取路径</figcaption>
+            <ol>
+              <li><strong>新建索引</strong><span>读取原始 JSON</span><span>构建过滤器</span><span>打开候选文件</span></li>
+              <li><strong>首次修复后重启</strong><span>读取 SQLite 副本</span><span>过滤器缺失</span><span>重新打开原文件</span></li>
+              <li><strong>加入校验后重启</strong><span>校验缓存副本</span><span>重建过滤器</span><span>打开候选文件</span></li>
+            </ol>
+          </figure>
+          <p>程序退出时，内存中的过滤器就消失了。重启后，未改动的记录可以直接从 SQLite 取得正文，OMH 便跳过了读取原始 JSON 文件的步骤。偏偏构建过滤器的代码只写在这个步骤里。等到要保存时，程序已经无从缩小查重范围了。</p>
+        </section>
+        <section id="filter">
+          <h2><span aria-hidden="true">03</span>哪些文件可以跳过？</h2>
+          <p>假设另一条记忆里写的是 <strong>319</strong> 号文件柜。只差一位数字，也可能是在纠正之前的记录。过滤器可以提醒我们仔细核对，至于哪条记录该保留，它无权决定。</p>
+          <figure class="decisions">
+            <figcaption>三个文件，一句新记忆</figcaption>
+            <ul>
+              <li><div><b>未改动的差旅规定</b><span>与新记忆无关</span></div><strong>跳过正文</strong></li>
+              <li><div><b>QZ2246 航班，319 号文件柜</b><span>措辞几乎相同</span></div><strong>读取正文</strong></li>
+              <li><div><b>在 OMH 之外编辑过的文件</b><span>之前的指纹已不适用</span></div><strong>读取正文</strong></li>
+            </ul>
+          </figure>
+          <p>现在，处理大型个人记忆库时，OMH 每读一份原文件就会生成一个 32 字节的校验标签，把文件名、文件标识和完整内容与该记忆库绑定起来。SQLite 中的副本通过校验后，就能用来重建过滤器。校验失败或文件发生变化时，OMH 会重新读取原文件。可能匹配的记录仍要照常检查审核状态和适用范围。</p>
+        </section>
+        <section id="evidence">
+          <h2><span aria-hidden="true">04</span>修复真的有效吗？</h2>
+          <p>光看耗时，我们无法判断加速是不是仅仅因为磁盘缓存已经预热。于是我们另做了一组实验，准备了 <strong>5,000 条记忆和 5,000 条审核记录</strong>，统计首次保存期间以只读方式打开的已有 JSON 文件数。同一文件只计一次，列出目录、检查元数据和新建文件都不计入。</p>
+          <table class="compact-data">
+            <caption>重启后首次保存时重新打开的文件</caption>
+            <thead><tr><th scope="col">初始状态</th><th scope="col">首次修复</th><th scope="col">加入校验后</th></tr></thead>
+            <tbody><tr><th scope="row">带索引重启</th><td>10,000</td><td>18</td></tr></tbody>
+          </table>
+          <p>剩下的 18 个文件包括 10 条记忆和 8 条审核记录。它们的变更时间恰好落在整微秒上。为了避免漏掉仅凭时间戳无法区分的修改，OMH 仍会读取这些文件的正文。</p>
+          <p>回到 10 万条记忆的实验，在没有预建索引的情况下，首次保存耗时从 21.15 秒降到了 1.14 秒。按未舍入的时间计算，速度是<strong>原来的 18.53 倍</strong>。但在这之前，会话准备已经花了 53.40 秒。如果从启动会话开始计时，改善就小得多了。</p>
+          <table class="compact-data">
+            <caption>从启动会话到首次保存完成</caption>
+            <thead><tr><th scope="col">初始状态</th><th scope="col">改动前</th><th scope="col">改动后</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">无索引</th><td>76.36秒</td><td>54.55秒</td></tr>
+              <tr><th scope="row">带索引重启</th><td>49.66秒</td><td>30.91秒</td></tr>
+            </tbody>
+          </table>
+          <p>加入校验后，索引增大了约 6.4 MB。把单独保存的文件路径清单改为分批写入后，写入函数临时分配的内存峰值从 26.43 MB 降至 0.75 MB。不过，重启后整个进程的常驻内存峰值却从 1,366 MB 升到了 1,387 MB。</p>
+        </section>
+        <section id="first-query">
+          <h2><span aria-hidden="true">05</span>第一次提问要等多久？</h2>
+          <p>剩下最耗时的工作，发生在程序还不知道要找什么的时候。于是，我们又做了一次改动。对于使用大型记忆库的交互式会话，等用户第一次提问后再筛选记忆。我们还把过滤器本身连同校验信息一起保存下来，这样同一用户再次启动时，就不用逐行解码 SQLite 里的数据了。</p>
+          <p>这次我们以上一次修复后的版本为基准。打开会话，保存五条记忆，然后问“QZ2246 航班的档案在哪里？”等 OMH 返回匹配的记忆，我们才停止计时。</p>
+          <table class="timings">
+            <caption>10 万条记忆，从启动到首次检索完成 (秒)</caption>
+            <thead><tr><th scope="col"></th><th scope="col">会话准备</th><th scope="col">五次保存</th><th scope="col">首次检索</th><th scope="col">合计</th></tr></thead>
+              <tbody>
+                <tr><th colspan="5" scope="rowgroup">无索引</th></tr>
+                <tr><th scope="row">改动前</th><td>59.70</td><td>14.43</td><td>10.94</td><td>85.06</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:66.328%"></i><i style="width:16.031%"></i><i style="width:12.155%"></i></div></td></tr>
+                <tr><th scope="row">改动后</th><td>43.47</td><td>10.56</td><td>26.10</td><td>80.14</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:48.302%"></i><i style="width:11.738%"></i><i style="width:29.004%"></i></div></td></tr>
+              </tbody>
+              <tbody>
+                <tr><th colspan="5" scope="rowgroup">带索引重启</th></tr>
+                <tr><th scope="row">改动前</th><td>31.27</td><td>10.32</td><td>12.02</td><td>53.61</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:34.744%"></i><i style="width:11.465%"></i><i style="width:13.357%"></i></div></td></tr>
+                <tr><th scope="row">改动后</th><td>0.95</td><td>7.92</td><td>24.19</td><td>33.05</td></tr>
+                <tr aria-hidden="true"><td colspan="5"><div class="journal-bar"><i style="width:1.052%"></i><i style="width:8.798%"></i><i style="width:26.878%"></i></div></td></tr>
+              </tbody>
+          </table>
+          <p>已有索引时，会话准备耗时从 <strong>31.27 秒降至 0.95 秒</strong>。首次检索却变慢了，从 12.02 秒增至 24.19 秒。把会话准备、五次保存和这次检索都算上，总等待时间从 <strong>53.61 秒降至 33.05 秒</strong>。</p>
+          <p>需要新建索引时，会话准备仍要花 43.47 秒。即使带索引重启，首次保存也要 1.12 秒，离 50 毫秒的目标还很远。逐个检查文件元数据、重写整份文件清单，仍然很耗时。</p>
+          <p>每次检索都找到了 318 号文件柜。现在，等到刚存下的信息能派上用场时，我们才按停秒表。</p>
+        </section>
+        <section id="sources">
+          <h2>测量方法</h2>
+          <p>实验使用 arm64 Mac，运行 Python 3.11.16、SQLite 3.53.1 和 Hermes Agent <code>a6a705983d</code>。每个版本在每种初始状态下完整运行一次。10 万条合成记录中，有 2 万条属于另一个项目。我们没有清空操作系统的文件缓存。计时不包含模型调用、网络传输和测试数据的生成。</p>
+          <ul>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/blob/efdfb7332f5664cc627e663b76b1d33ab7ad1747/tools/benchmarks/memory_scale_results.md#starting-a-session-and-saving-before-the-first-question">基准测试结果与版本</a></li>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/blob/efdfb7332f5664cc627e663b76b1d33ab7ad1747/tools/benchmarks/memory_scale_results.md#what-the-first-save-reopened">文件打开数量及统计方法</a></li>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/pull/4040">首次保存</a></li>
+            <li><a href="https://github.com/rlaope/oh-my-hermes/pull/4042">会话启动</a></li>
+            <li><a href="/zh/docs/memory/">OMH 记忆的工作原理</a></li>
+          </ul>
+          <a class="journal-link" href="/zh/blog/"><span aria-hidden="true">←</span> 返回博客</a>
+        </section>
+        </div>
+      </div>
+    </article>
+  </main>
+
+    <footer class="footer">
+      <a href="/zh/">Oh My Hermes</a>
+      <a href="/zh/blog/">博客</a>
+      <a href="/docs/" lang="en" hreflang="en">文档<span class="locale-fallback"> (英文参考文档)</span></a>
+      <a href="https://github.com/rlaope/oh-my-hermes">GitHub</a>
+    </footer>
+  </body>
+</html>
