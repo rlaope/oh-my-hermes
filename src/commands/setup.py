@@ -1790,6 +1790,11 @@ def _command_package_self_update_plan(args: argparse.Namespace) -> dict[str, obj
     if update_arguments is not None and (
         launcher is not None or homebrew_commands is not None
     ):
+        if getattr(args, "recover_known_good", False):
+            raise OmhError(
+                "--recover-known-good requires an installer-managed OMH command. "
+                f"Use {package_manager} directly to restore an earlier version."
+            )
         if _explicit_release_metadata_supplied(args) or args.channel == "stable":
             raise OmhError(
                 "package-manager installs accept the default published update only; "
