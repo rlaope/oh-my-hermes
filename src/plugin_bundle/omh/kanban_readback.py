@@ -388,6 +388,51 @@ def _expected_verified_run_id(
     return latest_run_id
 
 
+def _card_metadata(task: dict[str, Any] | None) -> dict[str, Any]:
+    meta = task.get("metadata") if isinstance(task, dict) else None
+    if isinstance(meta, str) and meta.strip():
+        try:
+            meta = json.loads(meta)
+        except (ValueError, TypeError):
+            meta = None
+    return meta if isinstance(meta, dict) else {}
+
+
+def _contract_checks(task: dict[str, Any] | None) -> list[str] | None:
+    """The card's declared check ids (``metadata.contract_checks``), or None when the card declares none."""
+    checks = _card_metadata(task).get("contract_checks")
+    return [str(c) for c in checks] if isinstance(checks, list) else None
+
+
+def _contract_digest(task: dict[str, Any] | None) -> str:
+    """The card's declared ``metadata.checks_digest`` (64 hex), or ``""`` when it declares none."""
+    digest = _card_metadata(task).get("checks_digest")
+    return digest if isinstance(digest, str) and _SHA256_HEX_RE.fullmatch(digest) else ""
+
+
+def receipt_matches_contract(
+    payload: dict[str, Any], contract_checks: list[str] | None, contract_digest: str = ""
+) -> bool:
+    """A receipt counts only when its sha is not the worker's own claim and it matches the declared contract.
+
+    A declared digest must equal the receipt's ``checks_digest`` (else the receipt is stale); declared check
+    ids must equal the receipt's, every one a non-empty string (checked before sorting).
+    """
+    if payload.get("sha_source") == "worker":
+        return False
+    if contract_digest and payload.get("checks_digest") != contract_digest:
+        return False
+    if contract_checks is None:
+        return True
+    checks = payload.get("checks")
+    if not isinstance(checks, list):
+        return False
+    ids = [c.get("check_id") if isinstance(c, dict) else None for c in checks]
+    if any(not isinstance(i, str) or not i for i in ids):
+        return False
+    return sorted(ids) == sorted(contract_checks)
+
+
 def _has_matching_verified_receipt(
     events: Sequence[dict[str, Any]],
     latest: dict[str, Any],
@@ -431,28 +476,45 @@ def _has_matching_verified_receipt(
         payload = _receipt_payload(latest_event)
     if payload is None:
         return False
-    if payload.get("schema_version") != _VERIFICATION_RECEIPT_SCHEMA:
-        return False
-    if payload.get("dirty") is not False or payload.get("ok") is not True:
-        return False
-    run_id = payload.get("run_id")
-    if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id != expected_run_id:
-        return False
     outer_run_id = latest_event.get("run_id") if latest_event is not None else None
     if outer_run_id is not None and (
         not isinstance(outer_run_id, int) or isinstance(outer_run_id, bool) or outer_run_id != expected_run_id
     ):
         return False
+    outer_task_id = latest_event.get("task_id") if latest_event is not None else None
+    if outer_task_id is not None and (not isinstance(outer_task_id, str) or outer_task_id != payload.get("task_id")):
+        return False
+    return receipt_verifies(payload, task, run_id=expected_run_id, head_sha=expected_sha)
+
+
+def receipt_verifies(
+    payload: Any,
+    task: dict[str, Any] | None,
+    *,
+    run_id: int | None,
+    head_sha: str = "",
+) -> bool:
+    """Readback's verdict: ``payload`` is a passing receipt for ``task`` at ``run_id`` (and ``head_sha`` if known).
+
+    The one place a receipt is judged; every surface that says ``verified`` asks this.
+    """
+    if not isinstance(payload, dict) or not isinstance(run_id, int) or isinstance(run_id, bool):
+        return False
+    expected_task_id = str(task.get("id") or "") if isinstance(task, dict) else ""
+    if payload.get("schema_version") != _VERIFICATION_RECEIPT_SCHEMA:
+        return False
+    if payload.get("dirty") is not False or payload.get("ok") is not True:
+        return False
+    receipt_run_id = payload.get("run_id")
+    if not isinstance(receipt_run_id, int) or isinstance(receipt_run_id, bool) or receipt_run_id != run_id:
+        return False
     commit_sha = payload.get("commit_sha")
     if not isinstance(commit_sha, str) or not _SHA1_HEX_RE.fullmatch(commit_sha):
         return False
-    if expected_sha and commit_sha != expected_sha:
+    if head_sha and commit_sha != head_sha:
         return False
     task_id = payload.get("task_id")
     if not isinstance(task_id, str) or not task_id or (expected_task_id and task_id != expected_task_id):
-        return False
-    outer_task_id = latest_event.get("task_id") if latest_event is not None else None
-    if outer_task_id is not None and (not isinstance(outer_task_id, str) or outer_task_id != task_id):
         return False
     if payload.get("snapshot_mode") not in _VALID_SNAPSHOT_MODES:
         return False
@@ -460,6 +522,8 @@ def _has_matching_verified_receipt(
     if not isinstance(checks_digest, str) or not _SHA256_HEX_RE.fullmatch(checks_digest):
         return False
     if not _valid_verified_at(payload.get("verified_at")):
+        return False
+    if not receipt_matches_contract(payload, _contract_checks(task), _contract_digest(task)):
         return False
     checks = payload.get("checks")
     if not isinstance(checks, list) or not checks:
