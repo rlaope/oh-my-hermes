@@ -335,6 +335,20 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertIsNotNone(blocked)
         self.assertIn("criteria_evidence_missing", blocked["message"])
 
+    def test_reuse_requires_consistent_check_results(self) -> None:
+        self._prepare_lifecycle_reuse()
+        path = (self.home.omh / "runtime" / KANBAN_LIFECYCLE_STORE_DIR / lifecycle_board_ref("dev")
+                / "receipts" / "t_12345678.json")
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+        check = receipt["checks"][0]
+        for checks in ([dict(check, exit_code=1)], [dict(check, exit_code=False)], 42):
+            path.write_text(json.dumps(dict(receipt, checks=checks)), encoding="utf-8")
+            refused = call(action="settle", run="reused", node="verify", outcome="accepted")
+            self.assertEqual(refused.get("reason"), "criteria_evidence_missing", refused)
+        check["exit_code"] = 0
+        path.write_text(json.dumps(receipt), encoding="utf-8")
+        self.assertEqual(call(action="settle", run="reused", node="verify", outcome="accepted")["status"], "ok")
+
     def test_reuses_existing_lifecycle_receipt_on_clean_head_and_blocks_receipt_forgery(self) -> None:
         # Clean worktree matching an existing OMH kanban_verification_receipt/v1 satisfies the check without running handoff commands.
         self._prepare_lifecycle_reuse()
