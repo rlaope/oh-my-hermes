@@ -43,6 +43,8 @@ from .memory_recall_support import (
     _AGE_TIER_BOUNDS_DAYS,
     _AGE_TIER_WEIGHTS,
     _EXPIRES_SOON_DAYS,
+    _FAMILY_MATCH_LIMIT,
+    _FAMILY_MIN_NAMES,
     _INSPECTABLE_STALE_REASONS,
     _MEMORY_ATTENTION_RANK,
     _MEMORY_CADENCE_DEFAULTS,
@@ -226,6 +228,11 @@ def effective_recall_configuration() -> dict[str, object]:
             "query_closed_lists": "function_words_fillers_ko_runs_prefixes_ja_zh_cuts/v3",
             "listed_terms": "order_within_one_coverage_only/v1",
             "listed_word_kept_when": "no_content_term_past_two_latin_chars_or_all_caps_or_capitalized_mid_sentence/v2",
+            "parallel_summaries": {
+                "rule": "literal_named_phrase_strict_subset/v1",
+                "min_names": _FAMILY_MIN_NAMES,
+                "match_limit": _FAMILY_MATCH_LIMIT,
+            },
             "store_common_terms": {
                 "rule": "never_match_alone_unless_tagged_all_common_kept/v1",
                 "population": "live_distinct_candidates/v1",

@@ -18,7 +18,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
-import fnmatch
 import json
 import os
 from pathlib import Path
@@ -97,7 +96,7 @@ def utc_now() -> str:
 
 
 def memory_dir(omh_home: Path) -> Path:
-    return Path(omh_home) / "memory"
+    return (omh_home if isinstance(omh_home, Path) else Path(omh_home)) / "memory"
 
 
 def memory_index_path(omh_home: Path) -> Path:
@@ -142,7 +141,9 @@ def _store_root_for(directory: Path, omh_home: Path | None) -> Path:
         return Path(os.path.abspath(memory_dir(Path(omh_home).expanduser())))
     # Every store path is composed as `<omh_home>/memory/...`; the nearest
     # `memory` component is that root.
-    for candidate in (directory, *directory.parents):
+    if directory.name == "memory":
+        return directory
+    for candidate in directory.parents:
         if candidate.name == "memory":
             return candidate
     raise _store_refusal(directory, "a path outside any memory store", errno.EINVAL)
@@ -186,22 +187,28 @@ def ensure_private_dir(path: Path, *, omh_home: Path | None = None) -> None:
     resolved directory must also sit under the resolved root. ``omh_home``
     names the root exactly; without it the nearest ``memory`` component does.
     """
-    directory = Path(os.path.abspath(Path(path).expanduser()))
+    directory = path if isinstance(path, Path) else Path(path)
+    if not directory.is_absolute() or ".." in directory.parts:
+        directory = Path(os.path.abspath(directory.expanduser()))
     root = _store_root_for(directory, omh_home)
     try:
         relative = directory.relative_to(root)
     except ValueError:
         raise _store_refusal(directory, "a directory outside the memory store", errno.EXDEV) from None
-    root.parent.mkdir(parents=True, exist_ok=True)
+    if not root.parent.is_dir():
+        root.parent.mkdir(parents=True, exist_ok=True)
     current = root
     _ensure_store_component(current)
     for part in relative.parts:
         current = current / part
         _ensure_store_component(current)
-    real_root = os.path.normcase(os.path.realpath(root))
-    real_directory = os.path.normcase(os.path.realpath(directory))
-    if real_directory != real_root and not real_directory.startswith(real_root.rstrip(os.sep) + os.sep):
-        raise _store_refusal(directory, "a directory that resolves outside the memory store", errno.EXDEV)
+    # A root has no intervening components to resolve. It was checked
+    # above and the chmod opens the directory itself with O_NOFOLLOW.
+    if relative.parts:
+        real_root = os.path.normcase(os.path.realpath(root))
+        real_directory = os.path.normcase(os.path.realpath(directory))
+        if real_directory != real_root and not real_directory.startswith(real_root.rstrip(os.sep) + os.sep):
+            raise _store_refusal(directory, "a directory that resolves outside the memory store", errno.EXDEV)
     _chmod_private_dir(directory)
 
 
@@ -213,7 +220,8 @@ def guard_store_write(path: Path, *, omh_home: Path | None = None) -> None:
     refused with ``OSError``, so no write, chmod or open lands on what it
     points at.
     """
-    path = Path(path)
+    if not isinstance(path, Path):
+        path = Path(path)
     ensure_private_dir(path.parent, omh_home=omh_home)
     try:
         info = os.lstat(path)
@@ -428,10 +436,9 @@ def _read_object_at(
 _RowReader = Callable[[int, str], dict[str, Any] | None]
 
 
-def _scan_flat_store(
-    root: Path, section: str, *, read_at: _RowReader | None = None,
-) -> Iterator[tuple[dict[str, Any] | None, str]]:
-    """Open the store and its immediate child once, then stay on that directory."""
+@contextmanager
+def _open_flat_section(root: Path, section: str) -> Iterator[int]:
+    """Anchor a flat scan to one real child directory of the store."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     root_fd = os.open(root, flags)
     try:
@@ -439,6 +446,16 @@ def _scan_flat_store(
     finally:
         os.close(root_fd)
     try:
+        yield directory_fd
+    finally:
+        os.close(directory_fd)
+
+
+def _scan_flat_store(
+    root: Path, section: str, *, read_at: _RowReader | None = None,
+) -> Iterator[tuple[dict[str, Any] | None, str]]:
+    """Open the store and its immediate child once, then stay on that directory."""
+    with _open_flat_section(root, section) as directory_fd:
         with os.scandir(directory_fd) as entries:
             names = sorted(
                 entry.name for entry in entries
@@ -447,8 +464,6 @@ def _scan_flat_store(
         read = read_at or _read_object_at
         for name in names:
             yield read(directory_fd, name), name
-    finally:
-        os.close(directory_fd)
 
 
 def _iter_memory_json_files(
@@ -566,18 +581,31 @@ def _index_files(omh_home: Path, directory: Path) -> list[str]:
     relative paths. Only regular files qualify, and no symlink is followed.
     This is an inventory only: readers and writers still check their targets.
     """
+    root = memory_dir(omh_home)
+    prefix = directory.relative_to(root).as_posix()
+
+    def inventory(target: Path | int) -> list[str]:
+        with os.scandir(target) as entries:
+            return sorted(
+                f"{prefix}/{entry.name}"
+                for entry in entries
+                if os.path.normcase(entry.name).endswith(".json") and entry.is_file(follow_symlinks=False)
+            )
+
     if not directory.exists():
         return []
+    if _CAN_SCAN_AT and prefix in {"candidates", "records", "reviews"} and not directory.is_symlink():
+        # O_NOFOLLOW on both opens prevents a swapped directory redirecting
+        # the scan. Check that the same directory is still named at the end.
+        with _open_flat_section(root, prefix) as fd:
+            paths = inventory(fd)
+            if not os.path.samestat(os.fstat(fd), os.lstat(directory)):
+                raise _store_refusal(directory, "a changed index directory")
+            return paths
     assert_under_memory_root(omh_home, directory)
-    prefix = directory.relative_to(memory_dir(omh_home)).as_posix()
-    with os.scandir(directory) as entries:
-        safe_paths = [
-            f"{prefix}/{entry.name}"
-            for entry in entries
-            if fnmatch.fnmatch(entry.name, "*.json") and entry.is_file(follow_symlinks=False)
-        ]
+    paths = inventory(directory)
     assert_under_memory_root(omh_home, directory)
-    return sorted(safe_paths)
+    return paths
 
 
 def memory_scope_paths(omh_home: Path) -> list[Path]:

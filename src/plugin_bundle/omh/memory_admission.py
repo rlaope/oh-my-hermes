@@ -460,15 +460,17 @@ def capture_project_memory_candidate(
         # A review card still flags unverified copies. Demotion must keep
         # the Hermes original when its only match is not replayable.
         verify_match = on_duplicate == "skip" and source != "hermes_demotion"
+        # The skip path scopes matches before choosing the best wording.
+        # The reviewer path also needs out-of-scope duplicate warnings.
+        confined_only = on_duplicate == "skip"
         records = _capture_records(
-            omh_home, candidate=candidate, verify_summary=str(candidate.get("summary", "")) if verify_match else "", lock=lock
+            omh_home, candidate=candidate, verify_summary=str(candidate.get("summary", "")) if verify_match else "",
+            confined_only=confined_only, hint_admits=hint_admits, lock=lock,
         )
-        confined = _records_in_confinement(omh_home, candidate, records=records)
-        # A skipped capture or correction returns the held id directly, so
-        # its match must pass the same session lens as a suggested id.
-        if hint_admits is not None:
+        confined = records if confined_only else _records_in_confinement(omh_home, candidate, records=records)
+        if not confined_only and hint_admits is not None:
             confined = [record for record in confined if hint_admits(record)]
-        duplicate_of = _duplicate_in(confined if on_duplicate == "skip" else records, candidate)
+        duplicate_of = _duplicate_in(records, candidate)
         if duplicate_of and on_duplicate == "skip":
             return {
                 "schema_version": PROJECT_MEMORY_CAPTURE_SCHEMA_VERSION,
@@ -929,6 +931,7 @@ def _find_duplicate_record(omh_home: Path, summary: str, *, now: datetime | None
 
 def _capture_records(
     omh_home: Path, *, candidate: dict[str, Any] | None = None, verify_summary: str = "",
+    confined_only: bool = False, hint_admits: Callable[[dict[str, Any]], bool] | None = None,
     now: datetime | None = None, lock: StoreLock = memory_store_lock,
 ) -> list[dict[str, Any]]:
     """A failed approval can leave a record without the review that makes it usable.
@@ -942,12 +945,23 @@ def _capture_records(
     key = normalized_summary_key(verify_summary)
     reviews = None
     records = []
+    admits = None
+    if confined_only and candidate is not None:
+        confinement = _record_confinement(candidate)
+
+        def admits(row: dict[str, Any]) -> bool:
+            return (
+                _classify_record_expiry(row, now=now) != "expired"
+                and _record_confinement(row) == confinement
+                and (hint_admits is None or hint_admits(row))
+            )
+
     rows = (
-        matching_records(omh_home, candidate, SIMILAR_WORDING_JACCARD_PCT)
+        matching_records(omh_home, candidate, SIMILAR_WORDING_JACCARD_PCT, admits=admits)
         if candidate is not None else read_project_memory_records(omh_home)
     )
     for record in rows:
-        if _classify_record_expiry(record, now=now) == "expired":
+        if admits is None and _classify_record_expiry(record, now=now) == "expired":
             continue
         if _matchable_summary_key(key) and normalized_summary_key(str(record.get("summary", ""))) == key:
             admission = record.get("admission")
@@ -1012,16 +1026,13 @@ def _records_in_confinement(
     """
     if records is None:
         records = _capture_records(omh_home, now=now)
-    scope = candidate.get("scope") if isinstance(candidate.get("scope"), dict) else {}
-    principal = _subject_principal(candidate)
-    audience = _audience_key(candidate)
-    confined: list[dict[str, Any]] = []
-    for record in records:
-        record_scope = record.get("scope") if isinstance(record.get("scope"), dict) else {}
-        if record_scope != scope or _subject_principal(record) != principal or _audience_key(record) != audience:
-            continue
-        confined.append(record)
-    return confined
+    confinement = _record_confinement(candidate)
+    return [record for record in records if _record_confinement(record) == confinement]
+
+
+def _record_confinement(record: dict[str, Any]) -> tuple[object, ...]:
+    scope = record.get("scope") if isinstance(record.get("scope"), dict) else {}
+    return scope, _subject_principal(record), _audience_key(record)
 
 
 _HELD_CANDIDATE_STATUSES = ("pending_review", "blocked_review_required")

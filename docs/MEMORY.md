@@ -59,16 +59,24 @@ runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
   Replay checks can be reused only for the same fresh record and review
   objects with no pending operation, source or time dependency. Scope,
   principal, perspective, pins, usage and the delivery budget are checked on
-  every turn. Capture retains hashed filters and packed file identities for
-  up to 131,072 entries per section to rule out impossible matches.
-  It reopens potential matches and checks their approvals before use.
+  every turn. Equal term counts and length bands can reuse a score within
+  one selection. Queries and scores are discarded after that selection.
+  Capture retains hashed filters, packed file identities and a coarse
+  approval ordering key for up to 131,072 files per section. After finding
+  a visible similarity candidate, the skip-on-duplicate path can rule out
+  weaker hints using an upper bound on term overlap. Exact duplicates,
+  subject holders and unresolved ties still require reading the files.
 - **Expiry reminders**. An attended session can retain a records-directory
   fingerprint and the earliest possible deadline across current and legacy
   records, including those with missing reviews. With an unchanged fingerprint and no deadline in
   the look-ahead window, there is nothing to count. Once a deadline
   approaches, the provider checks the records and applicable reviews again.
-  This hint holds no record bodies and skips no delivery check. It is
-  disabled above 131,072 files or when a reliable scan is unavailable.
+  Expiry can reuse the provider's decoded rows only if the file count
+  proves complete coverage at the current fingerprint. A missing review,
+  a legacy file or an incomplete read forces the regular record scan.
+  The deadline shortcut is disabled above 131,072 files or when a reliable
+  scan is unavailable. Periodic advice reads pins directly and checks
+  each home's reviewed rows against its own fresh directory fingerprints.
 - **Closet / Drawer, `wing`/`room`, and wiki export**: Credential-like text is
   rejected before any drawer write (`contains_credential_like_material`), and
   `read_drawer` refuses symlinks/junctions and never exposes a drawer unless
@@ -1499,6 +1507,24 @@ This is not idf. No term gains weight for being rare; a majority term only
 loses the power to match by itself. Like `no_query_overlap`,
 `common_terms_only` is a relevance cut and not an eligibility one, so the
 `omh reminder:` line still asks about an open record held back that way.
+
+A repeated opening phrase can also produce `common_terms_only` in a
+mixed store. For example, “Which gate does shuttle Orion leave from?”
+can match several “Shuttle … leaves from gate …” records. When three or
+more distinct names appear in the same position in one scope, the selector
+can withhold peers that share only a strict subset of the requested terms.
+It looks for a direct English or Korean question or named comparison.
+A capitalized name absent between two matching words can also withhold
+the family when every member lacks precisely that term. This is a lexical
+heuristic. It can leave extra records for unfamiliar phrasing.
+
+The check uses live matches only, examines the first four possible name
+positions and skips families with fewer than three alternatives. It runs
+only when the store-wide common-term rule found no common term and at most
+256 live matches need consideration. Tags that hit the query, additional
+unmatched topics and broad requests keep the ordinary ranking. Pins,
+semantic matches, graph matches and the subject correction rules still
+apply.
 
 A record can declare a `subject` (see The model-driven loop). Two records in
 one scope that declare the same subject are two values of one thing. The
@@ -3020,6 +3046,11 @@ executions on fixtures, not native Hermes sessions, host delivery, or model-use
 observations.
 
 Maintainers can measure the provider separately in a disposable profile.
+`PYTHONPATH=. uv run python tools/benchmarks/memory_focus.py --repeats 3`
+counts full target summaries, unrelated records and returned characters
+for fresh English and Korean lookups, lists and misses. It measures the
+provider's prefetch block before Hermes wraps it for a model request.
+It does not estimate token billing or answer accuracy.
 `uv run python tools/benchmarks/memory_runtime.py prefetch --records 10000 --repeats 3`
 reports first-pass and warm samples, including separate Python allocation
 peaks. `uv run python tools/benchmarks/memory_soak.py --records 1000 --duration-seconds 86400 --interval-seconds 60`

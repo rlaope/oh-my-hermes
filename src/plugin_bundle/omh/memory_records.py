@@ -260,10 +260,11 @@ class _DecodedHome:
     records: list[dict[str, Any]]
     missing: list[dict[str, Any]]
     size: int
+    covers_all_records: bool
 
 
-def _home_stamp(directory: Path) -> tuple[bytes, bytes] | None:
-    records = directory_fingerprint(directory / "records", max_files=_MAX_WINDOW_ROWS)
+def _home_stamp(directory: Path, *, file_count: list[int] | None = None) -> tuple[bytes, bytes] | None:
+    records = directory_fingerprint(directory / "records", max_files=_MAX_WINDOW_ROWS, file_count=file_count)
     reviews = directory_fingerprint(directory / "reviews", max_files=_MAX_WINDOW_ROWS) if records is not None else None
     return (records, reviews) if records is not None and reviews is not None else None
 
@@ -278,6 +279,30 @@ class RecordReadWindow:
     def clear(self) -> None:
         self._homes.clear()
         self.memo = LiveReplayMemo()
+
+    def complete_records(self, directory: Path, stamp: bytes) -> list[dict[str, Any]] | None:
+        """Expiry also counts legacy records and considers unreviewed deadlines.
+
+        One decoded record can come from at most one file. Reuse these rows
+        only if they cover the entire directory at the caller's fresh stamp.
+        """
+        home = self._homes.get(directory)
+        if home is None or not home.covers_all_records or home.stamp[0] != stamp:
+            return None
+        return home.records
+
+    def current_reviews(self, directory: Path) -> dict[str, dict[str, object]] | None:
+        home = self._homes.get(directory)
+        if home is None or directory_fingerprint(directory / "reviews", max_files=_MAX_WINDOW_ROWS) != home.stamp[1]:
+            return None
+        return home.reviews
+
+    def reviewed_rows(self, directory: Path) -> tuple[list[dict[str, Any]], dict[str, dict[str, object]]] | None:
+        """Return this home's own reviewed rows only while both inputs still match."""
+        home = self._homes.get(directory)
+        if home is None or _home_stamp(directory) != home.stamp:
+            return None
+        return home.records, home.reviews
 
     def read(
         self, directory: Path, unreadable: list[str],
@@ -307,8 +332,11 @@ class RecordReadWindow:
                         return reviews, records, missing
                     if size > remaining:
                         return reviews, records, missing
-            if before == _home_stamp(directory):
-                self._homes[directory] = _DecodedHome(before, reviews, records, missing, size)
+            file_count: list[int] = []
+            if before == _home_stamp(directory, file_count=file_count):
+                self._homes[directory] = _DecodedHome(
+                    before, reviews, records, missing, size, covers_all_records=file_count == [len(records)],
+                )
         return reviews, records, missing
 
 
@@ -332,7 +360,6 @@ def read_record_store_snapshot(
     seen: set[str] = set()
     reviews: dict[str, dict[str, object]] = {}
     usage: dict[str, dict[str, object]] = {}
-    pins: set[str] = set()
     memory_dirs: list[Path] = []
     record_memory_dirs: list[tuple[str, Path]] = []
     guards: list[dict[str, Any]] = []
@@ -367,13 +394,12 @@ def read_record_store_snapshot(
             reviews.setdefault(review_id, review)
         for record_id, entry in _read_usage(memory_dir / "usage.json").items():
             usage.setdefault(record_id, entry)
-        pins.update(_read_pins(memory_dir / "pins.json"))
     return RecordStoreSnapshot(
         records=tuple(records),
         reviews=reviews,
         operation_states=_operation_states(homes, records),
         usage=usage,
-        pins=frozenset(pins),
+        pins=frozenset(read_record_pins(homes)),
         home_digests=tuple(_sha256(str(Path(home).expanduser().resolve())) for home in homes),
         unreadable=tuple(unreadable),
         store_read_error=any(name in (RECORDS_DIRECTORY_LABEL, REVIEWS_DIRECTORY_LABEL) for name in unreadable),
@@ -932,6 +958,11 @@ def _query_key_seen(value: object, query_keys: list[str]) -> dict[str, str]:
     if not isinstance(value, dict):
         return {}
     return {key: str(value[key])[:40] for key in query_keys if isinstance(value.get(key), str) and value.get(key)}
+
+
+def read_record_pins(homes: Sequence[Path]) -> set[str]:
+    """Read the same union as a full snapshot without opening unrelated stores."""
+    return {record_id for home in homes for record_id in _read_pins(Path(home).expanduser() / "memory" / "pins.json")}
 
 
 def _read_pins(path: Path) -> set[str]:

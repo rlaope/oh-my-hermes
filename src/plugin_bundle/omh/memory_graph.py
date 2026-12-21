@@ -69,7 +69,12 @@ VALID_RELATIONS = (
 _VALID_RELATION_SET = frozenset(VALID_RELATIONS)
 
 # Entity token pattern for English, kebab/snake/dotted identifiers, paths, and CJK/Korean nouns.
-_ENTITY_TOKEN = r"[A-Za-z0-9가-힣\u4e00-\u9fff][A-Za-z0-9가-힣\u4e00-\u9fff_.:/\-]{0,79}"
+# Only the Latin branch needs case folding. Applying IGNORECASE to a
+# combined range makes the regex compiler visit every Hangul and Han
+# code point for each occurrence of a token in the relation grammar.
+_ASCII_ENTITY_TOKEN = r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}"
+_CJK_CHAR = r"(?-i:[가-힣\u4e00-\u9fff])"
+_ENTITY_TOKEN = rf"(?:[A-Za-z0-9]|{_CJK_CHAR})(?:[A-Za-z0-9_.:/-]|{_CJK_CHAR}){{0,79}}"
 
 _PATH_ENTITY_RE = re.compile(
     r"(?<![A-Za-z0-9_.-])(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9]{1,12})?(?![A-Za-z0-9_.-])"
@@ -227,21 +232,30 @@ class _RelationPatterns(NamedTuple):
 
 @lru_cache(maxsize=1)
 def _relation_patterns() -> _RelationPatterns:
-    # Compiling case-insensitive ranges spanning Hangul and CJK dominates
-    # graph import. Only text extraction needs them, never plugin registration.
+    # Keep compilation off the plugin registration path. An ASCII input
+    # cannot match a Han or Hangul entity, so it needs no wide ranges.
+    return _compile_relation_patterns(_ASCII_ENTITY_TOKEN)
+
+
+@lru_cache(maxsize=1)
+def _unicode_relation_patterns() -> _RelationPatterns:
+    return _compile_relation_patterns(_ENTITY_TOKEN)
+
+
+def _compile_relation_patterns(token: str) -> _RelationPatterns:
     return _RelationPatterns(
         switch_from_to=re.compile(
-            rf"(?i)\b(?:switched|migrated|moved)\s+(?P<src>{_ENTITY_TOKEN})\s+from\s+(?P<old>{_ENTITY_TOKEN})\s+to\s+(?P<new>{_ENTITY_TOKEN})"
+            rf"(?i)\b(?:switched|migrated|moved)\s+(?P<src>{token})\s+from\s+(?P<old>{token})\s+to\s+(?P<new>{token})"
         ),
         replace_with=re.compile(
-            rf"(?i)\b(?:replace|replaced|replacing)\s+(?P<old>{_ENTITY_TOKEN})\s+(?:with|by)\s+(?P<new>{_ENTITY_TOKEN})"
+            rf"(?i)\b(?:replace|replaced|replacing)\s+(?P<old>{token})\s+(?:with|by)\s+(?P<new>{token})"
         ),
         owner_active=re.compile(
-            rf"(?i)(?P<owner>{_ENTITY_TOKEN})\s+(?:owns|maintains|manages)\s+(?P<src>{_ENTITY_TOKEN})"
+            rf"(?i)(?P<owner>{token})\s+(?:owns|maintains|manages)\s+(?P<src>{token})"
         ),
-        direct=tuple((relation, re.compile(source)) for relation, source in _DIRECT_RELATION_SOURCES),
+        direct=tuple((relation, re.compile(source.replace(_ENTITY_TOKEN, token))) for relation, source in _DIRECT_RELATION_SOURCES),
         decided_bare=re.compile(
-            rf"(?i)\b(?:decided|decision|chose|agreed)\s+(?:to\s+)?(?:use\s+|adopt\s+|keep\s+)?(?P<dst>{_ENTITY_TOKEN})"
+            rf"(?i)\b(?:decided|decision|chose|agreed)\s+(?:to\s+)?(?:use\s+|adopt\s+|keep\s+)?(?P<dst>{token})"
         ),
     )
 
@@ -475,7 +489,7 @@ def extract_relations_from_text(
     if not safe_text:
         return results
 
-    patterns = _relation_patterns()
+    patterns = _relation_patterns() if safe_text.isascii() else _unicode_relation_patterns()
     for match in patterns.switch_from_to.finditer(safe_text):
         _emit(match.group("src"), "uses", match.group("new"))
         _emit(match.group("old"), "replaced_with", match.group("new"))

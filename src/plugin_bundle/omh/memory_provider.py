@@ -177,6 +177,7 @@ from .memory_records import (
     prefetch_required_scope_kinds,
     prefetch_scope_allowlist,
     prepare_prefetch_records,
+    read_record_pins,
     read_record_store_snapshot,
     read_served_counts,
     record_served,
@@ -377,7 +378,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # with the pack and becomes `returned_to_host` only when prefetch runs;
         # it never claims the host delivered it or a model used it.
         self._read_window = RecordReadWindow()
-        self._expiry_window = ExpiryReadWindow(lambda path: directory_fingerprint(path, max_files=131072))
+        self._expiry_window = ExpiryReadWindow(
+            lambda path: directory_fingerprint(path, max_files=131072), decoded=self._read_window,
+        )
         self._prepared_receipt: dict[str, Any] | None = None
         self._served_receipt: dict[str, Any] | None = None
         # The one `omh reminder:` line the rendered pack asks about an open
@@ -1810,14 +1813,13 @@ class OmhMemoryProvider(_MemoryProviderBase):
             if reading is not None
             else {}
         )
-        record_expiry = (
-            count_record_expiry(
-                self._omh_home, now=moment,
-                _window=self._expiry_window if self._attended and not self._guest else None,
-            )
-            if count_expiry and not self._shared_surface
-            else {"expired": 0, "expiring_soon": 0}
-        )
+        record_expiry = {"expired": 0, "expiring_soon": 0}
+        if count_expiry and not self._shared_surface:
+            with self._render_lock:
+                record_expiry = count_record_expiry(
+                    self._omh_home, now=moment,
+                    _window=self._expiry_window if self._attended and not self._guest else None,
+                )
         return (
             plan,
             {
@@ -2002,8 +2004,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         """
         try:
             homes = self._record_homes()
-            snapshot = read_record_store_snapshot(homes)
-            held = set(snapshot.pins) | {
+            held = read_record_pins(homes) | {
                 str(block.source_record_identity.get("id", ""))
                 for block in blocks
                 if block.tier == SYSTEM_TIER and isinstance(block.source_record_identity, dict)
@@ -2017,7 +2018,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
             for home in homes:
                 for record_id, entry in read_served_counts(home).items():
                     served.setdefault(record_id, entry)
-                for record in read_approved_records(home):
+                with self._render_lock:
+                    approved = read_approved_records(home, _window=self._read_window if not self._guest else None)
+                for record in approved:
                     record_id = str(record.get("record_id", "") or "")
                     if record_id and record_id not in seen:
                         seen.add(record_id)

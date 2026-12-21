@@ -309,14 +309,18 @@ def _checked_bytes(name: str | Path, *, dir_fd: int | None = None) -> bytes | No
         return None
 
 
-def directory_fingerprint(directory: Path, *, max_files: int | None = None) -> bytes | None:
+def directory_fingerprint(
+    directory: Path, *, max_files: int | None = None, file_count: list[int] | None = None,
+) -> bytes | None:
     """Fingerprint a flat canonical JSON directory for a bounded read window.
 
     A reuse hint only. The caller must compare successful scans bracketing
     the original read, then recheck on reuse. No directory-mtime shortcut:
     an in-place edit need not touch the directory. Fail closed on platforms
     without reliable POSIX inode/change times and no-follow directory scans.
-    A caller with a bounded window can stop at its input file limit.
+    A caller with a bounded window can stop at its input file limit. On
+    success, an optional count reports every JSON file in this same scan,
+    including legacy and unreviewed rows that a recall reader might omit.
     """
     if os.name != "posix" or os.scandir not in os.supports_fd or os.open not in os.supports_dir_fd:
         return None
@@ -358,6 +362,8 @@ def directory_fingerprint(directory: Path, *, max_files: int | None = None) -> b
     rows.sort()
     for row in rows:
         digest.update(row)
+    if file_count is not None:
+        file_count.append(len(rows))
     return digest.digest()
 
 
