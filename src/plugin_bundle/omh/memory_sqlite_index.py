@@ -42,7 +42,7 @@ from typing import Any
 
 from . import memory_store_io as store
 from ._memory_capture_origin import capture_origins
-from ._memory_capture_scan import CaptureSeed, _MAX_FILES
+from ._memory_capture_scan import CaptureSeed, _MAX_FILES, absence_check, restore_filters
 from .memory_recall_support import (
     _memory_index_terms,
     _memory_query_split,
@@ -315,6 +315,7 @@ def _checked_bytes(name: str | Path, *, dir_fd: int | None = None) -> bytes | No
 
 def directory_fingerprint(
     directory: Path, *, max_files: int | None = None, file_count: list[int] | None = None,
+    require: Callable[[int, str, os.stat_result, bytes | None], bool] | None = None,
 ) -> bytes | None:
     """Fingerprint a flat canonical JSON directory for a bounded read window.
 
@@ -349,18 +350,21 @@ def directory_fingerprint(
                     info = entry.stat(follow_symlinks=False)
                     if not stat.S_ISREG(info.st_mode) or not info.st_ino:
                         return None
+                    data = None
                     identity_row = _file_id(info) + os.fsencode(entry.name) + b"\x00"
                     if _coarse_clock(info.st_ctime_ns):
                         data = _checked_bytes(entry.name, dir_fd=fd)
                         if data is None:
                             return None
                         identity_row += hashlib.sha256(data).digest()
+                    if require is not None and not require(fd, entry.name, info, data):
+                        return None
                     rows.append(identity_row)
             if not _is_safe_directory(directory.parent) or _file_id(directory.lstat()) != identity:
                 return None
         finally:
             os.close(fd)
-    except (OSError, ValueError, OverflowError, struct.error):
+    except (OSError, ValueError, RecursionError, OverflowError, struct.error):
         return None
     digest = hashlib.sha256(identity)
     rows.sort()
@@ -552,6 +556,29 @@ def _open_readonly_safe(
             return None
     except sqlite3.Error:
         return None
+
+
+def restore_owner_filters(memory_dir: Path) -> tuple[bool, bytes | None]:
+    """Skip decoding the corpus on a returning owner's first empty turn.
+
+    A successful restore only supplies a negative filter. Check the entire
+    records directory before declaring that expiry has nothing to count.
+    """
+    if os.name != "posix" or not store._CAN_SCAN_AT:
+        return False, None
+    conn = _open_readonly_safe(memory_dir, sqlite_index_path(memory_dir))
+    if conn is None:
+        return False, None
+    try:
+        if not _schema_is_current(conn) or not restore_filters(conn, memory_dir):
+            return False, None
+    except (OSError, sqlite3.Error, ValueError, struct.error):
+        return False, None
+    finally:
+        conn.close()
+    directory = memory_dir / "records"
+    stamp = directory_fingerprint(directory, max_files=_MAX_FILES, require=absence_check(directory))
+    return True, stamp
 
 
 def _has_fts5_table(conn: sqlite3.Connection) -> bool:
@@ -917,12 +944,15 @@ def _sync_kind_on_connection(
         fts_delete_filenames.extend(deleted)
         deleted_record_ids = _deleted_embedding_ids(conn, deleted)
 
-    if deleted or to_upsert:
+    # An existing owner cache can have valid origin tags but no usable
+    # filter after an upgrade or partial loss. Backfill it once even when
+    # no canonical file changed.
+    if deleted or to_upsert or (origins is not None and seed is not None and not seed.has_filter(conn)):
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         with conn:
-            if origins is not None:
-                origins.publish(conn)
+            if origins is not None and seed is not None:
+                origins.publish(conn, seed.packed())
             if deleted:
                 conn.executemany(
                     "DELETE FROM indexed_files WHERE kind = ? AND filename = ?",

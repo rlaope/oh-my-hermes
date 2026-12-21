@@ -389,3 +389,74 @@ call, then compare the resulting bytes with sorted two-space JSON plus
 a final newline. The 7,500,297 bytes matched. Peak traced allocations
 during that write fell from 26,427,985 to 747,188 bytes. This excludes
 the original lists of paths and measures only the index writer.
+
+## Starting a session and saving before the first question
+
+Use the populated-store protocol above with the same 100,000 synthetic
+records, 100,000 reviews and 20,000 out-of-scope records on the same arm64
+Mac. Hermes Agent `a6a705983d`, CPython 3.11.16 and SQLite 3.53.1 were
+held fixed. Run the first complete base (`6864edc8a`) and final
+(`681c3c6b9`) source revisions once each in each starting state. Each
+process gets an independent copy of the same JSON files. As above, prepare
+the indexed state with a prior owner process at seed 827, verify all
+indexed filenames and payloads, then measure at seed 15. Do not flush OS
+file caches. Index preparation, fixture copying and verification are
+outside the timed stages.
+
+Measure owner initialization, five individual saves, a queued prefetch
+for the first saved fact, and shutdown. Report the first call and the
+median of calls two through five. The totals use all five individual
+calls, including any similarity hints. CPU is process time. Each paired
+result describes these particular runs on a shared machine.
+
+### No initial index
+
+| Stage | Base wall (s) | Final wall (s) | Base CPU (s) | Final CPU (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Initialization | 59.695 | 43.471 | 41.732 | 22.456 |
+| First save | 2.347 | 1.108 | 1.683 | 1.074 |
+| Initialization + first save | 62.043 | 44.579 | 43.415 | 23.530 |
+| Median of saves 2–5 | 2.980 | 2.336 | 2.431 | 2.032 |
+| First targeted prefetch | 10.939 | 26.104 | 10.450 | 24.400 |
+| Initialization + five saves + prefetch | 85.063 | 80.139 | 63.752 | 56.195 |
+| Shutdown | 54.612 | 54.642 | 53.529 | 53.243 |
+| All timed stages | 139.675 | 134.781 | 117.281 | 109.438 |
+
+Peak process RSS was 1,487.32 MB on the base and 1,393.97 MB on the final build.
+
+### Index prepared by the same revision
+
+| Stage | Base wall (s) | Final wall (s) | Base CPU (s) | Final CPU (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Initialization | 31.270 | 0.946 | 29.430 | 0.941 |
+| First save | 1.747 | 1.116 | 1.362 | 1.027 |
+| Initialization + first save | 33.017 | 2.062 | 30.793 | 1.968 |
+| Median of saves 2–5 | 2.003 | 1.700 | 1.907 | 1.696 |
+| First targeted prefetch | 12.021 | 24.190 | 11.144 | 23.742 |
+| Initialization + five saves + prefetch | 53.609 | 33.055 | 49.875 | 32.475 |
+| Shutdown | 54.995 | 55.251 | 54.233 | 54.051 |
+| All timed stages | 108.604 | 88.306 | 104.108 | 86.526 |
+
+Peak process RSS was 1,365.84 MB on the base and 1,318.75 MB on the final build.
+
+The prior index build took 35.21 and 34.25 seconds respectively.
+The SQLite file grew from 322.28 MB to 338.59 MB. Only the indexed
+restart met the three-second initialization target. Neither starting
+state met the 50 ms synchronous save target. A large first import still
+reads the canonical files. Every save still checks live file identities
+and publishes a complete path inventory.
+
+The first real query is slower in both states. It now pays for selection
+and policy checks that the old provider performed before any question.
+Compare the end-to-end row above before attributing the shorter startup
+to saved work. An intermediate build (`785b02cc2`, before the string
+scan changes) took 94.262 seconds without an index and 35.450 seconds
+with an index through the first prefetch. Its unindexed run overlapped
+local checks. These observations were excluded from the final source
+comparison.
+
+Both measured revisions in both starting states returned five successful
+`remembered` and `replay_ready` receipts. All five summaries, linked
+approvals and payload digests matched, all five facts appeared in the
+first targeted prefetch, and shutdown produced 80,000 active graph edges.
+No LLM or remote chat service participated.

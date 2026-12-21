@@ -12,15 +12,19 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import stat
 import struct
 from typing import Any, Generic, TypeVar
+import zlib
 
 from . import memory_store_io as store
-from ._memory_capture_origin import FILE_ID, CaptureOrigins
+from ._memory_capture_origin import FILE_ID, CaptureOrigins, read_filter
 from .memory_recall_support import (
     _approval_order,
     _redact_admitted_text,
@@ -30,8 +34,8 @@ from .memory_recall_support import (
     record_subject,
 )
 
-# Keep only process-local hashes, file metadata and a coarse tie-break
-# order. No summaries, terms or eligibility decisions survive a call.
+# Filters contain only hashes, file identities and conservative bounds.
+# Never serialize untrusted Python objects or persist eligibility decisions.
 _MAX_FILES = 131_072
 # Preserve every component rather than reducing file identity to a hash.
 # A single 48-byte key avoids retaining a tuple and six Python integers.
@@ -111,6 +115,7 @@ class _RecordKeys:
     term_count: int
     term_mask: int
     order: int
+    possible_expiry: bool
 
 
 _records = _Memo[_RecordKeys]()
@@ -118,10 +123,25 @@ _candidates = _Memo[int]()
 _reviews = _Memo[int]()
 
 
+def _digest(value: str) -> int:
+    # Unlike hash(), the filter must compare equal across interpreter seeds.
+    raw = value.encode("utf-8", "surrogatepass")
+    return int.from_bytes(hashlib.blake2b(raw, digest_size=8).digest(), "little")
+
+
+def _possible_expiry(record: _Row) -> bool:
+    # Over-include both sources, even when ttl overrides retention.
+    for section in ("ttl", "retention"):
+        value = record.get(section)
+        if isinstance(value, dict) and value.get("expires_at") not in (None, ""):
+            return True
+    return False
+
+
 def _mask(terms: frozenset[str]) -> int:
     bits = 0
     for term in terms:
-        bits |= 1 << (hash(term) & 255)
+        bits |= 1 << (zlib.crc32(term.encode("utf-8", "surrogatepass")) & 255)
     return bits
 
 
@@ -146,20 +166,65 @@ def _order_bucket(record: _Row) -> int:
 
 def _record_keys(record: _Row) -> _RecordKeys:
     summary = str(record.get("summary", ""))
-    key = hash(normalized_summary_key(summary))
+    key = _digest(normalized_summary_key(summary))
     # Selection clips unusually long summaries. A protected value can
     # coalesce only with "[redacted]", which always uses the full reader.
     terms = memory_summary_terms(summary) if len(summary) <= 500 else None
-    displayed = key if terms is not None else hash(normalized_summary_key(_redact_admitted_text(summary)))
+    displayed = key if terms is not None else _digest(normalized_summary_key(_redact_admitted_text(summary)))
     return _RecordKeys(
-        hash(str(record.get("record_id", ""))),
-        hash(record_subject(record)),
+        _digest(str(record.get("record_id", ""))),
+        _digest(record_subject(record)),
         key,
         displayed,
         len(terms) if terms is not None else -1,
         _mask(terms) if terms is not None else 0,
         _order_bucket(record),
+        _possible_expiry(record),
     )
+
+
+_RECORD = struct.Struct("<40sQQQQh32sQ?")
+_REVIEW = struct.Struct("<40sQ")
+
+
+def restore_filters(conn: sqlite3.Connection, root: Path) -> bool:
+    """Restore only metadata. The next scan re-lists and re-stats every file."""
+    records = read_filter(conn, root / "records", maximum=_MAX_FILES * _RECORD.size)
+    reviews = read_filter(conn, root / "reviews", maximum=_MAX_FILES * _REVIEW.size)
+    if not records or not reviews or len(records) % _RECORD.size or len(reviews) % _REVIEW.size:
+        return False
+    prefix = _DIRECTORY_KEY.pack(hash((root / "records").absolute()))
+    _records.entries = {
+        prefix + identity: _RecordKeys(rid, subject, summary, displayed, count, int.from_bytes(bits, "little"), order, expiry)
+        for identity, rid, subject, summary, displayed, count, bits, order, expiry in _RECORD.iter_unpack(records)
+    }
+    prefix = _DIRECTORY_KEY.pack(hash((root / "reviews").absolute()))
+    _reviews.entries = {prefix + identity: key for identity, key in _REVIEW.iter_unpack(reviews)}
+    return True
+
+
+def absence_check(directory: Path) -> Callable[[int, str, os.stat_result, bytes | None], bool]:
+    """A clock-aligned, edited or newly added file must speak for itself."""
+    keys = _records.entries
+    directory_key = hash(directory.absolute())
+
+    def check(fd: int, name: str, info: os.stat_result, data: bytes | None) -> bool:
+        stamp = _pack_stamp(info, directory_key)
+        if stamp is not None and (cached := keys.get(stamp)) is not None:
+            return not cached.possible_expiry
+        if data is not None:
+            # Coarse clocks must inspect exactly the fingerprinted bytes.
+            text = data.decode("utf-8")
+        else:
+            if stamp is None or info.st_size > 1024 * 1024:
+                return False
+            text, opened = store._read_text_at(fd, name)
+            if _pack_stamp(opened, directory_key) != stamp:
+                return False
+        row = json.loads(text)
+        return isinstance(row, dict) and not _possible_expiry(row)
+
+    return check
 
 
 class CaptureSeed:
@@ -177,7 +242,7 @@ class CaptureSeed:
     def _add(self, stamp: bytes, data: _Row) -> None:
         keys = self.memo.entries.get(stamp)
         if keys is None:
-            keys = _record_keys(data) if self.records else hash(str(data.get("review_id", "")))
+            keys = _record_keys(data) if self.records else _digest(str(data.get("review_id", "")))
         self.current[stamp] = keys
 
     def cached(self, entry: tuple[str, int, int, int, int], text: str, data: _Row) -> bool:
@@ -206,6 +271,23 @@ class CaptureSeed:
         with store._open_flat_section(self.directory.parent, self.directory.name) as fd:
             yield read
 
+    def has_filter(self, conn: sqlite3.Connection) -> bool:
+        layout = _RECORD if self.records else _REVIEW
+        data = read_filter(conn, self.directory, maximum=_MAX_FILES * layout.size)
+        return bool(data) and len(data) % layout.size == 0
+
+    def packed(self) -> bytes:
+        # Omit the directory prefix, which uses this process's hash seed.
+        if not self.records:
+            return b"".join(_REVIEW.pack(stamp[8:], key) for stamp, key in self.current.items())
+        return b"".join(
+            _RECORD.pack(
+                stamp[8:], key.record_id, key.subject, key.summary, key.displayed, key.term_count,
+                key.term_mask.to_bytes(32, "little"), key.order, key.possible_expiry,
+            )
+            for stamp, key in self.current.items()
+        )
+
     def publish(self) -> None:
         self.memo.entries = self.current
 
@@ -216,14 +298,15 @@ def matching_records(
     """Keep a superset of all duplicates, subject holders and similarity hints."""
     summary = str(candidate.get("summary", ""))
     normalized = normalized_summary_key(summary)
-    key = hash(normalized)
+    key = _digest(normalized)
     subject = record_subject(candidate)
+    subject_key = _digest(subject) if subject else None
     terms = memory_summary_terms(summary)
     mask = _mask(terms)
     best_shared, best_union, best_order = threshold, 100, 0
 
     def possible(other: _RecordKeys) -> bool:
-        if key == other.summary or (subject and hash(subject) == other.subject) or other.term_count < 0:
+        if key == other.summary or subject_key == other.subject or other.term_count < 0:
             return True
         # An absent bit proves at least one query term is absent. A hash
         # collision can only increase this upper bound on the intersection.
@@ -273,10 +356,10 @@ def matching_candidates(home: Path, key: str) -> Iterator[_Row]:
 
 
 def matching_reviews(home: Path, review_ids: set[str]) -> dict[str, _Row]:
-    wanted = set(map(hash, review_ids))
+    wanted = set(map(_digest, review_ids))
 
     def project(row: _Row) -> int:
-        return hash(str(row.get("review_id", "")))
+        return _digest(str(row.get("review_id", "")))
 
     return store.index_project_memory_reviews([
         row for row, _ in _matching_files(home, "reviews", _reviews, project, wanted.__contains__)
@@ -286,7 +369,7 @@ def matching_reviews(home: Path, review_ids: set[str]) -> dict[str, _Row]:
 
 def unique_hint_records(home: Path, wanted: set[str]) -> list[_Row] | None:
     """Only the named rows when no duplicate or subject could change the verdict."""
-    ids = set(map(hash, wanted))
+    ids = set(map(_digest, wanted))
     counts: Counter[int] = Counter()
 
     def include(keys: _RecordKeys) -> bool:
@@ -301,6 +384,6 @@ def unique_hint_records(home: Path, wanted: set[str]) -> list[_Row] | None:
         return None
     for row in rows:
         displayed = normalized_summary_key(_redact_admitted_text(str(row.get("summary", ""))))
-        if record_subject(row) or row.get("operation_id") or displayed == "[redacted]" or counts[hash(displayed)] != 1:
+        if record_subject(row) or row.get("operation_id") or displayed == "[redacted]" or counts[_digest(displayed)] != 1:
             return None
     return rows
