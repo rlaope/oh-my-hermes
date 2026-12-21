@@ -315,41 +315,74 @@ against incremental insertion and exercises historical backfills.
 
 ## First save into a populated OMH store
 
-Compare `5568f40d5` to `e6990671c` on the same arm64 Mac with Python
+Compare `5568f40d5` to `90ba2ba5f` on the same arm64 Mac with Python
 3.11.16, SQLite 3.53.1 and Hermes Agent `a6a705983d`. This isolates the
 OMH plugin. Hermes' built-in memory files start empty in both arms.
 There is no model call, network request or chat delivery.
 
 For each arm, use a fresh process with `PYTHONHASHSEED=15` and a disposable
 copy of the 100,000-record service fixture above, including all 100,000
-reviews and 20,000 out-of-scope records. Start with no SQLite index or
-graph. Initialize a CLI owner through Hermes' MemoryManager, then call
-`omh_remember` with action `save` for the first five flight summaries
-above. Time initialization, each synchronous tool call, one provider
-prefetch for the first flight and shutdown separately. File checks and
-fixture creation are outside those clocks. Both processes used the same
-input bytes. The OS disk cache was not flushed.
+reviews and 20,000 out-of-scope records. Use the two starting states below,
+each without a graph. Initialize a CLI owner through Hermes'
+MemoryManager, then call `omh_remember` with action `save` for the first
+five flight summaries above. Time initialization, each synchronous tool
+call, one provider prefetch for the first flight and shutdown
+separately. File checks and fixture creation are outside those clocks.
+Both processes used the same input bytes. The OS disk cache was not flushed.
 
-| Stage | Wall ms, before → after | Process CPU ms, before → after |
-| --- | ---: | ---: |
-| Initialize | 55,211.74 → 52,592.96 | 38,752.40 → 37,528.22 |
-| First save | 21,147.01 → 1,949.97 | 8,911.12 → 1,278.37 |
-| Initialize + first save | 76,358.74 → 54,542.93 | 47,663.52 → 38,806.59 |
-| Median of saves 2–5 | 1,662.81 → 1,948.66 | 1,653.45 → 1,806.21 |
-| First post-save prefetch | 9,913.60 → 10,430.64 | 9,502.06 → 9,624.97 |
-| Shutdown with graph refresh | 54,273.24 → 58,262.78 | 53,122.44 → 55,904.83 |
+For the empty-index measurement, take the first complete baseline run
+and the run of the final plugin on the identical corpus. These are
+separate processes on a shared machine. For the indexed measurement,
+create the sidecar in an earlier process with the same plugin revision
+using `RecordReadWindow.read` and `PYTHONHASHSEED=827`. Verify every
+indexed filename and raw JSON body against the source corpus. Exit
+that process, then start the measured process with hash seed 15.
+Run the indexed baseline before the indexed candidate.
 
-This baseline-first pair measured one first save per arm. The ratio of
-those two wall times was 10.84×. Later writes and the next read were
-slower in this pair. Peak process RSS was 1,562.92 → 1,560.63 MB.
-Every call returned `remembered` and `replay_ready`. All five new records
-and matching review IDs, artifact IDs and payload digests were checked.
-Both prefetches included the first flight and both graphs contained
-80,000 active edges. A fresh process using an existing SQLite index can
-still need to read the canonical files on its first save. The ratio above
-does not describe that case, subsequent saves or full session speed.
+### No initial index
 
-In a separate Python 3.11.16 allocation check, build the inventory for
+| Stage | Before wall (s) | After wall (s) | Before CPU (s) | After CPU (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Initialization | 55.212 | 53.404 | 38.752 | 38.876 |
+| First save | 21.147 | 1.142 | 8.911 | 1.028 |
+| Initialization + first save | 76.359 | 54.546 | 47.664 | 39.904 |
+| Median of saves 2–5 | 1.663 | 2.239 | 1.653 | 2.007 |
+| Next prefetch | 9.914 | 11.969 | 9.502 | 10.819 |
+| Shutdown | 54.273 | 55.301 | 53.122 | 54.094 |
+
+The first save ran 18.53× faster in this pair. Peak process RSS fell
+from 1,562.92 to 1,472.79 MB. Subsequent saves and the next prefetch
+were slower in this run.
+
+### Restart with a populated index
+
+| Stage | Before wall (s) | After wall (s) | Before CPU (s) | After CPU (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Initialization | 26.824 | 28.983 | 25.939 | 28.133 |
+| First save | 22.839 | 1.925 | 10.110 | 1.431 |
+| Initialization + first save | 49.663 | 30.908 | 36.049 | 29.564 |
+| Median of saves 2–5 | 2.063 | 1.830 | 1.884 | 1.785 |
+| Next prefetch | 11.222 | 10.643 | 10.339 | 10.303 |
+| Shutdown | 57.357 | 55.493 | 54.681 | 54.439 |
+
+The first save ran 11.87× faster in this pair. Peak process RSS rose
+from 1,365.92 to 1,386.89 MB.
+
+Preparing the index in the earlier process took 35.51 → 35.47 seconds
+wall, outside the measured restart. The SQLite file grew from 315.88
+to 322.28 MB. The separate 32-byte cache key is local to each store.
+An index created by an older version needs one canonical refresh
+before it can supply verified inputs on restart.
+
+Each pair has one first-save observation per arm. The ratios describe
+those calls only. Every save returned `remembered` and `replay_ready`.
+All five record/review pairs matched their expected summaries,
+artifact IDs and payload digests. Every prefetch returned the first
+flight, and every shutdown produced 80,000 active graph edges.
+Results depend on file layout, clock precision and system load.
+
+In a separate Python 3.11.16 allocation check of the same writer change
+at `e6990671c` against `5568f40d5`, build the inventory for
 100,000 record paths, 100,000 review paths and one candidate before
 starting `tracemalloc`. Measure the peak during one `atomic_write_json`
 call, then compare the resulting bytes with sorted two-space JSON plus
