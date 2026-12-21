@@ -358,6 +358,27 @@ class DefineTests(unittest.TestCase):
             self.assertEqual(chained["reason"], "write_scope_overlap", chained)
             self.assertEqual(joined["status"], "ok", joined)
 
+    def test_absolute_scopes_are_checked_against_the_pinned_workspace(self) -> None:
+        with homes() as home, TemporaryDirectory() as workspace, patch.dict(os.environ, {"TERMINAL_CWD": workspace}):
+            slots_table(home)
+            absolute = str(Path(workspace).resolve() / "src" / "api.py")
+            for relative in ("src/api.py", "src/", "src/*.py"):
+                with self.subTest(relative=relative):
+                    result = call(action="define", run="conflict", nodes=[
+                        node("api", scope=(relative,)), node("ui", scope=(absolute,))])
+                    self.assertEqual(result.get("reason"), "write_scope_overlap", result)
+                    self.assertIn(f"api writes {relative} and ui writes {absolute}", result["say"])
+            ordered = call(action="define", run="ordered", nodes=[
+                node("api", scope=("src/",)), node("ui", scope=(absolute,), depends_on=("api",))])
+            self.assertEqual(ordered["status"], "ok", ordered)
+            independent = call(action="define", run="feat", nodes=[
+                node("api", scope=("src/api.py",)), node("ui", scope=("src/ui.py",))])
+            self.assertEqual(independent["status"], "ok", independent)
+            call(action="settle", run="feat", node="ui", outcome="failed")
+            with patch.dict(os.environ, {"TERMINAL_CWD": str(home.omh)}):
+                repair = call(action="repair", run="feat", node="ui", nodes=[node("fix", scope=(absolute,))])
+            self.assertEqual(repair.get("reason"), "write_scope_overlap", repair)
+
     def test_neighbouring_names_do_not_overlap(self) -> None:
         for first, second in (("src/a", "src/ab"), ("docs/x.md", "docs/xy.md")):
             with self.subTest(first=first, second=second), homes():
