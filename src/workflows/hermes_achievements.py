@@ -7,6 +7,7 @@ from pathlib import Path
 import time
 from typing import Any
 
+from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 from ..system.local_store import read_json_object_result, utc_now
 from ..system.paths import OmhPaths
 
@@ -457,7 +458,7 @@ def _unlock_time(text: str) -> float:
         epoch = float(text)
     except ValueError:
         try:
-            moment = datetime.fromisoformat(text)
+            moment = strict_fromisoformat(text)
             if moment.tzinfo is None:
                 moment = moment.replace(tzinfo=timezone.utc)
             return moment.timestamp()
