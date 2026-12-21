@@ -51,9 +51,17 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
     def _call(self, **args) -> dict:
         return json.loads(
             omh_delegate_route_handler(
-                {"hermes_home": str(self.home), "omh_home": str(self.omh_home), **args}
+                {"hermes_home": str(self.home), "omh_home": str(self.omh_home), **args}, session_id="test-provider"
             )
         )
+
+    def test_fallback_skips_candidates_known_to_be_unserved(self) -> None:
+        self._session_on("openai-codex")
+        self.assertEqual(self._call(action="set", category="review-deep")["status"], "routed")
+        result = self._call(action="fallback", category="review-deep")
+        self.assertEqual(result["status"], "exhausted_to_inherit", result)
+        self.assertIn("claude-opus-5-5", [row["alias"] for row in result.get("skipped_unserved", [])], result)
+        self.assertNotEqual(read_delegation_route(self.home).get("model"), "claude-opus-5-5")
 
     def test_the_incident_is_refused_with_the_provider_that_could_serve_it(self) -> None:
         self._session_on("openai-codex")
