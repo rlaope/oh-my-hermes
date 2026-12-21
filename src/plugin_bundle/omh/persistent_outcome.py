@@ -15,7 +15,9 @@ from .tools import evidence_tool
 
 WAKE_EVENTS = frozenset({"budget_out", "two_discards", "permission", "target_met"})
 WAKE_CAP = 3  # unprompted messages per outcome
-_AMOUNT = r"(?:\$\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:usd|dollars?)\b)"
+# One written amount: "1,000.00" (thousands groups), "0.5" / "12", or no leading digit (".50"); "$1." is one dollar.
+_NUMBER = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)"
+_AMOUNT = r"(?:\$\s*" + _NUMBER + r"|" + _NUMBER + r"\s*(?:usd|dollars?)\b)"
 # Only an amount tied to spending is a budget: in "keep unit price below $10" the $10 is the target.
 # The cap forms persistent_input admits as a bound must parse here too, or a routed card renders "no $ cap".
 _CAP = (r"at\s+most|up\s+to|no[t]?\s+(?:more|higher|greater)\s+than|no[t]?\s+above(?:\s+than)?|under|below|of"
@@ -51,7 +53,7 @@ def measure(script: str | Path, *, timeout: int = 60) -> float:
 def stated_budget(text: str) -> float | None:
     """A money budget only counts when the person wrote one; a drafted number is not their budget."""
     found = _SPEND.search(text or "")
-    return float(next(g for g in found.groups() if g)) if found else None
+    return float(next(g for g in found.groups() if g).replace(",", "")) if found else None
 
 
 def _card_id(card: dict) -> str:
@@ -352,18 +354,20 @@ def _current(path: str) -> str | None:
     return Path(path).read_text(encoding="utf-8") if Path(path).is_file() else None
 
 
-def _revert(record: dict, snapshot: dict, edited: list[str], ended: float | None) -> str:
+def _revert(record: dict, snapshot: dict, edited: list[str], written: object) -> str:
     """Undo only the attempt's own diff: restore what it modified, delete what it created.
 
     Ownership must be provable or nothing is touched ("revert_refused", the caller pauses): an undeclared
-    work file that moved, a declared path outside the work scope, or a declared path written at or after
-    the second the attempt ended (Hermes completed_at), i.e. not provably unchanged since the attempt."""
+    work file that moved, a declared path outside the work scope, or a declared path whose content hash is
+    not the one recorded at the attempt's end (completion metadata "written_sha256"; null = it deleted the
+    file). A timestamp is never the proof: a rename keeps the older mtime of the file moved in."""
     work, edited = set(record.get("work", [])), set(edited)
     if edited - work or any(_current(p) != snapshot.get(p) for p in work - edited):
         return "revert_refused"
     undo = [p for p in sorted(edited) if _current(p) != snapshot.get(p)]
     for path in undo:
-        if Path(path).exists() and (ended is None or Path(path).stat().st_mtime_ns >= int(ended) * 10**9):
+        now = _digest(path) if Path(path).is_file() else None
+        if not isinstance(written, dict) or path not in written or written[path] != now:
             return "revert_refused"
     for path in undo:
         if snapshot.get(path) is None:
@@ -385,7 +389,9 @@ def _open_card(path: str | Path, record: dict, value: float) -> dict:
     body = (f"Bounded Outcome attempt {n}/{record['max_attempts']}. Objective: {record['objective']}\n"
             f"Metric (frozen, do not edit): sh {record['metric']} -> now {value:g}, want {record['direction']} "
             f"{record['target']:g}. Edit only: {', '.join(record['work'])}. Make one change, then complete the "
-            f'task with metadata {{"changed_files": [<each file you edited>]}}; an undeclared edit is never reverted.')
+            f'task with metadata {{"changed_files": [<each file you edited>], "written_sha256": {{"<file>": '
+            f'"<sha256 of its content as you leave it, or null if you deleted it>"}}}}; an undeclared edit, or one '
+            f"whose hash no longer matches, is never reverted.")
     # No max_retries=0: Hermes trips its breaker on the first crash at 0, so one worker crash after a landed
     # edit blocked the card (t_2e864d76). A crash retry is the same attempt; the Outcome budget bounds the work.
     with kanban_db_connect.connect_closing() as conn:
@@ -396,9 +402,10 @@ def _open_card(path: str | Path, record: dict, value: float) -> dict:
     return {"task": getattr(task, "id", task), "before": value, "snapshot": _snapshot(record), "opened": time.time()}
 
 
-def _card_state(task_id: str, opened: float | None = None) -> tuple[str, float | None, float, list[str], float | None]:
+def _card_state(task_id: str, opened: float | None = None) -> tuple[str, float | None, float, list[str], object]:
     """Status, recorded cost (Kanban rows carry none: None), the card's wall seconds, the files its last
-    run declared it changed (completion metadata "changed_files"), and when the attempt ended (None: unknown)."""
+    run declared it changed (completion metadata "changed_files"), and their content hashes at the attempt's
+    end (completion metadata "written_sha256", unvalidated: _revert refuses anything that does not match)."""
     from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
     with kanban_db_connect.connect_closing() as conn:
         task = kanban_db.get_task(conn, task_id)
@@ -409,7 +416,8 @@ def _card_state(task_id: str, opened: float | None = None) -> tuple[str, float |
     meta = getattr(run, "metadata", None)
     edited = meta.get("changed_files") if isinstance(meta, dict) else None
     edited = [str(p) for p in edited if isinstance(p, str)] if isinstance(edited, list) else []
-    return getattr(task, "status", "unknown"), None, max(0.0, float(end) - float(start)), edited, ended
+    written = meta.get("written_sha256") if isinstance(meta, dict) else None
+    return getattr(task, "status", "unknown"), None, max(0.0, float(end) - float(start)), edited, written
 
 
 def cron_tick(path: str | Path) -> dict:
@@ -417,7 +425,7 @@ def cron_tick(path: str | Path) -> dict:
     record = _load(path)
     card = record.get("card")
     if record["state"] == "active" and card:
-        status, cost, seconds, edited, ended = _card_state(card["task"], card.get("opened"))
+        status, cost, seconds, edited, written = _card_state(card["task"], card.get("opened"))
         if status not in ("done", "archived", "blocked", "failed"):
             return {"wakeAgent": False, "waiting": card["task"]}
         reason = _tampered(record)
@@ -429,7 +437,7 @@ def cron_tick(path: str | Path) -> dict:
         after = measure(record["metric"])
         verdict = settle(path, card["before"], cost, seconds, after=after)
         if verdict == "revert":
-            verdict = _revert(record, card["snapshot"], edited, ended)
+            verdict = _revert(record, card["snapshot"], edited, written)
         record = _load(path)
         if verdict == "revert_refused" and record["state"] == "active":
             record["state"], record["paused_reason"] = "paused", "work files changed outside the attempt"

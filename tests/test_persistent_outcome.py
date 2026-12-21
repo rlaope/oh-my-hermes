@@ -201,22 +201,30 @@ class OutcomeFixes(unittest.TestCase):
         self.assertEqual(created["max_runtime_seconds"], 600)
 
 
-def _kanban_host(created=None, status="done", changed=None, ended=None):
+def _sha(text):
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _kanban_host(created=None, status="done", changed=None, ended=None, written=None):
     """A stub Hermes Kanban host (create_task/get_task/latest_run) under the suite's sys.modules policy.
 
-    ended = the card's completed_at (Hermes stores whole seconds); default: just after now, so every probe
-    edit made before the settlement tick belongs to the attempt."""
+    ended = the card's completed_at (Hermes stores whole seconds; default just after now).
+    written = the hashes the worker recorded at its end (completion metadata "written_sha256"); default: the
+    declared files as they are now, i.e. every probe edit made before this call belongs to the attempt."""
     import contextlib
     import time
     import types
     from _module_patch import patch_module_stubs
     ended = int(time.time()) + 2 if ended is None else ended
+    if written is None and changed is not None:
+        written = {p: _sha(Path(p).read_text()) if Path(p).is_file() else None for p in changed}
     kanban_db = types.SimpleNamespace(
         create_task=lambda conn, **kw: (created.update(kw) if created is not None else None) or "t_1",
         get_task=lambda conn, task_id: types.SimpleNamespace(status=status, started_at=ended - 30,
                                                              completed_at=ended),
         latest_run=lambda conn, task_id: types.SimpleNamespace(
-            metadata=None if changed is None else {"changed_files": list(changed)}))
+            metadata=None if changed is None else {"changed_files": list(changed), "written_sha256": written}))
     connect = types.SimpleNamespace(connect_closing=lambda: contextlib.nullcontext(None))
     host = types.ModuleType("hermes_cli")
     host.kanban_db, host.kanban_db_connect = kanban_db, connect
@@ -252,12 +260,12 @@ class AstraReviewProbes(unittest.TestCase):
     def record(self, path):
         return json.loads(path.read_text())
 
-    def open_then_settle(self, path, finish, changed=None, ended=None):
+    def open_then_settle(self, path, finish, changed=None, ended=None, written=None):
         """The real drift tick opens one card on a stub host, the probe edits land, then the settlement tick."""
         with _kanban_host() as _:
             self.assertEqual(po.cron_tick(path)["card"], "t_1")
         finish()
-        with _kanban_host(changed=changed, ended=ended):
+        with _kanban_host(changed=changed, ended=ended, written=written):
             return po.cron_tick(path)
 
     # attack.frozen 'mid': counter 4 -> 2 and metric -> `echo 99` while the card is open
@@ -432,7 +440,8 @@ class AstraLastReviewProbes(unittest.TestCase):
         def finish():
             readme.write_text("bad attempt")
             readme.write_text("subsequent user change")  # the attempt ended before this write
-        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(time.time()) - 5)
+        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(time.time()) - 5,
+                                    written={str(readme): _sha("bad attempt")})
         self.assertEqual(readme.read_text(), "subsequent user change")
         self.assertNotEqual(out["settled"], "revert")
         self.assertEqual(self.record(path)["state"], "paused")
@@ -450,7 +459,8 @@ class AstraLastReviewProbes(unittest.TestCase):
         def finish():
             readme.write_text("bad attempt")
             readme.write_text("subsequent user change")
-        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(time.time()) - 5)
+        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(time.time()) - 5,
+                                    written={str(readme): _sha("bad attempt")})
         self.assertEqual(readme.read_text(), "subsequent user change")
         self.assertEqual((out["settled"], self.record(path)["state"]), ("revert_refused", "paused"))
 
@@ -473,6 +483,79 @@ class AstraLastReviewProbes(unittest.TestCase):
                 text = f"Keep unit price below $10, spend {bound} $0.50 on fixes."
                 self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
                 self.assertEqual(po.stated_budget(text), 0.5)
+
+
+
+class AstraReReviewProbes(unittest.TestCase):
+    """The two blockers of the GPT-6.3 Astra re-review of fadbf95b4 (#4043), each with the reviewer's exact input."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    open_then_settle = AstraReviewProbes.open_then_settle
+    readme_outcome = AstraLastReviewProbes.readme_outcome
+
+    # P1-1: metric 4 vs 10, README.txt absent and in work and changed_files, the worker creates it. After completion
+    # a pre-existing user-draft.txt is moved onto README.txt with Path.replace: the rename keeps the draft's older
+    # mtime, so the mtime proof passed and unlink() deleted the user's only copy.
+    def test_revert_keeps_a_user_file_renamed_onto_a_path_the_attempt_created(self):
+        draft = self.home / "user-draft.txt"
+        draft.write_text("subsequent user change")
+        readme, path = self.readme_outcome(None)
+
+        def finish():
+            readme.write_text("bad attempt")
+            draft.replace(readme)  # after the attempt ended; no timestamp is touched
+        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(draft.stat().st_mtime) + 1,
+                                    written={str(readme): _sha("bad attempt")})
+        self.assertEqual(readme.read_text(), "subsequent user change")
+        self.assertEqual((out["settled"], self.record(path)["state"]), ("revert_refused", "paused"))
+
+    def test_revert_keeps_a_user_file_renamed_onto_a_path_the_attempt_modified(self):
+        draft = self.home / "user-draft.txt"
+        draft.write_text("subsequent user change")
+        readme, path = self.readme_outcome("initial")
+
+        def finish():
+            readme.write_text("bad attempt")
+            draft.replace(readme)
+        out = self.open_then_settle(path, finish, changed=[str(readme)], ended=int(draft.stat().st_mtime) + 1,
+                                    written={str(readme): _sha("bad attempt")})
+        self.assertEqual(readme.read_text(), "subsequent user change")
+        self.assertEqual((out["settled"], self.record(path)["state"]), ("revert_refused", "paused"))
+
+    def test_a_declared_file_without_an_end_hash_is_never_reverted(self):
+        for written in ({}, {"other": _sha("bad attempt")}, "not a map"):
+            with self.subTest(written=written):
+                self.setUp()  # a fresh home: the same card id cannot be approved twice
+                readme, path = self.readme_outcome(None)
+                out = self.open_then_settle(path, lambda r=readme: r.write_text("bad attempt"),
+                                            changed=[str(readme)], written=written)
+                self.assertEqual(readme.read_text(), "bad attempt")
+                self.assertEqual((out["settled"], self.record(path)["state"]), ("revert_refused", "paused"))
+
+    # P1-2: the exact sentence routed to an outcome, but `_AMOUNT` needed a digit before the point: "no $ cap"
+    def test_a_half_dollar_cap_with_no_leading_digit_is_the_budget(self):
+        from src.plugin_bundle.omh import persistent_input as pi
+        text = "Keep unit price below $10, spend no higher than $.50 on fixes."
+        self.assertEqual(pi.parse(text, policy="natural"), ("outcome", text))
+        card = po.card_for(self.home, text, dict(self.spec, hold=False))
+        self.assertEqual(card["budget_usd"], 0.5)
+        self.assertIn("budget $0.5 ", po.render(card))
+        self.assertNotIn("no $ cap", po.render(card))
+
+    def test_every_written_amount_form_parses_as_the_spend_cap(self):
+        for amount, usd in (("$.50", 0.5), ("$ .50", 0.5), (".5 dollars", 0.5), ("$0.5", 0.5), ("$1", 1.0),
+                            ("$1,000.00", 1000.0), ("1,000 dollars", 1000.0), ("0.50 usd", 0.5), ("$12", 12.0)):
+            with self.subTest(amount=amount):
+                text = f"Keep unit price below $10, spend no higher than {amount} on fixes."
+                self.assertEqual(po.stated_budget(text), usd)
+        for text, usd in (("Keep unit price below $10 with a $1,000.00 budget.", 1000.0),
+                          ("Keep unit price below $10, budget: $.75.", 0.75),
+                          ("Keep unit price below $10, spend $1. Then stop.", 1.0),  # "$1." is a dollar
+                          ("Keep unit price below $.50.", None)):  # a target is not a budget
+            with self.subTest(text=text):
+                self.assertEqual(po.stated_budget(text), usd)
 
 
 if __name__ == "__main__":
