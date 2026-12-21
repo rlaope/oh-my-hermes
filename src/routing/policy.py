@@ -8795,6 +8795,8 @@ def _long_document_page_count_cue(normalized_query: str) -> bool:
     port, or a ticket number elsewhere in the sentence does not ("read the
     spec, page 12, port 8080" names page 12 and nothing else).
     """
+    if not any(page_word in normalized_query for page_word in _LONG_DOCUMENT_PAGE_WORDS):
+        return False
     words = [word.strip(_LONG_DOCUMENT_WORD_PUNCTUATION) for word in normalized_query.split()]
     for index, word in enumerate(words):
         for page_word in _LONG_DOCUMENT_PAGE_WORDS:
@@ -8831,17 +8833,18 @@ def _long_document_reading_guard_applies(normalized_query: str, query_tokens: se
     document_noun = bool(_LONG_DOCUMENT_NOUN_TOKENS & query_tokens) or _contains_phrase(
         normalized_query, _LONG_DOCUMENT_NOUN_PHRASES
     )
-    size_cue = (
-        bool(_LONG_DOCUMENT_SIZE_TOKENS & query_tokens)
-        or _contains_phrase(normalized_query, _LONG_DOCUMENT_SIZE_PHRASES)
-        or _long_document_page_count_cue(normalized_query)
-    )
+    if not document_noun:
+        return False
     reading_verb = (
         bool(_LONG_DOCUMENT_READ_TOKENS & query_tokens)
         or _contains_phrase(normalized_query, _LONG_DOCUMENT_READ_PHRASES)
         or any(token.startswith(_LONG_DOCUMENT_READ_PREFIXES_KO) for token in query_tokens)
     )
-    return document_noun and size_cue and reading_verb
+    return reading_verb and (
+        bool(_LONG_DOCUMENT_SIZE_TOKENS & query_tokens)
+        or _contains_phrase(normalized_query, _LONG_DOCUMENT_SIZE_PHRASES)
+        or _long_document_page_count_cue(normalized_query)
+    )
 
 
 def _paper_validation_or_citation_requested(normalized_query: str, query_tokens: set[str]) -> bool:

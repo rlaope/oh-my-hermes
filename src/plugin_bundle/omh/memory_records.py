@@ -28,10 +28,11 @@ to beside the control plane's handoff attachments.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
+import marshal
 from pathlib import Path
 import re
 from typing import Any
@@ -46,9 +47,9 @@ from .hermes_memory import (
     _reviewed_records as _direct_reviewed_records,
     read_reviewed_records,
 )
-from .memory_recall_selector import MemoryRecallSelection, select_memory_recall
+from .memory_recall_selector import LiveReplayMemo, MemoryRecallSelection, select_memory_recall
 from .memory_recall_support import PROJECT_MEMORY_RECALL_PACK_SCHEMA_VERSION, point_in_time_cue, query_names_record_topic
-from .memory_sqlite_index import DEFAULT_SEMANTIC_THRESHOLD, load_cached_json_dir
+from .memory_sqlite_index import DEFAULT_SEMANTIC_THRESHOLD, directory_fingerprint, load_cached_json_dir
 from .memory_store_io import atomic_write_json, guard_store_write
 from .memory_subject_reviews import subject_review_guards
 
@@ -132,6 +133,7 @@ class RecordStoreSnapshot:
     record_memory_dirs: tuple[tuple[str, Path], ...] = ()
     # A prior review can withhold obsolete facts, never supply a record.
     subject_guards: tuple[dict[str, Any], ...] = ()
+    _replay_memo: LiveReplayMemo | None = field(default=None, repr=False, compare=False)
 
 
 def _read_reviews(
@@ -139,6 +141,7 @@ def _read_reviews(
     *,
     unreadable: list[str] | None = None,
     write_cache: bool = True,
+    compact: bool = False,
 ) -> dict[str, dict[str, object]]:
     """Read reviews incrementally via ``index.sqlite``, falling back to direct JSON scan."""
     cached = load_cached_json_dir(
@@ -148,6 +151,7 @@ def _read_reviews(
         unreadable=unreadable,
         directory_label=REVIEWS_DIRECTORY_LABEL,
         write_cache=write_cache,
+        compact=compact,
     )
     if cached is None:
         return _direct_read_reviews(directory, unreadable=unreadable)
@@ -164,6 +168,7 @@ def _reviewed_records(
     *,
     unreadable: list[str] | None = None,
     write_cache: bool = True,
+    compact: bool = False,
     missing_reviews: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Read v2/v3 reviewed records incrementally via ``index.sqlite``, falling back to JSON scan."""
@@ -174,6 +179,7 @@ def _reviewed_records(
         unreadable=unreadable,
         directory_label=RECORDS_DIRECTORY_LABEL,
         write_cache=write_cache,
+        compact=compact,
     )
     if cached is None:
         return _direct_reviewed_records(home, reviews, unreadable=unreadable, missing_reviews=missing_reviews)
@@ -238,10 +244,79 @@ def read_project_memory_records(
     return records
 
 
+# The provider owns the only references to this window, under its render
+# lock. Other callers, in particular diagnostics and admission, always read
+# their own snapshot. Decoded JSON and timeless replay checks are tied to
+# the same window. Scopes, pins, operations and time-sensitive decisions
+# are re-evaluated even when both directories are unchanged.
+_MAX_WINDOW_ROWS = 16384
+_MAX_WINDOW_BYTES = 24 * 1024 * 1024
+
+
+@dataclass(frozen=True, repr=False)
+class _DecodedHome:
+    stamp: tuple[bytes, bytes]
+    reviews: dict[str, dict[str, object]]
+    records: list[dict[str, Any]]
+    missing: list[dict[str, Any]]
+    size: int
+
+
+def _home_stamp(directory: Path) -> tuple[bytes, bytes] | None:
+    records = directory_fingerprint(directory / "records", max_files=_MAX_WINDOW_ROWS)
+    reviews = directory_fingerprint(directory / "reviews", max_files=_MAX_WINDOW_ROWS) if records is not None else None
+    return (records, reviews) if records is not None and reviews is not None else None
+
+
+@dataclass(repr=False)
+class RecordReadWindow:
+    """One local owner session, with a bounded serialized input footprint."""
+
+    _homes: dict[Path, _DecodedHome] = field(default_factory=dict)
+    memo: LiveReplayMemo = field(default_factory=LiveReplayMemo)
+
+    def clear(self) -> None:
+        self._homes.clear()
+        self.memo = LiveReplayMemo()
+
+    def read(
+        self, directory: Path, unreadable: list[str],
+    ) -> tuple[dict[str, dict[str, object]], list[dict[str, Any]], list[dict[str, Any]]]:
+        before = _home_stamp(directory)
+        cached = self._homes.pop(directory, None)
+        if cached is not None and before == cached.stamp:
+            self._homes[directory] = cached
+            return cached.reviews, cached.records, cached.missing
+        if cached is not None:
+            self.memo = LiveReplayMemo()
+        prior_errors = len(unreadable)
+        reviews = _read_reviews(directory / "reviews", unreadable=unreadable, compact=True)
+        missing: list[dict[str, Any]] = []
+        records = _reviewed_records(directory, reviews, unreadable=unreadable, missing_reviews=missing, compact=True)
+        if (
+            before is not None and len(unreadable) == prior_errors
+            and max(len(records) + len(missing), len(reviews)) <= _MAX_WINDOW_ROWS
+        ):
+            remaining = _MAX_WINDOW_BYTES - sum(home.size for home in self._homes.values())
+            size = 0
+            for rows in (records, missing, reviews.values()):
+                for row in rows:
+                    try:
+                        size += len(marshal.dumps(row, 2))
+                    except (ValueError, OverflowError, RecursionError):
+                        return reviews, records, missing
+                    if size > remaining:
+                        return reviews, records, missing
+            if before == _home_stamp(directory):
+                self._homes[directory] = _DecodedHome(before, reviews, records, missing, size)
+        return reviews, records, missing
+
+
 def read_record_store_snapshot(
     homes: list[Path] | tuple[Path, ...],
     *,
     write_cache: bool = True,
+    _window: RecordReadWindow | None = None,
 ) -> RecordStoreSnapshot:
     """Records, reviews, operation states, usage and pins from every home.
 
@@ -261,14 +336,24 @@ def read_record_store_snapshot(
     memory_dirs: list[Path] = []
     record_memory_dirs: list[tuple[str, Path]] = []
     guards: list[dict[str, Any]] = []
+    if _window is not None:
+        expected = {Path(home).expanduser() / "memory" for home in homes}
+        if not _window._homes.keys() <= expected:
+            _window.clear()
+    memoizable = _window is not None and write_cache
     for home in homes:
         memory_dir = Path(home).expanduser() / "memory"
         memory_dirs.append(memory_dir)
-        home_reviews = _read_reviews(memory_dir / "reviews", unreadable=unreadable, write_cache=write_cache)
-        missing: list[dict[str, Any]] = []
-        local_records = _reviewed_records(
-            memory_dir, home_reviews, unreadable=unreadable, write_cache=write_cache, missing_reviews=missing,
-        )
+        if _window is not None and write_cache:
+            home_reviews, local_records, missing = _window.read(memory_dir, unreadable)
+            if memory_dir not in _window._homes and (home_reviews or local_records or missing):
+                memoizable = False
+        else:
+            home_reviews = _read_reviews(memory_dir / "reviews", unreadable=unreadable, write_cache=write_cache)
+            missing: list[dict[str, Any]] = []
+            local_records = _reviewed_records(
+                memory_dir, home_reviews, unreadable=unreadable, write_cache=write_cache, missing_reviews=missing,
+            )
         guards.extend(subject_review_guards(
             memory_dir.parent, local_records + missing if missing else local_records, home_reviews, write_cache=write_cache,
         ))
@@ -298,6 +383,7 @@ def read_record_store_snapshot(
         # The selector resolves these after scope, principal and perspective.
         # An unrelated same-ID record in another home cannot clear a guard.
         subject_guards=tuple(guards),
+        _replay_memo=_window.memo if _window is not None and memoizable else None,
     )
 
 
@@ -368,6 +454,7 @@ def select_prefetch_records(
     semantic_scores: Mapping[str, float] | None = None,
     embed_fn: Callable[[str], Sequence[float] | None] | None = None,
     semantic_threshold: float = DEFAULT_SEMANTIC_THRESHOLD,
+    _live_receipt: bool = False,
 ) -> MemoryRecallSelection:
     """The canonical selection for a live prefetch: delivery mode, never inspection."""
     return select_memory_recall(
@@ -395,6 +482,8 @@ def select_prefetch_records(
         semantic_scores=semantic_scores,
         embed_fn=embed_fn,
         semantic_threshold=semantic_threshold,
+        _live_receipt=_live_receipt,
+        _replay_memo=snapshot._replay_memo,
         memory_dirs=snapshot.memory_dirs,
         record_memory_dirs=dict(snapshot.record_memory_dirs) if snapshot.record_memory_dirs else None,
         write_cache=snapshot.write_cache,
@@ -425,6 +514,7 @@ def prepare_prefetch_records(
     semantic_scores: Mapping[str, float] | None = None,
     embed_fn: Callable[[str], Sequence[float] | None] | None = None,
     semantic_threshold: float = DEFAULT_SEMANTIC_THRESHOLD,
+    _live_receipt: bool = False,
 ) -> PreparedPrefetch:
     """Select, then render, under one clock. The receipt is built from this."""
     clock = now if now is not None else _utc_now()
@@ -447,6 +537,7 @@ def prepare_prefetch_records(
         semantic_scores=semantic_scores,
         embed_fn=embed_fn,
         semantic_threshold=semantic_threshold,
+        _live_receipt=_live_receipt,
     )
     shown = frozenset(full_text_ids)
     if index_fallback and "query_fallback" in selection.pack:

@@ -25,7 +25,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from .awareness_delivery import _awareness_delivery_lock, _with_windows_retry
 from .memory_governance import PRINCIPAL_PROJECT_MEMORY_RECORD_SCHEMA_VERSION, contains_credential_like_material
@@ -346,10 +346,15 @@ def scan_project_memory_records(omh_home: Path) -> tuple[list[dict[str, Any]], l
     corrupt or malformed file per path with its reason. This is the same
     courtesy for the read every other surface goes through.
     """
+    return _classify_record_files(_iter_memory_json_files(omh_home, memory_records_dir(omh_home)))
+
+
+def _classify_record_files(
+    files: Iterable[tuple[dict[str, Any] | None, str]],
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     records: list[dict[str, Any]] = []
     unreadable: list[dict[str, str]] = []
-    directory = memory_records_dir(omh_home)
-    for record, path_name in read_memory_record_files(omh_home, directory):
+    for record, path_name in files:
         safe_path_name = _redact_admitted_text(path_name)
         if record is None:
             unreadable.append({"path_name": safe_path_name, "reason": "unreadable_file", "schema_version": ""})
@@ -391,16 +396,28 @@ _CAN_SCAN_AT = (
 )
 
 
-def _read_object_at(directory_fd: int, name: str) -> dict[str, Any] | None:
+def _read_object_at(
+    directory_fd: int, name: str, *, opened: list[os.stat_result] | None = None,
+) -> dict[str, Any] | None:
     """Read a scanned basename. A late link or FIFO must never redirect or stall a scan."""
     flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(name, flags, dir_fd=directory_fd)
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
                 return None
-            with open(fd, encoding="utf-8", closefd=False) as handle:
-                data = json.load(handle)
+            # A cold capture scan can compare the opened file's identity
+            # with the directory entry after reading, without a prior stat.
+            if opened is not None:
+                opened.append(info)
+            # Most objects fit in one read. Request the extra byte to
+            # detect growth. Finish short reads before decoding UTF-8.
+            raw = os.read(fd, info.st_size + 1) if 0 <= info.st_size <= 64 * 1024 else b""
+            if len(raw) != info.st_size:
+                with open(fd, "rb", buffering=0, closefd=False) as handle:
+                    raw += handle.read()
+            data = json.loads(raw.decode("utf-8"))
         finally:
             os.close(fd)
     except (OSError, ValueError, RecursionError):
@@ -408,7 +425,12 @@ def _read_object_at(directory_fd: int, name: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _scan_flat_store(root: Path, section: str) -> Iterator[tuple[dict[str, Any] | None, str]]:
+_RowReader = Callable[[int, str], dict[str, Any] | None]
+
+
+def _scan_flat_store(
+    root: Path, section: str, *, read_at: _RowReader | None = None,
+) -> Iterator[tuple[dict[str, Any] | None, str]]:
     """Open the store and its immediate child once, then stay on that directory."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     root_fd = os.open(root, flags)
@@ -422,13 +444,16 @@ def _scan_flat_store(root: Path, section: str) -> Iterator[tuple[dict[str, Any] 
                 entry.name for entry in entries
                 if entry.name.endswith(".json") and entry.is_file(follow_symlinks=False)
             )
+        read = read_at or _read_object_at
         for name in names:
-            yield _read_object_at(directory_fd, name), name
+            yield read(directory_fd, name), name
     finally:
         os.close(directory_fd)
 
 
-def _iter_memory_json_files(omh_home: Path, directory: Path) -> Iterator[tuple[dict[str, Any] | None, str]]:
+def _iter_memory_json_files(
+    omh_home: Path, directory: Path, *, read_at: _RowReader | None = None,
+) -> Iterator[tuple[dict[str, Any] | None, str]]:
     if not directory.is_dir():
         return
     root = memory_root(omh_home)
@@ -436,7 +461,7 @@ def _iter_memory_json_files(omh_home: Path, directory: Path) -> Iterator[tuple[d
         _CAN_SCAN_AT and directory.parent == memory_dir(omh_home)
         and directory.name in {"candidates", "records", "reviews"} and not directory.is_symlink()
     ):
-        yield from _scan_flat_store(root, directory.name)
+        yield from _scan_flat_store(root, directory.name, read_at=read_at)
         return
     # The portable path still checks every resolved target under the same root.
     for path in sorted(directory.glob("*.json")):

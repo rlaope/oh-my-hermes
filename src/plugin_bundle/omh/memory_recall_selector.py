@@ -30,6 +30,9 @@ from .memory_graph import (
 from .memory_principals import audience_policy_digest, parse_principal_context, principal_recall_decision
 from .project_identity import RESOLVER_VERSION
 from .memory_recall_support import (
+    LiveTerms,
+    approval_period,
+    in_approval_period,
     LEGACY_MEMORY_SCOPE_SCHEMA_VERSION,
     LEGACY_PROJECT_MEMORY_RECORD_SCHEMA_VERSION,
     MEMORY_SCOPE_SCHEMA_VERSION,
@@ -213,6 +216,8 @@ def effective_recall_configuration() -> dict[str, object]:
             "record_type_weight": _RECALL_BM25_RECORD_TYPE_WEIGHT,
             "score_scale": _RECALL_SCORE_SCALE,
             "stemmer": "light_english_suffix/v1",
+            "cross_language": "unique_ko_en_technical_phrase/v1",
+            "explicit_approval_period": "utc_day_or_month/v1",
             "prose_acronyms": "named_half_of_uppercase_pair/v1",
             "record_type_needs_content_hit": True,
             "stemmed_only_overlap": "counts_when_the_pack_has_an_unstemmed_match/v1",
@@ -229,6 +234,7 @@ def effective_recall_configuration() -> dict[str, object]:
             },
         },
         "temporal_recency_weight": 2.0,
+        "usage_decay": "last_recalled_age_tiers/v1",
         "approval_order": "utc_instant_naive_as_utc_unknown_oldest/v1",
         "age_tier_bounds_days": list(_AGE_TIER_BOUNDS_DAYS),
         "age_tier_weights": list(_AGE_TIER_WEIGHTS),
@@ -306,10 +312,19 @@ _Candidate = tuple[dict[str, Any], dict[str, object], dict[str, object], str, bo
 def _rank_item(index: int, candidate: _Candidate, score: int) -> dict[str, Any]:
     """Only fields used before the budget cut. Never return this internal row."""
     record, evaluation, _, tier, _ = candidate
+    # For exact string summaries, eligible means the full admission scan
+    # (including all credential patterns) already accepted this value. This
+    # private key is only used for duplicate grouping and the budget. The
+    # public item still redacts the original immediately before delivery.
+    summary = record.get("summary", "")
+    ranked_summary = (
+        summary[:500] if evaluation.get("eligible") is True and type(summary) is str
+        else _redact_admitted_text(str(summary))
+    )
     return {
         "index": index,
         "record_id": _redacted_metadata_label(record.get("record_id", "")),
-        "summary": _redact_admitted_text(str(record.get("summary", ""))),
+        "summary": ranked_summary,
         "approved_at": _redact_admitted_text(str(record.get("approved_at", ""))),
         "admission_mode": evaluation.get("admission_mode", ""),
         "attention_tier": tier,
@@ -551,6 +566,49 @@ def _resolve_graph_hops(
     return hops
 
 
+@dataclass(repr=False)
+class LiveReplayMemo:
+    """Results for one provider's private, immutable decoded rows only.
+
+    The reader discards these references on any replacement of either
+    directory. A lens is always applied before lookup. A fresh decision
+    with no clock, local source or pending operation to consult is valid
+    for exactly these two objects. Render timestamps still belong to now.
+    """
+
+    entries: dict[str, tuple[dict, dict, dict, dict]] = field(default_factory=dict)
+    terms: LiveTerms = field(default_factory=LiveTerms)
+
+    def remember(self, record: dict, review: dict, evaluation: dict, freshness: dict) -> None:
+        if not evaluation.get("eligible") or freshness.get("state") != "fresh" or freshness.get("reason"):
+            return
+        if record.get("operation_id") or record.get("source_evidence") or freshness.get("resolution"):
+            return
+        for key, name in (("ttl", "expires_at"), ("retention", "expires_at"), ("revalidation", "deadline"),
+                          ("staleness", "stale_after"), ("staleness", "review_due_at")):
+            value = record.get(key)
+            if value and (not isinstance(value, dict) or value.get(name)):
+                return
+        self.entries[record["record_id"]] = (record, review, evaluation, freshness)
+
+
+def _live_exclusion(
+    record: dict[str, Any], evaluation: dict[str, object], *, staleness: dict[str, object], reason: str | None = None,
+) -> dict[str, object]:
+    """The provider consumes IDs and reasons, never the full audit for fresh omissions.
+
+    Keep the ordinary projection for every ineligible or ageing fact. Its
+    evidence drives freshness warnings. No external pack uses this path.
+    """
+    if evaluation.get("eligible") is not True or staleness.get("state") != "fresh":
+        return _recall_exclusion(record, evaluation, staleness=staleness, reason=reason)
+    return {
+        "record_id": _redacted_metadata_label(record.get("record_id", "")),
+        "reason": reason or str(evaluation["reason_code"]),
+        "eligibility_reason": str(evaluation["reason_code"]),
+    }
+
+
 def select_memory_recall(
     records: list[dict[str, Any]],
     query: str = "",
@@ -587,6 +645,8 @@ def select_memory_recall(
     record_memory_dirs: Mapping[str, Any] | None = None,
     write_cache: bool = True,
     subject_guards: Sequence[dict[str, Any]] = (),
+    _live_receipt: bool = False,
+    _replay_memo: LiveReplayMemo | None = None,
 ) -> MemoryRecallSelection:
     """One read-only eligibility/ranking/budget contract for every recall surface.
 
@@ -607,6 +667,7 @@ def select_memory_recall(
     budget cut, so the slot goes to the next match; for an unanswered one
     after it, so the list never grows into further records.
     """
+    exclusion_row = _live_exclusion if _live_receipt and not inspection else _recall_exclusion
     policy = dict(policy) if policy is not None else {"recall_enabled": True, **_MEMORY_CADENCE_DEFAULTS}
     now = now if now is not None else datetime.now(timezone.utc)
     scopes, scope_status = resolve_scope_allowlist(allowed_scopes, required_scope_kinds=required_scope_kinds, inspection=inspection)
@@ -634,6 +695,7 @@ def select_memory_recall(
     if not inspection and observed is None:
         observed = str(executor_target or "").strip().lower() or "choose"
     query_intent = _resolve_query_intent(query, query_intent)
+    period = approval_period(query, now) if query_intent == "temporal" else None
     parsed_principal = parse_principal_context(principal_context, expected_session=session_id)
     principal_ref = str(parsed_principal.get("principal", "")) if parsed_principal is not None else ""
     actor_kind = str(parsed_principal.get("actor_kind", "unknown")) if parsed_principal is not None else "unknown"
@@ -701,6 +763,10 @@ def select_memory_recall(
     # A channel named in the allowlist admits its own identity-unbound records
     # on a shared surface; no other scope does (`principal_recall_decision`).
     channel_scopes = tuple(scope for scope in scopes if scope["kind"] == "channel")
+    if not _live_receipt or inspection or stale_override or shared_surface:
+        _replay_memo = None
+    evaluated_at = now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z") if _replay_memo is not None else ""
+    due_days = _cadence_value(policy, "due_soon_days")
     for record in records:
         identity_decision = principal_recall_decision(record, parsed_principal, shared_surface=shared_surface, channel_scopes=channel_scopes)
         reason_code = str(identity_decision["reason_code"])
@@ -740,21 +806,35 @@ def select_memory_recall(
             )
             archived_excluded += 1
             continue
-        evaluation = _evaluate_memory_artifact(
-            record,
-            operation_states=operation_states,
-            now=now,
-            requested_scope=record.get("scope") if not inspection or scopes else None,
-            review_resolver=review_resolver,
-            stale_override=stale_override,
-            run_id=run_id,
-        )
+        memoized = None
+        review = None
+        if _replay_memo is not None and review_resolver:
+            admission = record.get("admission")
+            review_id = admission.get("review_id") if isinstance(admission, dict) else None
+            if isinstance(review_id, str):
+                review = review_resolver.get(review_id)
+                memoized = _replay_memo.entries.get(record["record_id"])
+        if memoized is not None and memoized[0] is record and memoized[1] is review:
+            evaluation = {**memoized[2], "evaluated_at": evaluated_at}
+            staleness = memoized[3]
+        else:
+            evaluation = _evaluate_memory_artifact(
+                record,
+                operation_states=operation_states,
+                now=now,
+                requested_scope=record.get("scope") if not inspection or scopes else None,
+                review_resolver=review_resolver,
+                stale_override=stale_override,
+                run_id=run_id,
+            )
+            staleness = _record_staleness(record, now=now, due_soon_days=due_days)
+            if _replay_memo is not None and review is not None:
+                _replay_memo.remember(record, review, evaluation, staleness)
         # An eligible replay has already verified the review and digest.
         # Expired and stale replacements still hold their subject, but
         # an unreviewed artifact cannot suppress an approved neighbor.
         if subject and (evaluation["eligible"] or has_subject_review(record, review_resolver)):
             subject_pool.append(record)
-        staleness = _record_staleness(record, now=now, due_soon_days=_cadence_value(policy, "due_soon_days"))
         # Source-evidence freshness gates recall exactly like the time
         # deadline does. The shared evaluator only knows deadlines, so the
         # verdict `_record_staleness` derived from the record's own recorded
@@ -785,7 +865,7 @@ def select_memory_recall(
                 steps.append(("candidate", len(candidates)))
                 candidates.append((record, evaluation, staleness, attention_tier, True))
                 continue
-            steps.append(("excluded", _recall_exclusion(record, evaluation, staleness=staleness)))
+            steps.append(("excluded", exclusion_row(record, evaluation, staleness=staleness)))
             continue
         steps.append(("candidate", len(candidates)))
         candidates.append((record, evaluation, staleness, attention_tier, False))
@@ -823,7 +903,18 @@ def select_memory_recall(
     # pack could serve: a subject's old values and inspection-only records are
     # scored, but they never make a word common.
     live = [not candidate[4] and index not in replaced_by for index, candidate in enumerate(candidates)]
-    relevance = _memory_relevance([candidate[0] for candidate in candidates], query, live)
+    # Resolve corrections using *all* visible holders first. A past window
+    # never resurrects a superseded fact. Explicit pins remain anchors.
+    outside = {
+        index for index, candidate in enumerate(candidates)
+        if candidate[0].get("record_id") not in pins and not in_approval_period(candidate[0], period)
+    } if period else set()
+    for index in outside:
+        live[index] = False
+    relevance = _memory_relevance(
+        [candidate[0] for candidate in candidates], period[2] if period else query, live,
+        index_terms=_replay_memo.terms if _replay_memo is not None else None,
+    )
     scores, unstemmed, coverage = list(relevance.scores), relevance.unstemmed, list(relevance.coverage)
     common_only = list(relevance.common_only)
     common_terms_only_excluded = False
@@ -928,14 +1019,17 @@ def select_memory_recall(
         record_id = str(record.get("record_id", ""))
         if value in replaced_by:
             if guarded_holders and (_subject_group(record), replaced_by[value]) in guarded_holders:
-                ordered_exclusions.append(_recall_exclusion(
+                ordered_exclusions.append(exclusion_row(
                     record, evaluation, staleness=staleness, reason="subject_review_missing",
                 ))
                 continue
-            exclusion = _recall_exclusion(record, evaluation, staleness=staleness, reason="superseded_by_subject")
+            exclusion = exclusion_row(record, evaluation, staleness=staleness, reason="superseded_by_subject")
             exclusion["superseded_by"] = _redacted_metadata_label(replaced_by[value])
             exclusion["subject"] = record_subject(record)
             ordered_exclusions.append(exclusion)
+            continue
+        if value in outside:
+            ordered_exclusions.append(exclusion_row(record, evaluation, staleness=staleness, reason="outside_approval_period"))
             continue
         if inspection_only:
             if not query or overlaps(value) or record_id in pins:
@@ -947,18 +1041,18 @@ def select_memory_recall(
                     )
                 included.append(_rank_item(value, candidates[value], score))
                 continue
-            ordered_exclusions.append(_recall_exclusion(record, evaluation, staleness=staleness))
+            ordered_exclusions.append(exclusion_row(record, evaluation, staleness=staleness))
             continue
         # A pinned anchor is always in context: it skips only the
         # no_query_overlap cut, never an eligibility check above.
         if not query_fallback and unqueried and not semantic_match(value) and not graph_match(value) and record_id not in pins:
-            ordered_exclusions.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="no_query_overlap"))
+            ordered_exclusions.append(exclusion_row(record, evaluation, staleness=staleness, reason="no_query_overlap"))
             continue
         if query and not overlaps(value) and record_id not in pins:
             if common_only[value]:
                 # It met the query only on words most candidates hold
                 # (`_store_common_terms`): named apart, and never readmitted.
-                ordered_exclusions.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="common_terms_only"))
+                ordered_exclusions.append(exclusion_row(record, evaluation, staleness=staleness, reason="common_terms_only"))
                 common_terms_only_excluded = True
                 continue
             if query_fallback and attention_tier == "active":
@@ -967,7 +1061,7 @@ def select_memory_recall(
                 no_overlap_active.append(value)
                 ordered_exclusions.append(value)
             else:
-                ordered_exclusions.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="no_query_overlap"))
+                ordered_exclusions.append(exclusion_row(record, evaluation, staleness=staleness, reason="no_query_overlap"))
             continue
         if query and graph_match(value) and not lexical_overlaps(value) and not semantic_match(value) and record_id not in pins:
             graph_rescued_ids.add(record_id)
@@ -998,7 +1092,7 @@ def select_memory_recall(
     # every other one scores 1.
     fallback_served: dict[str, object] | None = None
     common_overlap = common_terms_only_excluded and unstemmed_somewhere
-    if query_fallback and query and not included and no_overlap_active and not common_overlap:
+    if query_fallback and query and not period and not included and no_overlap_active and not common_overlap:
         included = [
             _rank_item(index, candidates[index], max(scores[index], 1))
             for index in no_overlap_active
@@ -1012,7 +1106,7 @@ def select_memory_recall(
             excluded.append(entry)
         elif not fallback_served:
             record, evaluation, staleness, _, _ = candidates[entry]
-            excluded.append(_recall_exclusion(record, evaluation, staleness=staleness, reason="no_query_overlap"))
+            excluded.append(exclusion_row(record, evaluation, staleness=staleness, reason="no_query_overlap"))
     included, duplicates = _collapse_duplicate_summaries(included, candidates, pins=pins)
     excluded.extend(duplicates)
     # A pack the query did not answer (the active-tier fallback, or no query
@@ -1030,10 +1124,10 @@ def select_memory_recall(
             held = (session_served or {}).get(record_id)
             revision = recall_revision(candidate[0]) if held else ""
             if held == revision:
-                excluded.append(_recall_exclusion(candidate[0], candidate[1], staleness=candidate[2], reason="served_this_session"))
+                excluded.append(exclusion_row(candidate[0], candidate[1], staleness=candidate[2], reason="served_this_session"))
                 continue
             if unanswered and held == f"listed:{revision}" and record_id not in pins:
-                excluded.append(_recall_exclusion(candidate[0], candidate[1], staleness=candidate[2], reason="listed_this_session"))
+                excluded.append(exclusion_row(candidate[0], candidate[1], staleness=candidate[2], reason="listed_this_session"))
                 continue
             fresh.append(item)
         return fresh
@@ -1122,12 +1216,15 @@ def select_memory_recall(
             budget_exhausted = over_records or over_chars
         if budget_exhausted:
             record, evaluation, staleness, _, _ = candidates[item["index"]]
-            entry = _recall_exclusion(record, evaluation, staleness=staleness, reason="over_budget")
+            entry = exclusion_row(record, evaluation, staleness=staleness, reason="over_budget")
             # A cut record that shares a tag with a KEPT record may be the
             # other side of a same-topic disagreement; without this hint the
             # surviving record silently "wins" until curation runs. The hint
             # names the sibling only -- it never re-adds the record past the
             # budget and never guesses which side is right.
+            if _live_receipt and not inspection:
+                excluded.append(entry)
+                continue
             cut_tags = _normalize_tags(record.get("tags", []))
             for tags, sibling in kept_tags:
                 if not tags.isdisjoint(cut_tags):

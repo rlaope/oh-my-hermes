@@ -5727,8 +5727,11 @@ def _awareness_context_matches_message_cached(message: str) -> tuple[bool, str]:
         # `llm_hooks.pre_llm_call` call site is unguarded.
         return (False, "")
     localized_text = unicodedata.normalize("NFKC", _localized_routing_text(message, degraded)).casefold()
+    # A repeated fold cannot introduce a new token. The phrase scan still
+    # sees the join, where a marker can span the two forms.
     text = f"{raw_text} {localized_text}"
-    tokens = set(re.findall(r"[a-z0-9][a-z0-9_-]*", text))
+    source = raw_text if raw_text == localized_text else text
+    tokens = set(re.findall(r"[a-z0-9][a-z0-9_-]*", source))
     result = (
         bool(tokens & _AWARENESS_TOKEN_MARKERS)
         or any(marker in text for marker in _AWARENESS_MESSAGE_MARKERS)
@@ -5988,6 +5991,7 @@ def _awareness_route_hint_cached(
         )
         long_document_page_count_match = _long_document_request_signal(routing_normalized)
         context_facts = _context_suppression_facts(routing_normalized)
+        prefixes = _hint_phrase_prefixes(routing_normalized) if len(hints) < hint_limit else None
         for rule in _prioritized_route_hint_rules(jit_learn_match):
             if len(hints) >= hint_limit:
                 break
@@ -6001,7 +6005,10 @@ def _awareness_route_hint_cached(
                 continue
             if _rule_suppressed_by_reference_intent(rule, intent):
                 continue
-            if _rule_suppressed_by_context(
+            # The specialized readers can interpret requests without a literal.
+            # Only test ordinary rules' context after finding a phrase or token.
+            specialized = rule["id"] in _ROUTE_HINT_PHRASE_READERS
+            if specialized and _rule_suppressed_by_context(
                 rule,
                 routing_normalized,
                 shielded=matching_message != message,
@@ -6014,7 +6021,7 @@ def _awareness_route_hint_cached(
                 continue
             if rule["id"] == "build_failure_triage" and fixed_or_pass_verification_context:
                 continue
-            phrase_matches = _route_hint_phrase_matches(rule, routing_normalized)
+            phrase_matches = _route_hint_phrase_matches(rule, routing_normalized, prefixes)
             token_matches = [token for token in rule["tokens"] if token in tokens]
             if rule["id"] == "scheduled_ops" and token_matches:
                 # A source basename alone says nothing about scheduling.
@@ -6027,6 +6034,11 @@ def _awareness_route_hint_cached(
             if rule["id"] == "long_document_reading" and not phrase_matches and long_document_page_count_match:
                 phrase_matches = ["guard:long_document_page_count"]
             if not phrase_matches and not token_matches:
+                continue
+            if not specialized and _rule_suppressed_by_context(
+                rule, routing_normalized, shielded=matching_message != message, raw=message,
+                context_removed=context_removed, facts=context_facts,
+            ):
                 continue
             if session_followup or (plain_knowledge_question and (not phrase_matches or definition_question(message))):
                 # A definition or settled in-session recall follow-up names a concept or earlier reply,
@@ -6345,12 +6357,33 @@ def _route_hint_rule_matches(
     return False
 
 
-def _route_hint_phrase_matches(rule: dict[str, object], routing_normalized: str) -> list[str]:
+def _hint_phrase_prefixes(text: str) -> set[str] | None:
+    """One pass over a long message avoids thousands of unsuccessful substring searches.
+
+    A literal match must contain its first three characters, even at the
+    end or inside another word. Cap the temporary set on high-entropy input.
+    """
+    if len(text) < 1024:
+        return None
+    prefixes: set[str] = set()
+    for i in range(len(text) - 2):
+        prefixes.add(text[i:i + 3])
+        if len(prefixes) >= 4096:
+            return None
+    return prefixes
+
+
+def _route_hint_phrase_matches(
+    rule: dict[str, object], routing_normalized: str, prefixes: set[str] | None = None
+) -> list[str]:
     phrases = [str(phrase) for phrase in rule["phrases"]]
     reader = _ROUTE_HINT_PHRASE_READERS.get(str(rule["id"]))
-    if reader is None:
-        return [phrase for phrase in phrases if phrase in routing_normalized]
-    return reader(routing_normalized, phrases)
+    if reader is not None:
+        return reader(routing_normalized, phrases)
+    return [
+        phrase for phrase in phrases
+        if (prefixes is None or len(phrase) < 3 or phrase[:3] in prefixes) and phrase in routing_normalized
+    ]
 
 
 def _route_hint_rule_by_id(rule_id: str) -> dict[str, object] | None:
@@ -6621,13 +6654,21 @@ def _contains_phrase(haystack: str, phrase: str) -> bool:
     return phrase in haystack
 
 
+@message_cache(maxsize=0)
+def _localized_scoring_text(message: str) -> str:
+    # The installed locale pack can have its own copy of text_fold. Share
+    # its successful projection in the bundle's turn, leaving failures to
+    # the caller so each consumer still records its own degradation.
+    return str(_prepare_routing_text(message).scoring_text or message)
+
+
 def _localized_routing_text(message: str, degraded: list[tuple[str, str]]) -> str:
     if _prepare_routing_text is None:
         # Genuine absence: a standalone host without the locale pack. Not a
         # degradation, so nothing is appended.
         return message
     try:
-        return str(_prepare_routing_text(message).scoring_text or message)
+        return _localized_scoring_text(message)
     except Exception as exc:
         # The locale pack is present but the delegated call raised. Record the
         # classified failure so the caller can tell it apart from the absence

@@ -801,10 +801,13 @@ def classify_memory_admission(content: str) -> dict[str, object]:
 # content -- every key, string, type and order the scan reads. Any change is a
 # new key, so a record edited to unsafe text is scanned, and refused, on its
 # next render. Version 2 writes no back-references, whose placement follows
-# reference counts rather than content and would only cost hits. Cleared
-# whole when full: a store past the bound rescans, as before.
+# reference counts rather than content and would only cost hits. Share the
+# common safe verdict: even a six-figure store needs only one fixed-size
+# digest per unchanged artifact. Limit retention of variable-size failures.
 _VERDICT_KEY_MARSHAL_VERSION = 2
-_RENDERABLE_VERDICT_LIMIT = 8192
+_RENDERABLE_VERDICT_LIMIT = 131072
+_FAILURE_CACHE_LIMIT = 8192
+_SAFE_VERDICT = {"status": "safe", "reason_code": "eligible"}
 _renderable_verdicts: dict[bytes, dict[str, object]] = {}
 
 
@@ -825,10 +828,35 @@ def evaluate_renderable_strings(artifact: dict[str, object]) -> dict[str, object
         # for exactly the text the key names even if the artifact changes
         # after it was keyed.
         verdict = _renderable_verdict(marshal.loads(blob))
+        if verdict == _SAFE_VERDICT:
+            verdict = _SAFE_VERDICT
+        elif len(_renderable_verdicts) >= _FAILURE_CACHE_LIMIT:
+            return verdict
         if len(_renderable_verdicts) >= _RENDERABLE_VERDICT_LIMIT:
             _renderable_verdicts.clear()
         _renderable_verdicts[key] = verdict
     return dict(verdict)
+
+
+# Schema keys, labels and metadata occur many times across different rows.
+# Keep only fingerprints of exact, short, safe strings. Admission and
+# credential redaction have different predicates and never share answers.
+_SAFE_FIELD_LIMIT = 8192
+_safe_field_digests: set[bytes] = set()
+
+
+def _field_status(value: str) -> object:
+    if type(value) is not str or len(value) > _CREDENTIAL_MEMO_MAX_CHARS:
+        return classify_memory_admission(value).get("status", "safe")
+    digest = hashlib.sha256(value.encode("utf-8", "surrogatepass")).digest()
+    if digest in _safe_field_digests:
+        return "safe"
+    status = classify_memory_admission(value).get("status", "safe")
+    if status == "safe":
+        if len(_safe_field_digests) >= _SAFE_FIELD_LIMIT:
+            _safe_field_digests.clear()
+        _safe_field_digests.add(digest)
+    return status
 
 
 def _renderable_verdict(artifact: Mapping[str, object]) -> dict[str, object]:
@@ -861,7 +889,7 @@ def _renderable_verdict(artifact: Mapping[str, object]) -> dict[str, object]:
     worst_field = None
 
     for field in renderable_fields:
-        key_status = classify_memory_admission(field).get("status", "safe")
+        key_status = _field_status(field)
         if key_status == "blocked":
             return {
                 "status": "blocked",
@@ -873,8 +901,7 @@ def _renderable_verdict(artifact: Mapping[str, object]) -> dict[str, object]:
             worst_field = "metadata_key"
         content = artifact.get(field)
         for value_path, value in _iter_renderable_values(content, field):
-            result = classify_memory_admission(value)
-            status = result.get("status", "safe")
+            status = _field_status(value)
 
             # Fail closed: blocked > needs_review > safe
             if status == "blocked":

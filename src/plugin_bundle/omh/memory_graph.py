@@ -110,6 +110,8 @@ _CREDENTIAL_KEY_WORDS = frozenset(
     }
 )
 
+_CREDENTIAL_PREFIXES = tuple(word + sep for word in _CREDENTIAL_KEY_WORDS for sep in ("=", ":"))
+
 _ENGLISH_STOPWORDS = frozenset(
     {
         "a", "an", "the", "and", "or", "but", "for", "nor", "not", "with", "from", "into",
@@ -287,9 +289,7 @@ def is_credential_like_token(token: str) -> bool:
     lowered = raw.lower()
     if lowered in _CREDENTIAL_KEY_WORDS:
         return True
-    if any(lowered.startswith(f"{kw}=") or lowered.startswith(f"{kw}:") for kw in _CREDENTIAL_KEY_WORDS):
-        return True
-    return False
+    return lowered.startswith(_CREDENTIAL_PREFIXES)
 
 
 def normalize_entity_name(raw: str) -> str:

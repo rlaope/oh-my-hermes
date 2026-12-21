@@ -45,6 +45,30 @@ runtime network calls and zero edits to Hermes' native `MEMORY.md`/`USER.md`:
   paths. Core OMH imports zero network clients; hybrid vector RRF runs only
   when a caller explicitly injects a local `embed_fn` or precomputed
   `semantic_scores`.
+- **Repeated reads and saves**. An owner provider can reuse decoded records
+  and reviews within one session on supported POSIX filesystems. It compares
+  both directories before and after loading, then checks every JSON file's
+  name, device, inode, size, ctime and mtime on reuse. Coarse change times
+  require a content check. Removing a review invalidates the old snapshot.
+  Unreadable input, an unsafe link, an unsupported scan or overflow prevents
+  reuse. Each directory has a 16,384-file ceiling, and the combined
+  serialized input budget is 24 MiB. This bounds the input to the window.
+  Decoded Python objects and lexical terms need additional RAM. Larger
+  stores still go through the complete reader. Session changes and shutdown
+  discard the window. Shared surfaces and guest sessions bypass it.
+  Replay checks can be reused only for the same fresh record and review
+  objects with no pending operation, source or time dependency. Scope,
+  principal, perspective, pins, usage and the delivery budget are checked on
+  every turn. Capture retains hashed filters and packed file identities for
+  up to 131,072 entries per section to rule out impossible matches.
+  It reopens potential matches and checks their approvals before use.
+- **Expiry reminders**. An attended session can retain a records-directory
+  fingerprint and the earliest possible deadline across current and legacy
+  records, including those with missing reviews. With an unchanged fingerprint and no deadline in
+  the look-ahead window, there is nothing to count. Once a deadline
+  approaches, the provider checks the records and applicable reviews again.
+  This hint holds no record bodies and skips no delivery check. It is
+  disabled above 131,072 files or when a reliable scan is unavailable.
 - **Closet / Drawer, `wing`/`room`, and wiki export**: Credential-like text is
   rejected before any drawer write (`contains_credential_like_material`), and
   `read_drawer` refuses symlinks/junctions and never exposes a drawer unless
@@ -1266,6 +1290,10 @@ carries a `ranking` block with its per-signal ranks and an integer
 `rrf_score_micro`, so the order is always explainable from the pack itself.
 The usage signal ranks on saturating buckets (0, 1-2, 3-9, 10+ deliveries) so
 delivery counts cannot compound into a permanent head start.
+When `last_recalled_at` parses, its signal drops one bucket after 30 days
+without delivery and carries no boost at 180 days. An absent or malformed
+date leaves the original bucket intact. This changes ranking only. It
+preserves the raw count, the approval and the record.
 
 Relevance is computed against the eligible candidates of that one selection,
 so the average summary length comes from the store being recalled from and
@@ -1409,6 +1437,14 @@ reply and region whole. CJK runs, accented words, numbers, paths, and
 hyphenated or underscored compounds are never stemmed. It is a stemmer, not a
 dictionary: state, stats, station and statement all read as "stat", likely as
 like, evening as even, news as new.
+
+A complete lexical miss can still match one live summary in the other
+language for a short English or Korean technical phrase. For example,
+`database backups` can match `데이터베이스 백업은`. This uses a fixed vocabulary
+of two to four consecutive terms with a technical anchor. It declines
+unknown qualifiers, recognized negation and multiple matching summaries.
+An existing literal or store-common match takes precedence. Alias lookup
+leaves capture, duplicate detection and the stored index unchanged.
 
 So a match made only by stemming is weaker evidence. It counts as overlap
 only when some live candidate in the same selection also shares an unstemmed
@@ -1689,6 +1725,16 @@ Ambiguous engineering adjectives (`current`, `latest`, `now`, `newest`)
 deliberately do not fire as bare tokens. Relevance stays the primary sort
 key in both cases, so neither signal can change which keyword matches win —
 only how peers of equal relevance order.
+
+An explicit approval date also narrows the search. Use
+`deploy approved yesterday`, `deploy approved last month` or `지난달 승인한 배포` to select by
+the UTC day or calendar month of `approved_at`. Today and this month work
+too. The selector resolves corrections first, so a date cannot bring back
+an older value of a subject. Eligible pins keep their normal priority.
+Records with missing or out-of-window approvals are excluded as
+`outside_approval_period`. A miss does not fill the pack with unrelated
+active records. A date on its own, recognized negations, mixed periods and
+an explicit `default` intent leave the ordinary selection rules in place.
 
 **Listing the store** — `omh memory list --json [--include records,candidates,archive] [--query TEXT] [--limit N]`
 prints every reviewed record, pending candidate and archived record with its pin mark as `omh_memory_list/v1`
@@ -2972,6 +3018,17 @@ Per-case `parity` lists both arms, their budgets, projections, and divergences.
 adapter drift from retained ranking failures. These are local provider-class
 executions on fixtures, not native Hermes sessions, host delivery, or model-use
 observations.
+
+Maintainers can measure the provider separately in a disposable profile.
+`uv run python tools/benchmarks/memory_runtime.py prefetch --records 10000 --repeats 3`
+reports first-pass and warm samples, including separate Python allocation
+peaks. `uv run python tools/benchmarks/memory_soak.py --records 1000 --duration-seconds 86400 --interval-seconds 60`
+pairs an idle interval with short, long, foreign-scope and fresh-session
+lookups. Check the final `end` event, its `passed` field and the process exit
+code. The soak traces Python allocations throughout. Its active timings
+include fresh session setup and teardown. Neither probe measures model
+latency or messenger delivery. The [scale measurements](../tools/benchmarks/memory_scale_results.md)
+compare prefetch, attended turns, capture and routing on fixed workloads.
 
 Each fixture declares its own records, pins, delivery counters, query, scope
 and perspective lens, record and character budgets, and the expected

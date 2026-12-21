@@ -34,6 +34,7 @@ import re
 from typing import Any, Callable
 import unicodedata
 
+from ._memory_capture_scan import matching_candidates, matching_records, matching_reviews
 from .hermes_memory import classify_record_expiry as _classify_record_expiry
 from .hermes_memory import read_approved_records as _read_approved_records
 from .memory_governance import (
@@ -91,7 +92,6 @@ from .memory_store_io import (
     StoreLock,
     assert_under_memory_root,
     atomic_write_json,
-    iter_project_memory_candidates,
     read_project_memory_candidates,
     memory_capture_lock_path,
     memory_dir,
@@ -99,7 +99,6 @@ from .memory_store_io import (
     memory_record_path,
     memory_records_dir,
     memory_store_lock,
-    project_memory_review_resolver,
     read_json_object,
     read_json_object_result,
     read_project_memory_candidate,
@@ -462,7 +461,7 @@ def capture_project_memory_candidate(
         # the Hermes original when its only match is not replayable.
         verify_match = on_duplicate == "skip" and source != "hermes_demotion"
         records = _capture_records(
-            omh_home, verify_summary=str(candidate.get("summary", "")) if verify_match else "", lock=lock
+            omh_home, candidate=candidate, verify_summary=str(candidate.get("summary", "")) if verify_match else "", lock=lock
         )
         confined = _records_in_confinement(omh_home, candidate, records=records)
         # A skipped capture or correction returns the held id directly, so
@@ -627,11 +626,13 @@ def _capture_receipt_state(omh_home: Path, record: dict[str, object]) -> str:
     record_files = index.get("record_files", []) if isinstance(index, dict) and error is None else []
     if record_path.relative_to(memory_dir(omh_home)).as_posix() not in record_files:
         return "approved_record_persisted"
+    admission = stored.get("admission")
+    review_id = admission.get("review_id") if isinstance(admission, dict) else None
     evaluation = _shared_evaluate_memory_artifact(
         stored,
         operation_states=recall_operation_states(omh_home, [stored]),
         now=datetime.now(timezone.utc),
-        review_resolver=project_memory_review_resolver(omh_home),
+        review_resolver=matching_reviews(omh_home, {review_id}) if isinstance(review_id, str) else {},
     )
     return "replay_ready" if evaluation.get("eligible") is True else "indexes_refreshed"
 
@@ -927,7 +928,8 @@ def _find_duplicate_record(omh_home: Path, summary: str, *, now: datetime | None
 
 
 def _capture_records(
-    omh_home: Path, *, verify_summary: str = "", now: datetime | None = None, lock: StoreLock = memory_store_lock
+    omh_home: Path, *, candidate: dict[str, Any] | None = None, verify_summary: str = "",
+    now: datetime | None = None, lock: StoreLock = memory_store_lock,
 ) -> list[dict[str, Any]]:
     """A failed approval can leave a record without the review that makes it usable.
 
@@ -940,7 +942,11 @@ def _capture_records(
     key = normalized_summary_key(verify_summary)
     reviews = None
     records = []
-    for record in read_project_memory_records(omh_home):
+    rows = (
+        matching_records(omh_home, candidate, SIMILAR_WORDING_JACCARD_PCT)
+        if candidate is not None else read_project_memory_records(omh_home)
+    )
+    for record in rows:
         if _classify_record_expiry(record, now=now) == "expired":
             continue
         if _matchable_summary_key(key) and normalized_summary_key(str(record.get("summary", ""))) == key:
@@ -949,8 +955,14 @@ def _capture_records(
             if not isinstance(review_id, str) or not review_id:
                 continue
             if reviews is None:
+                ids = {
+                    row["admission"]["review_id"] for row in rows
+                    if isinstance(row.get("admission"), dict)
+                    and isinstance(row["admission"].get("review_id"), str)
+                    and normalized_summary_key(str(row.get("summary", ""))) == key
+                }
                 with lock(memory_index_path(omh_home)):
-                    reviews = project_memory_review_resolver(omh_home)
+                    reviews = matching_reviews(omh_home, ids)
             try:
                 evaluation = _shared_evaluate_memory_artifact(record, now=now, review_resolver=reviews)
             except (TypeError, ValueError, OverflowError):
@@ -1043,7 +1055,7 @@ def _retire_held_recaptures(
     with lock(memory_index_path(omh_home)):
         held = [
             earlier
-            for earlier in iter_project_memory_candidates(omh_home)
+            for earlier in matching_candidates(omh_home, key)
             if str(earlier.get("candidate_id", "")) != successor_id
             and str(earlier.get("status", "")) in _HELD_CANDIDATE_STATUSES
             and not str(earlier.get("lifecycle", "") or "")

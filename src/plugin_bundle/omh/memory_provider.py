@@ -71,6 +71,7 @@ if RecallStatus is None:
 from . import compaction_work_state as _compaction_work_state
 from .hermes_memory import (
     entry_digest,
+    ExpiryReadWindow,
     HermesMemoryFile,
     count_record_expiry,
     demotion_origin_ref,
@@ -170,6 +171,7 @@ from .memory_session_lens import (
 )
 from . import live_session
 from .memory_records import (
+    RecordReadWindow,
     PREFETCH_EXECUTOR_TARGET,
     origin_record_ids,
     prefetch_required_scope_kinds,
@@ -186,6 +188,7 @@ from .memory_open_reminders import (
     render_open_reminder,
     select_open_reminder,
 )
+from .memory_sqlite_index import directory_fingerprint
 from .memory_state_files import state_file_lock, write_text_atomic, write_text_locked
 from .memory_thread_parent import auto_thread_parent_channel
 from .tools.memory_tool import REMEMBER_TOOL_SCHEMA, REMEMBER_TOOL_NAME, omh_remember_handler
@@ -373,6 +376,8 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # pack the LAST prefetch actually handed back. A receipt is prepared
         # with the pack and becomes `returned_to_host` only when prefetch runs;
         # it never claims the host delivered it or a model used it.
+        self._read_window = RecordReadWindow()
+        self._expiry_window = ExpiryReadWindow(lambda path: directory_fingerprint(path, max_files=131072))
         self._prepared_receipt: dict[str, Any] | None = None
         self._served_receipt: dict[str, Any] | None = None
         # The one `omh reminder:` line the rendered pack asks about an open
@@ -1360,7 +1365,11 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # One selection contract for the live turn and the coding handoff:
         # explicit user-global/project/thread allowlist, the Hermes perspective
         # lens, and the selector's own lifecycle, ranking and budget ladder.
-        snapshot = read_record_store_snapshot(self._record_homes())
+        if console and not self._shared_surface and not self._guest:
+            snapshot = read_record_store_snapshot(self._record_homes(), _window=self._read_window)
+        else:
+            self._read_window.clear()
+            snapshot = read_record_store_snapshot(self._record_homes())
         # A live turn shows in full only what it asked for. A query that
         # matches nothing, or has no terms at all, withholds the records it
         # would otherwise have shown and names none of them, so with nothing
@@ -1384,6 +1393,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
             required_scope_kinds=prefetch_required_scope_kinds(self._project_resolution.identity),
             session_served=dict(self._recalled),
             index_fallback=True,
+            _live_receipt=True,
             full_text_ids=origin_record_ids(snapshot.records, self._conversation_session_ids()) | snapshot.pins,
             index_unqueried=unqueried,
         )
@@ -1425,7 +1435,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
         if brief is not None and _brief_key(brief) == self._served_brief_at:
             brief = None
         # Promote/stale rows hold ids only; their preview is the live summary.
-        summaries = {str(record.get("record_id", "")): str(record.get("summary", "") or "") for record in snapshot.records}
+        summaries = {
+            str(record.get("record_id", "")): str(record.get("summary", "") or "") for record in snapshot.records
+        } if brief else {}
         # A status, not a memory either: counts only, and never the recall count.
         # Withheld for a turn that is not the owner's DM: it stays pending,
         # never spent where it cannot be shown.
@@ -1520,6 +1532,8 @@ class OmhMemoryProvider(_MemoryProviderBase):
 
     def _forget_recalled(self) -> None:
         """The conversation no longer holds what was served: the next turns may serve it again."""
+        self._read_window.clear()
+        self._expiry_window.checked = None
         self._recalled, self._recalled_blocks, self._pack_blocks_digest = {}, "", ""
 
     def _recall_policy(self) -> tuple[dict[str, object], bool]:
@@ -1772,8 +1786,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
     ) -> tuple[dict[str, object], dict[str, object], dict[str, int], tuple[HermesMemoryFile, ...]]:
         """The eviction plan, reason kwargs, and expiry counts for one evaluation.
 
-        The expiry scan is one glob plus a JSON parse per approved record and
-        runs at most once per evaluation. The retirement standing-check passes
+        An unchanged store whose earliest possible deadline lies beyond the
+        look-ahead needs only a metadata check. Otherwise expiry runs
+        once per evaluation. The retirement standing-check passes
         ``count_expiry=False``: expiry is a standing condition only retirement
         itself can clear, so counting it there would both waste the scan and
         block `_retire_stale_brief` forever.
@@ -1787,7 +1802,10 @@ class OmhMemoryProvider(_MemoryProviderBase):
             else {}
         )
         record_expiry = (
-            count_record_expiry(self._omh_home, now=moment)
+            count_record_expiry(
+                self._omh_home, now=moment,
+                _window=self._expiry_window if self._attended and not self._guest else None,
+            )
             if count_expiry and not self._shared_surface
             else {"expired": 0, "expiring_soon": 0}
         )

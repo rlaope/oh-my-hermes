@@ -11,6 +11,7 @@ import hashlib
 import re
 import sqlite3
 import threading
+from typing import NamedTuple
 
 from ..awareness import (
     awareness_context_match_degradation,
@@ -429,18 +430,32 @@ def _reset_awareness_section_state() -> None:
         _awareness_section_sessions.clear()
 
 
-def _primer_already_in_api_history(conversation_history: object, primer: str) -> bool:
-    """Whether Hermes already persisted this primer in an API-content sidecar.
+class _ReplayedContext(NamedTuple):
+    primer: bool
+    boundary: bool
+    workflow: str
 
-    Hermes replays prior ``api_content`` values byte-for-byte for prompt-cache
-    stability. Re-emitting the same primer on a later turn therefore grows the
-    prompt permanently. Inspect only the host-injected suffix of that sidecar,
-    subtracting the clean message prefix, so a user quoting
-    ``[OMH Awareness]`` cannot suppress guidance.
+
+def _replayed_context(conversation_history: object, *, primer: str = "", boundary: str = "") -> _ReplayedContext:
+    """Check the requested reminders and newest workflow together in one backwards pass.
+
+    Only inspect the host-injected suffix of each message. A user quoting
+    guidance cannot suppress it. Keep no history or suffix list between reads.
     """
-    if not primer:
-        return False
-    return any(primer in injected for injected in _replayed_injections(conversation_history))
+    has_primer = has_boundary = False
+    workflow = ""
+    for injected in _replayed_injections(conversation_history):
+        if not workflow:
+            at = injected.rfind(ACTIVE_WORKFLOW_HEAD)
+            if at >= 0:
+                workflow = injected[at:].split("\n", 1)[0]
+        if primer and not has_primer:
+            has_primer = primer in injected
+        if boundary and not has_boundary:
+            has_boundary = boundary in injected
+        if workflow and (has_primer or not primer) and (has_boundary or not boundary):
+            break
+    return _ReplayedContext(has_primer, has_boundary, workflow)
 
 
 def _replayed_injections(conversation_history: object) -> Iterator[str]:
@@ -492,6 +507,8 @@ def _typed_ask_injection(message: Mapping[str, object]) -> str:
     reads as no injection, so a person's quoted line is never counted.
     """
     metadata = message.get("display_metadata")
+    if metadata is None:
+        return ""
     typed_ask = metadata.get("typed_ask") if isinstance(metadata, Mapping) else None
     if not isinstance(typed_ask, str):
         return ""
@@ -552,22 +569,8 @@ def _flattened_row_injection(content: str, typed_ask: str) -> str:
     return "\n" + "\n".join(lines[at:]) if at < len(lines) else ""
 
 
-def _replayed_workflow_line(conversation_history: object) -> str:
-    """The latest `[OMH Active Workflow]` line Hermes is still replaying, or ``""``.
-
-    Hermes replays each turn's injection byte for byte, so the reminder sent
-    once stays in front of the model until a compaction drops it; this is how
-    the hook knows whether it is still there and what it said last.
-    """
-    for injected in _replayed_injections(conversation_history):
-        at = injected.rfind(ACTIVE_WORKFLOW_HEAD)
-        if at >= 0:
-            return injected[at:].split("\n", 1)[0]
-    return ""
-
-
 def _active_workflow_delta(
-    workflow_context: ActiveWorkflowContext | None, conversation_history: object
+    workflow_context: ActiveWorkflowContext | None, replayed: str
 ) -> str:
     """This turn's workflow line: only what replayed history does not already say.
 
@@ -579,7 +582,6 @@ def _active_workflow_delta(
     and emits only added, changed and removed sources
     (packages/core/src/instructions/index.ts:143-160).
     """
-    replayed = _replayed_workflow_line(conversation_history)
     if workflow_context:
         rendered = render_active_workflow_context(workflow_context)
         return "" if replayed == rendered else rendered
@@ -588,28 +590,11 @@ def _active_workflow_delta(
     return ""
 
 
-def _without_replayed_boundary(
-    route_hint_context: str, route_hint_payload: dict[str, object], conversation_history: object
-) -> str:
-    """The route hint without its closing `Boundary:` line once history already carries it.
-
-    The line is the same sentence on every hint, and Hermes replays each
-    turn's injection from `api_content`, so a session routed on several
-    turns kept one copy per turn (3,090 characters over 15 hints in one
-    owner's three days). The first hint of a session keeps it, and so does
-    any turn whose history the hook cannot read. The check reads only the
-    host-injected suffix (`_primer_already_in_api_history`), so a person
-    quoting the line cannot remove it. The route fingerprint is taken before
-    this, from the whole hint, so delivery dedupe is unchanged.
-    """
+def _route_boundary(route_hint_context: str, route_hint_payload: dict[str, object]) -> str:
+    """Identify just the closing claim line after the full hint was fingerprinted."""
     claim = str(route_hint_payload.get("claim_boundary", "") or "")
     boundary = "Boundary: " + claim
-    suffix = "\n" + boundary
-    if not claim or not route_hint_context.endswith(suffix):
-        return route_hint_context
-    if not _primer_already_in_api_history(conversation_history, boundary):
-        return route_hint_context
-    return route_hint_context[: -len(suffix)]
+    return boundary if claim and route_hint_context.endswith("\n" + boundary) else ""
 
 
 def _last_assistant_text(conversation_history: object) -> str:
@@ -955,7 +940,6 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     route_hint_context = ""
     route_hint_payload: dict[str, object] | None = None
     route_fingerprint = ""
-    section_primer_skipped = False
     session_id = str(kwargs.get("session_id", "") or "")
     worker = persistent_worker.turn(hermes_home, omh_home, session_id, kwargs.get("turn_id"))
     if worker:
@@ -1153,7 +1137,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
     # person turn, it drops it for the whole session and puts that session
     # back on the vocabulary gate the paragraph above describes. Delivering
     # it costs nothing later either: the host replays it in `api_content`, so
-    # `_primer_already_in_api_history` finds it and the person's turns read
+    # `_replayed_context` finds it and the person's turns read
     # the primer they would have got. What the notice does NOT get is the
     # routing -- `request_message` is empty above, so the brief's route hint
     # is the no-hint shape and no `[OMH Route Hint]` block is built.
@@ -1161,15 +1145,18 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         include_awareness
         and (bool(route_hint_context) or message_matches_awareness or is_first_turn)
     )
+    # The section's primer is already in the system prompt. Only the
+    # remaining checks need history, and opt-out turns need none.
+    section_primer_skipped = should_include_awareness and _awareness_section_carries_primer(
+        session_id, is_first_turn=is_first_turn
+    )
+    primer = turn_budget.render("primer") if should_include_awareness and not section_primer_skipped else ""
+    boundary = _route_boundary(route_hint_context, rendered_route_hint) if route_hint_context else ""
+    replayed = _replayed_context(
+        kwargs.get("conversation_history") if include_awareness else None, primer=primer, boundary=boundary
+    )
     if should_include_awareness:
-        primer = turn_budget.render("primer")
-        if _awareness_section_carries_primer(session_id, is_first_turn=is_first_turn):
-            # The primer is in this session's system prompt. The first turn
-            # that relies on it is the section's delivery for `omh doctor`,
-            # claimed below at the ledger write whether or not anything else
-            # is injected.
-            section_primer_skipped = True
-        elif not _primer_already_in_api_history(kwargs.get("conversation_history"), primer):
+        if primer and not replayed.primer:
             context_parts.append(primer)
         payload["omh_context_brief"] = build_context_brief(
             request_message,
@@ -1179,11 +1166,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             route_hint_payload=route_hint_payload,
         )
         if route_hint_context:
-            context_parts.append(
-                _without_replayed_boundary(
-                    route_hint_context, rendered_route_hint, kwargs.get("conversation_history")
-                )
-            )
+            context_parts.append(route_hint_context.removesuffix("\n" + boundary) if replayed.boundary else route_hint_context)
             helper_hint = search_helper_hint(rendered_route_hint, request_message)
             if helper_hint:
                 context_parts.append(helper_hint)
@@ -1328,7 +1311,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         )
         if workflow_context:
             payload["omh_active_workflow"] = workflow_context
-        workflow_line = _active_workflow_delta(workflow_context, kwargs.get("conversation_history"))
+        workflow_line = _active_workflow_delta(workflow_context, replayed.workflow)
         if workflow_line:
             context_parts.append(workflow_line)
         # `dag-ulw` as one option beside carrying a plan out, on `/plan`'s own

@@ -52,6 +52,9 @@ def parse_scope(text: object) -> Scope | None:
     """Extract only affirmative instructions. Never retain a prompt or a code block."""
     if not isinstance(text, str) or len(text) > 32768:
         return None
+    # All three instruction grammars require one of these literal markers.
+    if not re.search(r"only|keep|leave|preserve|regression|회귀|유지|보존", text, re.I):
+        return None
     add = comments = strings = False
     restrictions = []
     for prose in instruction_lines(text):

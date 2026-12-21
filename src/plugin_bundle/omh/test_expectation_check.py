@@ -39,6 +39,7 @@ import os
 import re
 import threading
 from collections import OrderedDict
+from itertools import islice
 from typing import Final, NamedTuple
 
 from .consistency_trigger import turn_snapshots
@@ -101,14 +102,15 @@ _ASKS_TEST_EDIT: Final = re.compile(
     r"(?:(?!(?:add|adds|adding|write|new)\b)[\w'-]+ ){0,3}"
     r"(?:tests?|assertions?|expectations?|expected values?)\b"
     r"|\b(?:to|now|should|must) return\b(?! (?:the same|exactly|what it)\b)"
-    r"|[\w./-]*\btest[\w./-]*(?: [\w.:/()-]+){0,3} (?:is|are) (?:outdated|out of date|stale|obsolete)\b"
+    r"|(?<![\w./-])[\w./-]*\btest[\w./-]*(?: [\w.:/()-]+){0,3} (?:is|are) (?:outdated|out of date|stale|obsolete)\b"
     r"|\bbring (?:it|them|the tests?|its tests?) up to date\b"
 )
 _NEGATED_BEFORE: Final = re.compile(r"(?:\b(?:not|never|without|no)|n't)\s+(?:\w+\s+){0,2}$")
 # Positional arguments a unittest assertion compares; a positional past them is its message.
 _UNARY_ASSERTS: Final = frozenset({"assertTrue", "assertFalse", "assertIsNone", "assertIsNotNone"})
-# Words of the request that could name a test file or a test: any token with `test` in it.
-_TEST_TOKEN: Final = re.compile(r"[\w./-]*test[\w./-]*")
+# Both test patterns start at a token boundary. A leading greedy path without
+# that guard retries *every suffix* of an unrelated pasted identifier.
+_TEST_TOKEN: Final = re.compile(r"(?<![\w./-])[\w./-]*test[\w./-]*")
 _TEST_DIRS: Final = frozenset({"test", "tests", "testing"})
 
 _LOG = logging.getLogger("omh.test_expectation_check")
@@ -130,7 +132,8 @@ def note_request(session_id: object, user_message: object) -> None:
         if not isinstance(session_id, str) or not session_id:
             return
         text = " ".join(str(user_message or "").lower().split())
-        named = frozenset(token.strip("./-") for token in _TEST_TOKEN.findall(text)[:MAX_NAMED_TOKENS])
+        matches = islice(_TEST_TOKEN.finditer(text), MAX_NAMED_TOKENS) if "test" in text else ()
+        named = frozenset(match[0].strip("./-") for match in matches)
         request = _Request(_keeps_behaviour(text), _asks_test_edit(text), named)
         with _lock:
             _requests[session_id] = request
@@ -144,6 +147,8 @@ def note_request(session_id: object, user_message: object) -> None:
 def _keeps_behaviour(text: str) -> bool:
     """A keep phrase that ends its clause, in a clause no scope word narrows, with no limiting clause
     right after it."""
+    if "chang" not in text and "same" not in text and "test" not in text:
+        return False
     parts = _CLAUSE_BREAK.split(text)
     clauses = [part.strip() for part in parts[0::2]]
     breaks = [part.strip() for part in parts[1::2]]
@@ -166,7 +171,17 @@ def _limits(clause: str, joined_by: str) -> bool:
 
 def _asks_test_edit(text: str) -> bool:
     """An ask to change a test, or a stated new result, that no negation right before it takes back."""
-    return any(not _NEGATED_BEFORE.search(text[:match.start()]) for match in _ASKS_TEST_EDIT.finditer(text))
+    if not any(marker in text for marker in ("test", "assertion", "expect", "return", "up to date")):
+        return False
+    # As in finditer, a negated match consumes its span. A path can begin
+    # immediately afterwards, e.g. "do not change test/test_x is outdated".
+    # Search the suffix so the token boundary can also match at its start.
+    offset = 0
+    while match := _ASKS_TEST_EDIT.search(text[offset:]):
+        if not _NEGATED_BEFORE.search(text, 0, offset + match.start()):
+            return True
+        offset += match.end()
+    return False
 
 
 def round_end_note(session_id: str, root: str | None = None) -> str:

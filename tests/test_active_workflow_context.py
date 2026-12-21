@@ -105,10 +105,11 @@ class ActiveWorkflowContextTests(unittest.TestCase):
         reminder = ACTIVE_WORKFLOW_HEAD + " workflow=plan"
         history = [{"role": "user", "content": []}, *self.replayed("the primer\n" + reminder)[:-1]]
         with patch.object(llm_hooks, "_typed_ask_injection", wraps=llm_hooks._typed_ask_injection) as older:
-            self.assertEqual(llm_hooks._replayed_workflow_line(history), reminder)
-            self.assertTrue(llm_hooks._primer_already_in_api_history(history, "the primer"))
+            replayed = llm_hooks._replayed_context(history, primer="the primer")
+            self.assertEqual(replayed.workflow, reminder)
+            self.assertTrue(replayed.primer)
             older.assert_not_called()
-            self.assertFalse(llm_hooks._primer_already_in_api_history(history, "a different primer"))
+            self.assertFalse(llm_hooks._replayed_context(history, primer="a different primer").primer)
             older.assert_called_once_with(history[0])
 
     def test_reminder_rides_once_while_history_replays_it(self) -> None:
