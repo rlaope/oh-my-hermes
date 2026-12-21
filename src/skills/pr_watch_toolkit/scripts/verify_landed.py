@@ -64,7 +64,12 @@ def github_slug(repo: Path) -> str | None:
     done = git_origin_url(repo)
     if done.returncode != 0:
         return None
-    match = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$", done.stdout.strip())
+    match = re.fullmatch(
+        r"(?:(?:https?|ssh|git)://(?:[^/@\s]+@)?github\.com(?::\d+)?/|(?:[^/@:\s]+@)?github\.com:)"
+        r"([^/\s]+)/([^/\s]+?)(?:\.git)?/?",
+        done.stdout.strip(),
+        re.IGNORECASE,
+    )
     if not match:
         return None
     return f"{match.group(1)}/{match.group(2)}"
