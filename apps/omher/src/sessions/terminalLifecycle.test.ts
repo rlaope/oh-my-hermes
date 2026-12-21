@@ -1,7 +1,9 @@
 // Run the real sessions lifecycle and xterm parser without attaching a renderer to the page.
 import { Terminal } from "@xterm/xterm";
 import { afterEach, expect, it, vi } from "vitest";
+import { getShellHost } from "../terminal/host";
 import { createStore } from "../state/store";
+import { dispatchSessionFg } from "./fg";
 import { MockHost } from "./host";
 import { createSessions } from "./sessions";
 import { termActs } from "./termActivity";
@@ -18,7 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function terminalRow(agent: "codex" | "grok" = "grok") {
+function terminalRow(agent: "codex" | "grok" | "shell" = "grok") {
   const host = new MockHost({});
   const store = createStore({ connect: async () => {}, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as never });
   const ss = createSessions(host, () => store);
@@ -112,4 +114,50 @@ it("keeps activity through restart and Undo and forgets it only after a permanen
   expect(termActs.get(id)).toBe(termActs.get("unknown"));
   expect(ss.termRun(id)).toBe(0);
   expect(ss.getState().list).toEqual([]);
+});
+
+it("releases the PTY once when the shell exits and its row disappears", async () => {
+  const { ss, attach } = terminalRow("shell");
+  const shell = getShellHost();
+  const start = vi.spyOn(shell, "start").mockResolvedValue({ id: 30, cwd: "/work" });
+  const close = vi.spyOn(shell, "close").mockResolvedValue(undefined);
+  const detach = attach();
+  await vi.waitFor(() => expect(ss.getState().list[0]?.status).toBe("running"));
+  const exit = start.mock.calls[0][4];
+  exit(0);
+  exit(0);
+  expect(ss.getState().list).toEqual([]);
+  expect(close.mock.calls).toEqual([[30]]);
+  detach();
+});
+
+it.each(["codex", "shell"] as const)("restores conversation tracking for a %s row after an ask fell in the Undo window", async (agent) => {
+  const { id, ss, host, start, attach } = terminalRow(agent);
+  const next = "a1000000-0000-4000-8000-000000000001";
+  if (agent === "shell") {
+    vi.spyOn(getShellHost(), "start").mockResolvedValue({ id: 31, cwd: "/work" });
+    vi.spyOn(getShellHost(), "close").mockResolvedValue(undefined);
+  } else start.mockResolvedValueOnce(31);
+  const ask = vi.spyOn(host, "codexConversation").mockResolvedValue(next);
+  vi.useFakeTimers();
+  const detach = attach();
+  try {
+    await vi.waitFor(() => expect(ss.getState().list[0]?.status).toBe("running"));
+    if (agent === "shell") dispatchSessionFg({ id: 31, agent: "codex" });
+    ss.close(id);
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(ask).not.toHaveBeenCalled();
+    expect(ss.undoClose(id)).toBe(true);
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(ask.mock.calls).toEqual([[31]]);
+    expect(ss.getState().list[0]?.[agent === "shell" ? "fgSession" : "agentSession"]).toBe(next);
+    ss.close(id);
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(ask).toHaveBeenCalledOnce();
+    expect(ss.undoClose(id)).toBe(false);
+  } finally {
+    ss.close(id);
+    ss.close(id);
+    detach();
+  }
 });
