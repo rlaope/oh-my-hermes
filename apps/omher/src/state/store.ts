@@ -819,6 +819,8 @@ export interface Ui {
   session: string | null;
   /** The thread under `selectedBot` the main column shows (`view` "chat"); null = the bot's main chat. */
   thread: string | null;
+  /** In the Kanban layout the board can cover the selected chat until an explicit open. */
+  kanbanBoard: boolean;
   /** Hosted Multi-Bot Room selected when `view` is "rooms". */
   roomId: string | null;
   /** Only the current room opened directly from a board card gets a Kanban return bar. */
@@ -1213,6 +1215,7 @@ export function initialState(): AppState {
       thread: null,
       roomId: null,
       roomFromKanban: false,
+      kanbanBoard: false,
       roomsCreating: false,
       automation: null,
       automationsBot: null,
@@ -1447,6 +1450,7 @@ function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppStat
 
 /** The selected bot's chat the person has open: its open thread's (`fold:<bot>:<thread>`), else its main chat. */
 function openChatKey(state: AppState): string | null {
+  if (state.ui.kanbanBoard) return null;
   const bot = state.selectedBot;
   return bot && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
 }
@@ -1889,7 +1893,8 @@ export type Action =
   | { type: "hello"; hello: HelloResult }
   | { type: "error"; message: string | null }
   | { type: "bots"; bots: Bot[] }
-  | { type: "select"; bot: string; keepView?: boolean }
+  | { type: "select"; bot: string; keepView?: boolean; restoring?: boolean }
+  | { type: "ui.kanbanBoard"; show: boolean }
   | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean }
   | { type: "chat.persistent"; bot: string; session: string; present: boolean }
   | { type: "persistent.submit"; bot: string; session: string; id: number; phase: "begin" | "settle"; key?: string }
@@ -2781,8 +2786,15 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, lastError: a.message };
     case "bots":
       return { ...state, bots: a.bots, botsRead: true };
-    case "select":
-      return { ...state, selectedBot: a.bot, unread: { ...state.unread, [a.bot]: 0 }, ui: { ...state.ui, view: a.keepView ? state.ui.view : "chat", thread: null } };
+    case "ui.kanbanBoard":
+      return state.ui.kanbanBoard === a.show ? state : { ...state, ui: { ...state.ui, kanbanBoard: a.show } };
+    case "select": {
+      const kanbanBoard = state.ui.kanbanBoard && !!(a.keepView || a.restoring);
+      return {
+        ...state, selectedBot: a.bot, unread: kanbanBoard ? state.unread : { ...state.unread, [a.bot]: 0 },
+        ui: { ...state.ui, view: a.keepView ? state.ui.view : "chat", thread: null, kanbanBoard },
+      };
+    }
     case "her.session":
       return state.herSession[a.bot] === a.session ? state : { ...state, herSession: { ...state.herSession, [a.bot]: a.session } };
     case "ui.thread":
@@ -2791,7 +2803,7 @@ function reduceAction(state: AppState, a: Action): AppState {
         selectedBot: a.bot,
         // the chat opened is read: the thread's own key (`fold:<bot>:<thread>`, in the Dock count), or the main chat
         unread: { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
-        ui: { ...state.ui, view: "chat", thread: a.thread },
+        ui: { ...state.ui, view: "chat", thread: a.thread, kanbanBoard: false },
       };
     case "threads": {
       const had = new Map((state.threads[a.bot] ?? []).map((r) => [r.thread, r]));
@@ -3764,6 +3776,7 @@ const RUN_NOW = /^\/(usage|status|model)(?=\s|$)(.*)$/is;
 export interface Actions {
   init(): Promise<void>;
   selectBot(bot: string): Promise<void>;
+  setKanbanBoard(show: boolean): void;
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. */
   send(text: string, opts?: VoiceSendOptions & { queue?: boolean }): Promise<void>;
@@ -4923,10 +4936,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     setRoster([...(roster ?? []), ...seed.filter((n) => !roster?.includes(n))]);
   };
 
-  const selectBot = async (bot: string, keepView = false) => {
+  const selectBot = async (bot: string, keepView = false, restoring = false) => {
     // the open chat always has its row: a bot opened from Needs you, an @mention or Settings joins the list
     if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
-    dispatch({ type: "select", bot, keepView });
+    dispatch({ type: "select", bot, keepView, restoring });
     markWatchSeen(bot);
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
     if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
@@ -5576,9 +5589,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         void actions.loadCloud({ quiet: true });
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
-        const loading = first ? selectBot(first) : Promise.resolve();
+        const loading = first ? selectBot(first, false, true) : Promise.resolve();
         // Restore a cached selection now. Its first listing opens it if it is still selected.
-        const thread = back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
+        const thread = !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
         const has = () => !!thread && !!first && (state.threads[first] ?? []).some((r) => r.thread === thread);
         const cachedSelection = has();
         if (thread && first && cachedSelection) dispatch({ type: "ui.thread", bot: first, thread });
@@ -5620,6 +5633,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       opts.onSettled?.();
     },
     selectBot,
+    setKanbanBoard: (show) => dispatch({ type: "ui.kanbanBoard", show }),
     async persistent(params) {
       const { bot, session, action, text } = params;
       const chat = state.chats[bot];
@@ -5966,7 +5980,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     setPanelMax: (open, tab) => dispatch({ type: "ui.panelMax", open, tab }),
     async draftTo(bot, text) {
       // selectBot switches to the main chat synchronously. Fill it before waiting for its history.
-      const opening = state.selectedBot !== bot || state.ui.view !== "chat" || state.ui.thread ? selectBot(bot) : undefined;
+      const opening = state.selectedBot !== bot || state.ui.view !== "chat" || state.ui.thread || state.ui.kanbanBoard ? selectBot(bot) : undefined;
       const raw = getDraft(bot);
       const typed = raw.trim();
       const next = !typed ? text : typed.includes(text.trim()) ? raw : `${typed}\n${text}`;
@@ -6022,7 +6036,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // a SESSIONS chat's ask opens that session; a bot's opens the bot's chat
       const route = isSessionChat(bot) ? chatRoute(bot) : undefined;
       if (route) route.open();
-      else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
+      else if (state.selectedBot !== bot || state.ui.view !== "chat" || state.ui.thread || state.ui.kanbanBoard) await selectBot(bot);
     },
     openSession: (id) => dispatch({ type: "ui.session", id }),
     // a folder of this computer is never sent to a bot on the server (rule 47), however the chat was asked for
