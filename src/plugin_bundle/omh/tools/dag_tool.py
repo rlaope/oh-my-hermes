@@ -270,6 +270,8 @@ OMH_DAG_SCHEMA = {
                         "description": "settle: several nodes at once, all applied together or none."},
             "fast": {"type": "boolean",
                      "description": "define, opt-in: a small graph whose verify node you run yourself."},
+            "strict_checks": {"type": "boolean",
+                              "description": "define, opt-in: refuse a criterion with no check or waived."},
             "max_repair_cycles": {
                 "type": "integer",
                 "minimum": dag_run.MAX_REPAIR_CYCLES,
@@ -764,7 +766,8 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
                                 oneshot_limit=budget["limit"] if budget else None,
                                 oneshot_spent=budget["spent"] if budget else 0, named_roles=False,
                                 criteria=args.get("criteria"), fast=args.get("fast"),
-                                max_repair_cycles=repair_cycles, owners=admitted)
+                                max_repair_cycles=repair_cycles, strict_checks=args.get("strict_checks"),
+                                owners=admitted)
     # A define that asked for `fast` and did not get it is defined as usual; the reason is in the record's lint.
     ineligible = next((finding for finding in record["lint"] if finding.startswith("fast_ineligible:")), "")
     fast_note = dag_run.fast_say(ineligible.split(":", 1)[1].split(",")) if ineligible else ""
@@ -1186,7 +1189,7 @@ def read_handoff(record: Mapping[str, Any], omh_home: Path, node: str, task_id: 
         return False, ""
     if path.is_file() and not path.is_symlink():
         head = _host_head(path)
-        return True, dag_run.HANDOFF_PARKED if head is not None and dag_run.hands_a_wait_back(head) else ""
+        return True, dag_run.handoff_signal(head) if head is not None else ""
     if record.get("backend") not in REMOTE_BACKENDS:
         return False, ""
     return backend_handoff(str(path), task_id)
@@ -1249,7 +1252,7 @@ def read_handoff_criteria(record: Mapping[str, Any], omh_home: Path, node: str,
         head = _host_head(path)
         if head is None:
             return False, dag_run.HANDOFF_UNREADABLE, []
-        return (True, dag_run.HANDOFF_PARKED if dag_run.hands_a_wait_back(head) else "",
+        return (True, dag_run.handoff_signal(head),
                 dag_run.criterion_lines(head))
     if record.get("backend") not in REMOTE_BACKENDS:
         return False, "", []

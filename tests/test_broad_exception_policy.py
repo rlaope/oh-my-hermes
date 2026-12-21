@@ -68,6 +68,11 @@ class ClassifiedSite(NamedTuple):
 
 CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
     ClassifiedSite(
+        "src/plugin_bundle/omh/dag_run.py", "settle", INTENTIONAL,
+        "A check runner or judge that raises proves nothing: settle refuses the accept as `check_error` naming "
+        "the exception class, so a crashed check can never verify a criterion.",
+    ),
+    ClassifiedSite(
         "src/maintenance/doctor.py", "_gateway_health_check", INTENTIONAL,
         "The gateway health row reads Hermes' files and the kernel's process table; an unexpected failure becomes "
         "an observed=False warning row naming the exception class ('gateway health could not be read'), never a "
@@ -1283,8 +1288,9 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # listener's http.client error is that engine's `unreachable` row, never a crash that drops the others).
 # 136 -> 137 / 123 -> 124: run_workspace_probe returns a read failure to its original caller (#3721).
 # 137 -> 138 / 124 -> 125: slow-stage diagnostics cannot change pre-tool decisions (#3721).
-EXPECTED_HANDLER_COUNT = 138
-EXPECTED_ANCHOR_COUNT = 125
+# 138 -> 139 / 125 -> 126: dag_run.settle fails closed on a check runner error (`check_error`, depth spike).
+EXPECTED_HANDLER_COUNT = 139
+EXPECTED_ANCHOR_COUNT = 126
 
 
 class DerivedSite(NamedTuple):

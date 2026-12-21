@@ -425,7 +425,7 @@ def dag_followup(
             text = dag_run.continuation_guidance(run)
         elif state == "done":
             verdict, reasons = dag_run.goal_verdict(record, derived)
-            if (verdict != "unverified" or reasons == ["no_producers"] or not dag_run.extend_rounds_left(record)
+            if (verdict not in ("unverified", "inconclusive") or reasons == ["no_producers"] or not dag_run.extend_rounds_left(record)
                     or len(record["nodes"]) >= dag_run.MAX_NODES):
                 return None
             text = (f"Run {run} still needs verification. Check omh_dag action=status run={run} and use "

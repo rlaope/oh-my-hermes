@@ -6586,7 +6586,7 @@ export function hudReview(graph, dag) {
     dag.lanes.find(function (item) { return item.state === 'running' })
   if (!lane) {
     const verdict = safeText(graph.dag_verdict)
-    if (state === 'done' && verdict === 'unverified') return { text: t('rvUnverified'), tone: 'warn' }
+    if (state === 'done' && (verdict === 'unverified' || verdict === 'inconclusive')) return { text: t('rvUnverified'), tone: 'warn' }
     return own(VERDICT_TONES, verdict)
       ? { text: enumWord('pgVerdict', verdict), tone: VERDICT_TONES[verdict] } : null
   }
@@ -7416,7 +7416,7 @@ export function runReview(detail) {
   if (run.state === 'paused') return result(t('rvPaused'), 'warn')
   if (run.state === 'done') {
     if (run.verdict === 'verified') return result(t('rvPassed'), 'ok')
-    if (run.verdict === 'unverified') {
+    if (run.verdict === 'unverified' || run.verdict === 'inconclusive') {
       const criteria = rows(run.criteria)
       const gap = criteria.find(function (item) { return item.verdict === 'unmet' }) ||
         criteria.find(function (item) { return item.verdict === 'unobserved' })
