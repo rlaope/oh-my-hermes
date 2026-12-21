@@ -49,14 +49,13 @@ would silently withhold the escalation on every surface added later.
 kwarg on `pre_llm_call`, the one hook OMH registers that the host passes
 one; `pre_tool_call` is passed the five identity ids and nothing else
 (`hermes_cli/plugins.py`, `_get_pre_tool_call_directive_details`). Cron
-and single-query are not platforms at all -- cron binds a platform for
-delivery routing, and `hermes chat -q` runs as `platform == "cli"` -- so
-no platform-based predicate can see either.
+and single-query sessions can also carry a delivery or CLI platform.
 
-Single-query IS visible, because the host puts that marker in the
-process environment on both of its entry paths (`cli.py`,
-`hermes_cli/oneshot.py` both assign `HERMES_SINGLE_QUERY_SESSION`), and
-a `-q` run is a process dedicated to one turn.
+A standalone single-query process sets `HERMES_SINGLE_QUERY_SESSION`.
+The gateway can bind `HERMES_SESSION_SOURCE=oneshot` for a CLI turn, or
+the host can report `platform="oneshot"`. Both the approval and PR delivery
+guards use `is_single_query_session` so a tool worker still sees the recorded
+session marker after the gateway context ends.
 
 **Cron is not visible from the process environment, and this predicate
 does not read it.** `HERMES_CRON_SESSION` is a ContextVar name, never a
@@ -153,7 +152,9 @@ def _host_session_env(name: str) -> str:
 
 
 def _env_marker_set(name: str) -> bool:
-    return _host_session_env(name).strip().lower() in _TRUTHY
+    # A standalone process can have the gateway module loaded with an empty
+    # context. Its explicit process marker still applies to the whole run.
+    return os.environ.get(name, "").strip().lower() in _TRUTHY or _host_session_env(name).strip().lower() in _TRUTHY
 
 
 def note_session_platform(session_id: object, platform: object) -> None:
@@ -213,14 +214,13 @@ def escalation_can_reach_a_person(session_id: object) -> bool:
     """Whether a human-approval prompt raised here has somebody to answer it.
 
     False for a delegated child, for the three programmatic platforms the
-    host's approval layer names, and inside a single-query process. True
-    otherwise -- including for an unknown platform and for every chat
-    gateway, which is the host's own answer to both, and including for
-    cron, which a plugin cannot detect (see the module docstring).
+    host's approval layer names, and for any single-query session. Other
+    sessions, including interactive gateways, unknown platforms and cron,
+    retain the ask rules' escalation behavior.
     """
     if session_is_delegated(session_id):
         return False
-    if _env_marker_set(SINGLE_QUERY_SESSION_ENV):
+    if is_single_query_session(session_id):
         return False
     return session_platform(session_id) not in UNATTENDED_APPROVAL_PLATFORMS
 

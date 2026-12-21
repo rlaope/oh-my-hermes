@@ -59,7 +59,7 @@ from . import pr_delivery
 from .consistency_trigger import _edit_targets
 from .tools.lsp_nav_tool import _workspace_root
 from .hooks.nudge_budget import session_is_delegated
-from .hooks.session_attendance import SINGLE_QUERY_SESSION_ENV, UNATTENDED_APPROVAL_PLATFORMS, session_platform
+from .hooks.session_attendance import UNATTENDED_APPROVAL_PLATFORMS, is_single_query_session, session_platform
 
 TERMINAL_TOOL: Final = "terminal"
 CODE_TOOL: Final = "execute_code"
@@ -100,7 +100,6 @@ _DESCRIPTIONS: Final[Mapping[str, str]] = {
 # Session kinds where nobody answers: the host's programmatic platforms, cron,
 # and a delegated child's own platform.
 UNATTENDED_PLATFORMS: Final = UNATTENDED_APPROVAL_PLATFORMS | frozenset({"cron", "subagent"})
-_TRUTHY: Final = frozenset({"1", "true", "yes", "on"})
 
 _MAX_DEPTH: Final = 3
 _SEPARATORS: Final = frozenset({"&&", "||", "|", "|&", ";", ";;", ";&", ";;&", "&", "(", ")"})
@@ -424,7 +423,7 @@ def nobody_can_answer(session_id: object) -> bool:
     """This gate's own unattended predicate: wider than the ask rules', because cron is held here."""
     if session_is_delegated(session_id):
         return True
-    if str(os.environ.get(SINGLE_QUERY_SESSION_ENV, "") or "").strip().lower() in _TRUTHY:
+    if is_single_query_session(session_id):
         return True
     return session_platform(session_id) in UNATTENDED_PLATFORMS
 
