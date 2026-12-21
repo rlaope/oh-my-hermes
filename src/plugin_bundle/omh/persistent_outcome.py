@@ -203,6 +203,7 @@ def settle(path: str | Path, before: float, recorded_usd: float | None, seconds:
     record = _load(path)
     _account(record, recorded_usd, seconds)
     verdict = _judge(record, before, recorded_usd, measure(record["metric"]) if after is None else after)
+    _hold_budget(record, recorded_usd)
     _save(path, record)
     return verdict
 
@@ -226,10 +227,14 @@ def _judge(record: dict, before: float, recorded_usd: float | None, after: float
     if record["discards"] >= 2:
         record["state"] = "paused"
         wake(record, "two_discards")
+    return verdict
+
+
+def _hold_budget(record: dict, recorded_usd: float | None) -> None:
+    """After the verdict and any pause: an outcome still active past its money cap stops with one wake."""
     if record["state"] == "active" and budget_hold(record, 0.0 if recorded_usd is not None else None):
         record["state"] = "budget_out"
         wake(record, "budget_out")
-    return verdict
 
 
 # ---- wiring: parse -> card -> confirm gate -> cron (no_agent tick) -> Kanban bounded card -> keep or ask ----
@@ -262,7 +267,7 @@ def card_for(home: str | Path, text: str, spec: dict) -> dict | None:
     root = _dir(home) / "metrics"
     root.mkdir(parents=True, exist_ok=True)
     script = root / (hashlib.sha256(spec["metric"].encode()).hexdigest()[:12] + ".sh")
-    script.write_text(spec["metric"].strip() + "\n", encoding="utf-8")
+    script.write_text(spec["metric"].strip() + "\n", encoding="utf-8", newline="\n")  # sh reads CR as part of a word
     card = propose(text, script, target=spec["target"], direction=spec["direction"], budget_usd=stated_budget(text),
                    max_attempts=spec["max_attempts"], frozen=[], hold=bool(spec.get("hold")),
                    max_minutes=min(int(spec.get("max_minutes") or 30), 120))
@@ -311,8 +316,9 @@ print(out.get("message") or json.dumps(out))  # a message is not JSON, so Hermes
 """
 
 
-def decide(home: str | Path, card_id: str, choice: str, *, schedule: str = "every 1m") -> str:
-    """The confirm gate. Reject leaves nothing behind; approve freezes the record and registers a no_agent job."""
+def decide(home: str | Path, card_id: str, choice: str, *, deliver: str, schedule: str = "every 1m") -> str:
+    """The confirm gate. Reject leaves nothing behind; approve freezes the record and registers a no_agent job
+    that delivers its one wake to `deliver`, the approving chat (`platform:chat_id[:thread_id]`)."""
     pending = _dir(home) / "pending" / (str(card_id) + ".json")
     if not re.fullmatch(r"[0-9a-f]{16}", card_id or "") or not pending.is_file():
         return "No pending outcome card with that id. Nothing changed."
@@ -325,7 +331,7 @@ def decide(home: str | Path, card_id: str, choice: str, *, schedule: str = "ever
     tick_script.write_text(_TICK_SCRIPT.format(bundle=str(Path(__file__).resolve().parent), record=str(path)),
                            encoding="utf-8")
     job = _cron(action="create", schedule=schedule, name=f"omh-outcome-{card_id}", script=tick_script.name,
-                no_agent=True, deliver="local")
+                no_agent=True, deliver=deliver)
     if not job.get("success"):
         stop(path)
         return f"Outcome {card_id} approved but the cron job was refused: {job.get('error')}. Stopped."
@@ -346,13 +352,13 @@ def stop_outcome(home: str | Path, card_id: str) -> str:
     return f"Outcome {card_id} stopped{'; cron job removed' if removed else ''}."
 
 
-def handle(home: str | Path, action: str, arg: str) -> str:
-    """Entry for the admitted /persistent outcome controls (gateway _redeem)."""
+def handle(home: str | Path, action: str, arg: str, *, deliver: str) -> str:
+    """Entry for the admitted /persistent outcome controls (gateway _redeem); `deliver` is the approving chat."""
     if action == "outcome":
         card = card_for(home, arg, draft(arg))
         return render(card) if card else "That message states no checkable outcome. Nothing changed."
     if action in ("approve", "reject"):
-        return decide(home, arg, action)
+        return decide(home, arg, action, deliver=deliver)
     return stop_outcome(home, arg)
 
 
@@ -419,6 +425,8 @@ def _settle_card(path: str | Path, record: dict, card: dict, status: str, cost: 
             verdict = _judge(record, card["before"], cost, after)
             if verdict == "worse":
                 kind, verdict, reason = "worse", "paused", "metric got worse; the person decides whether to undo it"
+            else:
+                _hold_budget(record, cost)
     except (OSError, ValueError, KeyError, TypeError) as error:  # UnicodeDecodeError is a ValueError
         kind, verdict, reason = "settle_error", "paused", f"settlement failed: {type(error).__name__}"
     woke = False

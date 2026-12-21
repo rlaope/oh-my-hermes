@@ -100,7 +100,9 @@ def _redeem(token: str, source: object, session_key: str, platform: str) -> str:
     if action in persistent_outcome.ACTIONS:
         if persistent_input.policy(home) == "off":
             return _NOTICES["disabled"]
-        return persistent_outcome.handle(home, action, ticket.objective)
+        thread = _field(source, "thread_id")  # the wake goes back to this chat, whatever the cron default
+        deliver = f"{platform}:{source.chat_id}" + (f":{thread}" if thread else "")
+        return persistent_outcome.handle(home, action, ticket.objective, deliver=deliver)
     return persistent_chat.execute(home, source, ticket.scope, action, ticket.objective)
 
 

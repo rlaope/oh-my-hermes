@@ -16,7 +16,8 @@ class OutcomeRules(unittest.TestCase):
         self.counter = self.root / "counter"
         self.counter.write_text("3")
         self.metric = self.root / "metric.sh"
-        self.metric.write_text(f"cat {self.counter}\n")
+        # POSIX path and LF: on Windows sh reads a backslash as an escape and a CR as part of the path
+        self.metric.write_text(f"cat {self.counter.as_posix()}\n", newline="\n")
 
     def card(self, **kw):
         args = dict(target=10, direction="at_least", budget_usd=1.0, max_attempts=3, frozen=[str(self.counter)])
@@ -104,7 +105,7 @@ class OutcomeWiring(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp())
         self.counter = self.home / "counter"
         self.counter.write_text("12")
-        self.spec = {"metric": f"cat {self.counter}", "target": 10, "direction": "at_least", "hold": True,
+        self.spec = {"metric": f"cat {self.counter.as_posix()}", "target": 10, "direction": "at_least", "hold": True,
                      "work": [str(self.counter)], "budget_usd": 0.5, "max_attempts": 2}
 
     def test_parse_routes_outcome_sentence_and_controls(self):
@@ -119,11 +120,11 @@ class OutcomeWiring(unittest.TestCase):
         card = po.card_for(self.home, "keep the counter at least 10", self.spec)
         self.assertIn("/persistent approve " + card["id"], po.render(card))
         with mock.patch.object(po, "_cron") as cron:
-            self.assertIn("rejected", po.decide(self.home, card["id"], "reject"))
+            self.assertIn("rejected", po.decide(self.home, card["id"], "reject", deliver="telegram:21"))
             cron.assert_not_called()
             card = po.card_for(self.home, "keep the counter at least 10", self.spec)
             cron.return_value = {"success": True, "job_id": "j1"}
-            po.decide(self.home, card["id"], "approve")
+            po.decide(self.home, card["id"], "approve", deliver="telegram:21")
         self.assertEqual((cron.call_args.kwargs["no_agent"], cron.call_args.kwargs["script"]),
                          (True, f"omh-outcome-{card['id']}.py"))
 
@@ -147,7 +148,7 @@ class OutcomeFixes(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp())
         self.counter = self.home / "counter"
         self.counter.write_text("12")
-        self.spec = {"metric": f"cat {self.counter}", "target": 10, "direction": "at_least", "hold": True,
+        self.spec = {"metric": f"cat {self.counter.as_posix()}", "target": 10, "direction": "at_least", "hold": True,
                      "work": [str(self.counter)], "budget_usd": 0.5, "max_attempts": 2, "max_minutes": 30}
 
     def test_metric_and_draft_spawn_only_through_the_evidence_runner(self):
@@ -250,7 +251,7 @@ class AstraReviewProbes(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp())
         self.counter = self.home / "counter"
         self.counter.write_text("4")
-        self.spec = {"metric": f"cat {self.counter}", "target": 10, "direction": "at_least", "hold": True,
+        self.spec = {"metric": f"cat {self.counter.as_posix()}", "target": 10, "direction": "at_least", "hold": True,
                      "work": [str(self.counter)], "max_attempts": 3, "max_minutes": 5}
 
     def outcome(self, text="keep the counter at least 10", **spec):
@@ -417,7 +418,7 @@ class AstraLastReviewProbes(unittest.TestCase):
                                           {"metric": "printf 7", "target": 10, "direction": "at_most",
                                            "hold": True, "work": [], "max_attempts": 3, "max_minutes": 5})
                 with mock.patch.object(installed, "_cron", return_value={"success": True, "job_id": "j1"}) as cron:
-                    self.assertIn("approved", installed.decide(home, card["id"], "approve"))
+                    self.assertIn("approved", installed.decide(home, card["id"], "approve", deliver="telegram:21"))
                 script = home / "scripts" / cron.call_args.kwargs["script"]
                 # -I -S: no checkout on sys.path, no PYTHONPATH, no site-packages (so neither `src` nor `omh`)
                 ran = subprocess.run([sys.executable, "-I", "-S", str(script)], cwd=str(root),
@@ -785,7 +786,7 @@ class WorseAttemptTouchesNothing(unittest.TestCase):
         counter.write_text("4")
         _git(ws, "add", "counter")
         _git(ws, "commit", "-qm", "base")
-        _, path = self.outcome(metric=f"cat {counter}", work=[str(counter)])
+        _, path = self.outcome(metric=f"cat {counter.as_posix()}", work=[str(counter)])
         return ws, counter, path
 
     def attempt(self, ws, counter, path, after=lambda: None):
@@ -869,7 +870,7 @@ class NoAutoRevert(unittest.TestCase):
             _SPAWN_HOOKED.append(True)
         self.addCleanup(_AT_GIT_REVERT.clear)
         files = [str(ws / name) for name in edits]
-        _, path = self.outcome(metric=f"cat {ws / 'a.txt'}", work=files)
+        _, path = self.outcome(metric=f"cat {(ws / 'a.txt').as_posix()}", work=files)
         with _kanban_host():
             self.assertEqual(po.cron_tick(path)["card"], "t_1")
         for name, data in edits.items():
@@ -944,6 +945,42 @@ class NoAutoRevert(unittest.TestCase):
                 if recorded:  # the suggested command is the real undo when the person runs it
                     _git(ws, "revert", "--no-edit", sha)
                     self.assertEqual((ws / "a.txt").read_bytes(), b"4")
+
+
+class AstraFinalReviewFix(unittest.TestCase):
+    """Final review of 73eacb85a (#4043): one pause is exactly one wake, and the metric script runs on Windows."""
+
+    setUp = AstraReviewProbes.setUp  # borrowed, not inherited: the parents' tests must not run twice
+    outcome = AstraReviewProbes.outcome
+    record = AstraReviewProbes.record
+    open_then_settle = AstraReviewProbes.open_then_settle
+
+    # reviewer P2: "spend no higher than $.50", unrecorded Kanban cost, one worse attempt 4 -> 2 recorded
+    # [budget_out, permission]: two wake slots for one pause
+    def test_a_capped_worse_attempt_records_exactly_one_wake(self):
+        for text in ("Keep the counter at least 10, spend no higher than $.50 on fixes.",
+                     "Keep the counter at least 10"):
+            with self.subTest(text=text):
+                self.setUp()
+                _, path = self.outcome(text=text)
+                out = self.open_then_settle(path, lambda: self.counter.write_text("2"), changed=[str(self.counter)])
+                record = self.record(path)
+                self.assertEqual((record["budget_usd"], record["state"], record["paused_kind"]),
+                                 (0.5 if "$" in text else None, "paused", "worse"))
+                self.assertEqual([w["event"] for w in record["wakes"]], ["permission"])
+                self.assertTrue(out["wakeAgent"] and out["message"].startswith("metric got worse after attempt 1"))
+
+    # test-windows (run 50850858222): text mode writes the drafted metric line as CRLF, so sh ran `cat <path>\r`
+    def test_the_drafted_metric_script_is_lf_under_windows_text_mode(self):
+        write_text = Path.write_text
+
+        def windows_text_mode(self, data, encoding=None, errors=None, newline=None):
+            return write_text(self, data, encoding=encoding, errors=errors,
+                              newline="\r\n" if newline is None else newline)
+        with mock.patch.object(Path, "write_text", windows_text_mode):
+            card = po.card_for(self.home, "keep the counter at least 10", self.spec)
+        self.assertEqual(card["baseline"], 4.0)
+        self.assertNotIn(b"\r", Path(card["metric"]).read_bytes())
 
 
 if __name__ == "__main__":
