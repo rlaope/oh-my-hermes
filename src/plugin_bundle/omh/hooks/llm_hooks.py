@@ -7,7 +7,6 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 import errno
 from datetime import datetime, timezone
-import hashlib
 import re
 import sqlite3
 import threading
@@ -23,7 +22,6 @@ from ..awareness import (
     route_hint_for_installed_skills,
     route_hint_without_disabled_skills,
     route_hint_without_engine_workflows,
-    search_helper_hint,
 )
 from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line
 from ..context_brief import build_context_brief
@@ -43,7 +41,7 @@ from ..active_workflow_context import (
     render_active_workflow_context,
 )
 from ..approval_bypass import record_approval_bypass
-from ..awareness_delivery import claim_route_guidance_delivery, record_awareness_delivery
+from ..awareness_delivery import record_awareness_delivery
 from ..context_budget_plan import context_budget_continuation, render_context_budget
 from ..dag_define_gate import note_turn as note_dag_define_turn
 from ..dag_define_gate import starts_dag_run
@@ -1089,15 +1087,6 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             # another workflow after all.
             rendered_route_hint = {}
             route_hint_context = ""
-        if route_hint_context:
-            route_fingerprint = hashlib.sha256(route_hint_context.encode("utf-8")).hexdigest()
-            if not claim_route_guidance_delivery(
-                session_id=session_id,
-                route_fingerprint=route_fingerprint,
-                omh_home=omh_home,
-            ):
-                route_hint_context = ""
-                message_matches_awareness = False
     # What `pre_tool_call` holds this turn's first markerless `delegate_task`
     # against (`dag_define_gate`): the hint as rendered, so a child, whose
     # hint never carries dag-ulw, and a home without dag-ulw record nothing.
@@ -1165,11 +1154,9 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
             include_prompt_context=False,
             route_hint_payload=route_hint_payload,
         )
-        if route_hint_context:
-            context_parts.append(route_hint_context.removesuffix("\n" + boundary) if replayed.boundary else route_hint_context)
-            helper_hint = search_helper_hint(rendered_route_hint, request_message)
-            if helper_hint:
-                context_parts.append(helper_hint)
+        # F7: the route hint is still computed (the dag-ulw define gate, this
+        # brief and the candidate line read it) but no longer injected; the
+        # skill index lists the router and the model picks the workflow.
         brief = payload.get("omh_context_brief")
         if isinstance(brief, dict):
             for row in brief.get("degradation", {}).get("components", []):
@@ -1549,7 +1536,7 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
         _claim_section_delivery(session_id)
     _record_delivery(
         delivered=True,
-        route_hint=bool(route_hint_context),
+        route_hint=False,
         context_chars=len(payload["context"]),
         omh_home=omh_home,
         session_id=session_id,
