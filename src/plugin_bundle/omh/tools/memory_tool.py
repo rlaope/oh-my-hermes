@@ -715,8 +715,15 @@ def _consolidation(kwargs: dict) -> tuple[dict[str, object], str]:
     """
     omh_home = _home("OMH_HOME", "~/.omh")
     try:
-        hermes_home = _session_lens(kwargs).settings_home()
+        lens = _session_lens(kwargs)
+        hermes_home = lens.settings_home()
         payload = dict(read_latest_consolidation(omh_home, hermes_home) or {})
+        # Another project may have raised this profile's pending brief.
+        # Its candidate ids are subject to the same lens as a record read.
+        if rows := payload.get("recall_candidates"):
+            payload["recall_candidates"] = [] if _surface_read_refusal(lens) else [
+                row for row in rows if isinstance(_locate_in_session("read", row["record_id"], lens), tuple)
+            ]
         payload["state"] = read_dreaming_state(omh_home, hermes_home)
         payload["evaluated"] = False
         return payload, "bundle_memory"

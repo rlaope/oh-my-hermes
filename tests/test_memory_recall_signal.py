@@ -32,6 +32,7 @@ from omh.plugin_bundle.omh import memory_records  # noqa: E402
 from omh.plugin_bundle.omh.awareness_delivery import _awareness_delivery_lock  # noqa: E402
 from omh.plugin_bundle.omh.memory_admission import capture_project_memory_candidate  # noqa: E402
 from omh.plugin_bundle.omh.memory_dreaming import (  # noqa: E402
+    DEFAULT_TURN_INTERVAL,
     PROMOTE_CANDIDATE_INSTRUCTION,
     RECALL_CANDIDATE_MAX_ROWS,
     STALE_CANDIDATE_INSTRUCTION,
@@ -41,6 +42,7 @@ from omh.plugin_bundle.omh.memory_dreaming import (  # noqa: E402
 )
 from omh.plugin_bundle.omh.memory_provider import CONSOLIDATION_RENDER_BUDGET_CHARS, OmhMemoryProvider, render_consolidation_brief  # noqa: E402
 from omh.plugin_bundle.omh.memory_records import read_served_counts, record_served, served_query_key  # noqa: E402
+from omh.plugin_bundle.omh.tools.memory_tool import omh_memory_handler  # noqa: E402
 from project_identity_fixture import seed_project_identity  # noqa: E402
 from test_memory_provider_hermes_order import hermes_turn  # noqa: E402
 
@@ -306,9 +308,9 @@ class ProviderBriefTests(unittest.TestCase):
             json.dumps({"schema_version": "omh_memory_pins/v1", "record_ids": [self.pinned]}), encoding="utf-8"
         )
 
-    def provider(self, platform: str, session_id: str) -> OmhMemoryProvider:
+    def provider(self, platform: str, session_id: str, *, cwd: Path | None = None) -> OmhMemoryProvider:
         live = OmhMemoryProvider(self.store)
-        live.initialize(session_id, hermes_home=str(self.hermes), platform=platform, agent_context="primary", cwd=str(self.root))
+        live.initialize(session_id, hermes_home=str(self.hermes), platform=platform, agent_context="primary", cwd=str(cwd or self.root))
         return live
 
     def test_the_console_brief_carries_promote_and_stale_rows(self) -> None:
@@ -324,6 +326,87 @@ class ProviderBriefTests(unittest.TestCase):
         self.assertIn(f'<promote_candidate record="{self.popular}" distinct_queries="4">Deploys go out', pack)
         self.assertIn(f'<stale_candidate record="{self.forgotten}" last_served_at="never">The old CI', pack)
         self.assertIn("Advice only", pack)
+
+    def test_each_project_selects_only_its_own_promote_and_stale_candidates(self) -> None:
+        # Use the regular turn interval independently of the standing
+        # headroom condition shared by sessions on the same profile.
+        (self.hermes / "memories" / "MEMORY.md").write_text("", encoding="utf-8")
+        other = Path(self.enterContext(TemporaryDirectory())).resolve()
+        identity = seed_project_identity(other, identity="prj:" + "b" * 64)
+        popular = capture(self.store, identity, "Design reviews take place on Wednesdays.")
+        forgotten = capture(self.store, identity, "The original palette was indigo.")
+        backdate(self.store, forgotten, days=45)
+        for query in ("design meetings", "review weekday", "design reviews"):
+            record_served(self.store, [popular], now=stamp(1, now=datetime.now(timezone.utc)), query=query)
+
+        for cwd, session, promote, stale in (
+            (self.root, "project-a", self.popular, self.forgotten),
+            (other, "project-b", popular, forgotten),
+        ):
+            with self.subTest(session=session):
+                live = self.provider("desktop", session, cwd=cwd)
+                for turn in range(1, DEFAULT_TURN_INTERVAL + 1):
+                    pack = hermes_turn(live, turn, "anything new")
+                brief = read_latest_consolidation(self.store, self.hermes)
+                self.assertEqual(
+                    [(row["kind"], row["record_id"]) for row in brief["recall_candidates"]],
+                    [("promote_candidate", promote), ("stale_candidate", stale)],
+                )
+                self.assertIn(f'<promote_candidate record="{promote}"', pack)
+                self.assertIn(f'<stale_candidate record="{stale}"', pack)
+
+    def test_the_same_project_does_not_bypass_the_executor_lens(self) -> None:
+        other = capture_project_memory_candidate(
+            self.store, "The Codex formatting task uses local checks.", scope_kind="project", scope_ref=self.identity,
+            source="hermes_model", retention_class="durable", observer="hermes", observed="codex",
+        )["record"]["record_id"]
+        backdate(self.store, other, days=45)
+        self.provider("desktop", "perspective")
+        brief = read_latest_consolidation(self.store, self.hermes)
+        self.assertEqual({row["record_id"] for row in brief["recall_candidates"]}, {self.popular, self.forgotten})
+
+    def test_a_due_turn_rechecks_project_identity_before_selecting_rows(self) -> None:
+        live = self.provider("desktop", "changing-project")
+        for turn in range(1, DEFAULT_TURN_INTERVAL):
+            hermes_turn(live, turn, "anything new")
+        (self.store / "project-identity.json").unlink()
+        pack = hermes_turn(live, DEFAULT_TURN_INTERVAL, "anything new")
+        brief = read_latest_consolidation(self.store, self.hermes)
+        self.assertEqual(brief["trigger"], "turn")
+        self.assertEqual(brief["recall_candidates"], [])
+        self.assertIn("<memory_consolidation", pack)
+        self.assertNotIn("_candidate", pack)
+
+    def test_a_saved_brief_is_filtered_again_for_the_readers_project(self) -> None:
+        global_record = capture_project_memory_candidate(
+            self.store, "The preferred report format is plain text.", scope_kind="user-global",
+            source="hermes_model", retention_class="durable",
+        )["record"]["record_id"]
+        backdate(self.store, global_record, days=45)
+        self.provider("desktop", "original")
+        original = read_latest_consolidation(self.store, self.hermes)
+        self.assertEqual(
+            {row["record_id"] for row in original["recall_candidates"]},
+            {self.popular, self.forgotten, global_record},
+        )
+        status = json.loads(omh_memory_handler({"action": "consolidation"}, session_id="original"))
+        self.assertEqual(status["recall_candidates"], original["recall_candidates"])
+        unbound = json.loads(omh_memory_handler({"action": "consolidation"}, session_id="missing"))
+        self.assertEqual(unbound["recall_candidates"], [])
+        for session in ("other-project", "unresolved"):
+            with self.subTest(session=session), TemporaryDirectory() as tmp:
+                cwd = Path(tmp).resolve()
+                if session == "other-project":
+                    seed_project_identity(cwd, identity="prj:" + "b" * 64)
+                reader = self.provider("desktop", session, cwd=cwd)
+                pack = hermes_turn(reader, 1, "anything new")
+                self.assertIn(f'<stale_candidate record="{global_record}"', pack)
+                self.assertIn("The preferred report format is plain text.", pack)
+                for hidden in (self.popular, self.forgotten, "Deploys go out", "The old CI", "<promote_candidate"):
+                    self.assertNotIn(hidden, pack)
+                status = json.loads(omh_memory_handler({"action": "consolidation"}, session_id=session))
+                self.assertEqual([row["record_id"] for row in status["recall_candidates"]], [global_record])
+                self.assertEqual(read_latest_consolidation(self.store, self.hermes), original)
 
     def test_a_shared_surface_gets_no_rows(self) -> None:
         # Called directly: the hooks never evaluate on a shared surface at all.
