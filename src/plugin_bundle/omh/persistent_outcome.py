@@ -1,4 +1,4 @@
-"""Persistent Outcome v1 (spike): one approval card, a frozen metric, a no-model clock, script keep/revert.
+"""Persistent Outcome v1 (spike): one approval card, a frozen metric, a no-model clock, script keep or ask.
 
 The model only drafts the metric command. Every decision below is code.
 """
@@ -199,7 +199,7 @@ def budget_hold(record: dict, recorded_usd: float | None) -> str | None:
 
 def settle(path: str | Path, before: float, recorded_usd: float | None, seconds: float = 0.0,
            after: float | None = None) -> str:
-    """After the one bounded card: re-measure, then keep or revert by script. A one-shot target met here ends it."""
+    """After the one bounded card: re-measure, then keep or mark worse by script. A one-shot target met here ends it."""
     record = _load(path)
     _account(record, recorded_usd, seconds)
     verdict = _judge(record, before, recorded_usd, measure(record["metric"]) if after is None else after)
@@ -215,10 +215,10 @@ def _account(record: dict, recorded_usd: float | None, seconds: float) -> None:
 
 
 def _judge(record: dict, before: float, recorded_usd: float | None, after: float) -> str:
-    """Keep or revert by the metric, in memory; the caller saves the record once."""
+    """Keep or worse by the metric, in memory; the caller saves the record once. Nothing is undone here."""
     record["last"] = after
     better = after > before if record["direction"] == "at_least" else after < before
-    verdict = "keep" if better else "revert"
+    verdict = "keep" if better else "worse"
     record["discards"] = 0 if better else record["discards"] + 1
     if better and met(record, after) and not record.get("hold"):
         record["state"] = "met"  # same terminal rule as tick: a met one-shot outcome never opens another card
@@ -232,7 +232,7 @@ def _judge(record: dict, before: float, recorded_usd: float | None, after: float
     return verdict
 
 
-# ---- wiring: parse -> card -> confirm gate -> cron (no_agent tick) -> Kanban bounded card -> keep/revert ----
+# ---- wiring: parse -> card -> confirm gate -> cron (no_agent tick) -> Kanban bounded card -> keep or ask ----
 # Hermes ask (open): cron/scheduler_prompt.py:21-35 parses only {"wakeAgent": false}. A no_agent script cannot end
 # its own job, so "stopJob" is advisory: once the outcome is terminal every tick is an idempotent no-op, and the
 # job is removed through the cron tool (stop_outcome), never by the tick itself.
@@ -359,34 +359,6 @@ def handle(home: str | Path, action: str, arg: str) -> str:
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
-def _git(workdir: str | Path, *args: str) -> tuple[int | None, str]:
-    """git through the allowlisted evidence runner (shell=False, no stdin): exit code (None = did not run), output."""
-    done = evidence_tool.run_verification_command(["git", *args], workdir=Path(workdir), timeout=60)
-    return done.get("exit_code"), str(done.get("output") or "").strip()
-
-
-def _git_revert(record: dict, commit: object) -> tuple[str, str | None, str | None]:
-    """Undo a worse attempt with git only, never by rewriting files: `git revert --no-edit <sha>` of the attempt's
-    own recorded commit, and only while every work path is in one git repo, HEAD is still exactly that commit and
-    the tree is clean (untracked files count). Revert, not reset: it adds a commit instead of dropping one, so it is
-    safe pushed or not and the attempt stays recoverable. Anything else touches nothing: ("revert_refused", kind,
-    reason) and the person is asked."""
-    tops = {_git(Path(p).parent, "rev-parse", "--show-toplevel") for p in record.get("work", [])}
-    if len(tops) != 1 or next(iter(tops))[0] != 0:
-        return "revert_refused", "not_git", "work files are not in one git repository"
-    top = next(iter(tops))[1]
-    if not isinstance(commit, str) or not _SHA.fullmatch(commit):
-        return "revert_refused", "no_commit", "the attempt recorded no commit sha"
-    if _git(top, "rev-parse", "--verify", "HEAD") != (0, commit):
-        return "revert_refused", "head_moved", "HEAD is no longer the attempt's commit"
-    if _git(top, "status", "--porcelain", "--untracked-files=all") != (0, ""):
-        return "revert_refused", "dirty_tree", "the working tree has uncommitted changes"
-    if _git(top, "revert", "--no-edit", commit)[0] != 0:
-        _git(top, "revert", "--abort")  # leave no half-made revert behind
-        return "revert_refused", "revert_failed", "git revert did not complete"
-    return "revert", None, None
-
-
 def _open_card(path: str | Path, record: dict, value: float) -> dict:
     """On drift: ONE bounded Kanban card, capped by the approved Outcome budget."""
     from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
@@ -400,8 +372,8 @@ def _open_card(path: str | Path, record: dict, value: float) -> dict:
             f"Metric (frozen, do not edit): sh {record['metric']} -> now {value:g}, want {record['direction']} "
             f"{record['target']:g}. Edit only: {', '.join(record['work'])}. Make one change, commit it in the "
             f'git repository that holds those files, then complete the task with metadata {{"changed_files": '
-            f'[<each file you edited>], "commit": "<full sha of that commit>"}}. A worse metric is undone only by '
-            f"`git revert` of that commit while it is still HEAD on a clean tree; otherwise the person is asked.")
+            f'[<each file you edited>], "commit": "<full sha of that commit>"}}. A worse metric is never undone '
+            f"automatically: the outcome pauses and the person is offered `git revert` of that commit.")
     # No max_retries=0: Hermes trips its breaker on the first crash at 0, so one worker crash after a landed
     # edit blocked the card (t_2e864d76). A crash retry is the same attempt; the Outcome budget bounds the work.
     with kanban_db_connect.connect_closing() as conn:
@@ -415,7 +387,7 @@ def _open_card(path: str | Path, record: dict, value: float) -> dict:
 def _card_state(task_id: str, opened: float | None = None) -> tuple[str, float | None, float, list[str], object]:
     """Status, recorded cost (Kanban rows carry none: None), the card's wall seconds, the files its last
     run declared it changed (completion metadata "changed_files"), and the commit it recorded (completion
-    metadata "commit", unvalidated: _git_revert refuses anything that is not HEAD of a clean repository)."""
+    metadata "commit", unvalidated: only a full hex sha is ever shown to the person)."""
     from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
     with kanban_db_connect.connect_closing() as conn:
         task = kanban_db.get_task(conn, task_id)
@@ -434,7 +406,8 @@ def _settle_card(path: str | Path, record: dict, card: dict, status: str, cost: 
                  edited: list[str], commit: object) -> dict:
     """Total settlement of one finished card: the attempt is counted once, and the count, the verdict, the card's
     retirement and any pause land in ONE save. A read, decode or OS error pauses with a typed reason. A worse
-    attempt git cannot revert pauses and wakes the person once with the changed-file list."""
+    attempt touches no file and no git state (any automatic revert races the person): it pauses and wakes
+    the person once with before/after, the suggested `git revert <sha>` and the changed-file list."""
     _account(record, cost, seconds)
     kind = reason = after = None
     try:
@@ -444,15 +417,13 @@ def _settle_card(path: str | Path, record: dict, card: dict, status: str, cost: 
         else:
             after = measure(record["metric"])
             verdict = _judge(record, card["before"], cost, after)
-            if verdict == "revert":
-                verdict, kind, reason = _git_revert(record, commit)
+            if verdict == "worse":
+                kind, verdict, reason = "worse", "paused", "metric got worse; the person decides whether to undo it"
     except (OSError, ValueError, KeyError, TypeError) as error:  # UnicodeDecodeError is a ValueError
         kind, verdict, reason = "settle_error", "paused", f"settlement failed: {type(error).__name__}"
     woke = False
-    if kind:
-        if verdict == "paused" or record["state"] == "active":  # a refused revert keeps an earlier terminal state
-            record["state"] = "paused"
-        record.update(paused_reason=reason, paused_kind=kind)
+    if kind:  # every typed reason (tampered, settle_error, worse) pauses
+        record.update(state="paused", paused_reason=reason, paused_kind=kind)
         woke = wake(record, "permission")
     record.pop("card", None)
     record.setdefault("settled", []).append({"task": card["task"], "verdict": verdict, "kind": kind,
@@ -460,15 +431,16 @@ def _settle_card(path: str | Path, record: dict, card: dict, status: str, cost: 
                                              "commit": commit if isinstance(commit, str) else None})
     _save(path, record)
     out = {"wakeAgent": False, "settled": verdict, "state": record["state"]}
-    if verdict == "revert_refused" and woke:
+    if kind == "worse" and woke:
+        undo = f"; to undo: git revert {commit}" if isinstance(commit, str) and _SHA.fullmatch(commit) else ""
         out.update(wakeAgent=True, message=(
-            f"metric got worse after attempt {record['attempts']}; revert needs you ({reason}). "
+            f"metric got worse after attempt {record['attempts']} (before {card['before']:g}, after {after:g}){undo}. "
             f"Changed files: {', '.join(edited) or 'none declared'}."))
     return dict(out, stopJob=True, reason=record.get("paused_reason")) if record["state"] == "paused" else out
 
 
 def cron_tick(path: str | Path) -> dict:
-    """The no_agent cron body. Settles a finished card (keep/revert), otherwise ticks; drift opens one card."""
+    """The no_agent cron body. Settles a finished card (keep or ask), otherwise ticks; drift opens one card."""
     record = _load(path)
     card = record.get("card")
     if record["state"] == "active" and card:
