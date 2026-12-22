@@ -1070,12 +1070,71 @@ struct Link {
     up: Option<Up>,
 }
 
+/// The links Checks made that nobody has taken or closed yet, by check id. Each stops by itself after `ttl`; whoever
+/// takes its entry out of the map (the timer, Connect, the card's close, app exit) is the only one to stop it. [`Up`]
+/// is the real link; tests use a stand-in.
+struct Checks<L> {
+    ttl: Duration,
+    held: Arc<Mutex<HashMap<String, Held<L>>>>,
+}
+
+struct Held<L> {
+    link: L,
+    until: Instant,
+    /// Dropped with the entry: its timer thread wakes and ends at once.
+    _timer: mpsc::Sender<()>,
+}
+
+impl<L: crate::remote::Link + 'static> Checks<L> {
+    fn new(ttl: Duration) -> Checks<L> {
+        Checks { ttl, held: Arc::new(Mutex::new(HashMap::new())) }
+    }
+
+    fn hold(&self, id: String, link: L) {
+        let (timer, gone) = mpsc::channel();
+        self.held.lock().unwrap().insert(id.clone(), Held { link, until: Instant::now() + self.ttl, _timer: timer });
+        let (held, ttl) = (Arc::downgrade(&self.held), self.ttl);
+        thread::spawn(move || {
+            if gone.recv_timeout(ttl) == Err(mpsc::RecvTimeoutError::Timeout) {
+                if let Some(held) = held.upgrade() {
+                    Self::stop(&held, &id);
+                }
+            }
+        });
+    }
+
+    /// The link of a check still within its limit at `now`; one past it is stopped, even when its timer has not run.
+    fn take(&self, id: &str, now: Instant) -> Option<L> {
+        let h = self.held.lock().unwrap().remove(id)?;
+        if now < h.until {
+            return Some(h.link);
+        }
+        Box::new(h.link).stop();
+        None
+    }
+
+    fn stop(held: &Mutex<HashMap<String, Held<L>>>, id: &str) {
+        let h = held.lock().unwrap().remove(id);
+        if let Some(h) = h {
+            Box::new(h.link).stop();
+        }
+    }
+
+    fn close(&self, id: &str) {
+        Self::stop(&self.held, id);
+    }
+
+    fn drain(&self) -> Vec<L> {
+        self.held.lock().unwrap().drain().map(|(_, h)| h.link).collect()
+    }
+}
+
 pub struct Peers {
     home: PathBuf,
     script: Mutex<Option<PathBuf>>,
     links: Mutex<HashMap<String, Link>>,
     sinks: Mutex<Vec<Sink>>,
-    checks: Mutex<HashMap<String, (Up, Instant)>>,
+    checks: Checks<Up>,
     generation: Mutex<u64>,
     /// Held over the whole read, edit and write of peers.json, and over nothing else (no link, sink or forward).
     edits: Mutex<()>,
@@ -1090,7 +1149,7 @@ impl Peers {
             script: Mutex::new(None),
             links: Mutex::new(HashMap::new()),
             sinks: Mutex::new(Vec::new()),
-            checks: Mutex::new(HashMap::new()),
+            checks: Checks::new(CHECK_TTL),
             generation: Mutex::new(0),
             edits: Mutex::new(()),
             forwards: crate::forward::Forwards::new(),
@@ -1271,19 +1330,18 @@ impl Peers {
     /// Check a host before it is saved: bring a link up, keep it for the card (the UI reads the remote's bots
     /// through it), and say what was found. Writes nothing on this computer.
     pub fn check(&self, host: &str, port: Option<u16>) -> Result<(String, String, Found), Failure> {
-        self.reap_checks();
         let script = self.script_bytes()?;
         let up = connect(host, port, &script)?;
         let id = format!("c{}", self.next_generation());
         let (url, found) = (up.url.clone(), up.found.clone());
-        self.checks.lock().unwrap().insert(id.clone(), (up, Instant::now()));
+        self.checks.hold(id.clone(), up);
         Ok((id, url, found))
     }
 
     /// Hand a Check's link over (remote-only mode's Connect keeps it as its one link) instead of closing it. A check
-    /// of another host or port is closed, not handed over.
+    /// of another host or port, or one past [`CHECK_TTL`], is closed, not handed over.
     pub fn take_check(&self, id: &str, host: &str, port: Option<u16>) -> Option<Up> {
-        let (up, _) = self.checks.lock().unwrap().remove(id)?;
+        let up = self.checks.take(id, Instant::now())?;
         if up.host == host && up.port == port {
             Some(up)
         } else {
@@ -1293,21 +1351,7 @@ impl Peers {
     }
 
     pub fn check_close(&self, id: &str) {
-        let up = self.checks.lock().unwrap().remove(id);
-        if let Some((up, _)) = up {
-            up.stop();
-        }
-    }
-
-    fn reap_checks(&self) {
-        let old: Vec<Up> = {
-            let mut checks = self.checks.lock().unwrap();
-            let gone: Vec<String> = checks.iter().filter(|(_, (_, at))| at.elapsed() > CHECK_TTL).map(|(k, _)| k.clone()).collect();
-            gone.into_iter().filter_map(|k| checks.remove(&k).map(|(u, _)| u)).collect()
-        };
-        for up in old {
-            up.stop();
-        }
+        self.checks.close(id);
     }
 
     /// The confirm card's Connect: the one write of peers.json that adds a row. A check tunnel the card used is
@@ -1381,8 +1425,7 @@ impl Peers {
     pub fn stop_all(&self) {
         self.forwards.stop_all();
         let ups: Vec<Up> = self.links.lock().unwrap().drain().filter_map(|(_, l)| l.up).collect();
-        let checks: Vec<Up> = self.checks.lock().unwrap().drain().map(|(_, (u, _))| u).collect();
-        for up in ups.into_iter().chain(checks) {
+        for up in ups.into_iter().chain(self.checks.drain()) {
             up.stop();
         }
     }
@@ -2131,6 +2174,80 @@ mod tests {
         peers.remove("last").unwrap();
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [("ready", true), ("removed", true)]);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A Check's link with no process: it counts its stops.
+    struct Inert(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::remote::Link for Inert {
+        fn url(&self) -> String {
+            String::new()
+        }
+        fn ended(&mut self) -> Option<Vec<String>> {
+            None
+        }
+        fn stop(self: Box<Self>) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// One held check `c1` and its count of stops.
+    fn one_check(ttl: Duration) -> (Checks<Inert>, impl Fn() -> usize) {
+        let stops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let checks = Checks::new(ttl);
+        checks.hold("c1".into(), Inert(Arc::clone(&stops)));
+        (checks, move || stops.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    fn soon(done: impl Fn() -> bool) -> bool {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !done() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        done()
+    }
+
+    #[test]
+    fn an_unused_check_stops_once_at_its_limit_with_no_other_action() {
+        let (checks, stops) = one_check(Duration::from_millis(20));
+        assert!(soon(|| stops() == 1), "still open past its limit");
+        assert!(checks.take("c1", Instant::now()).is_none());
+        checks.close("c1");
+        assert!(checks.drain().is_empty());
+        assert_eq!(stops(), 1);
+    }
+
+    #[test]
+    fn a_late_connect_never_takes_an_expired_check() {
+        let (checks, stops) = one_check(CHECK_TTL);
+        assert!(checks.take("c1", Instant::now() + CHECK_TTL).is_none(), "an expired link was handed over");
+        assert_eq!(stops(), 1);
+        checks.close("c1");
+        assert_eq!(stops(), 1);
+    }
+
+    #[test]
+    fn a_check_taken_in_time_stays_open() {
+        let before = Instant::now();
+        let (checks, stops) = one_check(CHECK_TTL);
+        let link = checks.take("c1", before + CHECK_TTL - Duration::from_millis(1));
+        assert!(link.is_some());
+        checks.close("c1"); // what the limit does, arriving late
+        assert_eq!((checks.drain().len(), stops()), (0, 0));
+    }
+
+    #[test]
+    fn no_check_timer_outlives_its_check() {
+        for end in [
+            |c: &Checks<Inert>| drop(c.take("c1", Instant::now())),
+            |c: &Checks<Inert>| c.close("c1"),
+            |c: &Checks<Inert>| drop(c.drain()), // app exit
+        ] {
+            let (checks, _) = one_check(CHECK_TTL);
+            assert_eq!(Arc::weak_count(&checks.held), 1, "the timer waits");
+            end(&checks);
+            assert!(soon(|| Arc::weak_count(&checks.held) == 0), "the timer still waits");
+        }
     }
 
     #[test]
