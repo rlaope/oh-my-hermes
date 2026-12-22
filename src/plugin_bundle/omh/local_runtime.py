@@ -89,13 +89,13 @@ _CONTAINER_LOCAL_SUFFIXES: Final[tuple[str, ...]] = (
 
 # Core OMH tools kept visible under `local-lean` so local models avoid the
 # 24-tool (~56KB / 14k-24k token) eager schema cliff while retaining planning,
-# status, memory, recommendation, and delegation routing.
+# status, memory, and delegation routing. `omh_recommend` left with F7: the
+# plugin no longer registers it, so naming it here kept a dead name in the set.
 LOCAL_LEAN_CORE_TOOLS: Final[frozenset[str]] = frozenset(
     {
         "omh_todo",
         "omh_status",
         "omh_memory",
-        "omh_recommend",
         "omh_delegate_route",
     }
 )
@@ -434,7 +434,7 @@ def local_tool_enabled(tool_name: str, *, hermes_home: str | Path | None = None)
     active and ``local_toolset`` resolves to ``lean`` (the automatic default on
     local runtimes), ``LOCAL_LEAN_CORE_TOOLS`` stay available. An enrolled,
     automatically configured background worker also needs ``omh_dag``.
-    Explicit lean profiles keep their existing five tools.
+    Explicit lean profiles keep their four core tools.
     """
     if tool_name in LOCAL_LEAN_CORE_TOOLS:
         return True

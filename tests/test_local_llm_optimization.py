@@ -342,7 +342,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
                 name for name, fn in registered
                 if name.startswith("omh_") and name not in {"omh_jev_ask", "omh_omher_terminal"} and (fn is None or fn())
             ]
-            self.assertEqual(len(cloud_enabled), 24)
+            self.assertEqual(len(cloud_enabled), 12)  # F7: 24 less the 12 retired plugin tools.
 
             (self.home / "config.yaml").write_text("model:\n  provider: ollama\n  default: qwen4:35b-a3b\n", encoding="utf-8")
             local_enabled = [
@@ -359,7 +359,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
                 name for name, fn in registered
                 if name.startswith("omh_") and name not in {"omh_jev_ask", "omh_omher_terminal"} and (fn is None or fn())
             ]
-            self.assertEqual(len(proxy_enabled), 24)
+            self.assertEqual(len(proxy_enabled), 12)  # F7: 24 less the 12 retired plugin tools.
             self.assertIn("omh_dag", proxy_enabled)
 
             (self.home / "config.yaml").write_text(
@@ -371,7 +371,7 @@ class LocalRuntimeAndLeanToolsetTests(unittest.TestCase):
                 name for name, fn in registered
                 if name.startswith("omh_") and name not in {"omh_jev_ask", "omh_omher_terminal"} and (fn is None or fn())
             ]
-            self.assertEqual(len(override_enabled), 24)
+            self.assertEqual(len(override_enabled), 12)  # F7: 24 less the 12 retired plugin tools.
 
     def test_memory_flush_defers_on_single_slot_local_server(self) -> None:
         (self.home / "config.yaml").write_text("model:\n  provider: ollama\n  default: qwen4:35b-a3b\n", encoding="utf-8")
