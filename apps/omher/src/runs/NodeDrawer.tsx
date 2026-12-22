@@ -4,7 +4,7 @@
 // handoff. Read-only: the one button only prefills the chat composer so the person can ask the bot; it never sends.
 import { useEffect, useMemo, useState } from "react";
 import type { AgentRun, CliAgent, RunCriterion, RunNode } from "../lib/runs";
-import { criterionStatus, isCliRun, lengthOf } from "../lib/runs";
+import { criterionStatus, isCliRun, isWorking, lengthOf } from "../lib/runs";
 import { Markdown } from "../chat/parts/Markdown";
 import { LinksBlock } from "../chat/parts/LinkChip";
 import { linksIn } from "../chat/parts/linkKinds";
@@ -81,11 +81,13 @@ export function NodeDrawer({
   // a node that went out (a helper or a CLI took it) has a session to show; a CLI agent's own run has no bot here
   const sessionOf = bot?.name && !isCliRun(runId) && node.attempts.length > 0 ? bot.name : null;
   const last = node.attempts[node.attempts.length - 1];
-  const t = node.started === undefined ? "" : lengthOf(node.started, node.ended, nowS);
+  const t = node.started === undefined ? "" : lengthOf(node.started, node.ended ?? node.returned?.at, nowS);
   const ran = factsOf(node, run, bot);
   const facts = [node.lane, t].filter(Boolean).join(" · ");
   const long = (text?.length ?? 0) > PREVIEW;
-  const bad = node.state === "failed" || node.state === "blocked";
+  // a helper that stopped before its part was done reads as a failure here too, with the same way to ask for a retry
+  const cutShort = node.state === "running" && !!node.returned && node.returned.outcome !== "done";
+  const bad = node.state === "failed" || node.state === "blocked" || cutShort;
   // what a verify node's last attempt read for the run's criteria (the bridge sends it for a verify node only); an
   // earlier attempt's read is never shown, and a last attempt with no read shows none
   const lines = new Map((run.criteria ?? []).map((c) => [c.id, c.text]));
@@ -106,8 +108,8 @@ export function NodeDrawer({
         </IconButton>
       </div>
       <div className="rn-df">
-        <span className={`rn-word s-${node.state}`} data-testid="run-state-word">
-          {tr(STATE_WORD[node.state])}
+        <span className={`rn-word s-${cutShort ? "failed" : node.returned ? "waiting" : node.state}`} data-testid="run-state-word">
+          {tr(cutShort ? "st.cutShort" : node.returned ? "st.returned" : STATE_WORD[node.state])}
         </span>
         <span data-testid="run-attempt">{node.attempts.length ? tr("rn.attempt", { n: last.n, total: node.attempts.length }) : tr("rn.notStarted")}</span>
         {ran.text && (
@@ -179,7 +181,7 @@ export function NodeDrawer({
             target={{ run: runId, node: node.id }}
             title={node.label}
             facts={{ executor: node.executor, model: node.model ?? node.planned?.model, provider: node.provider ?? node.planned?.provider }}
-            running={node.state === "running"}
+            running={isWorking(node)}
             full={chatFull}
             onFull={() => setChatFull((v) => !v)}
           />

@@ -4930,6 +4930,12 @@ def run_summary(run: dict) -> dict:
                      "failed": states.count("failed") + states.count("blocked") - fixed}
     if fixed:
         out["counts"]["repaired"] = fixed
+    # a node whose helper has ended works no more, though its record is still open: it is out of `running`, and the
+    # open graph reads the run again on this mark as it does on `quiet`
+    returned = {n["id"]: n["returned"]["outcome"] for n in run["nodes"] if n["state"] == "running" and n.get("returned")}
+    if returned:
+        out["counts"]["running"] -= len(returned)
+        out["returned"] = returned
     # which running nodes are quiet, and since when: a helper going quiet or writing again moves no time and no count,
     # so without this an open graph would not read the run again
     quiet = {n["id"]: n["quiet"] for n in run["nodes"] if n["state"] == "running" and n.get("quiet") is not None}
@@ -9697,10 +9703,50 @@ def attach_planned(run: dict, table: dict[str, dict]) -> dict:
     return run
 
 
-def attach_delegations(run: dict, delegs: list[dict]) -> dict:
+def resuming_nodes(profile_dir: Path, now: float | None = None) -> set[tuple[str, str]]:
+    """The (run, node) pairs whose helper Hermes is continuing, or has promised to continue by itself, from the
+    profile's `resumable_subagents` opened read-only. A continued helper writes a new log whose goal is the message it
+    was continued with, without the dag marker, so its first log alone reads as ended while it works. A Hermes
+    without the table, or a store this cannot read, answers none."""
+    import sqlite3
+    db = profile_dir / "state.db"
+    if not db.is_file():
+        return set()
+    now = time.time() if now is None else now
+    out: set[tuple[str, str]] = set()
+    try:
+        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
+        try:
+            rows = con.execute("SELECT state, record_json, expires_at FROM resumable_subagents"
+                               " WHERE state IN ('running', 'claimed', 'resumable') AND record_json LIKE '%[dag:%'").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return set()
+    for state, raw, expires in rows:
+        try:
+            rec = json.loads(raw)
+        except (TypeError, ValueError, RecursionError):
+            continue
+        m = DAG_MARK.search(str(rec.get("goal") or "")) if isinstance(rec, dict) else None
+        if not m:
+            continue
+        # stopped, and only a promise of Hermes' own brings it back (OMH's `_resume_promises` reads the same fields)
+        if state == "resumable" and (rec.get("auto_promised") is not True or rec.get("auto_gave_up") or rec.get("auto_off")
+                                     or (_num(expires) is not None and expires <= now)):
+            continue
+        out.add((m.group(1), m.group(2)))
+    return out
+
+
+def attach_delegations(run: dict, delegs: list[dict], resuming: set[tuple[str, str]] | frozenset = frozenset()) -> dict:
     """Fill a dag run's nodes with what their helpers ran on (model, provider, effort, route record, summary).
     A task belongs to a node through the `[dag:<run>/<node>]` marker in its goal; attempt k pairs with the
-    first matching task that started at or after that attempt was handed out. The dag's own fields win."""
+    first matching task that started at or after that attempt was handed out. The dag's own fields win.
+
+    A node its record still holds open while every helper of its last attempt has ended carries `returned`
+    (`{outcome, at?}`): nobody works on it, and the bot has not settled it. The state stays as the record says.
+    `resuming` (`resuming_nodes`) names the nodes whose helper goes on in another log."""
     name = run["id"].rsplit("/", 1)[-1]
     tasks = sorted(((t, d) for d in delegs for t in d["tasks"]
                     if t.get("dag", {}).get("run") == name and d["started"] >= run["started"] - 60),
@@ -9729,13 +9775,24 @@ def attach_delegations(run: dict, delegs: list[dict]) -> dict:
         # a running node whose latest helper's log went quiet says when it last wrote (as a fan-out's node does)
         if node.get("state") == "running" and last[0].get("quiet") is not None:
             node["quiet"] = last[0]["quiet"]
+        at = node["attempts"][-1].get("started")
+        if node.get("state") != "running" or at is None or (name, node["id"]) in resuming:
+            continue
+        helpers = [(t, d) for t, d in mine if t.get("started", d["started"]) >= at - 5]
+        if helpers and all(_TASK_STATE.get(t["status"], "running") != "running" for t, _ in helpers):
+            node["returned"] = {"outcome": _TASK_STATE[helpers[-1][0]["status"]]}
+            ends = [end for t, d in helpers if (end := t.get("ended", d.get("ended"))) is not None]
+            if ends:
+                node["returned"]["at"] = max(ends)
     return run
 
 
 def mark_stale(run: dict, path: Path | None, delegs: list[dict], now: float) -> dict:
     """`stale: true` on a running dag run that is not live any more: its record (the `updated_at` it carries, and
     the file's own mtime) did not change for QUIET_RUN, and none of its helpers is still reporting (a task log
-    that has not moved for STALE_AFTER already reads as stalled). The state stays as the record says."""
+    that has not moved for STALE_AFTER already reads as stalled). When every node still out has had its helper end
+    (`returned`), nothing is left to wait a day for: STALE_AFTER since the last of them is enough, and `updated` is
+    that moment when it is the later one. The state stays as the record says."""
     if run["state"] != "running":
         return run
     changed = run["updated"]
@@ -9746,8 +9803,15 @@ def mark_stale(run: dict, path: Path | None, delegs: list[dict], now: float) -> 
     name = run["id"].rsplit("/", 1)[-1]
     reporting = any(t.get("dag", {}).get("run") == name and t["status"] == "running"
                     and (t.get("quiet") is None or now - t["quiet"] <= STALE_AFTER) for d in delegs for t in d["tasks"])
-    if now - changed > QUIET_RUN and not reporting:
+    limit = QUIET_RUN
+    out = [n for n in run["nodes"] if n["state"] in ("running", "parked")]
+    if out and all(n.get("returned") for n in out):
+        limit = STALE_AFTER
+        changed = max([changed, *(n["returned"].get("at", 0.0) for n in out)])
+    if now - changed > limit and not reporting:
         run["stale"] = True
+        if limit == STALE_AFTER:
+            run["updated"] = changed
     return run
 
 
@@ -9804,6 +9868,7 @@ class DagRuns:
         delegs = attach_routes(self.delegations.list(profile_dir, now=now), records, mine)
         table = route_table(records, mine)
         dags = self._dag(bot, profile_dir, mine)
+        resuming = resuming_nodes(profile_dir, now) if dags else set()
         parents, facts = read_run_origins(profile_dir, [d["id"] for d in delegs],
                                           [str(rec.get("session_id")) for _, rec, _ in dags if rec.get("session_id")])
         for d in delegs:
@@ -9814,7 +9879,7 @@ class DagRuns:
             origin = origin_of(str(rec.get("session_id") or ""), facts)
             if origin:
                 run["origin"] = origin
-        out = [(path, rec, mark_stale(attach_planned(attach_delegations(run, delegs), table), path, delegs, now))
+        out = [(path, rec, mark_stale(attach_planned(attach_delegations(run, delegs, resuming), table), path, delegs, now))
                for path, rec, run in dags]
         for d in delegs:
             if d["tasks"] and not any(t.get("dag") for t in d["tasks"]):

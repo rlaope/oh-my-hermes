@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a plan's part no longer reads "Running" after its helper ended.** When
+  a helper finished or failed and the bot had not settled that part, the Plans tab
+  kept its clock going for days. The part now says "Stopped early" or "Finished,
+  not checked", and an hour later the plan stops counting as live. A helper Hermes
+  is continuing still reads as running.
 - **Security reports have a private form.** `SECURITY.md` and the new issue page
   link GitHub's private vulnerability form, which is now on for this repository
   (#4046, asked by @Sefurio).

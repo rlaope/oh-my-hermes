@@ -201,3 +201,20 @@ test("with no live CLI run the list is read on open only", async ({ page }) => {
   await page.waitForTimeout(7_000);
   expect(await cliReads()).toBe(first);
 });
+
+test("a node whose helper ended says so, with no running clock, and can be asked for again", async ({ page }) => {
+  // the bridge's `returned`: the record still holds the node open, but its helper failed and nobody settled it
+  await rewrite(page, (op, result) => {
+    withOrigins(op, result);
+    if (op === "runs.list") for (const r of result.runs) if (r.id === LIVE) Object.assign(r, { returned: { "t3-doctor": "failed" }, stale: true });
+    if (op === "runs.get" && result.run?.id === LIVE)
+      for (const n of result.run.nodes) if (n.id === "t3-doctor") Object.assign(n, { quiet: undefined, returned: { outcome: "failed", at: Date.now() / 1000 - 7200 } });
+  });
+  await openRuns(page);
+  const node = page.locator('[data-testid="run-node"][data-node="t3-doctor"]');
+  await expect(node.getByTestId("node-status")).toHaveText("Stopped early");
+  await expect(page.getByTestId("run-state")).toContainText("no update for");
+  await node.click();
+  await expect(page.getByTestId("run-state-word")).toHaveText("stopped early");
+  await expect(page.getByTestId("run-ask")).toBeVisible();
+});
