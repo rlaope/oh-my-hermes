@@ -65,6 +65,12 @@ class _Turns:
     def close(self) -> None:
         self._tmp.cleanup()
 
+    def __enter__(self) -> "_Turns":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._tmp.cleanup()
+
 
 class FurtherHintsTests(unittest.TestCase):
     def test_the_routes_further_hints_follow_the_first_skill(self) -> None:

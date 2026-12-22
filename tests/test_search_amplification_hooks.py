@@ -62,11 +62,12 @@ class SearchHookTests(unittest.TestCase):
             self.assertEqual(kwargs, before)
             return result
 
-    def test_research_route_adds_no_search_helper_line(self):
-        # F7: omh_search and the route hint are gone, so no turn carries the line.
+    def test_research_route_loads_search_helper(self):
+        # The line is main's, less the clause on the `omh_search` tool F7 retired (08675b080).
         result = self.hook("find datasets for browser agent benchmarks")
-        self.assertNotIn("[OMH Search]", result.get("context", ""))
-        self.assertNotIn("omh_search", result.get("context", ""))
+        self.assertIn("[OMH Search]", result.get("context", ""))
+        self.assertNotIn("omh_search", result["context"])
+        self.assertNotIn("$defs", result["context"])
 
     def test_translation_request_does_not_activate_search(self):
         result = self.hook('Translate "find datasets for browser agent benchmarks" into Korean')
