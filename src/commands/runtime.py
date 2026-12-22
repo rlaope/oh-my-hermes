@@ -1352,7 +1352,7 @@ def cmd_runtime_todo_set(args: argparse.Namespace) -> int:
     if args.items_json is not None:
         try:
             items = json.loads(args.items_json)
-        except json.JSONDecodeError as error:
+        except (ValueError, RecursionError) as error:
             _print_json({"status": "invalid_todo", "error": f"--items-json is not valid JSON: {error}"})
             return 1
     else:

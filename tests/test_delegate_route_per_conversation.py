@@ -1376,5 +1376,25 @@ class StatusTest(PerConversationRouteTestCase):
         self.assertIsNone(self.status("B", "B-t2")["conversation_route"])
 
 
+class DeeplyNestedStateFileTest(PerConversationRouteTestCase):
+    """Each loader promises that an unreadable file reads as "no record"; a deeply nested one is unreadable too."""
+
+    def test_every_state_loader_reads_a_deeply_nested_file_as_empty(self) -> None:
+        # json.loads raises RecursionError at this depth on every supported Python (3.14 needs ~100000).
+        nested = "[" * 200_000 + "]" * 200_000
+        loaders = (
+            (delegation_route_restore_path, load_route_restore_record),
+            (conversation_routes_path, load_conversation_routes),
+            (delegation_route_restore.conversation_take_outs_path, load_conversation_take_outs),
+            (conversation_writes_path, load_conversation_writes),
+        )
+        for path_of, load in loaders:
+            with self.subTest(loader=load.__name__):
+                path = path_of(self.omh_home)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(nested, encoding="utf-8")
+                self.assertEqual(load(self.omh_home), {})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,7 @@ def parse_buzz_delivery_receipt(stdout: str) -> dict[str, object]:
 
     try:
         decoded = cast(object, json.loads(stdout))
-    except (json.JSONDecodeError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         decoded = None
     if not isinstance(decoded, dict):
         return _result("ambiguous", "receipt_not_json_object")

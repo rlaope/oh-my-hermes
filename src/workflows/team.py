@@ -475,7 +475,7 @@ def read_team(path: Path) -> dict[str, Any] | None:
         raise TeamRefusal("team_store_unreadable", "The team record could not be read.")
     try:
         record = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise TeamRefusal("team_store_unreadable", "The team record could not be read.") from None
     if not isinstance(record, dict) or record.get("schema_version") != TEAM_SCHEMA_VERSION:
         raise TeamRefusal("team_store_unreadable", "The team record could not be read.")

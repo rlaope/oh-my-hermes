@@ -74,7 +74,7 @@ def read_toolcall_rule_faults(omh_home: str = "") -> dict[str, Any]:
         data = json.loads(toolcall_rule_faults_path(omh_home).read_text(encoding="utf-8"))
     except (FileNotFoundError, NotADirectoryError):
         return empty_toolcall_rule_faults()
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return {**empty_toolcall_rule_faults(), "unreadable": True}
     if not isinstance(data, dict) or not _valid_fault_record(data):
         return {**empty_toolcall_rule_faults(), "unreadable": True}

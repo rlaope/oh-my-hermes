@@ -292,7 +292,7 @@ def load_user_trigger_language_packs(
         language = path.stem
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError):
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
             statuses.append((language, "invalid: unreadable JSON"))
             continue
         pack, status = parse_trigger_language_pack(

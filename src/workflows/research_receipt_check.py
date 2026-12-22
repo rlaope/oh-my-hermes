@@ -212,7 +212,7 @@ def read_citation_ledger(path: Path) -> dict[int, str]:
     raw = _read_text(path, label="citation ledger", limit=LEDGER_BYTE_LIMIT)
     try:
         data = json.loads(raw)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ReceiptCheckInputError(f"citation ledger is not JSON: {path}") from exc
     return ledger_urls(data)
 
@@ -237,7 +237,7 @@ def read_session_receipts(omh_home: Path, session_id: str) -> list[dict[str, str
     for line in raw.split("\n"):
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(row, dict) or row.get("schema_version") != RECEIPT_SCHEMA_VERSION:
             continue

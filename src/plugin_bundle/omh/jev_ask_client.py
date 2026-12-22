@@ -558,7 +558,7 @@ def _retry_after_seconds(headers: Mapping[str, str]) -> float | None:
 def _parse_object(body: bytes) -> dict[str, Any] | None:
     try:
         parsed = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 

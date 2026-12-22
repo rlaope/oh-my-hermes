@@ -461,7 +461,7 @@ def load_route_restore_record(
         path = _active_slot(path, config_path)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return {}
     return _valid_restore_record(raw) or {}
 
@@ -535,7 +535,7 @@ def load_conversation_routes(omh_home: str | Path | None = None) -> dict[str, di
     """
     try:
         raw = json.loads(conversation_routes_path(omh_home).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return {}
     if not isinstance(raw, dict) or raw.get("schema_version") != CONVERSATION_ROUTES_SCHEMA_VERSION:
         return {}
@@ -657,7 +657,7 @@ def load_conversation_take_outs(omh_home: str | Path | None = None) -> dict[str,
     """
     try:
         raw = json.loads(conversation_take_outs_path(omh_home).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return {}
     if not isinstance(raw, dict) or raw.get("schema_version") != CONVERSATION_TAKE_OUTS_SCHEMA_VERSION:
         return {}
@@ -730,7 +730,7 @@ def load_conversation_writes(omh_home: str | Path | None = None) -> dict[str, di
     """
     try:
         raw = json.loads(conversation_writes_path(omh_home).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return {}
     if not isinstance(raw, dict) or raw.get("schema_version") != CONVERSATION_WRITES_SCHEMA_VERSION:
         return {}

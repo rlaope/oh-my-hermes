@@ -119,7 +119,8 @@ _PI_DISTRIBUTION_AUTH_RELATIVE: Final[str] = f"{PI_DISTRIBUTION_HOME}/agent/auth
 
 # Narrow by design (mirrors `_claude_marker`): a failure to read or parse a
 # config marks the source `unreadable` and nothing else — no broad except.
-_READ_ERRORS = (OSError, UnicodeDecodeError, json.JSONDecodeError)
+# ValueError covers JSONDecodeError and a 5000-digit number; RecursionError a deeply nested file.
+_READ_ERRORS = (OSError, ValueError, RecursionError)
 
 
 def local_model_inventory(

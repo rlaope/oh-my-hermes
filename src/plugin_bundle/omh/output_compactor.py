@@ -445,7 +445,7 @@ def _compact_json_body(raw_body: str, budget: int) -> tuple[str, int] | None:
         return None
     try:
         parsed = json.loads(stripped)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return None
     if isinstance(parsed, list):
         summary_lines = [f"JSON array ({len(parsed)} items):"]
@@ -559,7 +559,7 @@ def compact_large_tool_output(
     cid = str(tool_call_id or "")
     try:
         parsed: Any = json.loads(result)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         parsed = None
     if parsed is not None:
         if not isinstance(parsed, dict):

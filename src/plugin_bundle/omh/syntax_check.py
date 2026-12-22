@@ -250,7 +250,7 @@ def annotate_edit_syntax_error(
         return None
     try:
         parsed: Any = json.loads(result)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         parsed = None
     if isinstance(parsed, dict):
         if (

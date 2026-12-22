@@ -107,7 +107,7 @@ def observe_worker_profile(hermes_home: Path, profile: str) -> dict[str, Any]:
             return obj
         config = json.loads(text, object_pairs_hook=unique)
         toolsets = config.get("platform_toolsets", {}).get("cli")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         matches = re.findall(r"(?m)^platform_toolsets:\s*\n  cli:\s*\n((?:    - [a-z_-]+\n)+)", text + "\n")
         if (len(matches) != 1 or len(re.findall(r"(?m)^platform_toolsets:", text)) != 1
                 or len(re.findall(r"(?m)^  cli:", text)) != 1 or re.search(r"[&*!]|<<:", text)):

@@ -217,7 +217,9 @@ def _read_snapshot(path: Path) -> dict[str, Any]:
         raise McpToolNameCompatibilityError("MCP tool-name snapshot exceeds 131072 bytes")
     try:
         return json.loads(content.decode("utf-8"), object_pairs_hook=_unique_keys)
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+    except McpToolNameCompatibilityError:
+        raise
+    except (ValueError, RecursionError) as exc:
         raise McpToolNameCompatibilityError("malformed MCP tool-name snapshot JSON") from exc
 
 

@@ -2387,7 +2387,7 @@ def _metadata_journal_lines(path: Path) -> list[str]:
     for line in source.split("\n"):
         try:
             data = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if _metadata_journal_line(data):
             entries.append(json.dumps(data, ensure_ascii=False, sort_keys=True))

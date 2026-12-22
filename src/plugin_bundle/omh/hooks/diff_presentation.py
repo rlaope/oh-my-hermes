@@ -147,7 +147,7 @@ def transform_tool_result(**kwargs: Any) -> str | None:
         return None
     try:
         parsed = json.loads(result)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         parsed = None
     if isinstance(parsed, dict):
         diff = parsed.get("diff")

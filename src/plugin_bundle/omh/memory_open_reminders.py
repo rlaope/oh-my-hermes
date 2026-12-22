@@ -192,7 +192,7 @@ def _read_ledger(path: Path) -> dict[str, dict[str, object]]:
         if path.is_symlink() or not path.is_file():
             return {}
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return {}
     if not isinstance(data, dict) or data.get("schema_version") != MEMORY_OPEN_REMINDERS_SCHEMA_VERSION:
         return {}

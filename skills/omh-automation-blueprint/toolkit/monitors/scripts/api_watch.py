@@ -183,7 +183,7 @@ def load_config(path: Path) -> dict:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except OSError:
         raise ConfigError("config file not readable") from None
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ConfigError("config file is not JSON") from None
     if not isinstance(raw, dict):
         raise ConfigError("config must be a JSON object")
@@ -313,7 +313,7 @@ class Client:
             raise Transient("reply_too_large")
         try:
             parsed = json.loads(raw.decode("utf-8") or "null")
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             parsed = None
         if status == 401:
             raise Persistent("token_rejected")

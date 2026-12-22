@@ -72,7 +72,7 @@ def _explain(status, body):
             st, msg = det.get("status", ""), det.get("message", "")
         else:
             st, msg = "", str(det)
-    except (ValueError, AttributeError, TypeError):
+    except (ValueError, AttributeError, TypeError, RecursionError):
         st, msg = "", body[:300].decode("utf-8", "replace") if isinstance(body, bytes) else str(body)[:300]
     if status == 401:
         if "missing_permissions" in st or "permission" in msg:
@@ -216,7 +216,7 @@ def music(out, plan=None, prompt=None, length_s=None, model="music_v1", seed=Non
                     sug = (det.get("data") or {}).get("prompt_suggestion") or (det.get("data") or {}).get("composition_plan_suggestion")
                     if sug:
                         print("rejected (artist/track names or similar copyrighted wording). Suggestion:\n" + json.dumps(sug, ensure_ascii=False, indent=1), file=sys.stderr)
-                except (ValueError, AttributeError, TypeError):
+                except (ValueError, AttributeError, TypeError, RecursionError):
                     pass
             raise
     Path(out).parent.mkdir(parents=True, exist_ok=True)

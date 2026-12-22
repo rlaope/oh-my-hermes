@@ -81,7 +81,7 @@ def load_fallback_chain_option(omh_home: str | Path | None = None) -> tuple[bool
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return False, "absent"
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         return False, f"invalid: {type(exc).__name__}"
     if not isinstance(raw, dict) or raw.get("schema_version") != DELEGATE_ROUTE_OPTIONS_SCHEMA_VERSION:
         return False, f"invalid: schema_version must be {DELEGATE_ROUTE_OPTIONS_SCHEMA_VERSION}"

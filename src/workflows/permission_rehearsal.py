@@ -221,7 +221,7 @@ def _rules_defect_count(path: Path) -> int:
         if path.stat().st_size > MAX_RULES_FILE_BYTES:
             return 1
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return 1
     errors, _accepted = validate_toolcall_rules_document(raw)
     return len(errors)

@@ -277,7 +277,7 @@ def _parsed(result: object) -> object:
     if isinstance(result, (str, bytes)):
         try:
             return json.loads(result)
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
     return result
 

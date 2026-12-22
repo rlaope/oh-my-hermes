@@ -32,7 +32,7 @@ def finite(value: object, label: str) -> float:
 def load_trials(path: str) -> list[dict[str, object]]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=reject_constant)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ValueError(f"{path}: not valid JSON ({exc})") from exc
     if not isinstance(data, list) or not data:
         raise ValueError(f"{path}: expected a non-empty JSON list of trials")

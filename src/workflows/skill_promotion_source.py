@@ -297,7 +297,7 @@ def parse_promotion_entry_metadata(entry: str) -> dict[str, object]:
             continue
         try:
             value = json.loads(line.removeprefix(prefix))
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise SkillPromotionSourceError("SKILL.md has invalid promotion metadata") from exc
         if not isinstance(value, dict):
             raise SkillPromotionSourceError("SKILL.md promotion metadata is not an object")
@@ -436,7 +436,7 @@ def _read_json(path: Path) -> dict[str, object]:
         os.close(descriptor)
     try:
         value = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise SkillPromotionSourceError("skill draft JSON is malformed") from exc
     if not isinstance(value, dict) or value.get("schema_version") != SKILL_DRAFT_SCHEMA_VERSION:
         raise SkillPromotionSourceError("skill draft has an unsupported schema")

@@ -404,7 +404,7 @@ def read_fanout_run_journal(path: Path, *, expected_fanout_id: str = "") -> dict
     try:
         loads: Callable[..., object] = json.loads
         journal = loads(raw)
-    except (json.JSONDecodeError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise FanoutJournalError(f"run journal is not valid JSON: {exc}", reason_code=JOURNAL_CORRUPT) from exc
     if not is_string_map(journal):
         raise FanoutJournalError("run journal must be a JSON object", reason_code=JOURNAL_CORRUPT)
