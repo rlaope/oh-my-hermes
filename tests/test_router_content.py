@@ -4628,7 +4628,9 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn('id="wrappers"', site_docs)
         self.assertIn('id="memory"', site_docs)
         self.assertIn('id="evidence"', site_docs)
-        self.assertIn("omh_interact", site_docs)
+        # F7 retired the `omh_interact` plugin tool; the wrapper contract is the CLI's now.
+        self.assertIn("omh chat interact", site_docs)
+        self.assertNotIn("omh_interact", site_docs)
         self.assertIn("chat_response/v1", site_docs)
         self.assertIn("coding_runtime_handoff/v1", site_docs)
         self.assertIn("harness_progress/v1", site_docs)
@@ -4762,8 +4764,8 @@ class RouterContentTests(unittest.TestCase):
             "src/runtime/artifacts.py",
             "src/runtime/records.py",
             "src/mcp_bridge.py",
-            "src/plugin_bundle/omh/tools/chat_tool.py",
-            "src/plugin_bundle/omh/tools/recommend_tool.py",
+            "src/plugin_bundle/omh/hooks/llm_hooks.py",
+            "src/plugin_bundle/omh/skill_shortlist.py",
             "src/hermes_ops.py",
             "src/commands/ops.py",
             "src/skills/catalog.py",
@@ -5096,7 +5098,9 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("generic `ack`", text)
         self.assertIn('id="wrappers"', site_docs)
         self.assertIn("Render contracts instead of scraping prose.", site_docs)
-        self.assertIn("omh_interact", site_docs)
+        # F7 retired the `omh_interact` plugin tool; the wrapper contract is the CLI's now.
+        self.assertIn("omh chat interact", site_docs)
+        self.assertNotIn("omh_interact", site_docs)
         self.assertIn("chat_response/v1", site_docs)
         self.assertIn("runtime_observation/v1", site_docs)
 
